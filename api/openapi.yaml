@@ -2822,11 +2822,11 @@ components:
         refund_amount_cents:
           type: integer
           format: int64
-          description: The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `commit_relief.refund_amount_cents`. 0 when relief would refuse.
+          description: The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse.
         out_of_band_amount_cents:
           type: integer
           format: int64
-          description: The rest of `refund_cents`, returned another way (outside Stripe). Send it as `commit_relief.out_of_band_amount_cents`. 0 when relief would refuse.
+          description: The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse.
         already_returned_cents:
           type: integer
           format: int64
@@ -11823,10 +11823,9 @@ paths:
       summary: Create a credit note
       operationId: createCreditNote
       description: |
-        Creates and issues a credit note on a `paid` invoice. A credit note
-        records money given back after payment. There are two shapes.
-
-        A refund made in Stripe. Send `stripe_refund_id`,
+        Records a refund made in Stripe as a credit note on the `paid`
+        invoice it refunded, issued at once. A credit note records money
+        given back after payment. Send `stripe_refund_id`,
         `refund_amount_cents` (that refund's amount) and `lines`; their
         amounts include tax, and the note's tax is its share of the
         invoice's tax. Any rest of the lines' total goes in
@@ -11835,26 +11834,12 @@ paths:
         records a refund made in Stripe as a note by itself; link one here
         when Hardcount flagged it on the invoice (`refunded_in_stripe`).
 
-        Commit relief, for paid top-ups only (`billing_reason` `topup`).
-        Commit relief takes back the credit a customer has not used and gives
-        back its cash. Send `commit_relief` and no `lines`. Unused credit is
-        what is left of the top-up's credit now (usable up to its expiry
-        instant), but no more than the customer's balance in its currency
-        less the usage not invoiced yet. Hardcount retires the credit and
-        works out the cash to give back at the price the customer paid for
-        it, so a discounted top-up is refunded at the discounted rate, never
-        at face value. Its cash goes to the card or out of band, never to
-        the credit balance; the card gets at most what it paid less every
-        refund of that payment, refunds made in Stripe included. Relief is
-        refused while the customer's bank holds a chargeback on the payment
-        (an appeal included). After the bank won it, nothing more goes to
-        the card: send the cash as `out_of_band_amount_cents`, once the
-        loss's own credit note is written. An unpaid top-up granted no
-        credit: void it to withdraw it.
+        To refund a paid top-up's unused credit, call
+        `POST /v1/invoices/{id}/unused-credit/refund`.
 
-        A body with neither is refused (`422`, `param` `stripe_refund_id`).
-        To give credit for usage billed too high, grant it
-        (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
+        A body without `stripe_refund_id` is refused (`422`, `param`
+        `stripe_refund_id`). To give credit for usage billed too high, grant
+        it (`POST /v1/credits/grant`). To correct an unpaid invoice, void it
         and make a new one. To refund a paid invoice, refund it in Stripe,
         which Hardcount records as a credit note.
         Nothing is emailed; send the note with
@@ -11874,14 +11859,10 @@ paths:
                   description: The invoice to credit. It must be `paid`.
                 reason:
                   type: string
-                  description: |
-                    Why you are crediting, printed on the note. Required with
-                    `stripe_refund_id`. For a relief, `commit_relief.reason` wins;
-                    this one is used when that is empty, and `commit_relief`
-                    is the reason when both are empty.
+                  description: Why you are crediting, printed on the note. Required.
                 lines:
                   type: array
-                  description: The credited amounts, tax included. At least one line with `stripe_refund_id`; none with `commit_relief`.
+                  description: The credited amounts, tax included. At least one.
                   items:
                     type: object
                     properties:
@@ -11899,17 +11880,17 @@ paths:
                         description: Credit per unit, tax included, in the currency's minor unit (cents for USD). 1 or more.
                 refund_amount_cents:
                   type: integer
-                  description: The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
+                  description: The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD).
                 out_of_band_amount_cents:
                   type: integer
-                  description: With `stripe_refund_id`, the part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). Not with commit_relief; put the relief's split inside commit_relief.
+                  description: The part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD).
                 stripe_refund_id:
                   type: string
                   description: |
-                    Required unless `commit_relief` is sent. Links a refund
-                    made in Stripe outside Hardcount as this note's card
-                    refund, like Stripe's `refunds[]`: Hardcount
-                    reads the refund from Stripe and calls nothing else
+                    Required. Links a refund made in Stripe outside
+                    Hardcount as this note's card refund, like Stripe's
+                    `refunds[]`: Hardcount reads the refund from Stripe and
+                    calls nothing else
                     there for it. The refund must be of the payment that paid
                     this invoice, not made by Hardcount, and succeeded;
                     `refund_amount_cents` must be its amount. The caps on
@@ -11919,45 +11900,7 @@ paths:
                     dispute on the payment. On a top-up the note also takes
                     back the unused credit the refund paid for, at the price
                     paid, and all of it when the refund returns the last of
-                    the payment (`commit_retired_cents`). Not with
-                    commit_relief.
-                commit_relief:
-                  type: object
-                  description: |
-                    Mutually exclusive with lines. The relief's split goes in
-                    here, not at the top level: a top-level
-                    `refund_amount_cents` or `out_of_band_amount_cents` is a
-                    422. Example, all the unused credit
-                    returned another way (outside Stripe):
-                    `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
-                  properties:
-                    invoice_id:
-                      type: string
-                      description: Optional. Defaults to the top-level invoice_id.
-                    reason:
-                      type: string
-                      description: |
-                        Optional. Wins over the top-level `reason`. When both
-                        are empty, the note's reason is `Unused prepaid credit refunded`.
-                    retire_cents:
-                      type: integer
-                      description: |
-                        Credit to retire, in the currency's minor unit (cents
-                        for USD), from 1 to the unused credit, and no more
-                        than the cash the payment has left to return pays
-                        for. Above either is a 422 that names the figure. An
-                        amount whose cash returns the last of the payment is
-                        a 422 asking for `retire_all`, which takes all the
-                        unused credit.
-                    retire_all:
-                      type: boolean
-                      description: Retire all the unused credit at the moment the relief runs, so credit the customer spends meanwhile is not counted. `retire_cents` is then ignored.
-                    refund_amount_cents:
-                      type: integer
-                      description: Optional. Part of the cash refunded to the card. With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band.
-                    out_of_band_amount_cents:
-                      type: integer
-                      description: Optional. Part of the cash returned another way (outside Stripe).
+                    the payment (`commit_retired_cents`).
             example:
               invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
               reason: Refund made in Stripe
@@ -12019,26 +11962,12 @@ paths:
         "409":
           description: |
             The invoice's state, or the account's Stripe connection, refuses
-            the note. Code `invalid_state`: the
-            invoice is already fully credited; a relief on an unpaid or
-            withdrawn top-up, one with no unused
-            credit, one whose payment is already returned in full, or one of
-            a customer with an issued invoice still to draw on the credit; or
-            a `stripe_refund_id` that a credit note already records, or that
-            is still in flight at Stripe. Code `stripe_refund_unresolved`: a
-            relief while a refund made in Stripe on the top-up is in flight
-            or flagged. Code `payment_disputed`: a relief on a top-up whose
-            payment the customer's bank disputes (a chargeback, an appeal
-            included). Code `dispute_loss_unrecorded`: a relief on a top-up
-            whose payment the bank took back in a dispute whose credit note is
-            not written yet; write it with
-            `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
-            Code `payment_in_flight`: a charge on the invoice is unresolved.
+            the note. Code `invalid_state`: the invoice is already fully
+            credited, or a credit note already records the
+            `stripe_refund_id`, or the refund is still in flight at Stripe.
             Code `stripe_not_connected`: a `stripe_refund_id` on a paid
-            invoice, or a relief that refunds the card, while Stripe is not
-            connected for this mode; connect it under Settings, then retry. A
-            relief returned in full another way (all of it in
-            `out_of_band_amount_cents`) needs no Stripe.
+            invoice while Stripe is not connected for this mode; connect it
+            under Settings, then retry.
           content:
             application/json:
               schema:
@@ -12053,22 +11982,16 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`, with `param` naming the field: neither
-            `stripe_refund_id` nor `commit_relief` (`param`
-            `stripe_refund_id`; the message says what to do instead); an
+            Code `validation_error`, with `param` naming the field: no
+            `stripe_refund_id` (the message says what to do instead); an
             invoice that is not paid; a missing `reason` or `lines`; a line with a
             quantity or amount below 1, or naming another invoice's line; a
             note above what the invoice can still be credited; amounts that do
             not add up to the total; a refund above what the card has left, after the refunds of
             earlier notes and the refunds made in Stripe that no note holds; a
-            `stripe_refund_id` that does not qualify; a relief on an invoice
-            that is not a top-up, one above the unused credit, one whose
-            `retire_cents` pays for more cash than the payment has left, one
-            whose `retire_cents` returns the last of the payment (send
-            `retire_all`), one that rounds to no cash, or one whose card
-            refund is above what the card has left or follows a lost dispute;
-            or an unknown field (the body must use only the fields listed
-            here).
+            `stripe_refund_id` that does not qualify; or an unknown field,
+            `commit_relief` included (the body must use only the fields
+            listed here).
           content:
             application/json:
               schema:
@@ -17986,13 +17909,13 @@ paths:
       summary: Preview refunding a top-up's unused credit
       operationId: getInvoiceUnusedCredit
       description: |
-        Says what refunding a paid top-up's unused credit with commit relief
-        (`POST /v1/credit-notes` with `commit_relief`) would do now: all of
+        Says what refunding a paid top-up's unused credit
+        (`POST /v1/invoices/{id}/unused-credit/refund`) would do now: all of
         it, or `credit_cents` of it. Hardcount works it out with relief's own
         steps and writes nothing. It states the split to send:
         `refund_amount_cents` to the card and `out_of_band_amount_cents`
-        returned another way (outside Stripe). Call relief with those two
-        amounts in `commit_relief`, and `retire_all` (or `retire_cents` set to
+        returned another way (outside Stripe). Send the refund those two
+        amounts, and `retire_all` (or `retire_cents` set to
         `credit_cents`). When relief would refuse, `refused` carries relief's
         code and sentence, and the figures are what was worked out before the
         refusal. The credit can change before the refund runs; the refund
@@ -18062,6 +17985,179 @@ paths:
                   message: credit_cents is not a positive whole number of cents.
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: credit_cents
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/invoices/{id}/unused-credit/refund:
+    post:
+      tags: [Invoices]
+      summary: Refund a top-up's unused credit
+      operationId: refundInvoiceUnusedCredit
+      description: |
+        Takes back the credit a customer has not used on a paid top-up
+        (`billing_reason` `topup`) and gives back its cash, with a credit
+        note issued at once (commit relief). Unused credit is what is left of
+        the top-up's credit now (usable up to its expiry instant), but no
+        more than the customer's balance in its currency less the usage not
+        invoiced yet. Hardcount retires the credit and works out the cash to
+        give back at the price the customer paid for it, so a discounted
+        top-up is refunded at the discounted rate, never at face value. Its
+        cash goes to the card or out of band, never to the credit balance;
+        the card gets at most what it paid less every refund of that
+        payment, refunds made in Stripe included. Relief is refused while
+        the customer's bank holds a chargeback on the payment (an appeal
+        included). After the bank won it, nothing more goes to the card:
+        send the cash as `out_of_band_amount_cents`, once the loss's own
+        credit note is written. An unpaid top-up granted no credit: void it
+        to withdraw it.
+
+        `GET /v1/invoices/{id}/unused-credit` says what this would do, and
+        the split to send. Send an `Idempotency-Key`: without one, a retried
+        `retire_cents` takes back more credit and refunds it again. Nothing
+        is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The top-up's invoice id (`hc_inv_…`).
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: How much credit to take back, and where its cash goes. Send `retire_all` or `retire_cents`.
+              properties:
+                retire_cents:
+                  type: integer
+                  description: |
+                    Credit to retire, in the currency's minor unit (cents
+                    for USD), from 1 to the unused credit, and no more
+                    than the cash the payment has left to return pays
+                    for. Above either is a 422 that names the figure. An
+                    amount whose cash returns the last of the payment is
+                    a 422 asking for `retire_all`, which takes all the
+                    unused credit.
+                retire_all:
+                  type: boolean
+                  description: Retire all the unused credit at the moment the relief runs, so credit the customer spends meanwhile is not counted. `retire_cents` is then ignored.
+                reason:
+                  type: string
+                  description: Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`.
+                refund_amount_cents:
+                  type: integer
+                  description: Optional. Part of the cash refunded to the card, in the currency's minor unit (cents for USD). With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band.
+                out_of_band_amount_cents:
+                  type: integer
+                  description: Optional. Part of the cash returned another way (outside Stripe), in the currency's minor unit (cents for USD).
+            example:
+              retire_all: true
+              refund_amount_cents: 0
+              out_of_band_amount_cents: 5400
+      responses:
+        "201":
+          description: The issued credit note.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditNote"
+              example:
+                id: hc_cn_dbkrtc2q3gpgqfoq5c5g
+                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
+                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
+                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
+                credit_note_number: CN-000003
+                status: issued
+                reason: Unused prepaid credit refunded
+                subtotal_cents: 5400
+                tax_amount_cents: 0
+                total_cents: 5400
+                refund_amount_cents: 0
+                credit_amount_cents: 0
+                out_of_band_amount_cents: 5400
+                commit_retired_cents: 6000
+                currency: USD
+                refund_status: none
+                recorded_from_stripe: false
+                tax_reversal_pending: false
+                tax_reversal_mode: none
+                issued_at: "2026-11-03T10:15:00Z"
+                created_at: "2026-11-03T10:15:00Z"
+                updated_at: "2026-11-03T10:15:00Z"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No invoice with this id in this account and mode.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: not_found
+                  message: invoice not found
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "409":
+          description: |
+            The top-up's state, its payment, or the account's Stripe
+            connection refuses the refund. Code `invalid_state`: an unpaid or
+            withdrawn top-up, one with no unused credit, one whose payment is
+            already returned in full, or one of a customer with an issued
+            invoice still to draw on the credit. Code
+            `stripe_refund_unresolved`: a refund made in Stripe on the top-up
+            is in flight or flagged. Code `payment_disputed`: the customer's
+            bank disputes the payment (a chargeback, an appeal included).
+            Code `dispute_loss_unrecorded`: the bank took the payment back in
+            a dispute whose credit note is not written yet; write it with
+            `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
+            Code `payment_in_flight`: a charge on the invoice is unresolved.
+            Code `stripe_not_connected`: cash for the card while Stripe is
+            not connected for this mode; connect it under Settings, then
+            retry. A refund returned in full another way (all of it in
+            `out_of_band_amount_cents`) needs no Stripe.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: payment_disputed
+                  message: The customer's bank is disputing this payment, so it can't be refunded while the dispute is open; answer the dispute in Stripe, and refund the unused credit if you win.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          description: |
+            Code `validation_error`, with `param` naming the field: an invoice
+            that is not a top-up (`param` `invoice_id`); neither `retire_all`
+            nor a `retire_cents` of 1 or more; a refund above the unused
+            credit, or one whose `retire_cents` pays for more cash than the
+            payment has left; a `retire_cents` that returns the last of the
+            payment (send `retire_all`); one that rounds to no cash; a split
+            that does not add up to the cash, or whose card refund is above
+            what the card has left or follows a lost dispute; or an unknown
+            field, `invoice_id` included, since the path names the invoice
+            (the body must use only the fields listed here).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error:
+                  type: invalid_request_error
+                  code: validation_error
+                  message: retire_cents is not a positive amount of credit; send a positive amount, or set retire_all.
+                  request_id: req_dbjg652q3gpgqfoq5cd0
+                  param: retire_cents
         "429":
           $ref: "#/components/responses/RateLimited"
 

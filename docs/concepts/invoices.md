@@ -172,7 +172,8 @@ when it is made, and it cannot be voided. Hardcount writes one:
   flags it on the invoice for you to record with `POST /v1/credit-notes`
   and its `stripe_refund_id`
   ([A refund made in Stripe](../ops/runbook/refund-made-in-stripe.md)).
-- **For a top-up's unused credit refunded** (`commit_relief`), and for a
+- **For a top-up's unused credit refunded**
+  (`POST /v1/invoices/{id}/unused-credit/refund`), and for a
   dispute the customer's bank won on a top-up's payment
   ([Sell prepaid credit](../guides/sell-prepaid-credit.md)).
 

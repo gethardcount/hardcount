@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { createCreditNote, getInvoiceUnusedCredit } from '@/lib/gen/queries.gen'
+import { getInvoiceUnusedCredit, refundInvoiceUnusedCredit } from '@/lib/gen/queries.gen'
 import type { CreditNote } from '@/lib/gen/schemas/creditNote'
 import { getCurrencySymbol } from '@/lib/api'
 import { NO_ANSWER_TITLE } from '@/lib/errorCopy'
@@ -95,7 +95,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
     setSubmitting(true)
     setFailure(null)
     try {
-      const cn = await createCreditNote(reliefRequest(invoice.id, choice, partCents, preview), {
+      const cn = await refundInvoiceUnusedCredit(invoice.id, reliefRequest(choice, partCents, preview), {
         headers: { 'Idempotency-Key': retryKeys.keyFor(invoice.id) },
       })
       retryKeys.settle(invoice.id)

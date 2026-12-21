@@ -361,9 +361,10 @@ withdrawn one ends in `"Top-up withdrawn"`.
 
 ## Refund unused credit
 
-A credit note with a `commit_relief` block takes back the credit a customer
-has not used on a paid top-up, and refunds what they paid for it, at the
-price they paid. $60.00 of credit from a $90 top-up of $100 refunds $54.00.
+`POST /v1/invoices/{id}/unused-credit/refund` takes back the credit a
+customer has not used on a paid top-up, and refunds what they paid for it,
+at the price they paid, with a credit note. $60.00 of credit from a $90
+top-up of $100 refunds $54.00.
 
 Send an `Idempotency-Key`. A retry with the same key answers what the first
 call answered and never refunds twice. Without one, a retried partial refund
@@ -371,11 +372,11 @@ call answered and never refunds twice. Without one, a retried partial refund
 ([idempotency](../api/idempotency.md)).
 
 ```bash
-curl -s -X POST "$HARDCOUNT/v1/credit-notes" \
+curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/unused-credit/refund" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $(uuidgen)" \
-  -d "{\"invoice_id\": \"$TOPUP_ID\", \"commit_relief\": {\"retire_all\": true}}" \
+  -d '{"retire_all": true}' \
   | jq -c '{status, total_cents, commit_retired_cents, refund_amount_cents, out_of_band_amount_cents}'
 ```
 

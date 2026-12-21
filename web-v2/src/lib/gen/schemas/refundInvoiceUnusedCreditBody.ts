@@ -13,21 +13,9 @@
  */
 
 /**
- * Mutually exclusive with lines. The relief's split goes in
- * here, not at the top level: a top-level
- * `refund_amount_cents` or `out_of_band_amount_cents` is a
- * 422. Example, all the unused credit
- * returned another way (outside Stripe):
- * `{"invoice_id": "hc_inv_…", "commit_relief": {"retire_all": true, "out_of_band_amount_cents": 5000}}`.
+ * How much credit to take back, and where its cash goes. Send `retire_all` or `retire_cents`.
  */
-export type CreateCreditNoteBodyCommitRelief = {
-  /** Optional. Defaults to the top-level invoice_id. */
-  invoice_id?: string;
-  /**
-     * Optional. Wins over the top-level `reason`. When both
-     * are empty, the note's reason is `Unused prepaid credit refunded`.
-     */
-  reason?: string;
+export type RefundInvoiceUnusedCreditBody = {
   /**
      * Credit to retire, in the currency's minor unit (cents
      * for USD), from 1 to the unused credit, and no more
@@ -40,8 +28,10 @@ export type CreateCreditNoteBodyCommitRelief = {
   retire_cents?: number;
   /** Retire all the unused credit at the moment the relief runs, so credit the customer spends meanwhile is not counted. `retire_cents` is then ignored. */
   retire_all?: boolean;
-  /** Optional. Part of the cash refunded to the card. With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band. */
+  /** Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`. */
+  reason?: string;
+  /** Optional. Part of the cash refunded to the card, in the currency's minor unit (cents for USD). With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band. */
   refund_amount_cents?: number;
-  /** Optional. Part of the cash returned another way (outside Stripe). */
+  /** Optional. Part of the cash returned another way (outside Stripe), in the currency's minor unit (cents for USD). */
   out_of_band_amount_cents?: number;
 };

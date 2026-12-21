@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/creditnote"
@@ -118,10 +120,12 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			svc.SetUnbilledUsageReader(noUnbilledUsage{})
 			svc.SetStripeRefundRecording(cnStore, invStore, webhook.NewOutboxStore(db))
 
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"invoice_id":"`+topup.ID+`","commit_relief":{"retire_all":true}}`))
+			route := chi.NewRouter()
+			route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
+			req := httptest.NewRequest(http.MethodPost, "/"+topup.ID, strings.NewReader(`{"retire_all":true}`))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
-			creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes().ServeHTTP(rec, req.WithContext(auth.WithTenantID(reqCtx, tenantID)))
+			route.ServeHTTP(rec, req.WithContext(auth.WithTenantID(reqCtx, tenantID)))
 
 			if creds.reads.Load() < 2 {
 				t.Fatalf("the refund never read the Stripe credentials: %d %s", rec.Code, rec.Body.String())

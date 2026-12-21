@@ -32,9 +32,9 @@ export interface TopupRefundPreview {
   card_cents: number;
   /** True when a card paid the top-up. */
   paid_by_card: boolean;
-  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `commit_relief.refund_amount_cents`. 0 when relief would refuse. */
+  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse. */
   refund_amount_cents: number;
-  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `commit_relief.out_of_band_amount_cents`. 0 when relief would refuse. */
+  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse. */
   out_of_band_amount_cents: number;
   /** What earlier credit notes, and refunds made in Stripe that no note holds, already returned on the payment. */
   already_returned_cents: number;

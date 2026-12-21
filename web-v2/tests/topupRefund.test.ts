@@ -104,14 +104,8 @@ test('a refusal of the whole refund fills the dialog; a refusal of a part goes u
 
 test('relief is sent the preview’s own split, with retire_all or retire_cents', () => {
   const p = preview({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(reliefRequest('hc_inv_1', 'all', 0, p), {
-    invoice_id: 'hc_inv_1',
-    commit_relief: { retire_all: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
-  })
-  assert.deepEqual(reliefRequest('hc_inv_1', 'part', 3000, p), {
-    invoice_id: 'hc_inv_1',
-    commit_relief: { retire_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 },
-  })
+  assert.deepEqual(reliefRequest('all', 0, p), { retire_all: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+  assert.deepEqual(reliefRequest('part', 3000, p), { retire_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
 })
 
 const note = (over: Record<string, unknown> = {}) => ({

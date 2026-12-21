@@ -102,59 +102,11 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// CreateRequest is CreateInput plus the ADR-080 commit-relief block. The two
-// shapes are mutually exclusive: commit_relief refunds a top-up's unused
-// credit (its line is built by the server); stripe_refund_id records a
-// refund made in Stripe.
-type CreateRequest struct {
-	CreateInput
-	CommitRelief *CommitReliefInput `json:"commit_relief,omitempty"`
-}
-
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
-	var req CreateRequest
-	if !respond.DecodeStrict(w, r, &req) {
-		return
-	}
-	if req.CommitRelief != nil {
-		if len(req.Lines) > 0 {
-			respond.Validation(w, r, "commit_relief can't be sent with lines, because a refund of unused credit builds its own line; send commit_relief alone.")
-			return
-		}
-		if req.StripeRefundID != "" {
-			respond.ValidationField(w, r, "stripe_refund_id", "stripe_refund_id can't be sent with commit_relief; to record a refund made in Stripe on a top-up, send stripe_refund_id without commit_relief: its credit note takes back what is left unused of the credit that refund paid for.")
-			return
-		}
-		// The relief's split lives inside commit_relief. At the top level it
-		// was ignored and the relief defaulted to a full card refund, so a
-		// dispute-loss relief meant as out_of_band paid the customer twice.
-		for _, f := range []struct {
-			name string
-			set  bool
-		}{
-			{"refund_amount_cents", req.RefundAmountCents != 0},
-			{"out_of_band_amount_cents", req.OutOfBandAmountCents != 0},
-		} {
-			if f.set {
-				respond.ValidationField(w, r, f.name, f.name+" goes inside commit_relief, for example {\"commit_relief\": {\"retire_all\": true, \"out_of_band_amount_cents\": 5000}}.")
-				return
-			}
-		}
-		relief := *req.CommitRelief
-		if relief.InvoiceID == "" {
-			relief.InvoiceID = req.InvoiceID
-		}
-		if relief.Reason == "" {
-			relief.Reason = req.Reason
-		}
-		cn, err := h.svc.CreateAndIssueCommitRelief(r.Context(), tenantID, relief)
-		if err != nil {
-			respond.FromError(w, r, err, "credit_note")
-			return
-		}
-		respond.JSON(w, r, http.StatusCreated, cn)
+	var input CreateInput
+	if !respond.DecodeStrict(w, r, &input) {
 		return
 	}
 
@@ -163,9 +115,29 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	// client cannot cancel, so a disconnect cannot cut it short.
 	ctx, cancel := run.Detach(r.Context(), stepsBudget)
 	defer cancel()
-	cn, err := h.svc.Create(ctx, tenantID, req.CreateInput)
+	cn, err := h.svc.Create(ctx, tenantID, input)
 	if err != nil {
 		respond.FromError(w, r, err, "credit_note")
+		return
+	}
+	respond.JSON(w, r, http.StatusCreated, cn)
+}
+
+// RefundUnusedCredit refunds a paid top-up's unused credit with a credit
+// note (POST /v1/invoices/{id}/unused-credit/refund). The path names the
+// top-up, so a body with invoice_id gets the unknown-field 422. The service
+// detaches its own context before the transaction.
+func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
+	tenantID := auth.TenantID(r.Context())
+
+	var input CommitReliefInput
+	if !respond.DecodeStrict(w, r, &input) {
+		return
+	}
+	input.InvoiceID = chi.URLParam(r, "id")
+	cn, err := h.svc.CreateAndIssueCommitRelief(r.Context(), tenantID, input)
+	if err != nil {
+		respond.FromError(w, r, err, "invoice")
 		return
 	}
 	respond.JSON(w, r, http.StatusCreated, cn)
