@@ -11,13 +11,13 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { TopupRefundPreviewRefused } from './topupRefundPreviewRefused';
+import type { UnusedCreditRefundPreviewRefused } from './unusedCreditRefundPreviewRefused';
 
 /**
  * What refunding a paid top-up's unused credit would do now
  * (`GET /v1/invoices/{id}/unused-credit`).
  */
-export interface TopupRefundPreview {
+export interface UnusedCreditRefundPreview {
   /** The top-up's currency, uppercase. */
   currency: string;
   /** The credit the customer can still spend from the top-up, less the usage not invoiced yet, which counts as used. */
@@ -32,12 +32,12 @@ export interface TopupRefundPreview {
   card_cents: number;
   /** True when a card paid the top-up. */
   paid_by_card: boolean;
-  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse. */
+  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused. */
   refund_amount_cents: number;
-  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when relief would refuse. */
+  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused. */
   out_of_band_amount_cents: number;
   /** What earlier credit notes, and refunds made in Stripe that no note holds, already returned on the payment. */
   already_returned_cents: number;
-  /** Set when relief would refuse, with relief's code and sentence. Absent otherwise. */
-  refused?: TopupRefundPreviewRefused;
+  /** Set when the refund would be refused, with the refusal's code and sentence. Absent otherwise. */
+  refused?: UnusedCreditRefundPreviewRefused;
 }

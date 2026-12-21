@@ -20,14 +20,14 @@ import (
 )
 
 // The lock order of every note on a top-up against every writer that shares
-// a lock with it (playbook item 8, test 5). Relief, the Stripe refund
-// recorder and the dispute recorder write such notes; a drawdown, the expiry
-// sweep, a top-up's payment and another relief share their locks. Each
-// writer is held inside its locks while a note is written, and the note's
-// writer is held at its last lock (the number row) while each runs; so are
-// record-loss and the linked create, which write such notes too. Nothing
-// may deadlock or time out, and a writer that shares no lock with relief
-// must not wait for it.
+// a lock with it (playbook item 8, test 5). An unused credit refund, the
+// Stripe refund recorder and the dispute recorder write such notes; a
+// drawdown, the expiry sweep, a top-up's payment and another unused credit
+// refund share their locks. Each writer is held inside its locks while a note
+// is written, and the note's writer is held at its last lock (the number row)
+// while each runs; so are record-loss and the linked create, which write such
+// notes too. Nothing may deadlock or time out, and a writer that shares no
+// lock with the refund must not wait for it.
 
 // pause holds a writer at one step until the test lets it go.
 type pause struct {
@@ -59,7 +59,8 @@ func (r pausedInvoices) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 	return inv, err
 }
 
-// pausedNumbers holds a relief after its last lock, the tenant's number row.
+// pausedNumbers holds an unused credit refund after its last lock, the
+// tenant's number row.
 type pausedNumbers struct {
 	creditnote.NumberGenerator
 	p *pause
@@ -131,23 +132,24 @@ func holdLock(t *testing.T, h *commitHarness, ctx context.Context, q string, arg
 	return func() { postgres.Rollback(tx) }
 }
 
-// lockRig is one customer with prepaid credit and the writers relief meets.
+// lockRig is one customer with prepaid credit and the writers an unused
+// credit refund meets.
 type lockRig struct {
 	h        *commitHarness
 	ctx      context.Context
 	admin    *sql.DB
 	refunds  *stripeRefunds
-	relief   *creditnote.Service // card payments, refunds made in Stripe
+	cnSvc    *creditnote.Service // card payments, refunds made in Stripe
 	settings *tenant.SettingsStore
 	n        int
 }
 
 func newLockRig(t *testing.T) *lockRig {
-	h, ctx := newCommitHarness(t, "Relief Lock Order")
+	h, ctx := newCommitHarness(t, "Unused Credit Refund Lock Order")
 	refunds := &stripeRefunds{}
 	r := &lockRig{h: h, ctx: ctx, admin: testutil.AdminPool(t), refunds: refunds,
-		relief: newCardReliefService(h, refunds), settings: tenant.NewSettingsStore(h.db)}
-	h.invStore.SetDisputeLossRecorder(r.relief)
+		cnSvc: newCardUnusedCreditRefundService(h, refunds), settings: tenant.NewSettingsStore(h.db)}
+	h.invStore.SetDisputeLossRecorder(r.cnSvc)
 	return r
 }
 
@@ -161,16 +163,17 @@ func (r *lockRig) paidTopup(t *testing.T) (domain.Invoice, string) {
 	return inv, pi
 }
 
-func (r *lockRig) reliefOf(svc *creditnote.Service, invoiceID string) func(context.Context) error {
+func (r *lockRig) unusedCreditRefundOf(svc *creditnote.Service, invoiceID string) func(context.Context) error {
 	return func(ctx context.Context) error {
-		_, err := svc.CreateAndIssueCommitRelief(ctx, r.h.tenantID, creditnote.CommitReliefInput{InvoiceID: invoiceID, RetireCents: 1000})
+		_, err := svc.RefundUnusedCredit(ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: invoiceID, CreditCents: 1000})
 		return err
 	}
 }
 
-// pausedRelief is a relief service that holds after its number row.
-func (r *lockRig) pausedRelief(p *pause) *creditnote.Service {
-	svc := newCardReliefService(r.h, r.refunds)
+// pausedUnusedCreditRefund is an unused credit refund service that holds
+// after its number row.
+func (r *lockRig) pausedUnusedCreditRefund(p *pause) *creditnote.Service {
+	svc := newCardUnusedCreditRefundService(r.h, r.refunds)
 	svc.SetNumberGenerator(pausedNumbers{r.settings, p})
 	return svc
 }
@@ -188,7 +191,7 @@ func (r *lockRig) recorder(svc *creditnote.Service, pi string) func(context.Cont
 }
 
 // dispute records one event of a dispute on the payment, at the given offset
-// from now. The rows use an inquiry, which relief does not refuse.
+// from now. The rows use an inquiry, which the refund does not refuse.
 func (r *lockRig) dispute(disputeID, pi string, status domain.DisputeStatus, offset time.Duration) func(context.Context) error {
 	at := time.Now().UTC().Truncate(time.Second).Add(offset)
 	return func(ctx context.Context) error {
@@ -220,7 +223,7 @@ func (r *lockRig) loss(store *invoice.PostgresStore, pi string) func(context.Con
 // for record-loss to write the note.
 func (r *lockRig) unrecordedLoss(t *testing.T, inv domain.Invoice, pi string) string {
 	t.Helper()
-	svc := newCardReliefService(r.h, r.refunds)
+	svc := newCardUnusedCreditRefundService(r.h, r.refunds)
 	failing := &switchableUnbilled{}
 	failing.fail.Store(true)
 	svc.SetUnbilledUsageReader(failing)
@@ -241,7 +244,7 @@ func (r *lockRig) flaggedRefund(t *testing.T, pi string) string {
 	r.n++
 	re := fmt.Sprintf("re_lock_late_%d", r.n)
 	now := time.Now().UTC()
-	if _, err := r.relief.RecordStripeRefund(r.ctx, r.h.tenantID, domain.StripeRefundSnapshot{
+	if _, err := r.cnSvc.RecordStripeRefund(r.ctx, r.h.tenantID, domain.StripeRefundSnapshot{
 		StripeEventID: "evt_" + re, EventAt: now, StripeRefundID: re, StripePaymentIntentID: pi,
 		AmountCents: 100, Currency: "usd", Status: domain.StripeRefundSucceeded, CreatedAt: now.Add(-48 * time.Hour),
 	}); err != nil {
@@ -346,13 +349,13 @@ func (r *lockRig) payment(invoiceID, pi string) func(context.Context) error {
 	}
 }
 
-func TestCommitRelief_LockOrder(t *testing.T) {
+func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 	r := newLockRig(t)
 
-	// Each writer is held inside its locks while a relief runs on a top-up
-	// of the same customer. A writer whose locks relief does not need must
-	// not hold it up (waits=false); one that holds the customer's credit
-	// lock may (waits=true). Either way both end, with no deadlock.
+	// Each writer is held inside its locks while an unused credit refund runs on
+	// a top-up of the same customer. A writer whose locks the refund does not
+	// need must not hold it up (waits=false); one that holds the customer's
+	// credit lock may (waits=true). Either way both end, with no deadlock.
 	held := []struct {
 		name  string
 		waits bool
@@ -365,7 +368,7 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 		{"the Stripe refund recorder, holding the invoice row", false, true, func(t *testing.T, inv domain.Invoice, pi string) (func(), *run) {
 			p := newPause()
 			cnStore := creditnote.NewPostgresStore(r.h.db)
-			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, reliefGranterAdapter{r.h.creditSvc})
+			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, creditGranterAdapter{r.h.creditSvc})
 			svc.SetNumberGenerator(r.settings)
 			svc.SetStripeRefundRecording(cnStore, r.h.invStore, nopOutboxWriter{})
 			w := start(r.ctx, r.recorder(svc, pi))
@@ -375,7 +378,7 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 		// The test holds the dispute's row, so the recorder waits at its
 		// update of that row, holding the invoice row. The loss then writes
 		// its note on the same top-up, so the recorder takes the credit-note
-		// lock relief holds.
+		// lock the refund holds.
 		{"the dispute recorder recording a loss, holding the invoice row", false, true, func(t *testing.T, inv domain.Invoice, pi string) (func(), *run) {
 			du := "du_lock_" + inv.ID
 			if err := r.dispute(du, pi, domain.DisputeWarningNeedsResponse, 0)(r.ctx); err != nil {
@@ -414,10 +417,10 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 			testutil.WaitForLockWaiter(t, r.ctx, r.admin, "tenant_settings")
 			return release, w
 		}},
-		{"a relief of the customer's other top-up, holding the number row", true, false, func(t *testing.T, _ domain.Invoice, _ string) (func(), *run) {
+		{"an unused credit refund of the customer's other top-up, holding the number row", true, false, func(t *testing.T, _ domain.Invoice, _ string) (func(), *run) {
 			other, _ := r.paidTopup(t)
 			p := newPause()
-			w := start(r.ctx, r.reliefOf(r.pausedRelief(p), other.ID))
+			w := start(r.ctx, r.unusedCreditRefundOf(r.pausedUnusedCreditRefund(p), other.ID))
 			<-p.reached
 			return func() { close(p.release) }, w
 		}},
@@ -426,32 +429,32 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 		t.Run("held: "+tc.name, func(t *testing.T) {
 			inv, pi := r.paidTopup(t)
 			release, w := tc.setup(t, inv, pi)
-			relief := start(r.ctx, r.reliefOf(r.relief, inv.ID))
-			waited := !relief.finishedWithin(3 * time.Second)
+			unusedCreditRefund := start(r.ctx, r.unusedCreditRefundOf(r.cnSvc, inv.ID))
+			waited := !unusedCreditRefund.finishedWithin(3 * time.Second)
 			if waited && tc.waits {
-				testutil.WaitForLockWaitersOrDone(t, r.ctx, r.admin, "pg_advisory_xact_lock", 1, relief.done)
+				testutil.WaitForLockWaitersOrDone(t, r.ctx, r.admin, "pg_advisory_xact_lock", 1, unusedCreditRefund.done)
 			}
 			release()
 			w.wait(t, tc.name)
-			relief.wait(t, "relief")
+			unusedCreditRefund.wait(t, "refund")
 			if waited && !tc.waits {
-				t.Errorf("relief waited for %s, which holds no lock relief needs", tc.name)
+				t.Errorf("refund waited for %s, which holds no lock the refund needs", tc.name)
 			}
 		})
 	}
 
-	// A relief is held after its number row, its last lock, while each
-	// writer runs. A writer that needs none of relief's locks ends while it
-	// is held: the dispute recorder, and a second payment of the top-up
-	// relief holds (a payment's full row lock runs only on an unpaid top-up,
-	// and relief holds only a paid one).
+	// An unused credit refund is held after its number row, its last lock, while
+	// each writer runs. A writer that needs none of the refund's locks ends while
+	// it is held: the dispute recorder, and a second payment of the top-up
+	// the refund holds (a payment's full row lock runs only on an unpaid top-up,
+	// and the refund holds only a paid one).
 	running := []struct {
 		name  string
 		waits bool
 		w     func(t *testing.T, inv domain.Invoice, pi string) func(context.Context) error
 	}{
 		{"the Stripe refund recorder", true, func(t *testing.T, _ domain.Invoice, pi string) func(context.Context) error {
-			return r.recorder(r.relief, pi)
+			return r.recorder(r.cnSvc, pi)
 		}},
 		{"the dispute recorder", false, func(t *testing.T, inv domain.Invoice, pi string) func(context.Context) error {
 			return r.dispute("du_lock_run_"+inv.ID, pi, domain.DisputeWarningNeedsResponse, 0)
@@ -471,24 +474,24 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 			r.expiredGrant(t)
 			return r.sweep
 		}},
-		{"another relief of the same top-up", true, func(t *testing.T, inv domain.Invoice, _ string) func(context.Context) error {
-			return r.reliefOf(r.relief, inv.ID)
+		{"another unused credit refund of the same top-up", true, func(t *testing.T, inv domain.Invoice, _ string) func(context.Context) error {
+			return r.unusedCreditRefundOf(r.cnSvc, inv.ID)
 		}},
 	}
 	for _, tc := range running {
-		t.Run("relief held: "+tc.name, func(t *testing.T) {
+		t.Run("refund held: "+tc.name, func(t *testing.T) {
 			inv, pi := r.paidTopup(t)
 			writer := tc.w(t, inv, pi)
 			p := newPause()
-			relief := start(r.ctx, r.reliefOf(r.pausedRelief(p), inv.ID))
+			unusedCreditRefund := start(r.ctx, r.unusedCreditRefundOf(r.pausedUnusedCreditRefund(p), inv.ID))
 			<-p.reached
 			w := start(r.ctx, writer)
 			waited := !w.finishedWithin(3 * time.Second)
 			close(p.release)
-			relief.wait(t, "relief")
+			unusedCreditRefund.wait(t, "refund")
 			w.wait(t, tc.name)
 			if waited && !tc.waits {
-				t.Errorf("%s waited for the relief, which holds no lock it needs", tc.name)
+				t.Errorf("%s waited for the refund, which holds no lock it needs", tc.name)
 			}
 		})
 	}
@@ -497,7 +500,7 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 	// on a top-up, against the writers that share its locks: each writer
 	// held while one runs, then it held at its number row while each writer
 	// runs. Each takes the customer's credit lock before the number row, as
-	// relief does; numbering first deadlocks with the payment of the
+	// the refund does; numbering first deadlocks with the payment of the
 	// customer's other top-up, which holds the credit lock and waits for the
 	// number row.
 	recorders := []struct {
@@ -511,20 +514,20 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 	}{
 		{"the Stripe refund recorder", nil, func(held *pause, _ domain.Invoice, pi, _ string) func(context.Context) error {
 			if held == nil {
-				return r.recorder(r.relief, pi)
+				return r.recorder(r.cnSvc, pi)
 			}
-			return r.recorder(r.pausedRelief(held), pi)
+			return r.recorder(r.pausedUnusedCreditRefund(held), pi)
 		}},
 		{"the dispute recorder", nil, func(held *pause, _ domain.Invoice, pi, _ string) func(context.Context) error {
 			if held == nil {
 				return r.loss(r.h.invStore, pi)
 			}
-			return r.loss(r.lossStore(r.pausedRelief(held)), pi)
+			return r.loss(r.lossStore(r.pausedUnusedCreditRefund(held)), pi)
 		}},
 		{"record-loss", r.unrecordedLoss, func(held *pause, inv domain.Invoice, _, disputeID string) func(context.Context) error {
 			store := r.h.invStore
 			if held != nil {
-				store = r.lossStore(r.pausedRelief(held))
+				store = r.lossStore(r.pausedUnusedCreditRefund(held))
 			}
 			return func(ctx context.Context) error {
 				_, err := store.RecordDisputeLoss(ctx, r.h.tenantID, inv.ID, disputeID)
@@ -533,9 +536,9 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 		}},
 		{"the linked create", func(t *testing.T, _ domain.Invoice, pi string) string { return r.flaggedRefund(t, pi) },
 			func(held *pause, inv domain.Invoice, pi, re string) func(context.Context) error {
-				svc := newCardReliefService(r.h, r.refunds)
+				svc := newCardUnusedCreditRefundService(r.h, r.refunds)
 				if held != nil {
-					svc = r.pausedRelief(held)
+					svc = r.pausedUnusedCreditRefund(held)
 				}
 				return r.linked(svc, inv, pi, re)
 			}},
@@ -577,15 +580,15 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 				r.expiredGrant(t)
 				return r.sweep
 			}},
-			{"a relief of the customer's other top-up", func(t *testing.T, _ domain.Invoice) func(context.Context) error {
+			{"an unused credit refund of the customer's other top-up", func(t *testing.T, _ domain.Invoice) func(context.Context) error {
 				other, _ := r.paidTopup(t)
-				return r.reliefOf(r.relief, other.ID)
+				return r.unusedCreditRefundOf(r.cnSvc, other.ID)
 			}},
 			// After a loss nothing more goes to the card, and a flagged refund
-			// or a loss without its note stops relief, so this relief may be
+			// or a loss without its note stops the refund, so this one may be
 			// refused, under the same locks.
-			{"a relief of the same top-up", func(t *testing.T, inv domain.Invoice) func(context.Context) error {
-				return refusalIsAnEnd(r.reliefOf(r.relief, inv.ID))
+			{"an unused credit refund of the same top-up", func(t *testing.T, inv domain.Invoice) func(context.Context) error {
+				return refusalIsAnEnd(r.unusedCreditRefundOf(r.cnSvc, inv.ID))
 			}},
 		} {
 			t.Run(rec.name+" held: "+tc.name, func(t *testing.T) {
@@ -612,9 +615,9 @@ func TestCommitRelief_LockOrder(t *testing.T) {
 		unpaid := r.h.createTopup(t, r.ctx, "USD", 9000, 10000)
 		r.expiredGrant(t)
 		writers := map[string]func(context.Context) error{
-			"relief":                   r.reliefOf(r.relief, inv.ID),
-			"relief of the other":      r.reliefOf(r.relief, other.ID),
-			"Stripe refund recorder":   r.recorder(r.relief, pi),
+			"refund":                   r.unusedCreditRefundOf(r.cnSvc, inv.ID),
+			"refund of the other":      r.unusedCreditRefundOf(r.cnSvc, other.ID),
+			"Stripe refund recorder":   r.recorder(r.cnSvc, pi),
 			"dispute recorder":         r.dispute(fmt.Sprintf("du_lock_burst_%d", round), pi, domain.DisputeWarningNeedsResponse, 0),
 			"loss of a third":          r.loss(r.h.invStore, lostPI),
 			"drawdown":                 r.drawdown(t),

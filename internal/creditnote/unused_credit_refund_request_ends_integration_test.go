@@ -28,7 +28,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// ledgerGranter is the production bridge from relief to the real credit
+// ledgerGranter is the production bridge from the refund to the real credit
 // ledger (api.creditGrantAdapter), restated here because that adapter is
 // unexported.
 type ledgerGranter struct{ svc *credit.Service }
@@ -41,31 +41,31 @@ func (g ledgerGranter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.T
 	grant, spendable, found, err := g.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(grant), spendable, found, err
 }
-func (g ledgerGranter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
-	res, err := g.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
+func (g ledgerGranter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
+	res, err := g.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
 	return res.RemainingAfterCents, err
 }
 
-// TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent: a refund
-// of a top-up's unused credit commits its credit note, with the credit taken
-// back, then asks Stripe for the refund. The request can end in between: its
-// client hangs up (a request with no Idempotency-Key gets the cancel), or the
-// route's time limit passes. The refund still reaches Stripe, once, and the
-// note records it as succeeded. On the request's context, the Stripe
-// credentials could not be read, nothing was sent, and the note recorded the
-// refund as failed.
+// TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent: a
+// refund of a top-up's unused credit commits its credit note, with the credit
+// taken back, then asks Stripe for the refund. The request can end in
+// between: its client hangs up (a request with no Idempotency-Key gets the
+// cancel), or the route's time limit passes. The refund still reaches Stripe,
+// once, and the note records it as succeeded. On the request's context, the
+// Stripe credentials could not be read, nothing was sent, and the note
+// recorded the refund as failed.
 //
 // The real Stripe refunder runs with Stripe's API stubbed. The request ends
 // as the refund starts reading the credentials, its first step after the
 // commit.
-func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.T) {
+func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	for _, c := range []struct {
 		name string
 		// request returns the request's context, and what ends it once the
-		// relief has committed.
+		// unused credit refund has committed.
 		request func() (context.Context, func())
 	}{
 		{"the client hangs up", func() (context.Context, func()) {
@@ -79,9 +79,9 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			tenantID := testutil.CreateTestTenant(t, db, "Relief request ends "+c.name)
+			tenantID := testutil.CreateTestTenant(t, db, "Unused credit refund request ends "+c.name)
 			if _, err := tenantstripe.NewStore(db).Upsert(auth.WithTenantID(ctx, tenantID), tenantstripe.UpsertInput{
-				TenantID: tenantID, Livemode: false, SecretKey: "sk_test_relief_ends", PublishableKey: "pk_test_relief_ends",
+				TenantID: tenantID, Livemode: false, SecretKey: "sk_test_unused_credit_refund_ends", PublishableKey: "pk_test_unused_credit_refund_ends",
 			}); err != nil {
 				t.Fatalf("store the Stripe key: %v", err)
 			}
@@ -92,7 +92,7 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			invStore := invoice.NewPostgresStore(db)
 			invStore.SetCommitFunder(credits)
 			invStore.SetInvoiceNumberer(settings)
-			cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_relief_ends", DisplayName: "Relief"})
+			cust, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_unused_credit_refund_ends", DisplayName: "Unused credit refund"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,7 +106,7 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			if err != nil {
 				t.Fatalf("create the top-up: %v", err)
 			}
-			if _, _, err := invStore.MarkPaidCardSettlementTransition(ctx, tenantID, topup.ID, "pi_relief_ends", time.Now().UTC(), 0, nil); err != nil {
+			if _, _, err := invStore.MarkPaidCardSettlementTransition(ctx, tenantID, topup.ID, "pi_unused_credit_refund_ends", time.Now().UTC(), 0, nil); err != nil {
 				t.Fatalf("pay the top-up by card: %v", err)
 			}
 
@@ -132,10 +132,10 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 			}
 			notes, err := svc.List(ctx, creditnote.ListFilter{TenantID: tenantID, InvoiceID: topup.ID})
 			if err != nil || len(notes) != 1 {
-				t.Fatalf("notes %v, err %v; want the one relief note", notes, err)
+				t.Fatalf("notes %v, err %v; want the one refund note", notes, err)
 			}
 			if rec.Code != http.StatusCreated {
-				t.Errorf("relief answered %d %s, want 201", rec.Code, rec.Body.String())
+				t.Errorf("refund answered %d %s, want 201", rec.Code, rec.Body.String())
 			}
 			keys := stripeAPI.keys()
 			if len(keys) != 1 || keys[0] != "hardcount_cn_"+notes[0].ID || notes[0].RefundStatus != domain.RefundSucceeded {
@@ -145,10 +145,10 @@ func TestCommitRelief_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *testing.
 	}
 }
 
-// endingCreds ends the request at the second read of the Stripe
-// credentials, then reads them on the context it was given. The first read
-// is relief's check that Stripe is connected, before anything changes; the
-// second is the refund's, after the commit.
+// endingCreds ends the request at the second read of the Stripe credentials,
+// then reads them on the context it was given. The first read is the refund's
+// check that Stripe is connected, before anything changes; the second is the
+// card refund's call, after the commit.
 type endingCreds struct {
 	inner payment.StripeCredentials
 	end   func()
@@ -184,7 +184,7 @@ func (a *refundsAPI) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"id":"re_relief_ends","object":"refund","amount":9000,"currency":"usd","status":"succeeded"}`)),
+		Body:       io.NopCloser(strings.NewReader(`{"id":"re_unused_credit_refund_ends","object":"refund","amount":9000,"currency":"usd","status":"succeeded"}`)),
 		Request:    req,
 	}, nil
 }

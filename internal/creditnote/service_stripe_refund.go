@@ -92,9 +92,9 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //  2. the invoice row is locked FOR NO KEY UPDATE, then the invoice's
 //     credit-note lock (playbook item 8), and the refund's row and every
 //     check below are read after them (the rule at the top of this file).
-//     Relief takes the two the other way round, the credit-note lock and
-//     then the row FOR KEY SHARE, and cannot deadlock with this: FOR KEY
-//     SHARE does not wait for FOR NO KEY UPDATE;
+//     An unused credit refund takes the two the other way round, the
+//     credit-note lock and then the row FOR KEY SHARE, and cannot deadlock
+//     with this: FOR KEY SHARE does not wait for FOR NO KEY UPDATE;
 //  3. one of the three paths below writes, chosen by what is read under
 //     the locks;
 //  4. the transaction commits. A note decideAndRecord issued then gets its
@@ -115,9 +115,9 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //     event it saw for the refund.
 //
 // The usage not invoiced yet, which a note on a top-up needs, is read before
-// the transaction. The invoice itself is never written. On a top-up, the
-// note's retirement of the credit it takes back is the only credit ledger
-// write. Nothing here emails the customer.
+// the transaction. The invoice itself is never written. On a top-up, taking
+// back the note's credit is the only credit ledger write. Nothing here emails
+// the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
 	if s.refunds == nil || s.piInvoices == nil || s.outbox == nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
@@ -489,7 +489,7 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 			if err != nil {
 				return domain.CreditNote{}, nil, err
 			}
-			cn.CommitRetiredCents = hold.takesBackFor(amount, room)
+			cn.CreditTakenBackCents = hold.takesBackFor(amount, room)
 		}
 		return cn, []domain.CreditNoteLineItem{line}, nil
 	})
@@ -837,18 +837,18 @@ var (
 		unrecorded: "If it replaces this refund, attach it to this credit note; otherwise record it or dismiss it. Then mark this refund as returned another way if it still is: that refund may be its money.",
 		inFlight:   "Wait for Stripe to settle it before you mark this refund as returned another way: it may be its money.",
 	}
-	blockRelief = blockedAction{
+	blockUnusedCreditRefund = blockedAction{
 		unrecorded: "Record it or dismiss it first, then refund the unused credit: that refund may already be this money.",
 		inFlight:   "Wait for Stripe to settle it, then refund the unused credit: that refund may already be this money.",
 	}
 )
 
 // refundBlockedByStripeRefund guards Retry refund, "returned another way" and
-// relief against refunding a customer twice (ADR-134): while the invoice has
-// a refund made in Stripe that is not settled yet (flagged for review, or
-// still in flight), the operator may have refunded by hand what the action
-// would send. The action is refused until that refund is recorded, attached
-// to a note, or dismissed.
+// an unused credit refund against refunding a customer twice (ADR-134): while
+// the invoice has a refund made in Stripe that is not settled yet (flagged
+// for review, or still in flight), the operator may have refunded by hand
+// what the action would send. The action is refused until that refund is
+// recorded, attached to a note, or dismissed.
 //
 // tx is the caller's transaction when it holds the credit-note lock, so the
 // read takes no second connection under it; nil reads on one of its own.

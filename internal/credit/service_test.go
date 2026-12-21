@@ -58,8 +58,9 @@ func (m *memStore) ListGrantSummaries(_ context.Context, tenantID, customerID st
 	return out, nil
 }
 
-// Relief-pair stubs: the in-tx relief path is proven against real
-// Postgres (commit_cn_relief tests); unit fakes don't model the credit lock.
+// Take-back pair stubs: the in-tx take-back path is proven against real
+// Postgres (the unused credit refund tests); unit fakes don't model the
+// credit lock.
 func (m *memStore) LockCommitGrantTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID string, _ time.Time) (commitGrantState, bool, error) {
 	for _, e := range m.entries {
 		if e.TenantID == tenantID && e.SourceInvoiceID == invoiceID && e.GrantKind == domain.GrantKindCommit {
@@ -74,7 +75,7 @@ func (m *memStore) ReadTopupGrantAndBalanceTx(ctx context.Context, _ *sql.Tx, te
 	return g, g.Remaining(), found, err
 }
 
-func (m *memStore) RetireForTopupNoteTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID, _, _ string, slice, _, _ int64, _ bool) (commitGrantState, error) {
+func (m *memStore) TakeBackForTopupNoteTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID, _, _ string, slice, _, _ int64, _ bool) (commitGrantState, error) {
 	for id, e := range m.entries {
 		if e.TenantID == tenantID && e.SourceInvoiceID == invoiceID && e.GrantKind == domain.GrantKindCommit {
 			if e.ConsumedCents+slice > e.AmountCents {
@@ -82,7 +83,7 @@ func (m *memStore) RetireForTopupNoteTx(_ context.Context, _ *sql.Tx, tenantID, 
 			}
 			e.ConsumedCents += slice
 			m.entries[id] = e
-			return commitGrantState{GrantID: e.ID, CustomerID: e.CustomerID, AmountCents: e.AmountCents, ConsumedCents: e.ConsumedCents, CNRetiredCents: slice}, nil
+			return commitGrantState{GrantID: e.ID, CustomerID: e.CustomerID, AmountCents: e.AmountCents, ConsumedCents: e.ConsumedCents, TakenBackByNotesCents: slice}, nil
 		}
 	}
 	return commitGrantState{}, fmt.Errorf("no commit grant for invoice %s", invoiceID)

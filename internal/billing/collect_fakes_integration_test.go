@@ -81,9 +81,9 @@ func (m *testInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string
 	return domain.NotifySent, nil
 }
 
-// cnGrantAdapter bridges credit.Service → creditnote.CreditGranter so a
-// commit relief takes back a top-up's credit (mirrors the
-// production creditGrantAdapter in internal/api/adapters.go).
+// cnGrantAdapter bridges credit.Service → creditnote.CreditGranter so an
+// unused credit refund takes back a top-up's credit (mirrors the production
+// creditGrantAdapter in internal/api/adapters.go).
 type cnGrantAdapter struct{ svc *credit.Service }
 
 func (a *cnGrantAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
@@ -95,8 +95,8 @@ func (a *cnGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx,
 	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(g), spendable, found, err
 }
-func (a *cnGrantAdapter) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
-	res, err := a.svc.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
+func (a *cnGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
+	res, err := a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
 	if err != nil {
 		return 0, err
 	}

@@ -1192,7 +1192,7 @@ func TestE2E_StripeRefund_OnATopupTakesBackItsCredit(t *testing.T) {
 	}
 	cn := notes[0]
 	if flowStr(cn, "status") != "issued" || flowInt(cn, "total_cents") != 4500 || flowInt(cn, "refund_amount_cents") != 4500 ||
-		flowStr(cn, "stripe_refund_id") != "re_topup" || cn["recorded_from_stripe"] != true || flowInt(cn, "commit_retired_cents") != 5000 {
+		flowStr(cn, "stripe_refund_id") != "re_topup" || cn["recorded_from_stripe"] != true || flowInt(cn, "credit_taken_back_cents") != 5000 {
 		t.Errorf("credit note = %v, want issued 4500 to the card, holding re_topup, taking back 5000 of credit", cn)
 	}
 	rows := f.refundRows(invID)

@@ -40,11 +40,11 @@ test('refund a top-up paid outside Stripe: all of its credit, returned another w
   await dialog.getByRole('button', { name: 'Refund $90.00' }).click()
   await expect(dialog).toBeHidden()
 
-  const notes = await api<{ data: { credit_note_number: string; total_cents: number; out_of_band_amount_cents: number; refund_amount_cents: number; commit_retired_cents: number }[] }>(
+  const notes = await api<{ data: { credit_note_number: string; total_cents: number; out_of_band_amount_cents: number; refund_amount_cents: number; credit_taken_back_cents: number }[] }>(
     'GET', `/credit-notes?invoice_id=${invoice.id}`)
   expect(notes.data).toHaveLength(1)
   const note = notes.data[0]
-  expect(note).toMatchObject({ total_cents: 9000, out_of_band_amount_cents: 9000, refund_amount_cents: 0, commit_retired_cents: 10000 })
+  expect(note).toMatchObject({ total_cents: 9000, out_of_band_amount_cents: 9000, refund_amount_cents: 0, credit_taken_back_cents: 10000 })
   await expect(page.getByText('Refund recorded')).toBeVisible()
   await expect(page.getByText(`${note.credit_note_number} records $90.00 as returned another way and takes back $100.00 of credit.`)).toBeVisible()
 
@@ -186,7 +186,7 @@ test('a refund whose answer was lost sends the same key from the dialog opened a
     keys.push(route.request().headers()['idempotency-key'])
     if (keys.length === 1) return route.abort('failed')
     await route.fulfill({ status: 201, json: failedRefundNote(invoice.id, customer.id, {
-      credit_note_number: 'CN-E2E-REFUND', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none', commit_retired_cents: 10000,
+      credit_note_number: 'CN-E2E-REFUND', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none', credit_taken_back_cents: 10000,
     }) })
   })
   let dialog = await openRefund(page, invoice.id)

@@ -38,7 +38,7 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	r := newLockRig(t)
 	store := invoice.NewPostgresStore(r.h.db)
 	store.SetOutboxEnqueuer(webhook.NewOutboxStore(r.h.db))
-	store.SetDisputeLossRecorder(r.relief)
+	store.SetDisputeLossRecorder(r.cnSvc)
 	at := time.Now().UTC().Truncate(time.Second)
 	record := func(du, pi string, status domain.DisputeStatus, eventAt time.Time) func(context.Context) error {
 		return func(ctx context.Context) error {
@@ -120,7 +120,7 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 					if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "This dispute is not lost") {
 						t.Errorf("record-loss: %v, want 409: This dispute is not lost", err)
 					}
-					if n := len(reliefNotes(t, r.ctx, r.relief, r.h.tenantID, inv.ID)); n != 0 {
+					if n := len(unusedCreditRefundNotes(t, r.ctx, r.cnSvc, r.h.tenantID, inv.ID)); n != 0 {
 						t.Errorf("%d credit notes, want none", n)
 					}
 				},

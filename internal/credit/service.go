@@ -246,33 +246,33 @@ func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// CommitReliefResult is the post-retire grant state the relief CN needs
-// for its event payload and response (ADR-080).
-type CommitReliefResult struct {
-	GrantID             string
-	RemainingAfterCents int64
-	CNRetiredCents      int64
+// TakeBackResult is the post-take-back grant state a credit note on the
+// top-up needs for its event payload and response (ADR-080).
+type TakeBackResult struct {
+	GrantID               string
+	RemainingAfterCents   int64
+	TakenBackByNotesCents int64
 }
 
-// RetireForTopupNoteTx retires `slice` credits from the commit
+// TakeBackForTopupNoteTx takes back `slice` credits from the commit
 // grant funded by invoiceID on the caller's credit-note tx (ADR-080). Loud on
 // a missing grant; bumps the telescoping anchor K. The ledger entry names the
 // credit note by its number, and a lost dispute's note as taking the credit
 // back (lostDispute).
-func (s *Service) RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (CommitReliefResult, error) {
-	g, err := s.store.RetireForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
+func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (TakeBackResult, error) {
+	g, err := s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
 	if err != nil {
-		return CommitReliefResult{}, err
+		return TakeBackResult{}, err
 	}
-	return CommitReliefResult{GrantID: g.GrantID, RemainingAfterCents: g.Remaining(), CNRetiredCents: g.CNRetiredCents}, nil
+	return TakeBackResult{GrantID: g.GrantID, RemainingAfterCents: g.Remaining(), TakenBackByNotesCents: g.TakenBackByNotesCents}, nil
 }
 
 // TopupGrant is a top-up's grant as a note on the top-up reads it, at the
 // note's instant.
 type TopupGrant struct {
-	GrantID        string
-	GrantedCents   int64 // G
-	CNRetiredCents int64 // K, the credit every note on the top-up took back
+	GrantID               string
+	GrantedCents          int64 // G
+	TakenBackByNotesCents int64 // K, the credit every note on the top-up took back
 	// LiveRemainingCents is what is left of the grant at the instant, 0 once
 	// it is past its expires_at, swept or not.
 	LiveRemainingCents int64
@@ -311,7 +311,7 @@ func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenant
 
 // topupGrant is the grant's state as a note on its top-up reads it.
 func topupGrant(st commitGrantState) TopupGrant {
-	g := TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, CNRetiredCents: st.CNRetiredCents, PendingDraw: st.PendingDraw}
+	g := TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDraw: st.PendingDraw}
 	if st.Live {
 		g.LiveRemainingCents = st.Remaining()
 	}

@@ -253,7 +253,7 @@ func (i Invoice) IsPaidTopup() bool {
 
 // PaidAndSucceeded reports whether the invoice is paid and its payment status
 // is succeeded: the paid test of the paths that record money given back
-// (relief, a refund made in Stripe and its linked create).
+// (an unused credit refund, a refund made in Stripe and its linked create).
 func (i Invoice) PaidAndSucceeded() bool {
 	return i.Status == InvoicePaid && i.PaymentStatus == PaymentSucceeded
 }

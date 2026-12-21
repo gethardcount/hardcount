@@ -54,7 +54,7 @@ func TestGrantSummary_SplitsDeductedFromUsed(t *testing.T) {
 	if g.ConsumedCents != 5000 || g.DeductedCents != 2000 {
 		t.Errorf("after deducting part of a grant: consumed=%d deducted=%d, want 5000 2000", g.ConsumedCents, g.DeductedCents)
 	}
-	if used := g.ConsumedCents - g.ExpiredCents - g.RetiredCents - g.DeductedCents; used != 3000 {
+	if used := g.ConsumedCents - g.ExpiredCents - g.TakenBackCents - g.DeductedCents; used != 3000 {
 		t.Errorf("used = %d, want 3000 (the invoice, not the deduction)", used)
 	}
 
@@ -63,9 +63,9 @@ func TestGrantSummary_SplitsDeductedFromUsed(t *testing.T) {
 		t.Fatalf("deduct 8000: %v", err)
 	}
 	m := byID()
-	if a := m[first.ID]; a.ConsumedCents != 10000 || a.DeductedCents != 7000 || a.ExpiredCents != 0 || a.RetiredCents != 0 {
-		t.Errorf("first grant consumed=%d deducted=%d expired=%d retired=%d, want 10000 7000 0 0",
-			a.ConsumedCents, a.DeductedCents, a.ExpiredCents, a.RetiredCents)
+	if a := m[first.ID]; a.ConsumedCents != 10000 || a.DeductedCents != 7000 || a.ExpiredCents != 0 || a.TakenBackCents != 0 {
+		t.Errorf("first grant consumed=%d deducted=%d expired=%d taken back=%d, want 10000 7000 0 0",
+			a.ConsumedCents, a.DeductedCents, a.ExpiredCents, a.TakenBackCents)
 	}
 	if b := m[second.ID]; b.ConsumedCents != 3000 || b.DeductedCents != 3000 {
 		t.Errorf("second grant consumed=%d deducted=%d, want 3000 3000", b.ConsumedCents, b.DeductedCents)
@@ -76,11 +76,11 @@ func TestGrantSummary_SplitsDeductedFromUsed(t *testing.T) {
 		t.Fatalf("balance: %v", err)
 	}
 	if bal.TotalGranted != 15000 || bal.TotalUsed != 3000 || bal.TotalDeducted != 10000 ||
-		bal.TotalExpired != 0 || bal.TotalRetired != 0 || bal.BalanceCents != 2000 {
-		t.Errorf("balance = %+v, want granted 15000 used 3000 deducted 10000 expired 0 retired 0 balance 2000", bal)
+		bal.TotalExpired != 0 || bal.TotalTakenBack != 0 || bal.BalanceCents != 2000 {
+		t.Errorf("balance = %+v, want granted 15000 used 3000 deducted 10000 expired 0 taken back 0 balance 2000", bal)
 	}
-	if got := bal.TotalUsed + bal.TotalExpired + bal.TotalRetired + bal.TotalDeducted + bal.BalanceCents; got != bal.TotalGranted {
-		t.Errorf("used+expired+retired+deducted+balance = %d, want granted %d", got, bal.TotalGranted)
+	if got := bal.TotalUsed + bal.TotalExpired + bal.TotalTakenBack + bal.TotalDeducted + bal.BalanceCents; got != bal.TotalGranted {
+		t.Errorf("used+expired+taken back+deducted+balance = %d, want granted %d", got, bal.TotalGranted)
 	}
 
 	// The tenant-wide list carries the same totals.
@@ -88,7 +88,7 @@ func TestGrantSummary_SplitsDeductedFromUsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list balances: %v", err)
 	}
-	if len(all) != 1 || all[0].TotalDeducted != 10000 || all[0].TotalRetired != 0 {
-		t.Errorf("list balances = %+v, want one row with deducted 10000 retired 0", all)
+	if len(all) != 1 || all[0].TotalDeducted != 10000 || all[0].TotalTakenBack != 0 {
+		t.Errorf("list balances = %+v, want one row with deducted 10000 taken back 0", all)
 	}
 }

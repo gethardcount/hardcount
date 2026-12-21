@@ -15,17 +15,17 @@ import (
 )
 
 // Every credit note on a paid top-up takes back the unused credit the money
-// it records paid for. Relief works out the cash from the credit; a note for
-// money that went back outside Hardcount (a refund made in Stripe, a lost
-// dispute) works out the credit from the cash. Relief, a recorded refund, a
-// lost dispute and the linked create run issueNoteTx, which makes these
-// steps, each needing the one before:
+// it records paid for. An unused credit refund works out the cash from the
+// credit; a note for money that went back outside Hardcount (a refund made in
+// Stripe, a lost dispute) works out the credit from the cash. The unused
+// credit refund, a recorded refund, a lost dispute and the linked create run
+// issueNoteTx, which makes these steps, each needing the one before:
 //
 //  1. under the invoice's credit-note lock, take the customer's credit lock
 //     and the grant (holdTopupGrantTx), and work out the note's total and
 //     the credit it takes back (topupHold);
 //  2. number the note, then insert it;
-//  3. issue the note and retire the credit on the same transaction.
+//  3. issue the note and take back the credit on the same transaction.
 //
 // The number row comes after the customer's lock, the order a top-up's
 // payment keeps (invoice FOR UPDATE, customer lock, number row): numbering
@@ -42,9 +42,9 @@ type topupHold struct {
 // holdTopupGrantTx takes the customer's credit lock and the top-up's grant
 // on tx, with the unused credit at the note's instant. It does not refuse
 // when an issued invoice is still to draw on the grant
-// (TopupGrant.PendingDraw); only relief refuses then. Money returned outside
-// Hardcount has already gone back, so the waiting invoice is charged to the
-// card instead.
+// (TopupGrant.PendingDraw); only an unused credit refund refuses then. Money
+// returned outside Hardcount has already gone back, so the waiting invoice is
+// charged to the card instead.
 func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {
 	g, spendable, found, err := s.credits.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, inv.ID, clock.Now(ctx))
 	if err != nil {
@@ -57,8 +57,8 @@ func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID str
 }
 
 // readTopupHoldTx is holdTopupGrantTx read with no lock, for the refund's
-// preview: a moment stale beside a draw, which relief reads again under its
-// locks.
+// preview: a moment stale beside a draw, which the refund reads again under
+// its locks.
 func (s *Service) readTopupHoldTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {
 	g, spendable, found, err := s.credits.TopupGrantAndBalanceTx(ctx, tx, tenantID, inv.ID, clock.Now(ctx))
 	if err != nil {
@@ -87,14 +87,14 @@ func errNoFundedGrant(inv domain.Invoice) error {
 
 // cashFor is the cash credit refunds at the price paid (topupNoteCash).
 func (h topupHold) cashFor(credit int64) int64 {
-	return topupNoteCash(h.grossPaid, h.GrantedCents, h.CNRetiredCents, credit)
+	return topupNoteCash(h.grossPaid, h.GrantedCents, h.TakenBackByNotesCents, credit)
 }
 
 // creditFor is the most credit cash buys back at the price paid: the largest
 // credit with cashFor(credit) <= cash, found by halving, since cashFor never
 // falls as credit grows.
 func (h topupHold) creditFor(cash int64) int64 {
-	lo, hi := int64(0), h.GrantedCents-h.CNRetiredCents
+	lo, hi := int64(0), h.GrantedCents-h.TakenBackByNotesCents
 	for lo < hi {
 		mid := lo + (hi-lo+1)/2
 		if h.cashFor(mid) <= cash {
@@ -130,12 +130,12 @@ func (h topupHold) takesBackFor(amount, room int64) int64 {
 	return h.takes(h.creditFor(amount), amount, room)
 }
 
-// issueNoteTx makes a note for relief, a recorded refund, a lost dispute or
-// the linked create, on tx. It calls build under the credit-note lock (on a
-// top-up, build takes the customer's lock); the store then numbers and
-// inserts the note build returned. It issues the note and retires the credit
-// it takes back from the top-up's grant (CommitRetiredCents). The caller
-// owns tx and writes the audit rows.
+// issueNoteTx makes a note for an unused credit refund, a recorded refund, a
+// lost dispute or the linked create, on tx. It calls build under the
+// credit-note lock (on a top-up, build takes the customer's lock); the store
+// then numbers and inserts the note build returned. It issues the note and
+// takes the credit back from the top-up's grant (CreditTakenBackCents). The
+// caller owns tx and writes the audit rows.
 func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
 	// A lost dispute's note is told apart by the dispute naming it, which
 	// happens after the insert, so the header's mark is carried here.
@@ -160,8 +160,8 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 		return domain.CreditNote{}, fmt.Errorf("credit note %s lost its issue CAS on the transaction that created it (impossible; investigate)", cn.ID)
 	}
 	cn.Status = domain.CreditNoteIssued
-	if cn.CommitRetiredCents > 0 {
-		if _, err := s.credits.RetireForTopupNoteTx(ctx, tx, tenantID, inv.ID, cn.ID, cn.CreditNoteNumber, cn.CommitRetiredCents, cn.TotalCents, inv.TotalAmountCents, cn.ReturnedByBank); err != nil {
+	if cn.CreditTakenBackCents > 0 {
+		if _, err := s.credits.TakeBackForTopupNoteTx(ctx, tx, tenantID, inv.ID, cn.ID, cn.CreditNoteNumber, cn.CreditTakenBackCents, cn.TotalCents, inv.TotalAmountCents, cn.ReturnedByBank); err != nil {
 			return domain.CreditNote{}, fmt.Errorf("take back the credit of credit note %s: %w", cn.CreditNoteNumber, err)
 		}
 	}
@@ -189,11 +189,12 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // return. It is the invoice's total, less the totals of its notes not voided,
 // less the refunds made in Stripe of its payment that no note holds
 // (card.StripeCents), in flight ones too, since they returned or may return
-// money. Relief, decide, the linked create, a recorded note's take-back on a
-// top-up and a lost dispute's note read it, from notes and card read under
-// the credit-note lock; DocumentsRoom reads it for the lost notice. The
-// invoice list's outside_return_unrecorded filter writes the same figure in
-// SQL (invoice/postgres.go): a change to one is a change to the other.
+// money. An unused credit refund, decide, the linked create, a recorded
+// note's take-back on a top-up and a lost dispute's note read it, from notes
+// and card read under the credit-note lock; DocumentsRoom reads it for the
+// lost notice. The invoice list's outside_return_unrecorded filter writes the
+// same figure in SQL (invoice/postgres.go): a change to one is a change to
+// the other.
 //
 // Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
 // and a refund of 40.00 made in Stripe that was dismissed, so no note holds
@@ -229,9 +230,10 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // under its credit-note lock: the card payment less the credit notes' card
 // refunds and the refunds made in Stripe that no note holds
 // (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
-// says the bank won a dispute on the payment. Relief then sends nothing to
-// the card (reliefSplit, sendable); a path that records a refund already
-// made (RecordStripeRefund, the linked create) still records it.
+// says the bank won a dispute on the payment. An unused credit refund then
+// sends nothing to the card (unusedCreditRefundSplit, sendable); a path that
+// records a refund already made (RecordStripeRefund, the linked create) still
+// records it.
 type cardRoom struct {
 	CardRefunds
 	lost       bool
@@ -325,7 +327,7 @@ func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tena
 			SubtotalCents:        total,
 			TotalCents:           total,
 			OutOfBandAmountCents: total,
-			CommitRetiredCents:   hold.takesBackFor(total, room),
+			CreditTakenBackCents: hold.takesBackFor(total, room),
 			Currency:             inv.Currency,
 			RefundStatus:         domain.RefundNone,
 			ReturnedByBank:       true,

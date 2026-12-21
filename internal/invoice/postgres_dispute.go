@@ -43,8 +43,8 @@ func scanDisputeDest(d *domain.InvoiceDispute) []any {
 //     A new one is matched by its PaymentIntent, which Hardcount ties to one
 //     invoice: the charge attempt's unique index, and every writer of the
 //     invoice's payment columns. FOR NO KEY UPDATE never waits for the FOR
-//     KEY SHARE a commit relief holds on the invoice
-//     (creditnote.CreateAndIssueCommitRelief); this transaction writes no
+//     KEY SHARE an unused credit refund holds on the invoice
+//     (creditnote.RefundUnusedCredit); this transaction writes no
 //     invoice column;
 //   - the snapshot is written only when it is newer than the row
 //     (InvoiceDispute.SupersededBy), so a redelivery or an older event that
@@ -425,8 +425,8 @@ func invoiceForPaymentIntentTx(ctx context.Context, tx *sql.Tx, paymentIntentID 
 // DisputesTx returns every dispute recorded on the invoice's payment
 // paymentIntentID, on the caller's tx, with no lock: a plain read, since a
 // FOR SHARE under the credit-note lock would cycle with the dispute recorder,
-// which writes its row before that lock. Relief, the card's figure and
-// "returned another way" read it under the credit-note lock.
+// which writes its row before that lock. An unused credit refund, the card's
+// figure and "returned another way" read it under the credit-note lock.
 func (s *PostgresStore) DisputesTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) ([]domain.InvoiceDispute, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT `+disputeCols+` FROM invoice_disputes WHERE invoice_id = $1 AND stripe_payment_intent_id = $2`, invoiceID, paymentIntentID)

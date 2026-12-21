@@ -1210,7 +1210,7 @@ above the threshold.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_retired": 500,
+      "total_taken_back": 500,
       "total_used": 6900
     },
     "live_balance": {
@@ -1253,7 +1253,7 @@ says why: `usage` (an invoice drew the credit), `expiry`, `adjustment` or
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_retired": 500,
+      "total_taken_back": 500,
       "total_used": 8000
     },
     "reason": "usage"
@@ -1285,7 +1285,7 @@ The settled credit balance in one currency went above zero again.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_retired": 500,
+      "total_taken_back": 500,
       "total_used": 8000
     }
   },
@@ -1326,7 +1326,7 @@ customer paid for up front.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_retired": 500,
+      "total_taken_back": 500,
       "total_used": 8000
     },
     "credit_note_id": "hc_cn_golden",

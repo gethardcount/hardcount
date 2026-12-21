@@ -65,7 +65,7 @@ func issuedMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
 		"customer_id":              cn.CustomerID,
 		"total_cents":              cn.TotalCents,
 		"out_of_band_amount_cents": cn.OutOfBandAmountCents,
-		"credit_taken_back_cents":  cn.CommitRetiredCents,
+		"credit_taken_back_cents":  cn.CreditTakenBackCents,
 		"reason":                   cn.Reason,
 		"currency":                 cn.Currency,
 	}
@@ -232,11 +232,11 @@ type CreditGranter interface {
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
 	// top-up funded and the customer's spendable balance in its currency at
 	// `at`, under the customer's credit lock.
-	// RetireForTopupNoteTx takes `slice` of the grant back for a note
+	// TakeBackForTopupNoteTx takes `slice` of the grant back for a note
 	// on the top-up, bumps K, names the note in the ledger entry, and queues
 	// credit.commit_retired, in the same tx.
 	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)
-	RetireForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (remainingAfter int64, err error)
+	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (remainingAfter int64, err error)
 	// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with
 	// no lock, for display (UnusedCredit) and the refund's preview.
 	TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)
@@ -245,9 +245,9 @@ type CreditGranter interface {
 // TopupGrant is a top-up's grant as a note on the top-up reads it, at the
 // note's instant (credit.TopupGrant).
 type TopupGrant struct {
-	GrantID        string
-	GrantedCents   int64 // G
-	CNRetiredCents int64 // K, the credit every note on the top-up took back
+	GrantID               string
+	GrantedCents          int64 // G
+	TakenBackByNotesCents int64 // K, the credit every note on the top-up took back
 	// LiveRemainingCents is what is left of the grant, 0 once past its
 	// expires_at, swept or not.
 	LiveRemainingCents int64
@@ -326,9 +326,9 @@ func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
 // the clock the server bills by; the default is the machine's.
 func (s *Service) SetClock(c clock.Clock) { s.clock = c }
 
-// SetUnbilledUsageReader wires the unbilled usage commit relief counts as
-// used. A setter because the billing engine that reads it is built with this
-// service. Relief refuses to run without it.
+// SetUnbilledUsageReader wires the unbilled usage an unused credit refund
+// counts as used. A setter because the billing engine that reads it is built
+// with this service. The refund refuses to run without it.
 func (s *Service) SetUnbilledUsageReader(r UnbilledUsageReader) { s.unbilled = r }
 
 // SetNumberGenerator wires the tenant's credit-note numbering. Every note
@@ -489,7 +489,7 @@ func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string
 			if err != nil {
 				return domain.CreditNote{}, nil, err
 			}
-			cn.CommitRetiredCents = hold.takesBackFor(subtotal, room)
+			cn.CreditTakenBackCents = hold.takesBackFor(subtotal, room)
 		}
 		// The note fits what the documents leave, which also counts the other
 		// refunds made in Stripe that no note holds. It is checked last, so a
@@ -517,7 +517,7 @@ func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string
 	// A note on a top-up also states the credit it took back.
 	facts := map[string]any{"stripe_refund_id": cn.StripeRefundID}
 	if inv.BillingReason == domain.BillingReasonTopup {
-		facts["credit_taken_back_cents"] = cn.CommitRetiredCents
+		facts["credit_taken_back_cents"] = cn.CreditTakenBackCents
 	}
 	if err := s.auditNoteTx(ctx, tx, domain.AuditActionCreate, cn, createdMetadata(cn, facts)); err != nil {
 		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
@@ -865,25 +865,25 @@ func hasBankReturn(notes []domain.CreditNote) bool {
 	return false
 }
 
-// CommitReliefInput is the operator's request to refund a paid top-up's
+// UnusedCreditRefundInput is the operator's request to refund a paid top-up's
 // unused credit. RefundUnusedCredit fills it from the path and body of
 // POST /v1/invoices/{id}/unused-credit/refund. It asks for credit; the cash
 // follows from the price the top-up was paid (topupNoteCash), never from
 // the operator.
-type CommitReliefInput struct {
+type UnusedCreditRefundInput struct {
 	InvoiceID string
-	// RetireCents is the credit to take back, at most the unused credit.
-	// RetireAll takes back all the unused credit instead, worked out inside
+	// CreditCents is the credit to take back, at most the unused credit.
+	// AllUnusedCredit takes back all the unused credit instead, worked out inside
 	// the transaction, so usage spent meanwhile makes the refund smaller
 	// instead of refused.
-	RetireCents int64
-	RetireAll   bool
-	Reason      string
+	CreditCents     int64
+	AllUnusedCredit bool
+	Reason          string
 	// RefundAmountCents and OutOfBandAmountCents split the cash between the
 	// card and money paid back another way. With neither, all of it goes to
 	// the card that paid, or out of band for a top-up paid another way
-	// (reliefSplit). None goes to the credit balance: that would give back
-	// the credit the refund takes.
+	// (unusedCreditRefundSplit). None goes to the credit balance: that would give
+	// back the credit the refund takes.
 	RefundAmountCents    *int64
 	OutOfBandAmountCents *int64
 }
@@ -910,21 +910,22 @@ func topupNoteCash(grossPaid, granted, k, r int64) int64 {
 	return f(k+r) - f(k)
 }
 
-// reliefReason is a relief note's reason when the operator gives none.
-const reliefReason = "Unused prepaid credit refunded"
+// unusedCreditRefundReason is an unused credit refund note's reason when the
+// operator gives none.
+const unusedCreditRefundReason = "Unused prepaid credit refunded"
 
 // unusedCredit is the credit a top-up still has to refund: what is left of its
-// grant at the relief's instant, but no more than the customer's spendable
+// grant at the refund's instant, but no more than the customer's spendable
 // balance less the usage no invoice has billed yet, since that usage has used
 // credit already. It leaves out tax and amounts due on unpaid invoices:
 // neither is credit already used. An invoice already issued that has not
-// drawn its credit yet would make the figure high, so relief refuses while
-// one is pending (TopupGrant.PendingDraw) instead of subtracting it.
+// drawn its credit yet would make the figure high, so the refund refuses
+// while one is pending (TopupGrant.PendingDraw) instead of subtracting it.
 func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 	return min(g.LiveRemainingCents, max(spendableCents-unbilledCents, 0))
 }
 
-// CreateAndIssueCommitRelief refunds a paid top-up's unused credit: it takes
+// RefundUnusedCredit refunds a paid top-up's unused credit: it takes
 // the credit out of the customer's balance and refunds the cash paid for it,
 // at the price paid per credit.
 //
@@ -937,32 +938,33 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 // reversal (RetryPendingCreditNoteTaxReversal).
 //
 // It takes back the unused credit, but no more than the payment's room pays
-// for (reliefCredit). The usage not invoiced yet is read before the
+// for (creditToTakeBack). The usage not invoiced yet is read before the
 // transaction. The grant, the spendable balance and whether an issued
 // invoice is still to draw on the grant (TopupGrant.PendingDraw) are read
 // under the customer's credit lock. The card gets no more than it has left
 // (cardRoom).
 //
-// Relief is refused while a chargeback is open, and while a refund made in
-// Stripe on the invoice is not settled (reliefMayRunTx). A chargeback opened
-// during the relief makes Stripe refuse the card refund, and "returned
-// another way" then ends it. No lock can close that race: Stripe opens the
-// dispute before its webhook reaches Hardcount.
+// An unused credit refund is refused while a chargeback is open, and while a
+// refund made in Stripe on the invoice is not settled
+// (unusedCreditRefundMayRunTx). A chargeback opened during the request makes
+// Stripe refuse the card refund, and "returned another way" then ends it. No
+// lock can close that race: Stripe opens the dispute before its webhook
+// reaches Hardcount.
 //
 // Lock order (issueNoteTx): the invoice's credit-note lock, the invoice row
 // FOR KEY SHARE, the customer's credit lock, then the tenant's number row.
 // The recorders of a refund made in Stripe take the invoice row FOR NO KEY
 // UPDATE before the credit-note lock, and the two orders cannot deadlock:
 // FOR KEY SHARE does not wait for FOR NO KEY UPDATE.
-func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID string, input CommitReliefInput) (domain.CreditNote, error) {
-	ctx, inv, unbilled, err := s.reliefPrecheck(ctx, tenantID, input)
+func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input UnusedCreditRefundInput) (domain.CreditNote, error) {
+	ctx, inv, unbilled, err := s.unusedCreditRefundPrecheck(ctx, tenantID, input)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
 	// Refuse a refund to the card while Stripe is not connected, before
 	// anything changes. Otherwise the note is issued and takes the credit
 	// back, and then its refund fails.
-	if reliefRefundsTheCard(input, inv) {
+	if refundGoesToTheCard(input, inv) {
 		if err := s.refunder.StripeConnected(ctx); err != nil {
 			return domain.CreditNote{}, err
 		}
@@ -977,7 +979,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 	defer cancel()
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("begin commit relief tx: %w", err)
+		return domain.CreditNote{}, fmt.Errorf("begin unused credit refund tx: %w", err)
 	}
 	defer postgres.Rollback(tx)
 
@@ -987,12 +989,12 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
-		plan, err := s.planReliefTx(ctx, tx, tenantID, inv, input, existing, hold)
+		plan, err := s.planUnusedCreditRefundTx(ctx, tx, tenantID, inv, input, existing, hold)
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
 		failedNotes, failedCents := failedCardRefunds(existing)
-		refund, oob, err := reliefSplit(input, inv, plan.x, plan.card, failedNotes, failedCents)
+		refund, oob, err := unusedCreditRefundSplit(input, inv, plan.x, plan.card, failedNotes, failedCents)
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
@@ -1001,7 +1003,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 		if err != nil {
 			return domain.CreditNote{}, nil, err
 		}
-		return reliefNote(inv, split, input.Reason, plan.taken, plan.x, refund, oob)
+		return unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.x, refund, oob)
 	})
 	if err != nil {
 		return domain.CreditNote{}, err
@@ -1018,7 +1020,7 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 	}
 
 	if err := tx.Commit(); err != nil {
-		return domain.CreditNote{}, fmt.Errorf("commit relief tx: %w", err)
+		return domain.CreditNote{}, fmt.Errorf("commit unused credit refund tx: %w", err)
 	}
 
 	// After the commit: the card refund, which only Retry refund sends again,
@@ -1026,19 +1028,19 @@ func (s *Service) CreateAndIssueCommitRelief(ctx context.Context, tenantID strin
 	return s.runPostIssueExternalLegs(ctx, tenantID, cn, inv)
 }
 
-// reliefPrecheck runs relief's checks before its transaction: the input,
-// the wiring, the invoice (a paid top-up), and the usage not invoiced yet,
-// which a note on a top-up counts as credit already used. It returns ctx
-// with the relief's instant set.
-func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input CommitReliefInput) (context.Context, domain.Invoice, int64, error) {
+// unusedCreditRefundPrecheck runs an unused credit refund's checks before its
+// transaction: the input, the wiring, the invoice (a paid top-up), and the
+// usage not invoiced yet, which a note on a top-up counts as credit already
+// used. It returns ctx with the refund's instant set.
+func (s *Service) unusedCreditRefundPrecheck(ctx context.Context, tenantID string, input UnusedCreditRefundInput) (context.Context, domain.Invoice, int64, error) {
 	if input.InvoiceID == "" {
 		return ctx, domain.Invoice{}, 0, errs.Required("invoice_id")
 	}
-	if !input.RetireAll && input.RetireCents <= 0 {
+	if !input.AllUnusedCredit && input.CreditCents <= 0 {
 		return ctx, domain.Invoice{}, 0, errs.Invalid("credit_cents", "credit_cents is not a positive amount of credit; send a positive amount, or set all_unused_credit.")
 	}
 	if s.numbers == nil || s.credits == nil || s.unbilled == nil {
-		return ctx, domain.Invoice{}, 0, fmt.Errorf("commit relief is not wired: it needs the number generator, the credit granter and the unbilled usage reader")
+		return ctx, domain.Invoice{}, 0, fmt.Errorf("the unused credit refund is not wired: it needs the number generator, the credit granter and the unbilled usage reader")
 	}
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
 
@@ -1066,16 +1068,17 @@ func (s *Service) reliefPrecheck(ctx context.Context, tenantID string, input Com
 	}
 	unbilled, err := s.UnbilledUsageCents(ctx, tenantID, inv)
 	if err != nil {
-		return ctx, domain.Invoice{}, 0, fmt.Errorf("read unbilled usage for commit relief: %w", err)
+		return ctx, domain.Invoice{}, 0, fmt.Errorf("read unbilled usage for the unused credit refund: %w", err)
 	}
 	return ctx, inv, unbilled, nil
 }
 
-// reliefPlan is what a relief would do, as far as planReliefTx got: the
-// grant and the card it read, the room the payment's documents leave, and
-// the credit it takes back (taken) for its cash (x). haveRoom says room was
-// worked out: before that, room 0 would read as a payment returned in full.
-type reliefPlan struct {
+// unusedCreditRefundPlan is what an unused credit refund would do, as far as
+// planUnusedCreditRefundTx got: the grant and the card it read, the room the
+// payment's documents leave, and the credit it takes back (taken) for its
+// cash (x). haveRoom says room was worked out: before that, room 0 would read
+// as a payment returned in full.
+type unusedCreditRefundPlan struct {
 	hold     topupHold
 	card     cardRoom
 	room     int64
@@ -1083,17 +1086,17 @@ type reliefPlan struct {
 	haveRoom bool
 }
 
-// planReliefTx runs relief's steps on tx: the dispute and unsettled-refund
-// guards, the card, the pending draw, the documents' room, the unrecorded
-// loss, and the credit and cash. hold is the top-up's grant, which relief
-// reads under its locks and the preview with none. Relief takes that hold
-// (the customer's credit lock) before these reads, not after the card: no
-// new lock and fresher reads, but a refusal for an open dispute waits for
-// the customer's lock. It returns the plan as far as it got
-// and the first refusal.
-func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CommitReliefInput, existing []domain.CreditNote, hold topupHold) (reliefPlan, error) {
-	plan := reliefPlan{hold: hold}
-	if err := s.reliefMayRunTx(ctx, tx, tenantID, inv); err != nil {
+// planUnusedCreditRefundTx runs an unused credit refund's steps on tx: the
+// dispute and unsettled-refund guards, the card, the pending draw, the
+// documents' room, the unrecorded loss, and the credit and cash. hold is the
+// top-up's grant, which the refund reads under its locks and the preview with
+// none. The refund takes that hold (the customer's credit lock) before these
+// reads, not after the card: no new lock and fresher reads, but a refusal for
+// an open dispute waits for the customer's lock. It returns the plan as far
+// as it got and the first refusal.
+func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input UnusedCreditRefundInput, existing []domain.CreditNote, hold topupHold) (unusedCreditRefundPlan, error) {
+	plan := unusedCreditRefundPlan{hold: hold}
+	if err := s.unusedCreditRefundMayRunTx(ctx, tx, tenantID, inv); err != nil {
 		return plan, err
 	}
 	card, err := s.cardRoomTx(ctx, tx, inv, "")
@@ -1111,50 +1114,51 @@ func (s *Service) planReliefTx(ctx context.Context, tx *sql.Tx, tenantID string,
 	if err := s.lossRecordedFirstTx(ctx, tx, inv, plan.room); err != nil {
 		return plan, err
 	}
-	plan.taken, plan.x, err = reliefCredit(input, plan.hold, plan.room, inv.Currency)
+	plan.taken, plan.x, err = creditToTakeBack(input, plan.hold, plan.room, inv.Currency)
 	return plan, err
 }
 
-// PreviewCommitRelief works out what a relief of the top-up's unused credit
-// would do, by relief's own steps (reliefPrecheck, planReliefTx, reliefSplit)
-// on one read-only transaction that reads the grant with no lock. It proposes
-// a split, which the dashboard sends with the relief: the card gets the
-// refund up to what it can take, and the rest is returned another way. When
-// relief would refuse, Refused holds relief's code and message, and the
-// figures are those relief had worked out before it refused.
-// errs.ErrNotFound when there is no such invoice.
-func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID string, ask domain.TopupRefundAsk) (domain.TopupRefundPreview, error) {
-	input := CommitReliefInput{InvoiceID: invoiceID, RetireAll: ask.RetireAll, RetireCents: ask.RetireCents}
-	ctx, inv, unbilled, err := s.reliefPrecheck(ctx, tenantID, input)
+// PreviewUnusedCreditRefund works out what a refund of the top-up's unused
+// credit would do, by the refund's own steps (unusedCreditRefundPrecheck,
+// planUnusedCreditRefundTx, unusedCreditRefundSplit) on one read-only
+// transaction that reads the grant with no lock. It proposes a split, which
+// the dashboard sends with the request: the card gets the refund up to what
+// it can take, and the rest is returned another way. When the refund would
+// refuse, Refused holds its code and message, and the figures are those the
+// refund had worked out before it refused. errs.ErrNotFound when there is no
+// such invoice.
+func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID, invoiceID string, ask domain.UnusedCreditRefundAsk) (domain.UnusedCreditRefundPreview, error) {
+	input := UnusedCreditRefundInput{InvoiceID: invoiceID, AllUnusedCredit: ask.AllUnusedCredit, CreditCents: ask.CreditCents}
+	ctx, inv, unbilled, err := s.unusedCreditRefundPrecheck(ctx, tenantID, input)
 	if err != nil {
-		return refusedPreview(domain.TopupRefundPreview{}, err)
+		return refusedPreview(domain.UnusedCreditRefundPreview{}, err)
 	}
 	if s.refunds == nil {
-		return domain.TopupRefundPreview{}, fmt.Errorf("the refund preview is not wired: it needs the Stripe-refund store (call SetStripeRefundRecording)")
+		return domain.UnusedCreditRefundPreview{}, fmt.Errorf("the refund preview is not wired: it needs the Stripe-refund store (call SetStripeRefundRecording)")
 	}
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {
-		return domain.TopupRefundPreview{}, err
+		return domain.UnusedCreditRefundPreview{}, err
 	}
 	defer postgres.Rollback(tx)
 	// Read-only after the tenant setting: Postgres refuses any write or row
-	// lock a step of relief's might take here. It does not refuse the
+	// lock a step of the refund's might take here. It does not refuse the
 	// customer's credit lock, an advisory lock. So the preview reads the
 	// grant with readTopupHoldTx, never holdTopupGrantTx, which takes that
 	// lock and would make the preview wait for the customer's ledger writers.
 	if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ ONLY`); err != nil {
-		return domain.TopupRefundPreview{}, err
+		return domain.UnusedCreditRefundPreview{}, err
 	}
 	existing, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
-		return domain.TopupRefundPreview{}, err
+		return domain.UnusedCreditRefundPreview{}, err
 	}
 	hold, err := s.readTopupHoldTx(ctx, tx, tenantID, inv, unbilled)
 	if err != nil {
-		return domain.TopupRefundPreview{}, err
+		return domain.UnusedCreditRefundPreview{}, err
 	}
-	plan, err := s.planReliefTx(ctx, tx, tenantID, inv, input, existing, hold)
-	p := domain.TopupRefundPreview{
+	plan, err := s.planUnusedCreditRefundTx(ctx, tx, tenantID, inv, input, existing, hold)
+	p := domain.UnusedCreditRefundPreview{
 		Currency:          inv.Currency,
 		PaidByCard:        inv.HasCardPayment(),
 		UnusedCreditCents: plan.hold.unused,
@@ -1163,7 +1167,7 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 	}
 	if plan.haveRoom {
 		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
-		// x is 0 when relief refused before working out the cash.
+		// x is 0 when the refund refused before working out the cash.
 		p.TakesAll = plan.x > 0 && usesUpRoom(plan.x, plan.room)
 	}
 	if err == nil {
@@ -1172,10 +1176,10 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 		split := input
 		split.RefundAmountCents, split.OutOfBandAmountCents = &card, &oob
 		failedNotes, failedCents := failedCardRefunds(existing)
-		p.RefundAmountCents, p.OutOfBandAmountCents, err = reliefSplit(split, inv, plan.x, plan.card, failedNotes, failedCents)
+		p.RefundAmountCents, p.OutOfBandAmountCents, err = unusedCreditRefundSplit(split, inv, plan.x, plan.card, failedNotes, failedCents)
 	}
 	// A split that refunds the card is refused while Stripe is not
-	// connected, as relief refuses it. Asked once the transaction has ended,
+	// connected, as the refund refuses it. Asked once the transaction has ended,
 	// so the read of the keys holds no second connection.
 	postgres.Rollback(tx)
 	if err == nil && p.RefundAmountCents > 0 {
@@ -1184,14 +1188,14 @@ func (s *Service) PreviewCommitRelief(ctx context.Context, tenantID, invoiceID s
 	return refusedPreview(p, err)
 }
 
-// refusedPreview puts a refusal relief would answer on the preview, with
-// relief's code and sentence; any other error is the preview's own.
-func refusedPreview(p domain.TopupRefundPreview, err error) (domain.TopupRefundPreview, error) {
+// refusedPreview puts a refusal the unused credit refund would answer on the
+// preview, with its code and sentence; any other error is the preview's own.
+func refusedPreview(p domain.UnusedCreditRefundPreview, err error) (domain.UnusedCreditRefundPreview, error) {
 	if err == nil {
 		return p, nil
 	}
 	if !errors.Is(err, errs.ErrInvalidState) && !errors.Is(err, errs.ErrValidation) {
-		return domain.TopupRefundPreview{}, err
+		return domain.UnusedCreditRefundPreview{}, err
 	}
 	code := errs.Code(err)
 	switch {
@@ -1210,14 +1214,15 @@ func refusedPreview(p domain.TopupRefundPreview, err error) (domain.TopupRefundP
 	return p, nil
 }
 
-// reliefMayRunTx refuses a relief while the customer's bank holds a
-// chargeback on the payment (an appeal included), and while a refund made in
-// Stripe on the invoice is not settled: that refund may be this money
-// (ADR-134, no path refunds a customer twice). A lost dispute does not stop
-// it: the note's room and the card's say what is left. The dispute read is a
-// plain read: FOR SHARE here, under the credit-note lock, would cycle with
-// the dispute recorder, which writes its row before that lock.
-func (s *Service) reliefMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
+// unusedCreditRefundMayRunTx refuses an unused credit refund while the
+// customer's bank holds a chargeback on the payment (an appeal included), and
+// while a refund made in Stripe on the invoice is not settled: that refund
+// may be this money (ADR-134, no path refunds a customer twice). A lost
+// dispute does not stop it: the note's room and the card's say what is left.
+// The dispute read is a plain read: FOR SHARE here, under the credit-note
+// lock, would cycle with the dispute recorder, which writes its row before
+// that lock.
+func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	open, _, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
 	if err != nil {
 		return err
@@ -1225,14 +1230,14 @@ func (s *Service) reliefMayRunTx(ctx context.Context, tx *sql.Tx, tenantID strin
 	if open {
 		return errs.InvalidState("The customer's bank is disputing this payment, so it can't be refunded while the dispute is open; answer the dispute in Stripe, and refund the unused credit if you win.").WithCode("payment_disputed")
 	}
-	return s.refundBlockedByStripeRefund(ctx, tx, tenantID, inv.ID, blockRelief)
+	return s.refundBlockedByStripeRefund(ctx, tx, tenantID, inv.ID, blockUnusedCreditRefund)
 }
 
-// lossRecordedFirstTx refuses a relief while a dispute the bank won on the
-// payment has no credit note and record-loss can still write one (the loss
-// takes credit back, and the documents have room): relief paid out of band
-// would record a payment nobody made, and record-loss could then write a
-// second note for the same money.
+// lossRecordedFirstTx refuses an unused credit refund while a dispute the
+// bank won on the payment has no credit note and record-loss can still write
+// one (the loss takes credit back, and the documents have room): a refund
+// paid out of band would record a payment nobody made, and record-loss could
+// then write a second note for the same money.
 func (s *Service) lossRecordedFirstTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, room int64) error {
 	if room <= 0 || inv.StripePaymentIntentID == "" {
 		return nil
@@ -1251,14 +1256,14 @@ func (s *Service) lossRecordedFirstTx(ctx context.Context, tx *sql.Tx, inv domai
 	return nil
 }
 
-// reliefCredit works out the credit a relief takes back and the cash it
-// refunds. It takes the credit asked for, or with retire_all the most it
-// can: the smaller of the unused credit and the credit that room pays for.
-// room is the cash the payment has left to return (documentsRoom). A note
-// that returns the last of room takes all the unused credit
-// (topupHold.takes), so a retire_cents that would take more than it asked
-// for is refused, and the operator sends retire_all instead.
-func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency string) (r, x int64, err error) {
+// creditToTakeBack works out the credit an unused credit refund takes back
+// and the cash it refunds. It takes the credit asked for, or with
+// all_unused_credit the most it can: the smaller of the unused credit and the
+// credit that room pays for. room is the cash the payment has left to return
+// (documentsRoom). A note that returns the last of room takes all the unused
+// credit (topupHold.takes), so a credit_cents that would take more than it
+// asked for is refused, and the operator sends all_unused_credit instead.
+func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64, currency string) (r, x int64, err error) {
 	amount := func(cents int64) string { return moneyText(cents, currency) }
 	if room <= 0 {
 		return 0, 0, errs.InvalidState("This payment has already been returned in full.")
@@ -1267,8 +1272,8 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 		return 0, 0, errs.InvalidState("This top-up has no unused credit: it is used, expired or already refunded.")
 	}
 	most := min(hold.unused, hold.creditFor(room))
-	r = input.RetireCents
-	if input.RetireAll {
+	r = input.CreditCents
+	if input.AllUnusedCredit {
 		r = most
 	}
 	switch {
@@ -1290,9 +1295,9 @@ func reliefCredit(input CommitReliefInput, hold topupHold, room int64, currency 
 		return 0, 0, errs.Invalid("credit_cents", "That much credit refunds less than one cent at the price paid; refund more credit at once.")
 	}
 	taken := hold.takes(r, x, room)
-	if !input.RetireAll && taken > r {
+	if !input.AllUnusedCredit && taken > r {
 		// The figures go with the refusal, so the preview can answer
-		// takes_all and the cash (refund_cents) retire_all would refund.
+		// takes_all and the cash (refund_cents) all_unused_credit would refund.
 		return taken, x, errs.Invalid("credit_cents", fmt.Sprintf(
 			"This refund returns the last of the payment, so it takes all %s of unused credit; send all_unused_credit.", amount(taken)))
 	}
@@ -1311,13 +1316,13 @@ func failedCardRefunds(notes []domain.CreditNote) (numbers []string, cents int64
 	return numbers, cents
 }
 
-// reliefRefundsTheCard reports whether a relief sends money to the card,
-// read from its request as reliefSplit splits it:
-//   - never on a top-up not paid by card (reliefSplit refuses
+// refundGoesToTheCard reports whether an unused credit refund sends money to
+// the card, read from its request as unusedCreditRefundSplit splits it:
+//   - never on a top-up not paid by card (unusedCreditRefundSplit refuses
 //     refund_amount_cents there);
 //   - refund_amount_cents above zero, when it is sent;
 //   - otherwise all of it, unless out_of_band_amount_cents is sent.
-func reliefRefundsTheCard(input CommitReliefInput, inv domain.Invoice) bool {
+func refundGoesToTheCard(input UnusedCreditRefundInput, inv domain.Invoice) bool {
 	switch {
 	case !inv.HasCardPayment():
 		return false
@@ -1328,12 +1333,13 @@ func reliefRefundsTheCard(input CommitReliefInput, inv domain.Invoice) bool {
 	}
 }
 
-// reliefSplit allocates a relief's cash x over its two channels, the card and
-// money paid back another way: the credit balance is never one, since paying
-// a relief into it would give back the credit it takes. With no split given,
-// all of it goes to the card that paid, or out of band for a top-up paid
-// another way. The card gets no more than card has left.
-func reliefSplit(input CommitReliefInput, inv domain.Invoice, x int64, card cardRoom, failedNotes []string, failedCents int64) (refund, oob int64, err error) {
+// unusedCreditRefundSplit allocates an unused credit refund's cash x over its
+// two channels, the card and money paid back another way: the credit balance
+// is never one, since paying the refund into it would give back the credit it
+// takes. With no split given, all of it goes to the card that paid, or out of
+// band for a top-up paid another way. The card gets no more than card has
+// left.
+func unusedCreditRefundSplit(input UnusedCreditRefundInput, inv domain.Invoice, x int64, card cardRoom, failedNotes []string, failedCents int64) (refund, oob int64, err error) {
 	amount := func(cents int64) string { return moneyText(cents, inv.Currency) }
 	if input.RefundAmountCents == nil && input.OutOfBandAmountCents == nil {
 		if inv.HasCardPayment() {
@@ -1380,14 +1386,14 @@ func reliefSplit(input CommitReliefInput, inv domain.Invoice, x int64, card card
 		amount(card.refundable), amount(refund)))
 }
 
-// reliefNote is the note a relief writes, not numbered yet: r credit taken
-// back for x cash, refund of it to the card and oob paid back another way.
-// x is net plus the top-up's tax on it (split, from noteTaxTx), since the
-// top-up's price per credit includes its tax.
-func reliefNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
+// unusedCreditRefundNote is the note an unused credit refund writes, not
+// numbered yet: r credit taken back for x cash, refund of it to the card and
+// oob paid back another way. x is net plus the top-up's tax on it (split,
+// from noteTaxTx), since the top-up's price per credit includes its tax.
+func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		reason = reliefReason
+		reason = unusedCreditRefundReason
 	}
 	header := domain.CreditNote{
 		InvoiceID:            inv.ID,
@@ -1400,7 +1406,7 @@ func reliefNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, 
 		TotalCents:           x,
 		RefundAmountCents:    refund,
 		OutOfBandAmountCents: oob,
-		CommitRetiredCents:   r,
+		CreditTakenBackCents: r,
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,
 	}
@@ -1413,11 +1419,11 @@ func reliefNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, 
 	return header, []domain.CreditNoteLineItem{line}, nil
 }
 
-// pendingDrawRefusal refuses a relief while invoice d is still to draw on the
-// credit, with the one way out its state leaves the operator: finalize or
-// void a draft, or wait for the collection pass that draws a queued invoice.
-// A period's invoice is numbered when it is made, drafts included; only a
-// top-up's draft has no number.
+// pendingDrawRefusal refuses an unused credit refund while invoice d is still
+// to draw on the credit, with the one way out its state leaves the operator:
+// finalize or void a draft, or wait for the collection pass that draws a
+// queued invoice. A period's invoice is numbered when it is made, drafts
+// included; only a top-up's draft has no number.
 func pendingDrawRefusal(d domain.PendingCreditDraw) error {
 	if d.Status == domain.InvoiceDraft {
 		period := domain.FormatInclusivePeriod(d.PeriodStart, d.PeriodEnd, domain.LoadLocationOrUTC(d.Timezone))
@@ -1468,10 +1474,10 @@ func (s *Service) paymentLost(ctx context.Context, tenantID string, inv domain.I
 	return lost, err
 }
 
-// stepsBudget bounds a linked note's create and tax reversal, and a relief's
-// transaction and refund, each run on a ctx their caller cannot cancel. A
-// linked note takes it before the create, and a relief before its
-// transaction: a unit that calls Stripe between its
+// stepsBudget bounds a linked note's create and tax reversal, and an unused
+// credit refund's transaction and refund, each run on a ctx their caller
+// cannot cancel. A linked note takes it before the create, and an unused
+// credit refund before its transaction: a unit that calls Stripe between its
 // transactions takes one steps budget before its first transaction
 // (docs/dev/code-standard.md). 5 minutes is above three Stripe calls at their
 // limit, so a call that can still succeed is not cut.
@@ -1541,13 +1547,13 @@ func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.Credi
 }
 
 // runPostIssueExternalLegs makes the two Stripe calls that follow a note's
-// issue, after its transaction commits: the card refund of a relief's note
-// (sendIssueRefund), and the tax reversal (reverseNoteTax). It writes each
-// result to the note. A crash after the commit leaves the tax reversal to
-// RetryPendingCreditNoteTaxReversal. Nothing retries the refund by itself:
-// the note keeps the refund status last written, which the needs-attention
-// list shows, and only Retry refund sends it. It returns the note as stored
-// after both calls.
+// issue, after its transaction commits: the card refund of an unused credit
+// refund's note (sendIssueRefund), and the tax reversal (reverseNoteTax). It
+// writes each result to the note. A crash after the commit leaves the tax
+// reversal to RetryPendingCreditNoteTaxReversal. Nothing retries the refund
+// by itself: the note keeps the refund status last written, which the
+// needs-attention list shows, and only Retry refund sends it. It returns the
+// note as stored after both calls.
 func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID string, cn domain.CreditNote, inv domain.Invoice) (domain.CreditNote, error) {
 	s.sendIssueRefund(ctx, tenantID, cn, inv)
 
@@ -1574,13 +1580,13 @@ func (s *Service) runPostIssueExternalLegs(ctx context.Context, tenantID string,
 	return s.store.Get(rctx, tenantID, cn.ID)
 }
 
-// sendIssueRefund asks Stripe for the card refund of a relief's note, under
-// issueRefundKey, once its issue commits: a transaction makes no network
-// call. A linked or recorded note holds its refund from the insert, so skips
-// this. Relief refuses a card part on an invoice not paid by card, and
-// HasCardPayment keeps this from calling Stripe without a payment. The
-// status is written at once: a failed or unknown refund then waits for
-// Retry refund, and a pending one for its webhook.
+// sendIssueRefund asks Stripe for the card refund of an unused credit
+// refund's note, under issueRefundKey, once its issue commits: a transaction
+// makes no network call. A linked or recorded note holds its refund from the
+// insert, so skips this. An unused credit refund refuses a card part on an
+// invoice not paid by card, and HasCardPayment keeps this from calling Stripe
+// without a payment. The status is written at once: a failed or unknown
+// refund then waits for Retry refund, and a pending one for its webhook.
 func (s *Service) sendIssueRefund(ctx context.Context, tenantID string, cn domain.CreditNote, inv domain.Invoice) {
 	if inv.PaymentStatus != domain.PaymentSucceeded || cn.RefundAmountCents <= 0 || cn.StripeRefundID != "" || !inv.HasCardPayment() {
 		return
@@ -2033,10 +2039,10 @@ func markableRefund(cn domain.CreditNote) error {
 // MarkRefundReturnedAnotherWay records that the customer has the money of a
 // failed card refund by another way than Stripe: the operator paid it back
 // outside Stripe, or the customer's bank returned it in a dispute the
-// operator lost. The refund
-// moves to out_of_band, where nothing retries it, and the note's refund is no
-// longer failed. It is the end of a failed refund for a relief and an
-// ordinary note alike, since an issued note cannot be voided.
+// operator lost. The refund moves to out_of_band, where nothing retries it,
+// and the note's refund is no longer failed. It is the end of a failed card
+// refund for an unused credit refund's note and an ordinary note alike, since
+// an issued note cannot be voided.
 //
 // It is allowed only while the refund is failed (Retry refund claims a
 // failed refund before it calls Stripe, so the two never both land), and is

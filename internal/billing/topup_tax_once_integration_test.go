@@ -56,7 +56,7 @@ func buyTopup(t *testing.T, ctx context.Context, svc *invoice.Service, tenantID,
 	return paid
 }
 
-func newReliefService(db *postgres.DB, invStore *invoice.PostgresStore, creditSvc *credit.Service, settings *tenant.SettingsStore) *creditnote.Service {
+func newUnusedCreditRefundService(db *postgres.DB, invStore *invoice.PostgresStore, creditSvc *credit.Service, settings *tenant.SettingsStore) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(db)
 	svc := creditnote.NewService(cnStore, invStore, nil, &cnGrantAdapter{creditSvc})
 	svc.SetNumberGenerator(settings)
@@ -65,8 +65,8 @@ func newReliefService(db *postgres.DB, invStore *invoice.PostgresStore, creditSv
 	return svc
 }
 
-// noUnbilledUsage is the unbilled usage these reliefs count: none, since no
-// relief here runs while usage waits to be invoiced.
+// noUnbilledUsage is the unbilled usage these refunds count: none, since no
+// refund here runs while usage waits to be invoiced.
 type noUnbilledUsage struct{}
 
 func (noUnbilledUsage) UnbilledUsage(context.Context, string, string) (map[string]int64, error) {
@@ -140,13 +140,13 @@ func TestCommitTax_PurchaseTaxed_UsageUntaxed_E2E(t *testing.T) {
 
 	// 3. Refunding the unused credit gives back its share of the payment,
 	// tax included: 8000 of 10000 credit is 80% of 9900.
-	cn, err := newReliefService(lf.db, lf.invStore, lf.creditSvc, lf.settings).CreateAndIssueCommitRelief(ctx, lf.tenantID, creditnote.CommitReliefInput{
-		InvoiceID: purchase.ID, RetireAll: true, Reason: "unused credit",
+	cn, err := newUnusedCreditRefundService(lf.db, lf.invStore, lf.creditSvc, lf.settings).RefundUnusedCredit(ctx, lf.tenantID, creditnote.UnusedCreditRefundInput{
+		InvoiceID: purchase.ID, AllUnusedCredit: true, Reason: "unused credit",
 	})
 	if err != nil {
-		t.Fatalf("commit relief: %v", err)
+		t.Fatalf("unused credit refund: %v", err)
 	}
 	if cn.TotalCents != 7920 || cn.TaxAmountCents != 720 || cn.SubtotalCents != 7200 {
-		t.Errorf("relief total/tax/subtotal = %d/%d/%d, want 7920/720/7200", cn.TotalCents, cn.TaxAmountCents, cn.SubtotalCents)
+		t.Errorf("refund total/tax/subtotal = %d/%d/%d, want 7920/720/7200", cn.TotalCents, cn.TaxAmountCents, cn.SubtotalCents)
 	}
 }

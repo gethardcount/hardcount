@@ -275,7 +275,7 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 			tone, prob   string
 			detailPrefix string
 		}{
-			{"commit relief", "Unused prepaid credit refunded", domain.RefundSucceeded, nil, "success", "", "CN-1 · Unused prepaid credit refunded"},
+			{"unused credit refund", "Unused prepaid credit refunded", domain.RefundSucceeded, nil, "success", "", "CN-1 · Unused prepaid credit refunded"},
 			{"operator text kept", "Billing error", domain.RefundSucceeded, nil, "success", "", "CN-1 · Billing error"},
 			{"failed, with the provider's reason", "Billing error", domain.RefundFailed, []domain.AuditEntry{
 				{Action: domain.AuditActionUpdate, Metadata: map[string]any{"action": "refund_status_changed", "refund_status": "failed", "provider_failure_reason": "expired_or_canceled_card"}, CreatedAt: at.Add(time.Minute)},

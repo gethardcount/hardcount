@@ -1,10 +1,12 @@
 // The "Refund unused credit" dialog on a paid top-up shows only what the
-// server's preview says, and sends relief the preview's own split. Its toast
-// is decided from the credit note relief answers with.
+// server's preview says, and sends the refund the preview's own split. Its
+// toast is decided from the credit note the refund answers with. Only a paid
+// top-up offers it.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   KEPT_BACK_LINE,
+  canRefundUnusedCredit,
   REFUND_UNKNOWN,
   movesToAll,
   partAmountSettled,
@@ -18,20 +20,26 @@ import {
   refundLine,
   refundChoiceStep,
   refundOutcome,
-  reliefRequest,
   takesAllLine,
   unusedCreditLine,
+  unusedCreditRefundRequest,
   whereItGoes,
 } from '../src/lib/topupRefund.ts'
-import type { TopupRefundPreview } from '../src/lib/gen/schemas/topupRefundPreview.ts'
+import type { UnusedCreditRefundPreview } from '../src/lib/gen/schemas/unusedCreditRefundPreview.ts'
 import { newRetryKeys } from '../src/lib/retryKeys.ts'
 import { errorSentence } from '../src/lib/errorCopy.ts'
 
 // $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
-const preview = (over: Partial<TopupRefundPreview> = {}): TopupRefundPreview => ({
+const preview = (over: Partial<UnusedCreditRefundPreview> = {}): UnusedCreditRefundPreview => ({
   currency: 'USD', unused_credit_cents: 6000, refund_cents: 5400, takes_all: false, room_cents: 9000,
   card_cents: 9000, paid_by_card: true, refund_amount_cents: 5400, out_of_band_amount_cents: 0,
   already_returned_cents: 0, ...over,
+})
+
+test('only a paid top-up refunds its unused credit', () => {
+  assert.equal(canRefundUnusedCredit({ status: 'paid', billing_reason: 'topup' }), true)
+  assert.equal(canRefundUnusedCredit({ status: 'draft', billing_reason: 'topup' }), false)
+  assert.equal(canRefundUnusedCredit({ status: 'paid', billing_reason: 'manual' }), false)
 })
 
 test('the first lines say what the customer can still spend, with usage kept back', () => {
@@ -102,18 +110,18 @@ test('a refusal of the whole refund fills the dialog; a refusal of a part goes u
   assert.equal(previewRefusal(preview(), 'all'), null)
 })
 
-test('relief is sent the preview’s own split, with all_unused_credit or credit_cents', () => {
+test('the refund is sent the preview’s own split, with all_unused_credit or credit_cents', () => {
   const p = preview({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(reliefRequest('all', 0, p), { all_unused_credit: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(reliefRequest('part', 3000, p), { credit_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+  assert.deepEqual(unusedCreditRefundRequest('all', 0, p), { all_unused_credit: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+  assert.deepEqual(unusedCreditRefundRequest('part', 3000, p), { credit_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
 })
 
 const note = (over: Record<string, unknown> = {}) => ({
   credit_note_number: 'CN-0007', currency: 'USD', refund_amount_cents: 5400, out_of_band_amount_cents: 0,
-  refund_status: 'pending', commit_retired_cents: 6000, ...over,
+  refund_status: 'pending', credit_taken_back_cents: 6000, ...over,
 })
 
-test('the toast says what relief did, read from its credit note', () => {
+test('the toast says what the refund did, read from its credit note', () => {
   assert.deepEqual(refundOutcome(note()), {
     tone: 'info', title: 'Refund on its way', description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 is with Stripe.',
   })
@@ -132,14 +140,14 @@ test('the toast says what relief did, read from its credit note', () => {
   })
 })
 
-// An API error as lib/api throws it, for the relief's request. replayed: the
+// An API error as lib/api throws it, for the refund's request. replayed: the
 // answer is the stored answer of an earlier try under the same key (the
 // server's Idempotent-Replayed header).
 function apiError(message: string, status: number, code?: string, replayed?: boolean): Error {
   return Object.assign(new Error(message), { status, code, method: 'POST', replayed })
 }
 
-// A relief can start a card refund. A try whose answer does not settle it
+// The refund can start a card refund. A try whose answer does not settle it
 // may have made the refund, so the dialog says the result is unknown and the
 // next try sends the same Idempotency-Key: the server then returns that
 // refund instead of making a second one.

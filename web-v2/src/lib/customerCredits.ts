@@ -14,7 +14,7 @@ export interface CreditTotals {
   total_expired: number
   // Commit credit taken back with its refunded invoice, and credit an
   // operator deducted.
-  total_retired?: number
+  total_taken_back?: number
   total_deducted?: number
 }
 
@@ -28,7 +28,7 @@ export function creditTotalsLine(t: CreditTotals, currency: string): string | nu
   if (t.total_granted <= 0) return null
   const parts = [`Granted ${formatCents(t.total_granted, currency)}`, `Used by invoices ${formatCents(t.total_used, currency)}`]
   if (t.total_expired > 0) parts.push(`Expired ${formatCents(t.total_expired, currency)}`)
-  if ((t.total_retired ?? 0) > 0) parts.push(`Taken back ${formatCents(t.total_retired ?? 0, currency)}`)
+  if ((t.total_taken_back ?? 0) > 0) parts.push(`Taken back ${formatCents(t.total_taken_back ?? 0, currency)}`)
   if ((t.total_deducted ?? 0) > 0) parts.push(`Deducted ${formatCents(t.total_deducted ?? 0, currency)}`)
   return parts.join(' · ')
 }
@@ -37,13 +37,13 @@ export interface GrantRow {
   amount_cents: number
   consumed_cents: number
   remaining_cents: number
-  // consumed_cents also counts credit no invoice used, which the server
-  // names: expired_cents, what ran out of time unused (the expiry sweep sets
-  // consumed to the full amount); retired_cents, bought credit taken back by
-  // a credit note (a refund of the top-up, or a lost dispute); and
+  // consumed_cents also counts credit no invoice used, which the server names:
+  // expired_cents, what ran out of time unused (the expiry sweep sets consumed
+  // to the full amount); taken_back_cents, bought credit taken back by a
+  // credit note (a refund of the top-up, or a lost dispute); and
   // deducted_cents, what an operator deducted from this grant.
   expired_cents?: number
-  retired_cents?: number
+  taken_back_cents?: number
   deducted_cents?: number
   expires_at?: string
 }
@@ -64,7 +64,7 @@ export function grantState(g: GrantRow, nowMs: number | undefined): GrantState {
     return nowMs !== undefined && g.expires_at && Date.parse(g.expires_at) < nowMs ? 'expired' : 'active'
   }
   if ((g.expired_cents ?? 0) > 0) return 'expired'
-  if ((g.retired_cents ?? 0) > 0) return 'taken_back'
+  if ((g.taken_back_cents ?? 0) > 0) return 'taken_back'
   if ((g.deducted_cents ?? 0) > 0 && grantUsedCents(g) <= 0) return 'deducted'
   return 'used_up'
 }
@@ -72,14 +72,14 @@ export function grantState(g: GrantRow, nowMs: number | undefined): GrantState {
 // grantUsedCents is what invoices really used: consumed less the expired,
 // taken-back and deducted parts.
 export function grantUsedCents(g: GrantRow): number {
-  return g.consumed_cents - (g.expired_cents ?? 0) - (g.retired_cents ?? 0) - (g.deducted_cents ?? 0)
+  return g.consumed_cents - (g.expired_cents ?? 0) - (g.taken_back_cents ?? 0) - (g.deducted_cents ?? 0)
 }
 
 // grantTakenBackLine is the line a grant's row adds when a credit note took
 // back part of it: "Taken back $60.00". Null when nothing was taken back, or
 // all of it was, which the row's "Taken back" badge says.
 export function grantTakenBackLine(g: GrantRow & { currency: string }): string | null {
-  const taken = g.retired_cents ?? 0
+  const taken = g.taken_back_cents ?? 0
   if (taken <= 0 || grantState(g, undefined) === 'taken_back') return null
   return `Taken back ${formatCents(taken, g.currency)}`
 }

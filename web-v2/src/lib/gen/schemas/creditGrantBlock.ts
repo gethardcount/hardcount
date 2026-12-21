@@ -33,7 +33,7 @@ export interface CreditGrantBlock {
   amount_cents: number;
   /**
      * Everything drawn from the grant, in the currency's minor unit:
-     * used by invoices, expired, retired and deducted.
+     * used by invoices, expired, taken back and deducted.
      */
   consumed_cents: number;
   /** Credit left in the grant, `amount_cents` minus `consumed_cents`, in the currency's minor unit. */
@@ -44,7 +44,7 @@ export interface CreditGrantBlock {
      * Commit credit taken back when the invoice that funded it was
      * refunded by a credit note, in the currency's minor unit.
      */
-  retired_cents: number;
+  taken_back_cents: number;
   /** The part a dashboard user or an API key removed with a negative adjustment, in the currency's minor unit. */
   deducted_cents: number;
   /**

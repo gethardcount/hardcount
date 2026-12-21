@@ -296,10 +296,10 @@ func TestTopup_NoDocumentUntilPaid(t *testing.T) {
 }
 
 // A paid top-up's unused credit is refunded through the real router, as the
-// guide shows: the router wires the unbilled usage relief counts as used, and
-// a relief refuses to run without it. The top-up was paid by bank transfer,
-// so the refund is paid back outside Stripe, and there is no failed card
-// refund to mark as returned another way.
+// guide shows: the router wires the unbilled usage an unused credit refund
+// counts as used, and the refund refuses to run without it. The top-up was
+// paid by bank transfer, so the refund is paid back outside Stripe, and there
+// is no failed card refund to mark as returned another way.
 func TestTopup_RefundUnusedCredit(t *testing.T) {
 	e := newTopupEnv(t, "Topup Refund Co")
 	_, id := e.create(t)
@@ -308,10 +308,10 @@ func TestTopup_RefundUnusedCredit(t *testing.T) {
 	cn := e.call(t, "POST", "/v1/invoices/"+id+"/unused-credit/refund", map[string]any{
 		"all_unused_credit": true,
 	}).want(t, 201, "refund the unused credit").body
-	if flowStr(cn, "status") != "issued" || flowInt(cn, "total_cents") != 9000 || flowInt(cn, "commit_retired_cents") != 10000 ||
+	if flowStr(cn, "status") != "issued" || flowInt(cn, "total_cents") != 9000 || flowInt(cn, "credit_taken_back_cents") != 10000 ||
 		flowInt(cn, "refund_amount_cents") != 0 || flowInt(cn, "out_of_band_amount_cents") != 9000 ||
 		flowStr(cn, "reason") != "Unused prepaid credit refunded" {
-		t.Errorf("relief %v, want issued, 9000 out of band for 10000 of credit, reason Unused prepaid credit refunded", cn)
+		t.Errorf("refund %v, want issued, 9000 out of band for 10000 of credit, reason Unused prepaid credit refunded", cn)
 	}
 
 	r := e.call(t, "POST", "/v1/credit-notes/"+flowStr(cn, "id")+"/mark-returned-another-way", nil)
@@ -321,8 +321,8 @@ func TestTopup_RefundUnusedCredit(t *testing.T) {
 }
 
 // The usage a customer has used and no invoice has billed yet is credit
-// already used, and relief takes only what is left: the router's adapter reads
-// it from the billing engine. 700 calls at 1c on the open period leave
+// already used, and the refund takes only what is left: the router's adapter
+// reads it from the billing engine. 700 calls at 1c on the open period leave
 // 93.00 of the 100.00 bought unused, refunded at 0.90 each.
 func TestTopup_RefundCountsUnbilledUsage(t *testing.T) {
 	r := newLagRig(t)
@@ -338,7 +338,7 @@ func TestTopup_RefundCountsUnbilledUsage(t *testing.T) {
 	cn := r.must(http.MethodPost, "/v1/invoices/"+id+"/unused-credit/refund", at, map[string]any{
 		"all_unused_credit": true,
 	}, http.StatusCreated)
-	if got := int64(cn["commit_retired_cents"].(float64)); got != 9300 {
+	if got := int64(cn["credit_taken_back_cents"].(float64)); got != 9300 {
 		t.Errorf("credit taken back %d, want 9300: the 700 of usage not invoiced yet is credit already used", got)
 	}
 	if got := int64(cn["total_cents"].(float64)); got != 8370 {

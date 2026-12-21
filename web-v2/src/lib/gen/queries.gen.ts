@@ -222,8 +222,8 @@ import type {
   SwitchSessionModeBody,
   TenantSettings,
   TenantSettingsInput,
-  TopupRefundPreview,
   UnauthorizedResponse,
+  UnusedCreditRefundPreview,
   UpdateCustomerBody,
   UpdateMeterBody,
   UpdatePlanBody,
@@ -3304,11 +3304,11 @@ export const getGetCreditGrantsUrl = (customerId: string,
  * `include_exhausted=true` to also list grants with nothing left, for
  * history. Each grant's `consumed_cents`
  * also counts credit no invoice used: `expired_cents`, the part that
- * expired unused; `retired_cents`, commit credit taken back when the
+ * expired unused; `taken_back_cents`, commit credit taken back when the
  * invoice that funded it was refunded by a credit note; and
  * `deducted_cents`, the part a deduction (a negative adjustment by a
  * dashboard user or an API key) drew from this grant. The credit invoices actually used
- * is `consumed_cents - expired_cents - retired_cents - deducted_cents`.
+ * is `consumed_cents - expired_cents - taken_back_cents - deducted_cents`.
  * @summary List a customer's credit grants
  */
 export const getCreditGrants = async (customerId: string,
@@ -8302,20 +8302,20 @@ export const getGetInvoiceUnusedCreditUrl = (id: string,
 /**
  * Says what refunding a paid top-up's unused credit
  * (`POST /v1/invoices/{id}/unused-credit/refund`) would do now: all of
- * it, or `credit_cents` of it. Hardcount works it out with relief's own
- * steps and writes nothing. It states the split to send:
+ * it, or `credit_cents` of it. Hardcount works it out with the refund's
+ * own steps and writes nothing. It states the split to send:
  * `refund_amount_cents` to the card and `out_of_band_amount_cents`
  * returned another way (outside Stripe). Send the refund those two
- * amounts, and `all_unused_credit` (or the same `credit_cents`). When relief would refuse, `refused` carries relief's
- * code and sentence, and the figures are what was worked out before the
- * refusal. The credit can change before the refund runs; the refund
- * checks again.
+ * amounts, and `all_unused_credit` (or the same `credit_cents`). When
+ * the refund would be refused, `refused` carries the refusal's code and
+ * sentence, and the figures are what was worked out before the refusal.
+ * The credit can change before the refund runs; the refund checks again.
  * @summary Preview refunding a top-up's unused credit
  */
 export const getInvoiceUnusedCredit = async (id: string,
-    params?: GetInvoiceUnusedCreditParams, options?: RequestInit): Promise<TopupRefundPreview> => {
+    params?: GetInvoiceUnusedCreditParams, options?: RequestInit): Promise<UnusedCreditRefundPreview> => {
 
-  return orvalClient<TopupRefundPreview>(getGetInvoiceUnusedCreditUrl(id,params),
+  return orvalClient<UnusedCreditRefundPreview>(getGetInvoiceUnusedCreditUrl(id,params),
   {
     ...options,
     method: 'GET'
@@ -8419,21 +8419,20 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
 
 /**
  * Takes back the credit a customer has not used on a paid top-up
- * (`billing_reason` `topup`) and gives back its cash, with a credit
- * note issued at once (commit relief). Unused credit is what is left of
- * the top-up's credit now (usable up to its expiry instant), but no
- * more than the customer's balance in its currency less the usage not
- * invoiced yet. Hardcount takes the credit back and works out the cash to
- * give back at the price the customer paid for it, so a discounted
- * top-up is refunded at the discounted rate, never at face value. Its
- * cash goes to the card or out of band, never to the credit balance;
- * the card gets at most what it paid less every refund of that
- * payment, refunds made in Stripe included. Relief is refused while
- * the customer's bank holds a chargeback on the payment (an appeal
- * included). After the bank won it, nothing more goes to the card:
- * send the cash as `out_of_band_amount_cents`, once the loss's own
- * credit note is written. An unpaid top-up granted no credit: void it
- * to withdraw it.
+ * (`billing_reason` `topup`) and gives back its cash, with a credit note
+ * issued at once. Unused credit is what is left of the top-up's credit
+ * now (usable up to its expiry instant), but no more than the customer's
+ * balance in its currency less the usage not invoiced yet. Hardcount
+ * takes the credit back and works out the cash to give back at the price
+ * the customer paid for it, so a discounted top-up is refunded at the
+ * discounted rate, never at face value. Its cash goes to the card or out
+ * of band, never to the credit balance; the card gets at most what it
+ * paid less every refund of that payment, refunds made in Stripe
+ * included. The refund is refused while the customer's bank holds a
+ * chargeback on the payment (an appeal included). After the bank won it,
+ * nothing more goes to the card: send the cash as
+ * `out_of_band_amount_cents`, once the loss's own credit note is
+ * written. An unpaid top-up granted no credit: void it to withdraw it.
  *
  * `GET /v1/invoices/{id}/unused-credit` says what this would do, and
  * the split to send. Send an `Idempotency-Key`: without one, a retried

@@ -39,7 +39,7 @@ func TestUnusedCredit_AsksForWhatTheQuerySays(t *testing.T) {
 			t.Errorf("GET ?%s: %d, want 422", q, code)
 		}
 	}
-	want := []domain.TopupRefundAsk{{RetireAll: true}, {RetireCents: 3000}}
+	want := []domain.UnusedCreditRefundAsk{{AllUnusedCredit: true}, {CreditCents: 3000}}
 	if len(spy.asks) != 2 || spy.asks[0] != want[0] || spy.asks[1] != want[1] {
 		t.Errorf("asks %+v, want %+v", spy.asks, want)
 	}

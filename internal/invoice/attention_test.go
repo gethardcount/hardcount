@@ -1389,11 +1389,11 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		d.AmountCents, d.Currency, d.CreditNoteID = cents, currency, noteID
 		return d
 	}
-	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, CommitRetiredCents: 5555}
+	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, CreditTakenBackCents: 5555}
 	lossNote := func(total, taken int64) domain.CreditNote {
-		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CommitRetiredCents: taken}
+		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CreditTakenBackCents: taken}
 	}
-	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CommitRetiredCents: 2500}
+	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CreditTakenBackCents: 2500}
 	room := func(c int64) *int64 { return &c }
 	twice := func(c int64) string { return "paid " + domain.FormatMoneyMinor(c, "USD") + " twice" }
 	for _, tc := range []struct {
@@ -1420,7 +1420,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		{"nothing left to record", lost(9000, "USD", ""), nil, room(0), domain.AttentionSeverityWarning,
 			[]string{"nothing left to record", twice(9000)}, nil, []string{"Earlier refunds"}, 0},
 		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
-			[]string{"no credit", "EUR"}, []string{"commit relief", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
+			[]string{"no credit", "EUR"}, []string{"refund its unused credit", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
 			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded", "\nNo credit note has taken back credit for this loss yet."},
 			[]string{"Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},

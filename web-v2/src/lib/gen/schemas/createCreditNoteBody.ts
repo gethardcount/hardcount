@@ -38,7 +38,7 @@ export type CreateCreditNoteBody = {
      * dispute on the payment. On a top-up the note also takes
      * back the unused credit the refund paid for, at the price
      * paid, and all of it when the refund returns the last of
-     * the payment (`commit_retired_cents`).
+     * the payment (`credit_taken_back_cents`).
      */
   stripe_refund_id?: string;
 };

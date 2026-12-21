@@ -112,27 +112,27 @@ func TestTopupEmails_SayWhatIsBought(t *testing.T) {
 	}
 }
 
-// A relief credit note refunds money for credit taken back, and its email says
-// both. "Amount credited" would tell the customer they hold credit they no
-// longer have. The refund is named without a tense: the email is sent at any
-// time after the note is issued, whatever its card refund's state, and the
-// attached PDF says that state. An ordinary note's email is unchanged.
-func TestCreditNoteEmail_ReliefSaysRefundAndCreditTakenBack(t *testing.T) {
+// An unused credit refund's note refunds money for credit taken back, and its
+// email says both. "Amount credited" would tell the customer they hold credit
+// they no longer have. The refund is named without a tense: the email is sent
+// at any time after the note is issued, whatever its card refund's state, and
+// the attached PDF says that state. An ordinary note's email is unchanged.
+func TestCreditNoteEmail_UnusedCreditRefundSaysRefundAndCreditTakenBack(t *testing.T) {
 	_, rawHTML := renderCreditNoteHTML("Ada", "CN-0007", "INV-0042", 5400, 6000, false, "usd", "Acme")
 	text := creditNoteTextBody("Ada", "CN-0007", "INV-0042", 5400, 6000, false, "usd")
 	if !strings.Contains(text, "Refund: USD 54.00\nCredit taken back: USD 60.00\n") {
-		t.Errorf("relief text part:\n%s", text)
+		t.Errorf("refund text part:\n%s", text)
 	}
 	html := stdhtml.UnescapeString(rawHTML)
 	for _, want := range []string{">Refund<", ">USD 54.00<", ">Credit taken back<", ">USD 60.00<"} {
 		if !strings.Contains(html, want) {
-			t.Errorf("relief HTML part has no %q:\n%s", want, html)
+			t.Errorf("refund HTML part has no %q:\n%s", want, html)
 		}
 	}
 	for part, body := range map[string]string{"html": html, "text": text} {
 		for _, never := range []string{"Amount credited", "Refunded"} {
 			if strings.Contains(body, never) {
-				t.Errorf("relief %s part says %q:\n%s", part, never, body)
+				t.Errorf("refund %s part says %q:\n%s", part, never, body)
 			}
 		}
 	}

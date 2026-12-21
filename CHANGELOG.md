@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **Breaking for API callers: three fields say "taken back" instead of "retired".** A credit note's `commit_retired_cents` is now `credit_taken_back_cents`, a credit grant's `retired_cents` is `taken_back_cents`, and a credit balance's `total_retired` is `total_taken_back`, in webhooks too. The `credit.commit_retired` event keeps its name and its `retired_cents`. Read the new names; events stored before the upgrade, and their resends, keep `total_retired`. ([#2187](https://github.com/gethardcount/hardcount/pull/2187))
 - **Breaking for API callers: refunding a top-up's unused credit moves from `POST /v1/credit-notes` with a `commit_relief` block to `POST /v1/invoices/{id}/unused-credit/refund`.** Its body is what the block held, without `invoice_id`, which the path gives, and in the preview's words: `credit_cents` (was `retire_cents`) or `all_unused_credit` (was `retire_all`), `reason`, and the optional `refund_amount_cents` and `out_of_band_amount_cents`. A body with both `credit_cents` and `all_unused_credit` is a `422`, where the block took all of it. It answers as before: `201` with the credit note, and its refusals name `credit_cents` where they named `retire_cents`. `POST /v1/credit-notes` now only records a refund made in Stripe, and a body that sends `commit_relief` gets the `422` for an unknown field. ([#2186](https://github.com/gethardcount/hardcount/pull/2186))
 
 ### Removed

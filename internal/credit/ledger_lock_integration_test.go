@@ -21,20 +21,20 @@ import (
 // the transaction ends. Then the test commits its transaction, which lets
 // the lock go, and checks what the writer wrote.
 //
-// The top-up hold and the retire look the grant up by the top-up that funded
-// it before the lock, which the rule allows, so for them only a lock other
-// than AccessShareLock fails. What shows that they read the grant's figures
-// after the lock: the test's transaction takes 100 of the grant while it
-// holds the lock, and each checks that its figures count those 100.
+// The top-up hold and the take-back look the grant up by the top-up that
+// funded it before the lock, which the rule allows, so for them only a lock
+// other than AccessShareLock fails. What shows that they read the grant's
+// figures after the lock: the test's transaction takes 100 of the grant while
+// it holds the lock, and each checks that its figures count those 100.
 //
-// "It waits" alone would not do: the expiry, the return and the retire
+// "It waits" alone would not do: the expiry, the return and the take-back
 // append through insertEntryInTx, which takes the lock again, so one whose
 // own lock is gone would write first and then wait there.
 //
 // Mutation-verify: delete the LockCustomerCreditTx call in one writer → its
 // case fails, holding a lock on the ledger or not waiting at all. Move
 // LockCommitGrantTx's re-read above its lock, or delete it → the top-up hold
-// and the retire fail on their figures.
+// and the take-back fail on their figures.
 func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 	rig := newReturnRig(t, "Ledger Lock")
 	admin := testutil.AdminPool(t)
@@ -108,12 +108,12 @@ func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 				return err
 			})}
 		}},
-		{"retire", true, func(r *returnRig, cust string) ledgerWrite {
+		{"take back", true, func(r *returnRig, cust string) ledgerWrite {
 			topup := r.topupGrant(cust)
 			return ledgerWrite{balance: 600, held: r.takeBack100(topup), write: r.txWriter(func(tx *sql.Tx) error {
-				res, err := r.svc.RetireForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_lock", "CN-LOCK", 300, 270, 900, false)
-				if err == nil && (res.RemainingAfterCents != 600 || res.CNRetiredCents != 400) {
-					err = fmt.Errorf("remaining %d, retired %d; want 600 and 400, counting the 100 taken while the lock was held", res.RemainingAfterCents, res.CNRetiredCents)
+				res, err := r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_lock", "CN-LOCK", 300, 270, 900, false)
+				if err == nil && (res.RemainingAfterCents != 600 || res.TakenBackByNotesCents != 400) {
+					err = fmt.Errorf("remaining %d, taken back %d; want 600 and 400, counting the 100 taken while the lock was held", res.RemainingAfterCents, res.TakenBackByNotesCents)
 				}
 				return err
 			})}
@@ -196,7 +196,7 @@ func (r *returnRig) holdCreditLock(key string, held func(tx *sql.Tx) error) (rel
 // transaction, as a note on the top-up does.
 func (r *returnRig) takeBack100(topup string) func(tx *sql.Tx) error {
 	return func(tx *sql.Tx) error {
-		_, err := r.svc.RetireForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_held", "CN-HELD", 100, 90, 900, false)
+		_, err := r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_held", "CN-HELD", 100, 90, 900, false)
 		return err
 	}
 }
