@@ -33,10 +33,9 @@ can send them for you: see [LiteLLM integration](../integrations/litellm.md).
 | `dimensions` | No | Labels, such as the AI model and the kind of token. Prices pick events by them. Up to 16 keys; each value is text, a number, true/false or null. |
 
 A customer or meter that does not exist is refused with `422`, and nothing
-is stored. Usage from a LiteLLM proxy for an unknown customer is held
-instead: Hardcount keeps it without billing it. Once you create the
-customer, you release it, and it becomes usage events
-([held usage](../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+is stored. A LiteLLM proxy's batch still answers `200`, with the refused
+calls in `errors`
+([what to do](../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
 
 A `timestamp` may not be more than 5 minutes ahead of the current time.
 There is no limit into the past, but see [Late usage](#late-usage).

@@ -34,9 +34,8 @@ const (
 	// connection, and one of the maxFigures slots, for long. It is a
 	// judgment: a customer whose read takes longer is always answered 503.
 	readLimit = 30 * time.Second
-	// A held figure, the one this process keeps for a customer between asks
-	// (not held usage), is read again after refreshTimes as long as its read
-	// took, between refreshFloor and maxRefresh. So one customer's reads take at
+	// A held figure, the one this process keeps for a customer between asks,
+	// is read again after refreshTimes as long as its read took, between refreshFloor and maxRefresh. So one customer's reads take at
 	// most a tenth of one connection's time.
 	//
 	// maxRefresh leaves room for two reads inside maxAge. A figure's age

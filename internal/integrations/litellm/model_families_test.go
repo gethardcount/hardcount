@@ -439,9 +439,8 @@ func TestMapPayload_HaikuContextTier(t *testing.T) {
 			if len(m.Events) == 0 {
 				t.Fatal("no events")
 			}
-			// Every event of the call carries the tier, output included, and
-			// so does the pre-split mapping kept for a resend.
-			for _, e := range append(append([]ExternalIngest{}, m.Events...), m.Legacy...) {
+			// Every event of the call carries the tier, output included.
+			for _, e := range m.Events {
 				if e.Dimensions["model"] != "claude-haiku-5.5" {
 					t.Errorf("%s: model = %v, want claude-haiku-5.5", e.IdempotencyKey, e.Dimensions["model"])
 				}

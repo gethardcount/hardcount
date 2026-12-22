@@ -62,7 +62,7 @@ export interface UsageEvent {
   /**
      * How the event arrived. `api`: `POST /v1/usage-events`, the batch
      * route or the LiteLLM integration. `backfill`:
-     * `POST /v1/usage-events/backfill`, or released held usage.
+     * `POST /v1/usage-events/backfill`.
      * Absent on the rows of `GET /v1/usage-events`, which does not
      * return it.
      */

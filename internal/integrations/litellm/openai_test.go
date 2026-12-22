@@ -37,9 +37,8 @@ func ptr(n int64) *int64 { return &n }
 
 // TestMapPayload_OpenAICacheWrites: the prompt-caching guide's example, 12,000
 // input tokens of which 4,000 are cache reads and 7,000 writes (3,000 for 30
-// minutes, 4,000 for 12 hours). Each lifetime is its own event, the input
-// keeps the 1,000 fresh tokens, and the pre-split mapping keeps the writes
-// inside input, so a call stored before the upgrade is not billed twice.
+// minutes, 4,000 for 12 hours). Each lifetime is its own event, and the input
+// keeps the 1,000 fresh tokens.
 func TestMapPayload_OpenAICacheWrites(t *testing.T) {
 	m, err := MapPayload(openaiCall("resp_1", 12_000, 4_000, ptr(3_000), ptr(4_000), 500))
 	if err != nil {
@@ -48,10 +47,6 @@ func TestMapPayload_OpenAICacheWrites(t *testing.T) {
 	want := map[string]int64{TokenTypeInput: 1_000, TokenTypeCacheRead: 4_000, TokenTypeCacheWrite30m: 3_000, TokenTypeCacheWrite12h: 4_000, TokenTypeOutput: 500}
 	if got := quantities(t, m.Events); !sameQuantities(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
-	}
-	legacy := map[string]int64{TokenTypeInput: 8_000, TokenTypeCacheRead: 4_000, TokenTypeOutput: 500}
-	if got := quantities(t, m.Legacy); !sameQuantities(got, legacy) || m.LegacyKey != "resp_1:input" {
-		t.Errorf("legacy = %v under %q, want %v under resp_1:input", got, m.LegacyKey, legacy)
 	}
 	// The write rows' keys end in write_30m and write_12h (keyRole).
 	roles := byRole(t, m.Events)
@@ -81,8 +76,8 @@ func TestMapPayload_OpenAIWritesWithoutFee(t *testing.T) {
 		t.Fatalf("map: %v", err)
 	}
 	want := map[string]int64{TokenTypeInput: 8_000, TokenTypeCacheRead: 4_000, TokenTypeOutput: 500}
-	if got := quantities(t, m.Events); !sameQuantities(got, want) || m.Legacy != nil {
-		t.Errorf("events = %v (legacy %v), want %v and no legacy", got, m.Legacy, want)
+	if got := quantities(t, m.Events); !sameQuantities(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
 	}
 	if d := unsplit() - before; d != 0 {
 		t.Errorf("hardcount_litellm_cache_write_unsplit_total{openai} moved by %v, want 0", d)

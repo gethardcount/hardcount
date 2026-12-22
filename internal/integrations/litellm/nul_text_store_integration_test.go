@@ -43,35 +43,33 @@ func newRowErrorRig(t *testing.T, name string) *rowErrorRig {
 	}
 	svc := usage.NewService(usage.NewPostgresStore(db))
 	return &rowErrorRig{db: db, ctx: ctx, tenantID: tenantID,
-		h: New(customer.NewPostgresStore(db), pricing.NewService(pricing.NewPostgresStore(db)), svc, svc)}
+		h: New(customer.NewPostgresStore(db), pricing.NewService(pricing.NewPostgresStore(db)), svc)}
 }
 
 // refusedAsRowError posts p and checks the call is refused as its row's
-// error in a 200, with nothing written or held.
+// error in a 200, with nothing written.
 func (r *rowErrorRig) refusedAsRowError(t *testing.T, p StandardLoggingPayload) {
 	t.Helper()
 	code, body := postSpendWithCtx(t, r.h, r.ctx, r.tenantID, p)
 	var resp SpendResponse
 	_ = json.Unmarshal([]byte(body), &resp)
-	if code != http.StatusOK || len(resp.Errors) != 1 || resp.Accepted != 0 || resp.Held != 0 {
+	if code != http.StatusOK || len(resp.Errors) != 1 || resp.Accepted != 0 {
 		t.Errorf("%d %s, want 200 with the call refused as its row's error", code, body)
 	}
 }
 
 // TestSpend_NULInATextFieldIsTheRowsError_RealStore: a call whose user, id or
 // model holds a NUL character is refused as that row's error, and nothing is
-// written or held. A Postgres text or jsonb value cannot hold the character:
+// written. A Postgres text or jsonb value cannot hold the character:
 // the user goes to the customer lookup, the id into every event key, and the
 // model into the stored dimensions, so the write would fail on every resend,
 // and a 503 would have LiteLLM resend the call until its retries ran out.
 func TestSpend_NULInATextFieldIsTheRowsError_RealStore(t *testing.T) {
 	r := newRowErrorRig(t, "LiteLLM NUL Text")
 	for name, change := range map[string]func(p *StandardLoggingPayload){
-		"user":                 func(p *StandardLoggingPayload) { p.User = "cus\x00known" },
-		"id":                   func(p *StandardLoggingPayload) { p.ID = "nul-id\x00" },
-		"id, customer held":    func(p *StandardLoggingPayload) { p.User, p.ID = "cus_not_yet", "nul-held-id\x00" },
-		"model":                func(p *StandardLoggingPayload) { p.Model = "claude\x00" },
-		"model, customer held": func(p *StandardLoggingPayload) { p.User, p.Model = "cus_not_yet", "claude\x00" },
+		"user":  func(p *StandardLoggingPayload) { p.User = "cus\x00known" },
+		"id":    func(p *StandardLoggingPayload) { p.ID = "nul-id\x00" },
+		"model": func(p *StandardLoggingPayload) { p.Model = "claude\x00" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := spendPayload("nul-" + name)
@@ -83,8 +81,7 @@ func TestSpend_NULInATextFieldIsTheRowsError_RealStore(t *testing.T) {
 }
 
 // TestSpend_LongCallID_RealStore: a call of the types in billedByIDBefore
-// whose id is over 249 characters is billed once, or held when its customer
-// does not exist yet. An id of 249 or fewer is never hashed, so a call with a
+// whose id is over 249 characters is billed once. An id of 249 or fewer is never hashed, so a call with a
 // key that still does not fit is refused whole, as its row's error.
 func TestSpend_LongCallID_RealStore(t *testing.T) {
 	r := newRowErrorRig(t, "LiteLLM Long Call ID")
@@ -110,11 +107,6 @@ func TestSpend_LongCallID_RealStore(t *testing.T) {
 		}
 		if got := spend(t, p); got.Accepted != 0 || got.Deduplicated != 1 {
 			t.Fatalf("second send %+v, want 1 deduplicated", got)
-		}
-	})
-	t.Run("customer not created yet: held", func(t *testing.T) {
-		if got := spend(t, embedding(251, "cus_not_yet")); got.Held != 1 {
-			t.Fatalf("%+v, want 1 held", got)
 		}
 	})
 	t.Run("an id of 245 with cache writes: refused", func(t *testing.T) {

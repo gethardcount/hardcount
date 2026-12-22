@@ -2,10 +2,10 @@
 
 LiteLLM is an AI proxy that sends each model call's token usage to
 Hardcount. LiteLLM also keeps its own spend log: one row per call, in the
-`LiteLLM_SpendLogs` table of its database. If Hardcount refuses a batch of
-calls and LiteLLM does not send it again, that usage is lost. This page
-finds the lost calls and sends them again from the spend log. Its Hardcount
-commands use `API` and `KEY` from [Before you start](index.md#before-you-start).
+`LiteLLM_SpendLogs` table of its database. If Hardcount refuses a call or a
+whole batch, and LiteLLM does not send it again, that usage is not billed.
+This page finds those calls and sends them again from the spend log. Its
+Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-you-start).
 
 ## Symptom
 
@@ -19,6 +19,10 @@ commands use `API` and `KEY` from [Before you start](index.md#before-you-start).
 - Hardcount's usage for a customer is short of LiteLLM's. This can happen
   with no outage at all: LiteLLM can drop calls when nothing failed
   ([why](../../integrations/litellm.md#calls-lost-when-nothing-failed)).
+
+- `hardcount_litellm_refused_calls_total` rose: Hardcount refused single
+  calls, such as those of a customer it does not know. Go to
+  [Send refused calls again](#send-refused-calls-again).
 
 ## Why
 
@@ -101,8 +105,10 @@ write the window in UTC, ending in `Z`.
    means something else sends `tokens` events for that customer, such as
    your own app.
    - `no customer` means Hardcount has no customer with that external ID,
-     or the calls have no `end_user`. Sending such calls again holds them
-     (`held` in step 3 of the Fix), or lists them in `errors`.
+     or the calls have no `end_user`. Sending such calls again lists them in
+     `errors`:
+     [create the customer or correct the name](#send-refused-calls-again)
+     first.
    - Calls of a kind Hardcount does not bill, such as image calls, also
      make Hardcount's number lower. Sending them again changes nothing:
      the answer counts each such call in `skipped`.
@@ -129,18 +135,19 @@ does.
 1. **Check your prices first.** A live call has a `team_id` label when your
    app put `team_id` in the request's `metadata`. The spend log does not
    keep that value: its `team_id` column is the team of the LiteLLM key,
-   which can differ. So a replayed call has no `team_id` label. A price
-   that names `team_id` does not take it, and the call bills at another
-   price, or as usage with no price. For each plan of the customers the
-   Check found short, list the prices that name `team_id`:
+   which can differ. So a replayed call has no `team_id` label, and none of
+   the `request_tags` labels either. A price that names one of them does not
+   take the call, which bills at another price, or as usage with no price.
+   For each plan of the customers the Check found short, list the prices that
+   name one:
 
    ```bash
    PLAN=<plan id>
    curl -sS "$API/v1/plans/$PLAN/prices?limit=100" -H "Authorization: Bearer $KEY" \
-     | jq -c '.data[] | select(.dimension_match.team_id != null) | {id, meter_id, dimension_match}'
+     | jq -c '.data[] | select(.dimension_match.team_id != null or .dimension_match.request_tags != null) | {id, meter_id, dimension_match}'
    ```
 
-   **You see:** nothing, when no price of the plan names `team_id`.
+   **You see:** nothing, when no price of the plan names either.
    Otherwise, leave that plan's customers out of the replay: add
    `AND end_user NOT IN ('<external id>', ...)` to the `WHERE` of
    `replay.sql` in step 2. Bill their lost calls by hand:
@@ -215,18 +222,17 @@ does.
    ```
 
    **You see:** one answer per part, such as
-   `part-aa: {"accepted":8,"deduplicated":8,"held":0,"skipped":0,"cache_hits":0,"after_close":0,"no_price":3,"not_on_plan":0,"outside_subscription":0}`.
+   `part-aa: {"accepted":8,"deduplicated":8,"skipped":0,"cache_hits":0,"after_close":0,"no_price":3,"not_on_plan":0,"outside_subscription":0}`.
    - `accepted` counts the new usage events, and `deduplicated` the ones
      Hardcount already held.
    - `after_close` counts the accepted events whose period was already
      invoiced: step 4.
-   - `held` counts events whose customer does not exist in Hardcount yet.
-     They become usage events, dated when each call ended, once you create
-     the customer and release them
-     ([held usage](../../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
-     If that period's invoice is already built when you release them, the
-     release answer counts them in `outside_open_period`, and no invoice
-     bills them: step 4.
+   - `errors` lists each call Hardcount refused, with the reason, such as
+     `customer "acme-2" not found`. Nothing of it is stored:
+     [fix the cause](#send-refused-calls-again), then send it again.
+   - `outside_subscription` counts events from before the customer's plan
+     started, or after it ended. No invoice bills them
+     ([charge them by hand](#charge-calls-from-before-the-plan)).
    - `no_price` counts events that no price of the plan takes:
      [Usage with no price](usage-with-no-price.md).
    - A part failed when its answer has no `accepted` count, such as an
@@ -239,9 +245,8 @@ does.
 
 4. **Bill what missed its invoice.** A call whose period was already
    invoiced when you sent it is stored, and no invoice bills it. Take each
-   customer the Check found short, apart from those step 1 left out. Take
-   also each customer whose held calls you released after their period's
-   invoice was built. For each, follow
+   customer the Check found short, apart from those step 1 left out. For
+   each, follow
    [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice).
    Its step 1 says whether that period's invoice is built yet, and its
    step 3 works out the amount.
@@ -270,7 +275,78 @@ does.
 
 Run the Check again: each customer's totals now match. The exceptions are
 a customer for whom step 2 of the Check found more in Hardcount, one with
-rows held or skipped, and one that step 1 of the Fix left out.
+calls skipped or refused, one that step 1 of the Fix left out, and a wrong
+name you corrected, which LiteLLM's log keeps.
+
+## Send refused calls again
+
+Hardcount refuses a call inside a batch it answers 200 when its customer or
+the `tokens` meter does not exist, when it names no customer, or when its
+record is not valid. LiteLLM does not send it again.
+
+1. **List the refused calls.** The server logs one WARN for each. On Docker
+   Compose:
+
+   ```bash
+   docker compose logs --no-log-prefix hardcount-api \
+     | grep '"litellm: refused a call' | jq -c '{reason, external_customer_id, litellm_id, ended_at}'
+   ```
+
+2. **Fix the cause.**
+   - `customer_not_found`, a new customer: create it, with the
+     `external_customer_id` of the line as its external ID.
+   - `customer_not_found`, a wrong name: have your app send the right `user`.
+     In `replay.sql` of the [Fix](#fix), replace the `'end_user', end_user,`
+     line with this one, which corrects the calls already made:
+
+     ```sql
+     'end_user', CASE end_user WHEN '<wrong name>' THEN '<external id>' ELSE end_user END,
+     ```
+
+   - `meter_not_found`: create the `tokens` meter.
+   - `no_customer`: set `user` on every call. Hardcount cannot tell whose the
+     calls already made were.
+   - `invalid`: the line's `error` says what is wrong.
+3. **Send them again** with the [Fix](#fix). Set `FROM` to just before the
+   first line's `ended_at` and `TO` to just after the last one's. Calls
+   Hardcount already has come back `deduplicated`.
+
+With no spend log, build each record from its log line instead, and send it
+as step 3 of the Fix does. The comments name the line's fields:
+
+```jsonc
+{
+  "id": "…",                    // litellm_id
+  "call_type": "…", "model": "…", "custom_llm_provider": "…",
+  "user": "…",                  // external_customer_id, corrected if wrong
+  "endTime": 1791813787,        // ended_at, in unix seconds
+  "metadata": {"team_id": "…", "request_tags": ["…"]},
+  "usage": {
+    "prompt_tokens": 1200, "completion_tokens": 350,
+    "cache_read_input_tokens": 200,      // cache_read_tokens
+    "cache_creation_input_tokens": 300,  // cache_write_tokens
+    "prompt_tokens_details": {"cache_creation_token_details": {
+      "ephemeral_5m_input_tokens": 300   // cache_write_5m_tokens; also 1h, 30m, 12h
+    }}
+  }
+}
+```
+
+## Charge calls from before the plan
+
+A plan does not bill a call that ended before it started. Such a call is
+stored and answered `outside_subscription`, and
+[the customer's usage read](../../api-surface.md) shows no meter for that
+time. To charge for it, add up the tokens yourself:
+
+1. List the customer's events with `GET /v1/usage-events`, from the first
+   call to the plan's start, and sum `quantity` by `model` and `token_type`
+   (both in `dimensions`).
+2. Multiply each sum by the plan's price for that `model` and `token_type`
+   (`GET /v1/plans/{id}/prices`).
+3. Charge the total as in steps 4 and 5 of
+   [Usage is missing from a built invoice](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice),
+   with its own memo and idempotency key.
 
 ## Find the calls Hardcount does not count
 

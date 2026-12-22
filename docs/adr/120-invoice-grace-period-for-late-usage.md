@@ -319,7 +319,7 @@ went from about 2.5 ms to about 4.2 ms per event (about 0.7 ms of it is the
 threshold-invoice read); a 1,000-event batch for one customer was
 unchanged (about 240 ms).
 
-The held-usage release (ADR-122) uses the same rule. It reads the open
+The held-usage release (ADR-122, withdrawn 2026-12-23) used the same rule. It read the open
 periods before it writes, and each meter's aggregation on the release's
 transaction, after its inserts: a release can write a meter's first
 events, and the aggregation can change until then (ADR-130 §2, amended

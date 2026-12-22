@@ -181,29 +181,9 @@ const (
 // Mapping is what MapPayload makes of one record: the call's events, or the
 // reason it has none.
 type Mapping struct {
-	// Events are the call's usage events, one per present token role.
+	// Events are the call's usage events: input first, at 0 when no token of
+	// the prompt was fresh, then one per other token role present.
 	Events []ExternalIngest
-	// Legacy is the same call with its cache writes left inside the input
-	// event: input = prompt − cache_read, no write events, and that input's
-	// cost. It is set only when Events splits writes off.
-	//
-	// A resend is stored in the shape the call was first stored in, or its
-	// writes would bill twice. The row already under LegacyKey decides which
-	// (usage.PostgresStore.IngestCallResolvingHeld).
-	//
-	// The unsplit shape is still made today, in two ways:
-	//   - when MapPayload cannot split a record's writes by lifetime, Events
-	//     itself is this shape (the len(writes) == 0 return below);
-	//   - one call can arrive both ways. A record with flat cache counts,
-	//     such as one rebuilt by hand for a replay, maps to [input, output].
-	//     The full record maps to [input, cache_write_5m, cache_write_1h,
-	//     output], and its Legacy equals the first.
-	// So Legacy is needed even on a database with no row stored before the
-	// split.
-	Legacy []ExternalIngest
-	// LegacyKey is the call's input key, which Events and Legacy both
-	// carry with different quantities. Set with Legacy.
-	LegacyKey string
 	// Skip is why Events is empty, when the record bills nothing for a
 	// reason other than zero token counts.
 	Skip SkipReason
@@ -541,18 +521,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		return Mapping{}, ErrMissingID
 	}
 
-	// Event timestamp: EndTime (when the call completed), else StartTime,
-	// unix seconds to the sub-second. With neither it stays nil, and usage
-	// dates the call at the request's instant.
-	var ts *time.Time
-	switch {
-	case p.EndTime > 0:
-		t := unixSecondsToTime(p.EndTime)
-		ts = &t
-	case p.StartTime > 0:
-		t := unixSecondsToTime(p.StartTime)
-		ts = &t
-	}
+	ts := p.callTime()
 
 	// Canonical model family on `model` (what recipe rules match), raw
 	// string preserved on `model_raw` for audit and reconciliation. An
@@ -619,8 +588,8 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 
 	// Cache writes: each lifetime is its own role, priced by the list at
 	// 1.25x (5m, 30m), 2x (1h) or 2.5x (12h) input. When the split cannot
-	// be trusted the writes stay inside input (1.0x), the pre-split
-	// mapping, and the fallback is counted where an operator can see it.
+	// be trusted the writes stay inside input (1.0x), and the fallback is
+	// counted where an operator can see it.
 	// A model whose writes bill as input keeps them there, uncounted.
 	split := !writesAreInput(fam, known)
 	var writes []cacheWrite
@@ -662,38 +631,26 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	if reason == UnsplitNoCount {
 		// LiteLLM's input_cost covers writes Hardcount cannot see or split, so
 		// it is not the input event's cost; the rate table prices it.
-		costs.legacyInput = nil
+		costs.input = nil
 	}
 
-	// mapping is the call's events with uncached input `input` and the
-	// given writes.
-	mapping := func(input int64, writes []cacheWrite, inputCost *int64) []ExternalIngest {
-		out := make([]ExternalIngest, 0, 3+len(writes))
-		// With writes split off, the input event is emitted even at 0: its
-		// key is the claim that a replay of a pre-split record collides with.
-		if input > 0 || len(writes) > 0 {
-			out = append(out, ev(TokenTypeInput, input, inputCost))
-		}
-		if cacheRead > 0 {
-			out = append(out, ev(TokenTypeCacheRead, cacheRead, costs.cacheRead))
-		}
-		for _, w := range writes {
-			out = append(out, ev(w.tokenType, w.tokens, costs.write[w.tokenType]))
-		}
-		if u.CompletionTokens > 0 {
-			out = append(out, ev(TokenTypeOutput, u.CompletionTokens, costs.output))
-		}
-		return out
+	// The input event comes first and is always there, at 0 when no token of
+	// the prompt was fresh. Its key is the one key every record of a call
+	// shares, however the record splits its prompt, so a second record of the
+	// call is found already stored (usage.PostgresStore.IngestCall). A
+	// malformed negative prompt counts as 0.
+	events := make([]ExternalIngest, 0, 3+len(writes))
+	events = append(events, ev(TokenTypeInput, max(uncached-written, 0), costs.input))
+	if cacheRead > 0 {
+		events = append(events, ev(TokenTypeCacheRead, cacheRead, costs.cacheRead))
 	}
-
-	if len(writes) == 0 {
-		return Mapping{Events: mapping(uncached, nil, costs.legacyInput)}, nil
+	for _, w := range writes {
+		events = append(events, ev(w.tokenType, w.tokens, costs.write[w.tokenType]))
 	}
-	return Mapping{
-		Events:    mapping(uncached-written, writes, costs.input),
-		Legacy:    mapping(uncached, nil, costs.legacyInput),
-		LegacyKey: prefix + ":" + TokenTypeInput,
-	}, nil
+	if u.CompletionTokens > 0 {
+		events = append(events, ev(TokenTypeOutput, u.CompletionTokens, costs.output))
+	}
+	return Mapping{Events: events}, nil
 }
 
 // countSkippedWithTokens adds one to hardcount_litellm_skipped_with_tokens_total
@@ -801,6 +758,19 @@ type ExternalIngest struct {
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
 }
 
+// callTime dates the call: EndTime (when it completed), else StartTime, unix
+// seconds to the sub-second. With neither it is nil, and usage dates the call
+// at the request's instant.
+func (p *StandardLoggingPayload) callTime() *time.Time {
+	for _, secs := range []float64{p.EndTime, p.StartTime} {
+		if secs > 0 {
+			t := unixSecondsToTime(secs)
+			return &t
+		}
+	}
+	return nil
+}
+
 func unixSecondsToTime(secs float64) time.Time {
 	whole := int64(secs)
 	nanos := int64((secs - float64(whole)) * 1e9)
@@ -810,11 +780,10 @@ func unixSecondsToTime(secs float64) time.Time {
 // callCosts is LiteLLM's own cost for each role of one call, in
 // micro-dollars; nil means "fall back to the rate table" (see roleCosts).
 type callCosts struct {
-	// input is the fresh input's cost with the writes split off;
-	// legacyInput is the input cost with the writes inside (the pre-split
-	// mapping, and the fallback when the writes could not be split).
-	input, legacyInput *int64
-	cacheRead, output  *int64
+	// input is the input event's cost. It includes the cache writes when
+	// they could not be split off that event.
+	input             *int64
+	cacheRead, output *int64
 	// write is the cost of the writes of each cache_write_* token type.
 	write map[string]*int64
 }
@@ -885,16 +854,20 @@ func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) c
 	}
 
 	// The input cost with the writes inside: input_cost minus the reads.
-	c.legacyInput = micros(b.InputCost)
-	if c.legacyInput != nil && cacheRead > 0 {
-		c.legacyInput = minus(c.legacyInput, c.cacheRead)
+	withWrites := micros(b.InputCost)
+	if withWrites != nil && cacheRead > 0 {
+		withWrites = minus(withWrites, c.cacheRead)
+	}
+	if len(writes) == 0 {
+		c.input = withWrites
+		return c
 	}
 
 	if len(writes) != 1 || writes[0].tokenType == TokenTypeCacheWrite1h || b.CacheCreationCost == nil {
 		return c
 	}
 	w := micros(*b.CacheCreationCost)
-	c.input = minus(c.legacyInput, w)
+	c.input = minus(withWrites, w)
 	if c.input != nil {
 		c.write = map[string]*int64{writes[0].tokenType: w}
 	}

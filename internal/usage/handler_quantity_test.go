@@ -5,11 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // The ingest body follows the spec exactly (B5):
@@ -279,17 +276,6 @@ func TestUsageIngest_ZeroIsStoredAsPlainZero(t *testing.T) {
 				}
 			})
 		}
-	}
-	// A held row takes the same check, so it is stored as plain 0 too.
-	ev, err := heldEvent(testMode(), HoldInput{
-		ExternalCustomerID: "acme", EventName: "api_call", IdempotencyKey: "evt_held_zero",
-		Quantity: decimal.RequireFromString("0e99999999"), Reason: domain.HeldReasonCustomerNotFound,
-	}, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("held zero refused: %v", err)
-	}
-	if !ev.Quantity.IsZero() || ev.Quantity.Exponent() != 0 {
-		t.Errorf("held quantity has exponent %d, want plain 0", ev.Quantity.Exponent())
 	}
 }
 

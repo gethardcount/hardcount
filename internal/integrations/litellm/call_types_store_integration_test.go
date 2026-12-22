@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -24,7 +25,7 @@ func TestSpend_NewCallTypes_RealStore(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "LiteLLM Call Types")
 	svc := usage.NewService(usage.NewPostgresStore(db))
-	h := New(customer.NewPostgresStore(db), pricing.NewService(pricing.NewPostgresStore(db)), svc, svc)
+	h := New(customer.NewPostgresStore(db), pricing.NewService(pricing.NewPostgresStore(db)), svc)
 
 	spend := func(t *testing.T, recs ...StandardLoggingPayload) SpendResponse {
 		t.Helper()
@@ -103,28 +104,38 @@ func TestSpend_NewCallTypes_RealStore(t *testing.T) {
 	})
 
 	t.Run("a replay from LiteLLM's spend log fills only the gap", func(t *testing.T) {
-		// docs/ops/runbook/litellm-spend-gap.md: after an outage the operator
-		// replays LiteLLM_SpendLogs, whose times keep only milliseconds
-		// (TIMESTAMP(3)). The call already stored must deduplicate, and the
-		// one lost in the outage must bill.
+		// docs/ops/runbook/litellm-spend-gap.md: the operator replays
+		// LiteLLM_SpendLogs, whose times keep only milliseconds
+		// (TIMESTAMP(3)). The call already stored must deduplicate. The two
+		// that are missing must bill: one lost in an outage, and one refused
+		// because its customer was created only later.
 		stored := proxyRecord(t, "messages-split")
 		stored.ID, stored.EndUser = "replay-stored", "cus_replay"
-		lost := stored
+		lost, refused := stored, stored
 		lost.ID = "replay-lost"
+		refused.ID, refused.EndUser = "replay-refused", "cus_replay_later"
 		cus := newCustomer(t, stored.EndUser)
 		if r := spend(t, stored); r.Accepted != 5 {
 			t.Fatalf("live delivery %+v, want 5 accepted", r)
+		}
+		code, body := postSpendWithCtx(t, h, ctx, tenantID, refused)
+		if code != http.StatusOK || !strings.Contains(body, `customer \"cus_replay_later\" not found`) {
+			t.Fatalf("a call for an unknown customer: %d %s, want 200 naming the customer", code, body)
+		}
+		later := newCustomer(t, refused.EndUser)
+		if n := len(rows(t, later)); n != 0 {
+			t.Fatalf("%d rows for the refused call, want 0", n)
 		}
 		fromLog := func(p StandardLoggingPayload) StandardLoggingPayload {
 			p.StartTime = math.Round(p.StartTime*1000) / 1000
 			p.EndTime = math.Round(p.EndTime*1000) / 1000
 			return p
 		}
-		if r := spend(t, fromLog(stored), fromLog(lost)); r.Accepted != 5 || r.Deduplicated != 5 {
-			t.Fatalf("replay %+v, want 5 accepted (the lost call) and 5 deduplicated (the stored one)", r)
+		if r := spend(t, fromLog(stored), fromLog(lost), fromLog(refused)); r.Accepted != 10 || r.Deduplicated != 5 {
+			t.Fatalf("replay %+v, want 10 accepted (the two missing calls) and 5 deduplicated (the stored one)", r)
 		}
-		if n := len(rows(t, cus)); n != 10 {
-			t.Fatalf("%d rows, want 10 (two calls of 5)", n)
+		if n, m := len(rows(t, cus)), len(rows(t, later)); n != 10 || m != 5 {
+			t.Fatalf("%d and %d rows, want 10 (two calls of 5) and 5", n, m)
 		}
 	})
 
@@ -151,21 +162,14 @@ func TestSpend_NewCallTypes_RealStore(t *testing.T) {
 		}
 	})
 
-	t.Run("a /v1/responses call with a long id is held, released and deduplicated", func(t *testing.T) {
+	t.Run("a /v1/responses call with a long id is stored once", func(t *testing.T) {
 		rec := proxyRecord(t, "responses")
-		if r := spend(t, rec); r.Held != 3 {
-			t.Fatalf("delivery for an unknown customer %+v, want 3 held", r)
-		}
 		cus := newCustomer(t, rec.EndUser)
-		res, err := svc.Release(ctx, tenantID, usage.ReleaseInput{
-			ExternalCustomerID: rec.EndUser, CustomerID: cus,
-			MeterIDs: map[string]string{EventNameTokens: meterID},
-		})
-		if err != nil || res.Released != 3 {
-			t.Fatalf("release %+v err %v, want 3 released", res, err)
+		if r := spend(t, rec); r.Accepted != 3 {
+			t.Fatalf("delivery %+v, want 3 accepted", r)
 		}
 		if r := spend(t, rec); r.Accepted != 0 || r.Deduplicated != 3 {
-			t.Fatalf("resend after release %+v, want 3 deduplicated", r)
+			t.Fatalf("resend %+v, want 3 deduplicated", r)
 		}
 		keys := rows(t, cus)
 		if len(keys) != 3 {

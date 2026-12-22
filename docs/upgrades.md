@@ -197,6 +197,28 @@ run on the upgraded database, which refuses `processing` and has no
 `below_minimum_at` column. To go back, restore
 the backup.
 
+### Held LiteLLM usage is removed
+
+Hardcount no longer holds a LiteLLM call whose customer or meter does not
+exist. It refuses the call, and you send it again once the customer exists
+([what to do](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+Migration 00322 deletes the usage still held.
+
+Before you upgrade, open the **Usage** page in each mode. For each customer it
+lists as held, create the customer and click **Release**, or leave it to be
+deleted. To bill a deleted call later,
+[send it again](ops/runbook/litellm-spend-gap.md#send-refused-calls-again)
+from LiteLLM's spend log.
+
+- **A call you discarded is billed if you send it again.** The record that
+  stopped it goes with the table.
+- **A call whose whole prompt was read from the cache** can be stored with no
+  `input` event by an earlier release. If you send such a call again from a
+  spend-log row without cache counts, its prompt is billed a second time. Leave
+  those calls out.
+- **v0.15.0 does not run on the upgraded database.** Stop every copy of it
+  before the first new one starts. To go back, restore the backup.
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

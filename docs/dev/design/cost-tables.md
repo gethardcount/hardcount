@@ -157,10 +157,10 @@ ingest.
   Claude called through AWS Bedrock arrives with provider `bedrock`, and through
   Google Vertex with provider `vertex_ai`, not `anthropic`. Add rates for those
   providers too, or those events get no cost and count as unresolved.
-- **Unknown customers are held.** LiteLLM usage for a customer that does not
-  exist in Hardcount yet is held, and reaches the margin report once you create
-  the customer and release it
-  ([held usage](../../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+- **Unknown customers are refused.** LiteLLM usage for a customer that does
+  not exist in Hardcount is not stored. It reaches the margin report once you
+  create the customer and
+  [send the calls again](../../ops/runbook/litellm-spend-gap.md#send-refused-calls-again).
 - **Usage margin only.** Revenue is rated usage. Credits and tax are
   left out.
 

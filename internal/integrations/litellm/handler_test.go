@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -59,25 +62,6 @@ func (f *fakeIngester) IngestCall(_ context.Context, _ string, in usage.CallInpu
 	return usage.CallResult{Inserted: len(in.Events)}, nil
 }
 
-type fakeHolder struct {
-	err   error
-	dup   bool
-	calls int
-	got   []usage.HoldCallInput
-}
-
-func (f *fakeHolder) HoldCall(_ context.Context, _ string, in usage.HoldCallInput) (usage.CallResult, error) {
-	f.calls++
-	f.got = append(f.got, in)
-	if f.err != nil {
-		return usage.CallResult{}, f.err
-	}
-	if f.dup {
-		return usage.CallResult{Deduplicated: len(in.Events)}, nil
-	}
-	return usage.CallResult{Inserted: len(in.Events)}, nil
-}
-
 func spendPayload(id string) StandardLoggingPayload {
 	return StandardLoggingPayload{
 		ID: id, CallType: "completion", Model: "claude-3-5-sonnet-20241022",
@@ -114,7 +98,7 @@ var errInfra = errors.New("dial tcp 127.0.0.1:5432: connect: connection refused"
 // Mutation-verify: drop the errs.ErrUnavailable arm in spend → 200.
 func TestSpend_StoreUnavailableIs503(t *testing.T) {
 	ing := &fakeIngester{errs: []error{errInfra, nil}}
-	h := New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{})
+	h := New(fakeCustomers{}, fakeMeters{}, ing)
 	payload, _ := json.Marshal(map[string]any{"events": []StandardLoggingPayload{spendPayload("a"), spendPayload("b")}})
 	req := httptest.NewRequest(http.MethodPost, "/spend", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -140,8 +124,8 @@ func TestSpend_StoreUnavailableIs503(t *testing.T) {
 // other error is infrastructure and must not masquerade as "not found".
 func TestSpend_LookupInfraErrorsAre503NotMisconfig(t *testing.T) {
 	for name, h := range map[string]*Handler{
-		"customer": New(fakeCustomers{err: errInfra}, fakeMeters{}, &fakeIngester{}, &fakeHolder{}),
-		"meter":    New(fakeCustomers{}, fakeMeters{err: errInfra}, &fakeIngester{}, &fakeHolder{}),
+		"customer": New(fakeCustomers{err: errInfra}, fakeMeters{}, &fakeIngester{}),
+		"meter":    New(fakeCustomers{}, fakeMeters{err: errInfra}, &fakeIngester{}),
 	} {
 		code, body := postSpend(t, h, spendPayload("a"))
 		if code != http.StatusServiceUnavailable {
@@ -153,104 +137,107 @@ func TestSpend_LookupInfraErrorsAre503NotMisconfig(t *testing.T) {
 	}
 }
 
-// Negative controls: verdicts stay 200 — an unmapped customer or meter
-// (now held, #1044), a duplicate row, and a payload that fails validation
-// must never trigger a retry loop.
+// A verdict on one call stays 200, so LiteLLM does not send the batch again
+// and again: a call already stored counts as deduplicated, and a refused one
+// is its row's error. The refused call adds one to its reason's counter and
+// logs one WARN with what it takes to send it again by hand; the batch's other
+// call is stored.
+// Mutation-verify: drop the logRefused call on either path in spend → its
+// cases log nothing and their counters stay.
 func TestSpend_VerdictsStay200(t *testing.T) {
 	cases := map[string]struct {
-		h        *Handler
-		wantErr  bool
-		wantDup  int
-		wantHeld int
+		h      *Handler
+		change func(p *StandardLoggingPayload)
+		reason string // "" for a call that is not refused
+		want   string // in the row's error
 	}{
-		"customer not found": {New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, &fakeHolder{}), false, 0, 2},
-		"meter not found":    {New(fakeCustomers{}, fakeMeters{err: errs.ErrNotFound}, &fakeIngester{}, &fakeHolder{}), false, 0, 2},
-		"already held":       {New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, &fakeHolder{dup: true}), false, 2, 0},
-		"held row invalid":   {New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, &fakeHolder{err: errs.Invalid("quantity", "too large")}), true, 0, 0},
-		"duplicate row":      {New(fakeCustomers{}, fakeMeters{}, &fakeIngester{dup: true}, &fakeHolder{}), false, 2, 0},
-		"validation":         {New(fakeCustomers{}, fakeMeters{}, &fakeIngester{errs: []error{errs.Invalid("quantity", "negative")}}, &fakeHolder{}), true, 0, 0},
+		"customer not found": {h: New(missingCustomer("cus_gone"), fakeMeters{}, &fakeIngester{}),
+			change: func(p *StandardLoggingPayload) { p.User = "cus_gone" }, reason: refusedCustomerNotFound, want: `customer "cus_gone" not found`},
+		"no customer on the record": {h: New(fakeCustomers{}, fakeMeters{}, &fakeIngester{}),
+			change: func(p *StandardLoggingPayload) { p.User = "" }, reason: refusedNoCustomer, want: "user"},
+		"no id": {h: New(fakeCustomers{}, fakeMeters{}, &fakeIngester{}),
+			change: func(p *StandardLoggingPayload) { p.ID = "" }, reason: refusedInvalid, want: "payload.id is required"},
+		"validation": {h: New(fakeCustomers{}, fakeMeters{}, &fakeIngester{errs: []error{errs.Invalid("quantity", "too large")}}),
+			change: func(*StandardLoggingPayload) {}, reason: refusedInvalid, want: "too large"},
 	}
 	for name, tc := range cases {
-		code, body := postSpend(t, tc.h, spendPayload("a"))
-		if code != http.StatusOK {
-			t.Errorf("%s: status %d, want 200 (a verdict must not make LiteLLM retry); body %s", name, code, body)
-			continue
-		}
-		var resp SpendResponse
-		_ = json.Unmarshal([]byte(body), &resp)
-		if tc.wantErr != (len(resp.Errors) > 0) {
-			t.Errorf("%s: errors=%v, want errors present=%v", name, resp.Errors, tc.wantErr)
-		}
-		if resp.Deduplicated != tc.wantDup {
-			t.Errorf("%s: deduplicated=%d want %d", name, resp.Deduplicated, tc.wantDup)
-		}
-		if resp.Held != tc.wantHeld {
-			t.Errorf("%s: held=%d want %d", name, resp.Held, tc.wantHeld)
-		}
+		t.Run(name, func(t *testing.T) {
+			logs := captureWarnings(t)
+			five := int64(300)
+			bad := spendPayload("bad-1")
+			bad.Usage = &Usage{PromptTokens: 1200, CompletionTokens: 350, CacheReadInputTokens: 200, CacheCreationInputTokens: 300,
+				PromptTokensDetails: &PromptTokensDetails{CacheCreationTokenDetails: &CacheCreationTokenDetails{Ephemeral5mInputTokens: &five}}}
+			tc.change(&bad)
+			before := promtest.ToFloat64(refusedCalls.WithLabelValues(tc.reason))
+
+			code, body := postSpend(t, tc.h, bad, spendPayload("good-1"))
+			var resp SpendResponse
+			_ = json.Unmarshal([]byte(body), &resp)
+			if code != http.StatusOK || resp.Accepted != 2 || len(resp.Errors) != 1 ||
+				resp.Errors[0].ID != bad.ID || !strings.Contains(resp.Errors[0].Error, tc.want) {
+				t.Fatalf("%d %s, want 200, the good call's 2 rows accepted and one error with %q", code, body, tc.want)
+			}
+			if d := promtest.ToFloat64(refusedCalls.WithLabelValues(tc.reason)) - before; d != 1 {
+				t.Errorf("hardcount_litellm_refused_calls_total{%s} moved by %v, want 1", tc.reason, d)
+			}
+			out := logs.String()
+			if n := strings.Count(out, "level=WARN"); n != 1 {
+				t.Errorf("%d WARN lines, want 1:\n%s", n, out)
+			}
+			for _, w := range []string{"reason=" + tc.reason, "litellm_id=" + bad.ID, "external_customer_id=" + bad.User,
+				"model=claude-3-5-sonnet-20241022", "custom_llm_provider=anthropic", "call_type=completion",
+				"prompt_tokens=1200", "completion_tokens=350", "cache_read_tokens=200", "cache_write_tokens=300", "cache_write_5m_tokens=300",
+				"ended_at=2023-11-14T22:13:23.456"} {
+				if !strings.Contains(out, w) {
+					t.Errorf("the WARN lacks %s:\n%s", w, out)
+				}
+			}
+		})
 	}
+
+	t.Run("already stored", func(t *testing.T) {
+		code, body := postSpend(t, New(fakeCustomers{}, fakeMeters{}, &fakeIngester{dup: true}), spendPayload("a"))
+		if code != http.StatusOK || !strings.Contains(body, `"deduplicated":2`) || strings.Contains(body, `"errors"`) {
+			t.Errorf("%d %s, want 200 with 2 deduplicated and no error", code, body)
+		}
+	})
+	t.Run("meter not found", func(t *testing.T) {
+		before := promtest.ToFloat64(refusedCalls.WithLabelValues(refusedMeterNotFound))
+		code, body := postSpend(t, New(fakeCustomers{}, fakeMeters{err: errs.ErrNotFound}, &fakeIngester{}), spendPayload("a"))
+		if code != http.StatusOK || !strings.Contains(body, `meter \"tokens\" not found`) {
+			t.Errorf("%d %s, want 200 with the missing meter as the row's error", code, body)
+		}
+		if d := promtest.ToFloat64(refusedCalls.WithLabelValues(refusedMeterNotFound)) - before; d != 1 {
+			t.Errorf("hardcount_litellm_refused_calls_total{meter_not_found} moved by %v, want 1", d)
+		}
+	})
 }
 
-// #1044: a row for a customer that does not exist is held with the key,
-// reason and time it would have been ingested with — never just dropped.
-// Mutation-verify: restore the old "customer %q not found" return in
-// persist → held=0 and this fails.
-func TestSpend_UnknownCustomerIsHeldWithItsKey(t *testing.T) {
-	hold := &fakeHolder{}
-	h := New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, hold)
-	code, body := postSpend(t, h, spendPayload("call-9"))
-	if code != http.StatusOK {
-		t.Fatalf("status %d body %s", code, body)
+// missingCustomer finds every customer but the one it names.
+type missingCustomer string
+
+func (m missingCustomer) GetByExternalID(ctx context.Context, tenantID, ext string) (domain.Customer, error) {
+	if ext == string(m) {
+		return domain.Customer{}, errs.ErrNotFound
 	}
-	if hold.calls != 1 {
-		t.Fatalf("holder called %d times, want 1 (one call, held whole)", hold.calls)
-	}
-	in := hold.got[0]
-	if in.Reason != domain.HeldReasonCustomerNotFound || in.ExternalCustomerID != "cus_acme" || in.EventName != EventNameTokens {
-		t.Errorf("held call = %+v", in)
-	}
-	keys := map[string]bool{}
-	for _, ev := range in.Events {
-		keys[ev.IdempotencyKey] = true
-		if ev.Timestamp == nil {
-			t.Errorf("held row lost the payload time")
-		}
-	}
-	if !keys["call-9:input"] || !keys["call-9:output"] || len(keys) != 2 {
-		t.Fatalf("held keys %v, want the mapper's call-9:input and call-9:output", keys)
-	}
+	return fakeCustomers{}.GetByExternalID(ctx, tenantID, ext)
 }
 
-// A hold that cannot be written is a NON-verdict: 503 so LiteLLM resends,
-// never a 200 that reads as delivered (the bug #1044 closes, by another
-// route).
-func TestSpend_HoldStoreFailureIs503(t *testing.T) {
-	h := New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, &fakeHolder{err: errInfra})
-	code, body := postSpend(t, h, spendPayload("a"))
-	if code != http.StatusServiceUnavailable {
-		t.Fatalf("status %d, want 503; body %s", code, body)
-	}
-	if strings.Contains(body, "5432") {
-		t.Fatalf("driver error leaked: %s", body)
-	}
-}
-
-// A payload without an id stays an error, never held: its rows would have
-// no key, and a resend would bill them twice.
-func TestSpend_MissingIDIsNotHeld(t *testing.T) {
-	hold := &fakeHolder{}
-	h := New(fakeCustomers{err: errs.ErrNotFound}, fakeMeters{}, &fakeIngester{}, hold)
-	p := spendPayload("")
-	code, body := postSpend(t, h, p)
-	if code != http.StatusOK || hold.calls != 0 || !strings.Contains(body, "payload.id is required") {
-		t.Fatalf("status %d holder calls %d body %s", code, hold.calls, body)
-	}
+// captureWarnings collects the test's WARN and ERROR log lines.
+func captureWarnings(t *testing.T) *strings.Builder {
+	t.Helper()
+	logs := &strings.Builder{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return logs
 }
 
 // A batch whose first call commits and whose second hits the store failure
 // is still refused whole: the committed call replays as deduplicated.
 func TestSpend_MixedBatchIsRefusedWhole(t *testing.T) {
 	ing := &fakeIngester{errs: []error{nil, errInfra}}
-	h := New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{})
+	h := New(fakeCustomers{}, fakeMeters{}, ing)
 	code, _ := postSpend(t, h, spendPayload("a"), spendPayload("b"))
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503 for a batch that could not be fully recorded", code)
@@ -265,8 +252,8 @@ func TestSpend_MixedBatchIsRefusedWhole(t *testing.T) {
 // Mutation-verify: drop the cache_hits count in spend → cache_hits 0; move
 // the failure check after the user check in MapPayload → an error row.
 func TestSpend_CacheHitAndFailureAreSkipped(t *testing.T) {
-	ing, hold := &fakeIngester{}, &fakeHolder{}
-	h := New(fakeCustomers{}, fakeMeters{}, ing, hold)
+	ing := &fakeIngester{}
+	h := New(fakeCustomers{}, fakeMeters{}, ing)
 	yes := true
 	hit := spendPayload("hit-1")
 	hit.CacheHit = &yes
@@ -288,8 +275,8 @@ func TestSpend_CacheHitAndFailureAreSkipped(t *testing.T) {
 	if resp.Skipped != 3 || resp.CacheHits != 1 || resp.Accepted != 2 || len(resp.Errors) != 0 {
 		t.Fatalf("response = %+v, want skipped 3, cache_hits 1, accepted 2 (the one real call), no errors", resp)
 	}
-	if ing.calls != 1 || hold.calls != 0 {
-		t.Fatalf("ingester calls %d, holder calls %d, want 1 and 0", ing.calls, hold.calls)
+	if ing.calls != 1 {
+		t.Fatalf("ingester calls %d, want 1", ing.calls)
 	}
 	if !strings.Contains(body, `"cache_hits":1`) {
 		t.Fatalf("body lacks cache_hits: %s", body)

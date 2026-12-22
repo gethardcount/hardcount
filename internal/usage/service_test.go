@@ -79,6 +79,22 @@ func (m *memStore) IngestBatch(ctx context.Context, tenantID string, events []do
 	return inserted, deduped, nil
 }
 
+func (m *memStore) IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error) {
+	staged := newMemStore()
+	for k, v := range m.events {
+		staged.events[k] = v
+	}
+	for _, e := range events {
+		if _, err := staged.Ingest(ctx, tenantID, e); errors.Is(err, errDuplicateKey) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+	}
+	m.events = staged.events
+	return true, nil
+}
+
 func (m *memStore) GetByIdempotencyKey(_ context.Context, tenantID, key string) (domain.UsageEvent, error) {
 	for _, e := range m.events {
 		if e.TenantID == tenantID && e.IdempotencyKey == key {

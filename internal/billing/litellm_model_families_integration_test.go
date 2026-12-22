@@ -114,7 +114,7 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 		tenantID: tenantID, customerID: cust.ID, subID: sub.ID, planID: plan.ID, meterID: prices[0].MeterID,
 		pricingSvc: pricingSvc, usageSvc: usageSvc, usageStore: usageStore,
 		invoiceStore: invoice.NewPostgresStore(db),
-		handler:      litellm.New(customerStore, pricingSvc, usageSvc, usageSvc),
+		handler:      litellm.New(customerStore, pricingSvc, usageSvc),
 		periodStart:  periodStart, periodEnd: periodEnd,
 	}
 }

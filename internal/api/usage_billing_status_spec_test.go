@@ -64,21 +64,15 @@ func TestOpenAPISpec_UsageBillingStatus(t *testing.T) {
 	}
 }
 
-// TestWireShape_UnbilledCounts: the LiteLLM answer, the held-usage release
-// answer and a batch event's answer each send the keys their spec schema
-// requires and nothing else, with the spec's types and enum values.
+// TestWireShape_UnbilledCounts: the LiteLLM answer and a batch event's answer
+// each send the keys their spec schema requires and nothing else, with the
+// spec's types and enum values.
 func TestWireShape_UnbilledCounts(t *testing.T) {
 	counts := usage.UnbilledCounts{AfterClose: 1, NoPrice: 2, NotOnPlan: 3, OutsideSubscription: 4}
 	spend := wantWireShape(t, "LitellmSpendResult", litellm.SpendResponse{Accepted: 10, UnbilledCounts: counts})
 	for k, want := range map[string]int{"after_close": 1, "no_price": 2, "not_on_plan": 3, "outside_subscription": 4} {
 		if spend[k] != want {
 			t.Errorf("LiteLLM %s = %v, want %d", k, spend[k], want)
-		}
-	}
-	release := wantWireShape(t, "HeldUsageReleaseResult", usage.ReleaseResult{CustomerID: "cus", Released: 3, NoPrice: 2, NotOnPlan: 1})
-	for k, want := range map[string]int{"no_price": 2, "not_on_plan": 1} {
-		if release[k] != want {
-			t.Errorf("release %s = %v, want %d", k, release[k], want)
 		}
 	}
 	wantWireShape(t, "UsageEventBatchEventResult", usage.BatchEventResult{Status: usage.BatchIngested, BillingStatus: usage.BillingStatusNoPrice})

@@ -55,39 +55,3 @@ func TestBillingStatus_BatchClassifiesEachEventByItsCustomer(t *testing.T) {
 		t.Errorf("usage billed = %dc, want 5c: the subscribed customer's event only", got)
 	}
 }
-
-// TestBillingStatus_LiteLLMPreSplitCallIsClassifiedByItsOwnRows: a call whose
-// :input a release before the cache-write split stored at the old quantity
-// is resent while April is open. Hardcount writes it the old way, [input,
-// output], and writes only its :output. The plan prices output tokens and
-// no cache writes. The :output is classified as itself: no no_price, and
-// April's invoice bills its 500 tokens. In the split mapping the same index
-// is a cache write, which no price takes.
-//
-// Mutation check: classify the written rows by the split mapping's index →
-// the :output answers no_price (the 5-minute cache write's row).
-func TestBillingStatus_LiteLLMPreSplitCallIsClassifiedByItsOwnRows(t *testing.T) {
-	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens")
-	plan := r.planPricing("plan_output", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"token_type": "output"}})
-	r.newSub(plan, lagP0)
-	end := lagP0.AddDate(0, 0, 9)
-	r.postEvent("/v1/usage-events", "tokens", "ps-open:input", end, end.Add(time.Minute), 101000, http.StatusCreated)
-
-	call := anthropicCall(t, "cache-write-5m-1h", "ps-open", r.custExt, end)
-	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", end.Add(time.Hour), call, http.StatusOK)
-	if count(out, "accepted") != 1 || count(out, "deduplicated") != 1 {
-		t.Fatalf("resend of a pre-split call = %v, want accepted 1 and deduplicated 1 (written the old way)", out)
-	}
-	for _, status := range []string{"no_price", "not_on_plan", "outside_subscription", "after_close"} {
-		if n := count(out, status); n != 0 {
-			t.Errorf("resend of a pre-split call: %s = %d, want 0 (the :output is billed)", status, n)
-		}
-	}
-
-	r.run(lagB.Add(2 * time.Hour))
-	if got := usageBilled(r.invoices()); got != 500 {
-		r.logInvoices(r.invoices())
-		t.Errorf("usage billed = %dc, want 500c: the :output only", got)
-	}
-}

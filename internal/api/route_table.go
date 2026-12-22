@@ -401,8 +401,7 @@ var routeTable = map[routeKey]routeDecl{
 
 	// --- usage --------------------------------------------------------------
 	// Sending usage needs only usage:ingest, the one permission an ingest key
-	// holds (ADR-133); backfill, the reads and the held-usage actions need
-	// more. Accepted loss, for the three routes that send usage: which key
+	// holds (ADR-133); backfill and the reads need more. Accepted loss, for the three routes that send usage: which key
 	// sent an event, since usage_events has no key_id. Close it with that
 	// column at the first billing dispute that turns on which key sent usage.
 	{"GET", "/v1/gate"}:                        needs(usageIngest).withQuery("external_customer_id"),
@@ -412,14 +411,8 @@ var routeTable = map[routeKey]routeDecl{
 	// Backfill is audited, unlike the ingest above: an operator's backdated
 	// usage changes what a customer is billed.
 	{"POST", "/v1/usage-events/backfill"}: needs(usageWrite).withAudit(explicit("usage.Service.Backfill (LogInTx)")),
-	// Held usage (ADR-122) is what the LiteLLM callback could not ingest.
-	// Releasing it changes what a customer is billed; discarding it means it
-	// never bills.
-	{"POST", "/v1/usage-events/held/release"}: needs(usageWrite).withAudit(explicit("usage.Service.Release (LogInTx)")),
-	{"POST", "/v1/usage-events/held/discard"}: needs(usageWrite).withAudit(explicit("usage.Service.Discard (LogInTx)")),
-	{"GET", "/v1/usage-events"}:               needs(usageRead).withPaging().withQuery("customer_id", "dimensions", "from", "meter_id", "to"),
-	{"GET", "/v1/usage-events/aggregate"}:     needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to", "tz"),
-	{"GET", "/v1/usage-events/held"}:          needs(usageRead),
+	{"GET", "/v1/usage-events"}:           needs(usageRead).withPaging().withQuery("customer_id", "dimensions", "from", "meter_id", "to"),
+	{"GET", "/v1/usage-events/aggregate"}: needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to", "tz"),
 	// Home's list of usage no price bills (usage/unpriced.go).
 	{"GET", "/v1/usage/unpriced"}: needs(usageRead),
 

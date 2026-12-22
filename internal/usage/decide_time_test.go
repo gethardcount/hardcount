@@ -10,7 +10,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -63,8 +62,7 @@ func TestBatchIngest_KeepsTheBoundInstantForEveryEvent(t *testing.T) {
 // Every entry checks the event before it binds its time: an invalid event is
 // refused as invalid, with no clock read. Besides a missing meter, the rows a
 // real caller can reach (its handler resolves the meter first): a backfill
-// with bad dimensions or a quantity of 13 decimal places, and a LiteLLM call
-// whose Legacy mapping alone is invalid.
+// with bad dimensions or a quantity of 13 decimal places.
 func TestUsage_AnInvalidEventIsRefusedBeforeItsClockIsRead(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Hour)
 	for _, c := range []struct {
@@ -99,16 +97,9 @@ func TestUsage_AnInvalidEventIsRefusedBeforeItsClockIsRead(t *testing.T) {
 			_, err := s.Backfill(testMode(), "t1", IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: decimal.RequireFromString("1.0000000000001"), Timestamp: &past})
 			return err
 		}},
-		{"a LiteLLM call whose Legacy mapping alone is invalid", func(s *Service) error {
-			_, err := s.IngestCall(testMode(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1",
-				Events:    []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input"}},
-				Legacy:    []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input", Dimensions: map[string]any{"model": []any{"a", "b"}}}},
-				LegacyKey: "c:input"})
-			return err
-		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			svc := NewService(&heldMemStore{memStore: newMemStore()})
+			svc := NewService(newMemStore())
 			server := &usageSteppingClock{at: past}
 			svc.SetClock(server)
 			err := c.ingest(svc)
@@ -119,44 +110,17 @@ func TestUsage_AnInvalidEventIsRefusedBeforeItsClockIsRead(t *testing.T) {
 	}
 }
 
-// A LiteLLM call checks every event of both mappings before it builds any:
-// a call with a future timestamp in Events and bad dimensions in Legacy is
-// refused for the dimensions (a check), not for the timestamp (which build
-// refuses). Both are invalid (422); the error's field is the dimensions.
-func TestIngestCall_ChecksBothMappingsBeforeBuilding(t *testing.T) {
-	svc := NewService(&heldMemStore{memStore: newMemStore()})
-	future := time.Now().UTC().Add(48 * time.Hour)
-	_, err := svc.IngestCall(testMode(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1",
-		Events:    []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input", Timestamp: &future}},
-		Legacy:    []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input", Dimensions: map[string]any{"model": []any{"a", "b"}}}},
-		LegacyKey: "c:input"})
-	var de *errs.DomainError
-	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "dimensions" {
-		t.Errorf("err %v; want invalid, on the field dimensions", err)
-	}
-}
-
 // A LiteLLM time that converts to a date before year 1 (an endTime at or
 // above 9.2e18 seconds does on amd64) is refused on the field timestamp, as a
 // future one is: Postgres cannot store it, so its write would fail on every
 // resend.
 func TestIngestCall_TimestampBeforeYearOneIsRefused(t *testing.T) {
-	svc := NewService(&heldMemStore{memStore: newMemStore()})
+	svc := NewService(newMemStore())
 	absurd := time.Unix(math.MinInt64/2, 0).UTC()
 	_, err := svc.IngestCall(testMode(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1",
 		Events: []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input", Timestamp: &absurd}}})
 	var de *errs.DomainError
 	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "timestamp" {
 		t.Errorf("err %v; want invalid, on the field timestamp", err)
-	}
-
-	// A held row takes the same check: its release would fail the same way.
-	_, err = heldEvent(testMode(), HoldInput{
-		ExternalCustomerID: "acme", EventName: "tokens", IdempotencyKey: "c:input",
-		Quantity: dec(1), EventAt: &absurd, Reason: domain.HeldReasonCustomerNotFound,
-	}, time.Now().UTC())
-	de = nil
-	if !errors.Is(err, errs.ErrValidation) || !errors.As(err, &de) || de.Field != "timestamp" {
-		t.Errorf("held: err %v; want invalid, on the field timestamp", err)
 	}
 }

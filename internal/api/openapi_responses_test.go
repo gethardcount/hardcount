@@ -60,9 +60,7 @@ var responseTypes = map[string][]any{
 	"Customer":                    {domain.Customer{}},
 	"CustomerBillingProfile":      {domain.CustomerBillingProfile{}},
 	"CustomerUsage":               {usage.CustomerUsageResult{}},
-	"HeldUsageGroup":              {usage.HeldUsageGroup{}},
 	"UnpricedUsageLine":           {domain.UnpricedUsageLine{}},
-	"HeldUsageReleaseResult":      {usage.ReleaseResult{}},
 	"HostedInvoice":               {hostedinvoice.HostedInvoicePayload{}},
 	"Invoice":                     {domain.Invoice{}},
 	"InvoiceDispute":              {domain.InvoiceDispute{}},
@@ -143,7 +141,6 @@ var literalFieldTypes = map[string]any{
 	"GET /v1/members 200.members":                                dashmembers.MemberView{},
 	"GET /v1/members 200.invitations":                            dashmembers.InvitationView{},
 	"GET /v1/settings/stripe 200.data":                           domain.StripeProviderCredentials{},
-	"GET /v1/usage-events/held 200.data":                         usage.HeldUsageGroup{},
 	"POST /v1/subscriptions/{id}/retry-billing 200.subscription": domain.Subscription{},
 }
 
@@ -176,8 +173,6 @@ var inlineNotChecked = map[string]string{
 	"DELETE /v1/webhook-endpoints/endpoints/{id} 200":         mapLiteral,
 	"POST /v1/webhooks/stripe/{endpoint_id} 200":              mapLiteral,
 	"POST /v1/subscriptions/{id}/retry-billing 200":           mapLiteral,
-	"GET /v1/usage-events/held 200":                           mapLiteral,
-	"POST /v1/usage-events/held/discard 200":                  mapLiteral,
 	"POST /v1/invoices/{id}/send 200":                         mapLiteral,
 	"POST /v1/credit-notes/{id}/send 200":                     mapLiteral,
 	"POST /v1/auth/mode 200":                                  mapLiteral,

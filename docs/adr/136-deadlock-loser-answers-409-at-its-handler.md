@@ -40,8 +40,7 @@ Postgres breaks a deadlock by aborting one of the transactions in it, with SQLST
    | The six routes above, as D1 or D2 losers | The client, after the `409` |
    | `DELETE /v1/test-clocks/{id}` (D2) | The client: a `DELETE` is not stored |
    | A period close inside a request (D2) | The request answers `409` `unbilled_period`; the billing run closes the period on its next tick |
-   | `POST /v1/usage-events/held/release` and `/held/discard` (D3) | The client: usage routes skip the idempotency layer, so their `500` is not replayed |
-   | LiteLLM ingest (D3) | The store, once (`IngestCallResolvingHeld`) |
+   | LiteLLM ingest and held usage (D3) | Nobody: held usage is removed (2026-12-23), and ingest locks one call's rows in one order |
    | Dunning's pause and cancel (`SetDunningPause`, `CancelForDunning`) | Dunning, on its next tick |
    | Stripe webhooks | Stripe, which sends the event again after a `5xx` |
    | The reconciler, the collector, the period close and the scheduled cancel | Their job, on its next tick |

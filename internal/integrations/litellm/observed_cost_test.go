@@ -312,10 +312,6 @@ func TestObservedCost_CacheWriteSplit5m(t *testing.T) {
 	if sum != 160500 {
 		t.Errorf("summed cost = %d micros, want 160500 (LiteLLM's total_cost)", sum)
 	}
-	// The pre-split mapping keeps the pre-split cost: input carries the writes.
-	if c := costsByRole(t, m.Legacy)[TokenTypeInput]; c == nil || *c != 153000 {
-		t.Errorf("legacy input cost = %v, want 153000 (input_cost)", c)
-	}
 }
 
 // TestObservedCost_CacheWrite1hFallsToTable: LiteLLM 1.83.9 prices every

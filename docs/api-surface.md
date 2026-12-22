@@ -96,9 +96,6 @@ header with the seconds to wait. Every limit and header:
 | `POST` | `/v1/usage-events` | Send one usage event, with dimensions (labels) and a decimal value |
 | `POST` | `/v1/usage-events/batch` | Send up to 1000 events in one call |
 | `POST` | `/v1/usage-events/backfill` | Send one past event (`timestamp` required) |
-| `GET` | `/v1/usage-events/held` | LiteLLM usage held because its customer or meter did not exist yet |
-| `POST` | `/v1/usage-events/held/release` | Record held usage for a customer, once per idempotency key |
-| `POST` | `/v1/usage-events/held/discard` | Mark held usage as never to be billed |
 | `GET` | `/v1/usage/unpriced` | Usage of the last 30 days that no price bills, one line per plan, meter and labels |
 | `GET` | `/v1/customers/{id}/usage` | A customer's usage for the period, grouped by dimension |
 
@@ -305,8 +302,7 @@ Where it is sent:
   returns `results[i]` for each event, in the order sent: `status`
   (`ingested` or `deduplicated`) and `billing_status`, plus a count of
   each status.
-- The LiteLLM answer counts each status, and the held-usage release counts
-  `no_price` and `not_on_plan`. These counts follow the same rules as
+- The LiteLLM answer counts each status, by the same rules as
   `billing_status`.
 - A replay of the single or backfill call answers the `billing_status`
   stored when the event was first written. An event stored by a release
