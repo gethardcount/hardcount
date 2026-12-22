@@ -66,7 +66,6 @@ export * from './connectStripeBody';
 export * from './createApiKeyBody';
 export * from './createApiKeyBodyKeyType';
 export * from './createCreditNoteBody';
-export * from './createCreditNoteBodyLinesItem';
 export * from './createCustomerBody';
 export * from './createCustomerPaymentSetupSession201';
 export * from './createCustomerPaymentSetupSessionBody';

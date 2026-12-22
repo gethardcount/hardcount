@@ -231,6 +231,7 @@ func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domai
 		AmountCents:           ref.Amount,
 		Currency:              string(ref.Currency),
 		Status:                domain.StripeRefundStatus(ref.Status),
+		Reason:                string(ref.Reason),
 		HardcountCreditNoteID: ref.Metadata["hardcount_cn_id"],
 	}
 	if ref.PaymentIntent != nil {

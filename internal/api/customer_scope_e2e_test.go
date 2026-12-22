@@ -436,7 +436,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		// Recording a refund made in Stripe reads the invoice before Stripe;
 		// the caller's own invoice is not paid, so it is refused on that.
 		{"credit note create [invoice_id]", "POST", fixed("/v1/credit-notes"), func(_, f scopeRefs) any {
-			return map[string]any{"invoice_id": f.finalInv, "reason": "Refund made in Stripe", "stripe_refund_id": "re_scope", "refund_amount_cents": 1000, "lines": line}
+			return map[string]any{"invoice_id": f.finalInv, "stripe_refund_id": "re_scope"}
 		}, 404, "", 422},
 		{"invoice add line item [path invoice]", "POST", at("/v1/invoices/%s/line-items", inv), func(_, _ scopeRefs) any { return line[0] }, 404, "", 201},
 		{"invoice send [path invoice]", "POST", at("/v1/invoices/%s/send", inv), func(_, _ scopeRefs) any {

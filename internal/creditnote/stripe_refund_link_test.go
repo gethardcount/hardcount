@@ -23,17 +23,15 @@ func (f *fakeRefundReader) ReadRefund(_ context.Context, _ string) (domain.Strip
 // TestCheckLinkedStripeRefund: the operator's link of a refund made in
 // Stripe to the credit note they create (ADR-134) is checked against Stripe:
 // the refund must be of this invoice's own payment, not made by Hardcount,
-// moved money, in the invoice's currency, and be exactly the note's card
-// refund.
+// moved money, and in the invoice's currency.
 func TestCheckLinkedStripeRefund(t *testing.T) {
 	inv := paidCardInvoice()
 	inv.TenantID = "t1"
 	good := domain.StripeRefundFacts{ID: "re_1", PaymentIntentID: "pi_own", AmountCents: 4000, Currency: "usd", Status: domain.StripeRefundSucceeded}
-	input := CreateInput{InvoiceID: inv.ID, StripeRefundID: "re_1", RefundAmountCents: 4000}
+	input := CreateInput{InvoiceID: inv.ID, StripeRefundID: "re_1"}
 	cases := []struct {
 		name  string
 		facts func(*domain.StripeRefundFacts)
-		in    func(*CreateInput)
 		inv   func(*domain.Invoice)
 		field string // "" = accepted
 	}{
@@ -46,7 +44,6 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 		{name: "failed", facts: func(f *domain.StripeRefundFacts) { f.Status = domain.StripeRefundFailed }, field: "stripe_refund_id"},
 		{name: "canceled", facts: func(f *domain.StripeRefundFacts) { f.Status = domain.StripeRefundCanceled }, field: "stripe_refund_id"},
 		{name: "another currency", facts: func(f *domain.StripeRefundFacts) { f.Currency = "eur" }, field: "stripe_refund_id"},
-		{name: "another amount", in: func(i *CreateInput) { i.RefundAmountCents = 3000 }, field: "refund_amount_cents"},
 		{name: "an unpaid invoice", inv: func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentPending }, field: "stripe_refund_id"},
 	}
 	for _, tc := range cases {
@@ -59,14 +56,10 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 			if tc.facts != nil {
 				tc.facts(&f)
 			}
-			in := input
-			if tc.in != nil {
-				tc.in(&in)
-			}
 			reader := &fakeRefundReader{facts: f}
 			s := NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil)
 			s.SetRefundReader(reader)
-			link, err := s.checkLinkedStripeRefund(context.Background(), "t1", in)
+			link, err := s.checkLinkedStripeRefund(context.Background(), "t1", input)
 			if tc.field == "" {
 				if err != nil || link == nil || link.facts.ID != "re_1" {
 					t.Fatalf("link = %+v, err = %v; want accepted", link, err)

@@ -1602,12 +1602,6 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
-	return s.ListLineItemsTx(ctx, tx, tenantID, invoiceID)
-}
-
-// ListLineItemsTx is ListLineItems on the caller's tenant transaction, for
-// the same callers as GetTx.
-func (s *PostgresStore) ListLineItemsTx(ctx context.Context, tx *sql.Tx, _ string, invoiceID string) ([]domain.InvoiceLineItem, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, invoice_id, tenant_id, line_type, COALESCE(meter_id,''), description,
 			quantity, unit_amount_cents, amount_cents, tax_rate, tax_amount_cents,

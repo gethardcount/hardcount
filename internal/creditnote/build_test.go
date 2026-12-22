@@ -3,7 +3,6 @@ package creditnote
 import (
 	"context"
 	"errors"
-	"math"
 	"strings"
 	"testing"
 
@@ -11,19 +10,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// A create with lines and no refund made in Stripe is refused before it
-// reads anything: no credit note lowers an invoice or adds credit now. The
+// A create with no refund made in Stripe is refused before it reads
+// anything: no credit note lowers an invoice or adds credit now. The
 // message names what to do instead, and nothing is stored.
 func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 	inv := cardInvoice()
 	store := newMemStore()
 	svc := NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, nil)
 	svc.SetNumberGenerator(&fakeCNNumbers{})
-	lines := []CreditLineInput{{Description: "adjustment", Quantity: 1, UnitAmountCents: 1000}}
 
 	for name, id := range map[string]string{"no stripe_refund_id": "", "a blank one": "  "} {
 		_, err := svc.Create(context.Background(), "t1", CreateInput{
-			InvoiceID: inv.ID, Reason: "billing error", StripeRefundID: id, Lines: lines,
+			InvoiceID: inv.ID, Reason: "billing error", StripeRefundID: id,
 		})
 		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "stripe_refund_id" {
 			t.Fatalf("%s: err = %v, want 422 on stripe_refund_id", name, err)
@@ -34,7 +32,7 @@ func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 			}
 		}
 	}
-	if _, err := svc.Create(context.Background(), "t1", CreateInput{Reason: "billing error", Lines: lines}); errs.Field(err) != "invoice_id" {
+	if _, err := svc.Create(context.Background(), "t1", CreateInput{Reason: "billing error"}); errs.Field(err) != "invoice_id" {
 		t.Errorf("no invoice_id: err = %v, want it required", err)
 	}
 	if len(store.notes) != 0 {
@@ -42,111 +40,44 @@ func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 	}
 }
 
-// A note needs a line, and each line a quantity and an amount.
-func TestCheckLines(t *testing.T) {
-	for name, lines := range map[string][]CreditLineInput{
-		"no line":     nil,
-		"no quantity": {{Description: "x", Quantity: 0, UnitAmountCents: 100}},
-		"no amount":   {{Description: "x", Quantity: 1, UnitAmountCents: 0}},
-	} {
-		if err := checkLines(lines); errs.Field(err) != "lines" {
-			t.Errorf("%s: err = %v, want a validation error on lines", name, err)
-		}
-	}
-	if err := checkLines([]CreditLineInput{{Description: "x", Quantity: 2, UnitAmountCents: 100}}); err != nil {
-		t.Errorf("a valid line: %v", err)
-	}
-}
-
-// noteLines sums the lines without wrapping: an absurd line (3e9 × 4e9
-// cents) once wrapped int64 to a negative total that passed the cap. A line
-// may name the invoice line it credits; the column has no foreign key, so an
-// id that is not a line of this invoice, another account's included, is
-// refused rather than stored as given.
-func TestNoteLines(t *testing.T) {
-	own := func() ([]domain.InvoiceLineItem, error) { return []domain.InvoiceLineItem{{ID: "ili_own"}}, nil }
-	for name, lines := range map[string][]CreditLineInput{
-		"one line wraps": {{Description: "typo", Quantity: 3_000_000_000, UnitAmountCents: 4_000_000_000}},
-		"two lines wrap when added": {
-			{Description: "a", Quantity: 1, UnitAmountCents: math.MaxInt64 - 10},
-			{Description: "b", Quantity: 1, UnitAmountCents: 100},
-		},
-	} {
-		if _, _, err := noteLines(CreateInput{Lines: lines}, own); err == nil || !strings.Contains(err.Error(), "too large") {
-			t.Errorf("%s: err = %v, want the line refused as too large", name, err)
-		}
-	}
-
-	line := func(id string) CreateInput {
-		return CreateInput{Lines: []CreditLineInput{{InvoiceLineItemID: id, Description: "adj", Quantity: 2, UnitAmountCents: 500}}}
-	}
-	if _, _, err := noteLines(line("ili_someone_elses"), own); errs.Field(err) != "lines[0].invoice_line_item_id" {
-		t.Errorf("a line id not on this invoice: err = %v, want it refused", err)
-	}
-	for _, id := range []string{"ili_own", ""} {
-		rows, total, err := noteLines(line(id), own)
-		if err != nil || total != 1000 || len(rows) != 1 || rows[0].AmountCents != 1000 || rows[0].InvoiceLineItemID != id {
-			t.Errorf("line id %q: rows %+v, total %d, err %v; want one line of 1000", id, rows, total, err)
-		}
-	}
-}
-
-// A note may not credit more than the invoice's notes leave, and the check
-// cannot wrap: a note of MaxInt64-1 cents on a 100.00 invoice is refused.
-func TestFitsCreditable(t *testing.T) {
-	inv := domain.Invoice{TotalAmountCents: 10000, Currency: "USD"}
-	if err := fitsCreditable(inv, math.MaxInt64-1, 0); errs.Field(err) != "lines" {
-		t.Errorf("a huge note: err = %v, want refused on lines", err)
-	}
-	if err := fitsCreditable(inv, 4001, 6000); errs.Field(err) != "lines" || !strings.Contains(err.Error(), "40.00") {
-		t.Errorf("one cent over what is left: err = %v, want refused naming the 40.00 left", err)
-	}
-	if err := fitsCreditable(inv, 4000, 6000); err != nil {
-		t.Errorf("exactly what is left: %v", err)
-	}
-	if err := fitsCreditable(inv, 1, 10000); !errors.Is(err, errs.ErrInvalidState) {
-		t.Errorf("a fully credited invoice: err = %v, want invalid state", err)
-	}
-}
-
-// A note that records a refund made in Stripe sends that refund's amount to
-// the card and the rest of its total out of band. The two must add up to the
-// total, each 0 or more, summed without wrapping, and the card part must fit
-// what the card has left: what it paid, less the card refunds of notes and
-// the refunds made in Stripe that no note holds (the over-refund cap).
-func TestBuildCreditNote_SplitsTheTotalAndCapsTheCard(t *testing.T) {
-	inv := cardInvoice()
-	inv.TotalAmountCents, inv.AmountPaidCents = 10000, 10000
-	room := cardRoom{CardRefunds: CardRefunds{NotesCents: 5000, StripeCents: 1000}, refundable: 4000}
+// A refund the operator records must fit what the invoice's documents leave
+// and what its card payment has left to refund. Each refusal names the refund
+// and says what is left; a note whose own card refund failed still counts,
+// and the refusal then says how that ends.
+func TestLinkedRefundFits(t *testing.T) {
+	failed := []domain.CreditNote{{CreditNoteNumber: "CN-F", Status: domain.CreditNoteIssued, TotalCents: 6000, RefundAmountCents: 6000, RefundStatus: domain.RefundFailed}}
+	noted := []domain.CreditNote{{Status: domain.CreditNoteIssued, TotalCents: 5000, OutOfBandAmountCents: 5000}}
 	for _, tc := range []struct {
-		name            string
-		refund, oob     int64
-		field           string // "" = built
-		messageContains string
+		name   string
+		amount int64
+		notes  []domain.CreditNote
+		card   cardRoom
+		want   []string // in the refusal; none: it fits
 	}{
-		{name: "card and out of band add up", refund: 3000, oob: 2000},
-		{name: "the whole card room", refund: 4000, oob: 1000},
-		{name: "short of the total", refund: 3000, oob: 1000, field: "allocation"},
-		{name: "a negative part", refund: 6000, oob: -1000, field: "allocation"},
-		{name: "a sum past int64", refund: 1002, oob: math.MaxInt64, field: "allocation"},
-		{name: "one cent over the card room", refund: 4001, oob: 999, field: "refund_amount_cents",
-			messageContains: "$50.00 already refunded by credit notes, $10.00 by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to out_of_band_amount_cents."},
+		{name: "all that is left", amount: 4000, notes: noted, card: cardRoom{CardRefunds: CardRefunds{StripeCents: 1000}, refundable: 9000}},
+		{name: "a cent over the documents", amount: 4001, notes: noted, card: cardRoom{CardRefunds: CardRefunds{StripeCents: 1000}, refundable: 9000},
+			want: []string{"($40.01)", "left to credit ($40.00)", "$50.00 already credited by credit notes", "$10.00 by refunds made in Stripe"}},
+		{name: "a cent over the card", amount: 3001, card: cardRoom{CardRefunds: CardRefunds{NotesCents: 1000}, refundable: 3000},
+			want: []string{"($30.01)", "left to refund ($30.00)", "$10.00 already refunded by credit notes"}},
+		{name: "beside a failed card refund", amount: 6000, notes: failed, card: cardRoom{CardRefunds: CardRefunds{NotesCents: 6000}, refundable: 4000},
+			want: []string{"left to credit ($40.00)", "Credit note CN-F counts here although its card refund failed."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cn, err := buildCreditNote(CreateInput{InvoiceID: inv.ID, Reason: " refund ", RefundAmountCents: tc.refund, OutOfBandAmountCents: tc.oob},
-				inv, 5000, noteTax{net: 5000}, room)
-			if tc.field != "" {
-				if errs.Field(err) != tc.field || !strings.Contains(err.Error(), tc.messageContains) {
-					t.Fatalf("err = %v, want refused on %s naming %q", err, tc.field, tc.messageContains)
+			inv := domain.Invoice{TotalAmountCents: 10000, AmountPaidCents: 10000, Currency: "USD"}
+			err := linkedRefundFits(inv, tc.amount, tc.notes, tc.card)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Fatalf("err = %v, want it to fit", err)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatalf("buildCreditNote: %v", err)
+			if errs.Field(err) != "stripe_refund_id" {
+				t.Fatalf("err = %v, want refused on stripe_refund_id", err)
 			}
-			if cn.RefundAmountCents != tc.refund || cn.OutOfBandAmountCents != tc.oob || cn.CreditAmountCents != 0 ||
-				cn.TotalCents != 5000 || cn.Reason != "refund" || cn.Status != domain.CreditNoteDraft || cn.CustomerID != inv.CustomerID {
-				t.Errorf("built %+v, want card %d, out of band %d, no credit, of 5000", cn, tc.refund, tc.oob)
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("message %q does not say %q", err.Error(), w)
+				}
 			}
 		})
 	}

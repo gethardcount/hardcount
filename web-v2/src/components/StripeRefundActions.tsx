@@ -16,7 +16,6 @@ import {
   flaggedStripeRefunds,
   primaryRefundId,
   recordConsequences,
-  recordStripeRefundRequest,
   stripeRefundChoices,
 } from '@/lib/stripeRefunds'
 import { useAuth } from '@/contexts/AuthContext'
@@ -81,7 +80,7 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActio
 
   const recordMutation = useMutation({
     mutationFn: (t: { refund: InvoiceStripeRefund; key: string }) =>
-      api.createCreditNote(recordStripeRefundRequest(invoice.id, t.refund), t.key),
+      api.createCreditNote({ invoice_id: invoice.id, stripe_refund_id: t.refund.stripe_refund_id }, t.key),
     onSuccess: (cn) => { setRecordTarget(null); onChanged(); showOutcome(recordStripeRefundOutcome(cn)) },
     onError: (err) => { setRecordTarget(null); onChanged(); showApiError(err, "Couldn't record the refund") },
   })

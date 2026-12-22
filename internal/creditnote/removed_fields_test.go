@@ -10,14 +10,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 )
 
-// TestCreate_RemovedFieldsAreUnknown: auto_issue, refund_type,
-// credit_amount_cents and commit_relief are no longer request fields, so a
-// create that sends one, with any value, gets the unknown-field 422 naming
-// it, before the service runs (the handler has none here). A top-up's unused
-// credit is refunded at POST /v1/invoices/{id}/unused-credit/refund.
+// TestCreate_RemovedFieldsAreUnknown: a create that sends a field the request
+// no longer has, with any value, gets the unknown-field 422 naming it, before
+// the service runs (the handler has none here).
 func TestCreate_RemovedFieldsAreUnknown(t *testing.T) {
 	srv := NewHandler(nil, HandlerDeps{}).Routes()
 	for _, c := range []struct{ field, value string }{
+		{"lines", `[]`},
+		{"refund_amount_cents", `100`},
+		{"out_of_band_amount_cents", `0`},
 		{"auto_issue", `true`},
 		{"auto_issue", `false`},
 		{"refund_type", `"refund"`},
@@ -25,7 +26,7 @@ func TestCreate_RemovedFieldsAreUnknown(t *testing.T) {
 		{"commit_relief", `{"retire_all":true}`},
 	} {
 		t.Run(c.field+"="+c.value, func(t *testing.T) {
-			body := `{"invoice_id":"inv_1","reason":"Refund made in Stripe","stripe_refund_id":"re_1","refund_amount_cents":100,"lines":[{"description":"Refund","quantity":1,"unit_amount_cents":100}],"` + c.field + `":` + c.value + `}`
+			body := `{"invoice_id":"inv_1","reason":"Refund made in Stripe","stripe_refund_id":"re_1","` + c.field + `":` + c.value + `}`
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 			req = req.WithContext(auth.WithTenantID(req.Context(), "t1"))
 			rr := httptest.NewRecorder()

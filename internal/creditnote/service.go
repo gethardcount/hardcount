@@ -93,10 +93,6 @@ func (s *Service) auditNoteTx(ctx context.Context, tx *sql.Tx, action string, cn
 // InvoiceReader reads invoice data for credit note validation.
 type InvoiceReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	// ListLineItemsTx reads on the caller's transaction, with no lock. The
-	// linked create checks its lines with it, so that transaction needs no
-	// second connection while it holds its locks (ADR-139).
-	ListLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	// LockForCreditNoteTx locks the invoice row on the caller's tx and
 	// returns it as it is under the lock. RecordStripeRefund, the linked
 	// create and AttachStripeRefund take it as their first lock.
@@ -355,30 +351,18 @@ func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxRev = tr
 }
 
-// CreateInput is the body of POST /v1/credit-notes: a note that records a
-// refund made in Stripe outside Hardcount (ADR-134).
-// refund_amount_cents is that refund's amount, the part that went back to the
-// card; out_of_band_amount_cents is any part returned another way. The lines
-// sum to the note's total, tax included.
+// CreateInput is the body of POST /v1/credit-notes: the operator's request to
+// record a refund made in Stripe outside Hardcount as a credit note (ADR-134).
+// The amount is the refund's own, read from Stripe.
 type CreateInput struct {
-	InvoiceID            string            `json:"invoice_id"`
-	Reason               string            `json:"reason"`
-	Lines                []CreditLineInput `json:"lines"`
-	RefundAmountCents    int64             `json:"refund_amount_cents"`
-	OutOfBandAmountCents int64             `json:"out_of_band_amount_cents"`
-	// StripeRefundID links a refund made in Stripe outside Hardcount as this
-	// note's card refund (ADR-134): refund_amount_cents must be the refund's
-	// amount, the refund must be of this invoice's payment and not made by
-	// Hardcount. The note's refund is then done, and Hardcount calls nothing
-	// at Stripe for it.
-	StripeRefundID string `json:"stripe_refund_id,omitempty"`
-}
-
-type CreditLineInput struct {
-	InvoiceLineItemID string `json:"invoice_line_item_id,omitempty"`
-	Description       string `json:"description"`
-	Quantity          int64  `json:"quantity"`
-	UnitAmountCents   int64  `json:"unit_amount_cents"`
+	InvoiceID string `json:"invoice_id"`
+	// StripeRefundID is the refund to record. It must be of this invoice's
+	// payment and not made by Hardcount. The note's card refund is that
+	// refund, already done, so Hardcount calls nothing at Stripe for it.
+	StripeRefundID string `json:"stripe_refund_id"`
+	// Reason is printed on the note. Empty takes the reason Hardcount's own
+	// recording writes (stripeRefundCreditNoteReason).
+	Reason string `json:"reason"`
 }
 
 // errNoteNeedsARefund refuses a create with no refund to record. A credit
@@ -404,176 +388,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	return s.createAndIssueLinked(ctx, tenantID, input, link)
 }
 
-// issueLinkedTx makes and issues, on the caller's transaction, the note that
-// records the refund made in Stripe that link names (issueNoteTx), and
-// writes its create audit row. inv is the paid invoice as the caller locked
-// it. The invoice's lines are read on tx too (ADR-139): the caller holds its
-// locks while this runs, and a read on a second connection would keep them
-// held while it waits for a free connection. It writes the refund's row only
-// after the caller has locked the invoice row (the rule at the top of
-// service_stripe_refund.go).
-func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input CreateInput, link *linkedStripeRefund) (domain.CreditNote, error) {
-	if strings.TrimSpace(input.Reason) == "" {
-		return domain.CreditNote{}, errs.Required("reason")
-	}
-	if err := checkLines(input.Lines); err != nil {
-		return domain.CreditNote{}, err
-	}
-	lineRows, subtotal, err := noteLines(input, func() ([]domain.InvoiceLineItem, error) {
-		return s.invoices.ListLineItemsTx(ctx, tx, tenantID, inv.ID)
-	})
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-
-	// The caps read the invoice's notes under its credit-note lock, held to
-	// commit: two notes created at once on one invoice cannot both fit a cap
-	// only one of them fits.
-	locked, err := s.store.LockNotesTx(ctx, tx, tenantID, inv.ID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	// A refund that a note already records is refused as such, before the
-	// caps that note now fills. linkRow is the refund's row the note records,
-	// nil when Hardcount never flagged that refund.
-	linkRow, err := s.linkUnderLockTx(ctx, tx, inv.ID, link, locked.notes)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	existingTotal, _, err := noteSums(inv.ID, locked.notes)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
-		return domain.CreditNote{}, withFailedCardRefundWay(err, locked.notes)
-	}
-	// The refund is counted once, as this note's card refund.
-	card, err := s.cardRoomTx(ctx, tx, inv, link.facts.ID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	split, err := s.noteTaxTx(ctx, tx, inv, subtotal, locked.notes)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	note, err := buildCreditNote(input, inv, subtotal, split, card)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	// Its card refund is that refund, already done.
-	note.StripeRefundID = link.facts.ID
-	note.RefundStatus = link.facts.Status.CreditNoteRefundStatus()
-	note.RecordedFromStripe = true
-	room, err := documentsRoom(inv, locked.notes, card)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	// On a top-up it takes back the unused credit the refund paid for, under
-	// the customer's credit lock.
-	if inv.BillingReason == domain.BillingReasonTopup {
-		hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, link.unbilledCents)
-		if err != nil {
-			return domain.CreditNote{}, err
-		}
-		note.CreditTakenBackCents = hold.takesBackFor(subtotal, room)
-	}
-	// The note fits what the documents leave, which also counts the other
-	// refunds made in Stripe that no note holds. It is checked last, so a
-	// note an earlier check refuses keeps that answer.
-	if subtotal > room {
-		money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-		return domain.CreditNote{}, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
-			"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
-			money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), locked.notes)
-	}
-	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, lineRows)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-
-	// On the same transaction, mark the flagged refund row recorded and write
-	// the create audit row (ADR-090), so neither commits without the note.
-	if linkRow != nil {
-		if _, err := s.store.LinkStripeRefundTx(ctx, tx, linkRow.ID, cn.ID); err != nil {
-			return domain.CreditNote{}, err
-		}
-	}
-	// A note on a top-up also states the credit it took back.
-	facts := map[string]any{"stripe_refund_id": cn.StripeRefundID}
-	if inv.BillingReason == domain.BillingReasonTopup {
-		facts["credit_taken_back_cents"] = cn.CreditTakenBackCents
-	}
-	if err := s.auditNoteTx(ctx, tx, domain.AuditActionCreate, cn, createdMetadata(cn, facts)); err != nil {
-		return domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-	}
-	return cn, nil
-}
-
-// checkLines refuses a note with no line, or a line with no quantity or no
-// amount.
-func checkLines(lines []CreditLineInput) error {
-	if len(lines) == 0 {
-		return errs.Invalid("lines", "at least one line item is required")
-	}
-	for i, line := range lines {
-		if line.Quantity <= 0 {
-			return errs.Invalid("lines", fmt.Sprintf("line %d: quantity must be positive", i+1))
-		}
-		if line.UnitAmountCents <= 0 {
-			return errs.Invalid("lines", fmt.Sprintf("line %d: amount must be greater than 0", i+1))
-		}
-	}
-	return nil
-}
-
-// noteLines builds the line rows of an operator's note and their total.
-// Line amounts are tax-inclusive (gross), so their sum compares with the
-// invoice's gross total in the caps; the note's tax is worked out from the
-// total (splitNote). The sums are overflow-checked: an
-// absurd quantity times price once wrapped to a negative total under the
-// cap. A line may name the invoice line it credits; the column has no
-// foreign key, so the id is checked against the invoice's lines, read on the
-// caller's tenant and mode.
-func noteLines(input CreateInput, listLines func() ([]domain.InvoiceLineItem, error)) ([]domain.CreditNoteLineItem, int64, error) {
-	var subtotal int64
-	var ownLines map[string]bool
-	rows := make([]domain.CreditNoteLineItem, 0, len(input.Lines))
-	for i, line := range input.Lines {
-		amount, err := domain.MulCents(line.Quantity, line.UnitAmountCents)
-		if err == nil {
-			subtotal, err = domain.AddCents(subtotal, amount)
-		}
-		if err != nil {
-			return nil, 0, errs.Invalid("lines", fmt.Sprintf("line %d: amount is too large", i+1))
-		}
-		if line.InvoiceLineItemID != "" {
-			if ownLines == nil {
-				invLines, err := listLines()
-				if err != nil {
-					return nil, 0, fmt.Errorf("list invoice line items: %w", err)
-				}
-				ownLines = make(map[string]bool, len(invLines))
-				for _, li := range invLines {
-					ownLines[li.ID] = true
-				}
-			}
-			if !ownLines[line.InvoiceLineItemID] {
-				return nil, 0, errs.Invalid(fmt.Sprintf("lines[%d].invoice_line_item_id", i), "not a line of this invoice")
-			}
-		}
-		rows = append(rows, domain.CreditNoteLineItem{
-			InvoiceLineItemID: line.InvoiceLineItemID,
-			Description:       line.Description,
-			Quantity:          line.Quantity,
-			UnitAmountCents:   line.UnitAmountCents,
-			AmountCents:       amount,
-		})
-	}
-	return rows, subtotal, nil
-}
-
 // withFailedCardRefundWay adds the ways that can succeed to the refusal of a
-// linked note larger than the invoice has left, when a note on the invoice
+// linked refund larger than the invoice has left, when a note on the invoice
 // has a card refund that failed.
 // That note still counts against what the invoice has left to credit. If
 // Stripe refused its card refund because the refund made in Stripe had
@@ -594,19 +410,6 @@ func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
 		" If this refund replaces all of " + which + ", attach it to that credit note instead." +
 		" If it replaces part of " + which + ", dismiss this refund, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way."
 	return &out
-}
-
-// fitsCreditable refuses a note larger than what the invoice's notes leave
-// to credit.
-func fitsCreditable(inv domain.Invoice, subtotal, existingTotal int64) error {
-	if subtotal <= inv.TotalAmountCents-existingTotal { // never existingTotal+subtotal: that sum can wrap
-		return nil
-	}
-	remaining := inv.TotalAmountCents - existingTotal
-	if remaining <= 0 {
-		return errs.InvalidState("invoice has already been fully credited")
-	}
-	return errs.Invalid("lines", fmt.Sprintf("credit note amount exceeds remaining creditable amount (%s)", moneyText(remaining, inv.Currency)))
 }
 
 // RetryPendingCreditNoteTaxReversal makes the upstream tax reversal for issued
@@ -756,56 +559,6 @@ func reversalFor(cn domain.CreditNote, originalTxnID string) tax.ReversalRequest
 		req.Lines = append(req.Lines, tax.ReversalLine{OriginalLineID: l.LineID, Reference: l.LineRef, AmountCents: l.AmountCents, TaxCents: l.TaxCents})
 	}
 	return req
-}
-
-// buildCreditNote checks how a note that records a refund made in Stripe
-// splits its total, and returns the credit note to insert, not numbered yet.
-// split is the note's tax (noteTaxTx) and card the invoice's cardRoom, both
-// read under the invoice's credit-note lock.
-func buildCreditNote(input CreateInput, inv domain.Invoice, subtotal int64, split noteTax, card cardRoom) (domain.CreditNote, error) {
-
-	// The total splits into refund_amount_cents (the refund made in Stripe)
-	// and out_of_band_amount_cents (money returned another way). Each part
-	// is 0 or more and they add up to the total. The card part fits what the
-	// card has left (cardRoom), or the notes would say the card got back
-	// more than it paid.
-	refundAmount, outOfBandAmount := input.RefundAmountCents, input.OutOfBandAmountCents
-	if refundAmount < 0 || outOfBandAmount < 0 {
-		return domain.CreditNote{}, errs.Invalid("allocation", "refund_amount_cents and out_of_band_amount_cents must both be ≥ 0")
-	}
-	allocated, aerr := domain.SumCents(refundAmount, outOfBandAmount)
-	if aerr != nil {
-		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-			"refund_amount_cents + out_of_band_amount_cents must equal credit note total %s",
-			moneyText(subtotal, inv.Currency)))
-	}
-	if allocated != subtotal {
-		return domain.CreditNote{}, errs.Invalid("allocation", fmt.Sprintf(
-			"refund_amount_cents (%s) + out_of_band_amount_cents (%s) = %s, must equal credit note total %s",
-			moneyText(refundAmount, inv.Currency), moneyText(outOfBandAmount, inv.Currency),
-			moneyText(allocated, inv.Currency), moneyText(subtotal, inv.Currency)))
-	}
-	if refundAmount > card.refundable {
-		money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-		return domain.CreditNote{}, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-			"refund amount (%s) exceeds payment-method refundable (%s) — %s paid via card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds. Reduce refund_amount_cents and route the rest to out_of_band_amount_cents.",
-			money(refundAmount), money(card.refundable), money(inv.AmountPaidCents), money(card.NotesCents), money(card.StripeCents)))
-	}
-
-	return domain.CreditNote{
-		InvoiceID:            input.InvoiceID,
-		CustomerID:           inv.CustomerID,
-		Status:               domain.CreditNoteDraft,
-		Reason:               strings.TrimSpace(input.Reason),
-		SubtotalCents:        split.net,
-		TaxAmountCents:       split.tax,
-		TaxLines:             split.lines,
-		TotalCents:           subtotal,
-		RefundAmountCents:    refundAmount,
-		OutOfBandAmountCents: outOfBandAmount,
-		Currency:             inv.Currency,
-		RefundStatus:         domain.RefundNone,
-	}, nil
 }
 
 // splitNoteTax splits the total of a note that gives back part of inv's sale

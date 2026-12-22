@@ -675,8 +675,7 @@ func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 
 			r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: 4500, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 			cn, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
-				InvoiceID: inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: 4500, StripeRefundID: row.StripeRefundID,
-				Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + row.StripeRefundID + ")", Quantity: 1, UnitAmountCents: 4500}},
+				InvoiceID: inv.ID, Reason: "Refunded in Stripe", StripeRefundID: row.StripeRefundID,
 			})
 			if err != nil {
 				t.Fatalf("linked create: %v", err)
@@ -802,8 +801,7 @@ func (r *outsideRig) lateRefund(t *testing.T, invoiceID, pi string, cents int64)
 func (r *outsideRig) link(invoiceID, pi string, row domain.InvoiceStripeRefund) (domain.CreditNote, error) {
 	r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: row.AmountCents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 	return r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
-		InvoiceID: invoiceID, Reason: "Refunded in Stripe", RefundAmountCents: row.AmountCents, StripeRefundID: row.StripeRefundID,
-		Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + row.StripeRefundID + ")", Quantity: 1, UnitAmountCents: row.AmountCents}},
+		InvoiceID: invoiceID, Reason: "Refunded in Stripe", StripeRefundID: row.StripeRefundID,
 	})
 }
 
@@ -886,21 +884,23 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 		}
 	}
 	t.Run("the linked create, after a refund dismissed", func(t *testing.T) {
-		// 100.00 paid by card, then 60.00 refunded in Stripe and dismissed.
-		// The note links a 30.00 refund Hardcount has not heard of yet and
-		// returns 50.00 another way: 80.00, where the documents leave 40.00.
+		// A top-up of 100.00 paid by card, a note of 30.00 returned another
+		// way, then 60.00 refunded in Stripe and dismissed. The operator
+		// records a refund of 30.00 Hardcount has not heard of yet, where the
+		// documents leave 10.00.
 		r := newOutsideRig(t, "Room Linked")
-		id := r.h.seedPayable(t, r.ctx, r.h.custID, 10000, 900)
-		const pi = "pi_room_linked"
-		payByCard(t, r.h, r.ctx, id, pi)
-		dismiss(r, t, id, r.lateRefund(t, id, pi, 6000))
+		inv, pi := r.topup(t, 10000, 10000, 0)
+		oob := int64(3000)
+		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 3000, OutOfBandAmountCents: &oob}); err != nil {
+			t.Fatalf("refund: %v", err)
+		}
+		dismiss(r, t, inv.ID, r.lateRefund(t, inv.ID, pi, 6000))
 		r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: "re_room_unheard", PaymentIntentID: pi, AmountCents: 3000, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 		_, err := r.svc.Create(r.ctx, r.h.tenantID, creditnote.CreateInput{
-			InvoiceID: id, Reason: "Refunded in Stripe", RefundAmountCents: 3000, OutOfBandAmountCents: 5000, StripeRefundID: "re_room_unheard",
-			Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe, the rest by bank transfer", Quantity: 1, UnitAmountCents: 8000}},
+			InvoiceID: inv.ID, StripeRefundID: "re_room_unheard",
 		})
-		if err == nil || !strings.Contains(err.Error(), "($40.00)") || !strings.Contains(err.Error(), "$60.00 by refunds made in Stripe that no credit note holds") {
-			t.Errorf("linked create: %v; want refused, with 40.00 left and the 60.00 no note holds", err)
+		if err == nil || !strings.Contains(err.Error(), "($10.00)") || !strings.Contains(err.Error(), "$60.00 by refunds made in Stripe that no credit note holds") {
+			t.Errorf("linked create: %v; want refused, with 10.00 left and the 60.00 no note holds", err)
 		}
 	})
 	for _, earlier := range []string{"dismissed", "still in flight"} {

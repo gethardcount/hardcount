@@ -161,8 +161,7 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 		}})
 		cn, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
 			InvoiceID: inv.ID, Reason: "order_change",
-			RefundAmountCents: 3000, StripeRefundID: "re_" + suffix,
-			Lines: []creditnote.CreditLineInput{{Description: "over-billed seats", Quantity: 2, UnitAmountCents: 1500}},
+			StripeRefundID: "re_" + suffix,
 		})
 		return cust, inv, cn, err
 	}

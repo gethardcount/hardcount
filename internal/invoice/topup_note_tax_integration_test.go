@@ -93,7 +93,7 @@ func TestTopupNote_UnusedCreditRefundCarriesTheTopupsTax(t *testing.T) {
 }
 
 // A $48 refund made in Stripe is recorded as $40 + $8 tax and reverses $48.
-// Mutation: buildCreditNote with no tax split.
+// Mutation: issueRefundNoteTx with no tax split.
 func TestTopupNote_RefundMadeInStripeCarriesTheTopupsTax(t *testing.T) {
 	r := newOutsideRig(t, "Topup Note Tax Stripe Refund")
 	inv, pi, reversals := r.taxedTopup(t, 6000)

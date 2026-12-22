@@ -95,8 +95,7 @@ func TestLinkAtCreate_IssueFailureLeavesNoHiddenDraft(t *testing.T) {
 	}
 	input := creditnote.CreateInput{
 		InvoiceID: inv.ID, Reason: "Refund made in Stripe",
-		RefundAmountCents: 4000, StripeRefundID: "re_link_f1",
-		Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe", Quantity: 1, UnitAmountCents: 4000}},
+		StripeRefundID: "re_link_f1",
 	}
 
 	auditor.fail = true

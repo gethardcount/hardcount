@@ -267,6 +267,8 @@ type StripeRefundFacts struct {
 	// Currency is as Stripe sends it (lower case).
 	Currency string
 	Status   StripeRefundStatus
+	// Reason is Stripe's reason for the refund, "" when it was given none.
+	Reason string
 	// HardcountCreditNoteID is the refund's hardcount_cn_id metadata. It is
 	// set on every refund Hardcount made since 2026-08-04 (the ADR-063
 	// amendment).

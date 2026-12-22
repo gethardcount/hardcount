@@ -407,8 +407,7 @@ func (f *fakeCNNumbers) NextCreditNoteNumberTx(_ context.Context, _ *sql.Tx, _ s
 }
 
 type memInvoiceReader struct {
-	invoices  map[string]domain.Invoice
-	lineItems map[string][]domain.InvoiceLineItem
+	invoices map[string]domain.Invoice
 }
 
 func (m *memInvoiceReader) Get(_ context.Context, tenantID, id string) (domain.Invoice, error) {
@@ -417,20 +416,6 @@ func (m *memInvoiceReader) Get(_ context.Context, tenantID, id string) (domain.I
 		return domain.Invoice{}, errs.ErrNotFound
 	}
 	return inv, nil
-}
-
-func (m *memInvoiceReader) ListLineItems(_ context.Context, _, invoiceID string) ([]domain.InvoiceLineItem, error) {
-	return m.lineItems[invoiceID], nil
-}
-
-// GetTx and ListLineItemsTx ignore the tx: the in-memory double has one copy
-// of each invoice.
-func (m *memInvoiceReader) GetTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {
-	return m.Get(ctx, tenantID, id)
-}
-
-func (m *memInvoiceReader) ListLineItemsTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error) {
-	return m.ListLineItems(ctx, tenantID, invoiceID)
 }
 
 func (m *memInvoiceReader) LockForCreditNoteTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {

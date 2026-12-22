@@ -97,12 +97,11 @@ func linkRefund(r *usageCancelRig, refundID string, cents int64) {
 	}})
 }
 
-// linkedCreditNote is the operator's credit note of cents on invoiceID that
-// records refundID, a refund made in Stripe (linkRefund wires it).
-func linkedCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, invoiceID, refundID string, cents int64) (string, error) {
+// linkedCreditNote is the operator's credit note on invoiceID that records
+// refundID, a refund made in Stripe (linkRefund wires it).
+func linkedCreditNote(ctx context.Context, cn *creditnote.Service, tenantID, invoiceID, refundID string) (string, error) {
 	note, err := cn.Create(ctx, tenantID, creditnote.CreateInput{
-		InvoiceID: invoiceID, Reason: "goodwill", RefundAmountCents: cents, StripeRefundID: refundID,
-		Lines: []creditnote.CreditLineInput{{Description: "goodwill", Quantity: 1, UnitAmountCents: cents}},
+		InvoiceID: invoiceID, Reason: "goodwill", StripeRefundID: refundID,
 	})
 	return note.ID, err
 }
@@ -136,7 +135,7 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 		{"refund made in Stripe linked by the operator", func(r *usageCancelRig) func() (string, error) {
 			linkRefund(r, "re_linked_lock_order", lockOrderNoteCents)
 			return func() (string, error) {
-				return linkedCreditNote(r.ctx, r.cn, r.tenantID, r.lastPaidID, "re_linked_lock_order", lockOrderNoteCents)
+				return linkedCreditNote(r.ctx, r.cn, r.tenantID, r.lastPaidID, "re_linked_lock_order")
 			}
 		}},
 		{"Stripe refund recorded", func(r *usageCancelRig) func() (string, error) {

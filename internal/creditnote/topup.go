@@ -17,8 +17,8 @@ import (
 // it records paid for. An unused credit refund works out the cash from the
 // credit; a note for money that went back outside Hardcount (a refund made in
 // Stripe, a lost dispute) works out the credit from the cash. The unused
-// credit refund, a recorded refund, a lost dispute and the linked create each
-// run these steps on one transaction, each step needing the one before:
+// credit refund, a recorded refund and a lost dispute each run these steps on
+// one transaction, each step needing the one before:
 //
 //  1. take the invoice's credit-note lock and list its notes (LockNotesTx);
 //  2. take the customer's credit lock and the grant (holdTopupGrantTx), and
@@ -131,8 +131,8 @@ func (h topupHold) takesBackFor(amount, room int64) int64 {
 
 // issueNoteTx numbers, inserts and issues note with its lines on tx, and
 // takes its CreditTakenBackCents back from the top-up's grant. It makes the
-// note of an unused credit refund, a recorded refund, a lost dispute and the
-// linked create. locked is the invoice's notes the caller worked note out
+// note of an unused credit refund, a recorded refund and a lost dispute.
+// locked is the invoice's notes the caller worked note out
 // from; the insert refuses a note on another invoice. The caller owns tx and
 // writes the audit rows.
 //
