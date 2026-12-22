@@ -32,14 +32,15 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	rolledBack, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, settings,
-		func([]domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-			return domain.CreditNote{
-				InvoiceID: inv.ID, CustomerID: inv.CustomerID,
-				Status: domain.CreditNoteDraft, Reason: "order_change",
-				SubtotalCents: 100, TotalCents: 100, Currency: "USD", RefundStatus: domain.RefundNone,
-			}, nil, nil
-		})
+	locked, err := store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+	if err != nil {
+		t.Fatalf("lock the invoice's notes: %v", err)
+	}
+	rolledBack, err := store.InsertNoteTx(ctx, tx, tenantID, locked, settings, domain.CreditNote{
+		InvoiceID: inv.ID, CustomerID: inv.CustomerID,
+		Status: domain.CreditNoteDraft, Reason: "order_change",
+		SubtotalCents: 100, TotalCents: 100, Currency: "USD", RefundStatus: domain.RefundNone,
+	}, nil)
 	if err != nil {
 		t.Fatalf("create on the caller's tx: %v", err)
 	}

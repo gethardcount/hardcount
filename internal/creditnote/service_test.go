@@ -49,22 +49,25 @@ func (m *memStore) insert(ctx context.Context, tenantID string, cn domain.Credit
 	return cn, nil
 }
 
-// CreateUnderInvoiceLockDynamicTx mirrors the real store on the in-memory
-// double: build gets the invoice's notes, the note is numbered after it,
-// and its lines land with it. The double has no locks and no real tx, so it
-// cannot roll back; the lock order and the shared fate are tested on
-// Postgres.
-func (m *memStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
-	var existing []domain.CreditNote
+// LockNotesTx lists the invoice's notes, as the real store does under its
+// locks. The double has no locks and no real tx, so it cannot roll back; the
+// lock order and the shared fate are tested on Postgres.
+func (m *memStore) LockNotesTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID string) (LockedNotes, error) {
+	locked := LockedNotes{invoiceID: invoiceID}
 	for _, cn := range m.notes {
 		if cn.TenantID == tenantID && cn.InvoiceID == invoiceID {
-			existing = append(existing, cn)
+			locked.notes = append(locked.notes, cn)
 		}
 	}
-	cn, lines, err := build(existing)
-	if err != nil {
+	return locked, nil
+}
+
+// InsertNoteTx numbers the note and stores it with its lines.
+func (m *memStore) InsertNoteTx(ctx context.Context, _ *sql.Tx, tenantID string, locked LockedNotes, numbers NumberGenerator, cn domain.CreditNote, lines []domain.CreditNoteLineItem) (domain.CreditNote, error) {
+	if err := locked.mustBeFor(cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
 	}
+	var err error
 	if cn.CreditNoteNumber, err = nextNumberTx(ctx, nil, tenantID, numbers); err != nil {
 		return domain.CreditNote{}, err
 	}

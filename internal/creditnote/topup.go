@@ -3,7 +3,6 @@ package creditnote
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,14 +17,14 @@ import (
 // it records paid for. An unused credit refund works out the cash from the
 // credit; a note for money that went back outside Hardcount (a refund made in
 // Stripe, a lost dispute) works out the credit from the cash. The unused
-// credit refund, a recorded refund, a lost dispute and the linked create run
-// issueNoteTx, which makes these steps, each needing the one before:
+// credit refund, a recorded refund, a lost dispute and the linked create each
+// run these steps on one transaction, each step needing the one before:
 //
-//  1. under the invoice's credit-note lock, take the customer's credit lock
-//     and the grant (holdTopupGrantTx), and work out the note's total and
-//     the credit it takes back (topupHold);
-//  2. number the note, then insert it;
-//  3. issue the note and take back the credit on the same transaction.
+//  1. take the invoice's credit-note lock and list its notes (LockNotesTx);
+//  2. take the customer's credit lock and the grant (holdTopupGrantTx), and
+//     work out the note's total and the credit it takes back (topupHold);
+//  3. number the note and insert it, issue it, and take back the credit
+//     (issueNoteTx).
 //
 // The number row comes after the customer's lock, the order a top-up's
 // payment keeps (invoice FOR UPDATE, customer lock, number row): numbering
@@ -130,25 +129,24 @@ func (h topupHold) takesBackFor(amount, room int64) int64 {
 	return h.takes(h.creditFor(amount), amount, room)
 }
 
-// issueNoteTx makes a note for an unused credit refund, a recorded refund, a
-// lost dispute or the linked create, on tx. It calls build under the
-// credit-note lock (on a top-up, build takes the customer's lock); the store
-// then numbers and inserts the note build returned. It issues the note and
-// takes the credit back from the top-up's grant (CreditTakenBackCents). The
-// caller owns tx and writes the audit rows.
-func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
-	// A lost dispute's note is told apart by the dispute naming it, which
-	// happens after the insert, so the header's mark is carried here.
-	var byBank bool
-	cn, err := s.store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, s.numbers, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		header, lines, err := build(existing)
-		byBank = header.ReturnedByBank
-		return header, lines, err
-	})
+// issueNoteTx numbers, inserts and issues note with its lines on tx, and
+// takes its CreditTakenBackCents back from the top-up's grant. It makes the
+// note of an unused credit refund, a recorded refund, a lost dispute and the
+// linked create. locked is the invoice's notes the caller worked note out
+// from; the insert refuses a note on another invoice. The caller owns tx and
+// writes the audit rows.
+//
+// Lock order: the invoice's credit-note lock and its row (LockNotesTx), the
+// customer's credit lock on a top-up (holdTopupGrantTx), then here the
+// tenant's number row.
+func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, note domain.CreditNote, lines []domain.CreditNoteLineItem) (domain.CreditNote, error) {
+	cn, err := s.store.InsertNoteTx(ctx, tx, tenantID, locked, s.numbers, note, lines)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	cn.ReturnedByBank = byBank
+	// The insert reads this back as false: a lost dispute's note is known by
+	// the dispute that names it, which is written later.
+	cn.ReturnedByBank = note.ReturnedByBank
 	// Trivially won on a row this transaction created, but the one writer of
 	// issued, and it stamps issued_at. A bank's return is issued with no tax
 	// reversal owed (TakeBackForLostDisputeTx).
@@ -279,10 +277,6 @@ func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice
 // disputeLossReason is the reason of the note that records a lost dispute.
 const disputeLossReason = "Payment reversed in a dispute"
 
-// errNothingToRecord stops a loss's note when the payment's documents
-// already return all of it.
-var errNothingToRecord = errors.New("the payment's credit notes already return all of it")
-
 // TakeBackForLostDisputeTx records, on the caller's transaction, a
 // dispute lost on a top-up's own payment (domain.InvoiceDispute
 // .LossTakesCredit): one issued credit note for what the bank returned, no
@@ -302,49 +296,12 @@ func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tena
 		return "", fmt.Errorf("recording a lost dispute on a top-up is not wired: it needs the credit granter and the number generator")
 	}
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
-	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		card, err := s.cardRoomTx(ctx, tx, inv, "")
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		room, err := documentsRoom(inv, existing, card)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		if room <= 0 {
-			return domain.CreditNote{}, nil, errNothingToRecord
-		}
-		total := min(d.AmountCents, room)
-		hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilledCents)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		header := domain.CreditNote{
-			InvoiceID:            inv.ID,
-			CustomerID:           inv.CustomerID,
-			Status:               domain.CreditNoteDraft,
-			Reason:               disputeLossReason,
-			SubtotalCents:        total,
-			TotalCents:           total,
-			OutOfBandAmountCents: total,
-			CreditTakenBackCents: hold.takesBackFor(total, room),
-			Currency:             inv.Currency,
-			RefundStatus:         domain.RefundNone,
-			ReturnedByBank:       true,
-		}
-		line := domain.CreditNoteLineItem{
-			Description:     "Payment reversed by the customer's bank (dispute " + d.StripeDisputeID + ")",
-			Quantity:        1,
-			UnitAmountCents: total,
-			AmountCents:     total,
-		}
-		return header, []domain.CreditNoteLineItem{line}, nil
-	})
-	if errors.Is(err, errNothingToRecord) {
-		return "", nil
-	}
+	cn, err := s.issueLostDisputeNoteTx(ctx, tx, tenantID, inv, d, unbilledCents)
 	if err != nil {
 		return "", fmt.Errorf("record lost dispute %s as a credit note: %w", d.StripeDisputeID, err)
+	}
+	if cn.ID == "" {
+		return "", nil
 	}
 	facts := map[string]any{"origin": "dispute_lost", "stripe_dispute_id": d.StripeDisputeID}
 	// The create row states what the issued row states.
@@ -355,6 +312,49 @@ func (s *Service) TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tena
 		return "", err
 	}
 	return cn.ID, nil
+}
+
+// issueLostDisputeNoteTx works out and issues TakeBackForLostDisputeTx's
+// note. It returns an empty note, and writes nothing, when the payment's
+// documents already return all of it.
+func (s *Service) issueLostDisputeNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (domain.CreditNote, error) {
+	locked, err := s.store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	room, err := documentsRoom(inv, locked.notes, card)
+	if err != nil || room <= 0 {
+		return domain.CreditNote{}, err
+	}
+	total := min(d.AmountCents, room)
+	hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilledCents)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	note := domain.CreditNote{
+		InvoiceID:            inv.ID,
+		CustomerID:           inv.CustomerID,
+		Status:               domain.CreditNoteDraft,
+		Reason:               disputeLossReason,
+		SubtotalCents:        total,
+		TotalCents:           total,
+		OutOfBandAmountCents: total,
+		CreditTakenBackCents: hold.takesBackFor(total, room),
+		Currency:             inv.Currency,
+		RefundStatus:         domain.RefundNone,
+		ReturnedByBank:       true,
+	}
+	line := domain.CreditNoteLineItem{
+		Description:     "Payment reversed by the customer's bank (dispute " + d.StripeDisputeID + ")",
+		Quantity:        1,
+		UnitAmountCents: total,
+		AmountCents:     total,
+	}
+	return s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, []domain.CreditNoteLineItem{line})
 }
 
 // UnbilledUsageCents is the customer's usage no invoice has billed yet in the

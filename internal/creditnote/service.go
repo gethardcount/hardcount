@@ -439,76 +439,73 @@ func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string
 		return domain.CreditNote{}, err
 	}
 
-	// The note is built under the invoice's credit-note lock, so the caps
-	// read the notes already on the invoice as they are when it is inserted:
-	// two notes created at once on one invoice cannot both fit a cap only
-	// one of them fits.
-	//
-	// linkRow is the refund's row the note records, set by build when
-	// Hardcount flagged that refund.
-	var linkRow *domain.InvoiceStripeRefund
-	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		// A refund that a note already records is refused as such, before
-		// the caps that note now fills.
-		var err error
-		if linkRow, err = s.linkUnderLockTx(ctx, tx, inv.ID, link, existing); err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		existingTotal, _, err := noteSums(inv.ID, existing)
+	// The caps read the invoice's notes under its credit-note lock, held to
+	// commit: two notes created at once on one invoice cannot both fit a cap
+	// only one of them fits.
+	locked, err := s.store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	// A refund that a note already records is refused as such, before the
+	// caps that note now fills. linkRow is the refund's row the note records,
+	// nil when Hardcount never flagged that refund.
+	linkRow, err := s.linkUnderLockTx(ctx, tx, inv.ID, link, locked.notes)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	existingTotal, _, err := noteSums(inv.ID, locked.notes)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
+		return domain.CreditNote{}, withFailedCardRefundWay(err, locked.notes)
+	}
+	// The refund is counted once, as this note's card refund.
+	card, err := s.cardRoomTx(ctx, tx, inv, link.facts.ID)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	split, err := s.noteTaxTx(ctx, tx, inv, subtotal, locked.notes)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	note, err := buildCreditNote(input, inv, subtotal, split, card)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	// Its card refund is that refund, already done.
+	note.StripeRefundID = link.facts.ID
+	note.RefundStatus = link.facts.Status.CreditNoteRefundStatus()
+	note.RecordedFromStripe = true
+	room, err := documentsRoom(inv, locked.notes, card)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	// On a top-up it takes back the unused credit the refund paid for, under
+	// the customer's credit lock.
+	if inv.BillingReason == domain.BillingReasonTopup {
+		hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, link.unbilledCents)
 		if err != nil {
-			return domain.CreditNote{}, nil, err
+			return domain.CreditNote{}, err
 		}
-		if err := fitsCreditable(inv, subtotal, existingTotal); err != nil {
-			return domain.CreditNote{}, nil, withFailedCardRefundWay(err, existing)
-		}
-		// The refund is counted once, as this note's card refund.
-		card, err := s.cardRoomTx(ctx, tx, inv, link.facts.ID)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		split, err := s.noteTaxTx(ctx, tx, inv, subtotal, existing)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		cn, err := buildCreditNote(input, inv, subtotal, split, card)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		// Its card refund is that refund, already done.
-		cn.StripeRefundID = link.facts.ID
-		cn.RefundStatus = link.facts.Status.CreditNoteRefundStatus()
-		cn.RecordedFromStripe = true
-		room, err := documentsRoom(inv, existing, card)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		// On a top-up it takes back the unused credit the refund paid for,
-		// under the customer's credit lock.
-		if inv.BillingReason == domain.BillingReasonTopup {
-			hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, link.unbilledCents)
-			if err != nil {
-				return domain.CreditNote{}, nil, err
-			}
-			cn.CreditTakenBackCents = hold.takesBackFor(subtotal, room)
-		}
-		// The note fits what the documents leave, which also counts the other
-		// refunds made in Stripe that no note holds. It is checked last, so a
-		// note an earlier check refuses keeps that answer.
-		if subtotal > room {
-			money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-			return domain.CreditNote{}, nil, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
-				"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
-				money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), existing)
-		}
-		return cn, lineRows, nil
-	})
+		note.CreditTakenBackCents = hold.takesBackFor(subtotal, room)
+	}
+	// The note fits what the documents leave, which also counts the other
+	// refunds made in Stripe that no note holds. It is checked last, so a
+	// note an earlier check refuses keeps that answer.
+	if subtotal > room {
+		money := func(cents int64) string { return moneyText(cents, inv.Currency) }
+		return domain.CreditNote{}, withFailedCardRefundWay(errs.Invalid("lines", fmt.Sprintf(
+			"credit note amount (%s) exceeds remaining creditable amount (%s) — %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
+			money(subtotal), money(max(room, 0)), money(inv.TotalAmountCents), money(existingTotal), money(card.StripeCents))), locked.notes)
+	}
+	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, lineRows)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
 
 	// On the same transaction, mark the flagged refund row recorded and write
-	// the create audit row (ADR-090), so neither commits without the note. A
-	// build refusal returned above and wrote nothing.
+	// the create audit row (ADR-090), so neither commits without the note.
 	if linkRow != nil {
 		if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, cn.ID); err != nil {
 			return domain.CreditNote{}, err
@@ -983,28 +980,29 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	}
 	defer postgres.Rollback(tx)
 
-	var grantID string
-	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilled)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		plan, err := s.planUnusedCreditRefundTx(ctx, tx, tenantID, inv, input, existing, hold)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		failedNotes, failedCents := failedCardRefunds(existing)
-		refund, oob, err := unusedCreditRefundSplit(input, inv, plan.x, plan.card, failedNotes, failedCents)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		grantID = plan.hold.GrantID
-		split, err := s.noteTaxTx(ctx, tx, inv, plan.x, existing)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		return unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.x, refund, oob)
-	})
+	locked, err := s.store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilled)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	plan, err := s.planUnusedCreditRefundTx(ctx, tx, tenantID, inv, input, locked.notes, hold)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	failedNotes, failedCents := failedCardRefunds(locked.notes)
+	refund, oob, err := unusedCreditRefundSplit(input, inv, plan.x, plan.card, failedNotes, failedCents)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	split, err := s.noteTaxTx(ctx, tx, inv, plan.x, locked.notes)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	note, lines := unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.x, refund, oob)
+	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, lines)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -1014,7 +1012,7 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
 		"credit_amount_cents": cn.CreditAmountCents,
-		"grant_id":            grantID,
+		"grant_id":            hold.GrantID,
 	}); err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -1390,7 +1388,7 @@ func unusedCreditRefundSplit(input UnusedCreditRefundInput, inv domain.Invoice, 
 // numbered yet: r credit taken back for x cash, refund of it to the card and
 // oob paid back another way. x is net plus the top-up's tax on it (split,
 // from noteTaxTx), since the top-up's price per credit includes its tax.
-func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
+func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = unusedCreditRefundReason
@@ -1416,7 +1414,7 @@ func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r,
 		UnitAmountCents: x,
 		AmountCents:     x,
 	}
-	return header, []domain.CreditNoteLineItem{line}, nil
+	return header, []domain.CreditNoteLineItem{line}
 }
 
 // pendingDrawRefusal refuses an unused credit refund while invoice d is still

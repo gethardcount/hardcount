@@ -9,10 +9,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
+// Notes is the invoice's notes, for a test's own cap.
+func (l LockedNotes) Notes() []domain.CreditNote { return l.notes }
+
 // CreateForTest creates cn and its lines through the production create,
-// CreateUnderInvoiceLockDynamicTx, on a transaction of its own. It inserts cn
+// LockNotesTx then InsertNoteTx, on a transaction of its own. It inserts cn
 // as given, with its own number: no cap check and no audit row, which the
-// service's build and its caller add.
+// service adds.
 func CreateForTest(ctx context.Context, t testing.TB, s *PostgresStore, tenantID string, cn domain.CreditNote, lines ...domain.CreditNoteLineItem) domain.CreditNote {
 	t.Helper()
 	tx, err := s.BeginTx(ctx, tenantID)
@@ -20,10 +23,11 @@ func CreateForTest(ctx context.Context, t testing.TB, s *PostgresStore, tenantID
 		t.Fatalf("begin: %v", err)
 	}
 	defer postgres.Rollback(tx)
-	created, err := s.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, cn.InvoiceID, givenNumber(cn.CreditNoteNumber),
-		func([]domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-			return cn, lines, nil
-		})
+	locked, err := s.LockNotesTx(ctx, tx, tenantID, cn.InvoiceID)
+	if err != nil {
+		t.Fatalf("lock the notes of invoice %s: %v", cn.InvoiceID, err)
+	}
+	created, err := s.InsertNoteTx(ctx, tx, tenantID, locked, givenNumber(cn.CreditNoteNumber), cn, lines)
 	if err != nil {
 		t.Fatalf("create credit note %s: %v", cn.CreditNoteNumber, err)
 	}

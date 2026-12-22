@@ -3,21 +3,39 @@ package creditnote
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
+// LockedNotes is an invoice's credit notes, voided ones too, as LockNotesTx
+// read them under the invoice's credit-note lock. A note is inserted only
+// with the value for its own invoice, so no caller can insert one without
+// taking the lock and having the notes its caps count.
+type LockedNotes struct {
+	invoiceID string
+	notes     []domain.CreditNote
+}
+
+// mustBeFor refuses a value LockNotesTx did not make, or made for another
+// invoice than the one a note is on.
+func (l LockedNotes) mustBeFor(invoiceID string) error {
+	if l.invoiceID == "" || l.invoiceID != invoiceID {
+		return fmt.Errorf("insert a credit note on invoice %q with the credit-note lock of invoice %q: call LockNotesTx for the note's invoice first", invoiceID, l.invoiceID)
+	}
+	return nil
+}
+
 type Store interface {
-	// CreateUnderInvoiceLockDynamicTx creates a note and its lines on the
-	// caller's tx, one create at a time per invoice: build gets the
-	// invoice's notes under the per-invoice lock, checks the caps, and
-	// returns the note and its lines, taking any further lock its amounts
-	// need (a note on a top-up takes the customer's credit lock). The store
-	// numbers the note after build returns, then inserts it with its lines,
-	// so two creates cannot both pass the caps and a note never commits
-	// without its lines.
-	CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error)
+	// LockNotesTx takes the invoice's credit-note lock and its row FOR KEY
+	// SHARE on the caller's tx, held to commit, and returns the invoice's
+	// notes read under them.
+	LockNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (LockedNotes, error)
+	// InsertNoteTx numbers a note and inserts it with its lines, on the tx
+	// that LockNotesTx returned locked on. It refuses a locked that is empty
+	// or names another invoice than the note's.
+	InsertNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, locked LockedNotes, numbers NumberGenerator, cn domain.CreditNote, lines []domain.CreditNoteLineItem) (domain.CreditNote, error)
 	// ListPendingCreditNoteTaxReversal returns issued credit notes that still
 	// owe their upstream tax reversal (tax_reversal_pending), whose invoice
 	// has a tax transaction to reverse against and whose next try has come,

@@ -456,43 +456,7 @@ func stripeRefundCreditNoteReason(stripeReason string) string {
 // the invoice row and the credit-note lock, and passes the cardRoom
 // decideStripeRefund read under them: nothing written between can change it.
 func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, card cardRoom, unbilledCents int64) (domain.CreditNote, error) {
-	amount := snap.AmountCents
-	input := CreateInput{
-		InvoiceID:         inv.ID,
-		Reason:            stripeRefundCreditNoteReason(snap.Reason),
-		RefundAmountCents: amount,
-	}
-	line := domain.CreditNoteLineItem{
-		Description:     "Refund made in Stripe (" + snap.StripeRefundID + ")",
-		Quantity:        1,
-		UnitAmountCents: amount,
-		AmountCents:     amount,
-	}
-	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		split, err := s.noteTaxTx(ctx, tx, inv, amount, existing)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		cn, err := buildCreditNote(input, inv, amount, split, card)
-		if err != nil {
-			return domain.CreditNote{}, nil, err
-		}
-		cn.StripeRefundID = snap.StripeRefundID
-		cn.RefundStatus = snap.Status.CreditNoteRefundStatus()
-		cn.RecordedFromStripe = true
-		if inv.BillingReason == domain.BillingReasonTopup {
-			hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilledCents)
-			if err != nil {
-				return domain.CreditNote{}, nil, err
-			}
-			room, err := documentsRoom(inv, existing, card)
-			if err != nil {
-				return domain.CreditNote{}, nil, err
-			}
-			cn.CreditTakenBackCents = hold.takesBackFor(amount, room)
-		}
-		return cn, []domain.CreditNoteLineItem{line}, nil
-	})
+	cn, err := s.issueRefundNoteTx(ctx, tx, tenantID, inv, snap, card, unbilledCents)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("record refund %s as a credit note: %w", snap.StripeRefundID, err)
 	}
@@ -512,6 +476,48 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		return domain.CreditNote{}, err
 	}
 	return cn, nil
+}
+
+// issueRefundNoteTx works out and issues recordRefundCreditNoteTx's note.
+func (s *Service) issueRefundNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, card cardRoom, unbilledCents int64) (domain.CreditNote, error) {
+	locked, err := s.store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	amount := snap.AmountCents
+	split, err := s.noteTaxTx(ctx, tx, inv, amount, locked.notes)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	note, err := buildCreditNote(CreateInput{
+		InvoiceID:         inv.ID,
+		Reason:            stripeRefundCreditNoteReason(snap.Reason),
+		RefundAmountCents: amount,
+	}, inv, amount, split, card)
+	if err != nil {
+		return domain.CreditNote{}, err
+	}
+	note.StripeRefundID = snap.StripeRefundID
+	note.RefundStatus = snap.Status.CreditNoteRefundStatus()
+	note.RecordedFromStripe = true
+	if inv.BillingReason == domain.BillingReasonTopup {
+		hold, err := s.holdTopupGrantTx(ctx, tx, tenantID, inv, unbilledCents)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
+		room, err := documentsRoom(inv, locked.notes, card)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
+		note.CreditTakenBackCents = hold.takesBackFor(amount, room)
+	}
+	line := domain.CreditNoteLineItem{
+		Description:     "Refund made in Stripe (" + snap.StripeRefundID + ")",
+		Quantity:        1,
+		UnitAmountCents: amount,
+		AmountCents:     amount,
+	}
+	return s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, []domain.CreditNoteLineItem{line})
 }
 
 // unbilledForRefund reads, before RecordStripeRefund's transaction, the

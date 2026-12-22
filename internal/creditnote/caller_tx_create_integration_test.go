@@ -2,6 +2,7 @@ package creditnote_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -14,14 +15,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx is the
-// real-Postgres proof that a credit note created via
-// CreateUnderInvoiceLockDynamicTx rides the CALLER's transaction (ADR-056), as
-// every note issued as it is made does (issueNoteTx): when the caller rolls
+// TestInsertNoteTx_RollsBackWithCallerTx is the real-Postgres proof that a
+// credit note created with LockNotesTx and InsertNoteTx rides the caller's
+// transaction (ADR-056), as every note issued as it is made does
+// (issueNoteTx): when the caller rolls
 // back (a later step in its tx fails) the credit note is gone too, and when
 // it commits the note persists. The in-memory double can't model rollback;
 // this proves it against real tx semantics.
-func TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx(t *testing.T) {
+func TestInsertNoteTx_RollsBackWithCallerTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Tx Atomicity")
@@ -54,8 +55,12 @@ func TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx(t *testing.T) {
 
 	store := creditnote.NewPostgresStore(db)
 	numbers := tenant.NewSettingsStore(db)
-	build := func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
-		return domain.CreditNote{
+	create := func(tx *sql.Tx) (domain.CreditNote, error) {
+		locked, err := store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+		if err != nil {
+			return domain.CreditNote{}, err
+		}
+		return store.InsertNoteTx(ctx, tx, tenantID, locked, numbers, domain.CreditNote{
 			InvoiceID:     inv.ID,
 			CustomerID:    cust.ID,
 			Status:        domain.CreditNoteDraft,
@@ -64,7 +69,7 @@ func TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx(t *testing.T) {
 			TotalCents:    5000,
 			Currency:      "USD",
 			RefundStatus:  domain.RefundNone,
-		}, nil, nil
+		}, nil)
 	}
 
 	// --- Rollback path: the draft must NOT survive the caller's rollback. ---
@@ -72,7 +77,7 @@ func TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	cn, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, numbers, build)
+	cn, err := create(tx)
 	if err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("create under invoice lock tx: %v", err)
@@ -100,7 +105,7 @@ func TestCreateUnderInvoiceLockDynamicTx_RollsBackWithCallerTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin tx2: %v", err)
 	}
-	committed, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx2, tenantID, inv.ID, numbers, build)
+	committed, err := create(tx2)
 	if err != nil {
 		_ = tx2.Rollback()
 		t.Fatalf("create under invoice lock tx2: %v", err)
