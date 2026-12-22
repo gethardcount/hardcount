@@ -403,7 +403,7 @@ func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx,
 	return domain.TopupGrant{}, 0, false, nil
 }
 
-func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) error {
+func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, domain.TopupTakeBack) error {
 	return errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
 }
 

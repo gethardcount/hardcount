@@ -159,7 +159,15 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 	}
 	cn.Status = domain.CreditNoteIssued
 	if cn.CreditTakenBackCents > 0 {
-		if err := s.credits.TakeBackForTopupNoteTx(ctx, tx, tenantID, inv.ID, cn.ID, cn.CreditNoteNumber, cn.CreditTakenBackCents, cn.TotalCents, inv.TotalAmountCents, cn.ReturnedByBank); err != nil {
+		if err := s.credits.TakeBackForTopupNoteTx(ctx, tx, tenantID, domain.TopupTakeBack{
+			InvoiceID:          inv.ID,
+			CreditNoteID:       cn.ID,
+			CreditNoteNumber:   cn.CreditNoteNumber,
+			CreditCents:        cn.CreditTakenBackCents,
+			RefundedGrossCents: cn.TotalCents,
+			GrossPaidCents:     inv.TotalAmountCents,
+			LostDispute:        cn.ReturnedByBank,
+		}); err != nil {
 			return domain.CreditNote{}, fmt.Errorf("take back the credit of credit note %s: %w", cn.CreditNoteNumber, err)
 		}
 	}

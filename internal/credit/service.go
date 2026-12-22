@@ -246,13 +246,13 @@ func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// TakeBackForTopupNoteTx takes back `slice` credits from the commit
-// grant funded by invoiceID on the caller's credit-note tx (ADR-080). Loud on
+// TakeBackForTopupNoteTx takes back back.CreditCents from the commit
+// grant the top-up funded on the caller's credit-note tx (ADR-080). Loud on
 // a missing grant; bumps the telescoping anchor K. The ledger entry names the
 // credit note by its number, and a lost dispute's note as taking the credit
-// back (lostDispute).
-func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
-	return s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
+// back (back.LostDispute).
+func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, back domain.TopupTakeBack) error {
+	return s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, back)
 }
 
 // LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the top-up

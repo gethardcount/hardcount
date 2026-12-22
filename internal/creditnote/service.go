@@ -233,11 +233,11 @@ type CreditGranter interface {
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
 	// top-up funded and the customer's spendable balance in its currency at
 	// `at`, under the customer's credit lock.
-	// TakeBackForTopupNoteTx takes `slice` of the grant back for a note
-	// on the top-up, bumps K, names the note in the ledger entry, and queues
-	// credit.commit_retired, in the same tx.
 	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error)
-	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error
+	// TakeBackForTopupNoteTx takes back's credit from the top-up's grant, on
+	// the caller's tx: it adds to the grant's TakenBackByNotesCents, names the
+	// note in the ledger entry, and queues credit.commit_retired.
+	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, back domain.TopupTakeBack) error
 	// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with
 	// no lock, for display (UnusedCredit) and the refund's preview.
 	TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error)
@@ -935,8 +935,9 @@ func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int6
 // lock can close that race: Stripe opens the dispute before its webhook
 // reaches Hardcount.
 //
-// Lock order (the steps at the top of topup.go): the invoice's credit-note lock, the invoice row
-// FOR KEY SHARE, the customer's credit lock, then the tenant's number row.
+// Lock order (the steps at the top of topup.go): the invoice's credit-note
+// lock, the invoice row FOR KEY SHARE, the customer's credit lock, then the
+// tenant's number row.
 // The recorders of a refund made in Stripe take the invoice row FOR NO KEY
 // UPDATE before the credit-note lock, and the two orders cannot deadlock:
 // FOR KEY SHARE does not wait for FOR NO KEY UPDATE.

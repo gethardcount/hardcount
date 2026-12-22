@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/credit"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -111,7 +112,10 @@ func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 		{"take back", true, func(r *returnRig, cust string) ledgerWrite {
 			topup := r.topupGrant(cust)
 			return ledgerWrite{balance: 600, held: r.takeBack100(topup), write: r.txWriter(func(tx *sql.Tx) error {
-				if err := r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_lock", "CN-LOCK", 300, 270, 900, false); err != nil {
+				if err := r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupTakeBack{
+					InvoiceID: topup, CreditNoteID: "hc_cn_lock", CreditNoteNumber: "CN-LOCK",
+					CreditCents: 300, RefundedGrossCents: 270, GrossPaidCents: 900,
+				}); err != nil {
 					return err
 				}
 				g, _, found, err := r.svc.TopupGrantAndBalanceTx(r.ctx, tx, r.tenantID, topup, time.Now())
@@ -199,7 +203,10 @@ func (r *returnRig) holdCreditLock(key string, held func(tx *sql.Tx) error) (rel
 // transaction, as a note on the top-up does.
 func (r *returnRig) takeBack100(topup string) func(tx *sql.Tx) error {
 	return func(tx *sql.Tx) error {
-		return r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, topup, "hc_cn_held", "CN-HELD", 100, 90, 900, false)
+		return r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupTakeBack{
+			InvoiceID: topup, CreditNoteID: "hc_cn_held", CreditNoteNumber: "CN-HELD",
+			CreditCents: 100, RefundedGrossCents: 90, GrossPaidCents: 900,
+		})
 	}
 }
 

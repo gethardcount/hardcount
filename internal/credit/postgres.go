@@ -1156,47 +1156,47 @@ func (s *PostgresStore) takeBackCommitSliceTx(ctx context.Context, tx *sql.Tx, t
 	return nil
 }
 
-// TakeBackForTopupNoteTx takes back exactly `slice` credits from the
-// commit grant funded by invoiceID for a credit note on the top-up (ADR-080).
+// TakeBackForTopupNoteTx takes back exactly back.CreditCents from the
+// commit grant the top-up funded for a credit note on the top-up (ADR-080).
 // A missing grant is a LOUD error (cash is about to move against a grant
 // that must exist — the top-up's payment funds it in the same tx, so absence
 // is corruption), and cn_retired_cents is bumped (the telescoping anchor K
 // advances with every note). The ledger entry names the credit note by its
 // number, and says the credit was taken back rather than refunded when the
-// note records a lost dispute (lostDispute).
+// note records a lost dispute (back.LostDispute).
 //
 // It takes the customer's credit lock itself (LockCommitGrantTx), so the
 // take-back never depends on its caller for the lock. The take is free when
 // the caller took the lock already.
-func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
-	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, clock.Now(ctx))
+func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, back domain.TopupTakeBack) error {
+	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, back.InvoiceID, clock.Now(ctx))
 	if err != nil {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", invoiceID)
+		return fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", back.InvoiceID)
 	}
-	if slice > g.Remaining() {
-		return fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, slice, g.Remaining())
+	if back.CreditCents > g.Remaining() {
+		return fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, back.CreditCents, g.Remaining())
 	}
-	description := fmt.Sprintf("Refunded by credit note %s — %s of bought credit", creditNoteNumber, activity.FormatMoney(activity.Money{Cents: slice, Currency: g.Currency}))
-	if lostDispute {
-		description = fmt.Sprintf("Taken back by credit note %s after a lost dispute — %s of bought credit", creditNoteNumber, activity.FormatMoney(activity.Money{Cents: slice, Currency: g.Currency}))
+	description := fmt.Sprintf("Refunded by credit note %s — %s of bought credit", back.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: back.CreditCents, Currency: g.Currency}))
+	if back.LostDispute {
+		description = fmt.Sprintf("Taken back by credit note %s after a lost dispute — %s of bought credit", back.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: back.CreditCents, Currency: g.Currency}))
 	}
-	if err := s.takeBackCommitSliceTx(ctx, tx, tenantID, g, slice, description,
+	if err := s.takeBackCommitSliceTx(ctx, tx, tenantID, g, back.CreditCents, description,
 		map[string]any{
 			"reason":               "commit_refund_retire",
 			"grant_id":             g.GrantID,
-			"funding_invoice_id":   invoiceID,
-			"credit_note_id":       creditNoteID,
-			"refunded_gross_cents": refundedGrossCents,
-			"gross_paid_cents":     grossPaidCents,
+			"funding_invoice_id":   back.InvoiceID,
+			"credit_note_id":       back.CreditNoteID,
+			"refunded_gross_cents": back.RefundedGrossCents,
+			"gross_paid_cents":     back.GrossPaidCents,
 			"granted_cents":        g.AmountCents,
 		},
 	); err != nil {
 		return err
 	}
-	g.ConsumedCents += slice
+	g.ConsumedCents += back.CreditCents
 
 	// credit.commit_retired rides the SAME tx (ADR-040 outbox) — the
 	// entitlement consumer that tracks commit burndown must see every
@@ -1206,10 +1206,10 @@ func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, 
 		// take-back's own figures beside it (ADR-131).
 		data, err := balanceEventDataTx(ctx, tx, tenantID, g.CustomerID, g.Currency, map[string]any{
 			"grant_id":              g.GrantID,
-			"funding_invoice_id":    invoiceID,
-			"credit_note_id":        creditNoteID,
-			"retired_cents":         slice,
-			"refunded_gross_cents":  refundedGrossCents,
+			"funding_invoice_id":    back.InvoiceID,
+			"credit_note_id":        back.CreditNoteID,
+			"retired_cents":         back.CreditCents,
+			"refunded_gross_cents":  back.RefundedGrossCents,
 			"remaining_after_cents": g.Remaining(),
 		})
 		if err != nil {
