@@ -47,8 +47,7 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 	postgres.Rollback(tx)
 
 	kept, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-		InvoiceID: inv.ID, Reason: "order_change", RefundAmountCents: 100, StripeRefundID: "re_number_gap",
-		Lines: []creditnote.CreditLineInput{{Description: "over-billed seat", Quantity: 1, UnitAmountCents: 100}},
+		InvoiceID: inv.ID, Reason: "order_change", StripeRefundID: "re_number_gap",
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

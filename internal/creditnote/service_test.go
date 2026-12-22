@@ -11,7 +11,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
+// memStore is a Store in memory. It embeds a nil Store, so a method it does
+// not write panics when a test reaches it.
 type memStore struct {
+	Store
 	// invoices, when set, lets issuing mark a note as owing its tax reversal
 	// the way the real issue statement does (it reads the note's invoice).
 	invoices  *memInvoiceReader
@@ -319,12 +322,6 @@ func (m *memStore) ListLineItems(_ context.Context, _, creditNoteID string) ([]d
 // LockInvoiceTx takes no lock: the in-memory double is single-threaded.
 func (m *memStore) LockInvoiceTx(context.Context, *sql.Tx, string, string) error { return nil }
 
-// The refund's card sum and the move of a failed refund are SQL rules,
-// proven on the real store; the in-memory double holds neither.
-func (m *memStore) StripeRefundedOutsideNotesTx(context.Context, *sql.Tx, string, string) (int64, error) {
-	return 0, nil
-}
-
 // ClaimRefundForRetry mirrors the real store's CAS: status to unknown with
 // key, while the status, refund id and counter are the ones read.
 func (m *memStore) ClaimRefundForRetry(_ context.Context, tenantID, id, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
@@ -410,8 +407,7 @@ func (f *fakeCNNumbers) NextCreditNoteNumberTx(_ context.Context, _ *sql.Tx, _ s
 }
 
 type memInvoiceReader struct {
-	invoices  map[string]domain.Invoice
-	lineItems map[string][]domain.InvoiceLineItem
+	invoices map[string]domain.Invoice
 }
 
 func (m *memInvoiceReader) Get(_ context.Context, tenantID, id string) (domain.Invoice, error) {
@@ -420,20 +416,6 @@ func (m *memInvoiceReader) Get(_ context.Context, tenantID, id string) (domain.I
 		return domain.Invoice{}, errs.ErrNotFound
 	}
 	return inv, nil
-}
-
-func (m *memInvoiceReader) ListLineItems(_ context.Context, _, invoiceID string) ([]domain.InvoiceLineItem, error) {
-	return m.lineItems[invoiceID], nil
-}
-
-// GetTx and ListLineItemsTx ignore the tx: the in-memory double has one copy
-// of each invoice.
-func (m *memInvoiceReader) GetTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {
-	return m.Get(ctx, tenantID, id)
-}
-
-func (m *memInvoiceReader) ListLineItemsTx(ctx context.Context, _ *sql.Tx, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error) {
-	return m.ListLineItems(ctx, tenantID, invoiceID)
 }
 
 func (m *memInvoiceReader) LockForCreditNoteTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {

@@ -26,8 +26,8 @@ import (
 // A function that opens its transaction itself is outside it: the pool tests
 // hold those (TestE2E_PoolConnections_*, TestPoolConnections_*).
 var txConnectionAllowed = map[string]string{
-	"internal/creditnote/service_stripe_refund.go refundBlockedByStripeRefund s.refunds.ListStripeRefundsByInvoice": "only when the caller has no transaction",
-	"internal/pricing/price.go WritePricesLockedTx s.priceEmission":                                                 "builds the audit closure, which runs on tx",
+	"internal/creditnote/service_stripe_refund.go refundBlockedByStripeRefund s.store.ListStripeRefundsByInvoice": "only when the caller has no transaction",
+	"internal/pricing/price.go WritePricesLockedTx s.priceEmission":                                               "builds the audit closure, which runs on tx",
 }
 
 func TestFunctionsWithATxTakeNoOtherConnection(t *testing.T) {

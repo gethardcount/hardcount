@@ -29,11 +29,9 @@ import (
 func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	r := newLockRig(t)
 	at := time.Now().UTC().Truncate(time.Second)
-	var recorded domain.StripeRefundRecordResult // what the last recorder did
 	record := func(re, pi string, status domain.StripeRefundStatus, eventAt time.Time) func(context.Context) error {
 		return func(ctx context.Context) error {
-			var err error
-			recorded, err = r.cnSvc.RecordStripeRefund(ctx, r.h.tenantID, domain.StripeRefundSnapshot{
+			_, err := r.cnSvc.RecordStripeRefund(ctx, r.h.tenantID, domain.StripeRefundSnapshot{
 				StripeEventID: "evt_" + re + "_writer", EventAt: eventAt, StripeRefundID: re, StripePaymentIntentID: pi,
 				AmountCents: 100, Currency: "usd", Status: status, CreatedAt: eventAt,
 			})
@@ -98,8 +96,8 @@ func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 					if err != nil {
 						t.Fatalf("record: %v", err)
 					}
-					if row := r.stripeRefund(t, inv.ID, re); recorded.Applied || row.LastStripeEventID != "evt_held" {
-						t.Errorf("applied %v, row from %s; want nothing written: the row holds a newer event", recorded.Applied, row.LastStripeEventID)
+					if row := r.stripeRefund(t, inv.ID, re); row.LastStripeEventID != "evt_held" {
+						t.Errorf("row from %s; want nothing written: the row holds a newer event", row.LastStripeEventID)
 					}
 				},
 			}

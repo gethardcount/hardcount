@@ -11825,13 +11825,11 @@ paths:
       description: |
         Records a refund made in Stripe as a credit note on the `paid`
         invoice it refunded, issued at once. A credit note records money
-        given back after payment. Send `stripe_refund_id`,
-        `refund_amount_cents` (that refund's amount) and `lines`; their
-        amounts include tax, and the note's tax is its share of the
-        invoice's tax. Any rest of the lines' total goes in
-        `out_of_band_amount_cents` (returned another way, outside Stripe).
-        All notes on an invoice together can be at most its total. Hardcount
-        records a refund made in Stripe as a note by itself; link one here
+        given back after payment. Send `invoice_id` and `stripe_refund_id`:
+        the note is for that refund's amount, read from Stripe, tax
+        included, and its tax is its share of the invoice's tax. All notes
+        on an invoice together can be at most its total. Hardcount records a
+        refund made in Stripe as a note by itself; record one here
         when Hardcount flagged it on the invoice (`refunded_in_stripe`).
 
         To refund a paid top-up's unused credit, call
@@ -11852,64 +11850,37 @@ paths:
           application/json:
             schema:
               type: object
-              required: [invoice_id]
+              required: [invoice_id, stripe_refund_id]
               properties:
                 invoice_id:
                   type: string
-                  description: The invoice to credit. It must be `paid`.
-                reason:
-                  type: string
-                  description: Why you are crediting, printed on the note. Required.
-                lines:
-                  type: array
-                  description: The credited amounts, tax included. At least one.
-                  items:
-                    type: object
-                    properties:
-                      invoice_line_item_id:
-                        type: string
-                        description: Optional. The invoice line this credit line reverses. It must be a line of this invoice.
-                      description:
-                        type: string
-                        description: The text printed on the line.
-                      quantity:
-                        type: integer
-                        description: How many units, 1 or more.
-                      unit_amount_cents:
-                        type: integer
-                        description: Credit per unit, tax included, in the currency's minor unit (cents for USD). 1 or more.
-                refund_amount_cents:
-                  type: integer
-                  description: The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD).
-                out_of_band_amount_cents:
-                  type: integer
-                  description: The part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD).
+                  description: The invoice the refund is on. It must be `paid`.
                 stripe_refund_id:
                   type: string
                   description: |
-                    Required. Links a refund made in Stripe outside
-                    Hardcount as this note's card refund, like Stripe's
-                    `refunds[]`: Hardcount reads the refund from Stripe and
-                    calls nothing else
-                    there for it. The refund must be of the payment that paid
-                    this invoice, not made by Hardcount, and succeeded;
-                    `refund_amount_cents` must be its amount. The caps on
-                    the invoice still apply. A refund Hardcount flagged on the invoice
+                    The refund made in Stripe outside Hardcount. It becomes
+                    this note's card refund: Hardcount reads it from Stripe
+                    and calls nothing else there for it. The refund must be
+                    of the payment that paid this invoice, not made by
+                    Hardcount, and succeeded, and it must fit what the
+                    invoice has left to credit and what the card payment has
+                    left to refund. A refund Hardcount flagged on the invoice
                     (`refunded_in_stripe`) is then marked recorded. It may
                     be a refund made before the customer's bank won a
                     dispute on the payment. On a top-up the note also takes
                     back the unused credit the refund paid for, at the price
                     paid, and all of it when the refund returns the last of
                     the payment (`credit_taken_back_cents`).
+                reason:
+                  type: string
+                  description: |
+                    Why the money went back, printed on the note. Left out,
+                    it is `Refunded in Stripe`, with Stripe's reason for the
+                    refund when it has one.
             example:
               invoice_id: hc_inv_dbj84b2q3gpgqfoq5c40
-              reason: Refund made in Stripe
               stripe_refund_id: re_3QJ4Zx2eZvKYlo2C0x8b1mYq
-              refund_amount_cents: 1000
-              lines:
-                - description: Refund for the Oct 14 outage
-                  quantity: 1
-                  unit_amount_cents: 1000
+              reason: Refund for the Oct 14 outage
       responses:
         "201":
           description: The issued credit note.
@@ -11924,7 +11895,7 @@ paths:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 credit_note_number: CN-000004
                 status: issued
-                reason: Refund made in Stripe
+                reason: Refund for the Oct 14 outage
                 subtotal_cents: 1000
                 tax_amount_cents: 0
                 total_cents: 1000
@@ -11962,9 +11933,9 @@ paths:
         "409":
           description: |
             The invoice's state, or the account's Stripe connection, refuses
-            the note. Code `invalid_state`: the invoice is already fully
-            credited, or a credit note already records the
-            `stripe_refund_id`, or the refund is still in flight at Stripe.
+            the note. Code `invalid_state`: a credit note already records
+            the `stripe_refund_id`, or Hardcount last heard that the refund
+            is still in flight at Stripe.
             Code `stripe_not_connected`: a `stripe_refund_id` on a paid
             invoice while Stripe is not connected for this mode; connect it
             under Settings, then retry.
@@ -11976,7 +11947,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: invoice has already been fully credited
+                  message: credit note CN-000004 already records this refund
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -11984,14 +11955,11 @@ paths:
           description: |
             Code `validation_error`, with `param` naming the field: no
             `stripe_refund_id` (the message says what to do instead); an
-            invoice that is not paid; a missing `reason` or `lines`; a line with a
-            quantity or amount below 1, or naming another invoice's line; a
-            note above what the invoice can still be credited; amounts that do
-            not add up to the total; a refund above what the card has left, after the refunds of
-            earlier notes and the refunds made in Stripe that no note holds; a
-            `stripe_refund_id` that does not qualify; or an unknown field,
-            `commit_relief` included (the body must use only the fields
-            listed here).
+            invoice that is not paid; a `stripe_refund_id` that does not
+            qualify; a refund above what the invoice has left to credit, or
+            above what its card payment has left to refund, after its credit
+            notes and the refunds made in Stripe that no note holds; or an
+            unknown field (the body must use only the fields listed here).
           content:
             application/json:
               schema:
@@ -12000,9 +11968,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: refund_amount_cents ($10.00) + out_of_band_amount_cents ($0.00) = $10.00, must equal credit note total $12.50
+                  message: this refund is not of the payment that paid this invoice
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: allocation
+                  param: stripe_refund_id
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":

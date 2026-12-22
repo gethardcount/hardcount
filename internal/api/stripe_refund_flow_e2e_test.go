@@ -632,29 +632,29 @@ func TestE2E_StripeRefund_PartialRefunds(t *testing.T) {
 	}
 }
 
-// TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed: after a $50 note
-// that records a $10 refund made in Stripe and $40 paid back out of band, a
-// $90 card refund in Stripe passes the card cap but not the creditable cap.
+// TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed: after $40 of a $100
+// top-up's unused credit is refunded out of band, a $90 card refund in Stripe
+// passes the card cap but not the creditable cap.
 // It is flagged, never a partial note; the operator dismisses it with a note,
 // which clears the notice.
 func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund over-credit Co")
 	register(f)
-	invID, pi := f.paidInvoice("rf_over", 10000, 0)
-	f.mu.Lock()
-	f.stripeRefunds["re_over_first"] = refundJSON("re_over_first", pi, 1000, "succeeded", nil)
-	f.mu.Unlock()
-	f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "goodwill", "stripe_refund_id": "re_over_first",
-		"refund_amount_cents": 1000, "out_of_band_amount_cents": 4000,
-		"lines": []map[string]any{{"description": "Goodwill", "quantity": 1, "unit_amount_cents": 5000}},
-	}).want(t, 201, "linked note")
+	invID := flowStr(f.call("POST", "/v1/invoices", map[string]any{
+		"customer_id": f.customerID,
+		"line_items":  []map[string]any{{"description": "Prepaid credit", "quantity": 1, "unit_amount_cents": 10000, "commit_granted_cents": 10000}},
+	}).want(t, 201, "create the top-up").body, "id")
+	const pi = "pi_rf_over"
+	f.pay(invID, pi, 10000).want(t, 200, "pay the top-up")
+	f.call("POST", "/v1/invoices/"+invID+"/unused-credit/refund", map[string]any{
+		"credit_cents": 4000, "refund_amount_cents": 0, "out_of_band_amount_cents": 4000, "reason": "goodwill",
+	}).want(t, 201, "refund out of band")
 
 	created := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
 	f.deliver(refundEvent("evt_rf_over", "refund.created", refundSpec{id: "re_over", pi: pi, status: "succeeded", amount: 9000, created: created}, created)).want(t, 200, "refund.created")
 	if n := len(f.notes(invID)); n != 1 {
-		t.Errorf("credit notes: %d, want 1 (the linked note only)", n)
+		t.Errorf("credit notes: %d, want 1 (the out-of-band refund only)", n)
 	}
 	rows := f.refundRows(invID)
 	if len(rows) != 1 || flowStr(rows[0], "outcome") != "needs_review" || flowStr(rows[0], "review_reason") != "exceeds_creditable" {
@@ -955,12 +955,11 @@ func TestE2E_StripeRefund_PartOfAFailedRefundReplacedInStripe(t *testing.T) {
 	f.stripeRefunds["re_part"] = refundJSON("re_part", pi, 3000, "succeeded", nil)
 	f.mu.Unlock()
 	r := f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "Refunded in Stripe", "stripe_refund_id": "re_part", "refund_amount_cents": 3000,
-		"lines": []map[string]any{{"description": "Refunded in Stripe", "quantity": 1, "unit_amount_cents": 3000}},
+		"invoice_id": invID, "stripe_refund_id": "re_part",
 	})
 	const way = "Credit note CN-RF-PART counts here although its card refund failed. If this refund replaces all of it, attach it to that credit note instead. If it replaces part of it, dismiss this refund, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way."
-	if r.status != 409 || !strings.HasSuffix(r.errMessage(), way) {
-		t.Errorf("recording the 30.00 answered %d %q, want 409 ending %q", r.status, r.errMessage(), way)
+	if r.status != 422 || !strings.HasSuffix(r.errMessage(), way) {
+		t.Errorf("recording the 30.00 answered %d %q, want 422 ending %q", r.status, r.errMessage(), way)
 	}
 
 	for _, id := range []string{"re_part", "re_part_b"} {
@@ -997,9 +996,7 @@ func TestE2E_StripeRefund_LinkRacesFirstSighting(t *testing.T) {
 	}
 	f.mu.Unlock()
 	r := f.call("POST", "/v1/credit-notes", map[string]any{
-		"invoice_id": invID, "reason": "Refund made in Stripe",
-		"refund_amount_cents": 3000, "stripe_refund_id": "re_race_link",
-		"lines": []map[string]any{{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": 3000}},
+		"invoice_id": invID, "stripe_refund_id": "re_race_link",
 	})
 	if inner.status != 200 {
 		t.Errorf("the webhook during the link answered %d, want 200", inner.status)
@@ -1018,10 +1015,9 @@ func TestE2E_StripeRefund_LinkRacesFirstSighting(t *testing.T) {
 
 // TestE2E_StripeRefund_InvoiceNotPaidYet: a young refund of a payment on an
 // invoice Hardcount has not marked paid asks Stripe to deliver it again; an
-// old one is flagged. A young refund of a payment no invoice holds asks for
-// redelivery too. An old one is acknowledged and recorded nowhere when
-// Stripe says the payment is not Hardcount's, and redelivered when the
-// payment carries Hardcount metadata.
+// old one is flagged. A refund of a payment no invoice holds, young or old, is
+// acknowledged and recorded nowhere when Stripe says the payment is not
+// Hardcount's, and redelivered when the payment carries Hardcount metadata.
 func TestE2E_StripeRefund_InvoiceNotPaidYet(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund not paid Co")
@@ -1058,13 +1054,17 @@ func TestE2E_StripeRefund_InvoiceNotPaidYet(t *testing.T) {
 		t.Errorf("credit notes: %d, want 0", n)
 	}
 
-	f.deliver(refundEvent("evt_rf_foreign_young", "refund.created", refundSpec{id: "re_foreign_young", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: now}, now)).want(t, 500, "young refund on a payment no invoice holds")
-	f.deliver(refundEvent("evt_rf_foreign_old", "refund.created", refundSpec{id: "re_foreign_old", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: old}, old)).want(t, 200, "old refund on a payment no invoice holds")
-	// An old refund of a Hardcount payment no invoice holds yet is not
-	// dropped: Stripe is asked to send it again.
+	f.deliver(refundEvent("evt_rf_foreign_young", "refund.created", refundSpec{id: "re_foreign_young", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: now}, now)).want(t, 200, "young refund of a payment made outside Hardcount")
+	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id = 'evt_rf_foreign_young'`); n != 1 {
+		t.Errorf("dedup rows for the refund of a payment made outside Hardcount: %d, want 1", n)
+	}
+	f.deliver(refundEvent("evt_rf_foreign_old", "refund.created", refundSpec{id: "re_foreign_old", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: old}, old)).want(t, 200, "old refund of a payment made outside Hardcount")
+	// A refund of a Hardcount payment no invoice holds yet is not dropped:
+	// Stripe is asked to send it again.
+	f.deliver(refundEvent("evt_rf_unheld_young", "refund.created", refundSpec{id: "re_unheld_young", pi: "pi_hc_unheld", status: "succeeded", amount: 700, created: now}, now)).want(t, 500, "young refund of a Hardcount payment no invoice holds")
 	f.deliver(refundEvent("evt_rf_unheld_old", "refund.created", refundSpec{id: "re_unheld_old", pi: "pi_hc_unheld", status: "succeeded", amount: 700, created: old}, old)).want(t, 500, "old refund of a Hardcount payment no invoice holds")
-	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id = 'evt_rf_unheld_old'`); n != 0 {
-		t.Errorf("dedup rows for a refund Stripe must redeliver: %d, want 0", n)
+	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id IN ('evt_rf_unheld_young', 'evt_rf_unheld_old')`); n != 0 {
+		t.Errorf("dedup rows for refunds Stripe must redeliver: %d, want 0", n)
 	}
 	// An old refund of another tenant's Hardcount payment, on a Stripe
 	// account the two share, is that tenant's: acknowledged, not sent again
@@ -1103,21 +1103,22 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 	}
 
 	f.mu.Lock()
-	f.stripeRefunds["re_late"] = refundJSON("re_late", pi, 4000, "succeeded", nil)
+	f.stripeRefunds["re_late"] = strings.Replace(refundJSON("re_late", pi, 4000, "succeeded", nil), "{", `{"reason":"requested_by_customer",`, 1)
 	f.stripeRefunds["re_hc_made"] = refundJSON("re_hc_made", pi, 1000, "succeeded", map[string]string{"hardcount_cn_id": "hc_cn_elsewhere"})
 	f.stripeRefunds["re_elsewhere"] = refundJSON("re_elsewhere", "pi_another", 1000, "succeeded", nil)
 	f.mu.Unlock()
-	link := func(refundID string, amount int64) flowResp {
-		return f.call("POST", "/v1/credit-notes", map[string]any{
-			"invoice_id": invID, "reason": "Refund made in Stripe",
-			"refund_amount_cents": amount, "stripe_refund_id": refundID,
-			"lines": []map[string]any{{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": amount}},
-		})
+	link := func(refundID string) flowResp {
+		return f.call("POST", "/v1/credit-notes", map[string]any{"invoice_id": invID, "stripe_refund_id": refundID, "reason": "  "})
 	}
-	cn := link("re_late", 4000).want(t, 201, "link the late refund").body
+	cn := link("re_late").want(t, 201, "link the late refund").body
 	if flowStr(cn, "status") != "issued" || flowStr(cn, "stripe_refund_id") != "re_late" || flowStr(cn, "refund_status") != "succeeded" ||
-		cn["recorded_from_stripe"] != true || flowInt(cn, "refund_amount_cents") != 4000 {
-		t.Errorf("linked note = %v, want issued, re_late, succeeded, recorded_from_stripe", cn)
+		cn["recorded_from_stripe"] != true || flowInt(cn, "refund_amount_cents") != 4000 || flowInt(cn, "total_cents") != 4000 ||
+		flowStr(cn, "reason") != "Refunded in Stripe: requested by customer" {
+		t.Errorf("linked note = %v, want issued, 40.00, re_late, succeeded, recorded_from_stripe, with Stripe's reason", cn)
+	}
+	if n := flowCount(t, db, `SELECT count(*) FROM audit_log WHERE resource_id = $1 AND action IN ('create', 'credit_note.issued')
+		AND metadata->>'origin' = 'stripe_refund_linked' AND metadata->>'stripe_refund_id' = 're_late'`, flowStr(cn, "id")); n != 2 {
+		t.Errorf("audit rows naming the operator's link: %d, want 2", n)
 	}
 	if n := f.refundCalls(); n != 0 {
 		t.Errorf("refund calls at Stripe: %d, want 0: the linked refund is already made", n)
@@ -1131,17 +1132,14 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 		t.Errorf("attention after the link = %v, want none", att)
 	}
 
-	if r := link("re_late", 4000); r.status != 409 {
+	if r := link("re_late"); r.status != 409 {
 		t.Errorf("linking the same refund again answered %d (%s), want 409", r.status, r.raw)
 	}
-	if r := link("re_hc_made", 1000); r.status != 422 {
+	if r := link("re_hc_made"); r.status != 422 {
 		t.Errorf("linking a refund Hardcount made answered %d (%s), want 422", r.status, r.raw)
 	}
-	if r := link("re_elsewhere", 1000); r.status != 422 {
+	if r := link("re_elsewhere"); r.status != 422 {
 		t.Errorf("linking a refund of another payment answered %d (%s), want 422", r.status, r.raw)
-	}
-	if r := link("re_late", 3000); r.status != 422 {
-		t.Errorf("linking with another amount answered %d (%s), want 422", r.status, r.raw)
 	}
 	if n := len(f.notes(invID)); n != 1 {
 		t.Errorf("credit notes: %d, want 1", n)
@@ -1152,8 +1150,8 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 	f.mu.Lock()
 	f.stripeRefunds["re_norow"] = refundJSON("re_norow", pi, 500, "succeeded", nil)
 	f.mu.Unlock()
-	link("re_norow", 500).want(t, 201, "link a refund Hardcount never heard of")
-	if r := link("re_norow", 500); r.status != 409 {
+	link("re_norow").want(t, 201, "link a refund Hardcount never heard of")
+	if r := link("re_norow"); r.status != 409 {
 		t.Errorf("linking a row-less refund again answered %d (%s), want 409", r.status, r.raw)
 	}
 	if n := len(f.notes(invID)); n != 2 {

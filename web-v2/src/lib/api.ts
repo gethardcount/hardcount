@@ -431,16 +431,12 @@ export const api = {
   // server: the list is a page of at most 100 rows and cannot be the source.
   getCreditNoteStats: () => apiRequest<CreditNoteStats>('GET', '/credit-notes/stats'),
   // Records a refund made in Stripe outside Hardcount as a credit note
-  // (ADR-134): stripe_refund_id is the refund, refund_amount_cents its amount.
+  // (ADR-134). The amount and the reason come from the refund.
   // The key is required: a retry sent with the same key gets the first
   // request's answer instead of a second note.
   createCreditNote: (data: {
     invoice_id: string
-    reason: string
-    refund_amount_cents: number
-    out_of_band_amount_cents?: number
     stripe_refund_id: string
-    lines: { description: string; quantity: number; unit_amount_cents: number }[]
   }, idempotencyKey: string) => apiRequest<CreditNote>('POST', '/credit-notes', data, { idempotencyKey }),
   retryCreditNoteRefund: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/retry-refund`),
 

@@ -576,7 +576,7 @@ func TestCancel_SnapshotMoved_PricesAgainOnce(t *testing.T) {
 		linkRefund(r, "re_during_pricing", noteCents)
 		var pe probeErrs
 		p := changeDuringFirstCall(r, &pe, "operator credit note", func(ctx context.Context) error {
-			_, err := linkedCreditNote(ctx, r.cn, r.tenantID, r.lastPaidID, "re_during_pricing", noteCents)
+			_, err := linkedCreditNote(ctx, r.cn, r.tenantID, r.lastPaidID, "re_during_pricing")
 			return err
 		})
 		r.cancelImmediately(t)

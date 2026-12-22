@@ -27,7 +27,7 @@ func (f *fakeExternalRefunds) RecordStripeRefund(_ context.Context, _ string, s 
 	if f.err != nil {
 		return domain.StripeRefundRecordResult{}, f.err
 	}
-	return domain.StripeRefundRecordResult{Recorded: true, Applied: true}, nil
+	return domain.StripeRefundRecordResult{}, nil
 }
 
 // refundRaw is a refund event body: data.object is a Stripe Refund
@@ -142,29 +142,25 @@ func TestRefundWebhook_HardcountRefundNeverRecorded(t *testing.T) {
 }
 
 // TestRefundWebhook_RecorderAnswers: what the recorder's answer does to the
-// delivery. No invoice holds the payment: retry while young, acknowledge when
-// old. Any other error: retry. A status Hardcount does not know fails the
-// delivery before the recorder.
+// delivery. Any error but not found: retry. A status Hardcount does not know
+// fails the delivery before the recorder.
 func TestRefundWebhook_RecorderAnswers(t *testing.T) {
-	young, old := time.Now().Unix(), time.Now().Add(-48*time.Hour).Unix()
+	old := time.Now().Add(-48 * time.Hour).Unix()
 	for _, tc := range []struct {
 		name      string
-		created   int64
 		status    string
 		recErr    error
 		wantErr   bool
 		wantCalls int
 	}{
-		{"not found, young: retry", young, "succeeded", errs.ErrNotFound, true, 1},
-		{"not found, old: acknowledged", old, "succeeded", errs.ErrNotFound, false, 1},
-		{"store error: retry", old, "succeeded", errors.New("db down"), true, 1},
-		{"recorded", old, "pending", nil, false, 1},
-		{"unknown status: retry, not recorded", old, "reversed", nil, true, 0},
+		{"store error: retry", "succeeded", errors.New("db down"), true, 1},
+		{"recorded", "pending", nil, false, 1},
+		{"unknown status: retry, not recorded", "reversed", nil, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &fakeExternalRefunds{err: tc.recErr}
 			s := refundAdapter(&fakeRefundUpdater{}, rec)
-			obj := dashboardRefund(tc.created, nil)
+			obj := dashboardRefund(old, nil)
 			obj["status"] = tc.status
 			err := s.handleRefundUpdated(context.Background(), "t1", domain.StripeWebhookEvent{
 				StripeEventID: "evt_x", EventType: "refund.updated", OccurredAt: time.Now(),
@@ -172,9 +168,6 @@ func TestRefundWebhook_RecorderAnswers(t *testing.T) {
 			})
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err = %v, want error %v", err, tc.wantErr)
-			}
-			if err != nil && errors.Is(err, errs.ErrNotFound) {
-				t.Errorf("err = %v: a retry must not wrap ErrNotFound, which HandleWebhook acknowledges", err)
 			}
 			if len(rec.snaps) != tc.wantCalls {
 				t.Errorf("recorder calls = %d, want %d", len(rec.snaps), tc.wantCalls)
@@ -275,21 +268,26 @@ func TestStripeWebhook_RefundCreatedThroughHandler(t *testing.T) {
 	}
 }
 
-// TestRefundWebhook_OldUnmatchedRefundOfAHardcountPayment: an old refund
-// whose PaymentIntent no invoice holds is acknowledged only when Stripe says
-// the PaymentIntent is not Hardcount's. One carrying hardcount_invoice_id (its
-// record may still be on its way), or one Stripe cannot be asked about,
-// fails the delivery so Stripe sends it again.
-func TestRefundWebhook_OldUnmatchedRefundOfAHardcountPayment(t *testing.T) {
-	old := time.Now().Add(-48 * time.Hour).Unix()
+// TestRefundWebhook_RefundOfAPaymentNoInvoiceHolds: such a refund is
+// acknowledged only when Stripe says the PaymentIntent is not Hardcount's,
+// young or old. One carrying hardcount_invoice_id (its record may still be on
+// its way), or one Stripe cannot be asked about, fails the delivery so Stripe
+// sends it again.
+func TestRefundWebhook_RefundOfAPaymentNoInvoiceHolds(t *testing.T) {
+	young, old := time.Now().Unix(), time.Now().Add(-48*time.Hour).Unix()
+	foreign := &mockStripeClient{}
+	ours := &mockStripeClient{piStates: map[string]PaymentIntentResult{"pi_dash": {ID: "pi_dash", InvoiceID: "hc_inv_1"}}}
 	for _, tc := range []struct {
 		name    string
 		client  StripeClient
+		created int64
 		wantErr bool
 	}{
-		{"not Hardcount's", &mockStripeClient{}, false},
-		{"a Hardcount payment", &mockStripeClient{piStates: map[string]PaymentIntentResult{"pi_dash": {ID: "pi_dash", InvoiceID: "hc_inv_1"}}}, true},
-		{"no Stripe client", nil, true},
+		{"not Hardcount's, young", foreign, young, false},
+		{"not Hardcount's, old", foreign, old, false},
+		{"a Hardcount payment, young", ours, young, true},
+		{"a Hardcount payment, old", ours, old, true},
+		{"no Stripe client", nil, old, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewStripe(tc.client, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
@@ -297,7 +295,7 @@ func TestRefundWebhook_OldUnmatchedRefundOfAHardcountPayment(t *testing.T) {
 			s.SetExternalRefundRecorder(&fakeExternalRefunds{err: errs.ErrNotFound})
 			err := s.handleRefundUpdated(context.Background(), "t1", domain.StripeWebhookEvent{
 				StripeEventID: "evt_um", EventType: "refund.updated", OccurredAt: time.Now(),
-				Payload: map[string]any{"raw": refundRaw(t, dashboardRefund(old, nil))},
+				Payload: map[string]any{"raw": refundRaw(t, dashboardRefund(tc.created, nil))},
 			})
 			if (err != nil) != tc.wantErr {
 				t.Errorf("err = %v, want error %v", err, tc.wantErr)

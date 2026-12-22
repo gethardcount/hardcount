@@ -14,57 +14,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// StripeRefundStore is the store behind refunds made in Stripe outside
-// Hardcount (ADR-134): the invoice_stripe_refunds rows, and the credit-note
-// reads and writes RecordStripeRefund makes on the caller's transaction.
-// *PostgresStore implements it. It is its own interface beside Store, wired
-// by SetStripeRefundRecording.
-type StripeRefundStore interface {
-	// InvoiceForStripeRefundTx returns the invoice a refund already belongs
-	// to: the one its row names, else the one whose credit note holds it.
-	// errs.ErrNotFound when neither exists.
-	InvoiceForStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (string, error)
-	// StripeRefundTx reads the refund's row on tx; found is false when there
-	// is none. It takes no lock: every writer of the row but Dismiss reads it
-	// after locking the refund's invoice row (the rule in
-	// service_stripe_refund.go).
-	StripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (row domain.InvoiceStripeRefund, found bool, err error)
-	// CreditNoteByStripeRefundTx returns the credit note holding the refund
-	// id, if any.
-	CreditNoteByStripeRefundTx(ctx context.Context, tx *sql.Tx, stripeRefundID string) (cn domain.CreditNote, found bool, err error)
-	// ListByInvoiceTx lists every credit note on the invoice on tx. A caller
-	// that checks what the invoice has left holds its credit-note lock.
-	ListByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.CreditNote, error)
-	InsertStripeRefundTx(ctx context.Context, tx *sql.Tx, tenantID string, row domain.InvoiceStripeRefund) (domain.InvoiceStripeRefund, error)
-	// UpdateStripeRefundSnapshotTx writes a newer snapshot's status, reason,
-	// failure reason and event onto the row. The outcome never changes here.
-	UpdateStripeRefundSnapshotTx(ctx context.Context, tx *sql.Tx, id string, snap domain.StripeRefundSnapshot) (domain.InvoiceStripeRefund, error)
-	// DecideStripeRefundTx writes the outcome of an awaiting row, decided on
-	// a later event, with that event's snapshot.
-	DecideStripeRefundTx(ctx context.Context, tx *sql.Tx, id string, snap domain.StripeRefundSnapshot, outcome domain.StripeRefundOutcome, reason domain.StripeRefundReviewReason, creditNoteID string) (domain.InvoiceStripeRefund, error)
-	// AttachStripeRefundTx makes a refund made in Stripe the card refund of
-	// an issued credit note whose own refund failed. attached is false when
-	// the note's refund id or status moved since the caller read it.
-	AttachStripeRefundTx(ctx context.Context, tx *sql.Tx, creditNoteID, priorRefundID, stripeRefundID string, status domain.RefundStatus) (attached bool, err error)
-	// LinkStripeRefundTx marks a needs_review or dismissed row as recorded by
-	// the credit note.
-	LinkStripeRefundTx(ctx context.Context, tx *sql.Tx, id, creditNoteID string) (domain.InvoiceStripeRefund, error)
-	// DismissStripeRefundTx marks a needs_review row as handled outside
-	// Hardcount.
-	DismissStripeRefundTx(ctx context.Context, tx *sql.Tx, id, note string, at time.Time) (domain.InvoiceStripeRefund, error)
-	// ApplyRefundWebhookStatusTx moves the refund status of the note holding
-	// the refund id as an event may (domain.RefundMove), on the caller's tx.
-	// found is false when no credit note holds the refund id; flipped says
-	// whether the status moved.
-	ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus) (cn domain.CreditNote, flipped, found bool, err error)
-	ListStripeRefundsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error)
-	ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error)
-	// StripeRefundsNeedingReviewByInvoices returns, for a page of invoices,
-	// the needs_review refund a refunded_in_stripe notice would show on each
-	// (another notice can win) and how many are flagged: invoice id → both.
-	StripeRefundsNeedingReviewByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error)
-}
-
 const stripeRefundCols = `id, invoice_id, stripe_refund_id, stripe_payment_intent_id, stripe_charge_id,
 	amount_cents, currency, status, reason, failure_reason, outcome, review_reason,
 	COALESCE(credit_note_id, ''), dismissed_note, dismissed_at, refund_created_at,

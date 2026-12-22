@@ -763,8 +763,8 @@ test('a refund made in Stripe: the notice records it as a credit note or dismiss
   await expect(page.getByText('Refund dismissed')).toBeVisible()
   expect(sent).toEqual([{ path: 'dismiss', body: { note: 'Recorded in our books' } }])
 
-  // Record: Cancel sends nothing; confirming sends the refund as the whole
-  // card refund of an issued note, with an Idempotency-Key.
+  // Record: Cancel sends nothing; confirming names the invoice and the
+  // refund, with an Idempotency-Key.
   sent.length = 0
   await page.getByRole('button', { name: 'Record as credit note' }).click()
   const record = page.getByRole('alertdialog', { name: 'Record $40.00 as a credit note?' })
@@ -779,14 +779,7 @@ test('a refund made in Stripe: the notice records it as a credit note or dismiss
   await expect(page.getByText('Recorded as CN-E2E-1')).toBeVisible()
   expect(sent).toHaveLength(1)
   expect(sent[0].idempotencyKey).toBeTruthy()
-  expect(sent[0].body).toEqual({
-    invoice_id: invoice.id,
-    reason: 'Refunded in Stripe: requested by customer',
-    refund_amount_cents: 4000,
-    out_of_band_amount_cents: 0,
-    stripe_refund_id: STRIPE_REFUND_ID,
-    lines: [{ description: `Refund made in Stripe (${STRIPE_REFUND_ID})`, quantity: 1, unit_amount_cents: 4000 }],
-  })
+  expect(sent[0].body).toEqual({ invoice_id: invoice.id, stripe_refund_id: STRIPE_REFUND_ID })
   // The page may still be refreshing the stubbed invoice; let the test end without it.
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

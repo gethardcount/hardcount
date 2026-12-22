@@ -20,12 +20,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCreateCreditNote_UnknownFieldRefused: `refund_amount` (a typo for
-// refund_amount_cents) on a paid invoice was dropped by the decoder, so the
-// operator got a note other than the one meant, a used-up number and a 201.
-// POST /v1/credit-notes refuses the unknown key with a 422 naming it before
-// anything is written, and the number sequence does not move. The corrected
-// body under the same Idempotency-Key then creates the note.
+// TestCreateCreditNote_UnknownFieldRefused: POST /v1/credit-notes refuses a
+// body with a field it does not have (`refund_amount_cents`, which it once
+// had) with a 422 naming it before anything is written, and the number
+// sequence does not move. The corrected body under the same Idempotency-Key
+// then creates the note.
 func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -64,11 +63,10 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	}
 	_, seqBefore := state()
 
-	lines := `"lines":[{"description":"over-billed seat","quantity":1,"unit_amount_cents":3000}]`
-	link := `"stripe_refund_id":"re_strict",`
-	rr := post(`{"invoice_id":"`+inv.ID+`","reason":"order_change",`+link+`"refund_amount":3000,`+lines+`}`, "idem-cn-strict")
+	body := `{"invoice_id":"` + inv.ID + `","stripe_refund_id":"re_strict"`
+	rr := post(body+`,"refund_amount_cents":3000}`, "idem-cn-strict")
 	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("refund_amount: status %d, want 422; body %s", rr.Code, rr.Body.String())
+		t.Fatalf("refund_amount_cents: status %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
 	var env struct {
 		Error struct {
@@ -76,15 +74,15 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &env)
-	if env.Error.Param != "refund_amount" {
-		t.Errorf("param: got %q, want refund_amount", env.Error.Param)
+	if env.Error.Param != "refund_amount_cents" {
+		t.Errorf("param: got %q, want refund_amount_cents", env.Error.Param)
 	}
 	if notes, seq := state(); notes != 0 || seq != seqBefore {
 		t.Fatalf("refused create left notes=%d next_seq=%d, want 0 and %d (no row, no number used)", notes, seq, seqBefore)
 	}
 
 	// Control: the corrected body under the same key creates the note.
-	rr = post(`{"invoice_id":"`+inv.ID+`","reason":"order_change",`+link+`"refund_amount_cents":3000,`+lines+`}`, "idem-cn-strict")
+	rr = post(body+`}`, "idem-cn-strict")
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("corrected create: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}

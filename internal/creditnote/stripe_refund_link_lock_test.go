@@ -10,10 +10,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// rowStore is a StripeRefundStore with one refund row (or none). Only the
+// rowStore is a Store with one refund row (or none). Only the
 // row read linkUnderLockTx makes is implemented.
 type rowStore struct {
-	StripeRefundStore
+	Store
 	row   *domain.InvoiceStripeRefund
 	reads int
 }
@@ -31,7 +31,6 @@ func (r *rowStore) StripeRefundTx(context.Context, *sql.Tx, string) (domain.Invo
 // (a refund whose events never arrived has none), and a row allows the link
 // only while it is flagged or dismissed, on this invoice.
 func TestLinkUnderLockTx(t *testing.T) {
-	link := &linkedStripeRefund{facts: domain.StripeRefundFacts{ID: "re_1"}}
 	row := func(o domain.StripeRefundOutcome, invoiceID string) *domain.InvoiceStripeRefund {
 		return &domain.InvoiceStripeRefund{ID: "hc_srf_1", InvoiceID: invoiceID, StripeRefundID: "re_1", Outcome: o}
 	}
@@ -56,9 +55,8 @@ func TestLinkUnderLockTx(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewService(newMemStore(), &memInvoiceReader{}, nil)
-			s.SetStripeRefundRecording(&rowStore{row: tc.row}, nil, nil)
-			got, err := s.linkUnderLockTx(context.Background(), nil, "inv_1", link, tc.existing)
+			s := NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil)
+			got, err := s.linkUnderLockTx(context.Background(), nil, "inv_1", "re_1", tc.existing)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)

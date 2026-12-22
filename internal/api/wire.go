@@ -258,7 +258,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	stripeAdapter.SetRefundStatusUpdater(creditNoteSvc)
 	stripeAdapter.SetDisputeRecorder(invoiceStore)
 	invoiceStore.SetDisputeLossRecorder(creditNoteSvc)
-	creditNoteSvc.SetStripeRefundRecording(creditNoteStore, invoiceStore, outboxStore)
+	creditNoteSvc.SetStripeRefundRecording(invoiceStore, outboxStore)
 	creditNoteSvc.SetRefundReader(stripeRefunder)
 	stripeAdapter.SetExternalRefundRecorder(creditNoteSvc)
 	stripeAdapter.SetKeyHealth(tenantStripeSvc)

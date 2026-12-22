@@ -16,7 +16,6 @@ export interface StripeRefundRow {
   amount_cents: number
   currency: string
   status: string
-  reason?: string
   outcome: string
   review_reason?: string
 }
@@ -109,35 +108,6 @@ export function recordConsequences(billingReason: string | undefined): string[] 
 // it may be spent already, so the line does not say the customer keeps it.
 export function dismissConsequences(billingReason: string | undefined): string[] {
   return billingReason === 'topup' ? ['Hardcount does not take back the credit this refund paid for.'] : []
-}
-
-// The reason a recorded note carries, as the webhook path writes it
-// (creditnote.stripeRefundCreditNoteReason), so a note recorded from the
-// dashboard reads like one Hardcount recorded itself, and searching the
-// credit notes for "Refunded in Stripe" finds both.
-export function stripeRefundNoteReason(stripeReason: string | undefined): string {
-  const r = (stripeReason ?? '').replace(/_/g, ' ').trim()
-  return r ? `Refunded in Stripe: ${r}` : 'Refunded in Stripe'
-}
-
-// recordStripeRefundRequest is the POST /v1/credit-notes body that records a
-// refund made in Stripe: one line for the refund's amount, all of it the card
-// refund, which is that refund (stripe_refund_id), issued at once. The server
-// reads the refund from Stripe and refuses any other amount. Same line as the
-// webhook path writes.
-export function recordStripeRefundRequest(invoiceId: string, refund: StripeRefundRow) {
-  return {
-    invoice_id: invoiceId,
-    reason: stripeRefundNoteReason(refund.reason),
-    refund_amount_cents: refund.amount_cents,
-    out_of_band_amount_cents: 0,
-    stripe_refund_id: refund.stripe_refund_id,
-    lines: [{
-      description: `Refund made in Stripe (${refund.stripe_refund_id})`,
-      quantity: 1,
-      unit_amount_cents: refund.amount_cents,
-    }],
-  }
 }
 
 // The most a dismissal note may be, as the server checks it.

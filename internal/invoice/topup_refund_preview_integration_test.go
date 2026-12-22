@@ -12,7 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/webhook"
+	"github.com/gethardcount/hardcount/internal/tenant"
 )
 
 // TestUnusedCreditRefundPreview_IsWhatTheRefundDoes: the refund's preview is
@@ -164,7 +164,7 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 	}
 }
 
-// readOnlyProbe is the Stripe-refund store, noting whether the transaction
+// readOnlyProbe is the credit-note store, noting whether the transaction
 // the notes are listed on is read-only.
 type readOnlyProbe struct {
 	*creditnote.PostgresStore
@@ -185,8 +185,10 @@ func TestUnusedCreditRefundPreview_ReadsOnAReadOnlyTransaction(t *testing.T) {
 	r := newOutsideRig(t, "Preview Read Only")
 	inv, _ := r.topup(t, 9000, 10000, 0)
 	probe := &readOnlyProbe{PostgresStore: creditnote.NewPostgresStore(r.h.db)}
-	r.svc.SetStripeRefundRecording(probe, r.h.invStore, webhook.NewOutboxStore(r.h.db))
-	if _, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); err != nil {
+	svc := creditnote.NewService(probe, r.h.invStore, r.cards, r.h.creditSvc)
+	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
+	svc.SetUnbilledUsageReader(r.unbilled)
+	if _, err := svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
 	if probe.readOnly != "on" {

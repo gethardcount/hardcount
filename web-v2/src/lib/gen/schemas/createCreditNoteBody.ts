@@ -11,28 +11,18 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreateCreditNoteBodyLinesItem } from './createCreditNoteBodyLinesItem';
 
 export type CreateCreditNoteBody = {
-  /** The invoice to credit. It must be `paid`. */
+  /** The invoice the refund is on. It must be `paid`. */
   invoice_id: string;
-  /** Why you are crediting, printed on the note. Required. */
-  reason?: string;
-  /** The credited amounts, tax included. At least one. */
-  lines?: CreateCreditNoteBodyLinesItem[];
-  /** The amount of the refund `stripe_refund_id` names, in the currency's minor unit (cents for USD). */
-  refund_amount_cents?: number;
-  /** The part of the total returned another way (outside Stripe), in the currency's minor unit (cents for USD). */
-  out_of_band_amount_cents?: number;
   /**
-     * Required. Links a refund made in Stripe outside
-     * Hardcount as this note's card refund, like Stripe's
-     * `refunds[]`: Hardcount reads the refund from Stripe and
-     * calls nothing else
-     * there for it. The refund must be of the payment that paid
-     * this invoice, not made by Hardcount, and succeeded;
-     * `refund_amount_cents` must be its amount. The caps on
-     * the invoice still apply. A refund Hardcount flagged on the invoice
+     * The refund made in Stripe outside Hardcount. It becomes
+     * this note's card refund: Hardcount reads it from Stripe
+     * and calls nothing else there for it. The refund must be
+     * of the payment that paid this invoice, not made by
+     * Hardcount, and succeeded, and it must fit what the
+     * invoice has left to credit and what the card payment has
+     * left to refund. A refund Hardcount flagged on the invoice
      * (`refunded_in_stripe`) is then marked recorded. It may
      * be a refund made before the customer's bank won a
      * dispute on the payment. On a top-up the note also takes
@@ -40,5 +30,11 @@ export type CreateCreditNoteBody = {
      * paid, and all of it when the refund returns the last of
      * the payment (`credit_taken_back_cents`).
      */
-  stripe_refund_id?: string;
+  stripe_refund_id: string;
+  /**
+     * Why the money went back, printed on the note. Left out,
+     * it is `Refunded in Stripe`, with Stripe's reason for the
+     * refund when it has one.
+     */
+  reason?: string;
 };

@@ -3087,13 +3087,11 @@ export const getCreateCreditNoteUrl = () => {
 /**
  * Records a refund made in Stripe as a credit note on the `paid`
  * invoice it refunded, issued at once. A credit note records money
- * given back after payment. Send `stripe_refund_id`,
- * `refund_amount_cents` (that refund's amount) and `lines`; their
- * amounts include tax, and the note's tax is its share of the
- * invoice's tax. Any rest of the lines' total goes in
- * `out_of_band_amount_cents` (returned another way, outside Stripe).
- * All notes on an invoice together can be at most its total. Hardcount
- * records a refund made in Stripe as a note by itself; link one here
+ * given back after payment. Send `invoice_id` and `stripe_refund_id`:
+ * the note is for that refund's amount, read from Stripe, tax
+ * included, and its tax is its share of the invoice's tax. All notes
+ * on an invoice together can be at most its total. Hardcount records a
+ * refund made in Stripe as a note by itself; record one here
  * when Hardcount flagged it on the invoice (`refunded_in_stripe`).
  *
  * To refund a paid top-up's unused credit, call

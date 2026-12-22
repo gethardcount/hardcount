@@ -1211,7 +1211,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 		why = "Hardcount could not match it to the invoice"
 	}
 	detail := "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". " +
-		"To record it: POST /v1/credit-notes with stripe_refund_id and refund_amount_cents set to the refund's amount; Hardcount calls nothing at Stripe for it. " +
+		"To record it: POST /v1/credit-notes with invoice_id and stripe_refund_id; Hardcount calls nothing at Stripe for it. " +
 		"To dismiss it: POST /v1/invoices/" + inv.ID + "/stripe-refunds/" + r.StripeRefundID + "/dismiss with a note."
 	if r.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
 		// The notice's action records it.

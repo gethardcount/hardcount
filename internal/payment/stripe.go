@@ -1615,7 +1615,8 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 }
 
 // refundWebhookRaceWindow bounds redelivery for a refund webhook that arrives
-// before its credit note's stripe_refund_id row commits. The create→persist is
+// before its credit note's stripe_refund_id row commits, or before the invoice
+// it refunds is marked paid (domain.StripeRefundSnapshot.Young). The create→persist is
 // synchronous (the first refund leg, RetryRefund) and beats the async webhook, so this is rare;
 // the window just has to comfortably exceed Stripe's first redelivery backoff
 // while keeping a genuinely-foreign refund from looping for days.
@@ -1646,11 +1647,9 @@ const disputeWebhookRaceWindow = refundWebhookRaceWindow
 //     metadata. It is never recorded as a refund made outside Hardcount;
 //   - no metadata, with a PaymentIntent: ExternalRefundRecorder records it.
 //     That also moves the status of a note that already holds the id (a
-//     Hardcount refund from before the metadata, or one this recorded). No
-//     invoice holds the PaymentIntent: young asks for redelivery. Old is
-//     acknowledged when the PaymentIntent has no Hardcount metadata (a charge
-//     made outside Hardcount on the same account); with it, Stripe is asked
-//     to deliver it again (unmatchedRefund);
+//     Hardcount refund from before the metadata, or one this recorded). When
+//     no invoice holds the PaymentIntent, Stripe is asked whose payment it
+//     is, whatever the refund's age (unmatchedRefund);
 //   - no metadata and no PaymentIntent: as the first case, by refund id
 //     only. Hardcount charges only through PaymentIntents (ADR-001), so such
 //     a refund is not of a Hardcount payment.
@@ -1749,16 +1748,17 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	return nil
 }
 
-// unmatchedRefund decides what an old refund whose PaymentIntent no invoice
-// holds does. A payment Hardcount made for this tenant carries
-// hardcount_invoice_id on its PaymentIntent, and its record can still be on
-// its way (a hosted-page payment whose settle has not landed): the delivery
-// fails, so Stripe sends it again for up to three days, instead of the
-// refund being dropped for good. A PaymentIntent with no Hardcount metadata
-// is a charge the tenant made outside Hardcount on the same Stripe account,
-// and one whose hardcount_tenant_id names another tenant is that tenant's
-// payment on a Stripe account the two share: both are acknowledged. When
-// Stripe cannot be asked, the delivery fails too. Logged at Warn either way.
+// unmatchedRefund decides what a refund whose PaymentIntent no invoice holds
+// does, by asking Stripe whose payment it is. A payment Hardcount made for
+// this tenant carries hardcount_invoice_id on its PaymentIntent, and its
+// record can still be on its way (a hosted-page payment whose settle has not
+// landed): the delivery fails, so Stripe sends it again for up to three days,
+// instead of the refund being dropped for good. A PaymentIntent with no
+// Hardcount metadata is a charge the tenant made outside Hardcount on the same
+// Stripe account, and one whose hardcount_tenant_id names another tenant is
+// that tenant's payment on a Stripe account the two share: both are
+// acknowledged. When Stripe cannot be asked, the delivery fails too. Logged at
+// Warn either way.
 func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, pi, status string) error {
 	if s.client == nil {
 		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — Stripe will send it again",
@@ -1804,16 +1804,12 @@ func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, even
 	}
 	res, err := s.externalRefunds.RecordStripeRefund(ctx, tenantID, snap)
 	if recordAbsent(err) {
-		if snap.Young {
-			return fmt.Errorf("%s: refund %s: no invoice holds payment %s yet (recent refund — retry)", event.EventType, refundID, snap.StripePaymentIntentID)
-		}
 		return s.unmatchedRefund(ctx, tenantID, event, refundID, snap.StripePaymentIntentID, status)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: record refund %s: %w", event.EventType, refundID, err)
 	}
-	attrs := []any{"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "status", status,
-		"recorded", res.Recorded, "applied", res.Applied, "credit_note_id", res.CreditNoteID}
+	attrs := []any{"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "status", status, "credit_note_id", res.CreditNoteID}
 	if res.Refund != nil {
 		attrs = append(attrs, "invoice_id", res.Refund.InvoiceID, "outcome", string(res.Refund.Outcome),
 			"review_reason", string(res.Refund.ReviewReason))

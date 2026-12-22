@@ -431,8 +431,7 @@ func (s *unusedCreditRefundSequence) lateRefund(tp *seqTopup, re string, cents i
 	if s.rng.Intn(2) == 0 {
 		s.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: re, PaymentIntentID: tp.pi, AmountCents: cents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
 		_, err := s.svc.Create(s.ctx, s.h.tenantID, creditnote.CreateInput{
-			InvoiceID: tp.inv.ID, Reason: "Refunded in Stripe", RefundAmountCents: cents, StripeRefundID: re,
-			Lines: []creditnote.CreditLineInput{{Description: "Refund made in Stripe (" + re + ")", Quantity: 1, UnitAmountCents: cents}},
+			InvoiceID: tp.inv.ID, Reason: "Refunded in Stripe", StripeRefundID: re,
 		})
 		if err == nil {
 			s.done["refund recorded as a note"]++

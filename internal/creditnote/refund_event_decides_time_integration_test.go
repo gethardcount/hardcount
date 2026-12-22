@@ -25,7 +25,6 @@ func TestApplyRefundWebhook_WritesAtRealTime(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Event Time")
 	store := creditnote.NewPostgresStore(db)
 	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
-	svc.SetStripeRefundRecording(store, nil, nil)
 	svc.SetAuditLogger(audit.NewLogger(db))
 	for _, live := range []bool{false, true} {
 		ctx := postgres.WithLivemode(context.Background(), live)
@@ -75,7 +74,6 @@ func (a *instantAudit) LogInTx(ctx context.Context, _ *sql.Tx, _ audit.Entry) er
 func refundEventService(db *postgres.DB, server *refundServer) (*creditnote.Service, *instantAudit) {
 	store := creditnote.NewPostgresStore(db)
 	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
-	svc.SetStripeRefundRecording(store, nil, nil)
 	svc.SetClock(server)
 	rows := &instantAudit{}
 	svc.SetAuditLogger(rows)
@@ -164,7 +162,7 @@ func TestRecordStripeRefund_IsRecordedOnOneInstant(t *testing.T) {
 
 			svc := creditnote.NewService(store, invStore, nil)
 			svc.SetNumberGenerator(&seqNumbers{prefix: "ONEREF"})
-			svc.SetStripeRefundRecording(store, invStore, nopOutbox{})
+			svc.SetStripeRefundRecording(invStore, nopOutbox{})
 			server := &refundServer{at: time.Now().UTC().Truncate(time.Second)}
 			svc.SetClock(server)
 

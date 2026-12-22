@@ -121,24 +121,24 @@ The same steps through the API follow. Act on a `needs_review` refund by its
 | `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it takes back what is left unused of the credit the refund paid for; no credit note has done so yet, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
 | `currency_mismatch` | Record it in your own books and dismiss it. |
 
-1. **Record it with a credit note that names the refund.** Send the refund's
-   amount as the card refund, and its id:
+1. **Record it with a credit note that names the refund.** Send the invoice
+   and the refund's id:
 
    ```http
    POST /v1/credit-notes
    {
      "invoice_id": "inv_…",
-     "reason": "Refund made in Stripe",
-     "refund_amount_cents": 4000,
-     "stripe_refund_id": "re_…",
-     "lines": [{"description": "Refund made in Stripe", "quantity": 1, "unit_amount_cents": 4000}]
+     "stripe_refund_id": "re_…"
    }
    ```
 
    **You see:** `201` with the issued note, `recorded_from_stripe: true` and
-   `refund_status` from Stripe. Hardcount reads the refund from Stripe first:
-   it must be of this invoice's payment, not made by Hardcount, and not
-   failed. Nothing goes to the credit balance on this note. On a top-up the
+   `refund_status` from Stripe. It is the note Hardcount's own recording
+   writes: its amount is the refund's, read from Stripe, and its reason is
+   `Refunded in Stripe`, with Stripe's reason, unless you send a `reason`.
+   The refund must be of this invoice's payment, not made by Hardcount, and
+   succeeded, and it must fit what the invoice and its card payment have
+   left. Nothing goes to the credit balance on this note. On a top-up the
    note takes back the unused credit the refund paid for
    (`credit_taken_back_cents`), as Hardcount's own recording does. A refund
    made before the customer's bank won a dispute on the payment is
@@ -191,12 +191,14 @@ The invoice's notice is gone, and the list shows `credit_note` or
 `dismissed`. For a recorded note on an invoice with Stripe Tax, the note's
 `tax_transaction_id` names the reversal.
 
-Two log lines matter:
+Three log lines matter:
 
-- `refund webhook names a payment no Hardcount invoice holds`: the payment was
-  not made through Hardcount, so nothing was recorded. For the first 15
-  minutes after Stripe makes a refund, Hardcount asks Stripe to send the
-  event again instead, because it may not have recorded its own payment yet.
+- `refund webhook names a payment no Hardcount invoice holds — acknowledged`:
+  the payment was not made through Hardcount, so nothing was recorded.
+- `refund webhook names a Hardcount payment no invoice holds yet`: Hardcount
+  made the payment and has not recorded it. The delivery fails, so Stripe
+  sends the event again for up to three days. If it keeps failing, find the
+  invoice `hardcount_invoice_id` names and its payment.
 - `refund webhook carries a status Hardcount does not know`: Stripe added a
   refund status. The delivery fails, so Stripe sends it again for up to three
   days. Upgrade Hardcount to a release that knows the status.

@@ -1,6 +1,6 @@
 // Which buttons the invoice notice offers for a refund made in Stripe that
-// Hardcount flagged (ADR-134), and what Record sends. A button the server
-// would refuse is never offered; Record sends exactly the refund.
+// Hardcount flagged (ADR-134). A button the server would refuse is
+// never offered.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
@@ -9,9 +9,7 @@ import {
   flaggedStripeRefunds,
   primaryRefundId,
   recordConsequences,
-  recordStripeRefundRequest,
   stripeRefundChoices,
-  stripeRefundNoteReason,
   type StripeRefundNote,
   type StripeRefundRow,
 } from '../src/lib/stripeRefunds.ts'
@@ -101,24 +99,6 @@ test('a refund whose credit note is not written comes first', () => {
 
 test('Attach is offered only for the reason the server flags it for', () => {
   assert.deepEqual(stripeRefundChoices(refund({ review_reason: 'seen_late' }), paid, [failedNote()]).attachTo, [])
-})
-
-test('Record sends the refund as the whole card refund of an issued note', () => {
-  const body = recordStripeRefundRequest('inv_1', refund({ reason: 'requested_by_customer' }))
-  assert.deepEqual(body, {
-    invoice_id: 'inv_1',
-    reason: 'Refunded in Stripe: requested by customer',
-    refund_amount_cents: 4000,
-    out_of_band_amount_cents: 0,
-    stripe_refund_id: 're_1',
-    lines: [{ description: 'Refund made in Stripe (re_1)', quantity: 1, unit_amount_cents: 4000 }],
-  })
-})
-
-test('the recorded note reads like one Hardcount recorded from the webhook', () => {
-  assert.equal(stripeRefundNoteReason(undefined), 'Refunded in Stripe')
-  assert.equal(stripeRefundNoteReason('  '), 'Refunded in Stripe')
-  assert.equal(stripeRefundNoteReason('duplicate'), 'Refunded in Stripe: duplicate')
 })
 
 test('the dismissal note is required and at most 1000 characters, as the server counts them', () => {

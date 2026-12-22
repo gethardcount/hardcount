@@ -155,14 +155,13 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 		svc := creditnote.NewService(store, invStore, nil)
 		svc.SetNumberGenerator(&seqNumbers{prefix: strings.ToUpper(suffix)})
 		svc.SetAuditLogger(emitter)
-		svc.SetStripeRefundRecording(store, invStore, nopOutbox{})
+		svc.SetStripeRefundRecording(invStore, nopOutbox{})
 		svc.SetRefundReader(oneRefundReader{facts: domain.StripeRefundFacts{
 			ID: "re_" + suffix, PaymentIntentID: pi, AmountCents: 3000, Currency: "usd", Status: domain.StripeRefundSucceeded,
 		}})
 		cn, err := svc.Create(ctx, tenantID, creditnote.CreateInput{
-			InvoiceID: inv.ID, Reason: "order_change",
-			RefundAmountCents: 3000, StripeRefundID: "re_" + suffix,
-			Lines: []creditnote.CreditLineInput{{Description: "over-billed seats", Quantity: 2, UnitAmountCents: 1500}},
+			InvoiceID: inv.ID, Reason: " order_change ",
+			StripeRefundID: "re_" + suffix,
 		})
 		return cust, inv, cn, err
 	}
@@ -281,7 +280,6 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		svc := creditnote.NewService(store, invStore, refunder)
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYOK"})
 		svc.SetAuditLogger(logger)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 
 		got, err := svc.RetryRefund(ctx, tenantID, cn.ID)
 		if err != nil {
@@ -342,7 +340,6 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		// that hit the provider is still recorded, flagged as no-change.
 		refunder := &stubRefunder{getStatus: domain.RefundPending}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYNOOP"})
 		svc.SetAuditLogger(logger)
 
@@ -381,7 +378,6 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		emitter := &failingCNEmitter{}
 		refunder := &stubRefunder{refundID: "re_retry_fail", status: domain.RefundSucceeded}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYFAIL"})
 		svc.SetAuditLogger(emitter)
 
@@ -424,7 +420,6 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		// refund_unknown_integration_test.go).
 		refunder := &stubRefunder{err: refusedRefundErr{msg: "stripe: card_declined"}}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYSTRIPEFAIL"})
 		svc.SetAuditLogger(logger)
 

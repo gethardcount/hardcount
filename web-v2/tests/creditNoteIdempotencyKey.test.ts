@@ -15,10 +15,7 @@ const createCreditNote: (body: CreditNoteBody, idempotencyKey: string) => Promis
 
 const body: CreditNoteBody = {
   invoice_id: 'hc_inv_test',
-  reason: 'Refunded in Stripe',
-  refund_amount_cents: 1000,
   stripe_refund_id: 're_test',
-  lines: [{ description: 'Refund made in Stripe (re_test)', quantity: 1, unit_amount_cents: 1000 }],
 }
 
 afterEach(() => {
