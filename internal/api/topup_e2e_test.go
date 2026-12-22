@@ -305,6 +305,24 @@ func TestTopup_RefundUnusedCredit(t *testing.T) {
 	_, id := e.create(t)
 	e.call(t, "POST", "/v1/invoices/"+id+"/record-payment", map[string]any{"note": "Wire 1042"}).want(t, 200, "record the payment")
 
+	// The preview answers for all the unused credit, or for credit_cents of
+	// it, and refuses a credit_cents that is not a whole number from 1.
+	for query, refund := range map[string]int64{"": 9000, "?credit_cents=3000": 2700} {
+		pv := e.call(t, "GET", "/v1/invoices/"+id+"/unused-credit"+query, nil).want(t, 200, "preview the refund").body
+		if flowInt(pv, "unused_credit_cents") != 10000 || flowInt(pv, "refund_cents") != refund {
+			t.Errorf("preview %q: %v, want 10000 unused and a refund of %d", query, pv, refund)
+		}
+	}
+	for _, cents := range []string{"0", "-5", "12.5"} {
+		r := e.call(t, "GET", "/v1/invoices/"+id+"/unused-credit?credit_cents="+cents, nil)
+		if r.status != 422 || flowStr(r.body, "error", "param") != "credit_cents" {
+			t.Errorf("preview credit_cents=%s: %d %.200s, want 422 on credit_cents", cents, r.status, r.raw)
+		}
+	}
+	if r := e.call(t, "GET", "/v1/invoices/hc_inv_none/unused-credit", nil); r.status != 404 || flowStr(r.body, "error", "message") != "invoice not found" {
+		t.Errorf("preview of no invoice: %d %.200s, want 404 invoice not found", r.status, r.raw)
+	}
+
 	cn := e.call(t, "POST", "/v1/invoices/"+id+"/unused-credit/refund", map[string]any{
 		"all_unused_credit": true,
 	}).want(t, 201, "refund the unused credit").body

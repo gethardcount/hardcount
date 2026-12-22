@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -123,6 +124,28 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusCreated, cn)
 }
 
+// PreviewUnusedCreditRefund answers what refunding a paid top-up's unused
+// credit would do (GET /v1/invoices/{id}/unused-credit): all of it, or
+// credit_cents of it.
+func (h *Handler) PreviewUnusedCreditRefund(w http.ResponseWriter, r *http.Request) {
+	tenantID := auth.TenantID(r.Context())
+	input := UnusedCreditRefundInput{InvoiceID: chi.URLParam(r, "id"), AllUnusedCredit: true}
+	if v := r.URL.Query().Get("credit_cents"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			respond.ValidationField(w, r, "credit_cents", "credit_cents is not a positive whole number of cents.")
+			return
+		}
+		input.AllUnusedCredit, input.CreditCents = false, n
+	}
+	preview, err := h.svc.PreviewUnusedCreditRefund(r.Context(), tenantID, input)
+	if err != nil {
+		respond.FromError(w, r, err, "invoice")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, preview)
+}
+
 // UnusedCreditRefundRequest is the body of
 // POST /v1/invoices/{id}/unused-credit/refund: credit_cents of the unused
 // credit, or all_unused_credit, and where the cash goes. The path names the
@@ -147,8 +170,7 @@ func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with an amount and all_unused_credit is refused before the
-	// service runs, because it can be read two ways. The commit_relief block
-	// that came before took all of it and ignored the amount.
+	// service runs, because it can be read two ways.
 	if body.AllUnusedCredit && body.CreditCents != 0 {
 		respond.ValidationField(w, r, "credit_cents", "Send credit_cents or all_unused_credit, not both.")
 		return

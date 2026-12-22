@@ -303,12 +303,10 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/subscriptions", s.subH.Routes())
 			r.Mount("/invoices/create_preview", s.createPreviewH.Routes())
 			r.Mount("/invoices", s.invoiceH.Routes())
-			// The credit note handler refunds a top-up's unused credit under
-			// the top-up's own path. This is one route, not a Mount: a Mount
-			// at /invoices/{id}/unused-credit would also take that path's GET,
-			// the invoice handler's preview of the refund. GET
-			// /customers/{id}/margin and /customers/{customer_id}/payment-methods
-			// are served the same way, by another package's handler.
+			// The credit note handler previews and refunds a top-up's unused
+			// credit under the top-up's own path, inside the invoice handler's
+			// Mount above.
+			r.Get("/invoices/{id}/unused-credit", s.creditNoteH.PreviewUnusedCreditRefund)
 			r.Post("/invoices/{id}/unused-credit/refund", s.creditNoteH.RefundUnusedCredit)
 			r.Mount("/credit-notes", s.creditNoteH.Routes())
 			r.Mount("/credits", s.creditH.Routes())

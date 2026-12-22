@@ -16,18 +16,16 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestCreateUnderInvoiceLockDynamicTx_SerializesCap covers the pass-3 medium
-// audit finding: the credit-note total cap was a TOCTOU — two concurrent
-// creates both read the same pre-state (no existing CNs), both passed the
-// "existing + new ≤ invoice total" check, and both inserted, crediting beyond
-// the invoice total. CreateUnderInvoiceLockDynamicTx takes a per-invoice
-// advisory lock, held to the caller's commit, so the second create sees the
-// first's row and is capped.
+// TestLockNotesTx_SerializesCap: two concurrent creates cannot credit more
+// than the invoice total. Without a lock both would read the same notes, pass
+// the "existing + new ≤ invoice total" check and insert. LockNotesTx takes a
+// per-invoice advisory lock, held to the caller's commit, so the second
+// create sees the first's row and is capped.
 //
 // Invoice total = 10000. Two goroutines each try to create a 6000 CN. With the
 // lock exactly one wins (6000 ≤ 10000); the other sees 6000 already and its cap
 // rejects 6000+6000 > 10000. Persisted total must be 6000, never 12000.
-func TestCreateUnderInvoiceLockDynamicTx_SerializesCap(t *testing.T) {
+func TestLockNotesTx_SerializesCap(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -62,17 +60,28 @@ func TestCreateUnderInvoiceLockDynamicTx_SerializesCap(t *testing.T) {
 	numbers := tenant.NewSettingsStore(db)
 
 	const amount = 6000
-	build := func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error) {
+	// create runs one create as the service does: on a transaction of its
+	// own, committed only when the cap let it through.
+	create := func() error {
+		tx, err := store.BeginTx(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		defer postgres.Rollback(tx)
+		locked, err := store.LockNotesTx(ctx, tx, tenantID, inv.ID)
+		if err != nil {
+			return err
+		}
 		var existingTotal int64
-		for _, cn := range existing {
+		for _, cn := range locked.Notes() {
 			if cn.Status != domain.CreditNoteVoided {
 				existingTotal += cn.TotalCents
 			}
 		}
 		if existingTotal+amount > inv.TotalAmountCents {
-			return domain.CreditNote{}, nil, fmt.Errorf("over cap")
+			return fmt.Errorf("over cap")
 		}
-		return domain.CreditNote{
+		if _, err := store.InsertNoteTx(ctx, tx, tenantID, locked, numbers, domain.CreditNote{
 			InvoiceID:         inv.ID,
 			CustomerID:        cust.ID,
 			Status:            domain.CreditNoteDraft,
@@ -82,18 +91,7 @@ func TestCreateUnderInvoiceLockDynamicTx_SerializesCap(t *testing.T) {
 			CreditAmountCents: amount,
 			Currency:          "USD",
 			RefundStatus:      domain.RefundNone,
-		}, nil, nil
-	}
-
-	// create runs one create as the service does: on a transaction of its
-	// own, committed only when the cap let it through.
-	create := func() error {
-		tx, err := store.BeginTx(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		defer postgres.Rollback(tx)
-		if _, err := store.CreateUnderInvoiceLockDynamicTx(ctx, tx, tenantID, inv.ID, numbers, build); err != nil {
+		}, nil); err != nil {
 			return err
 		}
 		return tx.Commit()

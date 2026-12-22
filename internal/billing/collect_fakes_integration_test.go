@@ -2,13 +2,9 @@ package billing_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/billing"
-	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -79,26 +75,4 @@ type testInvoiceEmailer struct{ got []string }
 func (m *testInvoiceEmailer) EmailInvoice(_ context.Context, _, invoiceID string) (domain.NotifyOutcome, error) {
 	m.got = append(m.got, invoiceID)
 	return domain.NotifySent, nil
-}
-
-// cnGrantAdapter bridges credit.Service → creditnote.CreditGranter so an
-// unused credit refund takes back a top-up's credit (mirrors the production
-// creditGrantAdapter in internal/api/adapters.go).
-type cnGrantAdapter struct{ svc *credit.Service }
-
-func (a *cnGrantAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-
-func (a *cnGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-func (a *cnGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
-	res, err := a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
-	if err != nil {
-		return 0, err
-	}
-	return res.RemainingAfterCents, nil
 }

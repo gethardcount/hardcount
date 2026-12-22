@@ -396,15 +396,15 @@ type fakeCreditGranter struct{}
 
 // An unused credit refund is proven on real Postgres; the unit double holds
 // no commit grant.
-func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
-	return TopupGrant{}, 0, false, nil
+func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (domain.TopupGrant, int64, bool, error) {
+	return domain.TopupGrant{}, 0, false, nil
 }
-func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
-	return TopupGrant{}, 0, false, nil
+func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (domain.TopupGrant, int64, bool, error) {
+	return domain.TopupGrant{}, 0, false, nil
 }
 
-func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	return 0, errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
+func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, domain.TopupTakeBack) error {
+	return errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
 }
 
 // An invoice Stripe Tax recorded with no tax still has a tax transaction: it

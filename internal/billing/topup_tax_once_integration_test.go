@@ -58,7 +58,7 @@ func buyTopup(t *testing.T, ctx context.Context, svc *invoice.Service, tenantID,
 
 func newUnusedCreditRefundService(db *postgres.DB, invStore *invoice.PostgresStore, creditSvc *credit.Service, settings *tenant.SettingsStore) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(db)
-	svc := creditnote.NewService(cnStore, invStore, nil, &cnGrantAdapter{creditSvc})
+	svc := creditnote.NewService(cnStore, invStore, nil, creditSvc)
 	svc.SetNumberGenerator(settings)
 	svc.SetUnbilledUsageReader(noUnbilledUsage{})
 	svc.SetStripeRefundRecording(cnStore, invStore, nil)

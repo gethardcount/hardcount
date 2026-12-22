@@ -179,7 +179,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 
 	// Credit notes and refunds, and the operator's webhook endpoints.
 	stripeRefunder := payment.NewStripeRefunder(stripeClients)
-	creditNoteSvc := creditnote.NewService(creditNoteStore, invoiceStore, stripeRefunder, &creditGrantAdapter{svc: creditSvc})
+	creditNoteSvc := creditnote.NewService(creditNoteStore, invoiceStore, stripeRefunder, creditSvc)
 	creditNoteSvc.SetClock(clk)
 	creditNoteSvc.SetNumberGenerator(settingsStore)
 	creditNoteH := creditnote.NewHandler(creditNoteSvc, creditnote.HandlerDeps{

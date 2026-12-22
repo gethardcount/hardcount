@@ -167,52 +167,47 @@ func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 	return lockInvoiceTx(ctx, tx, tenantID, invoiceID)
 }
 
-// lockInvoiceForNoteTx takes the per-invoice credit-note lock, then the
-// invoice's row FOR KEY SHARE, before the caller numbers the note. The
-// insert's foreign-key check takes that row lock anyway, but only after the
-// tenant's number row; taking it here keeps one order for a note's writers:
-// the invoice row before the number row. FOR KEY SHARE does not conflict
-// with the FOR NO KEY UPDATE that a note's issue, the refund paths and the
-// dispute recorder take (ADR-061 amendment 2026-11-09). A missing row is left to the
-// insert's foreign-key check.
-func lockInvoiceForNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
+// LockNotesTx takes the per-invoice credit-note lock, then the invoice's row
+// FOR KEY SHARE, and lists the invoice's notes, all on the caller's
+// transaction and held to its commit. A concurrent create on the same
+// invoice waits here until then, and then lists this transaction's note, so
+// two creates cannot both pass a cap only one of them fits.
+//
+// The insert's foreign-key check takes the row lock anyway, but only after
+// the tenant's number row; taking it here keeps one order for a note's
+// writers: the invoice row before the number row. FOR KEY SHARE does not
+// conflict with the FOR NO KEY UPDATE that a note's issue, the refund paths
+// and the dispute recorder take (ADR-061 amendment 2026-11-09). A missing
+// row is left to the insert's foreign-key check.
+func (s *PostgresStore) LockNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (LockedNotes, error) {
 	if err := lockInvoiceTx(ctx, tx, tenantID, invoiceID); err != nil {
-		return err
+		return LockedNotes{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`SELECT 1 FROM invoices WHERE id = $1 AND tenant_id = $2 FOR KEY SHARE`, invoiceID, tenantID,
 	); err != nil {
-		return fmt.Errorf("lock invoice %s for its credit note: %w", invoiceID, err)
+		return LockedNotes{}, fmt.Errorf("lock invoice %s for its credit note: %w", invoiceID, err)
 	}
-	return nil
+	notes, err := s.listByInvoiceTx(ctx, tx, invoiceID)
+	if err != nil {
+		return LockedNotes{}, err
+	}
+	return LockedNotes{invoiceID: invoiceID, notes: notes}, nil
 }
 
-// CreateUnderInvoiceLockDynamicTx creates a credit note and its lines on the
-// caller's transaction (ADR-056), one create at a time per invoice. It takes
-// the per-invoice credit-note lock and the invoice row FOR KEY SHARE, lists
-// the invoice's notes on tx, and hands them to build, which checks the caps
-// and returns the note and its lines. A concurrent create on the same
-// invoice waits on the lock until this transaction commits, then sees this
-// note in its list, so the caps cannot be raced. The caller owns Begin,
-// Commit and Rollback, and the lock releases at commit.
+// InsertNoteTx numbers a credit note on the tenant's number row, then
+// inserts it and its lines, on the caller's transaction (ADR-056). locked is
+// what LockNotesTx returned on it; one that is empty or names another
+// invoice than the note's is refused.
 //
-// Dynamic: build works out the amounts under locks it takes itself (a note
-// on a top-up takes the customer's credit lock), so the store numbers the
-// note on the tenant's number row only after build returns, then inserts
-// it. The order is invoice row → customer's credit lock → number row, the
-// order a top-up's payment keeps; build never numbers.
-func (s *PostgresStore) CreateUnderInvoiceLockDynamicTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, numbers NumberGenerator, build func(existing []domain.CreditNote) (domain.CreditNote, []domain.CreditNoteLineItem, error)) (domain.CreditNote, error) {
-	if err := lockInvoiceForNoteTx(ctx, tx, tenantID, invoiceID); err != nil {
+// Numbering belongs to this step, so the number row is always locked after
+// every lock the caller took to work out the note: the invoice row, then on
+// a top-up the customer's credit lock. A top-up's payment keeps that order.
+func (s *PostgresStore) InsertNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, locked LockedNotes, numbers NumberGenerator, cn domain.CreditNote, lines []domain.CreditNoteLineItem) (domain.CreditNote, error) {
+	if err := locked.mustBeFor(cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
 	}
-	existing, err := s.listByInvoiceTx(ctx, tx, invoiceID)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
-	cn, lines, err := build(existing)
-	if err != nil {
-		return domain.CreditNote{}, err
-	}
+	var err error
 	if cn.CreditNoteNumber, err = nextNumberTx(ctx, tx, tenantID, numbers); err != nil {
 		return domain.CreditNote{}, err
 	}
