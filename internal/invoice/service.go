@@ -1030,6 +1030,7 @@ type attentionFacts struct {
 	pageLive     map[string]bool                        // invoice id → hosted payment page live
 	chargeHeld   map[string]bool                        // invoice id → a live charge hold
 	refusedCard  map[string]string                      // invoice id → decline code that makes Retry the wrong offer for the default card
+	toRefund     map[string]bool                        // invoice id → a payment to refund in Stripe; nil when the read failed
 	dispute      map[string]domain.InvoiceDispute       // invoice id → newest lost dispute, else newest open chargeback
 	refundReview map[string]domain.FlaggedStripeRefunds // invoice id → the refund made in Stripe its notice shows, and how many are flagged (StripeRefundsNeedingReview)
 }
@@ -1126,13 +1127,13 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	}
 
 	// A refused card (#966), or a bank's request that the customer confirm
-	// the payment, changes only the payment-failure notice, so only failed,
-	// finalized invoices join the read. A read error leaves it empty:
+	// the payment, changes only the payment-failure notice, so only failed
+	// invoices open for payment, unpaid top-ups among them, join the read. A read error leaves it empty:
 	// the notice then shows the ordinary decline, which still leads with
 	// Update payment method.
 	if s.cardRefusals != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentFailed {
+			if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
 				return inv.ID
 			}
 			return ""
@@ -1182,6 +1183,23 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 				"tenant_id", tenantID, "invoices", len(ids))
 		}
 		f.chargeHeld = held
+	}
+
+	// A second payment, or one on a voided invoice, keeps its notice until it
+	// is refunded, so only invoices flagged with one join the read. A read
+	// error leaves the map nil (logged), and the notice stays.
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.HasPaymentToReturn() {
+			return inv.ID
+		}
+		return ""
+	}); len(ids) > 0 {
+		toRefund, err := s.store.PaymentsToRefund(ctx, tenantID, ids)
+		if err != nil {
+			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read payments to refund", "error", err,
+				"tenant_id", tenantID, "invoices", len(ids))
+		}
+		f.toRefund = toRefund
 	}
 
 	// A lost dispute (#979), or a chargeback open on a top-up, can sit on any
@@ -1295,8 +1313,10 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 	}
 	atc.PaymentPageOpen = f.pageLive[inv.ID]
+	atc.OfferExpired = inv.TopupTooOld(s.clock.Now(ctx))
 	atc.ChargeHeld = f.chargeHeld[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
+	atc.AnomalyReturned = inv.HasPaymentToReturn() && f.toRefund != nil && !f.toRefund[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
 		if d.Status == domain.DisputeLost {
 			atc.LostDispute = &d

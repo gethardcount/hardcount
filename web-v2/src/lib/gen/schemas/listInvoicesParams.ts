@@ -73,6 +73,11 @@ overdue?: boolean;
  * `outside_return_unrecorded`: a paid top-up with money returned
  * outside Hardcount that no credit note records: a refund made in
  * Stripe flagged for review, whatever the reason.
+ * `payment_to_refund`: an invoice with a second payment
+ * (`payment.duplicate_charge`), or a payment that arrived after it
+ * was voided (`payment.received_on_voided_invoice`), that is not
+ * refunded in full in Stripe yet. One the customer's bank took back
+ * in a lost dispute is left out.
  */
 attention?: ListInvoicesAttention;
 /**

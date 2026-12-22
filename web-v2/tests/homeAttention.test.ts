@@ -62,6 +62,13 @@ test('the top-up lines open the invoice list filtered to them, singular and plur
   assert.equal(ATTENTION_LISTS.unrecordedReturns.query, 'attention=outside_return_unrecorded')
 })
 
+test('payments to refund open the invoice list filtered to them, singular and plural', () => {
+  const [line] = homeAttentionLines({ paymentsToRefund: 1 })
+  assert.deepEqual([line.text, line.severity, line.to], ['1 invoice has a payment to refund in Stripe', 'danger', '/invoices?attention=payment_to_refund'])
+  assert.equal(homeAttentionLines({ paymentsToRefund: 2 })[0].text, '2 invoices have a payment to refund in Stripe')
+  assert.equal(ATTENTION_LISTS.paymentsToRefund.query, 'attention=payment_to_refund')
+})
+
 // Critical lines come first, then warnings, then information, each group in
 // the order below.
 test('the lines are ordered critical, then warning, then information', () => {

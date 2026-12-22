@@ -72,6 +72,9 @@ type Store interface {
 	// ChargesHeld reports which of the invoices have a live charge hold, read
 	// outside any lock for the attention notice.
 	ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
+	// PaymentsToRefund reports which of the invoices have a payment to refund
+	// in Stripe (domain.PaymentToRefundSQL).
+	PaymentsToRefund(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
 
 	// ClaimManualCollect / ReleaseChargeHold: the per-invoice charge
 	// hold (HA hazard #1, ADR-127) — exactly one owner enters the charge leg
@@ -183,6 +186,10 @@ const (
 	// Hardcount that no credit note records: a refund made in Stripe flagged
 	// for review, whatever the reason (the Critical notice).
 	AttentionOutsideReturnUnrecorded = "outside_return_unrecorded"
+	// AttentionPaymentToRefund: an invoice of any kind with a second payment,
+	// or a payment that arrived after it was voided, not refunded in Stripe
+	// yet (domain.PaymentToRefundSQL).
+	AttentionPaymentToRefund = "payment_to_refund"
 )
 
 type ListFilter struct {
@@ -219,8 +226,7 @@ type ListFilter struct {
 	Limit  int
 	Offset int
 	// Attention narrows the list to invoices that need one kind of action
-	// (AttentionDisputeOpen, AttentionOutsideReturnUnrecorded). Empty = no
-	// filter. Home reads each kind's total with limit=1.
+	// (the Attention constants above). Empty = no filter. Home reads each kind's total with limit=1.
 	Attention string
 	// Sort: column name from a closed set (validated by the store).
 	// Empty string means default (created_at).

@@ -86,6 +86,10 @@ type attentionContext struct {
 	// unpaid invoices open for payment (domain.Invoice.OpenForPayment).
 	PaymentPageOpen bool
 
+	// OfferExpired: an unpaid top-up is past its pay window
+	// (domain.Invoice.TopupTooOld), so every way to pay it is refused.
+	OfferExpired bool
+
 	// ChargeHeld: a live charge hold (ADR-127) is on a failed invoice. Only
 	// Collect takes one there, so a retry is running or was interrupted, and
 	// Retry, void and offline payment are refused until the hold ends. The
@@ -103,6 +107,13 @@ type attentionContext struct {
 	// (ADR-126) — and the ordinary decline notice comes back. The invoice
 	// service reads it for failed invoices only.
 	RetryBlockingDeclineCode string
+
+	// AnomalyReturned: the payment anomaly was money to give back, and the
+	// customer has all of it (domain.PaymentToRefundSQL), so its notice goes
+	// and the next in order shows. The invoice service reads it only for such
+	// an anomaly (domain.Invoice.HasPaymentToReturn). A read error leaves it
+	// false: the notice stays.
+	AnomalyReturned bool
 
 	// LostDispute is a dispute on one of this invoice's payments that closed
 	// as lost (#979), the newest one when there are several; nil when none
@@ -162,8 +173,8 @@ func docURL(slug string) string {
 // one reason, highest urgency first. Its first matching branch wins, in this
 // order:
 //
-//  1. a payment anomaly (a lost dispute or a flagged refund made in Stripe
-//     rewrites its words);
+//  1. a payment anomaly, unless the customer has that money back (a lost
+//     dispute or a flagged refund made in Stripe rewrites its words);
 //  2. a lost dispute while its notice is Critical (on an ordinary invoice,
 //     or on a top-up whose loss no credit note records);
 //  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
@@ -197,7 +208,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// A lost dispute on the same invoice changes what the anomaly asks for:
 	// the bank already gave one payment back, so "refund the extra charge"
 	// could return the customer's money twice (#1287 review).
-	if inv.PaymentAnomalyKind != "" {
+	if inv.PaymentAnomalyKind != "" && !atc.AnomalyReturned {
 		att := classifyPaymentAnomaly(inv)
 		if atc.LostDispute != nil {
 			att = withLostDispute(att, *atc.LostDispute)
@@ -236,6 +247,11 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// would be refused.
 	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
+	// Before the failure and awaiting notices, whose Retry, payment link and
+	// Record a payment are all refused on an expired offer. A payment with no
+	// result yet keeps its own notice: it can still settle.
+	case atc.OfferExpired && (inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed):
+		return classifyTopupOfferExpired(inv)
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
 	case inv.TaxStatus == domain.InvoiceTaxPending:
@@ -674,14 +690,29 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 	}
 }
 
+// classifyTopupOfferExpired is the notice on a top-up nobody paid within its
+// pay window. It offers no action: withdrawing the top-up is in the invoice's
+// menu, and nothing else can be done with it.
+func classifyTopupOfferExpired(inv domain.Invoice) *domain.Attention {
+	since := inv.CreatedAt.Add(domain.TopupPayWindow)
+	return &domain.Attention{
+		Severity: domain.AttentionSeverityInfo,
+		Reason:   domain.AttentionReasonTopupAwaitingPayment,
+		Code:     "topup.offer_expired",
+		Message:  "This offer has expired, so withdraw the top-up and create another.",
+		Detail:   fmt.Sprintf("A top-up can be paid for %d days after it was made. After that its payment page takes no payment, its link is not emailed, and no payment can be recorded on it.", int(domain.TopupPayWindow.Hours()/24)),
+		Since:    &since,
+	}
+}
+
 // classifyTopupAwaitingPayment is the notice on a top-up nobody has paid,
 // with nothing charged. It offers what can work here. A card payment needs,
 // in the order the send refuses (topupSendRefusal), the hosted page's address,
 // the top-up's link token and Stripe in this mode; emailing the link also
 // needs SMTP.
 // Record a payment is offered in every case: this notice shows only while
-// nothing is charged and no payment page is open (the page-open notice comes
-// first), when nothing holds a recorded payment back.
+// nothing is charged, the offer has not expired and no payment page is open
+// (those notices come first), when nothing holds a recorded payment back.
 func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.CreatedAt
 	att := &domain.Attention{

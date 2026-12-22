@@ -89,6 +89,7 @@ export default function DashboardPage() {
   const { data: lowOnCredit } = useListTotal('lowOnCredit', () => api.listBalanceTotal(ATTENTION_LISTS.lowOnCredit.query))
   const { data: disputedTopups } = useListTotal('disputedTopups', () => api.listInvoices(`${ATTENTION_LISTS.disputedTopups.query}&limit=1`))
   const { data: unrecordedReturns } = useListTotal('unrecordedReturns', () => api.listInvoices(`${ATTENTION_LISTS.unrecordedReturns.query}&limit=1`))
+  const { data: paymentsToRefund } = useListTotal('paymentsToRefund', () => api.listInvoices(`${ATTENTION_LISTS.paymentsToRefund.query}&limit=1`))
   const { data: failedOpen } = useListTotal('failed', () => api.listInvoices(`${ATTENTION_LISTS.failed.query}&limit=1`))
   const { data: openTotal } = useListTotal('open', () => api.listInvoices(`${ATTENTION_LISTS.open.query}&limit=1`))
   const { data: noPlan } = useListTotal('noPlan', () => api.listCustomers(`${ATTENTION_LISTS.noPlan.query}&limit=1`))
@@ -98,13 +99,14 @@ export default function DashboardPage() {
     lowOnCredit,
     disputedTopups,
     unrecordedReturns,
+    paymentsToRefund,
     failed: failedOpen,
     open: openTotal,
     noPlan,
     billingFailing,
     refunds: overview?.refunds_needing_attention,
     outstanding: overview?.outstanding_by_currency,
-  }), [outOfCredit, lowOnCredit, disputedTopups, unrecordedReturns, failedOpen, openTotal, noPlan, billingFailing, overview])
+  }), [outOfCredit, lowOnCredit, disputedTopups, unrecordedReturns, paymentsToRefund, failedOpen, openTotal, noPlan, billingFailing, overview])
 
   return (
     <>

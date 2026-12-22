@@ -192,6 +192,35 @@ func OpenForPaymentSQL(alias string) string {
 	return "(" + alias + ".status = 'finalized' OR (" + alias + ".status = 'draft' AND " + alias + ".billing_reason = 'topup'))"
 }
 
+// HasPaymentToReturn reports whether the invoice's payment anomaly is money
+// the customer should get back: a second payment, or one on a voided invoice.
+// Whether they have it back already is PaymentToRefundSQL's question.
+func (i Invoice) HasPaymentToReturn() bool {
+	return i.PaymentAnomalyKind == EventPaymentDuplicateCharge || i.PaymentAnomalyKind == EventPaymentReceivedOnVoidedInvoice
+}
+
+// PaymentToRefundSQL is the invoices, under alias, with a payment the operator
+// still has to refund in Stripe: HasPaymentToReturn, and the refunds of that
+// payment that succeeded add up to less than it took. A refund that fails
+// later stops counting, so the invoice comes back.
+//
+// A payment the customer's bank took back in a lost dispute is out: Stripe
+// refuses a refund of it. An amount of 0 is one the caller did not know; any
+// refund of it counts as all of it.
+//
+// The invoice's notice, the invoice list's payment_to_refund filter and Home
+// all read this one rule.
+func PaymentToRefundSQL(alias string) string {
+	return "(" + alias + ".payment_anomaly_kind IN ('" + EventPaymentDuplicateCharge + "', '" + EventPaymentReceivedOnVoidedInvoice + "')" + `
+		AND COALESCE((SELECT sum(r.amount_cents) FROM invoice_stripe_refunds r
+			WHERE r.invoice_id = ` + alias + `.id AND r.stripe_payment_intent_id = ` + alias + `.payment_anomaly_payment_intent_id
+			  AND r.outcome = '` + string(StripeRefundOtherPayment) + `' AND r.status = '` + string(StripeRefundSucceeded) + `'), 0)
+			< GREATEST(` + alias + `.payment_anomaly_captured_cents, 1)
+		AND NOT EXISTS (SELECT 1 FROM invoice_disputes d
+			WHERE d.invoice_id = ` + alias + `.id AND d.stripe_payment_intent_id = ` + alias + `.payment_anomaly_payment_intent_id
+			  AND d.status = '` + string(DisputeLost) + `'))`
+}
+
 // TopupPayWindow is how long after it was made an unpaid top-up can be paid.
 // Its tax is fixed when it is made, from a calculation Stripe keeps 90 days;
 // the 30 days left let a payment that started on the last day settle and
@@ -203,7 +232,7 @@ const TopupPayWindow = 60 * 24 * time.Hour
 const TopupTooOldCode = "topup_too_old"
 
 // ErrTopupTooOld refuses a payment the operator starts or records on an
-// unpaid top-up past TopupPayWindow.
+// unpaid top-up past TopupPayWindow, and an email of its payment link.
 var ErrTopupTooOld = errs.InvalidState(fmt.Sprintf(
 	"This top-up is more than %d days old, so it can't be paid. Withdraw it and sell the credit again.",
 	int(TopupPayWindow.Hours()/24))).WithCode(TopupTooOldCode)

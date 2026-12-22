@@ -1569,7 +1569,8 @@ components:
         - `payment_anomaly`: money does not reconcile: a double charge, a
           captured amount that differs from the amount booked, a payment in
           another currency, or a payment on a voided invoice. Shown even on
-          paid and voided invoices.
+          paid and voided invoices. A double charge, or a payment on a voided
+          invoice, clears once that payment is refunded in full in Stripe.
         - `payment_processing`: a payment may be in progress. Its `code`
           names the case: `payment.page_open`, the customer has the
           hosted payment page open; `payment.charge_held`, a retry of a
@@ -1599,7 +1600,9 @@ components:
           and no action. `code` is `topup.awaiting_payment`, or names why the page
           can't take a card: `topup.payment_page_off` (the payment link
           can't be built) or `topup.stripe_not_connected` (no Stripe key, or
-          Stripe refused it).
+          Stripe refused it). `topup.offer_expired`, after a failed payment
+          too, is a top-up made more than 60 days ago: it can't be paid, so
+          it has no action. Withdraw it and create another.
         - `no_payment_method`: the customer has no card ready to charge. The
           invoice stays queued, and the automatic charge collects it on its
           first run after a card is added. The customer is emailed the
@@ -16136,9 +16139,14 @@ paths:
             `outside_return_unrecorded`: a paid top-up with money returned
             outside Hardcount that no credit note records: a refund made in
             Stripe flagged for review, whatever the reason.
+            `payment_to_refund`: an invoice with a second payment
+            (`payment.duplicate_charge`), or a payment that arrived after it
+            was voided (`payment.received_on_voided_invoice`), that is not
+            refunded in full in Stripe yet. One the customer's bank took back
+            in a lost dispute is left out.
           schema:
             type: string
-            enum: [dispute_open, outside_return_unrecorded]
+            enum: [dispute_open, outside_return_unrecorded, payment_to_refund]
         - name: ids
           in: query
           description: Comma-separated invoice IDs to fetch exactly.
@@ -16786,7 +16794,8 @@ paths:
         because credit pays it.
         The invoice must be issued: `finalized`, `paid` or `uncollectible`.
         A draft or voided invoice is refused with 409, and so is an invoice
-        whose charge is still unresolved.
+        whose charge is still unresolved. A top-up made more than 60 days ago
+        is refused with 409 `topup_too_old`.
 
         An unpaid top-up is the one draft this sends: its email, "Buy
         prepaid credit from <your company>", offers the credit for its price

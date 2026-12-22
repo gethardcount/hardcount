@@ -148,13 +148,10 @@ func (r *Reconciler) reconcileHostedSession(ctx context.Context, c CheckoutClaim
 		if err != nil {
 			return false, fmt.Errorf("get invoice %s: %w", c.InvoiceID, err)
 		}
-		// The webhook already reported this payment as an anomaly (a duplicate,
-		// or money on a voided invoice): settling again would send the
-		// operator's systems a second payment.duplicate_charge for one charge.
-		if inv.PaymentAnomalyPaymentIntentID != pi.ID {
-			if err := r.settler.SettleSucceeded(ctx, c.TenantID, inv, pi.ID, pi.AmountReceivedCents, SourceReconciler); err != nil {
-				return false, fmt.Errorf("settle hosted payment: %w", err)
-			}
+		// Settling a payment the webhook already recorded changes nothing, and
+		// one it already flagged sends no second event (RecordPaymentAnomaly).
+		if err := r.settler.SettleSucceeded(ctx, c.TenantID, inv, pi.ID, pi.AmountReceivedCents, SourceReconciler); err != nil {
+			return false, fmt.Errorf("settle hosted payment: %w", err)
 		}
 		// Before marking the row completed: a failed card record keeps the row
 		// unresolved, so the next tick tries again (the settle above is then a

@@ -1392,6 +1392,7 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
     '/v1/credits/balances balance=low': 2,
     '/v1/invoices attention=dispute_open': 1,
     '/v1/invoices attention=outside_return_unrecorded': 2,
+    '/v1/invoices attention=payment_to_refund': 1,
     '/v1/customers plan=none status=active': 4,
   }
   await page.route(url => url.searchParams.get('limit') === '1' && ['/v1/invoices', '/v1/credits/balances', '/v1/customers'].includes(url.pathname), route => {
@@ -1410,6 +1411,7 @@ test('each Home attention line counts the rows of the list it opens', async ({ p
   await expect(lines).toHaveText([
     /^1 top-up payment is disputed/,
     /^2 top-ups have a refund made in Stripe not recorded yet/,
+    /^1 invoice has a payment to refund in Stripe/,
     /^3 open invoices with a failed payment/,
     /^1 credit balance has run out/,
     /^4 customers have no plan/,

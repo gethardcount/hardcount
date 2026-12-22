@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
 // emailerFixture is a handler wired as the operator's "Email invoice" is,
@@ -95,5 +98,52 @@ func TestEmailer_RefusesAndSkipsLikeTheOperatorsSend(t *testing.T) {
 				t.Fatalf("EmailInvoice err %v (sent %v), want invoice_not_sendable and nothing sent", err, sender.called)
 			}
 		})
+	}
+}
+
+// From the instant a top-up's pay window closes, its payment link is not
+// emailed: the send is refused, nothing is queued, and the notice says the
+// offer has expired. Up to that instant the link is sent.
+func TestSendEmail_TopupPastItsPayWindow(t *testing.T) {
+	h, sender, aud, _ := emailerFixture(t, domain.InvoiceFinalized, domain.Customer{ID: "cus_auto", Email: "ap@acme.test"})
+	ctx := context.Background()
+	fake := clock.NewFake(time.Now().UTC())
+	h.svc.clock = fake
+	inv := unpaidTopup()
+	inv.CustomerID = "cus_auto"
+	granted := int64(5000)
+	inv, err := h.svc.store.(*memStore).CreateWithLineItems(ctx, "t1", inv, []domain.InvoiceLineItem{{Description: "Prepaid credit", CommitGrantedCents: &granted}})
+	if err != nil {
+		t.Fatalf("seed top-up: %v", err)
+	}
+	send := func() (int, string) {
+		rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`)
+		return rr.Code, rr.Body.String()
+	}
+	notice := func() string {
+		got, err := h.svc.Get(ctx, "t1", inv.ID)
+		if err != nil || got.Attention == nil {
+			t.Fatalf("notice %+v, err %v", got.Attention, err)
+		}
+		return got.Attention.Code
+	}
+
+	closes := inv.CreatedAt.Add(domain.TopupPayWindow)
+	fake.Set(closes)
+	if code, body := send(); code != 409 || !strings.Contains(body, domain.TopupTooOldCode) {
+		t.Errorf("send after the window = %d %s, want 409 %s", code, body, domain.TopupTooOldCode)
+	}
+	if _, audited := aud.firstOf(domain.AuditActionSend); sender.called || audited {
+		t.Errorf("email queued %v, audited %v; want neither", sender.called, audited)
+	}
+	if got := notice(); got != "topup.offer_expired" {
+		t.Errorf("notice after the window = %s, want topup.offer_expired", got)
+	}
+	fake.Set(closes.Add(-time.Microsecond))
+	if code, body := send(); code != 200 || !sender.called {
+		t.Errorf("send inside the window = %d %s, queued %v; want it sent", code, body, sender.called)
+	}
+	if got := notice(); got == "topup.offer_expired" {
+		t.Error("the notice says expired inside the window")
 	}
 }

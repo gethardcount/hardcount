@@ -35,7 +35,8 @@
  * - `payment_anomaly`: money does not reconcile: a double charge, a
  *   captured amount that differs from the amount booked, a payment in
  *   another currency, or a payment on a voided invoice. Shown even on
- *   paid and voided invoices.
+ *   paid and voided invoices. A double charge, or a payment on a voided
+ *   invoice, clears once that payment is refunded in full in Stripe.
  * - `payment_processing`: a payment may be in progress. Its `code`
  *   names the case: `payment.page_open`, the customer has the
  *   hosted payment page open; `payment.charge_held`, a retry of a
@@ -65,7 +66,9 @@
  *   and no action. `code` is `topup.awaiting_payment`, or names why the page
  *   can't take a card: `topup.payment_page_off` (the payment link
  *   can't be built) or `topup.stripe_not_connected` (no Stripe key, or
- *   Stripe refused it).
+ *   Stripe refused it). `topup.offer_expired`, after a failed payment
+ *   too, is a top-up made more than 60 days ago: it can't be paid, so
+ *   it has no action. Withdraw it and create another.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
  *   first run after a card is added. The customer is emailed the

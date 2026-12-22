@@ -399,7 +399,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	attention, ok := respond.ParseFilter(w, r, "attention", AttentionDisputeOpen, AttentionOutsideReturnUnrecorded)
+	attention, ok := respond.ParseFilter(w, r, "attention", AttentionDisputeOpen, AttentionOutsideReturnUnrecorded, AttentionPaymentToRefund)
 	if !ok {
 		return
 	}
