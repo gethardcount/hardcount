@@ -83,22 +83,24 @@ losses:
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT d.tenant_id, d.livemode, d.invoice_id, d.id AS dispute_id, d.amount_cents, d.currency
+SELECT d.tenant_id, d.livemode, d.invoice_id, i.status, d.id AS dispute_id, d.amount_cents, d.currency
 FROM invoice_disputes d
 JOIN invoices i ON i.id = d.invoice_id
 WHERE d.status = 'lost' AND d.credit_note_id IS NULL
-  AND i.billing_reason = 'topup' AND i.status = 'paid'
-  AND d.stripe_payment_intent_id = i.stripe_payment_intent_id
+  AND i.billing_reason = 'topup'
+  AND (i.status = 'draft'
+       OR (i.status = 'paid' AND d.stripe_payment_intent_id = i.stripe_payment_intent_id))
   AND upper(d.currency) = upper(i.currency);
 ```
 
 No rows means there is nothing to do. Record each one with record-loss before
-you upgrade. A `409` that says the payment has already been returned in full
-means that loss needs no note.
+you upgrade. A row whose `status` is `draft` is a top-up whose payment is not
+recorded yet: wait until it is `paid`, then record its loss. A `409` that says
+the payment has already been returned in full means that loss needs no note.
 
 Until such a loss is recorded, do not refund that top-up's unused credit. This
-release no longer refuses that refund, and its notice says the payment had
-nothing left to record. After the upgrade, only
+release no longer refuses that refund. After the upgrade, its notice says that
+no credit note records the loss, and only
 [the by-hand way](ops/runbook/card-disputes.md#a-top-ups-loss-is-not-recorded)
 is left.
 

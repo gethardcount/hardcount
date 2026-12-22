@@ -196,7 +196,8 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // (card.StripeCents), in flight ones too, since they returned or may return
 // money. An unused credit refund, decide, the operator's create, a recorded
 // note's take-back on a top-up and a lost dispute's note read it, from notes
-// and card read under the credit-note lock.
+// and card read under the credit-note lock; DocumentsRoom reads it for the
+// lost notice.
 //
 // Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
 // and a refund of 40.00 made in Stripe that was dismissed, so no note holds
@@ -207,6 +208,25 @@ func documentsRoom(inv domain.Invoice, notes []domain.CreditNote, card cardRoom)
 		return 0, err
 	}
 	return inv.TotalAmountCents - returned - card.StripeCents, nil
+}
+
+// DocumentsRoom is documentsRoom read on a transaction of its own, for
+// display: the lost notice says whether a loss still has room to record.
+func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error) {
+	tx, err := s.store.BeginTx(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	defer postgres.Rollback(tx)
+	notes, err := s.store.ListByInvoiceTx(ctx, tx, inv.ID)
+	if err != nil {
+		return 0, err
+	}
+	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	if err != nil {
+		return 0, err
+	}
+	return documentsRoom(inv, notes, card)
 }
 
 // cardRoom is what the card that paid an invoice has left to refund, read

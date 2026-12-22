@@ -76,7 +76,9 @@
  *   record the loss in your own books. On a top-up whose own payment was disputed,
  *   Hardcount records it as a credit note that takes back the unused
  *   credit the money paid for, and the notice is a warning with the
- *   figures. Shown even on paid invoices, which is where disputes land.
+ *   figures. It is critical when no credit note records the loss though
+ *   the payment has money left to return; then take the credit back by
+ *   hand (`POST /v1/credits/adjust`). Shown even on paid invoices, which is where disputes land.
  *   When the invoice also has `payment_anomaly`, that reason stays and
  *   its message asks you to check Stripe before any refund. The
  *   disputes are at `GET /v1/invoices/{id}/disputes`.

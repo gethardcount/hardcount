@@ -297,7 +297,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `tax_provider_not_configured` | A top-up, or a purchase from a credit page: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, which changes both live and test; then retry. A retry alone answers the same. |
 | `tax_unknown` | A top-up, or a purchase from a credit page: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
 | `tax_unavailable` | A top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made. | Retry the same request |
-| `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
+| `unbilled_usage_unavailable` | A credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
 ### 504 Gateway Timeout
 

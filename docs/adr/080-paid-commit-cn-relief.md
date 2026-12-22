@@ -355,7 +355,12 @@ own route, button, notice, list filter and refusal of unused credit refunds.
 - **The error is never a not-found,** which the webhook acknowledges for good.
 - **A loss that takes back no credit is still saved at once, with no note:**
   on a voided top-up, on an extra payment, in another currency, or on a
-  payment already returned in full.
+  payment already returned in full. That last one is known only once the usage
+  is read, so while the usage cannot be read, it fails too.
+- **A refund still pending counts as returned.** If it took all of the
+  payment's room and then fails, no note records the loss. No mechanism waits
+  for this rare case: the lost notice turns Critical, and the operator takes
+  the credit back by hand.
 
 Record-loss is removed, with `dispute_loss_unrecorded` and the
 `record_dispute_loss` action. A refund made in Stripe keeps its fallback

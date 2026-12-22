@@ -11,8 +11,8 @@ One of these:
 
 - An invoice shows the notice "A refund of … was made in Stripe and not
   recorded here". On a paid top-up the notice is critical whatever its
-  reason, and the home page counts the invoice in "N top-ups have a refund or
-  lost dispute not recorded yet": no credit note has taken back the credit
+  reason, and the home page counts the invoice in "N top-ups have a refund
+  made in Stripe not recorded yet": no credit note has taken back the credit
   the refund paid for.
 - Your system receives the webhook event `payment.refunded_in_stripe`.
 - You refunded a payment in the Stripe dashboard and want to know what

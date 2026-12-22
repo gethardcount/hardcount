@@ -622,6 +622,33 @@ func TestLostDispute_RecordedWithNoNote(t *testing.T) {
 	}
 }
 
+// TestTopupLostDispute_NoticeAfterThePendingRefundFails: a refund made in
+// Stripe of the whole payment, still pending, leaves a lost dispute nothing to
+// record. When that refund then fails, no credit note records the loss, so the
+// notice turns Critical. It has no action.
+func TestTopupLostDispute_NoticeAfterThePendingRefundFails(t *testing.T) {
+	r := newOutsideRig(t, "Loss Then Refund Fails")
+	r.h.invSvc.SetTopupCreditReader(r.svc)
+	inv, pi := r.topup(t, 9000, 10000, 0)
+	row := r.refund(t, inv.ID, pi, 9000, domain.StripeRefundPending)
+	if d := r.dispute(t, "du_pending", pi, domain.DisputeLost, 9000, "usd"); d.CreditNoteID != "" {
+		t.Fatalf("loss recorded with note %s while the pending refund counts, want none", d.CreditNoteID)
+	}
+	notice := func(severity domain.AttentionSeverity, says string) {
+		t.Helper()
+		got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if att := got.Attention; att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Severity != severity || !strings.Contains(att.Message, says) || len(att.Actions) != 0 {
+			t.Errorf("notice = %+v, want a %s dispute_lost saying %q, with no action", att, severity, says)
+		}
+	}
+	notice(domain.AttentionSeverityWarning, "nothing left to record")
+	recordStripeRefund(t, r.ctx, r.svc, r.h.tenantID, row.StripeRefundID, pi, 9000, domain.StripeRefundFailed, r.next())
+	notice(domain.AttentionSeverityCritical, "no credit note records this loss")
+}
+
 // TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund: every refund made
 // in Stripe flagged on a top-up has the way out it has on any invoice, the
 // operator's create, which writes the note for its amount and takes back the

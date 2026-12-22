@@ -825,7 +825,7 @@ type unusedCreditRefundPlan struct {
 
 // planUnusedCreditRefundTx runs an unused credit refund's steps on tx: the
 // dispute and unsettled-refund guards, the card, the pending draw, the
-// documents' room, the unrecorded loss, and the credit and cash. hold is the
+// documents' room, and the credit and cash. hold is the
 // top-up's grant, which the refund reads under its locks and the preview with
 // none. The refund takes that hold (the customer's credit lock) before these
 // reads, not after the card: no new lock and fresher reads, but a refusal for
@@ -862,9 +862,8 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 // PreviewUnusedCreditRefund works out what a refund of the top-up's unused
 // credit would do. It reads the invoice and the credit asked for from input,
 // not its destination or reason. It runs the refund's own steps
-// (unusedCreditRefundPrecheck, planUnusedCreditRefundTx, cardTakes) on one
-// read-only transaction that reads the grant with no lock. It proposes the
-// destination, which the dashboard sends with the request: another way for a
+// (unusedCreditRefundPrecheck, planUnusedCreditRefundTx) on one read-only
+// transaction that reads the grant with no lock. It proposes the destination, which the dashboard sends with the request: another way for a
 // top-up not paid by card or after a lost dispute, else the card. When the
 // refund would refuse, Refused holds its code and message, and the figures are those the
 // refund had worked out before it refused. errs.ErrNotFound when there is no
@@ -908,9 +907,6 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
 		// cash is 0 when the refund refused before working out the cash.
 		p.TakesAll = plan.cash > 0 && usesUpRoom(plan.cash, plan.room)
-	}
-	if err == nil && !p.PaidOutOfBand {
-		err = cardTakes(plan.cash, plan.card, inv)
 	}
 	// A refund to the card is refused while Stripe is not connected, as the
 	// refund refuses it. Asked once the transaction has ended,

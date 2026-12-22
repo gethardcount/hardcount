@@ -150,11 +150,10 @@ func (d InvoiceDispute) LossTakesCredit(inv Invoice) bool {
 // LossWaitsForPayment reports whether d is on a payment Hardcount made for
 // inv, a top-up whose payment is not recorded yet: once it is, losing d takes
 // the top-up's credit back (LossTakesCredit). d was matched to inv by its
-// payment. That payment is the top-up's own unless it is the invoice's
-// anomaly, such as an extra charge, which pays nothing. A dispute in another
-// currency never takes credit back, so it waits for nothing.
+// payment. A dispute in another currency never takes credit back, so it waits
+// for nothing.
 func (d InvoiceDispute) LossWaitsForPayment(inv Invoice) bool {
-	return inv.UnpaidTopup() && d.StripePaymentIntentID != inv.PaymentAnomalyPaymentIntentID && strings.EqualFold(d.Currency, inv.Currency)
+	return inv.UnpaidTopup() && strings.EqualFold(d.Currency, inv.Currency)
 }
 
 // DisputeSnapshot is the dispute as one charge.dispute.* event carries it.

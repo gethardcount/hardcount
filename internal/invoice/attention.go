@@ -120,8 +120,12 @@ type attentionContext struct {
 
 	// TopupNotes are the issued credit notes on a top-up whose lost dispute
 	// names its note: the lost notice reads that note's figures (what it
-	// records, the credit taken back). A read error leaves it empty.
-	TopupNotes []domain.CreditNote
+	// records, the credit taken back). LossRoomCents is what the payment's
+	// documents still leave to return (creditnote.DocumentsRoom), read for a
+	// top-up whose lost dispute has no note. The invoice service reads each
+	// only for its case; a read error leaves it empty.
+	TopupNotes    []domain.CreditNote
+	LossRoomCents *int64
 
 	// OpenChargeback is the newest chargeback still open on one of the
 	// invoice's payments (an appeal included, an inquiry not); nil when none
@@ -174,7 +178,8 @@ func docURL(slug string) string {
 //
 //  1. a payment anomaly (a lost dispute or a flagged refund made in Stripe
 //     rewrites its words);
-//  2. a lost dispute while its notice is Critical (on an ordinary invoice);
+//  2. a lost dispute while its notice is Critical (on an ordinary invoice,
+//     or on a top-up whose loss no credit note records);
 //  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
 //     the reason: money went back on a payment that bought credit, and no
 //     credit note records the refund);
@@ -1014,10 +1019,14 @@ func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID st
 
 // classifyTopupDisputeLost is the lost notice on a top-up's own payment,
 // whose loss Hardcount records as a credit note that takes the credit back
-// (domain.InvoiceDispute.LossTakesCredit). A Warning. The figures come from
-// the note the dispute names (CreditNoteID). A loss is saved with its note,
-// so one that names none found the payment already returned in full. When the
-// bank returned more than the documents had left, an earlier refund already returned the
+// (domain.InvoiceDispute.LossTakesCredit). A Warning, whose figures come from
+// the note the dispute names (CreditNoteID). A loss is saved with no note only
+// when the payment was already returned in full. It is Critical when the
+// payment's documents have room now (LossRoomCents): a refund that had counted
+// as returned failed later, or a release up to v0.15.0 saved the loss without
+// its note. Then no credit note records the loss, and the operator takes the
+// credit back by hand. When the bank returned more than the documents had
+// left, an earlier refund already returned the
 // rest, and the notice says in money what the customer has back twice. A
 // dispute in another currency writes no note, and the notice says why.
 func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext, detail string, since time.Time) *domain.Attention {
@@ -1060,9 +1069,16 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		att.Message = took + ".\n" + taken + twice(d.AmountCents-loss.TotalCents)
 		att.Detail = detail + " Credit note " + loss.CreditNoteNumber + " records " + money(loss.TotalCents) +
 			" as returned by the customer's bank." + lossTaxNotReversed(inv, atc.TopupNotes, loss.ID) + " " + lateDisputeWin
-	default:
+	case atc.LossRoomCents != nil && *atc.LossRoomCents <= 0:
 		att.Message = took + ".\nThe payment had nothing left to record." + twice(d.AmountCents)
 		att.Detail = detail + " The payment's credit notes and refunds already returned all of it, so Hardcount wrote no note for the loss."
+	default:
+		att.Severity = domain.AttentionSeverityCritical
+		att.Message = took + ", and no credit note records this loss.\nThe customer may still be able to spend the credit it paid for."
+		if atc.LossRoomCents != nil {
+			att.Message += twice(d.AmountCents - *atc.LossRoomCents)
+		}
+		att.Detail = detail + " Take the unused credit back by hand (POST /v1/credits/adjust), as the Card disputes runbook says, and record the loss in your own books."
 	}
 	return att
 }

@@ -166,14 +166,21 @@ The log line `webhook processing failed` with `record the loss of dispute
 du_… on top-up hc_inv_… with its credit note` names the dispute, the invoice
 and the cause.
 
+The notice "no credit note records this loss" is another case: the loss is
+saved, but with no note. A refund of the payment was still pending, so nothing
+was left to record, and it failed afterwards. Or v0.15.0 or earlier saved the
+loss without its note. Go to step 3. The notice stays afterwards. When only
+part of the payment was pending, the loss's note is short by that part, with
+no such notice: take back the credit that part paid for the same way.
+
 1. **Fix the cause.** Stripe sends the event again for up to three days, and
    the first delivery that works records the loss and takes the credit back.
 2. **If Stripe has stopped sending it,** resend the event from Stripe:
    choose **Resend** on the dispute's `charge.dispute.closed` event in the
    Stripe dashboard, or run `stripe events resend`
    ([as for a refund](refund-made-in-stripe.md)).
-3. **If the event can no longer be sent,** or a restore's catch-up
-   acknowledged it, take the credit back by hand:
+3. **If the event can no longer be sent,** a restore's catch-up acknowledged
+   it, or the notice shows, take the credit back by hand:
    - Remove it with `POST /v1/credits/adjust`, a negative `amount_cents` and
      a `description` that names the dispute. Remove no more than what is left
      of the top-up's credit less the usage not invoiced yet, and no more than
@@ -181,7 +188,7 @@ and the cause.
      credit first: promotional credit, then the credit that expires soonest.
    - Record the loss in your own books: no credit note records it.
    - Make no refund of that top-up's unused credit afterwards. Hardcount does
-     not know the bank returned the money, and could pay it back again.
+     not count the money the bank returned, and could pay it back again.
 
 ## Verify
 
