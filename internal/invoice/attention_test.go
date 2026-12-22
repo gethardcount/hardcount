@@ -1503,17 +1503,19 @@ func unpaidTopup() domain.Invoice {
 
 // With a key Stripe refused, no card can be added or taken online. The no-card
 // and unpaid top-up notices say so and name the fix, as they do with no key,
-// and offer nothing that needs a card. Both promised one before (the
-// new-user walk, 2026-12-15).
+// and offer nothing that needs a card.
 func TestNoCardNotices_RefusedKey(t *testing.T) {
 	refused := attentionContext{StripeConnected: true, StripeKeyRefused: true, CustomerHasEmail: true}
 	cases := []struct {
 		name    string
 		inv     domain.Invoice
 		message string
+		fix     string
 	}{
-		{"no card", noPMInvoice(), "Stripe refused this mode's API key, so no card can be added online.\nThe invoice is emailed to the customer once."},
-		{"unpaid top-up", unpaidTopup(), "Stripe refused this mode's API key, so the payment page can't take a card."},
+		{"no card", noPMInvoice(), "Stripe refused this mode's API key, so no card can be added online.\nThe invoice is emailed to the customer once.",
+			"update the key under Settings → Payments"},
+		{"unpaid top-up", unpaidTopup(), "Stripe isn't connected in this mode, or refused its key, so the payment page can't take a card.",
+			"check the Stripe key under Settings → Payments"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1524,7 +1526,7 @@ func TestNoCardNotices_RefusedKey(t *testing.T) {
 			if att.Message != tc.message {
 				t.Errorf("message =\n%q\nwant\n%q", att.Message, tc.message)
 			}
-			if !strings.Contains(att.Detail, "update the key under Settings → Payments") {
+			if !strings.Contains(att.Detail, tc.fix) {
 				t.Errorf("detail %q does not name the fix", att.Detail)
 			}
 			for _, a := range actionCodes(att) {
@@ -1559,7 +1561,7 @@ func TestTopupAwaitingPaymentAttention(t *testing.T) {
 			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
 		{"no hosted page", unpaidTopup(), attentionContext{StripeConnected: true, HostedPayOff: true}, "topup.payment_page_off", false,
 			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
-		{"no link token", noToken, attentionContext{StripeConnected: true}, "topup.payment_link_missing", false,
+		{"no link token", noToken, attentionContext{StripeConnected: true}, "topup.payment_page_off", false,
 			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
 	}
 	for _, tc := range cases {

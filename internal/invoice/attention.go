@@ -37,21 +37,23 @@ type attentionContext struct {
 	// Stripe only while Stripe is not connected, since the invoice's code
 	// stays until its tax is calculated again.
 	//
-	// The no-payment-method notices read it too (ADR-060 amendment
-	// 2026-10-30): without Stripe no card can be added online. The unpaid top-up
-	// notice reads it as well: without Stripe its payment page can't take a
-	// card, so it offers no payment link. So does the notice on an invoice
-	// queued for the automatic charge: without Stripe the card on file is not
-	// charged. Unlike the other fields, its zero
-	// value (false) is not the old behaviour: it selects the no-Stripe copy. The invoice service reads it for every page; a
-	// read error leaves it false (logged), display only.
+	// Three more notices read it (ADR-060 amendment 2026-10-30). Without
+	// Stripe:
+	//   - no payment method: no card can be added online;
+	//   - unpaid top-up: its payment page can't take a card, so the notice
+	//     offers no payment link;
+	//   - queued for the automatic charge: the card on file is not charged.
+	//
+	// Its zero value (false) selects the no-Stripe copy. The invoice service
+	// reads it for every page; a read error leaves it false (logged), display
+	// only.
 	StripeConnected bool
 
 	// StripeKeyRefused: a key is stored, so StripeConnected is true, but
-	// Stripe refused it. No card can be added or taken online, so the
-	// no-payment-method and unpaid top-up notices say so and name the fix,
-	// as they do with no key. The notice on an invoice queued for the
-	// automatic charge says each billing run tries the card again.
+	// Stripe refused it. No card can be added or taken online. The
+	// no-payment-method notice says so and names the fix, and the notice on
+	// an invoice queued for the automatic charge says each billing run tries
+	// the card again. The unpaid top-up notice is the same as with no key.
 	StripeKeyRefused bool
 
 	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
@@ -689,22 +691,14 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 	}
 	record := domain.AttentionActionItem{Code: domain.AttentionActionRecordPayment, Label: "Record a payment"}
 	switch {
-	case atc.HostedPayOff:
+	case atc.HostedPayOff || inv.PublicToken == "":
 		att.Code = "topup.payment_page_off"
-		att.Message = "This server has no payment page address, so the customer can't pay this top-up online."
-		att.Detail = "Record a payment you received. To send the payment link, set HOSTED_INVOICE_BASE_URL to your hosted invoice page's address and restart."
-	case inv.PublicToken == "":
-		att.Code = "topup.payment_link_missing"
 		att.Message = "This top-up's payment link can't be built, so the customer can't pay it online."
-		att.Detail = "Record a payment you received, or withdraw the top-up and create another."
-	case atc.StripeKeyRefused:
+		att.Detail = "Record a payment you received. To send the payment link, set HOSTED_INVOICE_BASE_URL to your hosted invoice page's address and restart. If it is set, withdraw the top-up and create another."
+	case atc.StripeKeyRefused || !atc.StripeConnected:
 		att.Code = "topup.stripe_not_connected"
-		att.Message = "Stripe refused this mode's API key, so the payment page can't take a card."
-		att.Detail = "Record a payment you received. To take a card, update the key under Settings → Payments, then send the payment link."
-	case !atc.StripeConnected:
-		att.Code = "topup.stripe_not_connected"
-		att.Message = "Stripe isn't connected in this mode, so the payment page can't take a card."
-		att.Detail = "Record a payment you received. To take a card, connect Stripe under Settings, then send the payment link."
+		att.Message = "Stripe isn't connected in this mode, or refused its key, so the payment page can't take a card."
+		att.Detail = "Record a payment you received. To take a card, check the Stripe key under Settings → Payments, then send the payment link."
 	default:
 		att.Code = "topup.awaiting_payment"
 		att.Message = "Nothing is charged until the customer pays: send them the payment link, or record a payment you received."
