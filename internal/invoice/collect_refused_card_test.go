@@ -102,3 +102,36 @@ func (r refusedCards) RetryBlockingDeclinesOnDefaultCards(_ context.Context, _ s
 	}
 	return out, nil
 }
+
+// A top-up's failed payment gets the notice its decline calls for, as any
+// failed invoice's does: neither a card refused for good nor a bank that wants
+// the customer to confirm offers Retry.
+func TestTopupFailedPayment_NoticeFollowsTheDecline(t *testing.T) {
+	for decline, tc := range map[string]struct {
+		code    string
+		actions []domain.AttentionAction
+	}{
+		"authentication_required": {"payment.authentication_required", []domain.AttentionAction{domain.AttentionActionSendReminder}},
+		"lost_card":               {"payment.card_refused", []domain.AttentionAction{domain.AttentionActionUpdatePaymentMethod}},
+	} {
+		t.Run(decline, func(t *testing.T) {
+			ctx := context.Background()
+			store := newMemStore()
+			inv := unpaidTopup()
+			inv.PaymentStatus, inv.LastPaymentError, inv.StripePaymentIntentID = domain.PaymentFailed, "Your card was declined.", "pi_1"
+			inv, err := store.Create(ctx, "t1", inv)
+			if err != nil {
+				t.Fatalf("seed top-up: %v", err)
+			}
+			svc := NewService(store, nil, newMemNumberer())
+			svc.SetCardRefusalReader(refusedCards{inv.ID: decline})
+			got, err := svc.Get(ctx, "t1", inv.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Attention == nil || got.Attention.Code != tc.code || !sameActions(actionCodes(got.Attention), tc.actions...) {
+				t.Errorf("notice %+v, want %s offering %v", got.Attention, tc.code, tc.actions)
+			}
+		})
+	}
+}

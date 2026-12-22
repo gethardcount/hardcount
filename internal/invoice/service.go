@@ -1127,13 +1127,13 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	}
 
 	// A refused card (#966), or a bank's request that the customer confirm
-	// the payment, changes only the payment-failure notice, so only failed,
-	// finalized invoices join the read. A read error leaves it empty:
+	// the payment, changes only the payment-failure notice, so only failed
+	// invoices open for payment, unpaid top-ups among them, join the read. A read error leaves it empty:
 	// the notice then shows the ordinary decline, which still leads with
 	// Update payment method.
 	if s.cardRefusals != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentFailed {
+			if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
 				return inv.ID
 			}
 			return ""
