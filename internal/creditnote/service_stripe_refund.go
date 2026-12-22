@@ -58,7 +58,8 @@ type OutboxEnqueuer interface {
 }
 
 // RefundReader reads one refund from Stripe, for the operator's create: it
-// makes a note only for a refund Stripe says exists, on this invoice's payment, and not made by Hardcount.
+// makes a note only for a refund Stripe says exists, on this invoice's
+// payment, and not made by Hardcount.
 type RefundReader interface {
 	ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error)
 }
@@ -805,11 +806,12 @@ func linkedRefundFits(inv domain.Invoice, amount int64, notes []domain.CreditNot
 }
 
 // createAndIssueLinked is the operator's create. It records, in one
-// transaction, the refund made in Stripe they name (POST /v1/credit-notes): the note is written as
-// Hardcount's own recording writes it (recordRefundCreditNoteTx), and the
-// refund's flagged row, if there is one, is marked recorded by it. A draft
-// holding a refund id could not be voided, and a failed issue would leave the
-// row saying recorded, so all of it commits together or not at all.
+// transaction, the refund made in Stripe they name (POST /v1/credit-notes):
+// the note is written as Hardcount's own recording writes it
+// (recordRefundCreditNoteTx), and the refund's flagged row, if there is one,
+// is marked recorded by it. A draft holding a refund id could not be voided,
+// and a failed issue would leave the row saying recorded, so all of it commits
+// together or not at all.
 //
 // Locks: the invoice row FOR NO KEY UPDATE, then the credit-note lock, as
 // RecordStripeRefund takes them; the refund's row is read after them. After
