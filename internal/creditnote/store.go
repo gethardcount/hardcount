@@ -49,11 +49,10 @@ type Store interface {
 	// LockInvoiceTx takes the invoice's credit-note lock on the caller's tx,
 	// held to commit.
 	LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error
-	// CardRefundsTx reads what has gone or may still go back to the card
-	// that paid the invoice (domain.CardRefundsSQL), leaving out the refund
-	// made in Stripe exceptRefundID, on the caller's tx under its
-	// credit-note lock.
-	CardRefundsTx(ctx context.Context, tx *sql.Tx, invoiceID, exceptRefundID string) (CardRefunds, error)
+	// StripeRefundsWithNoNoteTx sums the refunds made in Stripe of the
+	// invoice's payment that no note holds, leaving out exceptRefundID, on the
+	// caller's tx under its credit-note lock.
+	StripeRefundsWithNoNoteTx(ctx context.Context, tx *sql.Tx, invoiceID, exceptRefundID string) (int64, error)
 	// ReturnRefundAnotherWayTx moves an issued note's failed card refund to
 	// out_of_band, as a CAS on the refund amount read; false when it moved.
 	ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx, creditNoteID string, refundCents int64) (bool, error)

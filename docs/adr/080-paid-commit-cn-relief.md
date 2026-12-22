@@ -195,7 +195,9 @@ refund at face (over-refund); charging consumption at face under-refunds.
   not spent (`dispute_loss_unrecorded`): record-loss writes it first. After
   a loss nothing goes to the card, and relief says to record the rest as out
   of band when it was paid back another way.
-- **One card-refundable figure** (`domain.CardRefundsSQL`) for relief, an
+- **One card-refundable figure** *(since 2026-12-23 only the doctor check
+  reads it: [ADR-134](134-refunds-made-in-stripe-are-recorded.md#amendment-2026-12-23-the-card-cap-is-gone))*
+  (`domain.CardRefundsSQL`) for relief, an
   ordinary note's create, the Stripe-refund recorder and the doctor check:
   what the card paid, less the card refunds of notes not voided (failed ones
   too), less refunds made in Stripe that no note holds and that moved or may
@@ -333,8 +335,10 @@ that paid, or another way for a top-up not paid by card.
 No refund needs a split. One payment pays a top-up in full. Every credit note
 counts whole against what the documents leave, but only its card refund counts
 against the card. So the card always has at least what the documents leave,
-except after a lost dispute, when it takes nothing. If it ever has less, the
-records are wrong: the refund fails with an internal error (`cardTakes`).
+except after a lost dispute, when it takes nothing. So the refund does not
+compare its cash with what the card has left. If the records were ever wrong,
+Stripe refuses more than the payment has left, and the note shows a failed
+refund.
 
 After a lost dispute, a refund without `paid_out_of_band` is refused. Hardcount
 does not switch by itself, since that would record a payment nobody made.

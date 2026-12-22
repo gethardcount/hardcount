@@ -63,7 +63,7 @@ export function primaryRefundId(
 // Review reasons whose refund can be recorded as a credit note. The others
 // are refused by the server's checks, and the notice tells the operator to
 // handle them in Stripe or their own books and dismiss them:
-// exceeds_card_refundable and exceeds_creditable fail the caps, and
+// exceeds_creditable is more than the invoice has left to credit, and
 // currency_mismatch fails the currency check. credit_note_not_written is a
 // refund whose note Hardcount has not written yet: recording it writes it,
 // and on a top-up takes back the credit the refund paid for.

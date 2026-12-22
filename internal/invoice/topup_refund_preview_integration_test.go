@@ -33,32 +33,33 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 		ask      creditnote.UnusedCreditRefundInput
 		code     string // the refusal's code, "" when the refund issues
 		takesAll bool
+		returned int64 // already_returned_cents; 0 too when refused before the room was read
 	}{
 		{"all of it, by card", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 4000)
 			return inv.ID
-		}, all, "", false},
+		}, all, "", false, 0},
 		{"part of it", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 0)
 			return inv.ID
-		}, part(3000), "", false},
+		}, part(3000), "", false, 0},
 		// Usage not invoiced yet counts as used: 30.00 of it leaves 70.00 of
 		// the 100.00 unused.
 		{"usage not invoiced yet", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 0)
 			r.unbilled.usd.Store(3000)
 			return inv.ID
-		}, all, "", false},
+		}, all, "", false, 0},
 		{"paid outside Stripe", func(t *testing.T, r *outsideRig) string {
 			inv := r.h.createTopup(t, r.ctx, "USD", 9000, 10000)
 			payOffline(t, r.h, r.ctx, inv.ID)
 			return inv.ID
-		}, all, "", true},
+		}, all, "", true, 0},
 		{"after part of the payment was lost: the card takes nothing", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.dispute(t, "du_pv_part", pi, domain.DisputeLost, 3000, "usd")
 			return inv.ID
-		}, all, "", true},
+		}, all, "", true, 3000},
 		// The reviewer's case of TestUnusedCreditRefund_BoundedByTheDocumentCap:
 		// 40.00 left to return, worth 44.45 of the 80.00 unused; 44.44 of credit
 		// returns the last of it.
@@ -74,16 +75,16 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 				t.Fatalf("void: %v", err)
 			}
 			return inv.ID
-		}, part(4444), "validation_error", true},
+		}, part(4444), "validation_error", true, 5000},
 		{"more than is unused", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 8000)
 			return inv.ID
-		}, part(3000), "validation_error", false},
+		}, part(3000), "validation_error", false, 0},
 		{"an open dispute", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.dispute(t, "du_pv_open", pi, domain.DisputeNeedsResponse, 9000, "usd")
 			return inv.ID
-		}, all, "payment_disputed", false},
+		}, all, "payment_disputed", false, 0},
 		{"an invoice still to draw on the credit", func(t *testing.T, r *outsideRig) string {
 			now := time.Now().UTC()
 			if _, err := r.h.invStore.CreateWithLineItems(r.ctx, r.h.tenantID, domain.Invoice{
@@ -96,24 +97,24 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			}
 			inv, _ := r.topup(t, 9000, 10000, 0)
 			return inv.ID
-		}, all, "invalid_state", false},
+		}, all, "invalid_state", false, 0},
 		{"a refund made in Stripe not settled", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.lateRefund(t, inv.ID, pi, 2000)
 			return inv.ID
-		}, all, "stripe_refund_unresolved", false},
+		}, all, "stripe_refund_unresolved", false, 0},
 		{"nothing unused", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 10000)
 			return inv.ID
-		}, all, "invalid_state", false},
+		}, all, "invalid_state", false, 0},
 		{"returned in full", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.dispute(t, "du_pv_full", pi, domain.DisputeLost, 9000, "usd")
 			return inv.ID
-		}, all, "invalid_state", false},
+		}, all, "invalid_state", false, 9000},
 		{"not paid", func(t *testing.T, r *outsideRig) string {
 			return r.h.createTopup(t, r.ctx, "USD", 9000, 10000).ID
-		}, all, "invalid_state", false},
+		}, all, "invalid_state", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOutsideRig(t, "Preview "+tc.name)
@@ -125,6 +126,9 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			}
 			if pv.TakesAll != tc.takesAll {
 				t.Errorf("preview %+v, want takes_all %v", pv, tc.takesAll)
+			}
+			if pv.AlreadyReturnedCents != tc.returned {
+				t.Errorf("already returned %d, want %d", pv.AlreadyReturnedCents, tc.returned)
 			}
 			cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: id, AllUnusedCredit: tc.ask.AllUnusedCredit, CreditCents: tc.ask.CreditCents,
 				PaidOutOfBand: pv.PaidOutOfBand})
@@ -151,14 +155,11 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			if pv.PaidOutOfBand {
 				card = 0
 			}
-			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || cn.RefundAmountCents != card || cn.OutOfBandAmountCents != pv.RefundCents-card || card > pv.CardCents {
-				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, all of it to the card within card_cents or all of it another way", cn, pv, taken)
+			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || cn.RefundAmountCents != card || cn.OutOfBandAmountCents != pv.RefundCents-card {
+				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, all of it to the card or all of it another way", cn, pv, taken)
 			}
 			if want := tc.name == "paid outside Stripe" || strings.Contains(tc.name, "lost"); pv.PaidOutOfBand != want {
 				t.Errorf("preview proposes paid_out_of_band %v, want %v", pv.PaidOutOfBand, want)
-			}
-			if pv.RoomCents+pv.AlreadyReturnedCents != 9000 {
-				t.Errorf("room %d + already returned %d, want the 90.00 paid", pv.RoomCents, pv.AlreadyReturnedCents)
 			}
 		})
 	}

@@ -26,10 +26,6 @@ export interface UnusedCreditRefundPreview {
   refund_cents: number;
   /** True when that refund returns the last of the payment, so it takes all of the unused credit. */
   takes_all: boolean;
-  /** What the payment's credit notes and refunds still leave to return. */
-  room_cents: number;
-  /** What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it. */
-  card_cents: number;
   /** True when a card paid the top-up. */
   paid_by_card: boolean;
   /**

@@ -193,21 +193,28 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // documentsRoom is the one room: what an invoice's documents still leave to
 // return. It is the invoice's total, less the totals of its notes not voided,
 // less the refunds made in Stripe of its payment that no note holds
-// (card.StripeCents), in flight ones too, since they returned or may return
-// money. An unused credit refund, decide, the operator's create, a recorded
-// note's take-back on a top-up and a lost dispute's note read it, from notes
-// and card read under the credit-note lock; DocumentsRoom reads it for the
-// lost notice.
+// (stripeCents, from StripeRefundsWithNoNoteTx), in flight ones too, since they
+// returned or may return money. An unused credit refund, decide, the operator's
+// create, a recorded note's take-back on a top-up and a lost dispute's note read
+// it, from notes and stripeCents read under the credit-note lock; DocumentsRoom
+// reads it for the lost notice.
+//
+// Nothing is compared with what the card has left, since that is never less: a
+// card pays an invoice's whole total in one payment, and a note's card refund is
+// within the note's total. An invoice an earlier release paid partly with credit
+// is the exception. There a refund made in Stripe can be within this room and
+// over what the records leave on the card, and it gets a note (ADR-134's
+// 2026-12-23 amendment names the cases).
 //
 // Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
 // and a refund of 40.00 made in Stripe that was dismissed, so no note holds
 // it: 100.00 − 50.00 − 40.00 = 10.00 left.
-func documentsRoom(inv domain.Invoice, notes []domain.CreditNote, card cardRoom) (int64, error) {
+func documentsRoom(inv domain.Invoice, notes []domain.CreditNote, stripeCents int64) (int64, error) {
 	returned, _, err := noteSums(inv.ID, notes)
 	if err != nil {
 		return 0, err
 	}
-	return inv.TotalAmountCents - returned - card.StripeCents, nil
+	return inv.TotalAmountCents - returned - stripeCents, nil
 }
 
 // DocumentsRoom is documentsRoom read on a transaction of its own, for
@@ -222,58 +229,11 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 	if err != nil {
 		return 0, err
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	stripeCents, err := s.store.StripeRefundsWithNoNoteTx(ctx, tx, inv.ID, "")
 	if err != nil {
 		return 0, err
 	}
-	return documentsRoom(inv, notes, card)
-}
-
-// cardRoom is what the card that paid an invoice has left to refund, read
-// under its credit-note lock: the card payment less the credit notes' card
-// refunds and the refunds made in Stripe that no note holds
-// (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
-// says the bank won a dispute on the payment. An unused credit refund then
-// sends nothing to the card (cardTakes, sendable); a path that
-// records a refund already made (RecordStripeRefund, the operator's create) still
-// records it.
-type cardRoom struct {
-	CardRefunds
-	lost       bool
-	refundable int64
-}
-
-// sendable is what a refund may still send to the card: nothing after a lost
-// dispute, otherwise what the card has left.
-func (c cardRoom) sendable() int64 {
-	if c.lost {
-		return 0
-	}
-	return c.refundable
-}
-
-// cardRoomTx reads the invoice's cardRoom on tx, leaving out the refund made
-// in Stripe exceptRefundID, the one a caller is recording.
-func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string) (cardRoom, error) {
-	_, lost, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
-	if err != nil {
-		return cardRoom{}, err
-	}
-	return s.cardRoomGivenLossTx(ctx, tx, inv, exceptRefundID, lost)
-}
-
-// cardRoomGivenLossTx is cardRoomTx for a caller that has read the payment's
-// disputes: lost says the bank won one.
-func (s *Service) cardRoomGivenLossTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string, lost bool) (cardRoom, error) {
-	refunds, err := s.store.CardRefundsTx(ctx, tx, inv.ID, exceptRefundID)
-	if err != nil {
-		return cardRoom{}, err
-	}
-	committed, err := domain.SumCents(refunds.NotesCents, refunds.StripeCents)
-	if err != nil {
-		return cardRoom{}, fmt.Errorf("card refunds of invoice %s: %w", inv.ID, err)
-	}
-	return cardRoom{CardRefunds: refunds, lost: lost, refundable: inv.CardRefundableCents(committed)}, nil
+	return documentsRoom(inv, notes, stripeCents)
 }
 
 // disputeLossReason is the reason of the note that records a lost dispute.
@@ -324,11 +284,11 @@ func (s *Service) issueLostDisputeNoteTx(ctx context.Context, tx *sql.Tx, tenant
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	stripeCents, err := s.store.StripeRefundsWithNoNoteTx(ctx, tx, inv.ID, "")
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	room, err := documentsRoom(inv, locked.notes, card)
+	room, err := documentsRoom(inv, locked.notes, stripeCents)
 	if err != nil || room <= 0 {
 		return domain.CreditNote{}, err
 	}

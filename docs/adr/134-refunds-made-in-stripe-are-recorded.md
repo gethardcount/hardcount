@@ -1,7 +1,7 @@
 # ADR-134: Refunds made in Stripe are recorded as credit notes, or flagged
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, and a foreign refund is acknowledged at once, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note))
+**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, and a foreign refund is acknowledged at once, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note); amended 2026-12-23: a refund is not compared with what the card has left, see the [amendment](#amendment-2026-12-23-the-card-cap-is-gone))
 
 ## Summary
 
@@ -195,3 +195,34 @@ marked paid still waits those 15 minutes.
 A refund with no PaymentIntent and no `hardcount_cn_id` is acknowledged at once
 too, when no credit note holds its id. Hardcount charges only through
 PaymentIntents, so it is not a refund of a Hardcount payment.
+
+## Amendment 2026-12-23: the card cap is gone
+
+A refund made in Stripe is checked against one amount: what the invoice's
+credit notes, and the other refunds made in Stripe that no note holds, leave to
+credit. The card cap of decision 4 is gone, with its review reason
+`exceeds_card_refundable`. Migration 00321 turns that reason into
+`exceeds_creditable`.
+
+On an invoice today's releases create, the card cap could not refuse anything
+the other cap allowed. One payment by card pays the whole total, and a note's
+card refund is within the note's total, so the card always has at least as much
+left.
+
+An invoice that a release before v0.13.0 paid partly with credit and the rest by
+card is the exception. On it, a refund made in Stripe can fit the invoice and
+still be more than Hardcount's records leave on the card. Hardcount no longer
+flags that refund. It writes a credit note for it in two cases:
+
+- **Stripe took more than Hardcount booked.** The customer paid on a hosted
+  page opened before credit lowered the amount due. Example: a total of 100, 40
+  of it paid with credit, 60 booked and 100 captured. A refund of 100 gets a
+  credit note of 100, which reverses all the tax.
+- **The refund replaces a credit note's own card refund that is not settled**
+  (`unknown`, `none` or `pending`). It gets a second credit note. **Retry
+  refund** on the first note can still send that note's refund, if the card has
+  room.
+
+Hardcount has no guard for these, since no invoice made from v0.13.0 on can
+reach them. [Upgrade notes](../upgrades.md#refunds-on-invoices-paid-partly-with-credit)
+say what to check.

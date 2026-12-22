@@ -277,11 +277,11 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, snap.StripeRefundID)
+	stripeCents, err := s.store.StripeRefundsWithNoNoteTx(ctx, tx, inv.ID, snap.StripeRefundID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
-	d, err := decideStripeRefund(inv, snap, rec.FirstEventAt, locked.notes, card, unbilledErr != nil)
+	d, err := decideStripeRefund(inv, snap, rec.FirstEventAt, locked.notes, stripeCents, unbilledErr != nil)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
@@ -299,7 +299,7 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 
 	var cn domain.CreditNote
 	if d.outcome == domain.StripeRefundRecordedAsCreditNote {
-		if cn, err = s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, locked, card, refundToRecord{
+		if cn, err = s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, locked, stripeCents, refundToRecord{
 			id:            snap.StripeRefundID,
 			amountCents:   snap.AmountCents,
 			status:        snap.Status,
@@ -371,7 +371,7 @@ type stripeRefundDecision struct {
 //	2   it has not succeeded yet                            awaiting. The caller passes only a
 //	                                                        settled refund, so this is not reached;
 //	                                                        without it such a refund could fall
-//	                                                        through to row 11 and get a note
+//	                                                        through to row 10 and get a note
 //	3   otherPayment: the invoice is voided, or the refund  other_payment
 //	    is of another payment while the invoice is paid,
 //	    or of the invoice's anomaly payment
@@ -385,18 +385,17 @@ type stripeRefundDecision struct {
 //	7   a note on the invoice has a card refund that        flagged credit_note_refund_failed: this
 //	    failed (failedCardRefunds)                          refund may replace it, and only the
 //	                                                        operator can say
-//	8   it is more than the card has left (cardRoom)        flagged exceeds_card_refundable
-//	9   it is more than the documents leave                 flagged exceeds_creditable
+//	8   it is more than the documents leave                 flagged exceeds_creditable
 //	    (documentsRoom)
-//	10  a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
+//	9   a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
 //	    be read (usageUnread)                               could not work out the credit to take back
-//	11  otherwise                                           credit_note; on a top-up the note also
+//	10  otherwise                                           credit_note; on a top-up the note also
 //	                                                        takes back the credit the refund paid for
 //
-// Rows 4 to 10 flag the refund (at row 4, only once it is no longer young),
+// Rows 4 to 9 flag the refund (at row 4, only once it is no longer young),
 // and their order picks the reason the operator reads when more than one
 // holds.
-func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, card cardRoom, usageUnread bool) (stripeRefundDecision, error) {
+func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, firstSeen time.Time, existing []domain.CreditNote, stripeCents int64, usageUnread bool) (stripeRefundDecision, error) {
 	review := func(r domain.StripeRefundReviewReason) (stripeRefundDecision, error) {
 		return stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: r}, nil
 	}
@@ -424,13 +423,11 @@ func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, fi
 	case len(failed) > 0:
 		return review(domain.StripeRefundReviewCreditNoteRefundFailed)
 	}
-	room, err := documentsRoom(inv, existing, card)
+	room, err := documentsRoom(inv, existing, stripeCents)
 	if err != nil {
 		return stripeRefundDecision{}, err
 	}
 	switch {
-	case snap.AmountCents > card.refundable:
-		return review(domain.StripeRefundReviewExceedsCardRefundable)
 	case snap.AmountCents > room:
 		return review(domain.StripeRefundReviewExceedsCreditable)
 	case inv.BillingReason == domain.BillingReasonTopup && usageUnread:
@@ -473,10 +470,10 @@ const (
 // recordRefundCreditNoteTx writes the credit note that records a refund made
 // in Stripe, inserted and issued on tx so no draft is ever visible, and its
 // audit rows. It is the one writer of such a note. The caller holds the
-// invoice row, read locked and card under the credit-note lock, and has
-// checked that the refund fits both.
-func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, card cardRoom, refund refundToRecord) (domain.CreditNote, error) {
-	cn, err := s.issueRefundNoteTx(ctx, tx, tenantID, inv, locked, card, refund)
+// invoice row, read locked and stripeCents under the credit-note lock, and
+// has checked that the refund fits what they leave (documentsRoom).
+func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, stripeCents int64, refund refundToRecord) (domain.CreditNote, error) {
+	cn, err := s.issueRefundNoteTx(ctx, tx, tenantID, inv, locked, stripeCents, refund)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("record refund %s as a credit note: %w", refund.id, err)
 	}
@@ -501,7 +498,7 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 // has one line for the refund, tax included, with the tax split by splitNote.
 // Its card refund is the whole of it, and is this refund, already made. On a
 // top-up it also takes back the unused credit the refund paid for.
-func (s *Service) issueRefundNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, card cardRoom, refund refundToRecord) (domain.CreditNote, error) {
+func (s *Service) issueRefundNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, stripeCents int64, refund refundToRecord) (domain.CreditNote, error) {
 	amount := refund.amountCents
 	split, err := s.noteTaxTx(ctx, tx, inv, amount, locked.notes)
 	if err != nil {
@@ -527,7 +524,7 @@ func (s *Service) issueRefundNoteTx(ctx context.Context, tx *sql.Tx, tenantID st
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
-		room, err := documentsRoom(inv, locked.notes, card)
+		room, err := documentsRoom(inv, locked.notes, stripeCents)
 		if err != nil {
 			return domain.CreditNote{}, err
 		}
@@ -780,29 +777,18 @@ func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 }
 
 // linkedRefundFits refuses a refund the operator records that is more than
-// the invoice's documents leave (documentsRoom), or more than its card
-// payment has left to refund (cardRoom). RecordStripeRefund flags such a
-// refund instead (decideStripeRefund).
-func linkedRefundFits(inv domain.Invoice, amount int64, notes []domain.CreditNote, card cardRoom) error {
-	room, err := documentsRoom(inv, notes, card)
-	if err != nil {
+// the invoice's documents leave (documentsRoom). RecordStripeRefund flags such
+// a refund instead (decideStripeRefund).
+func linkedRefundFits(inv domain.Invoice, amount int64, notes []domain.CreditNote, stripeCents int64) error {
+	room, err := documentsRoom(inv, notes, stripeCents)
+	if err != nil || amount <= room {
 		return err
 	}
 	money := func(cents int64) string { return moneyText(cents, inv.Currency) }
-	switch {
-	case amount > room:
-		credited := inv.TotalAmountCents - room - card.StripeCents
-		err = errs.Invalid("stripe_refund_id", fmt.Sprintf(
-			"this refund (%s) is more than the invoice has left to credit (%s): %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
-			money(amount), money(max(room, 0)), money(inv.TotalAmountCents), money(credited), money(card.StripeCents)))
-	case amount > card.refundable:
-		err = errs.Invalid("stripe_refund_id", fmt.Sprintf(
-			"this refund (%s) is more than the card payment has left to refund (%s): %s paid by card, %s already refunded by credit notes, %s by refunds made in Stripe that no credit note holds",
-			money(amount), money(card.refundable), money(inv.AmountPaidCents), money(card.NotesCents), money(card.StripeCents)))
-	default:
-		return nil
-	}
-	return withFailedCardRefundWay(err, notes)
+	credited := inv.TotalAmountCents - room - stripeCents
+	return withFailedCardRefundWay(errs.Invalid("stripe_refund_id", fmt.Sprintf(
+		"this refund (%s) is more than the invoice has left to credit (%s): %s invoiced, %s already credited by credit notes, %s by refunds made in Stripe that no credit note holds",
+		money(amount), money(max(room, 0)), money(inv.TotalAmountCents), money(credited), money(stripeCents))), notes)
 }
 
 // createAndIssueLinked is the operator's create. It records, in one
@@ -853,14 +839,14 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, link.facts.ID)
+	stripeCents, err := s.store.StripeRefundsWithNoNoteTx(ctx, tx, inv.ID, link.facts.ID)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	if err := linkedRefundFits(inv, link.facts.AmountCents, locked.notes, card); err != nil {
+	if err := linkedRefundFits(inv, link.facts.AmountCents, locked.notes, stripeCents); err != nil {
 		return domain.CreditNote{}, err
 	}
-	cn, err := s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, locked, card, refundToRecord{
+	cn, err := s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, locked, stripeCents, refundToRecord{
 		id:            link.facts.ID,
 		amountCents:   link.facts.AmountCents,
 		status:        link.facts.Status,

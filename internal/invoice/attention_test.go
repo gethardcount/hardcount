@@ -1397,7 +1397,6 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		domain.StripeRefundReviewCreditNoteNotWritten:   "could not read",
 		domain.StripeRefundReviewSeenLate:               "more than a day",
 		domain.StripeRefundReviewCreditNoteRefundFailed: "card refund that failed",
-		domain.StripeRefundReviewExceedsCardRefundable:  "card payment",
 		domain.StripeRefundReviewExceedsCreditable:      "left to credit",
 	}
 	for reason, word := range reasons {
@@ -1481,7 +1480,7 @@ func TestClassifyRefundedInStripe_OnAnAnomalyInvoice(t *testing.T) {
 		t.Fatalf("anomaly invoice attention = %+v, want payment_anomaly", plain)
 	}
 	r := domain.InvoiceStripeRefund{StripeRefundID: "re_1", StripePaymentIntentID: "pi_1", AmountCents: 11000, Currency: "USD",
-		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewExceedsCardRefundable, RefundCreatedAt: time.Now()}
+		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewExceedsCreditable, RefundCreatedAt: time.Now()}
 	att := classifyInvoiceAttention(inv, attentionContext{StripeRefundReview: &r})
 	if att == nil || att.Reason != domain.AttentionReasonPaymentAnomaly || att.Code != plain.Code {
 		t.Fatalf("attention = %+v, want the anomaly's reason and code", att)
@@ -1494,6 +1493,19 @@ func TestClassifyRefundedInStripe_OnAnAnomalyInvoice(t *testing.T) {
 	}
 	if len(att.Actions) != len(plain.Actions) {
 		t.Errorf("actions = %v, want the anomaly's %v", att.Actions, plain.Actions)
+	}
+}
+
+// A reason this release does not know, such as exceeds_card_refundable written
+// by a server of the release before, still raises the notice, which says how to
+// dismiss it.
+func TestClassifyRefundedInStripe_UnknownReason(t *testing.T) {
+	inv := domain.Invoice{ID: "inv_1", Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, Currency: "USD"}
+	r := domain.InvoiceStripeRefund{StripeRefundID: "re_1", StripePaymentIntentID: "pi_1", AmountCents: 4000, Currency: "USD",
+		Outcome: domain.StripeRefundNeedsReview, ReviewReason: "exceeds_card_refundable", RefundCreatedAt: time.Now()}
+	att := classifyInvoiceAttention(inv, attentionContext{StripeRefundReview: &r})
+	if att == nil || att.Reason != domain.AttentionReasonRefundedInStripe || !strings.Contains(att.Detail, "To dismiss it: ") {
+		t.Errorf("attention = %+v, want refunded_in_stripe saying how to dismiss it", att)
 	}
 }
 

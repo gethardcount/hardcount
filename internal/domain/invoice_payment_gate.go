@@ -7,7 +7,6 @@ type InvoiceAction string
 const (
 	ActionVoid                 InvoiceAction = "void"
 	ActionRecordOfflinePayment InvoiceAction = "record_offline_payment"
-	ActionIssueCreditNote      InvoiceAction = "issue_credit_note"
 	ActionCollectPayment       InvoiceAction = "collect_payment"
 	ActionEmailInvoice         InvoiceAction = "email_invoice"
 )
@@ -112,8 +111,6 @@ const ChargeHoldRefusalMessage = "A charge on this invoice is being confirmed wi
 func inFlightMessage(action InvoiceAction) string {
 	const why = "a charge on this invoice is still being confirmed by the payment provider"
 	switch action {
-	case ActionIssueCreditNote:
-		return why + " — wait for it to report an outcome before crediting, so money that was never collected is not refunded"
 	case ActionCollectPayment:
 		return why + " — retry once it resolves"
 	case ActionEmailInvoice:

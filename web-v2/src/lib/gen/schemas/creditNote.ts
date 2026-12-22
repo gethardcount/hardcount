@@ -138,6 +138,12 @@ export interface CreditNote {
      * no refund call for it; `stripe_refund_id` names the refund.
      */
   recorded_from_stripe: boolean;
+  /**
+     * True on the note that records a dispute you lost on a top-up's
+     * payment: the customer's bank returned its
+     * `out_of_band_amount_cents`.
+     */
+  returned_by_bank: boolean;
   bill_to_snapshot?: DocumentBillTo;
   supplier_snapshot?: DocumentSupplier;
   /**

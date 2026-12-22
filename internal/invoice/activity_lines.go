@@ -366,8 +366,6 @@ func stripeRefundReviewWords(r domain.StripeRefundReviewReason) string {
 		return "Hardcount heard of it more than a day late"
 	case domain.StripeRefundReviewCreditNoteRefundFailed:
 		return "a credit note's card refund on this invoice failed, and this may replace it"
-	case domain.StripeRefundReviewExceedsCardRefundable:
-		return "it is more than the payment had left to refund"
 	case domain.StripeRefundReviewExceedsCreditable:
 		return "it is more than the invoice had left to credit"
 	default:

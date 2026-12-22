@@ -21,8 +21,7 @@ export type CreateCreditNoteBody = {
      * and calls nothing else there for it. The refund must be
      * of the payment that paid this invoice, not made by
      * Hardcount, and succeeded, and it must fit what the
-     * invoice has left to credit and what the card payment has
-     * left to refund. A refund Hardcount flagged on the invoice
+     * invoice has left to credit. A refund Hardcount flagged on the invoice
      * (`refunded_in_stripe`) is then marked recorded. It may
      * be a refund made before the customer's bank won a
      * dispute on the payment. On a top-up the note also takes

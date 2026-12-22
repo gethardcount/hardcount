@@ -158,27 +158,19 @@ func (s *PostgresStore) AttachStripeRefundTx(ctx context.Context, tx *sql.Tx, cr
 	return n == 1, nil
 }
 
-// CardRefunds is what has gone or may still go back to the card that paid
-// an invoice, by the one definition (domain.CardRefundsSQL).
-type CardRefunds struct {
-	// NotesCents is the card refunds of the invoice's notes not voided,
-	// failed ones too.
-	NotesCents int64
-	// StripeCents is the refunds made in Stripe of the payment that no note
-	// holds and that moved or may move money.
-	StripeCents int64
-}
-
-// CardRefundsTx reads the invoice's CardRefunds on the caller's tx, leaving
-// out the refund made in Stripe exceptRefundID ("" leaves out none).
-func (s *PostgresStore) CardRefundsTx(ctx context.Context, tx *sql.Tx, invoiceID, exceptRefundID string) (CardRefunds, error) {
-	var out CardRefunds
+// StripeRefundsWithNoNoteTx is the sum of the refunds made in Stripe of the
+// invoice's payment that no credit note holds and that moved or may move money
+// (stripe_cents of domain.CardRefundsSQL), read on the caller's tx. It leaves
+// out the refund exceptRefundID, the one the caller is recording ("" leaves
+// out none).
+func (s *PostgresStore) StripeRefundsWithNoNoteTx(ctx context.Context, tx *sql.Tx, invoiceID, exceptRefundID string) (int64, error) {
+	var cents int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT `+domain.CardRefundsSQL("i", "NULLIF($2, '')")+` FROM invoices i WHERE i.id = $1`,
-		invoiceID, exceptRefundID).Scan(&out.NotesCents, &out.StripeCents); err != nil {
-		return CardRefunds{}, fmt.Errorf("read the card refunds of invoice %s: %w", invoiceID, err)
+		`SELECT c.stripe_cents FROM invoices i CROSS JOIN LATERAL (SELECT `+domain.CardRefundsSQL("i", "NULLIF($2, '')")+`) c WHERE i.id = $1`,
+		invoiceID, exceptRefundID).Scan(&cents); err != nil {
+		return 0, fmt.Errorf("read the refunds made in Stripe of invoice %s: %w", invoiceID, err)
 	}
-	return out, nil
+	return cents, nil
 }
 
 // ReturnRefundAnotherWayTx moves an issued note's failed card refund to

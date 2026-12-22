@@ -36,7 +36,6 @@ func TestDecideStripeRefund(t *testing.T) {
 		name      string
 		inv       func(*domain.Invoice)
 		snap      func(*domain.StripeRefundSnapshot)
-		lost      bool // the bank won a dispute on the payment
 		unread    bool // the usage not invoiced yet could not be read
 		existing  []domain.CreditNote
 		firstSeen func(domain.StripeRefundSnapshot) time.Time
@@ -95,44 +94,49 @@ func TestDecideStripeRefund(t *testing.T) {
 		{name: "a top-up is recorded as any invoice is",
 			inv:  func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
 			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
-		{name: "after a lost dispute a refund made before it still records", lost: true,
-			snap: func(s *domain.StripeRefundSnapshot) { s.AmountCents = 100 },
-			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
 		{name: "first seen more than a day after it was made",
 			snap: func(s *domain.StripeRefundSnapshot) { s.EventAt = s.CreatedAt.Add(48 * time.Hour) },
 			want: stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewSeenLate}},
 		{name: "first seen just under a day after",
 			snap: func(s *domain.StripeRefundSnapshot) { s.EventAt = s.CreatedAt.Add(23 * time.Hour) },
 			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
-		{name: "more than the card payment: an amount-mismatch charge",
+		{name: "more than the invoice: an amount-mismatch charge",
 			snap: func(s *domain.StripeRefundSnapshot) { s.AmountCents = 11000 },
-			want: stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCardRefundable}},
+			want: stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCreditable}},
 		{name: "after a Hardcount refund, what is left fits",
 			existing: []domain.CreditNote{issued(6825, 6825)},
 			snap:     func(s *domain.StripeRefundSnapshot) { s.AmountCents = 4000 },
 			want:     stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
 		{name: "after a Hardcount refund, more than what is left",
 			existing: []domain.CreditNote{issued(6825, 6825)},
-			want:     stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCardRefundable}},
+			want:     stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCreditable}},
 		{name: "a voided note does not count",
 			existing: []domain.CreditNote{{Status: domain.CreditNoteVoided, TotalCents: 10825, RefundAmountCents: 10825}},
 			want:     stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
-		{name: "after a credit-balance note: the card cap passes, the creditable cap fails",
+		{name: "after a credit-balance note, more than what is left",
 			existing: []domain.CreditNote{issued(5000, 0)},
 			want:     stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCreditable}},
 		{name: "a top-up whose usage could not be read: its note waits for the operator",
 			inv:    func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
 			unread: true,
 			want:   stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewCreditNoteNotWritten}},
-		{name: "a top-up whose usage could not be read, over the card's room: the card's reason wins",
+		{name: "a top-up whose usage could not be read, over what is left: that reason wins",
 			inv:    func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
 			snap:   func(s *domain.StripeRefundSnapshot) { s.AmountCents = 11000 },
 			unread: true,
-			want:   stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCardRefundable}},
+			want:   stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewExceedsCreditable}},
 		{name: "partly paid by credits: the card part is all Stripe can refund",
 			inv:  func(i *domain.Invoice) { i.AmountPaidCents, i.CreditsAppliedCents = 6825, 4000 },
 			snap: func(s *domain.StripeRefundSnapshot) { s.AmountCents = 6825 },
 			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
+		// Only an invoice from an earlier release. Its own card refund of
+		// 10.00 is not settled, so the records leave 58.25 on the card, but
+		// Stripe made this one of 60.00: the money went back.
+		{name: "partly paid by credits: over what the records leave on the card",
+			inv:      func(i *domain.Invoice) { i.AmountPaidCents, i.CreditsAppliedCents = 6825, 4000 },
+			existing: []domain.CreditNote{issued(1000, 1000)},
+			snap:     func(s *domain.StripeRefundSnapshot) { s.AmountCents = 6000 },
+			want:     stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,16 +152,7 @@ func TestDecideStripeRefund(t *testing.T) {
 			if tc.firstSeen != nil {
 				firstSeen = tc.firstSeen(snap)
 			}
-			// The card's figure as the store reads it: the notes' card
-			// refunds, failed ones too (CardRefundsSQL).
-			var notes int64
-			for _, cn := range tc.existing {
-				if cn.Status != domain.CreditNoteVoided {
-					notes += cn.RefundAmountCents
-				}
-			}
-			card := cardRoom{CardRefunds: CardRefunds{NotesCents: notes}, lost: tc.lost, refundable: inv.CardRefundableCents(notes)}
-			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, card, tc.unread)
+			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, 0, tc.unread)
 			if err != nil {
 				t.Fatalf("decide: %v", err)
 			}

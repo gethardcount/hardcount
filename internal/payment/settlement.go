@@ -67,8 +67,8 @@ const settleBudget = 5 * time.Minute
 //   - 0 means the caller does not know.
 //
 // The settle transaction compares it against the amount due it books and
-// records payment.amount_mismatch when they differ (ADR-068), since the
-// refund cap is read from the amount booked. The amount due of an invoice a
+// records payment.amount_mismatch when they differ (ADR-068), so the
+// difference is never silent. The amount due of an invoice a
 // card or Checkout pays does not change while it can be paid. A mismatch
 // comes only through a hosted page a release before v0.13.0 opened:
 //   - that release lowered the amount due while the page was open, by credit

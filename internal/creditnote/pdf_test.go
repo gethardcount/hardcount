@@ -157,6 +157,12 @@ func TestSettlementLines(t *testing.T) {
 			wantAll: 1,
 		},
 		{
+			name:    "a lost dispute's note says the bank returned it",
+			cn:      domain.CreditNote{OutOfBandAmountCents: 1000, TotalCents: 1000, Currency: "USD", ReturnedByBank: true},
+			want:    "$10.00 returned to you by your bank in a dispute.",
+			wantAll: 1,
+		},
+		{
 			// A mixed CN used to describe ONLY its card leg (first-match
 			// early return); each nonzero channel now gets its own line —
 			// and the failed card leg keeps its honest wording beside the

@@ -1631,7 +1631,7 @@ components:
           credit note: the invoice was not paid yet, the currency differs,
           Hardcount first saw the refund more than a day after it was made, a
           credit note on the invoice has a failed card refund this refund may
-          replace, the refund is more than the invoice had left to refund or
+          replace, the refund is more than the invoice had left to
           credit, or the credit it paid for on a top-up could not be worked
           out (critical, since that credit can still be spent). `code` is
           `payment.refunded_in_stripe.` followed by that review reason.
@@ -2766,7 +2766,7 @@ components:
       description: |
         What refunding a paid top-up's unused credit would do now
         (`GET /v1/invoices/{id}/unused-credit`).
-      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, paid_out_of_band, already_returned_cents]
+      required: [currency, unused_credit_cents, refund_cents, takes_all, paid_by_card, paid_out_of_band, already_returned_cents]
       properties:
         currency:
           type: string
@@ -2782,14 +2782,6 @@ components:
         takes_all:
           type: boolean
           description: True when that refund returns the last of the payment, so it takes all of the unused credit.
-        room_cents:
-          type: integer
-          format: int64
-          description: What the payment's credit notes and refunds still leave to return.
-        card_cents:
-          type: integer
-          format: int64
-          description: What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it.
         paid_by_card:
           type: boolean
           description: True when a card paid the top-up.
@@ -5418,6 +5410,7 @@ components:
         - tax_reversal_pending
         - tax_reversal_mode
         - recorded_from_stripe
+        - returned_by_bank
         - created_at
         - updated_at
       properties:
@@ -5549,6 +5542,12 @@ components:
             `stripe_refund_id` at create, or attached with
             `POST /v1/credit-notes/{id}/attach-stripe-refund`. Hardcount made
             no refund call for it; `stripe_refund_id` names the refund.
+        returned_by_bank:
+          type: boolean
+          description: |
+            True on the note that records a dispute you lost on a top-up's
+            payment: the customer's bank returned its
+            `out_of_band_amount_cents`.
         bill_to_snapshot:
           $ref: "#/components/schemas/DocumentBillTo"
         supplier_snapshot:
@@ -5627,6 +5626,7 @@ components:
         refund_status: succeeded
         stripe_refund_id: re_3QHk2fLkdIwHu7ix1b2c3d4e
         recorded_from_stripe: false
+        returned_by_bank: false
         bill_to_snapshot:
           display_name: Acme Inc
           legal_name: Acme Incorporated
@@ -6108,7 +6108,7 @@ components:
             outside Hardcount.
         review_reason:
           type: string
-          enum: [invoice_not_paid, currency_mismatch, seen_late, credit_note_refund_failed, exceeds_card_refundable, exceeds_creditable, credit_note_not_written]
+          enum: [invoice_not_paid, currency_mismatch, seen_late, credit_note_refund_failed, exceeds_creditable, credit_note_not_written]
           description: |
             Why a refund of the invoice's own payment was flagged instead of
             recorded. Set for `needs_review` and `dismissed`, and kept when
@@ -11837,8 +11837,7 @@ paths:
                     and calls nothing else there for it. The refund must be
                     of the payment that paid this invoice, not made by
                     Hardcount, and succeeded, and it must fit what the
-                    invoice has left to credit and what the card payment has
-                    left to refund. A refund Hardcount flagged on the invoice
+                    invoice has left to credit. A refund Hardcount flagged on the invoice
                     (`refunded_in_stripe`) is then marked recorded. It may
                     be a refund made before the customer's bank won a
                     dispute on the payment. On a top-up the note also takes
@@ -11880,6 +11879,7 @@ paths:
                 refund_status: succeeded
                 stripe_refund_id: re_3QJ4Zx2eZvKYlo2C0x8b1mYq
                 recorded_from_stripe: true
+                returned_by_bank: false
                 tax_reversal_pending: false
                 tax_reversal_mode: none
                 issued_at: "2026-11-04T08:00:00Z"
@@ -11930,8 +11930,7 @@ paths:
             Code `validation_error`, with `param` naming the field: no
             `stripe_refund_id` (the message says what to do instead); an
             invoice that is not paid; a `stripe_refund_id` that does not
-            qualify; a refund above what the invoice has left to credit, or
-            above what its card payment has left to refund, after its credit
+            qualify; a refund above what the invoice has left to credit after its credit
             notes and the refunds made in Stripe that no note holds; or an
             unknown field (the body must use only the fields listed here).
           content:
@@ -12066,6 +12065,7 @@ paths:
                     refund_status: succeeded
                     stripe_refund_id: re_3QHk2fLkdIwHu7ix1b2c3d4e
                     recorded_from_stripe: false
+                    returned_by_bank: false
                     bill_to_snapshot:
                       display_name: Acme Inc
                       legal_name: Acme Incorporated
@@ -17895,8 +17895,6 @@ paths:
                 unused_credit_cents: 6000
                 refund_cents: 5400
                 takes_all: false
-                room_cents: 9000
-                card_cents: 9000
                 paid_by_card: true
                 paid_out_of_band: false
                 already_returned_cents: 0
@@ -18024,6 +18022,7 @@ paths:
                 currency: USD
                 refund_status: none
                 recorded_from_stripe: false
+                returned_by_bank: false
                 tax_reversal_pending: false
                 tax_reversal_mode: none
                 issued_at: "2026-11-03T10:15:00Z"
@@ -18057,7 +18056,6 @@ paths:
             `stripe_refund_unresolved`: a refund made in Stripe on the top-up
             is in flight or flagged. Code `payment_disputed`: the customer's
             bank disputes the payment (a chargeback, an appeal included).
-            Code `payment_in_flight`: a charge on the invoice is unresolved.
             Code `stripe_not_connected`: cash for the card while Stripe is
             not connected for this mode; connect it under Settings, then
             retry. A refund with `paid_out_of_band` needs no Stripe.
@@ -18523,6 +18521,7 @@ paths:
                 refund_status: succeeded
                 stripe_refund_id: re_3QHk2fLkdIwHu7ix1b2c3d4e
                 recorded_from_stripe: false
+                returned_by_bank: false
                 bill_to_snapshot:
                   display_name: Acme Inc
                   legal_name: Acme Incorporated
@@ -18627,6 +18626,7 @@ paths:
                 refund_status: succeeded
                 stripe_refund_id: re_3QHk8cLkdIwHu7ix3d4e5f6a
                 recorded_from_stripe: true
+                returned_by_bank: false
                 bill_to_snapshot:
                   display_name: Acme Inc
                   legal_name: Acme Incorporated
@@ -18747,6 +18747,7 @@ paths:
                 refund_status: succeeded
                 stripe_refund_id: re_3QHk7bLkdIwHu7ix2c3d4e5f
                 recorded_from_stripe: false
+                returned_by_bank: false
                 bill_to_snapshot:
                   display_name: Acme Inc
                   legal_name: Acme Incorporated
@@ -18906,6 +18907,7 @@ paths:
                 refund_status: none
                 stripe_refund_id: re_3QHk7bLkdIwHu7ix2c3d4e5f
                 recorded_from_stripe: false
+                returned_by_bank: false
                 tax_reversal_pending: false
                 tax_reversal_mode: none
                 created_at: "2026-11-03T10:15:00Z"

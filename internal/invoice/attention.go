@@ -839,7 +839,7 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 		// whose entire job is comparing two amounts.
 		msg = fmt.Sprintf("Stripe captured %s but this invoice recorded %s as paid, so reconcile the difference.",
 			domain.FormatMoneyMinor(inv.PaymentAnomalyCapturedCents, inv.Currency), domain.FormatMoneyMinor(inv.AmountPaidCents, inv.Currency))
-		detail = "Payment: " + pi + ". The recorded paid amount sets how much can be refunded."
+		detail = "Payment: " + pi + "."
 	case domain.EventPaymentReceivedOnVoidedInvoice:
 		msg = "A payment succeeded on this voided invoice, so the customer paid money they don't owe; refund it in Stripe."
 		detail = "Payment: " + pi + "."
@@ -1068,9 +1068,6 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 		// dismiss, not record: with its own note, Retry refund or "returned
 		// another way" on the failed note would pay that part twice.
 		record = "If it replaces all of that refund, attach it to that credit note. If it replaces part of it, dismiss it, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way. If it is a separate refund, record it with a credit note linked to the refund. Until one of these is done, Retry refund on that credit note is refused."
-	case domain.StripeRefundReviewExceedsCardRefundable:
-		why = "it is more than the card payment had left to refund after the invoice's credit notes and the refunds made in Stripe that no credit note holds"
-		record = "Check the payment in Stripe and record the difference in your own books, then dismiss it here."
 	case domain.StripeRefundReviewExceedsCreditable:
 		why = "it is more than the invoice had left to credit after its credit notes and the other refunds made in Stripe that no credit note holds"
 		record = "Check what those gave back. If this refund was not meant as well, take it back from the customer; then dismiss it here."
@@ -1087,7 +1084,7 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 	case domain.StripeRefundReviewCurrencyMismatch:
 		// A credit note is in the invoice's currency, so it cannot be recorded.
 		detail += dismissIt
-	case domain.StripeRefundReviewExceedsCreditable, domain.StripeRefundReviewExceedsCardRefundable:
+	case domain.StripeRefundReviewExceedsCreditable:
 		// Recording it is refused until something frees room for it.
 		detail += "Recording it is refused while it is more than what is left. If an earlier refund made in Stripe has failed since, record it: " + recordIt + dismissIt
 	default:

@@ -260,12 +260,15 @@ func TestUnusedCreditRefund_Gates(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Gates")
 	cnSvc := newUnusedCreditRefundCNService(h)
 
-	// Unpaid top-up → 409, it granted nothing.
+	// Unpaid top-up → 409, it granted nothing, with its charge in flight too.
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
-	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
-		InvoiceID: inv.ID, AllUnusedCredit: true,
-	}); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "withdraw it") {
-		t.Fatalf("unpaid refund: err = %v, want 409 naming the withdrawal", err)
+	for _, payment := range []string{"unknown", "pending"} {
+		execBypassStamp(t, h.db, `UPDATE invoices SET payment_status = $2 WHERE id = $1`, inv.ID, payment)
+		if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+			InvoiceID: inv.ID, AllUnusedCredit: true,
+		}); !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "" || !strings.Contains(err.Error(), "not paid") {
+			t.Fatalf("refund with the payment %s: err = %v, want 409 saying it is not paid", payment, err)
+		}
 	}
 
 	// Explicit r beyond what is unused → 422 with the live figure; no CN row.
@@ -512,15 +515,14 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 	}
 }
 
-// TestCardRefundable_OneFigure: what can still go back to the card that paid
-// an invoice is one figure for the operator's create, the recorder of refunds
-// made in Stripe and an unused credit refund (the doctor check reads the
-// same SQL): what the card paid, less the card refunds of notes not voided,
-// failed ones too, and the refunds made in Stripe of that payment that no
+// TestDocumentsRoom_OneFigure: what can still go back on a payment is one
+// figure for the operator's create, the recorder of refunds made in Stripe and
+// an unused credit refund: the total, less the notes not voided, one whose card
+// refund failed too, and the refunds made in Stripe of that payment that no
 // note holds and that moved or may move money. A lost dispute is a guard on
 // the paths that send a refund, not part of the figure. Each row is a 90.00
-// payment by card, and left is what the row leaves on the card.
-func TestCardRefundable_OneFigure(t *testing.T) {
+// payment by card, and left is what the row leaves of it.
+func TestDocumentsRoom_OneFigure(t *testing.T) {
 	r := newOutsideRig(t, "One Card Figure")
 	late := func(t *testing.T, invoiceID, pi string, cents int64) domain.InvoiceStripeRefund {
 		r.n++
@@ -603,7 +605,7 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 		t.Run("recorder: "+st.name, func(t *testing.T) {
 			inv, pi := ordinary(t)
 			st.set(t, inv, pi, false)
-			want := domain.StripeRefundReviewExceedsCardRefundable
+			want := domain.StripeRefundReviewExceedsCreditable
 			if st.name == "a note whose card refund failed" {
 				want = domain.StripeRefundReviewCreditNoteRefundFailed // rule 7 comes first
 			}
@@ -613,9 +615,7 @@ func TestCardRefundable_OneFigure(t *testing.T) {
 		})
 	}
 
-	// An unused credit refund refunds the smaller of the card's figure and what
-	// the payment's documents allow, which a refund made in Stripe that no note
-	// holds uses up too. It waits while such a refund is not settled, since it
+	// An unused credit refund refunds no more than that figure. It waits while such a refund is not settled, since it
 	// may be this money (ADR-134, no path refunds twice).
 	for _, st := range states {
 		t.Run("refund: "+st.name, func(t *testing.T) {

@@ -98,7 +98,7 @@ func (s InvoicePaymentStatus) IsInFlight() bool {
 // PaymentInFlight reports whether a payment may be open on this invoice: one
 // that may still take money, so its outcome is not known yet. Every action
 // that must refuse or wait while that is true asks here. These are void,
-// offline payment, credit notes, Collect, invoice emails and the hosted Pay
+// offline payment, Collect, invoice emails and the hosted Pay
 // button.
 //
 // The answer is the payment status alone (IsInFlight). It does not read the
@@ -281,24 +281,6 @@ func (i Invoice) PaidAndSucceeded() bool {
 	return i.Status == InvoicePaid && i.PaymentStatus == PaymentSucceeded
 }
 
-// CardRefundableCents is what the card that paid the invoice has left, in
-// arithmetic: what it settled, less committedCents, what has gone or may
-// still go back to it (CardRefundsSQL). It is zero when no card backs the
-// payment. It checks that a refund fits, one already made included; whether
-// Hardcount may send one more (not after a lost dispute) is the sending
-// path's own guard.
-//
-// Example: paid 100.00 by card; a note's card refund of 30.00 succeeded,
-// another's of 20.00 failed (it still counts, since a retry may send it), and
-// a refund of 15.00 made in Stripe is held by no note. The card has
-// 100.00 − (50.00 + 15.00) = 35.00 left.
-func (i Invoice) CardRefundableCents(committedCents int64) int64 {
-	if !i.HasCardPayment() {
-		return 0
-	}
-	return max(0, i.AmountPaidCents-committedCents)
-}
-
 // CardRefundsSQL is the one definition of what has gone, or may still go,
 // back to the card that paid an invoice, as two columns for the invoice row
 // aliased inv:
@@ -311,8 +293,8 @@ func (i Invoice) CardRefundableCents(committedCents int64) int64 {
 //     requires_action), whatever the operator decided about them.
 //
 // except is a placeholder for a refund made in Stripe to leave out (the one a
-// caller is recording), or NULL. The credit-note caps and the doctor check
-// read it.
+// caller is recording), or NULL. The doctor check reads both columns, and a
+// credit note's cap (creditnote's documentsRoom) reads stripe_cents.
 func CardRefundsSQL(inv, except string) string {
 	return `(SELECT COALESCE(SUM(cn.refund_amount_cents), 0) FROM credit_notes cn
 		WHERE cn.tenant_id = ` + inv + `.tenant_id AND cn.invoice_id = ` + inv + `.id AND cn.status IN ('draft', 'issued')) AS notes_cents,

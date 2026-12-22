@@ -118,9 +118,10 @@ type CreditNote struct {
 	// SUM(cn.commit_retired_cents).
 	CreditTakenBackCents int64 `json:"credit_taken_back_cents,omitempty"`
 	// ReturnedByBank marks the note that records a dispute the customer's
-	// bank won on a top-up's payment (invoice_disputes.credit_note_id): its
-	// out-of-band money is the bank's, and the customer's documents say so.
-	ReturnedByBank bool `json:"-"`
+	// bank won on a top-up's payment (invoice_disputes.credit_note_id): the
+	// bank returned its out-of-band money, and every place that shows the note
+	// says so.
+	ReturnedByBank bool `json:"returned_by_bank"`
 	// ReturnedAnotherWayAt is when the operator marked the note's failed card
 	// refund as returned another way, which moved it to out_of_band. Nil on
 	// every other note.
@@ -272,13 +273,8 @@ type UnusedCreditRefundPreview struct {
 	RefundCents int64 `json:"refund_cents"`
 	// TakesAll is true when that refund returns the last of the payment, so
 	// it takes all the unused credit.
-	TakesAll bool `json:"takes_all"`
-	// RoomCents is what the payment's documents still allow to return.
-	RoomCents int64 `json:"room_cents"`
-	// CardCents is what the card can still take; 0 without a card payment
-	// or after a lost dispute.
-	CardCents  int64 `json:"card_cents"`
-	PaidByCard bool  `json:"paid_by_card"`
+	TakesAll   bool `json:"takes_all"`
+	PaidByCard bool `json:"paid_by_card"`
 	// PaidOutOfBand is the destination the preview proposes, which the
 	// dashboard sends with the request: true when the card cannot take the
 	// refund, so the operator pays it back outside Stripe.

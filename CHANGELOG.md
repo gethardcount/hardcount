@@ -21,6 +21,8 @@ original text.
 
 ### Changed
 
+- **Refunding the unused credit of a top-up whose charge is still running answers `409` `invalid_state`,** as for any unpaid top-up. It was `payment_in_flight`. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
+- **Breaking for API callers: `GET /v1/invoices/{id}/unused-credit` no longer returns `room_cents` and `card_cents`.** The dashboard used neither. `refund_cents` is what the refund would return, and `paid_out_of_band` says where it goes. No refund changes. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
 - **The email of a top-up's payment link is refused once the top-up is more than 60 days old,** with `409` `topup_too_old`. Before, it was sent, though the page took no payment. The notice on such a top-up has the new code `topup.offer_expired`: withdraw the top-up and create another. ([#2198](https://github.com/gethardcount/hardcount/pull/2198))
 - **Breaking for API callers: the notice code `topup.payment_link_missing` is now `topup.payment_page_off`.** An unpaid top-up whose payment link can't be built has one notice, whether the server has no page address or the top-up has no link. `topup.stripe_not_connected` has one text for no Stripe key and a refused one. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))
 - **`hardcount_auto_charge_retries_total{result="succeeded"}` counts only invoices that came back paid.** A charge with no result yet counted as succeeded; now it counts as neither `succeeded` nor `failed`. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))
@@ -35,6 +37,7 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: the `review_reason` `exceeds_card_refundable` is now `exceeds_creditable`** on a refund made in Stripe, and so in the notice code `payment.refunded_in_stripe.exceeds_creditable`. The upgrade changes the refunds already flagged or dismissed with it. If you match the old value, match the new one. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
 - **Breaking for API callers: an amount below Stripe's minimum charge is now an ordinary failed payment.** The invoice's `payment_status` is `failed`, not `pending`, with the notice `payment_failed`, code `payment.refused`. The attention reason `amount_below_minimum`, the code `topup.below_minimum`, the action `void_invoice` and the hosted page's `pay_unavailable_reason` `amount_below_minimum` are gone. Collect and Pay still answer `409` `amount_below_minimum`. ([#2194](https://github.com/gethardcount/hardcount/pull/2194))
 - **The Stripe circuit breaker, with its metric `hardcount_stripe_breaker_state`.** It did not open for a billing run while Stripe hung, and one account's failing calls could stop every account's charges for 30 seconds. Charges and their retries work as before. If you alert on the metric, remove that alert, and import the Grafana dashboard again. ([#2194](https://github.com/gethardcount/hardcount/pull/2194))
 - **Breaking for API callers: `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`,** with the dashboard's **Record the loss**, the `record_dispute_loss` action and the `409` `dispute_loss_unrecorded`. `attention=outside_return_unrecorded` now lists only refunds made in Stripe. Before you upgrade, record each lost dispute that has no credit note. ([upgrade notes](docs/upgrades.md#lost-disputes-on-a-top-up-with-no-credit-note)) ([#2192](https://github.com/gethardcount/hardcount/pull/2192))
@@ -44,6 +47,7 @@ original text.
 
 ### Fixed
 
+- **A lost dispute's credit note says the customer's bank returned the money** on the invoice PDF, the credit note PDF and the dashboard. They said it was returned another way. A credit note in the API has a new field, `returned_by_bank`. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
 - **The notice on a refund made in Stripe that is too large to record, or in another currency, no longer says to record it.** Its detail gives the one case where recording works, and how to dismiss it. Before, it named a request Hardcount refuses. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
 - **A declined card's message no longer says it twice.** **Collect payment** answers "The card was declined." where it said "Card was declined: The card was declined." The code `card_declined` is the same. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
 - **The page a customer sees after saving a card no longer says it will pay their upcoming invoices.** Usage is paid from credit, so the page now says the card is saved for later payments. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))

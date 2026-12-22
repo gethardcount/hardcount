@@ -319,7 +319,11 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future usage invoices in %s.", pdfdoc.FormatCents(symbol, cn.CreditAmountCents), ccy, ccy))
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		lines = append(lines, fmt.Sprintf("%s returned to you another way, outside this billing system.", pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)))
+		how := "another way, outside this billing system."
+		if cn.ReturnedByBank {
+			how = "by your bank in a dispute."
+		}
+		lines = append(lines, pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)+" returned to you "+how)
 	}
 	if len(lines) > 0 {
 		return lines

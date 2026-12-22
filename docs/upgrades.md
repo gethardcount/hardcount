@@ -104,6 +104,14 @@ no credit note records the loss, and only
 [the by-hand way](ops/runbook/card-disputes.md#a-top-ups-loss-is-not-recorded)
 is left.
 
+### Refunds on invoices paid partly with credit
+
+A release before v0.13.0 could pay an invoice partly with credit and partly by
+card. Before and after you refund such an invoice in Stripe, check its credit
+notes. This release no longer flags a refund larger than its records leave on
+the card, so the refund can get a credit note beside one you already issued for
+the same money.
+
 ### Usage drafts from before v0.13.0
 
 Finalize or void each usage invoice that is still a draft before you upgrade.

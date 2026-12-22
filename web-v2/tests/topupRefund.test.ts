@@ -31,8 +31,8 @@ import { errorSentence } from '../src/lib/errorCopy.ts'
 
 // $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
 const preview = (over: Partial<UnusedCreditRefundPreview> = {}): UnusedCreditRefundPreview => ({
-  currency: 'USD', unused_credit_cents: 6000, refund_cents: 5400, takes_all: false, room_cents: 9000,
-  card_cents: 9000, paid_by_card: true, paid_out_of_band: false,
+  currency: 'USD', unused_credit_cents: 6000, refund_cents: 5400, takes_all: false,
+  paid_by_card: true, paid_out_of_band: false,
   already_returned_cents: 0, ...over,
 })
 
@@ -60,9 +60,9 @@ test('the refund line gives the cash and, when it differs, the credit it takes b
 test('where the money goes follows the preview’s destination', () => {
   assert.deepEqual(whereItGoes(preview()), ["To the customer's card: $54.00."])
   // After a lost dispute the card takes nothing.
-  assert.deepEqual(whereItGoes(preview({ card_cents: 0, paid_out_of_band: true })),
+  assert.deepEqual(whereItGoes(preview({ paid_out_of_band: true })),
     ["The card can't take any more, so pay the customer back yourself. Hardcount records $54.00 as returned another way."])
-  assert.deepEqual(whereItGoes(preview({ paid_by_card: false, card_cents: 0, paid_out_of_band: true })),
+  assert.deepEqual(whereItGoes(preview({ paid_by_card: false, paid_out_of_band: true })),
     ['This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records $54.00 as returned another way.'])
   assert.deepEqual(whereItGoes(preview({ already_returned_cents: 3600 })),
     ["To the customer's card: $54.00.", 'Already returned on this payment: $36.00.'])
