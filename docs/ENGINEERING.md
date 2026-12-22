@@ -38,6 +38,53 @@ A money rule always wins over these. Within the list, the earlier one wins.
 
 How the code itself is written is in the [code standard](dev/code-standard.md).
 
+## How a card is charged
+
+Hardcount charges a saved card for a top-up (an invoice that sells credit) and for an invoice you make by hand. A usage invoice is paid from credit, never by card. A PaymentIntent is Stripe's object for one payment.
+
+```mermaid
+sequenceDiagram
+    participant H as Hardcount
+    participant D as Postgres
+    participant S as Stripe
+    H->>D: Take the charge hold
+    Note over D: No other charge can start
+    H->>S: Create the PaymentIntent, unconfirmed
+    S-->>H: Its ID. No money has moved
+    H->>D: Write the ID on the invoice: payment unknown
+    Note over D: Refused if the hold has ended or<br/>is gone: then no confirm is sent
+    H->>S: Confirm the PaymentIntent
+    Note over S: Money moves here
+    alt Stripe answers
+        S-->>H: Paid or declined
+        H->>D: Record it
+    else No clear answer, or Hardcount crashed
+        Note over D: Payment stays unknown:<br/>no new charge can start
+        S-->>H: Webhook, or Hardcount reads the PaymentIntent
+        H->>D: Record paid or declined
+    end
+```
+
+The webhook and the read can both report the same payment, in any order. The first one records it, and the second changes nothing. If the read finds a PaymentIntent that was never confirmed, Hardcount cancels it at Stripe, and only then can the invoice be charged again.
+
+## The locks on the money paths
+
+Each lock is held until its transaction ends, except the charge hold, which is a time written on the invoice.
+
+| Lock | Taken by | Harm it prevents |
+|---|---|---|
+| Subscription row | Every write that ends a billing period and bills it | Two runs bill the same usage twice. The second one finds the period already moved and writes nothing. |
+| Plan row | A bill, and a price change on that plan | A bill misses a price change that took effect during its period, and charges the old price. |
+| Invoice row | A payment, a decline, a void, a refund record, the start of a charge, and the opening of a payment page | One payment is recorded twice, a late decline overwrites a payment, or a card charge and a payment page run at once. |
+| Charge hold (5 minutes) | A card charge, before it calls Stripe | Two charges of one invoice run at once, or an invoice is voided while its card is being charged. |
+| Customer's credit | Every write to the customer's credit ledger | Two invoices spend the same credit. |
+| Invoice's credit notes | Every new credit note on the invoice | Two refunds each fit the amount left, and together exceed it. |
+| Account's number row | Every new invoice and credit note number | Two documents get the same number. |
+
+A payment takes them in one order: the invoice row, the customer's credit, the number row. No other writer takes them in another order, so two writers never wait for each other forever. The order and its reasons are written on `payInvoice` in [`internal/invoice/postgres.go`](../internal/invoice/postgres.go).
+
+The [leader lease](dev/glossary.md) is not in the table. It keeps two servers from doing the same work, and the bill is still right if two run at once: [four at once were tested](benchmarks/failure-correctness.md#2-four-leaders-racing-at-once).
+
 ## Evidence
 
 Everything below backs up a rule above.
