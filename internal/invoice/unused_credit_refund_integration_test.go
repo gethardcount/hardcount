@@ -514,7 +514,7 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 }
 
 // TestCardRefundable_OneFigure: what can still go back to the card that paid
-// an invoice is one figure for the linked create, the recorder of refunds
+// an invoice is one figure for the operator's create, the recorder of refunds
 // made in Stripe and an unused credit refund (the doctor check reads the
 // same SQL): what the card paid, less the card refunds of notes not voided,
 // failed ones too, and the refunds made in Stripe of that payment that no
