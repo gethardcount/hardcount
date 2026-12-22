@@ -112,10 +112,6 @@ func (a *compositePaymentSetupStore) PaymentReadyCustomers(ctx context.Context, 
 	return out, nil
 }
 
-func (a *compositePaymentSetupStore) UpsertPaymentSetup(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup) (domain.CustomerPaymentSetup, error) {
-	return a.UpsertPaymentSetupAudited(ctx, tenantID, ps, nil)
-}
-
 // UpsertPaymentSetupAudited runs the audit emission (ADR-090) on the
 // transaction of the mapping write, the only lasting change on this path.
 func (a *compositePaymentSetupStore) UpsertPaymentSetupAudited(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup, emit func(tx *sql.Tx) error) (domain.CustomerPaymentSetup, error) {
@@ -581,7 +577,7 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			// Stripe for the session's real state before creating a second
 			// way to pay. Expiring a completed session fails, and creating a
 			// new one anyway would charge twice.
-			if perr := a.expireStripeSession(ctx, sc, claim.StripeSessionID); perr != nil {
+			if perr := payment.ExpireStripeSession(ctx, sc, claim.StripeSessionID); perr != nil {
 				if errors.Is(perr, payment.ErrSessionCompleted) {
 					// The customer already paid, and the webhook settles
 					// it. Never create a new session here.
@@ -631,7 +627,7 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			})
 		}
 	}
-	freshClaim, _, err := a.sessions.ClaimOpenAudited(ctx, tenantID, inv.ID, inv.AmountDueCents, inv.Currency, livemode, emit)
+	freshClaim, _, err := a.sessions.ClaimOpenAudited(ctx, tenantID, inv.ID, inv.Currency, livemode, emit)
 	if err != nil {
 		// ErrInvoiceNotPayable and ErrChargeInFlight return typed, and the
 		// handler maps them to accurate 409s.
@@ -787,7 +783,7 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 		// out this URL would leave a page beside a newer one, or on an
 		// invoice that is no longer payable. Close this session. If this
 		// expire fails, the recorded id lets the sweeps finish the job.
-		if perr := a.expireStripeSession(ctx, sc, sess.ID); perr != nil {
+		if perr := payment.ExpireStripeSession(ctx, sc, sess.ID); perr != nil {
 			slog.WarnContext(ctx, "checkout: expire of a replaced claim's session failed",
 				"claim_id", claim.ID, "error", perr)
 		}
@@ -824,7 +820,7 @@ func (a *hostedInvoiceStripeAdapter) expireSupersededSessions(ctx context.Contex
 		if c.Status != "superseded" {
 			continue
 		}
-		perr := a.expireStripeSession(ctx, sc, c.StripeSessionID)
+		perr := payment.ExpireStripeSession(ctx, sc, c.StripeSessionID)
 		switch {
 		case perr == nil:
 			if mErr := a.sessions.MarkExpired(ctx, tenantID, c.ID); mErr != nil {
@@ -841,30 +837,6 @@ func (a *hostedInvoiceStripeAdapter) expireSupersededSessions(ctx context.Contex
 		}
 	}
 	return nil
-}
-
-// expireStripeSession tries to expire a live session, and classifies a
-// failure. A completed session returns payment.ErrSessionCompleted, and the
-// caller must not create a new one. An already expired session counts as
-// success.
-func (a *hostedInvoiceStripeAdapter) expireStripeSession(ctx context.Context, sc *stripe.Client, sessionID string) error {
-	_, err := sc.V1CheckoutSessions.Expire(ctx, sessionID, &stripe.CheckoutSessionExpireParams{})
-	if err == nil {
-		return nil
-	}
-	// Classify by the session's live status. The text of the expire error is
-	// not a contract.
-	sess, rErr := sc.V1CheckoutSessions.Retrieve(ctx, sessionID, &stripe.CheckoutSessionRetrieveParams{})
-	if rErr != nil {
-		return err // original failure: state unknown, callers do not mint
-	}
-	switch sess.Status {
-	case stripe.CheckoutSessionStatusComplete:
-		return payment.ErrSessionCompleted
-	case stripe.CheckoutSessionStatusExpired:
-		return nil // already expired = the outcome we wanted
-	}
-	return err
 }
 
 // subscriptionCheckerAdapter implements customer.SubscriptionChecker over the

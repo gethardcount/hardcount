@@ -104,7 +104,7 @@ func TestCheckoutClaimAudit_SharedFate(t *testing.T) {
 		_, invID := seedPayable(t, db, ctx, tenantID)
 
 		calls := 0
-		claim, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, emitFor(invID, &calls))
+		claim, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, emitFor(invID, &calls))
 		if err != nil || !winner {
 			t.Fatalf("claim: winner=%v err=%v, want true/nil", winner, err)
 		}
@@ -133,7 +133,7 @@ func TestCheckoutClaimAudit_SharedFate(t *testing.T) {
 
 		calls := 0
 		inner := emitFor(invID, &calls)
-		_, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false,
+		_, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false,
 			func(tx *sql.Tx, claim payment.CheckoutClaim) error {
 				if err := inner(tx, claim); err != nil {
 					return err
@@ -158,7 +158,7 @@ func TestCheckoutClaimAudit_SharedFate(t *testing.T) {
 			t.Fatalf("open claim after rollback: err = %v, want ErrNotFound (the claim leaked)", err)
 		}
 		retryCalls := 0
-		if _, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, emitFor(invID, &retryCalls)); err != nil || !winner {
+		if _, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, emitFor(invID, &retryCalls)); err != nil || !winner {
 			t.Fatalf("retry claim after rollback: winner=%v err=%v — the aborted claim poisoned the invoice", winner, err)
 		}
 	})
@@ -167,7 +167,7 @@ func TestCheckoutClaimAudit_SharedFate(t *testing.T) {
 		_, invID := seedPayable(t, db, ctx, tenantID)
 
 		winnerCalls := 0
-		first, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, emitFor(invID, &winnerCalls))
+		first, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, emitFor(invID, &winnerCalls))
 		if err != nil || !winner {
 			t.Fatalf("first claim: winner=%v err=%v", winner, err)
 		}
@@ -175,7 +175,7 @@ func TestCheckoutClaimAudit_SharedFate(t *testing.T) {
 		// Second call while the open claim stands: the partial unique index sends
 		// it down the loser protocol — it gets the WINNER's row and records nothing.
 		loserCalls := 0
-		second, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, emitFor(invID, &loserCalls))
+		second, winner, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, emitFor(invID, &loserCalls))
 		if err != nil {
 			t.Fatalf("second claim: %v", err)
 		}

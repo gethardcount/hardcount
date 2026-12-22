@@ -93,10 +93,10 @@ func (s *Service) auditNoteTx(ctx context.Context, tx *sql.Tx, action string, cn
 // InvoiceReader reads invoice data for credit note validation.
 type InvoiceReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	// LockForCreditNoteTx locks the invoice row on the caller's tx and
+	// LockInvoiceRowTx locks the invoice row on the caller's tx and
 	// returns it as it is under the lock. RecordStripeRefund, the linked
 	// create and AttachStripeRefund take it as their first lock.
-	LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
+	LockInvoiceRowTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error)
 	// DisputesTx returns every dispute recorded on the invoice's payment
 	// paymentIntentID, on the caller's tx, with no lock.
 	DisputesTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) ([]domain.InvoiceDispute, error)

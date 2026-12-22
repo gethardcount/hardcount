@@ -68,7 +68,7 @@ func TestClaimOpen_ConcurrentDoublePOST_OneWinner(t *testing.T) {
 		go func(slot int) {
 			defer wg.Done()
 			<-start
-			c, w, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, nil)
+			c, w, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil)
 			results[slot] = res{c, w, err}
 		}(i)
 	}
@@ -97,8 +97,8 @@ func TestClaimOpen_ConcurrentDoublePOST_OneWinner(t *testing.T) {
 
 // TestClaimOpen_PayableRecheck: the claim tx re-verifies the invoice under
 // FOR SHARE — paid/voided → ErrInvoiceNotPayable; an unknown charge →
-// ErrChargeInFlight (an auto-charge racing the Pay click); a stale caller
-// amount is re-anchored to the locked row's amount_due.
+// ErrChargeInFlight (an auto-charge racing the Pay click); the claim asks
+// for the locked row's amount_due.
 func TestClaimOpen_PayableRecheck(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -106,22 +106,22 @@ func TestClaimOpen_PayableRecheck(t *testing.T) {
 	store := NewCheckoutSessionStore(db)
 
 	paid := seedClaimInvoice(t, db, ctx, tenantID, "paid", "succeeded", 0)
-	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, paid, 1000, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
+	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, paid, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
 		t.Fatalf("paid invoice: err = %v, want ErrInvoiceNotPayable", err)
 	}
 
 	inFlight := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "unknown", 5000)
-	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, inFlight, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, inFlight, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("invoice with a charge in flight: err = %v, want ErrChargeInFlight", err)
 	}
 
 	fresh := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 7500)
-	claim, winner, err := store.ClaimOpenAudited(ctx, tenantID, fresh, 9999, "USD", false, nil) // stale caller amount
+	claim, winner, err := store.ClaimOpenAudited(ctx, tenantID, fresh, "USD", false, nil)
 	if err != nil || !winner {
 		t.Fatalf("fresh claim: winner=%v err=%v", winner, err)
 	}
 	if claim.AmountCents != 7500 {
-		t.Fatalf("claim amount = %d, want 7500 (re-anchored on the locked row, not the caller's stale read)", claim.AmountCents)
+		t.Fatalf("claim amount = %d, want 7500, what the locked row says is due", claim.AmountCents)
 	}
 }
 
@@ -133,7 +133,7 @@ func TestSupersede_CASExactlyOnce(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Supersede CAS")
 	invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 4000)
 	store := NewCheckoutSessionStore(db)
-	claim, _, err := store.ClaimOpenAudited(ctx, tenantID, invID, 4000, "USD", false, nil)
+	claim, _, err := store.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}

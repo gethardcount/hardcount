@@ -145,7 +145,7 @@ func TestDrainOrder_PromotionalFirst_NullSafe(t *testing.T) {
 }
 
 // TestAdjustClawback_PromotionalFirst pins that the ORDER BY change applies to
-// BOTH drainPositiveBlocks callers — clawback attribution (AdjustAtomic) too,
+// BOTH drainPositiveBlocks callers — clawback attribution (AdjustAtomicAudited) too,
 // per the panel's site-set finding.
 func TestAdjustClawback_PromotionalFirst(t *testing.T) {
 	db := testutil.SetupTestDB(t)

@@ -24,7 +24,7 @@ import (
 //
 // Mutation-verify: in RecordStripeRefund, createAndIssueLinked or
 // AttachStripeRefund, delete the invoice lock or move the refund row's read
-// above it, or weaken invoice.PostgresStore.LockForCreditNoteTx to FOR SHARE
+// above it, or weaken invoice.PostgresStore.LockInvoiceRowTx to FOR SHARE
 // → that writer's case fails.
 func TestStripeRefundWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 	r := newLockRig(t)

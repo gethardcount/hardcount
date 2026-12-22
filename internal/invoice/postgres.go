@@ -971,7 +971,7 @@ func (s *PostgresStore) payInvoice(ctx context.Context, tenantID, id string, p p
 	}
 	defer postgres.Rollback(tx)
 
-	locked, err := s.lockToPayTx(ctx, tx, id)
+	locked, err := s.LockInvoiceRowTx(ctx, tx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
@@ -1042,22 +1042,6 @@ func (s *PostgresStore) payInvoice(ctx context.Context, tenantID, id string, p p
 		return domain.Invoice{}, false, err
 	}
 	return inv, true, nil
-}
-
-// lockToPayTx locks the invoice row on tx and returns it as it is under the
-// lock. FOR NO KEY UPDATE waits for every other writer of the row and does not
-// block the foreign-key checks of rows that reference it.
-func (s *PostgresStore) lockToPayTx(ctx context.Context, tx *sql.Tx, id string) (domain.Invoice, error) {
-	var inv domain.Invoice
-	err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, id).
-		Scan(s.scanInvDest(&inv)...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("lock invoice to pay it: %w", err)
-	}
-	return inv, nil
 }
 
 // payRefusal says why an unpaid invoice may not be marked paid, or nil. A
@@ -1277,15 +1261,14 @@ func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand,
 	return tx.Commit()
 }
 
-// LockForCreditNoteTx locks the invoice row on the caller's tx and returns it
-// as it is under the lock. The three writers of a refund made in Stripe take
-// it as their first lock: creditnote's RecordStripeRefund, the operator's create
-// (createAndIssueLinked) and AttachStripeRefund. The first two decide from
-// this row, because the payment state can move between an earlier read and
-// their transaction (a settle, a void). FOR NO KEY UPDATE serializes with
-// those writers without blocking the foreign-key checks of rows that
-// reference the invoice.
-func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
+// LockInvoiceRowTx locks the invoice row on the caller's tx and returns it as it
+// is under the lock. A writer that decides from the payment state takes it
+// first, since a settle or a void can move that state after an earlier read:
+// a payment (payInvoice), the zero-due settle, and creditnote's three writers
+// of a refund made in Stripe. FOR NO KEY UPDATE waits for every other writer
+// of the row, and does not block the foreign-key checks of rows that reference
+// it.
+func (s *PostgresStore) LockInvoiceRowTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
 	var inv domain.Invoice
 	err := tx.QueryRowContext(ctx,
 		`SELECT `+invCols+` FROM invoices WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE`,
@@ -1294,7 +1277,7 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 		return domain.Invoice{}, errs.ErrNotFound
 	}
 	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("lock invoice for credit note: %w", err)
+		return domain.Invoice{}, fmt.Errorf("lock invoice: %w", err)
 	}
 	return inv, nil
 }
@@ -1339,7 +1322,7 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 	}
 	defer postgres.Rollback(tx)
 
-	inv, err := s.lockToPayTx(ctx, tx, id)
+	inv, err := s.LockInvoiceRowTx(ctx, tx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
 	}

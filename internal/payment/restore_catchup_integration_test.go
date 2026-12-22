@@ -308,10 +308,6 @@ func (p catchUpPaymentSetups) GetPaymentSetup(ctx context.Context, tenantID, cus
 	return ps, nil
 }
 
-func (p catchUpPaymentSetups) UpsertPaymentSetup(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup) (domain.CustomerPaymentSetup, error) {
-	return p.UpsertPaymentSetupAudited(ctx, tenantID, ps, nil)
-}
-
 func (p catchUpPaymentSetups) UpsertPaymentSetupAudited(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup, emit func(tx *sql.Tx) error) (domain.CustomerPaymentSetup, error) {
 	if ps.StripeCustomerID != "" && ps.CustomerID != "" {
 		if err := p.customers.SetStripeCustomerIDAudited(ctx, tenantID, ps.CustomerID, ps.StripeCustomerID, emit); err != nil {

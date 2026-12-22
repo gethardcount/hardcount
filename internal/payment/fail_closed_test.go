@@ -52,9 +52,6 @@ func (c cardFetcherStub) FetchCardForPaymentIntent(context.Context, string) (Car
 
 type nopSetups struct{}
 
-func (nopSetups) UpsertPaymentSetup(_ context.Context, _ string, ps domain.CustomerPaymentSetup) (domain.CustomerPaymentSetup, error) {
-	return ps, nil
-}
 func (nopSetups) UpsertPaymentSetupAudited(_ context.Context, _ string, ps domain.CustomerPaymentSetup, _ func(*sql.Tx) error) (domain.CustomerPaymentSetup, error) {
 	return ps, nil
 }

@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/stripe/stripe-go/v82"
-
 	hardcountauth "github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -128,7 +126,7 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// (ADR-068), so a second device cannot pay it. The settle's transaction
 	// already closed its row (invoice.markPaidTx). A page whose expire fails
 	// ends by itself within an hour.
-	s.expireCheckoutSessionsBestEffort(ctx, tenantID, fresh)
+	s.ExpireCheckoutSessions(ctx, tenantID, fresh)
 
 	// Stamp the card actually charged onto the invoice so the activity
 	// timeline can show "Invoice paid · via Visa •••• 4242" (ADR-020).
@@ -430,23 +428,17 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 	slog.InfoContext(ctx, "stop collection: payment intent canceled", "invoice_id", inv.ID)
 }
 
-// ExpireCheckoutSessions is StopCollection's first leg on its own: it expires
-// at Stripe the Checkout sessions still open for the invoice, so a customer
-// cannot pay it twice. Recording a payment runs it after its commit.
-// Best-effort, as for a void: a session whose expire call fails ends within
-// an hour (ExpiresAt), and a payment that still lands raises the
-// duplicate-charge alarm. It does not cancel the PaymentIntent.
+// ExpireCheckoutSessions expires at Stripe every Checkout session of the
+// invoice that may still take a payment, so a customer cannot pay it twice. A
+// superseded one counts, when its earlier expire call failed. It runs after a
+// payment settles or is recorded, and as StopCollection's first leg. It does
+// not cancel the PaymentIntent.
+//
+// It is best-effort. A session it cannot expire is logged, and its row stays
+// as it is: the session ends by itself within an hour (ExpiresAt), and one the
+// customer has paid is reported by its webhook or the hosted sweep
+// (reconciler_hosted.go), which raises the duplicate-charge alarm.
 func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice) {
-	s.expireCheckoutSessionsBestEffort(ctx, tenantID, inv)
-}
-
-// expireCheckoutSessionsBestEffort expires, at Stripe, every session for the
-// invoice not yet confirmed terminal — including superseded rows whose
-// earlier expire call failed (their sessions stay payable at Stripe). An
-// expire that fails is logged and leaves the row as it is: the session ends by
-// itself at ExpiresAt, and one already paid is reported by its webhook or the
-// hosted sweep (reconciler_hosted.go).
-func (s *Stripe) expireCheckoutSessionsBestEffort(ctx context.Context, tenantID string, inv domain.Invoice) {
 	if s.checkoutSessions == nil {
 		return
 	}
@@ -468,7 +460,7 @@ func (s *Stripe) expireCheckoutSessionsBestEffort(ctx context.Context, tenantID 
 		if sc == nil {
 			continue
 		}
-		if _, err := sc.V1CheckoutSessions.Expire(ctx, c.StripeSessionID, &stripe.CheckoutSessionExpireParams{}); err != nil {
+		if err := ExpireStripeSession(ctx, sc, c.StripeSessionID); err != nil {
 			slog.WarnContext(ctx, "settle: best-effort session expire failed (ExpiresAt backstop applies)",
 				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID, "error", err)
 			continue

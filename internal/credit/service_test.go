@@ -112,7 +112,7 @@ func (m *memStore) AppendEntryAudited(ctx context.Context, tenantID string, entr
 
 func (m *memStore) AdjustAtomicAudited(ctx context.Context, tenantID, customerID, currency, description string, amountCents int64, emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error) (domain.CreditLedgerEntry, error) {
 	before := len(m.entries)
-	out, err := m.AdjustAtomic(ctx, tenantID, customerID, currency, description, amountCents)
+	out, err := m.adjust(ctx, tenantID, customerID, currency, description, amountCents)
 	if err != nil {
 		return out, err
 	}
@@ -282,7 +282,7 @@ func (m *memStore) ListExpiredGrants(_ context.Context) ([]domain.CreditLedgerEn
 	return nil, nil
 }
 
-func (m *memStore) AdjustAtomic(ctx context.Context, tenantID, customerID, currency, description string, amountCents int64) (domain.CreditLedgerEntry, error) {
+func (m *memStore) adjust(ctx context.Context, tenantID, customerID, currency, description string, amountCents int64) (domain.CreditLedgerEntry, error) {
 	all, err := m.GetBalance(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, err
@@ -297,7 +297,7 @@ func (m *memStore) AdjustAtomic(ctx context.Context, tenantID, customerID, curre
 		return domain.CreditLedgerEntry{}, fmt.Errorf("Insufficient balance: only %.2f is available, so %.2f can't be deducted.",
 			float64(bal.BalanceCents)/100, float64(-amountCents)/100)
 	}
-	// Mirror PostgresStore.AdjustAtomic: stamp created_at with
+	// Mirror PostgresStore.AdjustAtomicAudited: stamp created_at with
 	// clock.Now(ctx), the instant bound on ctx.
 	return m.AppendEntry(ctx, tenantID, domain.CreditLedgerEntry{
 		CustomerID:  customerID,

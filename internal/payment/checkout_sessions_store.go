@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/stripe/stripe-go/v82"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -84,7 +86,8 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 // payability in the same transaction. It returns (claim, true) when this call
 // created the claim, and (existing, false) when an open claim already exists:
 // a unique index allows one per invoice, so of two Pay presses at once the
-// second gets the first one's claim.
+// second gets the first one's claim. The claim asks for the amount the locked
+// invoice row says is due.
 //
 // A claim here is a checkout_sessions row. What a charge writes on the invoice
 // is called its charge hold (domain/charge_hold.go), and a live one refuses
@@ -92,7 +95,7 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 //
 // emit writes the audit row in the claim's transaction (ADR-090). It runs only
 // for the winner: the loser changes nothing. nil writes no audit row.
-func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, invoiceID string, amountCents int64, currency string, livemode bool, emit func(tx *sql.Tx, claim CheckoutClaim) error) (CheckoutClaim, bool, error) {
+func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, invoiceID, currency string, livemode bool, emit func(tx *sql.Tx, claim CheckoutClaim) error) (CheckoutClaim, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return CheckoutClaim{}, false, err
@@ -155,18 +158,12 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if !topupPayable {
 		return CheckoutClaim{}, false, ErrTopupExpired
 	}
-	if amountCents != amountDue {
-		// The caller's read is stale: ask for what the locked row says is
-		// due.
-		amountCents = amountDue
-	}
-
 	claim := CheckoutClaim{
 		ID:          postgres.NewID("hc_cks"),
 		TenantID:    tenantID,
 		InvoiceID:   invoiceID,
 		Livemode:    livemode,
-		AmountCents: amountCents,
+		AmountCents: amountDue,
 		Currency:    currency,
 		Status:      "open",
 	}
@@ -176,7 +173,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 		INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, amount_cents, currency, status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'open')
 		RETURNING created_at
-	`, claim.ID, tenantID, invoiceID, livemode, amountCents, currency).Scan(&claim.CreatedAt)
+	`, claim.ID, tenantID, invoiceID, livemode, amountDue, currency).Scan(&claim.CreatedAt)
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
 			// Another Pay press claimed first. The violation aborted this
@@ -192,7 +189,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 					return CheckoutClaim{}, false, fmt.Errorf("fetch winning claim after unique violation: %w", gErr)
 				}
 				// That claim has closed: claim again.
-				c, w, rErr := s.ClaimOpenAudited(ctx, tenantID, invoiceID, amountCents, currency, livemode, emit)
+				c, w, rErr := s.ClaimOpenAudited(ctx, tenantID, invoiceID, currency, livemode, emit)
 				if rErr == nil || !postgres.IsUniqueViolation(rErr) {
 					return c, w, rErr
 				}
@@ -397,6 +394,30 @@ func (s *CheckoutSessionStore) ReleaseRefused(ctx context.Context, tenantID, cla
 // customer has paid it. The caller must not create another page, which could
 // take a second payment; the webhook records this one.
 var ErrSessionCompleted = errors.New("checkout session already completed")
+
+// ExpireStripeSession expires a Checkout session at Stripe. When the call
+// fails it reads the session: one that has already expired counts as success,
+// and one the customer has paid returns ErrSessionCompleted. Any other failure
+// returns the expire call's error, and the page may still take a payment.
+func ExpireStripeSession(ctx context.Context, sc *stripe.Client, sessionID string) error {
+	_, err := sc.V1CheckoutSessions.Expire(ctx, sessionID, &stripe.CheckoutSessionExpireParams{})
+	if err == nil {
+		return nil
+	}
+	// The session's status decides, not the error's text, which Stripe may
+	// change.
+	sess, readErr := sc.V1CheckoutSessions.Retrieve(ctx, sessionID, &stripe.CheckoutSessionRetrieveParams{})
+	if readErr != nil {
+		return err
+	}
+	switch sess.Status {
+	case stripe.CheckoutSessionStatusComplete:
+		return ErrSessionCompleted
+	case stripe.CheckoutSessionStatusExpired:
+		return nil
+	}
+	return err
+}
 
 // ListHostedToReconcile is the hosted sweep's input (reconciler_hosted.go):
 //   - recorded sessions whose outcome Hardcount has not seen ('open',

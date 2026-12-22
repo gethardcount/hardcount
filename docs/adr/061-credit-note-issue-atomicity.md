@@ -277,7 +277,7 @@ The 100.00 invoice was relieved by 160.00, and the customer's 60.00 of credits b
 
 On the unpaid branch, `Issue()` now does this inside its coordinator transaction:
 
-1. It locks the invoice row (`LockForCreditNoteTx`, `FOR NO KEY UPDATE`) before the `draft` to `issued` change, and decides everything from that row: whether to hold the note, which branch applies, and how much is still due. The read taken before the transaction only spares a transaction when the note plainly cannot issue yet.
+1. It locks the invoice row (`LockInvoiceRowTx`, `FOR NO KEY UPDATE`) before the `draft` to `issued` change, and decides everything from that row: whether to hold the note, which branch applies, and how much is still due. The read taken before the transaction only spares a transaction when the note plainly cannot issue yet.
 2. It reduces amount due by `min(note total, amount due)`.
 3. The rest of the note relieves the part that applied credits had covered. That many credits come off the invoice (`credits_applied_cents` goes down) and are granted back to the customer's balance in the same transaction, through the existing per-credit-note grant.
 4. `ApplyCreditNoteTx` subtracts exactly. A note that asks for more than is due, or to return more credits than are applied, is refused with `credit_note_exceeds_invoice` and the note stays a draft.

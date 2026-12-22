@@ -282,7 +282,7 @@ func (r *chargeRig) assertNoSecondCharge(invoiceID string) {
 		}
 	}
 	inv := r.get(invoiceID)
-	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, invoiceID, inv.AmountDueCents, inv.Currency, false, nil); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, invoiceID, inv.Currency, false, nil); !errors.Is(err, ErrChargeInFlight) {
 		r.t.Errorf("hosted page claim: err = %v, want ErrChargeInFlight while the earlier charge may have taken money", err)
 		if err == nil {
 			// The customer pays on the hosted page: Checkout's own PaymentIntent.
@@ -445,25 +445,25 @@ func TestInterruptedCharge_HostedPage(t *testing.T) {
 	if err != nil || !c.ok() {
 		t.Fatalf("claim: %v", err)
 	}
-	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("live hold: hosted claim err = %v, want ErrChargeInFlight", err)
 	}
 	r.ageHold(inv.ID, endedHoldAge) // the charger died before its stamp
-	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil); err != nil {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil); err != nil {
 		t.Fatalf("ended hold, nothing stamped: hosted claim err = %v, want the page to open", err)
 	}
 
 	paid := r.seed("INV-SH-HOSTED-PAID")
 	charged := r.crashAfterCharge(paid, autoCharge, "")
 	r.ageHold(paid.ID, endedHoldAge)
-	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("ended hold on an unknown invoice: hosted claim err = %v, want ErrChargeInFlight (its charge may have taken the money)", err)
 	}
 	r.runClean()
 	if got := r.get(paid.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != charged.id {
 		t.Fatalf("after the sweep found the payment: %s with PI %q, want paid with %q", got.Status, got.StripePaymentIntentID, charged.id)
 	}
-	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
 		t.Fatalf("hosted claim on the paid invoice: err = %v, want ErrInvoiceNotPayable (the page shows paid)", err)
 	}
 }
@@ -773,7 +773,7 @@ func TestInterruptedCharge_Concurrency(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, _, errs[i] = r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil)
+				_, _, errs[i] = r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil)
 			}()
 		}
 		close(start)

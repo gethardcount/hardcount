@@ -533,7 +533,7 @@ func TestCurrency_EveryWriterRequiresOne(t *testing.T) {
 	if err == nil {
 		t.Error("commit grant with no currency: accepted, want an error")
 	}
-	if _, err := r.store.AdjustAtomic(r.ctx, r.tenantID, cust, "", "no currency", 100); err == nil {
+	if _, err := r.store.AdjustAtomicAudited(r.ctx, r.tenantID, cust, "", "no currency", 100, nil); err == nil {
 		t.Error("store adjustment with no currency: accepted, want an error")
 	}
 

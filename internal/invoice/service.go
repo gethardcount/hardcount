@@ -1451,7 +1451,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	// here on, since the tax below covers only these (#1298).
 	var taxedLineIDs []string
 	var dueLoc *time.Location
-	if isOperatorComposed(inv) {
+	if inv.OperatorComposed() {
 		// The due date is worked out in the invoice's zone, resolved before
 		// anything is written: an unzoned draft whose tenant zone cannot be
 		// read is refused, and can be finalized again, instead of being due
@@ -1469,7 +1469,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 			taxedLineIDs = append(taxedLineIDs, l.ID)
 		}
 	}
-	if s.taxComputer != nil && isOperatorComposed(inv) {
+	if s.taxComputer != nil && inv.OperatorComposed() {
 		taxed, terr := s.taxComputer.ComputeTaxForInvoice(ctx, tenantID, id)
 		if terr != nil {
 			return domain.Invoice{}, fmt.Errorf("compute tax at finalize: %w", terr)
@@ -1480,7 +1480,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	// at the finalize's instant (bound on ctx), due its Net terms later. A
 	// usage draft passes op nil and keeps its dates.
 	var op *OperatorFinalize
-	if isOperatorComposed(inv) {
+	if inv.OperatorComposed() {
 		issuedAt := s.clock.Now(ctx)
 		op = &OperatorFinalize{
 			IssuedAt:     issuedAt,
@@ -2145,7 +2145,7 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		if *input.CommitGrantedCents <= 0 {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "must be greater than 0")
 		}
-		if *input.CommitGrantedCents > 100_000_000 { // maxCommitGrantCents, the credit grant cap; raise on first DP ask (ADR-078)
+		if *input.CommitGrantedCents > domain.MaxCreditGrantCents {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "cannot exceed 100000000 (1,000,000.00 in that currency)")
 		}
 		if domain.InvoiceLineItemType(lineType) != domain.LineTypeAddOn {
@@ -2163,14 +2163,6 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		Currency:           currency,
 		CommitGrantedCents: input.CommitGrantedCents,
 	}, nil
-}
-
-// isOperatorComposed reports whether an invoice was created by an operator
-// (the one-off composer / ad-hoc charge path) rather than the billing
-// engine (domain.Invoice.OperatorComposed). Drives finalize-time tax
-// computation: manual invoices have no tax until finalize.
-func isOperatorComposed(inv domain.Invoice) bool {
-	return inv.OperatorComposed()
 }
 
 // RetryPendingTaxCommit recovers the orphan state where CommitTax created the

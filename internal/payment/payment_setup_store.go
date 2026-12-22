@@ -9,8 +9,8 @@ import (
 
 // PaymentSetupStore persists Stripe customer/payment method data.
 type PaymentSetupStore interface {
-	UpsertPaymentSetup(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup) (domain.CustomerPaymentSetup, error)
-	// UpsertPaymentSetupAudited runs the caller-supplied audit emission on
+	// UpsertPaymentSetupAudited stores the customer's Stripe customer id, and
+	// runs the caller-supplied audit emission on
 	// the same tx as the persisted mapping write (ADR-090) — used by the
 	// checkout.session.completed flip so the webhook's only durable
 	// mutation carries its evidence atomically.

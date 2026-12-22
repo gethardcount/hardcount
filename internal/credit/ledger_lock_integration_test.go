@@ -53,7 +53,7 @@ func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 		{"deduction", false, func(r *returnRig, cust string) ledgerWrite {
 			r.grant(cust, 1000, nil, "")
 			return ledgerWrite{balance: 700, write: func() error {
-				_, err := r.store.AdjustAtomic(r.ctx, r.tenantID, cust, "USD", "deduction", -300)
+				_, err := r.store.AdjustAtomicAudited(r.ctx, r.tenantID, cust, "USD", "deduction", -300, nil)
 				return err
 			}}
 		}},

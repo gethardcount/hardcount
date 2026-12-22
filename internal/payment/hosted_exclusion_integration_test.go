@@ -148,14 +148,14 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 		if err != nil || !held.Held() {
 			t.Fatalf("take the hold: held=%v err=%v", held.Held(), err)
 		}
-		if _, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+		if _, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 			t.Fatalf("err = %v, want ErrChargeInFlight", err)
 		}
 		// Negative control: the charge finished and released the hold.
 		if err := invoices.ReleaseChargeHold(ctx, tenantID, invID, held); err != nil {
 			t.Fatalf("release: %v", err)
 		}
-		if _, winner, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, 5000, "USD", false, nil); err != nil || !winner {
+		if _, winner, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil); err != nil || !winner {
 			t.Fatalf("after release: winner=%v err=%v", winner, err)
 		}
 	})
@@ -163,7 +163,7 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 	t.Run("a paid session not recorded yet", func(t *testing.T) {
 		invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 5000)
 		seedHostedRow(t, db, ctx, tenantID, invID, hostedRow{status: "completed", recorded: true, created: -20 * time.Minute, expires: ahead(40 * time.Minute)})
-		if _, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+		if _, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 			t.Fatalf("err = %v, want ErrChargeInFlight", err)
 		}
 	})
@@ -171,14 +171,14 @@ func TestClaimOpen_RefusedWhileHardcountChargesOrAfterAnUnrecordedPayment(t *tes
 	t.Run("an expired unpaid session does not refuse", func(t *testing.T) {
 		invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 5000)
 		seedHostedRow(t, db, ctx, tenantID, invID, hostedRow{status: "expired", recorded: true, created: -2 * time.Hour, expires: ago(time.Hour)})
-		if _, winner, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, 5000, "USD", false, nil); err != nil || !winner {
+		if _, winner, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil); err != nil || !winner {
 			t.Fatalf("winner=%v err=%v", winner, err)
 		}
 	})
 
 	t.Run("claim returns its creation time", func(t *testing.T) {
 		invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 5000)
-		c, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, 5000, "USD", false, nil)
+		c, _, err := sessions.ClaimOpenAudited(ctx, tenantID, invID, "USD", false, nil)
 		if err != nil {
 			t.Fatalf("claim: %v", err)
 		}
@@ -314,7 +314,7 @@ func TestFillSession_ReportsAReplacedClaim(t *testing.T) {
 	exp := time.Now().Add(time.Hour)
 
 	live := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 5000)
-	c, _, err := sessions.ClaimOpenAudited(ctx, tenantID, live, 5000, "USD", false, nil)
+	c, _, err := sessions.ClaimOpenAudited(ctx, tenantID, live, "USD", false, nil)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestFillSession_ReportsAReplacedClaim(t *testing.T) {
 	}
 
 	replaced := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 5000)
-	c2, _, err := sessions.ClaimOpenAudited(ctx, tenantID, replaced, 5000, "USD", false, nil)
+	c2, _, err := sessions.ClaimOpenAudited(ctx, tenantID, replaced, "USD", false, nil)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
