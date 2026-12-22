@@ -817,10 +817,8 @@ func (s *Service) unusedCreditRefundPrecheck(ctx context.Context, tenantID strin
 // planUnusedCreditRefundTx got: the grant it read, whether the bank won a
 // dispute on the payment (lost), the room the payment's documents leave, and
 // the credit it takes back (taken) for its cash. cash always fits the card,
-// unless lost: a top-up is paid in full by one payment, and no note refunds
-// the card more than its total, so the card has at least room left. haveRoom
-// says room was worked out: before that, room 0 would read as a payment
-// returned in full.
+// unless lost (documentsRoom). haveRoom says room was worked out: before that,
+// room 0 would read as a payment returned in full.
 type unusedCreditRefundPlan struct {
 	hold        topupHold
 	lost        bool
@@ -852,11 +850,11 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 		return plan, errs.InvalidState(fmt.Sprintf(
 			"Invoice %s draws this credit at the next collection pass; try again once that pass has run.", number))
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	stripeCents, err := s.store.StripeRefundsWithNoNoteTx(ctx, tx, inv.ID, "")
 	if err != nil {
 		return plan, err
 	}
-	if plan.room, err = documentsRoom(inv, existing, card); err != nil {
+	if plan.room, err = documentsRoom(inv, existing, stripeCents); err != nil {
 		return plan, err
 	}
 	plan.haveRoom = true

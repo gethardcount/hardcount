@@ -75,8 +75,9 @@ func TestSpecEnumsMatchColumnChecks(t *testing.T) {
 		var check []string
 		for _, m := range literal.FindAllStringSubmatch(def, -1) {
 			// '' is "not set", which the spec says by leaving the field out
-			// (invoice_stripe_refunds.review_reason).
-			if m[1] == "" {
+			// (invoice_stripe_refunds.review_reason). exceeds_card_refundable
+			// is allowed only for a server of the release before 00321.
+			if m[1] == "" || m[1] == "exceeds_card_refundable" {
 				continue
 			}
 			check = append(check, m[1])

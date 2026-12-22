@@ -191,7 +191,7 @@ func TestStripeRefundRow_Conditions(t *testing.T) {
 		err := r.onTx(t, func(tx *sql.Tx) error {
 			_, err := store.DecideStripeRefundTx(r.ctx, tx, before.ID, domain.StripeRefundSnapshot{
 				StripeEventID: "evt_second_decision", EventAt: at.Add(time.Minute), StripeRefundID: re, Status: domain.StripeRefundSucceeded,
-			}, domain.StripeRefundNeedsReview, domain.StripeRefundReviewExceedsCardRefundable, "")
+			}, domain.StripeRefundNeedsReview, domain.StripeRefundReviewExceedsCreditable, "")
 			return err
 		})
 		if err == nil {

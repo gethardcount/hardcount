@@ -90,8 +90,7 @@ them to use Hardcount.
   idempotency key.
 - **room**: What can still go back on an invoice's payment. The invoice's
   room is its total less what its credit notes, and the refunds made in
-  Stripe that no note holds, already returned (`documentsRoom`). The card's
-  is what the card payment has left to refund (`cardRoom`).
+  Stripe that no note holds, already returned (`documentsRoom`).
 - **take back (credit)**: What a credit note on a paid top-up does to the
   unused credit the returned money paid for: the credit leaves the
   customer's balance on the note's transaction (`topupHold.takes`).

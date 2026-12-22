@@ -621,8 +621,8 @@ func TestE2E_StripeRefund_PartialRefunds(t *testing.T) {
 			flagged = r
 		}
 	}
-	if flowStr(flagged, "outcome") != "needs_review" || flowStr(flagged, "review_reason") != "exceeds_card_refundable" {
-		t.Errorf("refund beyond the payment = %v, want needs_review exceeds_card_refundable", flagged)
+	if flowStr(flagged, "outcome") != "needs_review" || flowStr(flagged, "review_reason") != "exceeds_creditable" {
+		t.Errorf("refund beyond the payment = %v, want needs_review exceeds_creditable", flagged)
 	}
 	if att := flowObj(f.invoice(invID), "attention"); flowStr(att, "reason") != "refunded_in_stripe" || flowStr(att, "severity") != "warning" {
 		t.Errorf("attention = %v, want warning refunded_in_stripe", att)

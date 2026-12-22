@@ -61,7 +61,7 @@ test('a refund on an invoice that is not paid can be recorded only once it is pa
 })
 
 test('refunds the server refuses to record offer Dismiss only', () => {
-  for (const review_reason of ['exceeds_card_refundable', 'exceeds_creditable', 'currency_mismatch']) {
+  for (const review_reason of ['exceeds_creditable', 'currency_mismatch']) {
     assert.deepEqual(stripeRefundChoices(refund({ review_reason }), paid, [failedNote()]), { attachTo: [], record: false, dismiss: true }, review_reason)
   }
 })

@@ -6108,7 +6108,7 @@ components:
             outside Hardcount.
         review_reason:
           type: string
-          enum: [invoice_not_paid, currency_mismatch, seen_late, credit_note_refund_failed, exceeds_card_refundable, exceeds_creditable, credit_note_not_written]
+          enum: [invoice_not_paid, currency_mismatch, seen_late, credit_note_refund_failed, exceeds_creditable, credit_note_not_written]
           description: |
             Why a refund of the invoice's own payment was flagged instead of
             recorded. Set for `needs_review` and `dismissed`, and kept when

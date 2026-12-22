@@ -40,10 +40,9 @@ func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 	}
 }
 
-// A refund the operator records must fit what the invoice's documents leave
-// and what its card payment has left to refund. Each refusal names the refund
-// and says what is left; a note whose own card refund failed still counts,
-// and the refusal then says how that ends.
+// A refund the operator records must fit what the invoice's documents leave.
+// Each refusal names the refund and says what is left; a note whose own card
+// refund failed still counts, and the refusal then says how that ends.
 func TestLinkedRefundFits(t *testing.T) {
 	failed := []domain.CreditNote{{CreditNoteNumber: "CN-F", Status: domain.CreditNoteIssued, TotalCents: 6000, RefundAmountCents: 6000, RefundStatus: domain.RefundFailed}}
 	noted := []domain.CreditNote{{Status: domain.CreditNoteIssued, TotalCents: 5000, OutOfBandAmountCents: 5000}}
@@ -51,20 +50,18 @@ func TestLinkedRefundFits(t *testing.T) {
 		name   string
 		amount int64
 		notes  []domain.CreditNote
-		card   cardRoom
+		stripe int64    // refunds made in Stripe that no note holds
 		want   []string // in the refusal; none: it fits
 	}{
-		{name: "all that is left", amount: 4000, notes: noted, card: cardRoom{CardRefunds: CardRefunds{StripeCents: 1000}, refundable: 9000}},
-		{name: "a cent over the documents", amount: 4001, notes: noted, card: cardRoom{CardRefunds: CardRefunds{StripeCents: 1000}, refundable: 9000},
+		{name: "all that is left", amount: 4000, notes: noted, stripe: 1000},
+		{name: "a cent over the documents", amount: 4001, notes: noted, stripe: 1000,
 			want: []string{"($40.01)", "left to credit ($40.00)", "$50.00 already credited by credit notes", "$10.00 by refunds made in Stripe"}},
-		{name: "a cent over the card", amount: 3001, card: cardRoom{CardRefunds: CardRefunds{NotesCents: 1000}, refundable: 3000},
-			want: []string{"($30.01)", "left to refund ($30.00)", "$10.00 already refunded by credit notes"}},
-		{name: "beside a failed card refund", amount: 6000, notes: failed, card: cardRoom{CardRefunds: CardRefunds{NotesCents: 6000}, refundable: 4000},
+		{name: "beside a failed card refund", amount: 6000, notes: failed,
 			want: []string{"left to credit ($40.00)", "Credit note CN-F counts here although its card refund failed."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := domain.Invoice{TotalAmountCents: 10000, AmountPaidCents: 10000, Currency: "USD"}
-			err := linkedRefundFits(inv, tc.amount, tc.notes, tc.card)
+			err := linkedRefundFits(inv, tc.amount, tc.notes, tc.stripe)
 			if len(tc.want) == 0 {
 				if err != nil {
 					t.Fatalf("err = %v, want it to fit", err)

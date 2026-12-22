@@ -99,16 +99,9 @@ func (m *memStore) InvoiceTaxRecordTx(_ context.Context, _ *sql.Tx, invoiceID st
 	return rec, nil
 }
 
-// CardRefundsTx sums the in-memory notes' card refunds by the one
-// definition's first column; the double records no refunds made in Stripe.
-func (m *memStore) CardRefundsTx(_ context.Context, _ *sql.Tx, invoiceID, _ string) (CardRefunds, error) {
-	var out CardRefunds
-	for _, cn := range m.notes {
-		if cn.InvoiceID == invoiceID && cn.Status != domain.CreditNoteVoided {
-			out.NotesCents += cn.RefundAmountCents
-		}
-	}
-	return out, nil
+// StripeRefundsWithNoNoteTx is 0: the double records no refunds made in Stripe.
+func (m *memStore) StripeRefundsWithNoNoteTx(context.Context, *sql.Tx, string, string) (int64, error) {
+	return 0, nil
 }
 
 func (m *memStore) Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error) {

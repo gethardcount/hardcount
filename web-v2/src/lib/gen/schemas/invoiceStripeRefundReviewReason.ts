@@ -29,7 +29,6 @@ export const InvoiceStripeRefundReviewReason = {
   currency_mismatch: 'currency_mismatch',
   seen_late: 'seen_late',
   credit_note_refund_failed: 'credit_note_refund_failed',
-  exceeds_card_refundable: 'exceeds_card_refundable',
   exceeds_creditable: 'exceeds_creditable',
   credit_note_not_written: 'credit_note_not_written',
 } as const;

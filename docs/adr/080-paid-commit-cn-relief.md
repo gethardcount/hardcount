@@ -195,7 +195,9 @@ refund at face (over-refund); charging consumption at face under-refunds.
   not spent (`dispute_loss_unrecorded`): record-loss writes it first. After
   a loss nothing goes to the card, and relief says to record the rest as out
   of band when it was paid back another way.
-- **One card-refundable figure** (`domain.CardRefundsSQL`) for relief, an
+- **One card-refundable figure** *(since 2026-12-23 only the doctor check
+  reads it: [ADR-134](134-refunds-made-in-stripe-are-recorded.md#amendment-2026-12-23-the-card-cap-is-gone))*
+  (`domain.CardRefundsSQL`) for relief, an
   ordinary note's create, the Stripe-refund recorder and the doctor check:
   what the card paid, less the card refunds of notes not voided (failed ones
   too), less refunds made in Stripe that no note holds and that moved or may

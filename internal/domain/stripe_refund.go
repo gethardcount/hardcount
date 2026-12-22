@@ -101,7 +101,8 @@ const (
 
 // StripeRefundReviewReason says why a refund of the invoice's own payment was
 // flagged instead of recorded as a credit note (ADR-134). The column's CHECK
-// lists the same values.
+// lists the same values, and exceeds_card_refundable, which nothing writes now
+// (migration 00321).
 type StripeRefundReviewReason string
 
 const (
@@ -123,13 +124,9 @@ const (
 	// dismisses it. While it is flagged, Retry refund and "returned another
 	// way" on the invoice's notes are refused.
 	StripeRefundReviewCreditNoteRefundFailed StripeRefundReviewReason = "credit_note_refund_failed"
-	// StripeRefundReviewExceedsCardRefundable: the refund is more than the
-	// card payment has left to refund after the credit notes already on the
-	// invoice.
-	StripeRefundReviewExceedsCardRefundable StripeRefundReviewReason = "exceeds_card_refundable"
 	// StripeRefundReviewExceedsCreditable: the refund is more than the
-	// invoice has left to credit, because an earlier credit note already gave
-	// part of it back another way.
+	// invoice's credit notes, and the other refunds made in Stripe that no note
+	// holds, leave to credit.
 	StripeRefundReviewExceedsCreditable StripeRefundReviewReason = "exceeds_creditable"
 	// StripeRefundReviewCreditNoteNotWritten: the refund passed every check,
 	// but its credit note on a top-up is not written yet: the customer's

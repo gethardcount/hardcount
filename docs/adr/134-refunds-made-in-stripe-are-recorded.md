@@ -1,7 +1,7 @@
 # ADR-134: Refunds made in Stripe are recorded as credit notes, or flagged
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, and a foreign refund is acknowledged at once, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note))
+**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, and a foreign refund is acknowledged at once, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note); amended 2026-12-23: a refund is not compared with what the card has left, see the [amendment](#amendment-2026-12-23-the-card-cap-is-gone))
 
 ## Summary
 
@@ -195,3 +195,21 @@ marked paid still waits those 15 minutes.
 A refund with no PaymentIntent and no `hardcount_cn_id` is acknowledged at once
 too, when no credit note holds its id. Hardcount charges only through
 PaymentIntents, so it is not a refund of a Hardcount payment.
+
+## Amendment 2026-12-23: the card cap is gone
+
+A refund made in Stripe is checked against one amount: what the invoice's
+credit notes, and the other refunds made in Stripe that no note holds, leave to
+credit. The card cap of decision 4 is gone, with its review reason
+`exceeds_card_refundable`. Migration 00321 turns that reason into
+`exceeds_creditable`.
+
+The card cap could not refuse anything the other cap allowed. One payment by
+card pays an invoice's whole total, and a note's card refund is within the
+note's total, so the card always has at least as much left. The refund has also
+happened already: Stripe held it to what was paid.
+
+One case changes. A release before v0.13.0 could pay an invoice partly with
+credit and the rest by card. On it, a refund can be more than the records leave
+on the card and still fit the invoice, when a credit note's own card refund is
+not settled. It is now recorded, where it was flagged: the money went back.

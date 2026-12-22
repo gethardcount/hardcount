@@ -286,7 +286,7 @@ func TestTopupStripeRefund_PendingThenFailedTakesNothing(t *testing.T) {
 // TestTopupStripeRefund_FlaggedAsOnAnyInvoice: a refund made in Stripe on a
 // top-up that fails a check is flagged for the operator, as on any invoice,
 // and takes no credit back: one that may replace an unused credit refund's
-// failed card refund (rule 7), and one larger than the card has left
+// failed card refund (rule 7), and one larger than the payment has left
 // (rule 8).
 func TestTopupStripeRefund_FlaggedAsOnAnyInvoice(t *testing.T) {
 	for _, tc := range []struct {
@@ -297,7 +297,7 @@ func TestTopupStripeRefund_FlaggedAsOnAnyInvoice(t *testing.T) {
 		want   domain.StripeRefundReviewReason
 	}{
 		{"an unused credit refund's card refund failed", creditnote.UnusedCreditRefundInput{CreditCents: 2000}, true, 1800, domain.StripeRefundReviewCreditNoteRefundFailed},
-		{"more than the card has left", creditnote.UnusedCreditRefundInput{CreditCents: 6000}, false, 4000, domain.StripeRefundReviewExceedsCardRefundable},
+		{"more than the payment has left", creditnote.UnusedCreditRefundInput{CreditCents: 6000}, false, 4000, domain.StripeRefundReviewExceedsCreditable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOutsideRig(t, "Outside Flagged "+tc.name)

@@ -286,7 +286,7 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 	{
 		Name:   "card_refunds_exceed_paid",
 		Domain: "credit-notes",
-		Why:    "an invoice's card refunds add up to more than the card paid, by the one definition the credit-note caps use: the card refunds of its credit notes not voided (failed ones too, since a retry may send them), plus the refunds made in Stripe of the same payment that moved or may move money and that no note holds. Either the customer was refunded twice, or a retry would refund them twice: compare the refunds of the payment in Stripe with the invoice's credit notes, and attach a refund made in Stripe to the note whose refund it replaced",
+		Why:    "an invoice's card refunds add up to more than the card paid: the card refunds of its credit notes not voided (failed ones too, since a retry may send them), plus the refunds made in Stripe of the same payment that moved or may move money and that no note holds. Either the customer was refunded twice, or a retry would refund them twice: compare the refunds of the payment in Stripe with the invoice's credit notes, and attach a refund made in Stripe to the note whose refund it replaced",
 		SQL: `SELECT i.id, i.tenant_id, i.invoice_number, i.amount_paid_cents, c.notes_cents, c.stripe_cents
 		FROM invoices i
 		CROSS JOIN LATERAL (SELECT ` + domain.CardRefundsSQL("i", "NULL") + `) c
