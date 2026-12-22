@@ -38,7 +38,9 @@ func splitNote(inv domain.Invoice, rec domain.InvoiceTaxRecord, total int64, exi
 // returnsTheRest reports whether a note of total gives back all that is left
 // of inv's sale. It never does after a lost dispute's note (ADR-080's
 // 2026-12-09 amendment): that note reverses no tax, so the tax left over is
-// not this note's to take.
+// not this note's to take. A refund made in Stripe that no note holds is not
+// counted for the same reason: no note reversed its tax, so the note that
+// returns everything else takes only its own share.
 func returnsTheRest(inv domain.Invoice, total int64, existing []domain.CreditNote) (bool, error) {
 	existingTotal, _, err := noteSums(inv.ID, existing)
 	if err != nil {
