@@ -355,6 +355,25 @@ func TestMapPayload_KeyShape(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a type billed before 2026-10-22 keeps an id of 249 characters and hashes one of 250", func(t *testing.T) {
+		// Hashing an id of 249 or fewer would change keys already stored, and
+		// a resend of such a call would bill twice. "é" is one character and
+		// two bytes: the limit counts characters, as the key check does.
+		for ct := range billedByIDBefore {
+			for _, char := range []string{"i", "é"} {
+				p := base
+				p.CallType, p.CompletionTokens = ct, 0
+				p.ID = strings.Repeat(char, 249)
+				if got := keys(t, p)[0]; got != p.ID+":input" {
+					t.Errorf("%s, 249 of %q: key %q, want the id whole", ct, char, got)
+				}
+				p.ID += char
+				if got := keys(t, p)[0]; !strings.HasPrefix(got, "sha256-") {
+					t.Errorf("%s, 250 of %q: key %q, want a sha256- key", ct, char, got)
+				}
+			}
+		}
+	})
 	t.Run("embeddings keep the id LiteLLM sent (open decision D8)", func(t *testing.T) {
 		// LiteLLM 1.83.9 gives an embedding record the client's
 		// x-litellm-call-id; both captured calls carry it.

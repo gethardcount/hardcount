@@ -546,8 +546,9 @@ none of them. Each event is dated with the time the call ended.
 `<call>` is LiteLLM's call ID, the same ID as the call's row in
 LiteLLM's spend log, so a replay from that log counts each call once.
 When the ID is longer than 240 characters (a `/v1/responses` ID can be
-over 400), `<call>` is `sha256-` followed by the ID's SHA-256 in hex; chat
-completion, text completion and embedding IDs are never changed. On a
+over 400), `<call>` is `sha256-` followed by the ID's SHA-256 in hex. For
+chat completions, text completions and embeddings, that starts at 250
+characters. On a
 streamed `/v1/messages` call LiteLLM uses the client's `x-litellm-call-id`
 header as the call ID. Two calls that send the same value count once in
 Hardcount, as in LiteLLM's spend log, so don't reuse that header.
