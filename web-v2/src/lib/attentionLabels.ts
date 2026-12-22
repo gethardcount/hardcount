@@ -30,12 +30,13 @@ const REASON_LABELS: Record<string, string> = {
 }
 
 // attentionFilterLabel names the invoice list's attention filter
-// (?attention=), which Home's top-up lines open. Null for a value the list
+// (?attention=), which Home's lines open. Null for a value the list
 // does not know.
 export function attentionFilterLabel(value: string): string | null {
   switch (value) {
     case 'dispute_open': return 'Top-up payment disputed'
     case 'outside_return_unrecorded': return 'Refund made in Stripe not recorded'
+    case 'payment_to_refund': return 'Payment to refund in Stripe'
     default: return null
   }
 }

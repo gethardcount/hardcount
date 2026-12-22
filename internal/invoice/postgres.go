@@ -2423,6 +2423,27 @@ func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id stri
 // outside any lock. One read for a list page; invoices with no live hold are
 // absent. Display only, never a gate.
 func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error) {
+	held, err := s.invoicesMatching(ctx, tenantID, invoiceIDs, domain.ChargeHoldLiveSQL("invoices"))
+	if err != nil {
+		return nil, fmt.Errorf("charges held: %w", err)
+	}
+	return held, nil
+}
+
+// PaymentsToRefund reports which of the invoices have a payment to refund in
+// Stripe (domain.PaymentToRefundSQL); the others are absent. One read for a
+// list page.
+func (s *PostgresStore) PaymentsToRefund(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error) {
+	out, err := s.invoicesMatching(ctx, tenantID, invoiceIDs, domain.PaymentToRefundSQL("invoices"))
+	if err != nil {
+		return nil, fmt.Errorf("payments to refund: %w", err)
+	}
+	return out, nil
+}
+
+// invoicesMatching returns the ids, of invoiceIDs, whose invoice matches the
+// SQL predicate, a constant from package domain.
+func (s *PostgresStore) invoicesMatching(ctx context.Context, tenantID string, invoiceIDs []string, predicate string) (map[string]bool, error) {
 	out := make(map[string]bool, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {
 		return out, nil
@@ -2432,10 +2453,9 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 		return nil, err
 	}
 	defer postgres.Rollback(tx)
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM invoices WHERE id = ANY($1::text[]) AND `+domain.ChargeHoldLiveSQL("invoices"), invoiceIDs)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM invoices WHERE id = ANY($1::text[]) AND `+predicate, invoiceIDs)
 	if err != nil {
-		return nil, fmt.Errorf("charges held: %w", err)
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -3420,6 +3440,8 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND EXISTS (
 			SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
 			  AND r.outcome = 'needs_review'))`)
+	case AttentionPaymentToRefund:
+		clauses = append(clauses, domain.PaymentToRefundSQL("invoices"))
 	}
 	if len(f.IDs) > 0 {
 		// ids=... filter — same shape as customer.ListFilter.IDs.

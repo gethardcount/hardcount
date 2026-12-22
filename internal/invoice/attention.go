@@ -104,6 +104,13 @@ type attentionContext struct {
 	// service reads it for failed invoices only.
 	RetryBlockingDeclineCode string
 
+	// AnomalyReturned: the payment anomaly was money to give back, and the
+	// customer has all of it (domain.PaymentToRefundSQL), so its notice goes
+	// and the next in order shows. The invoice service reads it only for such
+	// an anomaly (domain.Invoice.HasPaymentToReturn). A read error leaves it
+	// false: the notice stays.
+	AnomalyReturned bool
+
 	// LostDispute is a dispute on one of this invoice's payments that closed
 	// as lost (#979), the newest one when there are several; nil when none
 	// did. The invoice service reads it for every non-draft invoice, from the
@@ -162,8 +169,8 @@ func docURL(slug string) string {
 // one reason, highest urgency first. Its first matching branch wins, in this
 // order:
 //
-//  1. a payment anomaly (a lost dispute or a flagged refund made in Stripe
-//     rewrites its words);
+//  1. a payment anomaly, unless the customer has that money back (a lost
+//     dispute or a flagged refund made in Stripe rewrites its words);
 //  2. a lost dispute while its notice is Critical (on an ordinary invoice,
 //     or on a top-up whose loss no credit note records);
 //  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
@@ -197,7 +204,7 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	// A lost dispute on the same invoice changes what the anomaly asks for:
 	// the bank already gave one payment back, so "refund the extra charge"
 	// could return the customer's money twice (#1287 review).
-	if inv.PaymentAnomalyKind != "" {
+	if inv.PaymentAnomalyKind != "" && !atc.AnomalyReturned {
 		att := classifyPaymentAnomaly(inv)
 		if atc.LostDispute != nil {
 			att = withLostDispute(att, *atc.LostDispute)

@@ -35,7 +35,8 @@
  * - `payment_anomaly`: money does not reconcile: a double charge, a
  *   captured amount that differs from the amount booked, a payment in
  *   another currency, or a payment on a voided invoice. Shown even on
- *   paid and voided invoices.
+ *   paid and voided invoices. A double charge, or a payment on a voided
+ *   invoice, clears once that payment is refunded in full in Stripe.
  * - `payment_processing`: a payment may be in progress. Its `code`
  *   names the case: `payment.page_open`, the customer has the
  *   hosted payment page open; `payment.charge_held`, a retry of a

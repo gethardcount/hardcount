@@ -1569,7 +1569,8 @@ components:
         - `payment_anomaly`: money does not reconcile: a double charge, a
           captured amount that differs from the amount booked, a payment in
           another currency, or a payment on a voided invoice. Shown even on
-          paid and voided invoices.
+          paid and voided invoices. A double charge, or a payment on a voided
+          invoice, clears once that payment is refunded in full in Stripe.
         - `payment_processing`: a payment may be in progress. Its `code`
           names the case: `payment.page_open`, the customer has the
           hosted payment page open; `payment.charge_held`, a retry of a
@@ -16136,9 +16137,14 @@ paths:
             `outside_return_unrecorded`: a paid top-up with money returned
             outside Hardcount that no credit note records: a refund made in
             Stripe flagged for review, whatever the reason.
+            `payment_to_refund`: an invoice with a second payment
+            (`payment.duplicate_charge`), or a payment that arrived after it
+            was voided (`payment.received_on_voided_invoice`), that is not
+            refunded in full in Stripe yet. One the customer's bank took back
+            in a lost dispute is left out.
           schema:
             type: string
-            enum: [dispute_open, outside_return_unrecorded]
+            enum: [dispute_open, outside_return_unrecorded, payment_to_refund]
         - name: ids
           in: query
           description: Comma-separated invoice IDs to fetch exactly.

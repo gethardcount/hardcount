@@ -140,6 +140,10 @@ func (m *memStore) ChargeHoldStateOf(_ context.Context, _, _ string) (domain.Cha
 	return domain.ChargeHoldNone, nil
 }
 
+func (m *memStore) PaymentsToRefund(context.Context, string, []string) (map[string]bool, error) {
+	return nil, nil
+}
+
 func (m *memStore) ChargesHeld(context.Context, string, []string) (map[string]bool, error) {
 	return map[string]bool{}, nil
 }

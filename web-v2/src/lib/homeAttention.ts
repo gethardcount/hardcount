@@ -25,6 +25,9 @@ export const ATTENTION_LISTS = {
   // taken back credit for that money.
   disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
   unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
+  // Invoices the customer paid twice, or paid after they were voided, where
+  // the extra payment is not refunded in Stripe yet.
+  paymentsToRefund: { query: 'attention=payment_to_refund', to: '/invoices?attention=payment_to_refund' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
   open: { query: 'status=finalized', to: '/invoices?status=finalized' },
   // Active customers with no plan: their usage is recorded but not billed.
@@ -41,6 +44,7 @@ export interface AttentionCounts {
   lowOnCredit?: number
   disputedTopups?: number
   unrecordedReturns?: number
+  paymentsToRefund?: number
   failed?: number
   open?: number
   noPlan?: number
@@ -86,6 +90,13 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
       severity: 'danger',
       text: `${plural(c.unrecordedReturns, 'top-up has', 'top-ups have')} a refund made in Stripe not recorded yet`,
       to: ATTENTION_LISTS.unrecordedReturns.to,
+    })
+  }
+  if (c.paymentsToRefund) {
+    lines.push({
+      severity: 'danger',
+      text: `${plural(c.paymentsToRefund, 'invoice has', 'invoices have')} a payment to refund in Stripe`,
+      to: ATTENTION_LISTS.paymentsToRefund.to,
     })
   }
   if (c.failed) {

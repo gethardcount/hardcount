@@ -18,4 +18,5 @@ export type ListInvoicesAttention = typeof ListInvoicesAttention[keyof typeof Li
 export const ListInvoicesAttention = {
   dispute_open: 'dispute_open',
   outside_return_unrecorded: 'outside_return_unrecorded',
+  payment_to_refund: 'payment_to_refund',
 } as const;
