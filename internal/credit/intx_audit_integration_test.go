@@ -102,7 +102,7 @@ func TestCreditAudit_SharedFate(t *testing.T) {
 		svc := credit.NewService(store)
 		svc.SetAuditLogger(logger)
 
-		// Deduct more than the balance — AdjustAtomic fails inside the tx
+		// Deduct more than the balance — AdjustAtomicAudited fails inside the tx
 		// AFTER the emission hook site would run on success.
 		_, err := svc.Adjust(ctx, tenantID, credit.AdjustInput{
 			Currency:   "USD",

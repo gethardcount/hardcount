@@ -200,7 +200,7 @@ func TestApplyToInvoiceAtomic_DriftIsCappedNotNegative(t *testing.T) {
 
 	// Inject UNATTRIBUTED drift: a raw -$70 ledger row with NO block
 	// attribution (consumed_cents untouched) — the legacy/0092 state the cap
-	// defends against. The public AdjustAtomic path can no longer create this
+	// defends against. The public AdjustAtomicAudited path can no longer create this
 	// (it FIFO-drains blocks); we go around it with a direct INSERT. Balance
 	// SUM drops to 3000 while the block still shows 10000 remaining. Inserted
 	// via TxTenant so the set_livemode trigger derives livemode from the

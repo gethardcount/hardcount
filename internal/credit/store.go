@@ -10,7 +10,7 @@ import (
 
 type Store interface {
 	AppendEntry(ctx context.Context, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, error)
-	// AppendEntryAudited / AdjustAtomicAudited run the caller-supplied audit
+	// AppendEntryAudited and AdjustAtomicAudited run the caller-supplied audit
 	// emission on the SAME transaction as the ledger write (ADR-090 in-tx
 	// emission): ledger row and audit row commit or roll back together. The
 	// service builds the emission closure (it owns audit-row content); the
@@ -18,6 +18,12 @@ type Store interface {
 	// receives the persisted entry so the audit row can reference the
 	// store-assigned id. nil emit = unaudited write.
 	AppendEntryAudited(ctx context.Context, tenantID string, entry domain.CreditLedgerEntry, emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error) (domain.CreditLedgerEntry, error)
+	// AdjustAtomicAudited appends a manual adjustment entry in `currency` with the
+	// balance check performed inside the same locked tx. Closes the TOCTOU
+	// race where two concurrent deductions each observe the current balance,
+	// each pass the "balance + amount >= 0" check, and both commit —
+	// overdrafting the ledger. A deduction larger than the balance in that
+	// currency is refused (errs.Invalid on amount_cents).
 	AdjustAtomicAudited(ctx context.Context, tenantID, customerID, currency, description string, amountCents int64, emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error) (domain.CreditLedgerEntry, error)
 	// ListGrantSummaries returns the customer's positive blocks with
 	// per-block remaining (amount - consumed) — the commit/promo burndown
@@ -35,14 +41,6 @@ type Store interface {
 	// updated_at; zero means clock.Now(ctx). The ledger's usage entry is
 	// dated when it is written, no earlier than the customer's newest entry.
 	ApplyToInvoiceAtomic(ctx context.Context, tenantID, customerID, invoiceID, invoiceDesc string, invoiceAmountCents int64, at time.Time) (int64, error)
-
-	// AdjustAtomic appends a manual adjustment entry in `currency` with the
-	// balance check performed inside the same locked tx. Closes the TOCTOU
-	// race where two concurrent deductions each observe the current balance,
-	// each pass the "balance + amount >= 0" check, and both commit —
-	// overdrafting the ledger. A deduction larger than the balance in that
-	// currency is refused (errs.Invalid on amount_cents).
-	AdjustAtomic(ctx context.Context, tenantID, customerID, currency, description string, amountCents int64) (domain.CreditLedgerEntry, error)
 	// GetBalance returns one balance per currency the customer's ledger
 	// holds, ordered by currency; none for an empty ledger (ADR-129).
 	GetBalance(ctx context.Context, tenantID, customerID string) ([]domain.CreditBalance, error)

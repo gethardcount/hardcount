@@ -13,6 +13,11 @@ const (
 	CreditAdjustment CreditEntryType = "adjustment"
 )
 
+// MaxCreditGrantCents is the most credit one grant, one positive adjustment or
+// one top-up may add (ADR-078): 1,000,000.00 in the credit's currency. It
+// stops a mistyped amount.
+const MaxCreditGrantCents = 100_000_000
+
 // CreditLedgerEntry is one row of a customer's credit ledger.
 type CreditLedgerEntry struct {
 	ID         string          `json:"id"`

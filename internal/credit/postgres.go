@@ -471,7 +471,7 @@ func oneRowUpdated(res sql.Result) error {
 	return nil
 }
 
-// AdjustAtomic inserts a manual adjustment entry while holding the
+// AdjustAtomicAudited inserts a manual adjustment entry while holding the
 // customer's credit lock, so the balance check and the insert see the same
 // balance. Without the lock, two concurrent deductions could each read the
 // full balance, each pass "balance + amount >= 0", and both commit — driving
@@ -486,16 +486,10 @@ func oneRowUpdated(res sql.Result) error {
 // + $80 grant remaining drift documented 2026-05-24. Positive adjustments
 // don't drain; they're themselves drainable by future operations because
 // ApplyToInvoiceAtomic now selects any positive entry, not only grants.
-func (s *PostgresStore) AdjustAtomic(
-	ctx context.Context, tenantID, customerID, currency, description string, amountCents int64,
-) (domain.CreditLedgerEntry, error) {
-	return s.AdjustAtomicAudited(ctx, tenantID, customerID, currency, description, amountCents, nil)
-}
-
-// AdjustAtomicAudited is AdjustAtomic with an in-tx audit emission hook —
-// same contract as AppendEntryAudited (ADR-090 shared fate). The balance
-// check, the drain and the entry are all in `currency` (ADR-129): a EUR
-// deduction draws only on EUR blocks.
+//
+// emit writes the audit row in the same transaction, as in AppendEntryAudited
+// (ADR-090). The balance check, the drain and the entry are all in `currency`
+// (ADR-129): a EUR deduction draws only on EUR blocks.
 func (s *PostgresStore) AdjustAtomicAudited(
 	ctx context.Context, tenantID, customerID, currency, description string, amountCents int64,
 	emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error,
@@ -628,7 +622,7 @@ func (s *PostgresStore) AdjustAtomicAudited(
 // legacy credits before free promo, the exact inversion this order exists
 // to prevent (panel-verified against live Postgres). Applies to BOTH
 // callers — drawdown (ApplyToInvoiceAtomic) AND clawback attribution
-// (AdjustAtomic) — promotional-first is intended for both. Skips blocks
+// (AdjustAtomicAudited) — promotional-first is intended for both. Skips blocks
 // past their expires_at — those will be retired by the expiry path;
 // draining them here would mask the retirement. A block is live at liveAt
 // when liveAt <= expires_at (ADR-071 §2, amended 2026-10-22): a grant valid
@@ -887,7 +881,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	//
 	// Cap the drain at the authoritative balance, NOT the sum of blocks'
 	// remaining-to-drain. In a clean ledger these are equal: every negative
-	// entry (clawback via AdjustAtomic, expiry) attributes to a block by
+	// entry (clawback via AdjustAtomicAudited, expiry) attributes to a block by
 	// bumping consumed_cents, so block-remaining stays in lockstep with the
 	// SUM(amount_cents) balance, and this cap is a no-op. The cap is a loud
 	// defensive guard against a *future* path that adds a negative entry

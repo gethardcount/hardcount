@@ -19,10 +19,6 @@ import (
 // customer purchases on (customer_topup_min_cents unset).
 const CustomerTopupOffCode = "customer_topup_off"
 
-// maxCommitGrantCents is the largest credit one top-up can grant: the credit
-// grant cap (ADR-078).
-const maxCommitGrantCents = 100_000_000
-
 // StartCustomerTopup makes a top-up the customer asked for from their cost
 // link: one line selling amountCents of credit at that price, in the
 // customer's currency, marked CustomerStarted. The customer pays it on its
@@ -46,8 +42,8 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 	if smallest := *ts.CustomerTopupMinCents; amountCents < smallest {
 		return domain.Invoice{}, errs.Invalid("amount_cents", "The smallest purchase is "+pdfdoc.FormatCents("", smallest)+".")
 	}
-	if amountCents > maxCommitGrantCents {
-		return domain.Invoice{}, errs.Invalid("amount_cents", "The largest purchase is "+pdfdoc.FormatCents("", maxCommitGrantCents)+".")
+	if amountCents > domain.MaxCreditGrantCents {
+		return domain.Invoice{}, errs.Invalid("amount_cents", "The largest purchase is "+pdfdoc.FormatCents("", domain.MaxCreditGrantCents)+".")
 	}
 
 	grant := amountCents

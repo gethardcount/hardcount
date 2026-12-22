@@ -550,7 +550,7 @@ func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 	}
 	if inv.Status == domain.InvoiceDraft {
 		rows := [][2]string{{"Status", "Draft — not issued"}}
-		if isOperatorComposed(inv) || inv.DueAt == nil {
+		if inv.OperatorComposed() || inv.DueAt == nil {
 			return append(rows, [2]string{"Due", draftDueTerms(inv.NetPaymentTermDays)})
 		}
 		return append(rows, [2]string{"Due Date", inv.DueAt.In(loc).Format("January 2, 2006")})

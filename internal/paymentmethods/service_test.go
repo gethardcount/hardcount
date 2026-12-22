@@ -253,12 +253,6 @@ type fakeSummary struct {
 	setup domain.CustomerPaymentSetup
 }
 
-func (f *fakeSummary) UpsertPaymentSetup(_ context.Context, _ string, ps domain.CustomerPaymentSetup) (domain.CustomerPaymentSetup, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.setup = ps
-	return ps, nil
-}
 func (f *fakeSummary) GetPaymentSetup(_ context.Context, _, _ string) (domain.CustomerPaymentSetup, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

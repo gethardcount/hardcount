@@ -47,7 +47,7 @@ func TestTopup_PastItsPayWindow_NoPaymentStarts(t *testing.T) {
 	if hold, err := r.invStore.ClaimManualCollect(r.ctx, r.tenantID, inv.ID); err != nil || hold.Held() {
 		t.Errorf("Collect's claim on day 61: %v, held %v; want refused", err, hold.Held())
 	}
-	if _, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, inv.AmountDueCents, "USD", false, nil); errs.Code(err) != domain.TopupTooOldCode {
+	if _, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil); errs.Code(err) != domain.TopupTooOldCode {
 		t.Errorf("hosted claim on day 61 = %v, want topup_too_old", err)
 	}
 	if _, err := r.invSvc.RecordOfflinePayment(r.ctx, r.tenantID, inv.ID, "Wire"); errs.Code(err) != domain.TopupTooOldCode {
@@ -76,7 +76,7 @@ func TestTopup_PaymentStartedOnDay59_SettlesOnDay61(t *testing.T) {
 			sessions := payment.NewCheckoutSessionStore(r.db)
 
 			r.madeAgo(t, inv.ID, "59 days")
-			claim, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, inv.AmountDueCents, "USD", false, nil)
+			claim, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil)
 			if err != nil {
 				t.Fatalf("hosted claim on day 59: %v", err)
 			}
@@ -93,7 +93,7 @@ func TestTopup_PaymentStartedOnDay59_SettlesOnDay61(t *testing.T) {
 				r.exec(t, `UPDATE checkout_sessions SET status = 'completed', updated_at = now() - interval '10 minutes' WHERE id = $1`, claim.ID)
 				// Pay again meanwhile answers that a payment is in progress,
 				// not that the offer expired.
-				if _, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, inv.AmountDueCents, "USD", false, nil); errs.Code(err) != "payment_in_progress" {
+				if _, _, err := sessions.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil); errs.Code(err) != "payment_in_progress" {
 					t.Errorf("hosted claim with the payment unrecorded = %v, want payment_in_progress", err)
 				}
 				rec := payment.NewReconciler(r.client, r.invStore, r.stripe, time.Second)

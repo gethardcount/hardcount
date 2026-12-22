@@ -32,13 +32,10 @@ var settingsPhonePattern = regexp.MustCompile(`^[\+\d\s\-\(\)]{7,20}$`)
 // maxTopupCreditValidDays caps topup_credit_valid_days at ten years.
 const maxTopupCreditValidDays = 3650
 
-// minCustomerTopupCents and maxCustomerTopupCents bound
-// customer_topup_min_cents. The top is the largest credit one top-up grants
-// (ADR-078), so a smallest purchase above it would refuse every purchase.
-const (
-	minCustomerTopupCents = 50
-	maxCustomerTopupCents = 100_000_000
-)
+// minCustomerTopupCents is the least customer_topup_min_cents may be. The most
+// is domain.MaxCreditGrantCents, the largest credit one top-up grants: a
+// smallest purchase above it would refuse every purchase.
+const minCustomerTopupCents = 50
 
 // brandColorPattern accepts the lowercase 7-char hex form (#rrggbb). Short
 // form (#rgb), uppercase, and alpha (#rrggbbaa) are rejected so we keep the
@@ -615,9 +612,9 @@ func validateSettings(ts *domain.TenantSettings) error {
 	// is Stripe's smallest charge in USD and EUR (docs.stripe.com/currencies).
 	// Below it no card could pay in those; a currency whose smallest is
 	// higher refuses at payment.
-	if m := ts.CustomerTopupMinCents; m != nil && (*m < minCustomerTopupCents || *m > maxCustomerTopupCents) {
+	if m := ts.CustomerTopupMinCents; m != nil && (*m < minCustomerTopupCents || *m > domain.MaxCreditGrantCents) {
 		return errs.Invalid("customer_topup_min_cents",
-			fmt.Sprintf("must be from %d to %d; leave it unset to stop customers buying credit from their link", minCustomerTopupCents, maxCustomerTopupCents))
+			fmt.Sprintf("must be from %d to %d; leave it unset to stop customers buying credit from their link", minCustomerTopupCents, domain.MaxCreditGrantCents))
 	}
 
 	// Canonical UPPERCASE before persisting — ValidateCurrency accepts

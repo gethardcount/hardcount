@@ -65,8 +65,8 @@ func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 // writing. When unwired (narrow unit tests) the read is skipped.
 func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
-// grantCapMessage refuses a credit inflow above 100,000,000 cents, the
-// fat-finger cap every grant path shares. The field counts cents, so the
+// grantCapMessage refuses a credit inflow above
+// domain.MaxCreditGrantCents. The field counts cents, so the
 // message names the cap in cents and in the currency's main unit; it said
 // "cannot exceed 1,000,000", which read as a hundredth of the cap.
 const grantCapMessage = "cannot exceed 100000000 (1,000,000.00 in that currency)"
@@ -135,7 +135,7 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	if input.AmountCents <= 0 {
 		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", "must be greater than 0")
 	}
-	if input.AmountCents > 100_000_000 { // $1M cap
+	if input.AmountCents > domain.MaxCreditGrantCents {
 		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", grantCapMessage)
 	}
 	desc := strings.TrimSpace(input.Description)
@@ -608,8 +608,8 @@ func (s *Service) Adjust(ctx context.Context, tenantID string, input AdjustInput
 	// Positive adjustments are grant-shaped credit inflows (drainable
 	// blocks), so they carry Grant's $1M fat-finger cap. Negative
 	// adjustments are naturally bounded by the balance check in
-	// AdjustAtomic — no cap needed there.
-	if input.AmountCents > 100_000_000 {
+	// AdjustAtomicAudited — no cap needed there.
+	if input.AmountCents > domain.MaxCreditGrantCents {
 		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", grantCapMessage)
 	}
 	desc := strings.TrimSpace(input.Description)

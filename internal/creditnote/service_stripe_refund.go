@@ -150,7 +150,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 	// one instant.
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
 
-	inv, err := s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, invoiceID)
+	inv, err := s.invoices.LockInvoiceRowTx(ctx, tx, tenantID, invoiceID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("lock invoice %s: %w", invoiceID, err)
 	}
@@ -822,7 +822,7 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 		return domain.CreditNote{}, fmt.Errorf("begin linked credit note tx: %w", err)
 	}
 	defer postgres.Rollback(tx)
-	inv, err := s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, input.InvoiceID)
+	inv, err := s.invoices.LockInvoiceRowTx(ctx, tx, tenantID, input.InvoiceID)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("lock invoice: %w", err)
 	}
@@ -973,7 +973,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 		return domain.CreditNote{}, err
 	}
 	defer postgres.Rollback(tx)
-	if _, err := s.invoices.LockForCreditNoteTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
+	if _, err := s.invoices.LockInvoiceRowTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, fmt.Errorf("lock invoice: %w", err)
 	}
 	if err := s.store.LockInvoiceTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {

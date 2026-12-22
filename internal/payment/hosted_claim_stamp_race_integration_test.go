@@ -75,7 +75,7 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	}
 	claimed := make(chan claimResult, 1)
 	go func() {
-		_, opened, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil)
+		_, opened, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, "USD", false, nil)
 		claimed <- claimResult{opened, err}
 	}()
 	var claim claimResult

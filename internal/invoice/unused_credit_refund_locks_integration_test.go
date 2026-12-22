@@ -50,8 +50,8 @@ type pausedInvoices struct {
 	p *pause
 }
 
-func (r pausedInvoices) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
-	inv, err := r.InvoiceReader.LockForCreditNoteTx(ctx, tx, tenantID, id)
+func (r pausedInvoices) LockInvoiceRowTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
+	inv, err := r.InvoiceReader.LockInvoiceRowTx(ctx, tx, tenantID, id)
 	if err == nil {
 		r.p.hold()
 	}

@@ -41,6 +41,7 @@ func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 	stripe := installStripeStub(t)
 	var mu sync.Mutex
 	opened, customers := 0, 0
+	var alreadyExpired string // the session Stripe expired before Hardcount asked
 	stripe.extra = func(call string, form url.Values) (int, string, bool) {
 		switch {
 		case call == "POST /v1/customers":
@@ -59,7 +60,12 @@ func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 				n, n, time.Now().Add(time.Hour).Unix()), true
 		case strings.HasPrefix(call, "POST /v1/checkout/sessions/") && strings.HasSuffix(call, "/expire"):
 			id := strings.TrimSuffix(strings.TrimPrefix(call, "POST /v1/checkout/sessions/"), "/expire")
+			if id == alreadyExpired {
+				return 400, `{"error":{"type":"invalid_request_error","message":"This Checkout Session is not in an expirable state."}}`, true
+			}
 			return 200, fmt.Sprintf(`{"id":%q,"object":"checkout.session","status":"expired"}`, id), true
+		case alreadyExpired != "" && call == "GET /v1/checkout/sessions/"+alreadyExpired:
+			return 200, fmt.Sprintf(`{"id":%q,"object":"checkout.session","status":"expired"}`, alreadyExpired), true
 		}
 		return 0, "", false
 	}
@@ -103,6 +109,23 @@ func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 		call("POST", "/v1/invoices/"+inv+"/record-payment", map[string]any{"note": "wire"}).want(t, 200, "record offline payment")
 		if n := expires(session); n != 1 {
 			t.Errorf("expire calls for %s = %d, want 1: the paid invoice's page would take a second payment", session, n)
+		}
+	})
+	// Stripe refuses to expire a page that has already expired. The page is
+	// read, and its row closes, so no later step asks Stripe about it again.
+	t.Run("a page already expired", func(t *testing.T) {
+		inv := newInvoice("late")
+		alreadyExpired = openPage(inv)
+		call("POST", "/v1/invoices/"+inv+"/record-payment", map[string]any{"note": "wire"}).want(t, 200, "record offline payment")
+		tx, err := db.BeginTx(t.Context(), postgres.TxBypass, "")
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer postgres.Rollback(tx)
+		var status string
+		if err := tx.QueryRowContext(t.Context(),
+			`SELECT status FROM checkout_sessions WHERE stripe_session_id = $1`, alreadyExpired).Scan(&status); err != nil || status != "expired" {
+			t.Errorf("the page's row is %q (err %v), want expired", status, err)
 		}
 	})
 }

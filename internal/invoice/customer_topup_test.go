@@ -73,7 +73,7 @@ func TestStartCustomerTopup_RefusesBeforeTheTaxCall(t *testing.T) {
 		{"Stripe not connected", on, false, true, 2000, errs.CodeOnlinePaymentUnavailable, "", "connected Stripe for test payments"},
 		{"no payment page address", on, true, false, 2000, errs.CodeOnlinePaymentUnavailable, "", "HOSTED_INVOICE_BASE_URL"},
 		{"under the smallest", on, true, true, 499, "", "amount_cents", "The smallest purchase is 5.00."},
-		{"over the grant cap", on, true, true, maxCommitGrantCents + 1, "", "amount_cents", "The largest purchase is 1,000,000.00."},
+		{"over the grant cap", on, true, true, domain.MaxCreditGrantCents + 1, "", "amount_cents", "The largest purchase is 1,000,000.00."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			taxer := &countingTaxer{}

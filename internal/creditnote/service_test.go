@@ -411,7 +411,7 @@ func (m *memInvoiceReader) Get(_ context.Context, tenantID, id string) (domain.I
 	return inv, nil
 }
 
-func (m *memInvoiceReader) LockForCreditNoteTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {
+func (m *memInvoiceReader) LockInvoiceRowTx(ctx context.Context, _ *sql.Tx, tenantID, id string) (domain.Invoice, error) {
 	return m.Get(ctx, tenantID, id)
 }
 
