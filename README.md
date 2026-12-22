@@ -30,7 +30,7 @@ It is one program with a dashboard, and needs Postgres and Redis. It is free and
 
 Teams that resell model access to their own customers through an LLM gateway, such as LiteLLM, and want to be paid before the tokens are used. One engineer can run it.
 
-Hardcount does that one job. It is not a general subscription billing system: a plan has no fixed fee, and usage is never charged to a card. [Is it right for you? →](#is-hardcount-right-for-you)
+Hardcount does that one job. It is not a general subscription billing system. A plan is the list of prices a customer pays for usage, and each customer needs one. It has no fixed fee, and usage is never charged to a card. [Is it right for you? →](#is-hardcount-right-for-you)
 
 ---
 
@@ -68,7 +68,7 @@ cd hardcount/deploy/compose
 ./quickstart.sh
 ```
 
-**You see:** "Hardcount is running.", then your dashboard address, email, password and a test API key. The password is shown only once; the script also saves the email, password and test key, and a live key, in `deploy/compose/quickstart-credentials.json`.
+**You see:** "Hardcount is running.", then your dashboard address, email, password and a test API key. The script also saves them, and a live key, in `deploy/compose/quickstart-credentials.json`.
 
 Open `http://localhost:8080` and sign in. Hardcount opens in test mode, and it is empty.
 
@@ -110,11 +110,16 @@ sequenceDiagram
     Note over H: Each month: an invoice and PDF,<br/>paid from the credit
 ```
 
-**Selling credit.** You send a customer an invoice for credit. They pay it by card on its page, or you charge their saved card. They can also buy credit on their own credit page, once you turn that on. The credit arrives with the payment. [Sell prepaid credit](docs/guides/sell-prepaid-credit.md)
+**Selling credit.** You send a customer an invoice for credit. They pay it by card on its page, or you charge their saved card. They can also buy credit on their own credit page, once you turn that on. The credit arrives with the payment. It never expires unless you set a number of days, and you can [refund what a customer has not used](docs/guides/sell-prepaid-credit.md#refund-unused-credit). [Sell prepaid credit](docs/guides/sell-prepaid-credit.md)
 
 **With LiteLLM, you write no code.** LiteLLM sends each call's usage to Hardcount, with the customer named in the call's `user` field. A plugin file asks Hardcount before each call, and refuses a customer whose credit has run out. [Connect LiteLLM](docs/integrations/litellm.md)
 
-**With any other gateway, you make two calls,** with a usage-only API key. Before serving a customer, ask whether they have credit:
+**With any other gateway, you make two calls:** one to ask before serving, and one to send the usage after.
+
+<details>
+<summary>The two calls</summary>
+
+Use a usage-only API key. Before serving a customer, ask whether they have credit:
 
 ```bash
 curl -s -G http://localhost:8080/v1/gate --data-urlencode "external_customer_id=acme" \
@@ -136,7 +141,11 @@ curl -X POST http://localhost:8080/v1/usage-events \
        "idempotency_key": "req-42:input"}'
 ```
 
-`external_customer_id` is your own ID for the customer, and `dimensions` pick the price. Send the same `idempotency_key` again, and Hardcount counts the event once. [Your first invoice, step by step](docs/first-invoice.md)
+`external_customer_id` is your own ID for the customer. `dimensions` are labels on the usage, here the model and the kind of token, and they pick the price. Send the same `idempotency_key` again, and Hardcount counts the event once. [Your first invoice, step by step](docs/first-invoice.md)
+
+</details>
+
+**A model with no price is not billed.** Its usage is recorded, and Hardcount tells you on its Home page and by webhook, so you can add a price. [How a price is picked](docs/ai-pricing.md#how-hardcount-picks-the-price-for-an-event)
 
 **A customer can go a little past zero.** Your gateway keeps each answer for a few seconds, and what they use in that time still counts. No card is charged for it: their next credit purchase pays it first. They go further if your gateway does not ask, or if you turn off **Stop when credit runs out** for them. [How far past zero](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)
 
@@ -144,12 +153,10 @@ curl -X POST http://localhost:8080/v1/usage-events \
 
 ## Why you can trust it with money
 
-We broke it on purpose and measured what happened.
-
-- **A crash in the middle of billing.** We killed the billing process at five different points while it billed 40 subscriptions, then let a second process finish. Each time there were 40 invoices for $1,000.00 in total: none twice, none missing. We also ran four copies of the billing engine at the same time, with the same result. Then we removed the database rule that refuses a second invoice for the same billing period. The four copies made 103 invoices, for $2,575.00, and reported no error. Measured on 2026-08-15; a second safeguard has been added since. [The test and its limits](docs/benchmarks/failure-correctness.md)
-- **A crash in the middle of a card charge.** Hardcount writes the payment on the invoice before any money moves. If the answer from Stripe never comes, it asks Stripe about that payment, and does not charge again until it knows. Automated tests stop a charge at each step, against a stand-in for Stripe, and check that the customer pays once. [Every payment failure, and what happens](docs/payments.md)
-- **A server that dies.** With two or more servers, another one takes over the billing work in 9 to 10 seconds, and starts its next run up to 5 seconds later. Measured on one computer on 2026-08-30. [How we measured it](docs/benchmarks/failure-correctness.md#5-how-fast-a-dead-leader-is-replaced)
-- **A busy day on a small server.** A server that costs €6.49 a month took 12 usage events a second for 20 minutes with no errors. That is a rate of about a million a day. Measured on v0.8.0; the price was checked on 2026-10-17. [Load results](docs/scale.md)
+- **A crash during billing bills nobody twice.** We killed the billing process at five different points while it billed 40 customers' plans, then let a second one finish. Each time there were 40 invoices, none twice and none missing (2026-08-15). [The test and its limits](docs/benchmarks/failure-correctness.md)
+- **A lost answer from Stripe does not charge a card twice.** Hardcount writes the payment on the invoice before any money moves. If no answer comes, it asks Stripe about that payment before it charges again. [Every payment failure, and what happens](docs/payments.md)
+- **If Hardcount is down, your gateway keeps serving.** By default, the LiteLLM plugin repeats a customer's last answer for up to 5 minutes, then serves. You can make it refuse instead. Usage sent meanwhile can be lost: LiteLLM retries for up to 75 seconds, and older versions drop it. You can send it again from LiteLLM's spend log. [When Hardcount is down](docs/stop-usage-when-credit-runs-out.md#when-hardcount-postgres-or-redis-is-down)
+- **If you run two or more servers, another one takes over billing in about 10 seconds** (measured on one computer, 2026-08-30). [How we measured it](docs/benchmarks/failure-correctness.md#5-how-fast-a-dead-leader-is-replaced)
 
 For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENGINEERING.md).
 
@@ -163,7 +170,7 @@ For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENG
 
 - **You sell your customers prepaid credit** for AI usage, priced per token by model.
 - **You want billing data on your own servers.** Usage and invoices stay in your own Postgres. Stripe sees each card payment and the paying customer's details. With Stripe Tax, it also sees the credit purchases and handmade invoices it taxes, never usage.
-- **You have up to about a million usage events a day** on one small server. Plan 15 to 18 GB of database disk a month at that rate. Larger databases [take more](docs/scale.md#measured-runs).
+- **You have up to about a million usage events a day.** A €6.49-a-month server took that rate for 20 minutes with no errors (v0.8.0; price checked 2026-10-17). Plan 15 to 18 GB of database disk a month. [Load results, and larger servers](docs/scale.md)
 
 **Not a fit if you need:**
 
@@ -176,7 +183,7 @@ For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENG
 
 **Before you start,** read what the [ready-made price lists leave out](docs/ai-pricing.md#ready-made-recipes), what Hardcount [does not do when credit runs low](docs/guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out), and [which invoices it emails](docs/concepts/payments.md#usage-invoices).
 
-Compare it with LiteLLM alone, Flexprice, Lago, OpenMeter and Stripe's token billing: [how it compares](docs/comparison.md), including where the others are ahead.
+[How it compares](docs/comparison.md) with LiteLLM alone, Flexprice, Lago, OpenMeter and Stripe's token billing, and where they are ahead.
 
 ---
 
@@ -192,7 +199,7 @@ Compare it with LiteLLM alone, Flexprice, Lago, OpenMeter and Stripe's token bil
 ## Community and contributing
 
 - **Questions, or evaluating a deployment:** [GitHub Discussions](https://github.com/gethardcount/hardcount/discussions)
-- **Bugs:** [Issues](https://github.com/gethardcount/hardcount/issues). Money-path bugs are triaged first.
+- **Bugs:** [Issues](https://github.com/gethardcount/hardcount/issues). Bugs that affect money come first.
 - **Security:** [`SECURITY.md`](SECURITY.md). Report privately, not in a public issue.
 - **Contributing:** we are not accepting outside pull requests at this time. A bug report or a proposed fix in an issue is welcome, and credited: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
