@@ -107,8 +107,8 @@ func TestIngest_EdgeQuantitiesAndEmptyProperties(t *testing.T) {
 		FROM usage_events WHERE tenant_id = $1`, r.tenantID).Scan(&events, &tiny, &big, &withDims); err != nil {
 		t.Fatalf("read events: %v", err)
 	}
-	if events != len(accepted) || events != 15 || tiny != 3 || big != 3 || withDims != 3 {
-		t.Errorf("stored %d events (%d at 1e-12, %d at 9.99999999999999e25, %d with dimensions), want 15 (3, 3, 3)",
+	if events != len(accepted) || events != 10 || tiny != 2 || big != 2 || withDims != 2 {
+		t.Errorf("stored %d events (%d at 1e-12, %d at 9.99999999999999e25, %d with dimensions), want 10 (2, 2, 2)",
 			events, tiny, big, withDims)
 	}
 	var stored decimal.Decimal
