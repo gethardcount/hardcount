@@ -730,8 +730,8 @@ func checkStripeRefundFacts(facts domain.StripeRefundFacts, inv domain.Invoice) 
 	return nil
 }
 
-// linkUnderLockTx runs in issueLinkedTx's build, under the credit-note lock: no note
-// on the invoice holds the refund yet, and its row, if any, is one the
+// linkUnderLockTx checks, under the credit-note lock, that no note on the
+// invoice holds the refund yet, and that its row, if any, is one the
 // operator may still record. It returns the row to link once the note is
 // issued, nil when there is none. It reads the row after the invoice row
 // lock, as the rule at the top of this file asks.

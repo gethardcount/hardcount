@@ -948,7 +948,7 @@ func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
 // lock can close that race: Stripe opens the dispute before its webhook
 // reaches Hardcount.
 //
-// Lock order (issueNoteTx): the invoice's credit-note lock, the invoice row
+// Lock order (the steps at the top of topup.go): the invoice's credit-note lock, the invoice row
 // FOR KEY SHARE, the customer's credit lock, then the tenant's number row.
 // The recorders of a refund made in Stripe take the invoice row FOR NO KEY
 // UPDATE before the credit-note lock, and the two orders cannot deadlock:

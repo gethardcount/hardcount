@@ -210,9 +210,9 @@ refund at face (over-refund); charging consumption at face under-refunds.
   lock; FOR NO KEY UPDATE does not conflict with FOR KEY SHARE, so the two
   orders do not deadlock. Then the customer's credit lock and the grant
   row, then the tenant's number row and the insert. The store numbers the
-  note only when it inserts it (`InsertNoteTx`), so the
-  number row cannot come before the customer's lock, which would deadlock
-  with the payment of the customer's other top-up.
+  note only when it inserts it (`InsertNoteTx`), so the number row cannot
+  come before the customer's lock, which would deadlock with the payment of
+  the customer's other top-up.
 - **The recording never waits on credit.** The usage not invoiced yet is read
   before the transaction. When it cannot be read, a refund is flagged
   `credit_note_not_written` and a dispute is recorded with no note; a

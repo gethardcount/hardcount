@@ -16,13 +16,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestLockNotesTx_SerializesCap covers the pass-3 medium
-// audit finding: the credit-note total cap was a TOCTOU — two concurrent
-// creates both read the same pre-state (no existing CNs), both passed the
-// "existing + new ≤ invoice total" check, and both inserted, crediting beyond
-// the invoice total. LockNotesTx takes a per-invoice
-// advisory lock, held to the caller's commit, so the second create sees the
-// first's row and is capped.
+// TestLockNotesTx_SerializesCap: two concurrent creates cannot credit more
+// than the invoice total. Without a lock both would read the same notes, pass
+// the "existing + new ≤ invoice total" check and insert. LockNotesTx takes a
+// per-invoice advisory lock, held to the caller's commit, so the second
+// create sees the first's row and is capped.
 //
 // Invoice total = 10000. Two goroutines each try to create a 6000 CN. With the
 // lock exactly one wins (6000 ≤ 10000); the other sees 6000 already and its cap

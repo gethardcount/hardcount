@@ -10,9 +10,10 @@ import (
 )
 
 // LockedNotes is an invoice's credit notes, voided ones too, as LockNotesTx
-// read them under the invoice's credit-note lock. A note is inserted only
-// with the value for its own invoice, so no caller can insert one without
-// taking the lock and having the notes its caps count.
+// read them under the invoice's credit-note lock. The lock ends with the
+// transaction, so the value is good for one insert on that transaction. An
+// insert takes the value for the note's own invoice, which refuses a caller
+// that never took the lock; it does not check the transaction.
 type LockedNotes struct {
 	invoiceID string
 	notes     []domain.CreditNote

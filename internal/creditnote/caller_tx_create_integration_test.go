@@ -18,10 +18,10 @@ import (
 // TestInsertNoteTx_RollsBackWithCallerTx is the real-Postgres proof that a
 // credit note created with LockNotesTx and InsertNoteTx rides the caller's
 // transaction (ADR-056), as every note issued as it is made does
-// (issueNoteTx): when the caller rolls
-// back (a later step in its tx fails) the credit note is gone too, and when
-// it commits the note persists. The in-memory double can't model rollback;
-// this proves it against real tx semantics.
+// (issueNoteTx): when the caller rolls back (a later step in its tx fails)
+// the credit note is gone too, and when it commits the note persists. The
+// in-memory double can't model rollback; this proves it against real tx
+// semantics.
 func TestInsertNoteTx_RollsBackWithCallerTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -80,7 +80,7 @@ func TestInsertNoteTx_RollsBackWithCallerTx(t *testing.T) {
 	cn, err := create(tx)
 	if err != nil {
 		_ = tx.Rollback()
-		t.Fatalf("create under invoice lock tx: %v", err)
+		t.Fatalf("create on tx: %v", err)
 	}
 	// Uncommitted: a read on the pool (a separate connection) must not see it.
 	if pre, err := store.List(ctx, creditnote.ListFilter{TenantID: tenantID, InvoiceID: inv.ID}); err != nil {
@@ -108,7 +108,7 @@ func TestInsertNoteTx_RollsBackWithCallerTx(t *testing.T) {
 	committed, err := create(tx2)
 	if err != nil {
 		_ = tx2.Rollback()
-		t.Fatalf("create under invoice lock tx2: %v", err)
+		t.Fatalf("create on tx2: %v", err)
 	}
 	if err := tx2.Commit(); err != nil {
 		t.Fatalf("commit tx2: %v", err)
