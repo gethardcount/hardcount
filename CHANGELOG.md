@@ -33,6 +33,7 @@ original text.
 
 ### Fixed
 
+- **A refund of a Stripe charge that has no PaymentIntent no longer fails its first webhook delivery.** Hardcount never makes such a charge, so it now acknowledges the event at once, not after 15 minutes of `500` answers. ([#2191](https://github.com/gethardcount/hardcount/pull/2191))
 - **A refund of a PaymentIntent made outside Hardcount no longer fails its first webhook delivery.** Hardcount now asks Stripe whose payment it is at once and acknowledges the event. Before, it answered `500` for the refund's first 15 minutes, which showed as failed deliveries in Stripe. ([#2190](https://github.com/gethardcount/hardcount/pull/2190))
 - **A credit note's stuck refund stays on the home page when its tax reversal is stored late.** With Stripe Tax, storing the reversal moved the note's `updated_at`, which Hardcount reads as the refund's age, so a refund pending for days left the list for up to another 72 hours. The tax reversal no longer moves `updated_at`. ([#2180](https://github.com/gethardcount/hardcount/pull/2180))
 - **A refund made in Stripe that replaces part of a failed card refund now has a way through.** The notice, and the refused record, say: dismiss it, pay the customer the rest outside Stripe, then mark the credit note's refund as returned another way. Before, both offered only a record that is refused. With several refunds flagged, the notice counts them. ([#2179](https://github.com/gethardcount/hardcount/pull/2179))

@@ -2,7 +2,9 @@ package payment
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -48,15 +50,13 @@ func TestHandleWebhook_RefundUpdated_AppliesStatus(t *testing.T) {
 }
 
 // TestHandleWebhook_RefundUpdated_ForeignRefundAcked: a refund on a charge
-// with no PaymentIntent that no credit note holds (ErrNotFound) and that is
-// OLD (well outside the race window) is ack'd permanently — no error, no
-// credit-note fabrication.
+// with no PaymentIntent that no credit note holds (ErrNotFound) is
+// acknowledged at once, young or not, after the lookup by refund id.
 func TestHandleWebhook_RefundUpdated_ForeignRefundAcked(t *testing.T) {
 	updater := &fakeRefundUpdater{err: errs.ErrNotFound}
 	stripe := refundAdapter(updater, &fakeExternalRefunds{})
 
-	// created=1000 (1970) → far older than the race window → ack permanently.
-	raw := `{"data":{"object":{"id":"re_foreign","status":"succeeded","created":1000}}}`
+	raw := fmt.Sprintf(`{"data":{"object":{"id":"re_foreign","status":"succeeded","created":%d}}}`, time.Now().Unix())
 	err := stripe.HandleWebhook(context.Background(), "t1", domain.StripeWebhookEvent{
 		StripeEventID: "evt_re_2",
 		EventType:     "refund.updated",
@@ -64,5 +64,8 @@ func TestHandleWebhook_RefundUpdated_ForeignRefundAcked(t *testing.T) {
 	})
 	if err != nil {
 		t.Errorf("foreign refund should be ack'd (nil error), got %v", err)
+	}
+	if len(updater.calls) != 1 || updater.calls[0].refundID != "re_foreign" {
+		t.Errorf("status writer calls %+v, want one for re_foreign", updater.calls)
 	}
 }
