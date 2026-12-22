@@ -384,8 +384,7 @@ func openChargebackStatuses() []string {
 
 // NoticeDisputesByInvoices returns, for a page of invoices, the dispute each
 // one's notice reads: its newest dispute closed as lost, else its newest
-// chargeback still open (an appeal included, an inquiry not), else its newest
-// loss with a credit note that Stripe later recorded as won. Invoices with
+// chargeback still open (an appeal included, an inquiry not). Invoices with
 // none are absent. One read for the page.
 func (s *PostgresStore) NoticeDisputesByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceDispute, error) {
 	out := make(map[string]domain.InvoiceDispute)
@@ -402,9 +401,8 @@ func (s *PostgresStore) NoticeDisputesByInvoices(ctx context.Context, tenantID s
 		SELECT DISTINCT ON (invoice_id) `+disputeCols+`
 		FROM invoice_disputes
 		WHERE invoice_id = ANY($1::text[])
-		  AND (status = 'lost' OR status = ANY($2::text[])
-		       OR (status = 'won' AND credit_note_id IS NOT NULL))
-		ORDER BY invoice_id, CASE status WHEN 'lost' THEN 0 WHEN 'won' THEN 2 ELSE 1 END, COALESCE(closed_at, opened_at) DESC, id DESC`,
+		  AND (status = 'lost' OR status = ANY($2::text[]))
+		ORDER BY invoice_id, status = 'lost' DESC, COALESCE(closed_at, opened_at) DESC, id DESC`,
 		invoiceIDs, openChargebackStatuses())
 	if err != nil {
 		return nil, fmt.Errorf("read the disputes the notices show: %w", err)

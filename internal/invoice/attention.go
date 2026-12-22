@@ -132,11 +132,6 @@ type attentionContext struct {
 	OpenChargeback    *domain.InvoiceDispute
 	UnusedCreditCents *int64
 
-	// WonAfterLoss is a top-up's lost dispute whose credit note was written
-	// and which Stripe later recorded as won; nil when there is none, or the
-	// invoice has a lost or open dispute.
-	WonAfterLoss *domain.InvoiceDispute
-
 	// Location is the zone a date in a notice is shown in, the invoice's
 	// display zone. decorateInvoice always sets it (invoiceDisplayLocCached
 	// never returns nil).
@@ -240,8 +235,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyOpenChargeback(inv, *open, atc)
 	case refund != nil:
 		return classifyRefundedInStripe(inv, *refund, atc.StripeRefundsFlagged)
-	case atc.WonAfterLoss != nil:
-		return classifyDisputeWonAfterLoss(inv, *atc.WonAfterLoss)
 	}
 	// A BAD-DEBT RECOVERY charge in flight pierces the early-return, for the
 	// same reason the anomaly does: the state lives only on a row the return
@@ -1079,37 +1072,11 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 // no credit: the lost notice and the open-chargeback notice say it.
 const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
 
-// resellAfterWin is what the operator does when Stripe records a lost
-// dispute as won later: the money came back to the account, and the loss's
-// credit note stands. The lost notice says it ahead (lateDisputeWin), and
-// the won-after-loss notice when it happens.
-const resellAfterWin = "the credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
-
-const lateDisputeWin = "If Stripe later records the dispute as won, " + resellAfterWin
-
-// classifyDisputeWonAfterLoss is the notice on a top-up whose lost dispute
-// Stripe later recorded as won, after Hardcount wrote the loss's credit note.
-// Info: nothing is wrong, and the note is not undone; the operator sells the
-// credit again if the customer should have it. It stays for good, shown
-// whenever no other notice outranks it: the note keeps recording money the
-// bank gave back, so whoever reads the invoice later needs the reason, and an
-// Info notice asks nothing of the operator.
-func classifyDisputeWonAfterLoss(inv domain.Invoice, d domain.InvoiceDispute) *domain.Attention {
-	since := inv.UpdatedAt
-	if d.ClosedAt != nil {
-		since = *d.ClosedAt
-	}
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityInfo,
-		Reason:   domain.AttentionReasonDisputeWonAfterLoss,
-		Code:     "payment.dispute_won_after_loss",
-		Message: "Stripe recorded this top-up's lost dispute as won, so the money is back in your Stripe balance.\n" +
-			strings.ToUpper(resellAfterWin[:1]) + resellAfterWin[1:],
-		Detail: "Stripe dispute " + d.StripeDisputeID + " closed as won after it was lost.",
-		DocURL: docURL("dispute-lost"),
-		Since:  &since,
-	}
-}
+// lateDisputeWin is what the operator does if Stripe records a lost dispute
+// as won later: the money comes back to the account, and the loss's credit
+// note stands. The lost notice says it ahead, since a won dispute raises no
+// notice.
+const lateDisputeWin = "If Stripe later records the dispute as won, the credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
 
 // classifyOpenChargeback reports a chargeback open on a top-up's own payment
 // (an appeal included): Stripe took the money, and the credit it bought can

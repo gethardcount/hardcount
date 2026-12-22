@@ -31,6 +31,7 @@ original text.
 ### Removed
 
 - **Breaking for API callers: `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`,** with the dashboard's **Record the loss**, the `record_dispute_loss` action and the `409` `dispute_loss_unrecorded`. `attention=outside_return_unrecorded` now lists only refunds made in Stripe. Before you upgrade, record each lost dispute that has no credit note. ([upgrade notes](docs/upgrades.md#lost-disputes-on-a-top-up-with-no-credit-note)) ([#2192](https://github.com/gethardcount/hardcount/pull/2192))
+- **The Info notice `dispute_won_after_loss`.** When Stripe records a top-up's lost dispute as won later, the lost notice goes and no other takes its place; the timeline and the disputes list show the win. What to do is in [Card disputes](docs/ops/runbook/card-disputes.md#fix). ([#2192](https://github.com/gethardcount/hardcount/pull/2192))
 - **`POST /v1/credit-notes` no longer takes `refund_type`, `credit_amount_cents` or `auto_issue`.** Each was already refused or had no effect. A request that sends one, even `credit_amount_cents: 0` or `auto_issue: true`, now gets the `422` for an unknown field: leave them out. Responses keep `credit_amount_cents`. ([#2185](https://github.com/gethardcount/hardcount/pull/2185))
 - **The error code `credit_block_changed`.** No request could get it: every writer of a customer's credit waits for the customer's credit lock, so the credit a void returns cannot change while it is returned. It leaves the errors page. ([#2155](https://github.com/gethardcount/hardcount/pull/2155))
 

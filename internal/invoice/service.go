@@ -1292,12 +1292,9 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.ChargeHeld = f.chargeHeld[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
-		switch d.Status {
-		case domain.DisputeLost:
+		if d.Status == domain.DisputeLost {
 			atc.LostDispute = &d
-		case domain.DisputeWon: // only a won loss with its credit note is read
-			atc.WonAfterLoss = &d
-		default:
+		} else {
 			atc.OpenChargeback = &d
 		}
 	}

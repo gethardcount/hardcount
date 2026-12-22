@@ -128,12 +128,6 @@ const (
 	// dispute closes, and a loss raises dispute_lost.
 	AttentionReasonDisputeOpen AttentionReason = "dispute_open"
 
-	// AttentionReasonDisputeWonAfterLoss: Stripe recorded a top-up's lost
-	// dispute as won after Hardcount wrote the loss's credit note. Info: the
-	// money is back and the note stands, so the operator sells the credit
-	// again if the customer should have it.
-	AttentionReasonDisputeWonAfterLoss AttentionReason = "dispute_won_after_loss"
-
 	// AttentionReasonRefundedInStripe: a refund of this invoice's payment was
 	// made in Stripe outside Hardcount, and Hardcount did not record it as a
 	// credit note (ADR-134): the invoice was not paid yet, the currency

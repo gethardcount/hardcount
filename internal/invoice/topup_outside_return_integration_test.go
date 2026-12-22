@@ -622,27 +622,6 @@ func TestLostDispute_RecordedWithNoNote(t *testing.T) {
 	}
 }
 
-// TestTopupLostDispute_WonLater: when Stripe records a top-up's lost dispute
-// as won later, the invoice keeps an Info notice: the loss's credit note
-// stands, so the operator sells the credit again.
-func TestTopupLostDispute_WonLater(t *testing.T) {
-	r := newOutsideRig(t, "Outside Loss Won")
-	r.h.invSvc.SetTopupCreditReader(r.svc)
-	inv, pi := r.topup(t, 9000, 10000, 0)
-	r.dispute(t, "du_won_later", pi, domain.DisputeLost, 9000, "usd")
-	r.dispute(t, "du_won_later", pi, domain.DisputeWon, 9000, "usd")
-
-	got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	want := "Stripe recorded this top-up's lost dispute as won, so the money is back in your Stripe balance.\n" +
-		"The credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
-	if att := got.Attention; att == nil || att.Severity != domain.AttentionSeverityInfo || att.Reason != domain.AttentionReasonDisputeWonAfterLoss || att.Message != want {
-		t.Errorf("notice = %+v, want an Info dispute_won_after_loss saying %q", att, want)
-	}
-}
-
 // TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund: every refund made
 // in Stripe flagged on a top-up has the way out it has on any invoice, the
 // operator's create, which writes the note for its amount and takes back the
@@ -1019,8 +998,8 @@ func TestTopupStripeRefund_RedeliveryAfterTheFallback(t *testing.T) {
 }
 
 // TestTopupLostDispute_ThenWon: Stripe can record a lost dispute as won
-// later. The loss's note stands, so the refund finds the payment returned in
-// full, and no dispute notice remains: the lost notice said to sell the
+// later. The loss's note stands and its credit stays taken back, so the refund
+// finds the payment returned in full, and no notice remains: the lost notice said to sell the
 // credit again as a top-up paid outside Hardcount.
 func TestTopupLostDispute_ThenWon(t *testing.T) {
 	r := newOutsideRig(t, "Lost Then Won")
@@ -1031,6 +1010,9 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 	if cn := r.note(t, inv.ID, lost.CreditNoteID); won.CreditNoteID != lost.CreditNoteID || cn.Status != domain.CreditNoteIssued {
 		t.Fatalf("after the win: dispute names %q, note %+v; want the loss's issued note standing", won.CreditNoteID, cn)
 	}
+	if back, left := r.takenBack(t, inv.ID); back != 10000 || left != 0 {
+		t.Errorf("after the win: %d credit taken back, %d left; want all 10000 still taken back", back, left)
+	}
 	var de *errs.DomainError
 	if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); !errors.As(err, &de) || de.Message != "This payment has already been returned in full." {
 		t.Errorf("refund after the win: %v, want 409: the payment has already been returned in full", err)
@@ -1039,8 +1021,8 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Attention != nil && (got.Attention.Reason == domain.AttentionReasonDisputeLost || got.Attention.Reason == domain.AttentionReasonDisputeOpen) {
-		t.Errorf("notice after the win: %+v, want no dispute notice", got.Attention)
+	if got.Attention != nil {
+		t.Errorf("notice after the win: %+v, want none", got.Attention)
 	}
 }
 
