@@ -4,8 +4,8 @@ import (
 	"time"
 )
 
-// One charge of an invoice at a time is kept by two columns: the charge hold
-// and the charge counter. Their rules are here; the functions that write
+// Two columns let only one charge of an invoice run at a time: the charge hold
+// and the charge counter. Their rules are here, and the functions that write
 // them point here.
 //
 // # The charge hold

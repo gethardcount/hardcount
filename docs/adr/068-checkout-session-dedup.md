@@ -1,7 +1,7 @@
 # ADR-068: Checkout session dedup — claim-first ledger, choke-point closes, loud anomaly settlement
 
 **Date:** 2026-07-02
-**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09, on 2026-11-12, on 2026-12-07: no credit note expires the page, see the [amendment](#amendment-2026-12-07-no-credit-note-expires-the-page), and on 2026-12-16: credit no longer supersedes a claim, see the [amendment](#amendment-2026-12-16-credit-no-longer-supersedes-a-claim))
+**Status:** Accepted (shipped in P2b-a; two build-time adversarial panels — 3 lenses each — amended the plan's sketch, see plan §4.2; amended by [ADR-100](100-currency-coherence-guard-ring.md) on 2026-07-26, on 2026-10-11, on 2026-11-09, on 2026-11-12, on 2026-12-07: no credit note expires the page, see the [amendment](#amendment-2026-12-07-no-credit-note-expires-the-page), on 2026-12-16: credit no longer supersedes a claim, see the [amendment](#amendment-2026-12-16-credit-no-longer-supersedes-a-claim), and on 2026-12-22: the Pay press no longer compares amounts, see the [amendment](#amendment-2026-12-22-the-pay-press-no-longer-compares-amounts))
 
 ## Summary
 
@@ -246,3 +246,16 @@ create still in flight can record a live session on the superseded row. A
 Pay press with no open claim expires any such session before it opens a new
 page. `TestChokePointCloses` lost its credit subtest and covers the two
 closes left: the settle and the void.
+
+## Amendment 2026-12-22: the Pay press no longer compares amounts
+
+A Pay press reuses the open page without comparing its amount with the
+invoice's ("Amount drift" above). The two cannot differ: a top-up refuses
+added lines, no credit note lowers an open invoice, and credit pays only
+usage invoices, which get no page. An expired page is still checked at
+Stripe before another is made.
+
+One case is left: a page opened by a release before v0.13.0, credit applied
+to that invoice, an upgrade straight to this release, and Pay pressed again
+within the page's one hour. The customer pays the old amount, and the settle
+records `payment.amount_mismatch`.
