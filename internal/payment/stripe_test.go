@@ -345,9 +345,8 @@ func (m *mockInvoiceUpdater) markPaid(id string, stripePI string, paidAt time.Ti
 	if !ok {
 		return domain.Invoice{}, false, errs.ErrNotFound
 	}
-	// Mirror the store: already-paid is a no-op (transitioned=false),
-	// matching the FOR UPDATE serialized semantics.
-	if inv.Status == domain.InvoicePaid {
+	// Mirror the store: an already-paid invoice is returned unchanged.
+	if inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded {
 		return inv, false, nil
 	}
 	inv.Status = domain.InvoicePaid
@@ -404,7 +403,15 @@ func (m *mockInvoiceUpdater) MarkPaymentFailedReportingTransition(_ context.Cont
 		standing = m.attemptStanding(id, piID)
 	}
 	// Every report upserts its attempt row in the store's transaction.
+	// chargeAttempts holds only the rows Hardcount's own charges made, so the
+	// 'external' row the store would insert is left out.
 	m.noteAttemptTrigger(piID, domain.ChargeTriggerExternal)
+	for i := range m.chargeAttempts {
+		if row := &m.chargeAttempts[i]; row.StripePaymentIntentID == piID && row.Outcome != domain.ChargeAttemptSucceeded {
+			row.Outcome, row.ProviderReason = domain.ChargeAttemptFailed, report.Message
+			row.DeclineCode, row.StripePaymentMethodID = report.DeclineCode, report.PaymentMethodID
+		}
+	}
 	// The same rule the store applies under its row lock (domain-owned, so
 	// this fake cannot drift from it).
 	if !report.MovesInvoice(inv.Status, inv.PaymentStatus, inv.PaidFromCreditOnly(), inv.StripePaymentIntentID, inv.ChargeAttemptSeq, standing) {

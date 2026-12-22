@@ -101,12 +101,8 @@ type Stripe struct {
 	keyHealth          StripeKeyHealth            // optional; marks a refused key on the Settings → Payments card
 }
 
-// errNothingConfirmed: the charge stopped before its confirm was sent, so no
-// money can have moved for this attempt.
-var errNothingConfirmed = errors.New("charge stopped before its confirm: nothing charged")
-
-// errStampFailed marks an errNothingConfirmed whose cause is the stamp: the
-// PaymentIntent could not be put on the invoice, so it was not confirmed.
+// errStampFailed: the PaymentIntent could not be put on the invoice, so the
+// charge stopped before its confirm.
 var errStampFailed = errors.New("could not put the PaymentIntent on the invoice")
 
 // StripeKeyHealth records that Stripe refused a tenant's key for one mode, so
@@ -184,7 +180,7 @@ func (s *Stripe) SetClock(c clock.Clock) {
 // StripeClient is the interface for Stripe API calls.
 // In production this wraps stripe-go; in tests it's a mock.
 //
-// A charge is two calls (sendCharge): CreateUnconfirmedPaymentIntent, which
+// A charge is two calls (chargeInvoice): CreateUnconfirmedPaymentIntent, which
 // moves no money, then ConfirmPaymentIntent on the id Hardcount saved in
 // between. So Hardcount knows every PaymentIntent it could have charged, and
 // finds out what one did by reading it by id: it never searches Stripe.
@@ -490,7 +486,7 @@ func (s *Stripe) MustHandleRefunds() {
 // re-checks it right before sending and sends nothing when it no longer
 // holds.
 func (s *Stripe) ChargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error) {
-	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, "", domain.ChargeTriggerAutoCharge)
+	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, domain.ChargeTriggerAutoCharge)
 }
 
 // ChargeInvoiceNow is the charge someone asked for: "Charge now" in the
@@ -500,7 +496,7 @@ func (s *Stripe) ChargeInvoice(ctx context.Context, tenantID string, inv domain.
 // trigger differs (charge_now, ADR-128 PR 6): it answers "why was this
 // charged?", and the row's actor says who asked.
 func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error) {
-	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, "", domain.ChargeTriggerChargeNow)
+	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, domain.ChargeTriggerChargeNow)
 }
 
 // ChargeIdempotencyKey is the SINGLE SOURCE for an invoice charge's Stripe
@@ -564,126 +560,49 @@ func SentIdempotencyKey(chargeKey, paymentMethodID string) string {
 	return chargeKey + "_" + paymentMethodID
 }
 
-// chargeSent is what sendCharge hands back: Stripe's answer to the confirm,
-// and the invoice as StampPendingConfirm left it (unknown on the charge's
-// PaymentIntent, its counter moved).
-type chargeSent struct {
-	Result  PaymentIntentResult
-	Stamped domain.Invoice
+// chargeAttempt is one charge of one invoice, as chargeInvoice checked it.
+type chargeAttempt struct {
+	tenantID string
+	inv      domain.Invoice    // as the caller read it: its amount and its counter
+	hold     domain.ChargeHold // the claim's hold on the invoice
+	trigger  domain.ChargeAttemptTrigger
+	purpose  string // the PaymentIntent's hardcount_purpose metadata
+	params   PaymentIntentParams
+	live     bool
 }
 
-// confirmError is a confirm that did not succeed, after the invoice was
-// stamped unknown on the charge's PaymentIntent (Stamped).
-type confirmError struct {
-	Stamped domain.Invoice
-	Err     error
+// sentKey is the Idempotency-Key as Stripe receives it, for the log lines.
+func (a chargeAttempt) sentKey() string {
+	return SentIdempotencyKey(a.params.IdempotencyKey, a.params.PaymentMethodID)
 }
 
-func (e *confirmError) Error() string { return e.Err.Error() }
-func (e *confirmError) Unwrap() error { return e.Err }
+// chargeRefusal says why inv cannot be charged to the card, or nil. why is
+// the hold release's log reason.
+func chargeRefusal(inv domain.Invoice, stripePaymentMethodID string) (why string, err error) {
+	switch {
+	case !inv.OpenForPayment():
+		// The claim checked this too. A void that landed after the hold ended
+		// (a charger stalled past five minutes) is caught here.
+		return "invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
+	case inv.AmountDueCents <= 0:
+		return "no amount due", fmt.Errorf("invoice has no amount due")
+	case stripePaymentMethodID == "":
+		// The caller names the card. Stripe is never left to pick one.
+		return "no payment method", fmt.Errorf("stripe payment method ID is required")
+	}
+	return "", nil
+}
 
-// sendCharge sends one charge attempt to Stripe in three steps, so the
-// invoice names the PaymentIntent before any money can move (ADR-137):
+// chargeRequest builds the PaymentIntent request and its purpose.
 //
-//  1. create the PaymentIntent unconfirmed under the attempt's key (no money);
-//  2. put it on the invoice as an unknown outcome and record the attempt
-//     (StampPendingConfirm: one compare-and-set on the invoice row, which
-//     applies only while hold is still this charger's);
-//  3. confirm it (money moves).
-//
-// A failure before step 3 is the create's own refusal (a refused key, below
-// Stripe's minimum, an invalid request), or errNothingConfirmed wrapping
-// anything else: nothing was charged, and the invoice is as the claim left
-// it. A failure of step 3 is a *confirmError: the invoice already says
-// "unknown on this PaymentIntent", which holds whatever the confirm did, so
-// nothing needs saving afterwards and the unknown sweep reads the
-// PaymentIntent by id.
-func (s *Stripe) sendCharge(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, trigger domain.ChargeAttemptTrigger, params PaymentIntentParams) (chargeSent, error) {
-	created, err := s.client.CreateUnconfirmedPaymentIntent(ctx, params)
-	if err != nil {
-		var pe *PaymentError
-		var ke *StripeKeyError
-		var bm *BelowMinimumError
-		if errors.As(err, &ke) || errors.As(err, &bm) || (errors.As(err, &pe) && !pe.Unknown) {
-			return chargeSent{}, err
-		}
-		return chargeSent{}, fmt.Errorf("%w: create: %w", errNothingConfirmed, err)
-	}
-	stamped, ok, err := s.invoices.StampPendingConfirm(ctx, tenantID, domain.InvoiceChargeAttempt{
-		InvoiceID:             inv.ID,
-		StripePaymentIntentID: created.ID,
-		Trigger:               trigger,
-		Outcome:               domain.ChargeAttemptPending,
-		StripePaymentMethodID: params.PaymentMethodID,
-		AmountCents:           params.AmountCents,
-		OccurredAt:            time.Now().UTC(),
-	}, hold, inv.ChargeAttemptSeq)
-	if err != nil {
-		return chargeSent{}, fmt.Errorf("%w: %w %s: %w", errNothingConfirmed, errStampFailed, created.ID, err)
-	}
-	if !ok {
-		return chargeSent{}, fmt.Errorf("%w: %w %s: the hold is no longer this charger's, or the invoice changed", errNothingConfirmed, errStampFailed, created.ID)
-	}
-	res, err := s.client.ConfirmPaymentIntent(ctx, created.ID, params)
-	if err != nil {
-		return chargeSent{Stamped: stamped}, &confirmError{Stamped: stamped, Err: err}
-	}
-	return chargeSent{Result: res, Stamped: stamped}, nil
-}
-
-// chargeInvoice is the one charge path. purpose is the PaymentIntent's
-// hardcount_purpose metadata, which Stripe sees and the idempotency key carries;
-// trigger is the attempt row's trigger_source, which only Hardcount sees.
-func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID, purpose string, trigger domain.ChargeAttemptTrigger) (domain.Invoice, error) {
-	// notSent frees the hold and returns err, for a refusal before anything
-	// is sent to Stripe.
-	notSent := func(why string, err error) (domain.Invoice, error) {
-		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, why)
-		return domain.Invoice{}, err
-	}
-	// Finalized, or an unpaid top-up (ADR-113: nothing
-	// initiates money against a written-off or voided invoice). This belt gate is not redundant with
-	// the claims: every claim reads BEFORE the handler re-reads the invoice,
-	// and a void refuses only while the charge hold is live (#975), so a void
-	// that lands after the hold lapsed (a charger stalled past five minutes)
-	// arrives here.
-	if !inv.OpenForPayment() {
-		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
-	}
+// The metadata holds nothing that differs between two sends of one attempt,
+// such as a request id: Stripe answers a repeated key with other parameters
+// with an error.
+func chargeRequest(tenantID string, inv domain.Invoice, stripeCustomerID, stripePaymentMethodID string) (params PaymentIntentParams, purpose string) {
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
 		purpose, description = piPurposeTopup, "Prepaid credit"
 	}
-	if inv.AmountDueCents <= 0 {
-		return notSent("no amount due", fmt.Errorf("invoice has no amount due"))
-	}
-	// The exact card to charge is resolved upstream from Hardcount's
-	// payment_methods table and passed in explicitly — the charge never
-	// defers PM selection to Stripe. A missing PM id is a caller bug
-	// (the charge gates require a default PM before reaching here); fail
-	// loud rather than letting Stripe pick a card.
-	if stripePaymentMethodID == "" {
-		return notSent("no payment method", fmt.Errorf("stripe payment method ID is required"))
-	}
-	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return notSent("no mode", err)
-	}
-
-	// Seed tenantID on ctx so the per-tenant Stripe client resolver
-	// (payment.StripeClients) can look it up. Scheduler / billing-engine
-	// driven charges arrive on background ctx without tenant stamped.
-	// Livemode is already carried on ctx: authenticated callers set it from
-	// the key, and background workers per row or per mode.
-	ctx = hardcountauth.WithTenantID(ctx, tenantID)
-
-	// Stable business metadata only — nothing per-HTTP-request. The
-	// idempotency key + metadata together form Stripe's dedup contract:
-	// same key + same params → cached response; different params → 409
-	// conflict. Putting hardcount_request_id (per-call chi ID) in metadata
-	// would make every retry attempt see "same key, different params"
-	// and 409. Log correlation goes through stripe_payment_intent_id
-	// (recorded back on the invoice) instead.
 	metadata := map[string]string{
 		"hardcount_invoice_id":  inv.ID,
 		"hardcount_tenant_id":   tenantID,
@@ -695,67 +614,102 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	if purpose != "" {
 		metadata["hardcount_purpose"] = purpose
 	}
-	// Per-attempt idempotency key, built by ChargeIdempotencyKey, which
-	// lists the writes that move inv.ChargeAttemptSeq. Each retry after a
-	// recorded outcome gets a fresh key, so Stripe creates a new PI rather
-	// than returning the cached declined one. The key does not keep two
-	// callers (the scheduler and an operator's Collect) from charging one
-	// invoice at once. The charge hold does: only the caller holding it may
-	// call StampPendingConfirm and then confirm.
-	//
-	// The `purpose` suffix keeps two charges with different metadata apart
-	// when they read the same seq (see ChargeIdempotencyKey).
-	idempotencyKey := ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, purpose)
-	params := PaymentIntentParams{
+	return PaymentIntentParams{
 		AmountCents:     inv.AmountDueCents,
 		Currency:        inv.Currency,
 		CustomerID:      stripeCustomerID,
 		PaymentMethodID: stripePaymentMethodID,
 		Description:     description,
-		IdempotencyKey:  idempotencyKey,
+		IdempotencyKey:  ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, purpose),
 		Metadata:        metadata,
+	}, purpose
+}
+
+// chargeInvoice is the one charge path. The invoice names the PaymentIntent
+// before any money can move (ADR-137):
+//
+//  1. check the invoice, and that the hold is still this charger's;
+//  2. create the PaymentIntent unconfirmed (no money moves);
+//  3. stamp it on the invoice as an unknown outcome and record the attempt;
+//  4. confirm it (money moves);
+//  5. settle, when Stripe answers that it succeeded.
+//
+// A charge that stops before step 4 took nothing (beforeConfirmError). After
+// step 3 the invoice says "unknown on this PaymentIntent", which holds
+// whatever the confirm did, and the unknown sweep can read the PaymentIntent
+// by id (afterConfirmError).
+func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string, trigger domain.ChargeAttemptTrigger) (domain.Invoice, error) {
+	// Check.
+	if why, err := chargeRefusal(inv, stripePaymentMethodID); err != nil {
+		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, why)
+		return domain.Invoice{}, err
 	}
-	// Every log line below names the key as Stripe received it.
-	sentKey := SentIdempotencyKey(idempotencyKey, stripePaymentMethodID)
+	live, err := postgres.Livemode(ctx)
+	if err != nil {
+		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "no mode")
+		return domain.Invoice{}, err
+	}
+	// StripeClients picks the tenant's key from ctx. A background caller's ctx
+	// carries the mode but no tenant.
+	ctx = hardcountauth.WithTenantID(ctx, tenantID)
+	params, purpose := chargeRequest(tenantID, inv, stripeCustomerID, stripePaymentMethodID)
+	a := chargeAttempt{tenantID: tenantID, inv: inv, hold: hold, trigger: trigger, purpose: purpose, params: params, live: live}
 
 	// The re-check right before sending (ADR-127): the hold is still this
 	// charger's own with at least ChargeSendMargin left, and the counter its
 	// key was built from is unchanged. A charger that stalled past its hold
 	// may find another owner took the ended hold and is charging. One whose
 	// invoice a webhook settled meanwhile finds the hold cleared or the
-	// counter moved (ADR-137). Either way it sends nothing. A failed read is the same answer: nothing has been sent,
-	// so the hold is released and the next tick retries.
-	ok, cerr := s.invoices.ConfirmChargeHold(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq)
-	if cerr != nil || !ok {
+	// counter moved. Either way it sends nothing, and so does a failed read.
+	ok, err := s.invoices.ConfirmChargeHold(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq)
+	if err != nil || !ok {
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "re-check refused")
 		slog.InfoContext(ctx, "charge not sent: this charger no longer holds the invoice, or the invoice changed since it was read",
-			"invoice_id", inv.ID, "charge_attempt_seq", inv.ChargeAttemptSeq, "error", cerr)
-		if cerr != nil {
-			return domain.Invoice{}, &notSentError{cause: "the charge hold could not be read", err: cerr}
+			"invoice_id", inv.ID, "charge_attempt_seq", inv.ChargeAttemptSeq, "error", err)
+		if err != nil {
+			return domain.Invoice{}, &notSentError{cause: "the charge hold could not be read", err: err}
 		}
 		return domain.Invoice{}, &notSentError{cause: "the charge hold was gone, or the invoice had changed"}
 	}
-	// The send budget: the Stripe call (stripe-go's request and its resends)
-	// ends within ChargeSendBudget, which is at most the margin the re-check
-	// required. So no request for this attempt can start after its hold ends,
-	// and the unknown sweep, which waits for the hold to end, never reads a
-	// PaymentIntent whose confirm has yet to be sent. The
-	// callers' own deadlines are shorter and still win: auto-charge 30 s, and
-	// Collect payment 30 s (the /v1 routes' request timeout, router.go).
+	// The calls to Stripe, resends included, end within ChargeSendBudget,
+	// which is at most the margin the re-check required. So no request for
+	// this attempt starts after its hold ends, and the unknown sweep, which
+	// waits for the hold to end, never reads a PaymentIntent whose confirm has
+	// yet to be sent. The callers' own deadlines are shorter and still win:
+	// auto-charge 30 s, and Collect payment 30 s (the /v1 routes' request
+	// timeout, router.go).
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 
-	sent, err := s.sendCharge(sendCtx, tenantID, inv, hold, trigger, params)
-	var ce *confirmError
-	if errors.As(err, &ce) {
-		return domain.Invoice{}, s.afterConfirmError(ctx, tenantID, ce, purpose, trigger, stripePaymentMethodID, sentKey, live)
+	// Create.
+	created, err := s.client.CreateUnconfirmedPaymentIntent(sendCtx, params)
+	if err != nil {
+		return domain.Invoice{}, s.beforeConfirmError(ctx, a, err)
+	}
+
+	// Stamp.
+	stamped, ok, err := s.invoices.StampPendingConfirm(sendCtx, tenantID, domain.InvoiceChargeAttempt{
+		InvoiceID:             inv.ID,
+		StripePaymentIntentID: created.ID,
+		Trigger:               trigger,
+		Outcome:               domain.ChargeAttemptPending,
+		StripePaymentMethodID: stripePaymentMethodID,
+		AmountCents:           inv.AmountDueCents,
+		OccurredAt:            time.Now().UTC(),
+	}, hold, inv.ChargeAttemptSeq)
+	if err == nil && !ok {
+		err = errors.New("the hold is no longer this charger's, or the invoice changed")
 	}
 	if err != nil {
-		return domain.Invoice{}, s.beforeConfirmError(ctx, tenantID, inv, hold, err, trigger, stripePaymentMethodID, sentKey, live)
+		return domain.Invoice{}, s.beforeConfirmError(ctx, a, fmt.Errorf("%w %s: %w", errStampFailed, created.ID, err))
+	}
+
+	// Confirm.
+	result, err := s.client.ConfirmPaymentIntent(sendCtx, created.ID, params)
+	if err != nil {
+		return domain.Invoice{}, s.afterConfirmError(ctx, a, stamped, err)
 	}
 	s.clearRejectedKey(ctx, tenantID, live)
-	result, stamped := sent.Result, sent.Stamped
-
 	slog.Info("payment intent confirmed",
 		"invoice_id", inv.ID,
 		"payment_intent_id", result.ID,
@@ -763,159 +717,144 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		"request_id", chimw.GetReqID(ctx),
 	)
 	recordPaymentCharge("succeeded")
-
-	// If already succeeded (the common off-session case), settle through the
-	// settlement primitive NOW, without waiting for the webhook. The paid
-	// write frees the charge hold. If this write fails the invoice stays
-	// unknown on the PaymentIntent, and its webhook or the unknown sweep
-	// settles it.
-	if result.Status == "succeeded" {
-		if serr := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); serr != nil {
-			return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: serr}
-		}
-		settled, gerr := s.invoices.Get(ctx, tenantID, inv.ID)
-		if gerr != nil {
-			inv.PaymentStatus = domain.PaymentSucceeded
-			inv.Status = domain.InvoicePaid
-			inv.StripePaymentIntentID = result.ID
-			return inv, nil
-		}
-		return settled, nil
+	if result.Status != "succeeded" {
+		// Stripe took the charge and has not finished it. Nothing is written:
+		// the invoice already says unknown on this PaymentIntent, and its
+		// webhook or the reconciler records the result. The hold stays until
+		// it ends, and the invoice stays queued, so a charge that ends with no
+		// payment is made again.
+		return stamped, nil
 	}
 
-	// Stripe took the charge and has not finished it. Nothing is written: the
-	// invoice already says unknown on this PaymentIntent, and its webhook or
-	// the reconciler records the result. The hold stays until it ends, and the
-	// invoice stays queued, so a charge that ends with no payment is made again.
-	return stamped, nil
+	// Settle now, without waiting for the webhook. If this write fails the
+	// invoice stays unknown on the PaymentIntent, and its webhook or the
+	// unknown sweep settles it.
+	if err := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); err != nil {
+		return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: err}
+	}
+	settled, err := s.invoices.Get(ctx, tenantID, inv.ID)
+	if err != nil {
+		inv.PaymentStatus = domain.PaymentSucceeded
+		inv.Status = domain.InvoicePaid
+		inv.StripePaymentIntentID = result.ID
+		return inv, nil
+	}
+	return settled, nil
 }
 
-// beforeConfirmError ends a charge that stopped before its confirm: no money
-// can have moved, and the invoice is as the claim left it.
-func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, err error, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID, sentKey string, live bool) error {
-	if errors.Is(err, errNothingConfirmed) {
-		// No money moved: this charge sent no confirm, and only a
-		// PaymentIntent stamped on the invoice is ever confirmed. Both
-		// returns in this branch match domain.ErrChargeNotConfirmed, which
-		// Collect answers 503.
-		//
-		// Unreadable credentials or a 429 release the hold and keep the
-		// counter (charge_attempt_seq, which the idempotency key is built
-		// from), so the next charge sends the same idempotency key. A 429
-		// can answer a create that stripe-go resent while Stripe was still
-		// running the first send. The same key then hands the next charge
-		// that PaymentIntent, not a second one.
-		if errors.Is(err, ErrPaymentTransient) {
-			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "nothing confirmed")
-			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
-			return &notConfirmedError{err: err} // its text names the cause
-		}
-		// Any other error ends the attempt: an unclear answer to the create
-		// (a 5xx, a 409, a timeout, a network error), or a stamp that did not
-		// apply. EndUnstampedAttempt clears the hold and moves the counter in
-		// one write, so the next charge sends a new idempotency key. Under the
-		// old key, Stripe could answer with the 500 it saved for it. Nothing
-		// confirms a PaymentIntent this create made: this charge stops here,
-		// and a charge confirms only the PaymentIntent it created and
-		// stamped. So it takes no money.
-		//
-		// If EndUnstampedAttempt does not apply, the hold stays until it ends,
-		// at most 5 minutes after the claim. The claim that then takes the ended hold
-		// moves the counter itself, so the next charge still sends a new key.
-		if eerr := s.invoices.EndUnstampedAttempt(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq); eerr != nil {
-			slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
-				"invoice_id", inv.ID, "error", eerr)
-		}
-		if errors.Is(err, errStampFailed) {
-			// The stamp is required before any confirm: one failing on every
-			// attempt would leave the invoice uncharged, so it is a warning.
-			slog.WarnContext(ctx, "charge stopped before its confirm: the PaymentIntent could not be put on the invoice; nothing was charged",
-				"invoice_id", inv.ID, "error", err)
-		} else {
-			slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
-		}
-		// Its text says what stopped the charge. It matches ErrPaymentTransient
-		// and domain.ErrChargeNotConfirmed only, not what err matched, so no
-		// caller reads it as a decline.
-		return &notConfirmedError{err: errors.New(errs.Scrub(err.Error()))}
-	}
-	// Stripe refused the key, or none is connected: the charge is paused, not
-	// failed, until a person fixes the key. The error goes back as it is so
-	// Collect can say what to fix; errors.Is still finds ErrPaymentTransient.
+// beforeConfirmError ends a charge that stopped before its confirm. No money
+// moved, and the invoice is as the claim left it. err is the create's own
+// error, or one that matches errStampFailed.
+//
+//   - Stripe refused the key, or none is connected: the charge is paused.
+//   - Stripe refused the create: the charge failed.
+//   - Anything else is unclear, and the charge can be made again. The error
+//     returned matches domain.ErrChargeNotConfirmed, which Collect answers
+//     503.
+func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err error) error {
+	inv := a.inv
+	// A person must fix the key. The error goes back as it is, so Collect can
+	// say what to fix; errors.Is still finds ErrPaymentTransient.
 	var ke *StripeKeyError
 	if errors.As(err, &ke) {
-		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "stripe key unusable")
-		s.reportUnusableKey(ctx, tenantID, live, inv.ID, ke)
+		s.releaseUnsentHold(ctx, a.tenantID, inv.ID, a.hold, "stripe key unusable")
+		s.reportUnusableKey(ctx, a.tenantID, a.live, inv.ID, ke)
 		return err
 	}
-	// Stripe refused the create itself (an invalid request, or an amount below
-	// its minimum charge): a definite failure with no PaymentIntent. Nothing
-	// for a webhook to match and nothing to tell the customer, so it is
-	// stamped.
-	var pe *PaymentError
-	if !errors.As(err, &pe) {
-		pe = &PaymentError{Message: errs.Scrub(err.Error())}
-	}
-	refusal := fmt.Errorf("payment failed: %w", pe)
 	var bm *BelowMinimumError
 	if errors.As(err, &bm) {
 		// Returned as it is, so Collect answers 409 amount_below_minimum.
-		pe, refusal = &PaymentError{Message: bm.Message}, bm
+		s.createRefused(ctx, a, &PaymentError{Message: bm.Message})
+		return bm
 	}
-	recordChargeAttempt(ctx, s.invoices, tenantID, inv, "", trigger, domain.ChargeAttemptFailed, pe.Message,
-		chargedCard{paymentMethodID: stripePaymentMethodID, declineCode: pe.DeclineCode})
-	s.stampFailedWithoutPayment(ctx, tenantID, inv, pe.Message, sentKey)
-	recordPaymentCharge("failed")
-	return refusal
+	var pe *PaymentError
+	if errors.As(err, &pe) && !pe.Unknown {
+		s.createRefused(ctx, a, pe)
+		return fmt.Errorf("payment failed: %w", pe)
+	}
+
+	stampFailed := errors.Is(err, errStampFailed)
+	if !stampFailed {
+		err = fmt.Errorf("create: %w", err)
+	}
+	err = fmt.Errorf("charge stopped before its confirm: nothing charged: %w", err)
+	// Unreadable credentials or a 429 release the hold and keep the counter
+	// (charge_attempt_seq, which the idempotency key is built from), so the
+	// next charge sends the same key. A 429 can answer a create that stripe-go
+	// resent while Stripe was still running the first send. The same key then
+	// hands the next charge that PaymentIntent, not a second one.
+	if errors.Is(err, ErrPaymentTransient) {
+		s.releaseUnsentHold(ctx, a.tenantID, inv.ID, a.hold, "nothing confirmed")
+		slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
+		return &notConfirmedError{err: err} // its text names the cause
+	}
+	// Any other error ends the attempt: an unclear answer to the create (a
+	// 5xx, a 409, a timeout, a network error), or a stamp that did not apply.
+	// EndUnstampedAttempt clears the hold and moves the counter in one write,
+	// so the next charge sends a new idempotency key. Under the old key,
+	// Stripe could answer with the 500 it saved for it. Nothing confirms a
+	// PaymentIntent this create made: a charge confirms only the PaymentIntent
+	// it created and stamped. So it takes no money.
+	//
+	// If EndUnstampedAttempt does not apply, the hold stays until it ends, at
+	// most 5 minutes after the claim. The claim that then takes the ended hold
+	// moves the counter itself, so the next charge still sends a new key.
+	if eerr := s.invoices.EndUnstampedAttempt(ctx, a.tenantID, inv.ID, a.hold, inv.ChargeAttemptSeq); eerr != nil {
+		slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
+			"invoice_id", inv.ID, "error", eerr)
+	}
+	if stampFailed {
+		// The stamp is required before any confirm: one failing on every
+		// attempt would leave the invoice uncharged, so it is a warning.
+		slog.WarnContext(ctx, "charge stopped before its confirm: the PaymentIntent could not be put on the invoice; nothing was charged",
+			"invoice_id", inv.ID, "error", err)
+	} else {
+		slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
+	}
+	// Its text says what stopped the charge. It matches ErrPaymentTransient
+	// and domain.ErrChargeNotConfirmed only, not what err matched, so no
+	// caller reads it as a decline.
+	return &notConfirmedError{err: errors.New(errs.Scrub(err.Error()))}
 }
 
-// afterConfirmError ends a charge whose confirm did not succeed. The invoice
-// (ce.Stamped) already says unknown on the charge's PaymentIntent.
+// createRefused records a create Stripe refused (an invalid request, or an
+// amount below its minimum charge): a failure with no PaymentIntent.
+func (s *Stripe) createRefused(ctx context.Context, a chargeAttempt, pe *PaymentError) {
+	recordChargeAttempt(ctx, s.invoices, a, "", domain.ChargeAttemptFailed, pe.Message, pe.DeclineCode)
+	s.stampFailedWithoutPayment(ctx, a, a.inv, pe.Message)
+	recordPaymentCharge("failed")
+}
+
+// afterConfirmError ends a charge whose confirm did not succeed. stamped is
+// the invoice as StampPendingConfirm left it: unknown on the charge's
+// PaymentIntent.
 //
-//   - A decline: Stripe answered, so it is reported through SettleFailed, the
-//     primitive its webhook and the reconciler also report through, which
-//     records it, frees the hold and notifies once between them.
+//   - A decline: Stripe answered, so it is reported through settleFailed, as
+//     its webhook and the reconciler report it. That records the outcome on
+//     the invoice and its attempt row, frees the hold and notifies once
+//     between them.
 //   - Stripe refused the confirm request itself (an invalid request, not a
-//     bank's answer; ConfirmPaymentIntent names the PaymentIntent only on a
-//     card error): a definite failure nothing will report, so the invoice is
+//     bank's answer): a failure nothing else will report. The invoice is
 //     stamped failed with no PaymentIntent, as for a refused create, which
 //     frees the hold, and the unconfirmed PaymentIntent is canceled.
 //   - Anything else (a timeout, a 500, a 409, a 429, a refused key, a caller
-//     cancelled): no answer about the payment. Nothing is written: the invoice
-//     already says so, the hold stays until it ends, and the unknown sweep
-//     then reads the PaymentIntent by id.
-func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *confirmError, purpose string, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID, sentKey string, live bool) error {
-	inv := ce.Stamped
-	pi := inv.StripePaymentIntentID
+//     cancelled): no answer about the payment. The invoice already says so.
+//     The hold stays until it ends, and the unknown sweep then reads the
+//     PaymentIntent by id.
+func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped domain.Invoice, err error) error {
+	pi := stamped.StripePaymentIntentID
 	var pe *PaymentError
-	if errors.As(ce.Err, &pe) && !pe.Unknown {
-		recordChargeAttempt(ctx, s.invoices, tenantID, inv, pi, trigger, domain.ChargeAttemptFailed, pe.Message,
-			chargedCard{paymentMethodID: stripePaymentMethodID, declineCode: pe.DeclineCode})
+	if errors.As(err, &pe) && !pe.Unknown {
 		// ConfirmPaymentIntent names the PaymentIntent only on a card error:
 		// set, the bank declined; empty, Stripe refused the request itself.
 		if pe.PaymentIntentID != "" {
-			seq := inv.ChargeAttemptSeq
-			current, res, serr := s.settleDeclineWithRetry(ctx, tenantID, inv, PaymentFailure{
-				PaymentIntentID: pi,
-				Message:         pe.Message,
-				Purpose:         purpose,
-				ChargedAtSeq:    &seq,
-				DeclineCode:     pe.DeclineCode,
-				PaymentMethodID: stripePaymentMethodID,
-				CardMessage:     pe.CardMessage,
-			})
-			switch {
-			case serr != nil:
-				slog.Error("could not record a declined charge — its webhook or the unknown sweep records it",
-					"invoice_id", inv.ID, "stripe_payment_intent_id", pi, "error", serr)
-			case !res.Recorded:
-				logRefusedChargeOutcome(ctx, current, pi, sentKey)
-			}
+			s.settleOwnDecline(ctx, a, stamped, pe)
 		} else {
-			s.stampFailedWithoutPayment(ctx, tenantID, inv, pe.Message, sentKey)
+			recordChargeAttempt(ctx, s.invoices, a, pi, domain.ChargeAttemptFailed, pe.Message, pe.DeclineCode)
+			s.stampFailedWithoutPayment(ctx, a, stamped, pe.Message)
 			if cerr := s.client.CancelPaymentIntent(ctx, pi); cerr != nil {
 				slog.WarnContext(ctx, "could not cancel the PaymentIntent of a confirm Stripe refused; it stays unconfirmed at Stripe and takes no money",
-					"invoice_id", inv.ID, "stripe_payment_intent_id", pi, "error", cerr)
+					"invoice_id", stamped.ID, "stripe_payment_intent_id", pi, "error", cerr)
 			}
 		}
 		recordPaymentCharge("failed")
@@ -923,15 +862,15 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 	}
 
 	var ke *StripeKeyError
-	if errors.As(ce.Err, &ke) {
-		s.reportUnusableKey(ctx, tenantID, live, inv.ID, ke)
+	if errors.As(err, &ke) {
+		s.reportUnusableKey(ctx, a.tenantID, a.live, stamped.ID, ke)
 	}
-	unknown := &PaymentError{Message: errs.Scrub(ce.Err.Error()), Unknown: true, PaymentIntentID: pi}
+	unknown := &PaymentError{Message: errs.Scrub(err.Error()), Unknown: true, PaymentIntentID: pi}
 	if pe != nil {
 		unknown.Message = pe.Message
 	}
 	slog.Warn("payment intent outcome unknown — the unknown sweep reads it once the charge hold ends",
-		"invoice_id", inv.ID, "stripe_payment_intent_id", pi, "idempotency_key", sentKey, "error", unknown.Message)
+		"invoice_id", stamped.ID, "stripe_payment_intent_id", pi, "idempotency_key", a.sentKey(), "error", unknown.Message)
 	// The timeline's note of what Stripe said, best-effort and detached from
 	// a caller whose deadline passed; the invoice itself needs no write.
 	noteCtx := ctx
@@ -940,8 +879,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 		noteCtx, cancelNote = run.Record(ctx)
 		defer cancelNote()
 	}
-	recordChargeAttempt(noteCtx, s.invoices, tenantID, inv, pi, trigger, domain.ChargeAttemptUnknown, unknown.Message,
-		chargedCard{paymentMethodID: stripePaymentMethodID})
+	recordChargeAttempt(noteCtx, s.invoices, a, pi, domain.ChargeAttemptUnknown, unknown.Message, "")
 	recordPaymentCharge("failed")
 	if ke != nil {
 		// Still the key error, but one that says the invoice is no longer as
@@ -1048,118 +986,119 @@ const PurposeHostedInvoicePay = "hosted_invoice_pay"
 // stampFailedWithoutPayment records a definite failure that no PaymentIntent
 // reports: Stripe refused the create, or refused the confirm request itself.
 // There is nothing for a webhook to match and nothing to tell the customer,
-// so the invoice is stamped failed with no PaymentIntent through the counter
-// compare-and-set (P13), which also frees the charge hold. The stamp runs on
-// a context of its own: the caller's deadline can end as Stripe answers, and
-// the refusal is known.
-func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, tenantID string, inv domain.Invoice, message, sentKey string) {
+// so the invoice is stamped failed with no PaymentIntent, which also frees
+// the charge hold. inv holds the counter the stamp compares. The stamp runs
+// on a context of its own: the caller's deadline can end as Stripe answers,
+// and the refusal is known.
+func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, a chargeAttempt, inv domain.Invoice, message string) {
 	ctx, cancel := run.Record(clock.AtArrival(ctx, s.clock)) // Stripe's refusal is a result: see SettleFailed
 	defer cancel()
-	// The write is refused if another outcome was recorded during the call
-	// (P13); fresh is the invoice as it then stands.
-	if fresh, applied, perr := stampRefusedWithRetry(ctx, s.invoices, tenantID, inv, message); perr == nil {
-		if !applied {
-			logRefusedChargeOutcome(ctx, fresh, "", sentKey)
-		}
-	} else {
+	fresh, applied, err := stampRefusedWithRetry(ctx, s.invoices, a.tenantID, inv, message)
+	switch {
+	case err != nil:
 		// Nothing was charged, but the failure is not on the invoice.
 		slog.Error("CRITICAL: could not persist a failed charge on the invoice",
-			"invoice_id", inv.ID, "idempotency_key", sentKey, "error", perr)
+			"invoice_id", inv.ID, "idempotency_key", a.sentKey(), "error", err)
+	case !applied:
+		logRefusedChargeOutcome(ctx, fresh, "", a.sentKey())
 	}
 }
 
-// settleDeclineWithRetry reports the charge call's own decline through
-// settleFailed with a bounded retry on a store error, mirroring
-// stampRefusedWithRetry: losing this write leaves the decline off the
-// invoice until a webhook or the next attempt records it. A retry after a
-// commit-ambiguous error is safe — the first attempt's commit left the
-// invoice holding this PaymentIntent, so the retry only confirms the notice
-// went out once.
-func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, inv domain.Invoice, f PaymentFailure) (domain.Invoice, domain.PaymentFailureResult, error) {
-	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
-	var lastErr error
-	for i, d := range delays {
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("ctx canceled reporting a declined charge (attempt %d): %w", i+1, ctx.Err())
-			}
-		}
-		current, res, err := s.settleFailed(ctx, tenantID, inv, f, SourceChargeResponse)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		return current, res, nil
+// settleOwnDecline reports the charge's own decline through settleFailed,
+// which writes it on the invoice and its attempt row together. If every try
+// fails, both stay as the stamp left them until the webhook or the unknown
+// sweep reports the decline. A try repeated after a lost commit reply is
+// safe: the invoice then holds this PaymentIntent as failed, and the store
+// notifies once for each PaymentIntent.
+func (s *Stripe) settleOwnDecline(ctx context.Context, a chargeAttempt, inv domain.Invoice, pe *PaymentError) {
+	var current domain.Invoice
+	var res domain.PaymentFailureResult
+	err := retryWrite(ctx, func(int) (err error) {
+		current, res, err = s.settleFailed(ctx, a.tenantID, inv, PaymentFailure{
+			PaymentIntentID: inv.StripePaymentIntentID,
+			Message:         pe.Message,
+			Purpose:         a.purpose,
+			ChargedAtSeq:    &inv.ChargeAttemptSeq,
+			DeclineCode:     pe.DeclineCode,
+			PaymentMethodID: a.params.PaymentMethodID,
+			CardMessage:     pe.CardMessage,
+		}, SourceChargeResponse)
+		return err
+	})
+	switch {
+	case err != nil:
+		slog.Error("could not record a declined charge — its webhook or the unknown sweep records it",
+			"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID, "error", err)
+	case !res.Recorded:
+		logRefusedChargeOutcome(ctx, current, inv.StripePaymentIntentID, a.sentKey())
 	}
-	return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("report declined charge failed after %d attempts: %w", len(delays), lastErr)
 }
 
-// stampRefusedWithRetry records a definite failure with no
-// PaymentIntent (stampFailedWithoutPayment) with a bounded retry, mirroring
-// settleDeclineWithRetry. The caller fails loud if every attempt fails.
+// stampRefusedWithRetry records a definite failure with no PaymentIntent.
 //
-// The stamp is guarded by the attempt's charge_attempt_seq (P13): applied is
-// false, with a nil error, when another outcome was recorded during the call,
-// and the returned row is the invoice as it now stands. A retry after a
-// commit-ambiguous error is refused by the first attempt's own seq bump; a
-// refused retry whose row holds exactly this outcome at seq+1 is that first
-// attempt, and counts as applied. One case fools the check: the row already
-// held this outcome, and a claim that took this attempt's ended hold moved
-// the seq. Only the log line differs.
-func stampRefusedWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
-	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
-	var lastErr error
-	for i, d := range delays {
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				return domain.Invoice{}, false, fmt.Errorf("ctx canceled recording a refused charge (attempt %d): %w", i+1, ctx.Err())
-			}
-		}
-		current, applied, err := invoices.StampChargeRefused(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !applied && i > 0 && current.ChargeAttemptSeq == inv.ChargeAttemptSeq+1 &&
+// The stamp is guarded by the attempt's charge_attempt_seq: applied is false,
+// with a nil error, when another outcome was recorded during the call, and
+// the returned row is the invoice as it now stands. A try repeated after a
+// lost commit reply is refused by the first try's own seq bump. A row that
+// holds exactly this outcome at seq+1 is that first try, and counts as
+// applied. One case fools the check: the row already held this outcome, and a
+// claim that took this attempt's ended hold moved the seq. Only the log line
+// differs.
+func stampRefusedWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (current domain.Invoice, applied bool, err error) {
+	err = retryWrite(ctx, func(try int) (err error) {
+		current, applied, err = invoices.StampChargeRefused(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
+		if try > 0 && current.ChargeAttemptSeq == inv.ChargeAttemptSeq+1 &&
 			current.PaymentStatus == domain.PaymentFailed && current.StripePaymentIntentID == "" {
 			applied = true
 		}
-		return current, applied, nil
+		return err
+	})
+	return current, applied, err
+}
+
+// retryWrite runs write, which records what Stripe answered, up to three
+// times: at once, after 100 ms and after another 500 ms. A short database
+// failure must not lose the answer. The first try runs even when ctx has
+// ended, since write may detach from it. try counts from 0.
+func retryWrite(ctx context.Context, write func(try int) error) error {
+	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
+	var err error
+	for try, d := range delays {
+		if d > 0 {
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+				return fmt.Errorf("stopped before try %d: %w", try+1, ctx.Err())
+			}
+		}
+		if err = write(try); err == nil {
+			return nil
+		}
 	}
-	return domain.Invoice{}, false, fmt.Errorf("record refused charge failed after %d attempts: %w", len(delays), lastErr)
+	return fmt.Errorf("failed after %d tries: %w", len(delays), err)
 }
 
-// chargedCard is what the charge call knows about the card on an attempt: the
-// card it charged and, for a decline, the bank's decline code (#966).
-type chargedCard struct {
-	paymentMethodID string
-	declineCode     string
-}
-
-// recordChargeAttempt best-effort writes the ADR-102 attempt fact, dated by
-// the store at ctx's instant: the charge's action. An attempt row is dated
-// when the attempt began; its result's time is on the invoice. Best-effort:
-// the timeline shows payments only from attempt rows (ADR-103), so a lost
-// write leaves this outcome off it. It changes no money.
-func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, piID string, trigger domain.ChargeAttemptTrigger, outcome domain.ChargeAttemptOutcome, reason string, card chargedCard) {
-	a := domain.InvoiceChargeAttempt{
-		InvoiceID:             inv.ID,
+// recordChargeAttempt writes the attempt's outcome on its row (ADR-102). piID
+// is "" when Stripe refused the create: a.inv may still name an earlier
+// attempt's PaymentIntent, whose row must not change. The row is dated at
+// ctx's instant: when the attempt began. Best-effort: the timeline shows
+// payments only from attempt rows (ADR-103), so a lost write leaves this
+// outcome off it. It changes no money.
+func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeAttempt, piID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) {
+	row := domain.InvoiceChargeAttempt{
+		InvoiceID:             a.inv.ID,
 		StripePaymentIntentID: piID,
-		Trigger:               trigger,
+		Trigger:               a.trigger,
 		Outcome:               outcome,
 		ProviderReason:        reason,
-		DeclineCode:           card.declineCode,
-		StripePaymentMethodID: card.paymentMethodID,
-		AmountCents:           inv.AmountDueCents,
+		DeclineCode:           declineCode,
+		StripePaymentMethodID: a.params.PaymentMethodID,
+		AmountCents:           a.params.AmountCents,
 		OccurredAt:            time.Now().UTC(),
 	}
-	if err := invoices.RecordChargeAttempt(ctx, tenantID, a); err != nil {
+	if err := invoices.RecordChargeAttempt(ctx, a.tenantID, row); err != nil {
 		slog.Warn("record charge attempt failed — the invoice timeline will not show this outcome",
-			"invoice_id", inv.ID, "payment_intent_id", piID, "error", err)
+			"invoice_id", a.inv.ID, "payment_intent_id", piID, "error", err)
 	}
 }
 
