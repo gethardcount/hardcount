@@ -2852,28 +2852,27 @@ var openAttemptInvCols = func() string {
 	return strings.Replace(cols, own, "a.stripe_payment_intent_id", 1)
 }()
 
-// EndAttemptAfterOfflinePayment closes the open attempt on paymentIntentID of
-// an invoice paid out of band, with Stripe's final answer: outcome succeeded
-// (a second payment, flagged by the settle that read it) or failed, with
-// reason and the bank's decline code, if any. The invoice is left as it is.
-// It reports whether an open attempt was closed.
+// EndAttemptAfterOfflinePayment marks as failed the open attempt on
+// paymentIntentID of an invoice paid out of band, when Stripe's final answer
+// is that it took no money: with reason, and the bank's decline code if any.
+// The invoice is left as it is. It reports whether an open attempt was closed.
 //
 // It locks only the attempt row, not the invoice: it waits on nothing after
 // that lock, so a settle holding the invoice and waiting for this row cannot
 // deadlock with it.
-func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error) {
+func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID, reason, declineCode string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
 	}
 	defer postgres.Rollback(tx)
 	res, err := tx.ExecContext(ctx, `
-		UPDATE invoice_charge_attempts a SET outcome = $3, provider_reason = $4,
-			decline_code = CASE WHEN $5 <> '' THEN $5 ELSE a.decline_code END, updated_at = now()
+		UPDATE invoice_charge_attempts a SET outcome = 'failed', provider_reason = $3,
+			decline_code = CASE WHEN $4 <> '' THEN $4 ELSE a.decline_code END, updated_at = now()
 		FROM invoices i
 		WHERE a.invoice_id = $1 AND a.stripe_payment_intent_id = $2 AND a.outcome IN ('pending', 'unknown')
 		  AND i.id = a.invoice_id AND i.status = 'paid' AND i.paid_out_of_band`,
-		invoiceID, paymentIntentID, string(outcome), reason, declineCode)
+		invoiceID, paymentIntentID, reason, declineCode)
 	if err != nil {
 		return false, fmt.Errorf("end attempt %s after an offline payment: %w", paymentIntentID, err)
 	}
@@ -3438,36 +3437,40 @@ func buildInvWhere(f ListFilter) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-// RecordPaymentAnomaly stamps the durable payment-anomaly marker (ADR-068)
-// the dashboard attention banner reads, and queues the anomaly's webhook
-// event, kind, with data, in the same transaction. The marker is one slot:
-// the latest anomaly wins. So the charge also gets a succeeded attempt row
-// when its PaymentIntent has none (recordExtraChargeTx): a later dispute or
-// refund of it finds the invoice by that row.
+// RecordPaymentAnomaly records a charge that does not fit its invoice, such as
+// a second payment (ADR-068). One transaction stamps the invoice's anomaly
+// marker, which the attention notice reads, sets the charge's attempt row to
+// succeeded, and queues the anomaly's webhook event, kind, with data.
 //
-// It records each anomaly once per kind and charge: when the marker already
-// names this kind and this PaymentIntent, it writes nothing, queues nothing
-// and returns false. So a Stripe redelivery, the reconciler and the webhook
-// reporting one charge send one event between them.
+// The marker is one slot: the latest anomaly wins. The attempt row stays, so
+// a later dispute or refund of the charge finds the invoice by it.
+//
+// The event is sent once per kind and charge. When the marker already names
+// both, as on a Stripe redelivery or when the webhook and the reconciler
+// report one charge, only the attempt row is written and it returns false.
 //
 // data is the event's data as the caller builds it: the invoice as the
 // caller read it, which the event documents (docs/api/webhook-events.md),
-// and the charge's fields. A failed insert fails the call, and the marker
-// rolls back with it.
+// and the charge's fields. A failed write fails the call and undoes the rest.
 func (s *PostgresStore) RecordPaymentAnomaly(ctx context.Context, tenantID, invoiceID, kind, paymentIntentID string, capturedCents int64, data map[string]any) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
 	}
 	defer postgres.Rollback(tx)
+	// The invoice row first, then the attempt row, as a settle locks them.
 	stamped, err := recordPaymentAnomalyTx(ctx, tx, invoiceID, kind, paymentIntentID, capturedCents)
-	if err != nil || !stamped {
+	if err != nil {
 		return false, err
 	}
-	if err := recordExtraChargeTx(ctx, tx, tenantID, invoiceID, paymentIntentID, capturedCents); err != nil {
+	// Stripe took the money, so a decline recorded earlier on this
+	// PaymentIntent no longer describes it: on Stripe's page a second card can
+	// pay after the first was declined.
+	if err := upsertChargeAttemptTx(ctx, tx, tenantID, invoiceID, paymentIntentID,
+		domain.ChargeAttemptSucceeded, "", capturedCents, "", ""); err != nil {
 		return false, err
 	}
-	if s.outbox != nil {
+	if stamped && s.outbox != nil {
 		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, kind, data); err != nil {
 			return false, fmt.Errorf("enqueue %s: %w", kind, err)
 		}
@@ -3475,7 +3478,7 @@ func (s *PostgresStore) RecordPaymentAnomaly(ctx context.Context, tenantID, invo
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return true, nil
+	return stamped, nil
 }
 
 // recordPaymentAnomalyTx is the marker write, a compare-and-set on tx: it
@@ -3503,31 +3506,6 @@ func recordPaymentAnomalyTx(ctx context.Context, tx *sql.Tx, invoiceID, kind, pa
 		return false, fmt.Errorf("record payment anomaly %s: %w", kind, err)
 	}
 	return true, nil
-}
-
-// recordExtraChargeTx inserts, on tx, a succeeded attempt row for a charge
-// reported as a payment anomaly, unless its PaymentIntent already has a row.
-// A charge that paid nothing (an extra charge on a paid invoice, a payment on
-// a voided invoice) has no other row, and the anomaly marker keeps only the
-// latest charge. This row is how the dispute and refund lookups find the
-// invoice (invoiceForPaymentIntentTx). A row already there is left as it is.
-func recordExtraChargeTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, piID string, capturedCents int64) error {
-	if piID == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `
-		INSERT INTO invoice_charge_attempts
-			(tenant_id, invoice_id, stripe_payment_intent_id, trigger_source,
-			 outcome, amount_cents, occurred_at, effective_at)
-		VALUES ($1, $2, $3, 'external', 'succeeded', $4, now(), $5)
-		ON CONFLICT (tenant_id, stripe_payment_intent_id)
-			WHERE stripe_payment_intent_id <> ''
-		DO NOTHING`,
-		tenantID, invoiceID, piID, capturedCents, clock.Now(ctx).UTC())
-	if err != nil {
-		return fmt.Errorf("record extra charge %s: %w", piID, err)
-	}
-	return nil
 }
 
 // StreamForExport walks EVERY invoice in the date range in ONE snapshot
@@ -3602,7 +3580,8 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 //
 // Two functions upsert an attempt row, with different conflict rules:
 //   - This one records Stripe's answer, succeeded or failed, from a settle
-//     (a webhook, the Reconciler, or the charge's own answer). It never
+//     (a webhook, the Reconciler, or the charge's own answer) or for a
+//     payment anomaly (RecordPaymentAnomaly). It never
 //     replaces a recorded success, and replaces any other outcome. On an
 //     existing row it leaves trigger, actor and date as they are.
 //   - recordChargeAttemptTx records Hardcount's own charge request, which

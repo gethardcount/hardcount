@@ -35,9 +35,10 @@ type ReconcileInvoiceStore interface {
 	// the attempt's row (ADR-137). A payment refunded in full at Stripe never
 	// comes here: it succeeded, so it is recorded as paid.
 	EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error)
-	// EndAttemptAfterOfflinePayment closes the open attempt of an invoice paid
-	// out of band with Stripe's final answer, leaving the invoice as it is.
-	EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) (bool, error)
+	// EndAttemptAfterOfflinePayment marks as failed the open attempt of an
+	// invoice paid out of band, when Stripe's final answer is that it took no
+	// money. The invoice is left as it is.
+	EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID, reason, declineCode string) (bool, error)
 }
 
 // Settler is the shared payment-settlement primitive (ADR-049): it owns the
@@ -310,17 +311,13 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 // it; any other status is stamped and read again next run. The invoice stays
 // as the operator left it.
 func (r *Reconciler) reconcileAfterOfflinePayment(ctx context.Context, inv domain.Invoice, res PaymentIntentResult) (bool, error) {
-	outcome, reason := domain.ChargeAttemptFailed, "reconciled: "+res.Status
+	reason := "reconciled: " + res.Status
 	switch res.Status {
 	case "succeeded":
-		// Closed only once settle reached the settlement primitive. It skips
-		// when its re-read of the invoice fails: the listed row names this
-		// PaymentIntent, so it looks settled by it.
-		settled, err := r.settle(ctx, inv, res.ID, res.AmountReceivedCents, res.Purpose, "", terminalSucceeded, res.Status, "", "", "")
-		if err != nil || !settled {
-			return false, err
-		}
-		outcome, reason = domain.ChargeAttemptSucceeded, ""
+		// Flagging the second payment also closes the attempt
+		// (RecordPaymentAnomaly). A settle that skipped or failed leaves it
+		// open, and the next run reads it again.
+		return r.settle(ctx, inv, res.ID, res.AmountReceivedCents, res.Purpose, "", terminalSucceeded, res.Status, "", "", "")
 	case "canceled", "requires_payment_method":
 	case "requires_confirmation", "requires_action", "requires_capture":
 		if err := r.client.CancelPaymentIntent(ctx, res.ID); err != nil {
@@ -332,7 +329,7 @@ func (r *Reconciler) reconcileAfterOfflinePayment(ctx context.Context, inv domai
 		r.recordSync(ctx, inv, res.Status)
 		return false, nil
 	}
-	ended, err := r.invoices.EndAttemptAfterOfflinePayment(ctx, inv.TenantID, inv.ID, res.ID, outcome, reason, res.DeclineCode)
+	ended, err := r.invoices.EndAttemptAfterOfflinePayment(ctx, inv.TenantID, inv.ID, res.ID, reason, res.DeclineCode)
 	if err != nil || !ended {
 		r.recordSync(ctx, inv, res.Status)
 	}

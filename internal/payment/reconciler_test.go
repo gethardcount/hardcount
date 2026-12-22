@@ -24,7 +24,7 @@ func (m *mockReconcileStore) EndAttemptWithoutPayment(context.Context, string, s
 	return "", false, nil
 }
 
-func (m *mockReconcileStore) EndAttemptAfterOfflinePayment(context.Context, string, string, string, domain.ChargeAttemptOutcome, string, string) (bool, error) {
+func (m *mockReconcileStore) EndAttemptAfterOfflinePayment(context.Context, string, string, string, string, string) (bool, error) {
 	return false, nil
 }
 
