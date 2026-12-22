@@ -657,10 +657,12 @@ func (s *Service) StripeRefundsNeedingReview(ctx context.Context, tenantID strin
 
 // linkedStripeRefund is a refund the operator links to the credit note they
 // create (POST /v1/credit-notes with stripe_refund_id), checked against
-// Stripe before the create. unbilledCents is the usage not invoiced yet, read
-// before the note's transaction, which a note on a top-up counts as credit
-// already used.
+// Stripe before the create. inv is the invoice as read for that check, before
+// the note's transaction locks it. unbilledCents is the usage not invoiced
+// yet, read before the transaction too, which a note on a top-up counts as
+// credit already used.
 type linkedStripeRefund struct {
+	inv           domain.Invoice
 	facts         domain.StripeRefundFacts
 	unbilledCents int64
 }
@@ -693,7 +695,7 @@ func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, 
 		return nil, errs.Invalid("refund_amount_cents", fmt.Sprintf(
 			"must be the refund's amount, %s: the card part of this note is that refund", moneyText(facts.AmountCents, inv.Currency)))
 	}
-	return &linkedStripeRefund{facts: facts}, nil
+	return &linkedStripeRefund{inv: inv, facts: facts}, nil
 }
 
 // checkStripeRefundFacts is what a refund read from Stripe must be for the
@@ -773,13 +775,9 @@ func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, input CreateInput, link *linkedStripeRefund) (domain.CreditNote, error) {
 	// On a top-up the note takes back the credit the refund paid for, which
 	// needs the usage not invoiced yet, read before the transaction.
-	pre, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
-	if err != nil {
-		return domain.CreditNote{}, fmt.Errorf("read the invoice: %w", err)
-	}
-	var unbilled int64
-	if pre.BillingReason == domain.BillingReasonTopup {
-		if unbilled, err = s.UnbilledUsageCents(ctx, tenantID, pre); err != nil {
+	if link.inv.BillingReason == domain.BillingReasonTopup {
+		var err error
+		if link.unbilledCents, err = s.UnbilledUsageCents(ctx, tenantID, link.inv); err != nil {
 			return domain.CreditNote{}, errUsageUnread(err)
 		}
 	}
@@ -795,7 +793,6 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if !inv.PaidAndSucceeded() {
 		return domain.CreditNote{}, errs.Invalid("stripe_refund_id", "a refund made in Stripe can be linked only on a paid invoice")
 	}
-	link.unbilledCents = unbilled
 	cn, err := s.issueLinkedTx(ctx, tx, tenantID, inv, input, link)
 	if err != nil {
 		return domain.CreditNote{}, err

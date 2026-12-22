@@ -764,16 +764,15 @@ func (m *jsonMap) Scan(src any) error {
 
 var _ sql.Scanner = (*jsonMap)(nil)
 
-// flakyInvoices is the invoice reader whose failOn-th Get fails, as a
-// database read can.
+// flakyInvoices is the invoice reader whose first Get fails, as a database
+// read can.
 type flakyInvoices struct {
 	creditnote.InvoiceReader
-	failOn int32
-	n      atomic.Int32
+	n atomic.Int32
 }
 
 func (f *flakyInvoices) Get(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	if f.n.Add(1) == f.failOn {
+	if f.n.Add(1) == 1 {
 		return domain.Invoice{}, errors.New("read invoice: connection reset")
 	}
 	return f.InvoiceReader.Get(ctx, tenantID, id)
@@ -952,28 +951,16 @@ func TestUnusedCreditRefund_WaitsForAnUnrecordedLoss(t *testing.T) {
 // TestTopupStripeRefund_AFailedReadIsNotZero: when the invoice cannot be read
 // before the recorder's transaction, the usage not invoiced yet is unknown,
 // not zero: the refund on a top-up is flagged credit_note_not_written, as
-// when the usage read itself fails. The linked create returns the error and
-// writes nothing.
+// when the usage read itself fails. The linked create whose usage read
+// fails returns the error and writes nothing.
 func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 	t.Run("the recorder", func(t *testing.T) {
 		r := newOutsideRig(t, "Failed Read Recorder")
 		inv, pi := r.topup(t, 9000, 10000, 0)
-		r.svc = flakySvc(r, 1)
+		r.svc = flakySvc(r)
 		row := r.refund(t, inv.ID, pi, 4500, domain.StripeRefundSucceeded)
 		if row.Outcome != domain.StripeRefundNeedsReview || row.ReviewReason != domain.StripeRefundReviewCreditNoteNotWritten {
 			t.Errorf("refund: %s (%s), want needs_review credit_note_not_written", row.Outcome, row.ReviewReason)
-		}
-	})
-	t.Run("the linked create", func(t *testing.T) {
-		r := newOutsideRig(t, "Failed Read Linked")
-		inv, pi := r.topup(t, 9000, 10000, 0)
-		row := r.lateRefund(t, inv.ID, pi, 4500)
-		r.svc = flakySvc(r, 2) // Create's check reads the invoice once first
-		if cn, err := r.link(inv.ID, pi, row); err == nil {
-			t.Errorf("linked create with the invoice unread: %+v, want an error", cn)
-		}
-		if n := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)); n != 0 {
-			t.Errorf("%d notes, want none", n)
 		}
 	})
 	t.Run("the linked create, its usage unread", func(t *testing.T) {
@@ -991,10 +978,10 @@ func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 }
 
 // flakySvc is the rig's credit-note service whose invoice reader fails its
-// failOn-th Get.
-func flakySvc(r *outsideRig, failOn int32) *creditnote.Service {
+// first Get.
+func flakySvc(r *outsideRig) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(r.h.db)
-	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore, failOn: failOn}, r.cards, r.h.creditSvc)
+	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore}, r.cards, r.h.creditSvc)
 	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
 	svc.SetUnbilledUsageReader(r.unbilled)
 	svc.SetStripeRefundRecording(r.h.invStore, webhook.NewOutboxStore(r.h.db))
