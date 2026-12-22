@@ -132,10 +132,6 @@ func (a *invoiceStoreAdapter) SetInvoiceEmailedAt(ctx context.Context, tenantID,
 	return a.store.SetInvoiceEmailedAt(ctx, tenantID, id, at)
 }
 
-func (a *invoiceStoreAdapter) SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error {
-	return a.store.SetAutoChargePending(ctx, tenantID, id, pending)
-}
-
 func (a *invoiceStoreAdapter) ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error) {
 	return a.store.ChargeClaimStateOf(ctx, tenantID, id)
 }

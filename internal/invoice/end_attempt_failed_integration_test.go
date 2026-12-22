@@ -55,20 +55,22 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 	}{
 		{"a bank declined it", "INV-EAF-DECLINED", func(t *testing.T, id string, _ domain.ChargeHold) {
 			stamp(t, id, domain.PaymentProcessing, "pi_first", "")
-			// The webhook's decline leaves auto_charge_pending set.
 			_, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
 				domain.PaymentFailureReport{PaymentIntentID: "pi_first", Message: "Your card has insufficient funds.", DeclineCode: "insufficient_funds"}, nil)
 			if err != nil || !res.Recorded {
 				t.Fatalf("decline: recorded=%v err=%v", res.Recorded, err)
 			}
 		}},
-		{"Stripe refused the charge outright", "INV-EAF-REFUSED", func(t *testing.T, id string, _ domain.ChargeHold) {
-			// As the engine does: stamp the refusal, which frees its hold,
-			// and take the invoice out of the queue.
-			stamp(t, id, domain.PaymentFailed, "", "No such customer")
-			if err := store.SetAutoChargePending(ctx, tenantID, id, false); err != nil {
-				t.Fatalf("leave the queue: %v", err)
+		{"a bank declined it, and an earlier release left it queued", "INV-EAF-OLDQUEUE", func(t *testing.T, id string, _ domain.ChargeHold) {
+			stamp(t, id, domain.PaymentProcessing, "pi_first", "")
+			if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+				domain.PaymentFailureReport{PaymentIntentID: "pi_first", Message: "Your card has insufficient funds."}, nil); err != nil {
+				t.Fatalf("decline: %v", err)
 			}
+			bypassExec(t, db, `UPDATE invoices SET auto_charge_pending = TRUE WHERE id = $1`, id)
+		}},
+		{"Stripe refused the charge outright", "INV-EAF-REFUSED", func(t *testing.T, id string, _ domain.ChargeHold) {
+			stamp(t, id, domain.PaymentFailed, "", "No such customer")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,6 +91,9 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 			status, ended, err := store.EndAttemptWithoutPayment(ctx, tenantID, inv.ID, "pi_collect", domain.AttemptReasonNeverConfirmed)
 			if err != nil || !ended || status != domain.PaymentFailed {
 				t.Fatalf("end the attempt: status %q ended %v err %v, want failed, ended", status, ended, err)
+			}
+			if got, err := store.Get(ctx, tenantID, inv.ID); err != nil || got.AutoChargePending {
+				t.Errorf("the failed invoice is still queued for the automatic charge (err %v)", err)
 			}
 			if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || hold.Held() {
 				t.Errorf("the automatic charge claimed it: held=%v err=%v", hold.Held(), err)

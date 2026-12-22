@@ -42,9 +42,6 @@ func seedClaimableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	if err != nil {
 		t.Fatalf("create invoice: %v", err)
 	}
-	if err := store.SetAutoChargePending(ctx, tenantID, inv.ID, true); err != nil {
-		t.Fatalf("set auto_charge_pending: %v", err)
-	}
 	return inv
 }
 
@@ -86,9 +83,6 @@ func seedQueuedSubInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	if err != nil {
 		t.Fatalf("create invoice: %v", err)
 	}
-	if err := store.SetAutoChargePending(ctx, tenantID, inv.ID, true); err != nil {
-		t.Fatalf("queue invoice: %v", err)
-	}
 	return inv, sub.ID
 }
 
@@ -125,9 +119,7 @@ func TestCollection_UnqueuedInvoiceWaitsForTheOperator(t *testing.T) {
 
 	queued, _ := seedQueuedSubInvoice(t, db, ctx, tenantID, "INV-UNQ-QUEUED")
 	unqueued, _ := seedQueuedSubInvoice(t, db, ctx, tenantID, "INV-UNQ-OUT")
-	if err := store.SetAutoChargePending(ctx, tenantID, unqueued.ID, false); err != nil {
-		t.Fatalf("take the invoice out of the queue: %v", err)
-	}
+	bypassExec(t, db, `UPDATE invoices SET auto_charge_pending = FALSE WHERE id = $1`, unqueued.ID)
 
 	page, err := store.ListAutoChargePending(ctx, walk.Key{}, 100)
 	if err != nil {

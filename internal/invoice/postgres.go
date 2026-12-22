@@ -641,7 +641,9 @@ func errTopupFinalize() error {
 // A refusal's stamp also clears the charge hold, in the same write: Stripe has
 // answered, so the attempt is over. The hold it clears is the attempt's own.
 // A claim that takes an ended hold moves the seq, so a late stamp is refused
-// and leaves the next owner's hold alone.
+// and leaves the next owner's hold alone. It also takes the invoice out of the
+// automatic charge's queue (auto_charge_pending), as every write of 'failed'
+// does: only the operator's Collect payment charges a failed invoice.
 //
 // Writes that do not record an outcome leave the seq alone and so do not
 // block the stamp: a void that lands mid-charge still gets it, and on that
@@ -677,7 +679,8 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 		UPDATE invoices SET payment_status = $1, stripe_payment_intent_id = $2,
 			last_payment_error = $3, updated_at = $4,
 			charge_attempt_seq = charge_attempt_seq + 1,
-			auto_charge_claimed_until = CASE WHEN $1 = 'failed' THEN NULL ELSE auto_charge_claimed_until END
+			auto_charge_claimed_until = CASE WHEN $1 = 'failed' THEN NULL ELSE auto_charge_claimed_until END,
+			auto_charge_pending = auto_charge_pending AND $1 <> 'failed'
 		WHERE id = $5 AND charge_attempt_seq = $6
 		RETURNING `+invCols,
 		paymentStatus, postgres.NullableString(stripePaymentIntentID),
@@ -823,6 +826,9 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 		// hold: no claim admits an in-flight invoice, so the hold is its
 		// own. In any other state the hold may be a charger's that has
 		// claimed and not yet stamped, and stays. (See ADR-137.)
+		//
+		// A failed invoice leaves the automatic charge's queue: only the
+		// operator's Collect payment charges it.
 		endsInFlightAttempt := holdsThisPI &&
 			(domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentUnknown ||
 				domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentProcessing)
@@ -836,6 +842,7 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 				auto_charge_claimed_until = CASE
 					WHEN $5 THEN NULL
 					ELSE auto_charge_claimed_until END,
+				auto_charge_pending = FALSE,
 				updated_at = $3
 			WHERE id = $4
 			RETURNING `+invCols,
@@ -2709,8 +2716,9 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 //     (auto_charge_pending false), as after Stripe refused a charge
 //     outright.
 //
-// The dashboard's Home page lists a failed open invoice; a pending one that
-// nothing charges would sit unseen.
+// Either way the invoice is left out of that queue. The dashboard's Home page
+// lists a failed open invoice; a pending one that nothing charges would sit
+// unseen.
 //
 // It sets 'pending' in every other case:
 //   - a finalized invoice still queued, which the automatic charge takes;
@@ -2753,7 +2761,8 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 			payment_status = CASE
 				WHEN failure_notified_pi IS NOT NULL
 				  OR (status = 'finalized' AND NOT auto_charge_pending)
-				THEN 'failed' ELSE 'pending' END
+				THEN 'failed' ELSE 'pending' END,
+			auto_charge_pending = auto_charge_pending AND failure_notified_pi IS NULL
 		WHERE id = $1 AND payment_status = 'unknown' AND stripe_payment_intent_id = $2
 		RETURNING payment_status
 	`, id, paymentIntentID).Scan(&status)
@@ -2782,22 +2791,6 @@ func closeAttemptTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID,
 		WHERE invoice_id = $1 AND stripe_payment_intent_id = $2 AND outcome IN ('pending', 'unknown')
 	`, invoiceID, paymentIntentID, reason)
 	return err
-}
-
-// SetAutoChargePending marks an invoice for scheduler-based auto-charge retry.
-func (s *PostgresStore) SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	_, err = tx.ExecContext(ctx, `UPDATE invoices SET auto_charge_pending = $1, updated_at = $2 WHERE id = $3`,
-		pending, clock.Now(ctx), id)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // SetTaxTransaction persists the upstream tax_transaction reference
