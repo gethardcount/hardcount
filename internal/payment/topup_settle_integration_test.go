@@ -1,6 +1,7 @@
 package payment_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -32,25 +33,30 @@ const (
 )
 
 // topupStripe answers like Stripe for the saved-card charge: the confirm
-// succeeds, or declines the card, and it may move the server's clock while
-// the call is out.
+// succeeds, declines the card or gets no answer, and it may move the server's
+// clock while the call is out.
 type topupStripe struct {
-	mu      sync.Mutex
-	decline bool
-	during  func()
-	params  []payment.PaymentIntentParams
+	mu       sync.Mutex
+	id       string // the PaymentIntent the create returns; "" is pi_topup_charge
+	decline  bool
+	noAnswer bool
+	during   func()
+	params   []payment.PaymentIntentParams
 }
 
 func (f *topupStripe) CreateUnconfirmedPaymentIntent(_ context.Context, p payment.PaymentIntentParams) (payment.PaymentIntentResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.params = append(f.params, p)
-	return payment.PaymentIntentResult{ID: "pi_topup_charge", Status: "requires_confirmation"}, nil
+	return payment.PaymentIntentResult{ID: cmp.Or(f.id, "pi_topup_charge"), Status: "requires_confirmation"}, nil
 }
 
 func (f *topupStripe) ConfirmPaymentIntent(_ context.Context, id string, _ payment.PaymentIntentParams) (payment.PaymentIntentResult, error) {
 	if f.during != nil {
 		f.during()
+	}
+	if f.noAnswer {
+		return payment.PaymentIntentResult{}, &payment.PaymentError{Message: "stripe: timeout", PaymentIntentID: id, Unknown: true}
 	}
 	if f.decline {
 		return payment.PaymentIntentResult{}, &payment.PaymentError{Message: "Your card was declined.", DeclineCode: "generic_decline",
