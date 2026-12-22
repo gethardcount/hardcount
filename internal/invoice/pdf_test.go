@@ -581,6 +581,15 @@ func TestParseBrandColor(t *testing.T) {
 	}
 }
 
+// A lost dispute's note says on the invoice PDF that the customer's bank
+// returned the money, as the hosted page does.
+func TestCNChannelDescription_ReturnedByBank(t *testing.T) {
+	got := cnChannelDescription(CreditNoteInfo{OutOfBandAmountCents: 9000, ReturnedByBank: true}, "$")
+	if want := "$90.00 returned by your bank in a dispute"; got != want {
+		t.Errorf("channel line = %q, want %q", got, want)
+	}
+}
+
 // TestCNChannelDescription_RefundStateAnnotated guards the customer-visible
 // channel line against asserting cash movement the refund status disproves.
 // A mixed-allocation CN enters the REFUNDS AND CREDITS list via its

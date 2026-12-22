@@ -73,6 +73,7 @@ func BuildPDFContext(
 				OutOfBandAmountCents: cn.OutOfBandAmountCents,
 				TaxAmountCents:       cn.TaxAmountCents,
 				RefundStatus:         string(cn.RefundStatus),
+				ReturnedByBank:       cn.ReturnedByBank,
 			})
 		}
 	}

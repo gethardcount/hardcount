@@ -45,6 +45,7 @@ original text.
 
 ### Fixed
 
+- **A lost dispute's credit note says the customer's bank returned the money** on the invoice PDF, the credit note PDF and the dashboard. They said it was returned another way. A credit note in the API has a new field, `returned_by_bank`. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **The notice on a refund made in Stripe that is too large to record, or in another currency, no longer says to record it.** Its detail gives the one case where recording works, and how to dismiss it. Before, it named a request Hardcount refuses. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
 - **A declined card's message no longer says it twice.** **Collect payment** answers "The card was declined." where it said "Card was declined: The card was declined." The code `card_declined` is the same. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
 - **The page a customer sees after saving a card no longer says it will pay their upcoming invoices.** Usage is paid from credit, so the page now says the card is saved for later payments. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))

@@ -15,7 +15,7 @@ import { taxReversalText } from '@/lib/creditNoteTax'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
 import { CardRefundActions } from '@/components/CardRefundActions'
-import { adjustmentNotes, cardPartState, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
+import { adjustmentNotes, channelDescription, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
 import { canRefundUnusedCredit, refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
@@ -1348,19 +1348,6 @@ export default function InvoiceDetailPage() {
                         notes whose card refund has a button, with it. */}
                     {(() => {
                       const completedCNs = adjustmentNotes(postPaymentCNs, now)
-                      const channelDescription = (cn: CreditNote): string => {
-                        const parts: string[] = []
-                        // A mixed-allocation CN reaches this list via its settled
-                        // credit/out-of-band leg, so its card leg can be here in any
-                        // state — say so instead of printing "→ card" for cash that
-                        // failed or hasn't moved.
-                        if (cn.refund_amount_cents > 0) {
-                          parts.push(`${formatCents(cn.refund_amount_cents, invoice.currency)} → card${cardPartState(cn, now)}`)
-                        }
-                        if (cn.credit_amount_cents > 0) parts.push(`${formatCents(cn.credit_amount_cents, invoice.currency)} → credit`)
-                        if ((cn.out_of_band_amount_cents ?? 0) > 0) parts.push(`${formatCents(cn.out_of_band_amount_cents ?? 0, invoice.currency)} returned another way`)
-                        return parts.join(' · ')
-                      }
                       return completedCNs.length > 0 ? (
                         <div className="mt-3 pt-3 border-t border-dashed border-border space-y-2">
                           <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">Post-payment adjustments</p>
@@ -1374,7 +1361,7 @@ export default function InvoiceDetailPage() {
                                   <span className="font-mono tabular-nums shrink-0">{formatCents(cn.total_cents, invoice.currency)}</span>
                                 </div>
                                 <div className="text-[11px] mt-0.5 leading-snug">
-                                  {channelDescription(cn)}
+                                  {channelDescription(cn, now)}
                                 </div>
                                 {/* A refund made in Stripe that this note records
                                     (ADR-134): Hardcount sent no refund for it. A

@@ -16,6 +16,7 @@ export interface RefundNote {
   issued_at?: string | null
   created_at: string
   returned_another_way_at?: string | null
+  returned_by_bank?: boolean
 }
 
 // refundUnconfirmed: an issued note with a card refund whose result was
@@ -102,14 +103,33 @@ export function returnedAnotherWayBadge(note: { returned_another_way_at?: string
   return note.returned_another_way_at ? 'returned another way' : null
 }
 
+// outOfBandWords says who returned a note's money that did not go to the card:
+// the customer's bank, in a dispute it won, or the operator.
+function outOfBandWords(note: Pick<RefundNote, 'returned_by_bank'>): string {
+  return note.returned_by_bank ? "returned by the customer's bank" : 'returned another way'
+}
+
 // creditNoteChannelLabel names where a note's total went. All three parts
 // zero is a note that took money off an unpaid invoice.
-export function creditNoteChannelLabel(note: Pick<RefundNote, 'refund_amount_cents' | 'credit_amount_cents' | 'out_of_band_amount_cents'>): string {
+export function creditNoteChannelLabel(note: Pick<RefundNote, 'refund_amount_cents' | 'credit_amount_cents' | 'out_of_band_amount_cents' | 'returned_by_bank'>): string {
   const channels: string[] = []
   if (note.refund_amount_cents > 0) channels.push('refund')
   if (note.credit_amount_cents > 0) channels.push('credit')
-  if ((note.out_of_band_amount_cents ?? 0) > 0) channels.push('returned another way')
+  if ((note.out_of_band_amount_cents ?? 0) > 0) channels.push(outOfBandWords(note))
   return channels.length === 0 ? 'applied to invoice' : channels.join(' + ')
+}
+
+// channelDescription is creditNoteChannelLabel with each part's amount, for a
+// note under Post-payment adjustments. The card part says its state, since a
+// note with other money in it is listed whatever its card refund did.
+export function channelDescription(note: RefundNote, nowMs: number | undefined): string {
+  const amount = (cents: number) => formatCents(cents, note.currency)
+  const parts: string[] = []
+  if (note.refund_amount_cents > 0) parts.push(`${amount(note.refund_amount_cents)} → card${cardPartState(note, nowMs)}`)
+  if (note.credit_amount_cents > 0) parts.push(`${amount(note.credit_amount_cents)} → credit`)
+  const outOfBand = note.out_of_band_amount_cents ?? 0
+  if (outOfBand > 0) parts.push(`${amount(outOfBand)} ${outOfBandWords(note)}`)
+  return parts.join(' · ')
 }
 
 // adjustmentNotes are the notes a paid invoice lists under Post-payment

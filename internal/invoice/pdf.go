@@ -130,6 +130,9 @@ type CreditNoteInfo struct {
 	// as a sub-fact under the CN row when > 0.
 	TaxAmountCents int64
 	RefundStatus   string
+	// ReturnedByBank: the customer's bank returned the out-of-band money, in a
+	// dispute it won.
+	ReturnedByBank bool
 }
 
 // cnChannelDescription builds the per-channel breakdown line for a
@@ -166,7 +169,11 @@ func cnChannelDescription(cn CreditNoteInfo, symbol string) string {
 		channels = append(channels, pdfdoc.FormatCents(symbol, cn.CreditAmountCents)+" to credit")
 	}
 	if cn.OutOfBandAmountCents > 0 {
-		channels = append(channels, pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)+" returned another way")
+		how := " returned another way"
+		if cn.ReturnedByBank {
+			how = " returned by your bank in a dispute"
+		}
+		channels = append(channels, pdfdoc.FormatCents(symbol, cn.OutOfBandAmountCents)+how)
 	}
 	return strings.Join(channels, " | ")
 }

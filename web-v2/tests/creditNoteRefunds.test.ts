@@ -4,6 +4,7 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import {
   adjustmentNotes,
+  channelDescription,
   cardPartState,
   canMarkReturnedAnotherWay,
   creditNoteChannelLabel,
@@ -62,6 +63,13 @@ test('a marked note reads "returned another way"', () => {
   assert.equal(creditNoteChannelLabel(note({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })), 'refund + returned another way')
   assert.equal(creditNoteChannelLabel(note({ refund_amount_cents: 0, credit_amount_cents: 5400 })), 'credit')
   assert.equal(creditNoteChannelLabel(note({ refund_amount_cents: 0 })), 'applied to invoice')
+})
+
+test("a lost dispute's note says the customer's bank returned the money", () => {
+  const loss = note({ refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none', returned_by_bank: true })
+  assert.equal(creditNoteChannelLabel(loss), "returned by the customer's bank")
+  assert.equal(channelDescription(loss, NOW), "$54.00 returned by the customer's bank")
+  assert.equal(channelDescription(note({ refund_status: 'succeeded', out_of_band_amount_cents: 100 }), NOW), '$54.00 → card · $1.00 returned another way')
 })
 
 // Every note with a card refund button is listed, so Retry refund is on the

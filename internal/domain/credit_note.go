@@ -118,9 +118,10 @@ type CreditNote struct {
 	// SUM(cn.commit_retired_cents).
 	CreditTakenBackCents int64 `json:"credit_taken_back_cents,omitempty"`
 	// ReturnedByBank marks the note that records a dispute the customer's
-	// bank won on a top-up's payment (invoice_disputes.credit_note_id): its
-	// out-of-band money is the bank's, and the customer's documents say so.
-	ReturnedByBank bool `json:"-"`
+	// bank won on a top-up's payment (invoice_disputes.credit_note_id): the
+	// bank returned its out-of-band money, and every place that shows the note
+	// says so.
+	ReturnedByBank bool `json:"returned_by_bank"`
 	// ReturnedAnotherWayAt is when the operator marked the note's failed card
 	// refund as returned another way, which moved it to out_of_band. Nil on
 	// every other note.
