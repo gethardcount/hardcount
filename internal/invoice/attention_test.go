@@ -732,8 +732,8 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 			i.StripePaymentIntentID = "pi_x"
 			return i
 		}(), withCard, domain.AttentionReasonPaymentUnconfirmed, domain.AttentionSeverityInfo,
-			"Stripe hasn't confirmed this charge yet, and Hardcount re-checks automatically until it does.",
-			"3-D Secure", nil},
+			"Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
+			"check the Stripe connection in Settings", nil},
 		{"declined", func() domain.Invoice {
 			i := queued()
 			i.PaymentStatus = domain.PaymentFailed
@@ -1009,13 +1009,13 @@ func TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy(t *testing.T) {
 	if att.Severity != domain.AttentionSeverityInfo {
 		t.Errorf("severity = %v, want info — this one really is resolving itself", att.Severity)
 	}
-	if !strings.Contains(att.Message, "re-checks automatically") {
-		t.Error("a resolvable charge should still tell the operator to wait")
+	if !strings.Contains(att.Message, "asks Stripe again at each billing run") {
+		t.Errorf("message must say who asks Stripe again, got %q", att.Message)
 	}
 	if len(att.Actions) != 0 {
 		t.Errorf("a charge that resolves itself must offer no action, got %+v", att.Actions)
 	}
-	if !strings.Contains(att.Detail, "Check the payment in Stripe") {
+	if !strings.Contains(att.Detail, "check the Stripe connection") {
 		t.Errorf("detail must keep the stuck-for-hours advice, got %q", att.Detail)
 	}
 }

@@ -589,38 +589,21 @@ func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since t
 	}
 }
 
+// classifyPaymentUnconfirmed is the notice while a charge's result is not
+// known. It offers no action: the reconciler (payment.Reconciler) asks Stripe
+// at each billing run, and records the payment or ends the attempt. The detail
+// names the cause the operator can fix here: a Stripe connection that does not
+// work. The rest are in docs/ops/runbook/unclear-charge.md.
 func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
-	// No operator action: the reconciler re-queries the provider on the next
-	// tick and now settles the outcome COMPLETELY — mark + email +
-	// event, identical to the webhook (ADR-049 Phase 2). The prior disabled
-	// "Check provider" button was non-functional (no endpoint); an on-demand
-	// re-check is deferred until real stuck-payment pressure (ADR-049), so the
-	// dead button is removed rather than shipped greyed-out.
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
 		Reason:   domain.AttentionReasonPaymentUnconfirmed,
 		Code:     "payment.unconfirmed",
-		// Honest scope (2026-07-06 truth pass; cause corrected 2026-07-31):
-		// the reconciler settles TERMINAL Stripe outcomes and skips the rest,
-		// so a PaymentIntent that stays non-terminal keeps this banner and the
-		// operator's lever is at the provider. The advice below is therefore
-		// kept, deliberately — it is the honest thing to say about a state we
-		// do not resolve for them.
-		//
-		// The CAUSE this note used to give was wrong, and the phrasing spread
-		// into ADR-107 before anyone checked it: it blamed "off-session SCA
-		// nobody completes". Off-session SCA is a DECLINE — Stripe's
-		// authentication_required is a decline code, which arrives as a card
-		// error and settles the invoice FAILED (classifyNeedsConfirmation),
-		// never reaching this banner. A live requires_action PaymentIntent comes from
-		// the hosted checkout, where the customer is present and mid-3DS, and
-		// that one expires with its session inside the hour.
-		Message: "Stripe hasn't confirmed this charge yet, and Hardcount re-checks automatically until it does.",
-		Detail: "If it stays here for hours, the charge may be waiting on the customer (for example 3-D Secure). " +
-			"Check the payment in Stripe, then cancel or retry it there.",
-		DocURL: docURL("payment-unconfirmed"),
-		Since:  &since,
+		Message:  "Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
+		Detail:   "If it stays here for hours, check the Stripe connection in Settings, under Payments.",
+		DocURL:   docURL("payment-unconfirmed"),
+		Since:    &since,
 	}
 }
 
