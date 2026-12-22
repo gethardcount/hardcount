@@ -863,11 +863,11 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 // credit would do. It reads the invoice and the credit asked for from input,
 // not its destination or reason. It runs the refund's own steps
 // (unusedCreditRefundPrecheck, planUnusedCreditRefundTx) on one read-only
-// transaction that reads the grant with no lock. It proposes the destination, which the dashboard sends with the request: another way for a
-// top-up not paid by card or after a lost dispute, else the card. When the
-// refund would refuse, Refused holds its code and message, and the figures are those the
-// refund had worked out before it refused. errs.ErrNotFound when there is no
-// such invoice.
+// transaction that reads the grant with no lock. It proposes the destination,
+// which the dashboard sends with the request: another way for a top-up not paid
+// by card or after a lost dispute, else the card. When the refund would refuse,
+// Refused holds its code and message, and the figures are those the refund had
+// worked out before it refused. errs.ErrNotFound when there is no such invoice.
 func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string, input UnusedCreditRefundInput) (domain.UnusedCreditRefundPreview, error) {
 	ctx, inv, unbilled, err := s.unusedCreditRefundPrecheck(ctx, tenantID, input)
 	if err != nil {

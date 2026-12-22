@@ -123,6 +123,33 @@ SELECT tenant_id, livemode, id, invoice_number FROM invoices
 WHERE status = 'draft' AND billing_reason NOT IN ('manual', 'topup');
 ```
 
+### LiteLLM calls with a call ID over 249 characters
+
+From this release Hardcount bills an embedding, chat or text completion whose
+LiteLLM call ID is over 249 characters. v0.11.0 to v0.15.0 refused it. Releases
+before v0.11.0 stored it under a longer key than this release builds, so such a
+call is billed a second time if you send it again and its period's invoice is
+not built yet.
+
+This matters only if the install ever ran a release before v0.11.0. Run this as
+the database owner:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT count(*) FROM usage_events WHERE char_length(idempotency_key) > 255;
+```
+
+At 0 there is nothing to do. Otherwise, when you
+[send a window's calls again](ops/runbook/litellm-spend-gap.md#fix) and the
+window starts before your upgrade to v0.11.0, add this to the `WHERE` of
+`replay.sql`:
+
+```sql
+AND NOT (char_length(request_id) > 249 AND call_type IN
+  ('completion', 'acompletion', 'chat', 'chat.completion',
+   'embedding', 'aembedding', 'text_completion', 'atext_completion'))
+```
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

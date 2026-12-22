@@ -134,8 +134,9 @@ var nonTokenCallTypes = map[string]struct{}{
 }
 
 // billedByIDBefore are the call types Hardcount billed before 2026-10-22. Their
-// keys are <id>:<role> whatever the id's length, so a record stored before
-// then deduplicates if it is ever sent again (see keyPrefix).
+// keys are <id>:<role> for any id up to maxKeyPrefixBefore characters, so a
+// record stored before then deduplicates if it is ever sent again (see
+// keyPrefix).
 var billedByIDBefore = map[string]struct{}{
 	"completion": {}, "acompletion": {}, "chat": {}, "chat.completion": {},
 	"embedding": {}, "aembedding": {}, "text_completion": {}, "atext_completion": {},
@@ -150,6 +151,12 @@ const vertexLiveRoute = "/vertex_ai/live"
 // maxKeyPrefix is the longest key prefix that leaves room for the longest
 // role suffix (":cache_write_5m") within domain.MaxIdempotencyKeyLen (255).
 const maxKeyPrefix = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
+
+// maxKeyPrefixBefore is maxKeyPrefix for the types in billedByIDBefore: the
+// longest id, in characters, whose shortest key (<id>:input) fits. No key of a
+// longer id fits. Do not lower it to make room for a longer role: a call
+// already stored under its whole id would bill again when it is sent again.
+const maxKeyPrefixBefore = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeInput)
 
 // SkipReason says why a record maps to no events. The handler counts every
 // skipped record in SpendResponse.Skipped.
@@ -718,15 +725,18 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 // same header share an id. The second deduplicates, as it does in LiteLLM's
 // own spend log: Hardcount never bills one id twice.
 //
-// For the call types first billed on 2026-10-22, an id that would push a key
-// past 255 characters (a non-streamed /v1/responses id is 400+) is replaced
-// by its SHA-256, so the hold path accepts the key and a resend or replay
-// still deduplicates.
+// An id too long for its keys to fit in 255 characters (a non-streamed
+// /v1/responses id is 400+) is replaced by its SHA-256, so the call is
+// accepted and a resend or replay still deduplicates. Too long is over
+// maxKeyPrefix, or over maxKeyPrefixBefore for the types in billedByIDBefore.
+// Of those types, an id between the two limits stays whole, and a call with a
+// key that does not fit, such as <id>:cache_write_5m, is refused.
 func (p *StandardLoggingPayload) keyPrefix() string {
+	limit := maxKeyPrefix
 	if _, before := billedByIDBefore[p.CallType]; before {
-		return p.ID
+		limit = maxKeyPrefixBefore
 	}
-	if utf8.RuneCountInString(p.ID) > maxKeyPrefix {
+	if utf8.RuneCountInString(p.ID) > limit {
 		sum := sha256.Sum256([]byte(p.ID))
 		return "sha256-" + hex.EncodeToString(sum[:])
 	}

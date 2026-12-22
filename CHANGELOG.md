@@ -37,6 +37,7 @@ original text.
 
 ### Fixed
 
+- **A LiteLLM embedding, chat or text completion whose call ID is over 249 characters is now billed.** Before, it was refused inside a `200`, so LiteLLM never sent it again and it was never billed. In practice these are embeddings whose client sends a long `x-litellm-call-id`. Before you send old calls again, read the [upgrade notes](docs/upgrades.md#litellm-calls-with-a-call-id-over-249-characters). ([#2193](https://github.com/gethardcount/hardcount/pull/2193))
 - **A refund of a Stripe charge that has no PaymentIntent no longer fails its first webhook delivery.** Hardcount never makes such a charge, so it now acknowledges the event at once, not after 15 minutes of `500` answers. ([#2191](https://github.com/gethardcount/hardcount/pull/2191))
 - **A refund of a PaymentIntent made outside Hardcount no longer fails its first webhook delivery.** Hardcount now asks Stripe whose payment it is at once and acknowledges the event. Before, it answered `500` for the refund's first 15 minutes, which showed as failed deliveries in Stripe. ([#2190](https://github.com/gethardcount/hardcount/pull/2190))
 - **A credit note's stuck refund stays on the home page when its tax reversal is stored late.** With Stripe Tax, storing the reversal moved the note's `updated_at`, which Hardcount reads as the refund's age, so a refund pending for days left the list for up to another 72 hours. The tax reversal no longer moves `updated_at`. ([#2180](https://github.com/gethardcount/hardcount/pull/2180))

@@ -3,8 +3,8 @@ package litellm
 import (
 	"context"
 	"encoding/json"
-	"math/rand/v2"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -82,23 +82,45 @@ func TestSpend_NULInATextFieldIsTheRowsError_RealStore(t *testing.T) {
 	}
 }
 
-// TestSpend_KeyOverTheCapIsTheRowsError_RealStore: a call type billed by its
-// whole id keeps the id in its keys whatever its length, so a call whose id
-// is past the key cap is refused as its row's error. Past the index's row
-// limit, its INSERT failed on every resend and answered 503 for the whole
-// LiteLLM batch.
-func TestSpend_KeyOverTheCapIsTheRowsError_RealStore(t *testing.T) {
-	r := newRowErrorRig(t, "LiteLLM Key Over The Cap")
-	// Characters that do not compress, so the index entry stays over its limit.
-	const symbols = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
-	rng, id := rand.New(rand.NewPCG(1, 2)), make([]byte, 6000)
-	for i := range id {
-		id[i] = symbols[rng.IntN(len(symbols))]
+// TestSpend_LongCallID_RealStore: a call of the types in billedByIDBefore
+// whose id is over 249 characters is billed once, or held when its customer
+// does not exist yet. An id of 249 or fewer is never hashed, so a call with a
+// key that still does not fit is refused whole, as its row's error.
+func TestSpend_LongCallID_RealStore(t *testing.T) {
+	r := newRowErrorRig(t, "LiteLLM Long Call ID")
+	// An embedding's id is the client's x-litellm-call-id header.
+	embedding := func(idLen int, user string) StandardLoggingPayload {
+		p := proxyRecords(t, "embedding-same-call-id")[0]
+		p.ID, p.User = strings.Repeat("i", idLen), user
+		return p
 	}
-	p := spendPayload(string(id))
-	p.User = "cus_known"
-	if _, wholeID := billedByIDBefore[p.CallType]; !wholeID {
-		t.Fatalf("call type %q is not billed by its whole id", p.CallType)
+	spend := func(t *testing.T, p StandardLoggingPayload) (resp SpendResponse) {
+		t.Helper()
+		code, body := postSpendWithCtx(t, r.h, r.ctx, r.tenantID, p)
+		if err := json.Unmarshal([]byte(body), &resp); err != nil || code != http.StatusOK {
+			t.Fatalf("%d %s: %v", code, body, err)
+		}
+		return resp
 	}
-	r.refusedAsRowError(t, p)
+
+	t.Run("sent twice, bills once", func(t *testing.T) {
+		p := embedding(250, "cus_known")
+		if got := spend(t, p); got.Accepted != 1 {
+			t.Fatalf("first send %+v, want 1 accepted", got)
+		}
+		if got := spend(t, p); got.Accepted != 0 || got.Deduplicated != 1 {
+			t.Fatalf("second send %+v, want 1 deduplicated", got)
+		}
+	})
+	t.Run("customer not created yet: held", func(t *testing.T) {
+		if got := spend(t, embedding(251, "cus_not_yet")); got.Held != 1 {
+			t.Fatalf("%+v, want 1 held", got)
+		}
+	})
+	t.Run("an id of 245 with cache writes: refused", func(t *testing.T) {
+		// <id>:input fits in 255 characters, <id>:cache_write_5m does not.
+		p := mockAnthropicRecord(t, "cache-write-5m")
+		p.ID, p.User = strings.Repeat("i", 245), "cus_known"
+		r.refusedAsRowError(t, p)
+	})
 }
