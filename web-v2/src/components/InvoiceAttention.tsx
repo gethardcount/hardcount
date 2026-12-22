@@ -62,9 +62,9 @@ export function InvoiceAttention({
   // The invoice's now, from useNowResolver()(invoice), for "since X ago".
   // While it is not known (undefined), "since" is not drawn.
   now: EffectiveNow | undefined
-  // Buttons the page draws after the server's own generic ones: the record
-  // actions the notice names (record_stripe_refund, record_dispute_loss),
-  // and the refunds made in Stripe that Hardcount flagged (ADR-134), which
+  // Buttons the page draws after the server's own generic ones: the
+  // record_stripe_refund action the notice names, and the refunds made in
+  // Stripe that Hardcount flagged (ADR-134), which
   // can ride on another reason's notice (a payment anomaly). Rendered only
   // when the page passes something.
   extraActions?: ReactNode
@@ -399,8 +399,7 @@ function defaultLabel(action: AttentionAction): string {
     update_payment_method: 'Update payment method',
     connect_tax_provider: 'Connect Stripe',
     void_invoice: 'Void invoice',
-    // Drawn by the notice's own buttons (genericActions leaves them out).
-    record_dispute_loss: 'Record the loss',
+    // Drawn by the notice's own buttons (genericActions leaves it out).
     record_stripe_refund: 'Record as credit note',
     copy_payment_link: 'Copy payment link',
     record_payment: 'Record a payment',

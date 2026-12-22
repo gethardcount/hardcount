@@ -1372,10 +1372,9 @@ func TestClassifyDisputeLost_WithPaymentAnomaly(t *testing.T) {
 // TestClassifyDisputeLost_OnATopup: a lost dispute on a top-up's own payment
 // is recorded as a credit note that takes the credit back, so the notice is
 // a Warning with plain figures read from that note. Recorded is the dispute
-// naming its note, whether or not the note was read. It is Critical only
-// while the note is not written and the payment's documents still have
-// room; record-loss writes it. When the bank returned more than the
-// documents had left, it says in money what the customer has back twice,
+// naming its note, whether or not the note was read. A loss that names none
+// found the payment already returned in full. When the bank returned more
+// than the documents had left, it says in money what the customer has back twice,
 // never a sum of earlier refunds. A taxed top-up's notice says the tax
 // stays charged.
 func TestClassifyDisputeLost_OnATopup(t *testing.T) {
@@ -1394,48 +1393,39 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CreditTakenBackCents: taken}
 	}
 	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CreditTakenBackCents: 2500}
-	room := func(c int64) *int64 { return &c }
 	twice := func(c int64) string { return "paid " + domain.FormatMoneyMinor(c, "USD") + " twice" }
 	for _, tc := range []struct {
 		name     string
 		dispute  *domain.InvoiceDispute
 		notes    []domain.CreditNote
-		room     *int64
-		severity domain.AttentionSeverity
 		message  []string
 		detail   []string
 		never    []string
 		taxCents int64
 	}{
-		{"recorded", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7000)}, nil, domain.AttentionSeverityWarning,
+		{"recorded", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7000)},
 			[]string{domain.FormatMoneyMinor(9000, "USD"), domain.FormatMoneyMinor(7000, "USD")}, []string{"CN-2", "du_lost_1", "paid outside Hardcount"}, []string{"twice", "/credits/grant", "not reversed"}, 0},
-		{"recorded, taxed", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7500)}, nil, domain.AttentionSeverityWarning,
+		{"recorded, taxed", lost(9000, "USD", "cn_l"), []domain.CreditNote{lossNote(9000, 7500)},
 			nil, []string{"The note has no tax, so the " + domain.FormatMoneyMinor(1500, "USD") + " VAT on that payment was not reversed."}, nil, 1500},
-		{"recorded, taxed, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{taxedRefund, lossNote(4000, 3750)}, nil, domain.AttentionSeverityWarning,
+		{"recorded, taxed, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{taxedRefund, lossNote(4000, 3750)},
 			nil, []string{"The note has no tax, so the " + domain.FormatMoneyMinor(1000, "USD") + " VAT on that payment was not reversed."}, nil, 1500},
-		{"recorded, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{refundNote, lossNote(4000, 4445)}, nil, domain.AttentionSeverityWarning,
+		{"recorded, after a refund", lost(9000, "USD", "cn_l"), []domain.CreditNote{refundNote, lossNote(4000, 4445)},
 			[]string{domain.FormatMoneyMinor(4445, "USD"), twice(5000), "bill them again or record the loss in your own books"}, []string{"CN-2"}, []string{"Earlier refunds"}, 0},
-		{"recorded, its note not read", lost(9000, "USD", "cn_l"), nil, nil, domain.AttentionSeverityWarning,
+		{"recorded, its note not read", lost(9000, "USD", "cn_l"), nil,
 			[]string{"recorded it"}, nil, []string{"not recorded"}, 0},
-		{"nothing left to record", lost(9000, "USD", ""), nil, room(0), domain.AttentionSeverityWarning,
+		{"nothing left to record", lost(9000, "USD", ""), nil,
 			[]string{"nothing left to record", twice(9000)}, nil, []string{"Earlier refunds"}, 0},
-		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
+		{"in another currency", lost(9000, "EUR", ""), nil,
 			[]string{"no credit", "EUR"}, []string{"refund its unused credit", "paid_out_of_band true", "the bank returned the money"}, nil, 0},
-		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
-			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded", "\nNo credit note has taken back credit for this loss yet."},
-			[]string{"Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},
-			[]string{"twice", "POST", "/v1/"}, 0},
-		{"not recorded yet, after a refund", lost(9000, "USD", ""), nil, room(4000), domain.AttentionSeverityCritical,
-			[]string{"not recorded", "\nNo credit note has taken back credit for this loss yet.", twice(5000)}, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := inv
 			if tc.taxCents > 0 {
 				inv.TaxAmountCents, inv.TaxName = tc.taxCents, "VAT"
 			}
-			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LossRoomCents: tc.room})
-			if att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Code != "payment.dispute_lost" || att.Severity != tc.severity {
-				t.Fatalf("attention %+v, want %s dispute_lost", att, tc.severity)
+			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes})
+			if att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Code != "payment.dispute_lost" || att.Severity != domain.AttentionSeverityWarning || len(att.Actions) != 0 {
+				t.Fatalf("attention %+v, want a Warning dispute_lost with no action", att)
 			}
 			checkShape(t, att.Message)
 			for _, want := range tc.message {
@@ -1455,15 +1445,6 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 			}
 			if att.Since == nil || !att.Since.Equal(closedAt) {
 				t.Errorf("since = %v, want the close", att.Since)
-			}
-			// Only a loss record-loss can still write carries its action,
-			// with the dispute's id.
-			var want []domain.AttentionActionItem
-			if tc.severity == domain.AttentionSeverityCritical {
-				want = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordDisputeLoss, TargetID: tc.dispute.ID}}
-			}
-			if fmt.Sprint(att.Actions) != fmt.Sprint(want) {
-				t.Errorf("actions %+v, want %+v", att.Actions, want)
 			}
 		})
 	}
@@ -1544,8 +1525,7 @@ func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
 
 // TestClassifyInvoiceAttention_TopupNoticeOrder: a flagged refund made in
 // Stripe on a paid top-up, whatever its reason, is Critical: it comes before
-// a lost dispute's Warning and before an open chargeback, and after a lost
-// dispute's Critical notice.
+// a lost dispute's Warning and before an open chargeback.
 func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 	closedAt := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 	topup := domain.Invoice{
@@ -1556,9 +1536,8 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 		Outcome: domain.StripeRefundNeedsReview, ReviewReason: domain.StripeRefundReviewSeenLate}
 	recorded := lostDispute(closedAt)
 	recorded.CreditNoteID = "cn_l"
-	unrecorded := lostDispute(closedAt)
 	open := &domain.InvoiceDispute{StripeDisputeID: "du_open", StripePaymentIntentID: "pi_lost_1", Status: domain.DisputeNeedsResponse, AmountCents: 9000, Currency: "USD"}
-	room, unused := int64(9000), int64(6000)
+	unused := int64(6000)
 	for _, tc := range []struct {
 		name string
 		atc  attentionContext
@@ -1566,7 +1545,6 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 	}{
 		{"before a lost dispute's Warning", attentionContext{LostDispute: recorded, StripeRefundReview: flagged}, domain.AttentionReasonRefundedInStripe},
 		{"before an open chargeback", attentionContext{OpenChargeback: open, UnusedCreditCents: &unused, StripeRefundReview: flagged, Location: time.UTC}, domain.AttentionReasonRefundedInStripe},
-		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LossRoomCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
 	} {
 		if att := classifyInvoiceAttention(topup, tc.atc); att == nil || att.Reason != tc.want || att.Severity != domain.AttentionSeverityCritical {
 			t.Errorf("%s: attention %+v, want a Critical %s", tc.name, att, tc.want)

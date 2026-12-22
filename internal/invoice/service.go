@@ -405,16 +405,13 @@ func (s *Service) SetCustomerSearcher(c CustomerSearcher) {
 }
 
 // TopupCreditReader reads what the dispute notices on a top-up show: its
-// issued credit notes, which the lost notice reads the loss's note from;
-// what its payment's documents still leave to return (DocumentsRoom), which
-// says whether record-loss can still write a loss's note; and its unused
-// credit, which the open-chargeback notice states. Satisfied by
+// issued credit notes, which the lost notice reads the loss's note from, and
+// its unused credit, which the open-chargeback notice states. Satisfied by
 // *creditnote.Service; declared consumer-side, since invoice may not import
 // creditnote (internal/arch/boundaries_test.go). `at` is the action's time,
 // so the grant's expiry is judged as the drawdown judges it.
 type TopupCreditReader interface {
 	ListIssuedForInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
-	DocumentsRoom(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
 	UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error)
 }
 
@@ -490,29 +487,18 @@ func (s *Service) CardRefusedForGood(ctx context.Context, tenantID, invoiceID, s
 }
 
 // DisputeReader reads the card disputes Stripe reported against invoices
-// (#979), and records a lost one's credit note on a top-up
-// (RecordDisputeLoss). Satisfied by *PostgresStore, which also records them
-// from the charge.dispute.* webhooks.
+// (#979). Satisfied by *PostgresStore, which also records them from the
+// charge.dispute.* webhooks.
 type DisputeReader interface {
 	ListDisputesByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceDispute, error)
 	NoticeDisputesByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceDispute, error)
-	RecordDisputeLoss(ctx context.Context, tenantID, invoiceID, disputeID string) (domain.InvoiceDispute, error)
 }
 
 // SetDisputeReader wires the dispute records behind the dispute notices, the
-// timeline's dispute rows, GET /v1/invoices/{id}/disputes and its
-// record-loss. Optional: when nil no dispute is reported.
+// timeline's dispute rows and GET /v1/invoices/{id}/disputes. Optional: when
+// nil no dispute is reported.
 func (s *Service) SetDisputeReader(r DisputeReader) {
 	s.disputes = r
-}
-
-// RecordDisputeLoss writes the credit note of a lost dispute on a top-up that
-// has none (PostgresStore.RecordDisputeLoss).
-func (s *Service) RecordDisputeLoss(ctx context.Context, tenantID, invoiceID, disputeID string) (domain.InvoiceDispute, error) {
-	if s.disputes == nil {
-		return domain.InvoiceDispute{}, errs.ErrNotFound
-	}
-	return s.disputes.RecordDisputeLoss(ctx, tenantID, invoiceID, disputeID)
 }
 
 // ListDisputes returns the invoice's card disputes, oldest first. Empty when
@@ -1259,8 +1245,8 @@ func distinct(page []domain.Invoice, key func(domain.Invoice) string) []string {
 }
 
 // readTopupDisputeFigures reads what a dispute notice on a top-up's own
-// payment states: the loss's note, the room its documents leave while the
-// loss has none, or the unused credit while a chargeback is open. Only
+// payment states: the loss's note, or the unused credit while a chargeback is
+// open. Only
 // top-ups with a dispute on their own payment pay for the reads, almost none.
 // A read error leaves the figure out (logged): the notice is display-only.
 func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoice, atc *attentionContext) {
@@ -1280,13 +1266,6 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 			slog.WarnContext(ctx, "invoice: the lost notice could not read the top-up's credit notes", "invoice_id", inv.ID, "error", err)
 		}
 		atc.TopupNotes = notes
-	case lost != nil && lost.LossTakesCredit(inv):
-		room, err := s.topupCredit.DocumentsRoom(ctx, inv.TenantID, inv)
-		if err != nil {
-			slog.WarnContext(ctx, "invoice: the lost notice could not read what the top-up's payment has left to return", "invoice_id", inv.ID, "error", err)
-		} else {
-			atc.LossRoomCents = &room
-		}
 	case open != nil:
 		unused, err := s.topupCredit.UnusedCredit(ctx, inv.TenantID, inv.ID, s.clock.Now(ctx))
 		if err != nil {

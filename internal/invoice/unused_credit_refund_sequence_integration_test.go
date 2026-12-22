@@ -37,7 +37,8 @@ var (
 // refuses every refund cannot pass. A failure names its seed; -refund-seed
 // replays it.
 func TestUnusedCreditRefund_RandomSequence(t *testing.T) {
-	seeds := []int64{1, 2, 3}
+	// Each of these reaches every floor of sequenceFloor; many seeds miss one.
+	seeds := []int64{1, 2, 9}
 	if *unusedCreditRefundSeed != 0 {
 		seeds = []int64{*unusedCreditRefundSeed}
 	}

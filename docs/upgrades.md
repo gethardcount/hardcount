@@ -71,6 +71,37 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+### Lost disputes on a top-up with no credit note
+
+From this release a lost dispute on a top-up is recorded with its credit note
+or not at all, and `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`
+is removed. v0.15.0 could save a loss without its note and leave it to
+record-loss.
+
+Before you upgrade, on v0.15.0, run this as the database owner to list those
+losses:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT d.tenant_id, d.livemode, d.invoice_id, d.id AS dispute_id, d.amount_cents, d.currency
+FROM invoice_disputes d
+JOIN invoices i ON i.id = d.invoice_id
+WHERE d.status = 'lost' AND d.credit_note_id IS NULL
+  AND i.billing_reason = 'topup' AND i.status = 'paid'
+  AND d.stripe_payment_intent_id = i.stripe_payment_intent_id
+  AND upper(d.currency) = upper(i.currency);
+```
+
+No rows means there is nothing to do. Record each one with record-loss before
+you upgrade. A `409` that says the payment has already been returned in full
+means that loss needs no note.
+
+Until such a loss is recorded, do not refund that top-up's unused credit. This
+release no longer refuses that refund, and its notice says the payment had
+nothing left to record. After the upgrade, only
+[the by-hand way](ops/runbook/card-disputes.md#a-top-ups-loss-is-not-recorded)
+is left.
+
 ### Usage drafts from before v0.13.0
 
 Finalize or void each usage invoice that is still a draft before you upgrade.

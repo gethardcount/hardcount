@@ -3,12 +3,11 @@ import { api, usdBalance } from './fixtures/api'
 import { openedDialog } from './fixtures/dialog'
 import { createCustomer, type Customer, type Invoice } from './fixtures/seed'
 
-// Refunding a top-up's unused credit, and the buttons for money returned
-// outside Stripe. The journey needs no Stripe: a top-up paid by recorded
-// payment refunds as money returned another way. The mark and Record the loss
-// need a failed card refund and a lost dispute, which only Stripe makes, so
-// their server answers are stubbed in the browser; each test checks what the
-// buttons send.
+// Refunding a top-up's unused credit, and the mark for money returned outside
+// Stripe. The journey needs no Stripe: a top-up paid by recorded payment
+// refunds as money returned another way. The mark needs a failed card refund,
+// which only Stripe makes, so its server answers are stubbed in the browser;
+// the test checks what the button sends.
 
 // A top-up of $100.00 of credit for $90.00, paid by a recorded payment.
 async function paidTopup(): Promise<{ customer: Customer; invoice: Invoice }> {
@@ -120,49 +119,6 @@ test('a failed card refund can be marked as returned another way, asking first',
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a lost dispute whose credit note is not written: Record the loss asks first and sends a key', async ({ page }) => {
-  const { invoice } = await paidTopup()
-  const disputeId = 'hc_dsp_e2e_loss'
-  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}`, async route => {
-    if (route.request().method() !== 'GET') return route.fallback()
-    const answer = await route.fetch()
-    const body = await answer.json()
-    body.invoice.attention = {
-      severity: 'critical',
-      reason: 'dispute_lost',
-      code: 'payment.dispute_lost',
-      message: "The customer's bank took back $90.00 after a lost dispute, and Hardcount has not recorded it yet.\nNo credit note has taken back credit for this loss yet.",
-      actions: [{ code: 'record_dispute_loss', target_id: disputeId }],
-    }
-    await route.fulfill({ response: answer, json: body })
-  })
-  const now = new Date().toISOString()
-  const dispute = {
-    id: disputeId, invoice_id: invoice.id, stripe_dispute_id: 'du_e2e_loss', stripe_payment_intent_id: 'pi_e2e_loss',
-    status: 'lost', amount_cents: 9000, currency: 'USD', opened_at: now, closed_at: now, livemode: false, created_at: now, updated_at: now,
-  }
-  const keys: (string | undefined)[] = []
-  await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/disputes/${disputeId}/record-loss`, async route => {
-    keys.push(route.request().headers()['idempotency-key'])
-    await route.fulfill({ json: { ...dispute, credit_note_id: 'cn_e2e_loss' } })
-  })
-  await page.route(url => url.pathname === '/v1/credit-notes/cn_e2e_loss', route => route.fulfill({
-    json: { ...failedRefundNote(invoice.id, 'cus_e2e'), id: 'cn_e2e_loss', credit_note_number: 'CN-E2E-LOSS', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none' },
-  }))
-
-  await page.goto(`/invoices/${invoice.id}`)
-  await page.getByRole('button', { name: 'Record the loss' }).click()
-  const confirm = page.getByRole('alertdialog', { name: 'Record the lost dispute?' })
-  await expect(confirm).toContainText("Hardcount writes a credit note for the money the customer's bank took back that no credit note holds yet, and takes back the unused credit that money paid for. Nothing is sent to the card.")
-  await confirm.getByRole('button', { name: 'Record the loss' }).click()
-  await expect(confirm).toBeHidden()
-  await expect(page.getByText('Loss recorded')).toBeVisible()
-  await expect(page.getByText("CN-E2E-LOSS records $90.00 as returned by the customer's bank.")).toBeVisible()
-  expect(keys).toHaveLength(1)
-  expect(keys[0]).toBeTruthy()
-  await page.unrouteAll({ behavior: 'ignoreErrors' })
-})
-
 // The preview's figures, as GET /v1/invoices/{id}/unused-credit answers them.
 const preview = (over: Record<string, unknown> = {}) => ({
   currency: 'USD', unused_credit_cents: 10000, refund_cents: 9000, takes_all: false, room_cents: 9000, card_cents: 0,
@@ -256,7 +212,7 @@ test('the invoice list filtered by attention with nothing left says no invoice m
   await page.route(url => url.pathname === '/v1/invoices' && url.searchParams.get('attention') === 'outside_return_unrecorded', route =>
     route.fulfill({ json: { data: [], total: 0 } }))
   await page.goto('/invoices?attention=outside_return_unrecorded')
-  await expect(page.getByText('No invoices match “Refund or lost dispute not recorded”')).toBeVisible()
+  await expect(page.getByText('No invoices match “Refund made in Stripe not recorded”')).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(page).toHaveURL(/\/invoices$/)
   await page.unrouteAll({ behavior: 'ignoreErrors' })

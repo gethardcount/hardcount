@@ -72,9 +72,7 @@ overdue?: boolean;
  * bank holds in a chargeback, an appeal included (not an inquiry).
  * `outside_return_unrecorded`: a paid top-up with money returned
  * outside Hardcount that no credit note records: a refund made in
- * Stripe flagged for review, whatever the reason, or a lost dispute
- * that `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`
- * can still record.
+ * Stripe flagged for review, whatever the reason.
  */
 attention?: ListInvoicesAttention;
 /**

@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -49,13 +47,11 @@ func scanDisputeDest(d *domain.InvoiceDispute) []any {
 //   - the snapshot is written only when it is newer than the row
 //     (InvoiceDispute.SupersededBy), so a redelivery or an older event that
 //     arrives late changes nothing and queues nothing;
-//   - on the move into lost of a dispute on a top-up's own payment that has no
-//     credit note yet, the loss's note is written in this transaction
-//     (recordLossTx): money returned by the bank, taking back the unused
-//     credit it paid for. The usage not invoiced yet is read before the
-//     transaction (lossInputs); when that read failed, or was skipped
-//     because the invoice was not yet a paid top-up, the loss is recorded
-//     without its note and the operator's record-loss writes it;
+//   - on the move into lost of a dispute on a top-up's own payment, the
+//     loss's credit note is written in this transaction (recordLossTx): money
+//     returned by the bank, taking back the unused credit it paid for. When
+//     the note cannot be written, nothing is: the call fails, and Stripe
+//     sends the event again;
 //   - payment.dispute_opened is queued when this call creates the row, and
 //     payment.dispute_closed when it moves the dispute to a closed status it
 //     did not have, both in this transaction (ADR-040 outbox): the events
@@ -71,7 +67,7 @@ func (s *PostgresStore) RecordStripeDispute(ctx context.Context, tenantID string
 		return domain.DisputeRecordResult{}, fmt.Errorf("dispute %s: unknown status %q", snap.StripeDisputeID, snap.Status)
 	}
 	currency := strings.ToUpper(strings.TrimSpace(snap.Currency))
-	loss := s.lossInputs(ctx, tenantID, snap)
+	unbilled, unread := s.lossUsage(ctx, tenantID, snap)
 
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -163,8 +159,11 @@ func (s *PostgresStore) RecordStripeDispute(ctx context.Context, tenantID string
 	}
 
 	if res.Dispute.Status == domain.DisputeLost && (!found || cur.Status != domain.DisputeLost) {
-		if res.Dispute, err = s.recordLossTx(ctx, tx, tenantID, inv, res.Dispute, loss); err != nil {
-			return domain.DisputeRecordResult{}, err
+		if res.Dispute, err = s.recordLossTx(ctx, tx, tenantID, inv, res.Dispute, unbilled, unread); err != nil {
+			// %v, not %w: a cause that is itself a not-found would read as
+			// "no invoice holds this payment", and the event would be
+			// acknowledged and lost.
+			return domain.DisputeRecordResult{}, fmt.Errorf("record the loss of dispute %s on top-up %s with its credit note: %v", snap.StripeDisputeID, inv.ID, err)
 		}
 	}
 
@@ -187,39 +186,24 @@ func (s *PostgresStore) RecordStripeDispute(ctx context.Context, tenantID string
 	return res, nil
 }
 
-// lossInput is what the loss's note needs from before the transaction: the
-// customer's usage not invoiced yet (DisputeLossRecorder.UnbilledUsageCents).
-// read is false when the usage was not read. err then says why the invoice
-// or usage read failed, or is nil when the invoice, read before the
-// transaction, was not a paid top-up in the dispute's currency.
-type lossInput struct {
-	read          bool
-	unbilledCents int64
-	err           error
-}
-
-// lossInputs reads, before RecordStripeDispute's transaction, the usage not
-// invoiced yet for a lost snapshot on a top-up's own payment; not read for
-// any other snapshot. The transaction decides again under its locks.
-func (s *PostgresStore) lossInputs(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) lossInput {
-	if snap.Status != domain.DisputeLost {
-		return lossInput{}
+// lossUsage reads, before RecordStripeDispute's transaction, the customer's
+// usage not invoiced yet, which the credit note of a lost dispute on a
+// top-up's own payment needs. unread says why there is no figure: the read
+// failed, or the invoice was not a paid top-up at that moment. Whether the
+// loss needs a note is decided under the locks (recordLossTx), and only then
+// does unread fail the event.
+func (s *PostgresStore) lossUsage(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) (cents int64, unread error) {
+	if snap.Status != domain.DisputeLost || s.disputeLoss == nil {
+		return 0, nil // no note, or recordLossTx refuses the event
 	}
 	inv, err := s.disputedInvoice(ctx, tenantID, snap)
 	if err != nil {
-		return lossInput{err: err}
+		return 0, err
 	}
 	if !(domain.InvoiceDispute{StripePaymentIntentID: snap.StripePaymentIntentID, Currency: snap.Currency}).LossTakesCredit(inv) {
-		return lossInput{}
+		return 0, errors.New("the top-up became paid while the loss was being recorded")
 	}
-	if s.disputeLoss == nil {
-		return lossInput{} // recordLossTx refuses the event
-	}
-	cents, err := s.disputeLoss.UnbilledUsageCents(ctx, tenantID, inv)
-	if err != nil {
-		return lossInput{err: err}
-	}
-	return lossInput{read: true, unbilledCents: cents}
+	return s.disputeLoss.UnbilledUsageCents(ctx, tenantID, inv)
 }
 
 // disputedInvoice reads the invoice a dispute snapshot is on, on a
@@ -244,32 +228,28 @@ func (s *PostgresStore) disputedInvoice(ctx context.Context, tenantID string, sn
 // recordLossTx writes, on tx, the credit note of lost dispute d while it has
 // none, and returns d naming it. Only a loss on a top-up's own payment in its
 // currency writes one (domain.InvoiceDispute.LossTakesCredit), and none when
-// the payment's documents already return all of it. When the usage not
-// invoiced yet was not read, the loss is recorded without its note
-// (credit_note_id stays NULL, the lost notice is Critical) and an operator's
-// record-loss writes it: the record never waits on credit. Zero is no
-// default for that usage: it would take back credit the usage has used. A
-// store with no loss recorder wired refuses the event instead, which Stripe
-// sends again; boot refuses such a server (MustHaveDisputeLossRecorder). The
-// caller holds the dispute's invoice row and read d after that lock (the rule
-// at RecordStripeDispute).
-func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, in lossInput) (domain.InvoiceDispute, error) {
+// the payment's documents already return all of it.
+//
+// It fails, so that nothing is recorded and Stripe sends the event again,
+// when the note cannot be written yet: the top-up's payment is not recorded
+// (LossWaitsForPayment), or the usage not invoiced yet was not read (unread).
+// Zero is no default for that usage: it would take back credit the usage has
+// used. The caller holds the dispute's invoice row and read d after that lock
+// (the rule at RecordStripeDispute).
+func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64, unread error) (domain.InvoiceDispute, error) {
+	if d.LossWaitsForPayment(inv) {
+		return d, errors.New("the top-up's payment is not recorded yet")
+	}
 	if d.CreditNoteID != "" || !d.LossTakesCredit(inv) {
 		return d, nil
 	}
 	if s.disputeLoss == nil {
-		return d, fmt.Errorf("record lost dispute %s on a top-up: no loss recorder is wired (call SetDisputeLossRecorder)", d.StripeDisputeID)
+		return d, errors.New("no loss recorder is wired (call SetDisputeLossRecorder)")
 	}
-	if !in.read {
-		cause := "the invoice was not yet a paid top-up when the usage would have been read"
-		if in.err != nil {
-			cause = in.err.Error()
-		}
-		slog.ErrorContext(ctx, "lost dispute on a top-up recorded without its credit note: the usage not invoiced yet was not read before the invoice was locked, so the credit the payment paid for could not be worked out; record the loss on the invoice's dispute (record-loss)",
-			"invoice_id", inv.ID, "stripe_dispute_id", d.StripeDisputeID, "error", cause)
-		return d, nil
+	if unread != nil {
+		return d, fmt.Errorf("the usage not invoiced yet was not read: %w", unread)
 	}
-	noteID, err := s.disputeLoss.TakeBackForLostDisputeTx(ctx, tx, tenantID, inv, d, in.unbilledCents)
+	noteID, err := s.disputeLoss.TakeBackForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
 	if err != nil || noteID == "" {
 		return d, err
 	}
@@ -278,90 +258,9 @@ func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID s
 		UPDATE invoice_disputes SET credit_note_id = $2, updated_at = now()
 		WHERE id = $1 AND credit_note_id IS NULL
 		RETURNING `+disputeCols, d.ID, noteID).Scan(scanDisputeDest(&d)...); err != nil {
-		return domain.InvoiceDispute{}, fmt.Errorf("name the credit note of lost dispute %s: %w", d.StripeDisputeID, err)
+		return domain.InvoiceDispute{}, fmt.Errorf("name the credit note %s: %w", noteID, err)
 	}
 	return d, nil
-}
-
-// RecordDisputeLoss writes the credit note of a lost dispute on a top-up's
-// own payment that has none, the step RecordStripeDispute takes on a loss,
-// run again on the stored dispute (POST
-// /v1/invoices/{id}/disputes/{dispute_id}/record-loss). The invoice, its
-// disputes and the usage not invoiced yet are read first. Then the invoice
-// row is locked FOR NO KEY UPDATE, and every value the write compares or sets
-// is read after that lock (the rule at RecordStripeDispute).
-// errs.ErrNotFound when no such dispute is on the invoice, before any other
-// answer. It is refused, with a sentence, when the invoice is not a top-up,
-// the dispute is not lost, already has its note, is not on the top-up's own
-// payment, is in another currency, or the payment's documents already return
-// all of it; and answers 503 when the usage not invoiced yet cannot be read,
-// having written nothing.
-func (s *PostgresStore) RecordDisputeLoss(ctx context.Context, tenantID, invoiceID, disputeID string) (domain.InvoiceDispute, error) {
-	if s.disputeLoss == nil {
-		return domain.InvoiceDispute{}, fmt.Errorf("recording a lost dispute is not wired (call SetDisputeLossRecorder)")
-	}
-	pre, err := s.Get(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.InvoiceDispute{}, err
-	}
-	disputes, err := s.ListDisputesByInvoice(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.InvoiceDispute{}, err
-	}
-	if !slices.ContainsFunc(disputes, func(d domain.InvoiceDispute) bool { return d.ID == disputeID }) {
-		return domain.InvoiceDispute{}, errs.ErrNotFound
-	}
-	if pre.BillingReason != domain.BillingReasonTopup {
-		return domain.InvoiceDispute{}, errs.InvalidState("This invoice is not a top-up, so its lost dispute takes back no credit; record the loss in your own books: Hardcount leaves the invoice paid.")
-	}
-	unbilled, err := s.disputeLoss.UnbilledUsageCents(ctx, tenantID, pre)
-	if err != nil {
-		return domain.InvoiceDispute{}, errs.Unavailable("unbilled_usage_unavailable",
-			"Hardcount could not read the customer's usage not invoiced yet, so it wrote nothing; try again in a moment.", err)
-	}
-
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.InvoiceDispute{}, err
-	}
-	defer postgres.Rollback(tx)
-	var inv domain.Invoice
-	if err := tx.QueryRowContext(ctx,
-		`SELECT `+invCols+` FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, invoiceID,
-	).Scan(s.scanInvDest(&inv)...); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.InvoiceDispute{}, errs.ErrNotFound
-		}
-		return domain.InvoiceDispute{}, fmt.Errorf("lock invoice %s: %w", invoiceID, err)
-	}
-	var d domain.InvoiceDispute
-	if err := tx.QueryRowContext(ctx,
-		`SELECT `+disputeCols+` FROM invoice_disputes WHERE id = $1 AND invoice_id = $2`, disputeID, invoiceID,
-	).Scan(scanDisputeDest(&d)...); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.InvoiceDispute{}, errs.ErrNotFound
-		}
-		return domain.InvoiceDispute{}, fmt.Errorf("read dispute %s: %w", disputeID, err)
-	}
-	switch {
-	case d.Status != domain.DisputeLost:
-		return domain.InvoiceDispute{}, errs.InvalidState("This dispute is not lost, so there is no loss to record.")
-	case d.CreditNoteID != "":
-		return domain.InvoiceDispute{}, errs.InvalidState("This loss is already recorded as a credit note.")
-	case !d.OnTopupPayment(inv):
-		return domain.InvoiceDispute{}, errs.InvalidState("This dispute is not on the payment that paid this top-up, so it takes back none of its credit.")
-	case !d.LossTakesCredit(inv):
-		return domain.InvoiceDispute{}, errs.InvalidState(fmt.Sprintf(
-			"This dispute is in %s and the top-up in %s, so Hardcount takes back no credit for it. %s",
-			strings.ToUpper(d.Currency), strings.ToUpper(inv.Currency), takeBackAnotherCurrency))
-	}
-	if d, err = s.recordLossTx(ctx, tx, tenantID, inv, d, lossInput{read: true, unbilledCents: unbilled}); err != nil {
-		return domain.InvoiceDispute{}, err
-	}
-	if d.CreditNoteID == "" {
-		return domain.InvoiceDispute{}, errs.InvalidState("This payment has already been returned in full, so the loss has nothing left to record.")
-	}
-	return d, tx.Commit()
 }
 
 // disputedInvoiceTx finds the invoice a dispute belongs to. A recorded

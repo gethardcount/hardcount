@@ -52,11 +52,11 @@ test('the top-up lines open the invoice list filtered to them, singular and plur
   const lines = homeAttentionLines({ disputedTopups: 1, unrecordedReturns: 3 })
   assert.deepEqual(lines.map(l => [l.text, l.severity, l.to]), [
     ['1 top-up payment is disputed', 'danger', '/invoices?attention=dispute_open'],
-    ['3 top-ups have a refund or lost dispute not recorded yet', 'danger', '/invoices?attention=outside_return_unrecorded'],
+    ['3 top-ups have a refund made in Stripe not recorded yet', 'danger', '/invoices?attention=outside_return_unrecorded'],
   ])
   assert.deepEqual(homeAttentionLines({ disputedTopups: 2, unrecordedReturns: 1 }).map(l => l.text), [
     '2 top-up payments are disputed',
-    '1 top-up has a refund or lost dispute not recorded yet',
+    '1 top-up has a refund made in Stripe not recorded yet',
   ])
   assert.equal(ATTENTION_LISTS.disputedTopups.query, 'attention=dispute_open')
   assert.equal(ATTENTION_LISTS.unrecordedReturns.query, 'attention=outside_return_unrecorded')
@@ -68,7 +68,7 @@ test('the lines are ordered critical, then warning, then information', () => {
   const lines = homeAttentionLines({ outOfCredit: 1, lowOnCredit: 2, disputedTopups: 3, unrecordedReturns: 4, failed: 5, refunds: 7, open: 8 })
   assert.deepEqual(lines.map(l => [l.severity, l.text]), [
     ['danger', '3 top-up payments are disputed'],
-    ['danger', '4 top-ups have a refund or lost dispute not recorded yet'],
+    ['danger', '4 top-ups have a refund made in Stripe not recorded yet'],
     ['danger', '5 open invoices with a failed payment'],
     ['danger', '7 refunds need attention'],
     ['warning', '1 credit balance has run out'],

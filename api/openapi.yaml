@@ -1614,9 +1614,7 @@ components:
           record the loss in your own books. On a top-up whose own payment was disputed,
           Hardcount records it as a credit note that takes back the unused
           credit the money paid for, and the notice is a warning with the
-          figures; it is critical while that note is not written yet
-          (`POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` writes
-          it). Shown even on paid invoices, which is where disputes land.
+          figures. Shown even on paid invoices, which is where disputes land.
           When the invoice also has `payment_anomaly`, that reason stays and
           its message asks you to check Stripe before any refund. The
           disputes are at `GET /v1/invoices/{id}/disputes`.
@@ -1713,7 +1711,6 @@ components:
         - update_payment_method
         - connect_tax_provider
         - void_invoice
-        - record_dispute_loss
         - record_stripe_refund
         - copy_payment_link
         - record_payment
@@ -1739,10 +1736,6 @@ components:
           Stripe or update a key Stripe refused.
         - `void_invoice`: `POST /v1/invoices/{id}/void`. Offered only on
           `amount_below_minimum`.
-        - `record_dispute_loss`:
-          `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, with
-          the action's `target_id` as the dispute. Offered on a top-up's
-          `dispute_lost` notice while the loss's credit note is not written.
         - `record_stripe_refund`: `POST /v1/credit-notes` with
           `stripe_refund_id` set to the action's `target_id`. Offered on a
           `refunded_in_stripe` notice the refund can be recorded from.
@@ -1769,8 +1762,7 @@ components:
           type: string
           description: |
             What the action acts on when the invoice alone does not say: the
-            dispute's id (`hc_dsp_…`) for `record_dispute_loss`, the refund's
-            Stripe id (`re_…`) for `record_stripe_refund`. Absent otherwise.
+            refund's Stripe id (`re_…`) for `record_stripe_refund`. Absent otherwise.
       example:
         code: update_payment_method
         label: Update payment method
@@ -2837,7 +2829,7 @@ components:
           properties:
             code:
               type: string
-              description: The refusal's code, for example `payment_disputed`, `stripe_refund_unresolved`, `dispute_loss_unrecorded`, `invalid_state` or `validation_error`.
+              description: The refusal's code, for example `payment_disputed`, `stripe_refund_unresolved`, `invalid_state` or `validation_error`.
             message:
               type: string
               description: The refusal's sentence, for the operator.
@@ -5989,9 +5981,10 @@ components:
           description: |
             The credit note that records this dispute's loss on a top-up's
             own payment: money returned by the customer's bank (out of band),
-            with the unused credit it paid for taken back. Absent until the
-            loss is recorded; a dispute lost again after an appeal keeps its
-            one note.
+            with the unused credit it paid for taken back. Absent unless the
+            dispute was lost, and when the payment's credit notes and refunds
+            had already returned all of it. A dispute lost again after an
+            appeal keeps its one note.
         livemode:
           type: boolean
           description: True for a live-mode payment, false for test mode.
@@ -16166,9 +16159,7 @@ paths:
             bank holds in a chargeback, an appeal included (not an inquiry).
             `outside_return_unrecorded`: a paid top-up with money returned
             outside Hardcount that no credit note records: a refund made in
-            Stripe flagged for review, whatever the reason, or a lost dispute
-            that `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`
-            can still record.
+            Stripe flagged for review, whatever the reason.
           schema:
             type: string
             enum: [dispute_open, outside_return_unrecorded]
@@ -17971,8 +17962,8 @@ paths:
         Stripe. None goes to the credit balance. The refund is refused while
         the customer's bank holds a chargeback on the payment (an appeal
         included). After the bank won it, nothing more goes to the card: send
-        `paid_out_of_band` as true if you pay the customer back another way,
-        once the loss's own credit note is written. An unpaid top-up granted no credit: void it to withdraw it.
+        `paid_out_of_band` as true if you pay the customer back another way.
+        An unpaid top-up granted no credit: void it to withdraw it.
 
         `GET /v1/invoices/{id}/unused-credit` says what this would do, and
         the `paid_out_of_band` to send. Send an `Idempotency-Key`: without one, a retried
@@ -18078,9 +18069,6 @@ paths:
             `stripe_refund_unresolved`: a refund made in Stripe on the top-up
             is in flight or flagged. Code `payment_disputed`: the customer's
             bank disputes the payment (a chargeback, an appeal included).
-            Code `dispute_loss_unrecorded`: the bank took the payment back in
-            a dispute whose credit note is not written yet; write it with
-            `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` first.
             Code `payment_in_flight`: a charge on the invoice is unresolved.
             Code `stripe_not_connected`: cash for the card while Stripe is
             not connected for this mode; connect it under Settings, then
@@ -18189,124 +18177,6 @@ paths:
           $ref: "#/components/responses/InvalidPage"
         "429":
           $ref: "#/components/responses/RateLimited"
-
-  /v1/invoices/{id}/disputes/{dispute_id}/record-loss:
-    post:
-      tags: [Invoices]
-      summary: Record a lost dispute on a top-up
-      operationId: recordInvoiceDisputeLoss
-      description: |
-        Writes the credit note that records a dispute lost on a top-up's own
-        payment, when Hardcount could not write it as the loss arrived (it
-        could not read the customer's usage not invoiced yet). The note is
-        for the money the customer's bank returned, no more than the
-        payment's credit notes still allow, recorded as returned another way
-        (outside Stripe: not a card refund, not emailed), and it takes back the unused credit
-        that money paid for. It is the same step Hardcount runs on a loss,
-        once per dispute. No request body. A dispute not on the invoice is a
-        404 before any other answer.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: The top-up's invoice id (`hc_inv_…`).
-          schema:
-            type: string
-        - name: dispute_id
-          in: path
-          required: true
-          description: The dispute record's id (`hc_dsp_…`), as in the dispute's `id`.
-          schema:
-            type: string
-        - $ref: "#/components/parameters/IdempotencyKey"
-      responses:
-        "200":
-          description: The dispute, with `credit_note_id` naming the note written.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceDispute"
-              example:
-                id: hc_dsp_6f1c0a7e9b2d4c8e1a3b5d7f
-                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c42
-                stripe_dispute_id: du_1QHk2fLkdIwHu7ix2c3d4e5f
-                stripe_charge_id: ch_3QHk2fLkdIwHu7ix0a1b2c3d
-                stripe_payment_intent_id: pi_3QHk2fLkdIwHu7ix0a1b2c3d
-                status: lost
-                reason: fraudulent
-                amount_cents: 9000
-                currency: USD
-                opened_at: "2026-11-10T08:30:00Z"
-                closed_at: "2026-11-24T08:30:00Z"
-                credit_note_id: hc_cn_dbjh1kmq3gpgqfoq5cf0
-                livemode: false
-                created_at: "2026-11-10T08:30:04Z"
-                updated_at: "2026-11-25T09:12:40Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No invoice with this id in this account and mode, or no dispute with this id on it.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: dispute not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            The loss cannot be recorded this way: the dispute is not lost, its
-            loss is already recorded, the invoice is not a top-up or the
-            dispute is not on its own payment, the dispute is in another
-            currency (the message says to refund the top-up's unused credit
-            with its money as `out_of_band_amount_cents`), or the payment's
-            credit notes and refunds already return all of it. Code
-            `invalid_state`; the message says which.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_state
-                  message: This loss is already recorded as a credit note.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          description: |
-            Code `unbilled_usage_unavailable`: Hardcount could not read the
-            customer's usage not invoiced yet, which a note on a top-up
-            counts as credit already used, so it wrote nothing. This answer
-            is not stored under the `Idempotency-Key`: send the same request
-            with the same key after `Retry-After`.
-          headers:
-            Retry-After:
-              description: Seconds to wait before you send the request again.
-              schema:
-                type: integer
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: unbilled_usage_unavailable
-                  message: Hardcount could not read the customer's usage not invoiced yet, so it wrote nothing; try again in a moment.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
 
   /v1/invoices/{id}/stripe-refunds:
     get:

@@ -39,7 +39,7 @@ const REASON_LABELS: Record<string, string> = {
 export function attentionFilterLabel(value: string): string | null {
   switch (value) {
     case 'dispute_open': return 'Top-up payment disputed'
-    case 'outside_return_unrecorded': return 'Refund or lost dispute not recorded'
+    case 'outside_return_unrecorded': return 'Refund made in Stripe not recorded'
     default: return null
   }
 }

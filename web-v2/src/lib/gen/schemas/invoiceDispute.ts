@@ -61,9 +61,10 @@ export interface InvoiceDispute {
   /**
      * The credit note that records this dispute's loss on a top-up's
      * own payment: money returned by the customer's bank (out of band),
-     * with the unused credit it paid for taken back. Absent until the
-     * loss is recorded; a dispute lost again after an appeal keeps its
-     * one note.
+     * with the unused credit it paid for taken back. Absent unless the
+     * dispute was lost, and when the payment's credit notes and refunds
+     * had already returned all of it. A dispute lost again after an
+     * appeal keeps its one note.
      */
   credit_note_id?: string;
   /** True for a live-mode payment, false for test mode. */

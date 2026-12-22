@@ -16,7 +16,7 @@
  * Set when the refund would be refused, with the refusal's code and sentence. Absent otherwise.
  */
 export type UnusedCreditRefundPreviewRefused = {
-  /** The refusal's code, for example `payment_disputed`, `stripe_refund_unresolved`, `dispute_loss_unrecorded`, `invalid_state` or `validation_error`. */
+  /** The refusal's code, for example `payment_disputed`, `stripe_refund_unresolved`, `invalid_state` or `validation_error`. */
   code: string;
   /** The refusal's sentence, for the operator. */
   message: string;

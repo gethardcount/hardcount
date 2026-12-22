@@ -214,11 +214,6 @@ const (
 	// will never charge): void destroys an invoice, so it must never become a
 	// generic "something is wrong here" suggestion.
 	AttentionActionVoidInvoice AttentionAction = "void_invoice"
-	// AttentionActionRecordDisputeLoss writes the credit note of a dispute
-	// lost on a top-up's payment that Hardcount could not write as the loss
-	// arrived (POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss).
-	// Its TargetID is the dispute's id.
-	AttentionActionRecordDisputeLoss AttentionAction = "record_dispute_loss"
 	// AttentionActionRecordStripeRefund records a refund made in Stripe that
 	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
 	// with stripe_refund_id). Its TargetID is the refund's Stripe id.

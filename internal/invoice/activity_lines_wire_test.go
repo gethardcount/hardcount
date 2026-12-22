@@ -55,10 +55,6 @@ func (f *disputesFake) NoticeDisputesByInvoices(context.Context, string, []strin
 	return nil, nil
 }
 
-func (f *disputesFake) RecordDisputeLoss(context.Context, string, string, string) (domain.InvoiceDispute, error) {
-	return domain.InvoiceDispute{}, nil
-}
-
 // wireCase is one invoice and the side lanes around it.
 type wireCase struct {
 	inv      domain.Invoice

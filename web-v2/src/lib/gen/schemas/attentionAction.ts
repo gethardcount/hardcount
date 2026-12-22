@@ -34,10 +34,6 @@
  *   Stripe or update a key Stripe refused.
  * - `void_invoice`: `POST /v1/invoices/{id}/void`. Offered only on
  *   `amount_below_minimum`.
- * - `record_dispute_loss`:
- *   `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, with
- *   the action's `target_id` as the dispute. Offered on a top-up's
- *   `dispute_lost` notice while the loss's credit note is not written.
  * - `record_stripe_refund`: `POST /v1/credit-notes` with
  *   `stripe_refund_id` set to the action's `target_id`. Offered on a
  *   `refunded_in_stripe` notice the refund can be recorded from.
@@ -64,7 +60,6 @@ export const AttentionAction = {
   update_payment_method: 'update_payment_method',
   connect_tax_provider: 'connect_tax_provider',
   void_invoice: 'void_invoice',
-  record_dispute_loss: 'record_dispute_loss',
   record_stripe_refund: 'record_stripe_refund',
   copy_payment_link: 'copy_payment_link',
   record_payment: 'record_payment',

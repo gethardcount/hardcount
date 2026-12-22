@@ -323,7 +323,7 @@ Each line names a refund made after the backup, of a payment the restored databa
   - `payment_intent.payment_failed`: nothing. No money moved.
   - `checkout.session.completed`, `setup_intent.succeeded`: a card was saved. Send the customer a card link: **Add payment method** on its page, then **Send email**.
   - `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated`: if the refund's metadata has `hardcount_cn_id`, follow [Refunds a restore's catch-up did not apply](runbook/restore-listed-refunds.md#fix). Otherwise follow [A refund made in Stripe](runbook/refund-made-in-stripe.md).
-  - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`: see [Card disputes](runbook/card-disputes.md).
+  - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`: on a top-up, do not acknowledge it. Fix the cause and run the catch-up again until it applies, since the loss takes the top-up's credit back. If you have acknowledged it, take the credit back by hand, as [A top-up's loss is not recorded](runbook/card-disputes.md#a-top-ups-loss-is-not-recorded) says. On any other invoice, see [Card disputes](runbook/card-disputes.md).
 
 ## Resume billing
 

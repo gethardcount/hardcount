@@ -120,13 +120,8 @@ type attentionContext struct {
 
 	// TopupNotes are the issued credit notes on a top-up whose lost dispute
 	// names its note: the lost notice reads that note's figures (what it
-	// records, the credit taken back). LossRoomCents is what the payment's
-	// documents still leave to return (creditnote.DocumentsRoom), read for a
-	// top-up whose lost dispute has no note yet: whether record-loss can
-	// still write one. The invoice service reads each only for its case; a
-	// read error leaves it empty.
-	TopupNotes    []domain.CreditNote
-	LossRoomCents *int64
+	// records, the credit taken back). A read error leaves it empty.
+	TopupNotes []domain.CreditNote
 
 	// OpenChargeback is the newest chargeback still open on one of the
 	// invoice's payments (an appeal included, an inquiry not); nil when none
@@ -184,8 +179,7 @@ func docURL(slug string) string {
 //
 //  1. a payment anomaly (a lost dispute or a flagged refund made in Stripe
 //     rewrites its words);
-//  2. a lost dispute while its notice is Critical (on an ordinary invoice,
-//     or on a top-up whose loss is not recorded yet);
+//  2. a lost dispute while its notice is Critical (on an ordinary invoice);
 //  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
 //     the reason: money went back on a payment that bought credit, and no
 //     credit note records the refund);
@@ -1027,12 +1021,10 @@ func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID st
 
 // classifyTopupDisputeLost is the lost notice on a top-up's own payment,
 // whose loss Hardcount records as a credit note that takes the credit back
-// (domain.InvoiceDispute.LossTakesCredit). The loss is recorded when the
-// dispute names its note (CreditNoteID); the figures come from that note. A
-// Warning; Critical only while the note is not written and the payment's
-// documents still have room (LossRoomCents): until record-loss writes it, no
-// credit note has taken back credit for the loss. When the bank returned
-// more than the documents had left, an earlier refund already returned the
+// (domain.InvoiceDispute.LossTakesCredit). A Warning. The figures come from
+// the note the dispute names (CreditNoteID). A loss is saved with its note,
+// so one that names none found the payment already returned in full. When the
+// bank returned more than the documents had left, an earlier refund already returned the
 // rest, and the notice says in money what the customer has back twice. A
 // dispute in another currency writes no note, and the notice says why.
 func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext, detail string, since time.Time) *domain.Attention {
@@ -1075,25 +1067,16 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		att.Message = took + ".\n" + taken + twice(d.AmountCents-loss.TotalCents)
 		att.Detail = detail + " Credit note " + loss.CreditNoteNumber + " records " + money(loss.TotalCents) +
 			" as returned by the customer's bank." + lossTaxNotReversed(inv, atc.TopupNotes, loss.ID) + " " + lateDisputeWin
-	case atc.LossRoomCents != nil && *atc.LossRoomCents <= 0:
+	default:
 		att.Message = took + ".\nThe payment had nothing left to record." + twice(d.AmountCents)
 		att.Detail = detail + " The payment's credit notes and refunds already returned all of it, so Hardcount wrote no note for the loss."
-	default:
-		att.Severity = domain.AttentionSeverityCritical
-		att.Message = took + ", and Hardcount has not recorded it yet.\nNo credit note has taken back credit for this loss yet."
-		if atc.LossRoomCents != nil {
-			att.Message += twice(d.AmountCents - *atc.LossRoomCents)
-		}
-		att.Detail = detail + " Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."
-		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionRecordDisputeLoss, TargetID: d.ID}}
 	}
 	return att
 }
 
 // takeBackAnotherCurrency is what the operator does about a top-up whose
 // payment the bank took back in another currency, where Hardcount takes back
-// no credit: the lost notice, the open-chargeback notice and record-loss's
-// refusal say it.
+// no credit: the lost notice and the open-chargeback notice say it.
 const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
 
 // resellAfterWin is what the operator does when Stripe records a lost

@@ -68,6 +68,6 @@ test('payment status filter chip reads in words', () => {
 // The invoice list's chip when Home opens it filtered to a kind of attention.
 test('the invoice list names its attention filter', () => {
   assert.equal(attentionFilterLabel('dispute_open'), 'Top-up payment disputed')
-  assert.equal(attentionFilterLabel('outside_return_unrecorded'), 'Refund or lost dispute not recorded')
+  assert.equal(attentionFilterLabel('outside_return_unrecorded'), 'Refund made in Stripe not recorded')
   assert.equal(attentionFilterLabel('something_else'), null)
 })

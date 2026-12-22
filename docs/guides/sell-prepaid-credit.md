@@ -419,9 +419,7 @@ and no usage reported):
   ([Card disputes](../ops/runbook/card-disputes.md)). A refund of what is
   left cannot go to the card: it answers `422` and says to send
   `paid_out_of_band` if you pay it back another way. Hardcount does not
-  choose that for you. While the loss's credit note is not
-  written yet, the refund answers `409` `dispute_loss_unrecorded` and names
-  `record-loss`, which writes it.
+  choose that for you.
 - **A card refund that fails** leaves the credit note's `refund_status`
   `failed`. Use **Retry refund** first
   (`POST /v1/credit-notes/{id}/retry-refund`): it looks in Stripe for the

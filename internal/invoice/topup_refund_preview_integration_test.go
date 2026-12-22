@@ -102,13 +102,6 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			r.lateRefund(t, inv.ID, pi, 2000)
 			return inv.ID
 		}, all, "stripe_refund_unresolved", false},
-		{"a lost dispute without its note", func(t *testing.T, r *outsideRig) string {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			r.unbilled.fail.Store(true)
-			r.dispute(t, "du_pv_unrecorded", pi, domain.DisputeLost, 3000, "usd")
-			r.unbilled.fail.Store(false)
-			return inv.ID
-		}, all, "dispute_loss_unrecorded", false},
 		{"nothing unused", func(t *testing.T, r *outsideRig) string {
 			inv, _ := r.topup(t, 9000, 10000, 10000)
 			return inv.ID
