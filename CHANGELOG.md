@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **The email of a top-up's payment link is refused once the top-up is more than 60 days old,** with `409` `topup_too_old`. Before, it was sent, though the page took no payment. The notice on such a top-up has the new code `topup.offer_expired`: withdraw the top-up and create another. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **Breaking for API callers: the notice code `topup.payment_link_missing` is now `topup.payment_page_off`.** An unpaid top-up whose payment link can't be built has one notice, whether the server has no page address or the top-up has no link. `topup.stripe_not_connected` has one text for no Stripe key and a refused one. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))
 - **`hardcount_auto_charge_retries_total{result="succeeded"}` counts only invoices that came back paid.** A charge with no result yet counted as succeeded; now it counts as neither `succeeded` nor `failed`. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))
 - **Breaking for API callers: an invoice's `payment_status` is never `processing`.** A charge Stripe is still working on is `unknown`, as any charge without a result yet. The invoice list's filter refuses `processing` (`422`), and the notices `payment.processing` and `payment.recovery_processing` are gone. Stop every old copy before you upgrade ([upgrade notes](docs/upgrades.md#payments-stripe-is-still-working-on)). ([#2195](https://github.com/gethardcount/hardcount/pull/2195))
@@ -43,6 +44,10 @@ original text.
 
 ### Fixed
 
+- **"Payment needs review" on a second payment, or on a payment for a voided invoice, clears once you refund that payment in full in Stripe.** Before, it stayed for good. A refund that fails later brings it back. After a lost dispute on that payment, the lost dispute's notice shows instead. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
+- **Home counts the invoices with a payment to refund in Stripe.** The line opens the invoice list filtered to them, `GET /v1/invoices?attention=payment_to_refund`. Before, only the invoice itself said so. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
+- **An extra payment made after a declined card on the same payment page is recorded as taken.** When the invoice had been voided or paid another way meanwhile, the payment attempt stayed `failed`. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
+- **A top-up's failed payment gets the notice its decline calls for.** When the bank asks the customer to confirm, the notice offers the payment link; when the card is refused for good, it asks for another card. Before, both offered **Retry payment**. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **An invoice whose charge Stripe refused no longer says the customer's card was declined.** The notice now says Stripe refused the charge and nothing was charged, and offers **Retry payment** first. ([#2194](https://github.com/gethardcount/hardcount/pull/2194))
 - **The notice on an unconfirmed charge says what Hardcount does and what you can check.** Before, it told you to cancel or retry the payment in Stripe. ([#2194](https://github.com/gethardcount/hardcount/pull/2194))
 - **A LiteLLM embedding, chat or text completion whose call ID is over 249 characters is now billed.** Before, it was refused inside a `200`, so LiteLLM never sent it again and it was never billed. In practice these are embeddings whose client sends a long `x-litellm-call-id`. Before you send old calls again, read the [upgrade notes](docs/upgrades.md#litellm-calls-with-a-call-id-over-249-characters). ([#2193](https://github.com/gethardcount/hardcount/pull/2193))

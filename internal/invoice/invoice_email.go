@@ -61,9 +61,12 @@ func (h *Handler) invoiceEmailRefusal(ctx context.Context, inv domain.Invoice) e
 
 // topupSendRefusal is why an unpaid top-up's email cannot be sent, or nil.
 // The email is only a link to its hosted page, where it is paid by card:
-// without the link, or without Stripe to take the card, it would offer credit
-// the customer cannot buy.
+// past the top-up's pay window, without the link, or without Stripe to take the
+// card, it would offer credit the customer cannot buy.
 func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) error {
+	if err := h.svc.TopupPayRefusal(ctx, inv); err != nil {
+		return err
+	}
 	if h.svc.hostedPayOff {
 		return errs.InvalidState("This top-up's email is a link to its payment page, and the link can't be built: this server has no HOSTED_INVOICE_BASE_URL. Set it to your hosted invoice page's address (for example https://billing.example.com), restart, and send again.")
 	}

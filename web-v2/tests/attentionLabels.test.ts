@@ -62,6 +62,11 @@ test('payment status filter chip reads in words', () => {
   assert.equal(paymentStatusLabel('requires_action'), 'Payment requires action')
 })
 
+test('a top-up past the days it can be paid says so', () => {
+  assert.equal(attentionReasonLabel('topup_awaiting_payment', 'topup.offer_expired'), 'Offer expired')
+  assert.equal(attentionReasonLabel('topup_awaiting_payment', 'topup.awaiting_payment'), 'Awaiting payment')
+})
+
 // The invoice list's chip when Home opens it filtered to a kind of attention.
 test('the invoice list names its attention filter', () => {
   assert.equal(attentionFilterLabel('dispute_open'), 'Top-up payment disputed')

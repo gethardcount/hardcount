@@ -1600,7 +1600,9 @@ components:
           and no action. `code` is `topup.awaiting_payment`, or names why the page
           can't take a card: `topup.payment_page_off` (the payment link
           can't be built) or `topup.stripe_not_connected` (no Stripe key, or
-          Stripe refused it).
+          Stripe refused it). `topup.offer_expired`, after a failed payment
+          too, is a top-up made more than 60 days ago: it can't be paid, so
+          it has no action. Withdraw it and create another.
         - `no_payment_method`: the customer has no card ready to charge. The
           invoice stays queued, and the automatic charge collects it on its
           first run after a card is added. The customer is emailed the
@@ -16792,7 +16794,8 @@ paths:
         because credit pays it.
         The invoice must be issued: `finalized`, `paid` or `uncollectible`.
         A draft or voided invoice is refused with 409, and so is an invoice
-        whose charge is still unresolved.
+        whose charge is still unresolved. A top-up made more than 60 days ago
+        is refused with 409 `topup_too_old`.
 
         An unpaid top-up is the one draft this sends: its email, "Buy
         prepaid credit from <your company>", offers the credit for its price

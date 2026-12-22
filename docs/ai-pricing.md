@@ -538,8 +538,8 @@ credit pays for $10,000 of usage.
   when it cannot tax the customer, for example with no country on their
   billing details, and `503` when it is down. Fix the details, or try again.
 - **A top-up can be paid for 60 days** after it was made. After that no
-  payment starts on it and none is recorded: **Collect payment** and
-  **Record a payment** answer `409` `topup_too_old`, and its page says the
+  payment starts on it and none is recorded: **Collect payment**,
+  **Record a payment** and **Email payment link** answer `409` `topup_too_old`, and its page says the
   offer has expired. A payment that started before then still goes
   through. Withdraw the top-up and sell the credit again.
 - **A top-up keeps the tax worked out when it was made.** After a tax rate,

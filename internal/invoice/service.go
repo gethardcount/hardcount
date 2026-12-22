@@ -1313,6 +1313,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 	}
 	atc.PaymentPageOpen = f.pageLive[inv.ID]
+	atc.OfferExpired = inv.TopupTooOld(s.clock.Now(ctx))
 	atc.ChargeHeld = f.chargeHeld[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
 	atc.AnomalyReturned = inv.HasPaymentToReturn() && f.toRefund != nil && !f.toRefund[inv.ID]

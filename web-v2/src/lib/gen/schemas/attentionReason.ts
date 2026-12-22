@@ -66,7 +66,9 @@
  *   and no action. `code` is `topup.awaiting_payment`, or names why the page
  *   can't take a card: `topup.payment_page_off` (the payment link
  *   can't be built) or `topup.stripe_not_connected` (no Stripe key, or
- *   Stripe refused it).
+ *   Stripe refused it). `topup.offer_expired`, after a failed payment
+ *   too, is a top-up made more than 60 days ago: it can't be paid, so
+ *   it has no action. Withdraw it and create another.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
  *   first run after a card is added. The customer is emailed the

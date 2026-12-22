@@ -232,7 +232,7 @@ const TopupPayWindow = 60 * 24 * time.Hour
 const TopupTooOldCode = "topup_too_old"
 
 // ErrTopupTooOld refuses a payment the operator starts or records on an
-// unpaid top-up past TopupPayWindow.
+// unpaid top-up past TopupPayWindow, and an email of its payment link.
 var ErrTopupTooOld = errs.InvalidState(fmt.Sprintf(
 	"This top-up is more than %d days old, so it can't be paid. Withdraw it and sell the credit again.",
 	int(TopupPayWindow.Hours()/24))).WithCode(TopupTooOldCode)

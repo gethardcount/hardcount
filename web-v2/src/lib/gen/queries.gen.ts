@@ -7610,7 +7610,8 @@ export const getSendInvoiceUrl = (id: string,) => {
  * because credit pays it.
  * The invoice must be issued: `finalized`, `paid` or `uncollectible`.
  * A draft or voided invoice is refused with 409, and so is an invoice
- * whose charge is still unresolved.
+ * whose charge is still unresolved. A top-up made more than 60 days ago
+ * is refused with 409 `topup_too_old`.
  *
  * An unpaid top-up is the one draft this sends: its email, "Buy
  * prepaid credit from <your company>", offers the credit for its price

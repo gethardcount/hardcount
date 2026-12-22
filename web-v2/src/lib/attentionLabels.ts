@@ -54,6 +54,8 @@ export function attentionReasonLabel(reason: string, code?: string): string {
   // Stripe refused.
   if (code === 'payment.stripe_not_connected') return 'Stripe not connected'
   if (code === 'payment.stripe_key_refused') return 'Stripe key refused'
+  // An unpaid top-up past the days it can be paid for.
+  if (code === 'topup.offer_expired') return 'Offer expired'
   return REASON_LABELS[reason] ?? 'Needs attention'
 }
 

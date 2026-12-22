@@ -1632,3 +1632,43 @@ func TestTopupAwaitingPaymentAttention_PageOpenComesFirst(t *testing.T) {
 		t.Errorf("actions = %v, want none", actionCodes(att))
 	}
 }
+
+// Past its pay window every way to pay a top-up is refused, so its notice says
+// to withdraw it and offers nothing. It comes before the notices of a failed
+// payment and of a page that can't take a card, but not before a payment that
+// can still settle: an open page, or a charge with no result yet.
+func TestTopupOfferExpiredAttention(t *testing.T) {
+	with := func(ps domain.InvoicePaymentStatus) domain.Invoice {
+		inv := unpaidTopup()
+		inv.PaymentStatus = ps
+		return inv
+	}
+	const expired = "topup.offer_expired"
+	for _, tc := range []struct {
+		name string
+		inv  domain.Invoice
+		atc  attentionContext
+		code string
+	}{
+		{"can pay", unpaidTopup(), attentionContext{StripeConnected: true}, expired},
+		{"no Stripe", unpaidTopup(), attentionContext{}, expired},
+		{"no hosted page", unpaidTopup(), attentionContext{HostedPayOff: true}, expired},
+		{"payment failed", with(domain.PaymentFailed), attentionContext{StripeConnected: true}, expired},
+		{"page open", unpaidTopup(), attentionContext{PaymentPageOpen: true}, "payment.page_open"},
+		{"no result yet", with(domain.PaymentUnknown), attentionContext{}, "payment.unconfirmed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.atc.OfferExpired = true
+			att := classifyInvoiceAttention(tc.inv, tc.atc)
+			if att == nil || att.Code != tc.code {
+				t.Fatalf("got %+v, want %s", att, tc.code)
+			}
+			if tc.code == expired {
+				checkShape(t, att.Message)
+				if len(att.Actions) != 0 {
+					t.Errorf("offers %v, want nothing", actionCodes(att))
+				}
+			}
+		})
+	}
+}

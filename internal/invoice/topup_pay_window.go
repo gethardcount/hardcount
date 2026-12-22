@@ -8,7 +8,8 @@ import (
 
 // TopupPayRefusal answers 409 topup_too_old for an unpaid top-up past its pay
 // window (domain.Invoice.TopupTooOld), and nil for any other invoice. Record a
-// payment asks it before it records; Collect payment asks it after its claim
+// payment asks it before it records, and the email of the payment link before
+// it is queued (topupSendRefusal); Collect payment asks it after its claim
 // refused the top-up (refusedClaim).
 func (s *Service) TopupPayRefusal(ctx context.Context, inv domain.Invoice) error {
 	if inv.TopupTooOld(s.clock.Now(ctx)) {
