@@ -42,7 +42,7 @@ func newCardUnusedCreditRefundService(h *commitHarness, refunds creditnote.Refun
 	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, h.creditSvc)
 	cnSvc.SetNumberGenerator(tenant.NewSettingsStore(h.db))
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{})
-	cnSvc.SetStripeRefundRecording(cnStore, h.invStore, webhook.NewOutboxStore(h.db))
+	cnSvc.SetStripeRefundRecording(h.invStore, webhook.NewOutboxStore(h.db))
 	return cnSvc
 }
 

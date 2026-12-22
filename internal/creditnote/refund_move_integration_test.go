@@ -25,7 +25,6 @@ func TestRefundMove_TheStoreFollowsTheTable(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Moves")
 	store := creditnote.NewPostgresStore(db)
 	events := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
-	events.SetStripeRefundRecording(store, nil, nil)
 	statuses := []domain.RefundStatus{domain.RefundNone, domain.RefundPending, domain.RefundSucceeded, domain.RefundFailed, domain.RefundUnknown}
 	keyFor := func(s domain.RefundStatus) string {
 		if s == domain.RefundUnknown {

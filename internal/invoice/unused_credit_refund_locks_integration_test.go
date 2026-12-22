@@ -370,7 +370,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 			cnStore := creditnote.NewPostgresStore(r.h.db)
 			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, r.h.creditSvc)
 			svc.SetNumberGenerator(r.settings)
-			svc.SetStripeRefundRecording(cnStore, r.h.invStore, nopOutboxWriter{})
+			svc.SetStripeRefundRecording(r.h.invStore, nopOutboxWriter{})
 			w := start(r.ctx, r.recorder(svc, pi))
 			<-p.reached
 			return func() { close(p.release) }, w

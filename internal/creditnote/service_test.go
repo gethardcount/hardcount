@@ -11,7 +11,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
+// memStore is a Store in memory. It embeds a nil Store, so a method it does
+// not write panics when a test reaches it.
 type memStore struct {
+	Store
 	// invoices, when set, lets issuing mark a note as owing its tax reversal
 	// the way the real issue statement does (it reads the note's invoice).
 	invoices  *memInvoiceReader
@@ -318,12 +321,6 @@ func (m *memStore) ListLineItems(_ context.Context, _, creditNoteID string) ([]d
 
 // LockInvoiceTx takes no lock: the in-memory double is single-threaded.
 func (m *memStore) LockInvoiceTx(context.Context, *sql.Tx, string, string) error { return nil }
-
-// The refund's card sum and the move of a failed refund are SQL rules,
-// proven on the real store; the in-memory double holds neither.
-func (m *memStore) StripeRefundedOutsideNotesTx(context.Context, *sql.Tx, string, string) (int64, error) {
-	return 0, nil
-}
 
 // ClaimRefundForRetry mirrors the real store's CAS: status to unknown with
 // key, while the status, refund id and counter are the ones read.

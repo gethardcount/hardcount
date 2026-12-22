@@ -99,7 +99,7 @@ func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *te
 			svc := creditnote.NewService(cnStore, invStore, refunder, credits)
 			svc.SetNumberGenerator(settings)
 			svc.SetUnbilledUsageReader(noUnbilledUsage{})
-			svc.SetStripeRefundRecording(cnStore, invStore, webhook.NewOutboxStore(db))
+			svc.SetStripeRefundRecording(invStore, webhook.NewOutboxStore(db))
 
 			route := chi.NewRouter()
 			route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)

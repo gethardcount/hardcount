@@ -29,7 +29,6 @@ func TestPoolConnections_OneRefundMarkedManyTimesAtOnce(t *testing.T) {
 	store := creditnote.NewPostgresStore(db)
 	invStore := invoice.NewPostgresStore(db)
 	svc := creditnote.NewService(store, invStore, nil)
-	svc.SetStripeRefundRecording(store, invStore, nil)
 	cnID := testutil.EarlierReleaseRefundNote(t, ctx, db, tenantID, inv.ID, "CN-POOL-MARKS", 10000, domain.RefundFailed, "")
 
 	held, err := admin.BeginTx(ctx, nil)

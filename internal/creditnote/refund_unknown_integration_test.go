@@ -133,7 +133,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		cn := seedCardRefund(t, "unk-resend", domain.RefundNone, "")
 		refunder := &keyRecordingRefunder{err: outcomeRefundErr{unknown: true}, refundID: "re_unk_resent"}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 
 		if _, err := svc.RetryRefund(ctx, tenantID, cn.ID); err == nil {
 			t.Fatal("RetryRefund returned no error for an unclear answer")
@@ -182,7 +181,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		// Each of these is a redelivery or a late event about re_unk_dead.
 		// None of them is news about the attempt whose result is unknown.
 		svc := creditnote.NewService(store, invStore, nil)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 		for _, st := range []domain.RefundStatus{domain.RefundFailed, domain.RefundSucceeded, domain.RefundPending} {
 			if err := svc.ApplyRefundWebhook(ctx, tenantID, "re_unk_dead", st, ""); err != nil {
 				t.Fatalf("webhook %s: %v (want nil: the refund id is Hardcount's, the event is just not news)", st, err)
@@ -238,7 +236,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		cn := seedCardRefund(t, "unk-deadline-retry", domain.RefundFailed, "")
 		refunder := &keyRecordingRefunder{}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 		svc.SetAuditLogger(audit.NewLogger(db)) // its row rides the same write
 		reqCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -266,7 +263,6 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 		cn := seedCardRefund(t, "unk-none-resend", domain.RefundNone, "")
 		refunder := &keyRecordingRefunder{refundID: "re_unk_none_resend"}
 		svc := creditnote.NewService(store, invStore, refunder)
-		svc.SetStripeRefundRecording(store, invStore, nil)
 
 		out, err := svc.RetryRefund(ctx, tenantID, cn.ID)
 		if err != nil {

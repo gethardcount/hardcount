@@ -283,7 +283,6 @@ type Service struct {
 	clock clock.Clock
 	// Refunds made in Stripe outside Hardcount (ADR-134): see
 	// SetStripeRefundRecording and SetRefundReader.
-	refunds      StripeRefundStore
 	piInvoices   PaymentIntentInvoiceFinder
 	outbox       OutboxEnqueuer
 	refundReader RefundReader
@@ -328,15 +327,16 @@ func (s *Service) SetNumberGenerator(ng NumberGenerator) {
 // MustRecordTopupReturns stops boot when a note on a top-up could not be
 // written: the credit granter takes its credit back, the number generator
 // numbers it, the unbilled usage reader counts the credit already used, and
-// the Stripe-refund store reads refunds no note holds. Each path that needs
-// one also returns an error without it.
+// a refund made in Stripe needs its invoice found and its event queued. Each
+// path that needs one also returns an error without it.
 func (s *Service) MustRecordTopupReturns() {
 	var missing []string
 	for name, nilValue := range map[string]bool{
 		"credit granter (NewService)":                    s.credits == nil,
 		"number generator (SetNumberGenerator)":          s.numbers == nil,
 		"unbilled usage reader (SetUnbilledUsageReader)": s.unbilled == nil,
-		"Stripe-refund store (SetStripeRefundRecording)": s.refunds == nil,
+		"invoice finder (SetStripeRefundRecording)":      s.piInvoices == nil,
+		"outbox (SetStripeRefundRecording)":              s.outbox == nil,
 	} {
 		if nilValue {
 			missing = append(missing, name)
@@ -494,7 +494,7 @@ func (s *Service) issueLinkedTx(ctx context.Context, tx *sql.Tx, tenantID string
 	// On the same transaction, mark the flagged refund row recorded and write
 	// the create audit row (ADR-090), so neither commits without the note.
 	if linkRow != nil {
-		if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, linkRow.ID, cn.ID); err != nil {
+		if _, err := s.store.LinkStripeRefundTx(ctx, tx, linkRow.ID, cn.ID); err != nil {
 			return domain.CreditNote{}, err
 		}
 	}
@@ -1127,9 +1127,6 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 	if err != nil {
 		return refusedPreview(domain.UnusedCreditRefundPreview{}, err)
 	}
-	if s.refunds == nil {
-		return domain.UnusedCreditRefundPreview{}, fmt.Errorf("the refund preview is not wired: it needs the Stripe-refund store (call SetStripeRefundRecording)")
-	}
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {
 		return domain.UnusedCreditRefundPreview{}, err
@@ -1143,7 +1140,7 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 	if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ ONLY`); err != nil {
 		return domain.UnusedCreditRefundPreview{}, err
 	}
-	existing, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
+	existing, err := s.store.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
 		return domain.UnusedCreditRefundPreview{}, err
 	}
@@ -1989,9 +1986,6 @@ func (p *retryPress) audit(ectx context.Context, extra map[string]any) func(tx *
 // errs.ErrNotFound when no note holds the refund id; the caller decides
 // whether to acknowledge the event or have Stripe send it again.
 func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, failureReason string) error {
-	if s.refunds == nil {
-		return fmt.Errorf("refund webhooks are not wired: they need the Stripe-refund store (call SetStripeRefundRecording)")
-	}
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
 	tx, err := s.store.BeginTx(ctx, tenantID)
 	if err != nil {

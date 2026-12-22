@@ -65,13 +65,11 @@ type RefundReader interface {
 	ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error)
 }
 
-// SetStripeRefundRecording wires RecordStripeRefund, the operator's link at
-// create and the readers: the rows' store (the credit-note PostgresStore),
-// the invoice lookup by PaymentIntent, and the outbox that carries
-// payment.refunded_in_stripe. All three are required; the producer wires
-// them together.
-func (s *Service) SetStripeRefundRecording(store StripeRefundStore, invoices PaymentIntentInvoiceFinder, outbox OutboxEnqueuer) {
-	s.refunds, s.piInvoices, s.outbox = store, invoices, outbox
+// SetStripeRefundRecording wires what RecordStripeRefund needs beside the
+// credit-note store: the invoice lookup by PaymentIntent, and the outbox that
+// carries payment.refunded_in_stripe. Both are required.
+func (s *Service) SetStripeRefundRecording(invoices PaymentIntentInvoiceFinder, outbox OutboxEnqueuer) {
+	s.piInvoices, s.outbox = invoices, outbox
 }
 
 // SetRefundReader wires the Stripe read the link at create makes. Without it
@@ -119,7 +117,7 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 // back the note's credit is the only credit ledger write. Nothing here emails
 // the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
-	if s.refunds == nil || s.piInvoices == nil || s.outbox == nil {
+	if s.piInvoices == nil || s.outbox == nil {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
 	}
 	if snap.StripeRefundID == "" || snap.StripePaymentIntentID == "" {
@@ -163,11 +161,11 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 
 	// Re-read under the locks: a concurrent delivery, or the operator's link,
 	// may have recorded this refund since the lookup above.
-	held, noteHolds, err := s.refunds.CreditNoteByStripeRefundTx(ctx, tx, snap.StripeRefundID)
+	held, noteHolds, err := s.store.CreditNoteByStripeRefundTx(ctx, tx, snap.StripeRefundID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	row, rowFound, err := s.refunds.StripeRefundTx(ctx, tx, snap.StripeRefundID)
+	row, rowFound, err := s.store.StripeRefundTx(ctx, tx, snap.StripeRefundID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
@@ -241,7 +239,7 @@ func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.S
 	res := domain.StripeRefundRecordResult{}
 	if rowFound {
 		if row.SupersededBy(snap) {
-			if row, err = s.refunds.UpdateStripeRefundSnapshotTx(ctx, tx, row.ID, snap); err != nil {
+			if row, err = s.store.UpdateStripeRefundSnapshotTx(ctx, tx, row.ID, snap); err != nil {
 				return domain.StripeRefundRecordResult{}, err
 			}
 			res.Applied = true
@@ -263,7 +261,7 @@ func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.S
 // its outcome. Nothing is recorded or sent until a later event decides it.
 func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID string, rec domain.InvoiceStripeRefund) (domain.StripeRefundRecordResult, error) {
 	rec.Outcome = domain.StripeRefundAwaiting
-	rec, err := s.refunds.InsertStripeRefundTx(ctx, tx, tenantID, rec)
+	rec, err := s.store.InsertStripeRefundTx(ctx, tx, tenantID, rec)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
@@ -279,7 +277,7 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 // outcome. awaiting is the awaiting row this snapshot decides, nil when this
 // is the first event Hardcount saw for the refund.
 func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, snap domain.StripeRefundSnapshot, rec domain.InvoiceStripeRefund, awaiting *domain.InvoiceStripeRefund, unbilled int64, unbilledErr error) (domain.StripeRefundRecordResult, domain.CreditNote, error) {
-	existing, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
+	existing, err := s.store.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
 	}
@@ -311,9 +309,9 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 		rec.CreditNoteID = cn.ID
 	}
 	if awaiting == nil {
-		rec, err = s.refunds.InsertStripeRefundTx(ctx, tx, tenantID, rec)
+		rec, err = s.store.InsertStripeRefundTx(ctx, tx, tenantID, rec)
 	} else {
-		rec, err = s.refunds.DecideStripeRefundTx(ctx, tx, awaiting.ID, snap, rec.Outcome, rec.ReviewReason, rec.CreditNoteID)
+		rec, err = s.store.DecideStripeRefundTx(ctx, tx, awaiting.ID, snap, rec.Outcome, rec.ReviewReason, rec.CreditNoteID)
 	}
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, err
@@ -550,7 +548,7 @@ func (s *Service) unbilledForRefund(ctx context.Context, tenantID string, snap d
 // row, else from the credit note that holds it, else by its PaymentIntent.
 // errs.ErrNotFound: no invoice holds it.
 func (s *Service) refundInvoiceTx(ctx context.Context, tx *sql.Tx, snap domain.StripeRefundSnapshot) (string, error) {
-	invoiceID, err := s.refunds.InvoiceForStripeRefundTx(ctx, tx, snap.StripeRefundID)
+	invoiceID, err := s.store.InvoiceForStripeRefundTx(ctx, tx, snap.StripeRefundID)
 	if errors.Is(err, errs.ErrNotFound) {
 		invoiceID, err = s.piInvoices.InvoiceForPaymentIntentTx(ctx, tx, snap.StripePaymentIntentID)
 	}
@@ -570,7 +568,7 @@ func errUsageUnread(err error) error {
 // writes its audit row only when the status moved: a repeated or late event
 // writes none. found is false when no note holds the refund id.
 func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus, failureReason string) (flipped, found bool, err error) {
-	cn, flipped, found, err := s.refunds.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
+	cn, flipped, found, err := s.store.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
 	if err != nil {
 		return false, false, fmt.Errorf("apply refund status: %w", err)
 	}
@@ -599,9 +597,6 @@ const maxDismissNoteLen = 1000
 // caller names. It takes no invoice lock: its conditional update decides
 // against the other writers (the rule at the top of this file).
 func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, stripeRefundID, note string) (domain.InvoiceStripeRefund, error) {
-	if s.refunds == nil {
-		return domain.InvoiceStripeRefund{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
-	}
 	note = strings.TrimSpace(note)
 	if note == "" {
 		return domain.InvoiceStripeRefund{}, errs.Required("note")
@@ -615,14 +610,14 @@ func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, 
 	}
 	defer postgres.Rollback(tx)
 
-	row, found, err := s.refunds.StripeRefundTx(ctx, tx, stripeRefundID)
+	row, found, err := s.store.StripeRefundTx(ctx, tx, stripeRefundID)
 	if err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
 	if !found || row.InvoiceID != invoiceID {
 		return domain.InvoiceStripeRefund{}, errs.ErrNotFound
 	}
-	if row, err = s.refunds.DismissStripeRefundTx(ctx, tx, row.ID, note, clock.Now(ctx)); err != nil {
+	if row, err = s.store.DismissStripeRefundTx(ctx, tx, row.ID, note, clock.Now(ctx)); err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
 	if s.audit != nil {
@@ -649,12 +644,9 @@ func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, 
 }
 
 // ListStripeRefunds returns the refunds made in Stripe outside Hardcount on
-// the invoice's payments, oldest first. Empty when recording is not wired.
+// the invoice's payments, oldest first.
 func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error) {
-	if s.refunds == nil {
-		return []domain.InvoiceStripeRefund{}, nil
-	}
-	return s.refunds.ListStripeRefundsByInvoice(ctx, tenantID, invoiceID)
+	return s.store.ListStripeRefundsByInvoice(ctx, tenantID, invoiceID)
 }
 
 // StripeRefundsNeedingReview returns, for a page of invoices, the refund made
@@ -663,10 +655,7 @@ func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID str
 // shown is the newest flagged credit_note_not_written, whose note would take
 // back the credit it paid for, else the newest flagged.
 func (s *Service) StripeRefundsNeedingReview(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error) {
-	if s.refunds == nil {
-		return map[string]domain.FlaggedStripeRefunds{}, nil
-	}
-	return s.refunds.StripeRefundsNeedingReviewByInvoices(ctx, tenantID, invoiceIDs)
+	return s.store.StripeRefundsNeedingReviewByInvoices(ctx, tenantID, invoiceIDs)
 }
 
 // linkedStripeRefund is a refund the operator links to the credit note they
@@ -686,7 +675,7 @@ type linkedStripeRefund struct {
 // credit balance. The checks that read Hardcount's own records (no note holds
 // it yet, its row allows it) run under the credit-note lock in issueLinkedTx.
 func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, input CreateInput) (*linkedStripeRefund, error) {
-	if s.refundReader == nil || s.refunds == nil {
+	if s.refundReader == nil {
 		return nil, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be linked")
 	}
 	inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
@@ -742,7 +731,7 @@ func (s *Service) linkUnderLockTx(ctx context.Context, tx *sql.Tx, invoiceID str
 			return nil, errs.InvalidState("credit note " + cn.CreditNoteNumber + " already records this refund")
 		}
 	}
-	row, found, err := s.refunds.StripeRefundTx(ctx, tx, id)
+	row, found, err := s.store.StripeRefundTx(ctx, tx, id)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -859,15 +848,12 @@ var (
 // tx is the caller's transaction when it holds the credit-note lock, so the
 // read takes no second connection under it; nil reads on one of its own.
 func (s *Service) refundBlockedByStripeRefund(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, action blockedAction) error {
-	if s.refunds == nil {
-		return fmt.Errorf("the guard against refunding twice is not wired: it needs the Stripe-refund store (call SetStripeRefundRecording)")
-	}
 	var rows []domain.InvoiceStripeRefund
 	var err error
 	if tx != nil {
-		rows, err = s.refunds.ListStripeRefundsByInvoiceTx(ctx, tx, invoiceID)
+		rows, err = s.store.ListStripeRefundsByInvoiceTx(ctx, tx, invoiceID)
 	} else {
-		rows, err = s.refunds.ListStripeRefundsByInvoice(ctx, tenantID, invoiceID)
+		rows, err = s.store.ListStripeRefundsByInvoice(ctx, tenantID, invoiceID)
 	}
 	if err != nil {
 		return fmt.Errorf("read refunds made in Stripe on the invoice: %w", err)
@@ -904,7 +890,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	if stripeRefundID == "" {
 		return domain.CreditNote{}, errs.Required("stripe_refund_id")
 	}
-	if s.refundReader == nil || s.refunds == nil {
+	if s.refundReader == nil {
 		return domain.CreditNote{}, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be attached")
 	}
 	cn, err := s.store.Get(ctx, tenantID, creditNoteID)
@@ -944,12 +930,12 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	if err := s.store.LockInvoiceTx(ctx, tx, tenantID, cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
 	}
-	if holder, found, err := s.refunds.CreditNoteByStripeRefundTx(ctx, tx, stripeRefundID); err != nil {
+	if holder, found, err := s.store.CreditNoteByStripeRefundTx(ctx, tx, stripeRefundID); err != nil {
 		return domain.CreditNote{}, err
 	} else if found {
 		return domain.CreditNote{}, errs.InvalidState("credit note " + holder.CreditNoteNumber + " already records this refund")
 	}
-	row, rowFound, err := s.refunds.StripeRefundTx(ctx, tx, stripeRefundID)
+	row, rowFound, err := s.store.StripeRefundTx(ctx, tx, stripeRefundID)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -959,7 +945,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 		}
 	}
 	status := facts.Status.CreditNoteRefundStatus()
-	attached, err := s.refunds.AttachStripeRefundTx(ctx, tx, cn.ID, cn.StripeRefundID, stripeRefundID, status)
+	attached, err := s.store.AttachStripeRefundTx(ctx, tx, cn.ID, cn.StripeRefundID, stripeRefundID, status)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
@@ -967,7 +953,7 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 		return domain.CreditNote{}, errs.InvalidState("the credit note's refund changed since it was read; reload it and try again")
 	}
 	if rowFound {
-		if _, err := s.refunds.LinkStripeRefundTx(ctx, tx, row.ID, cn.ID); err != nil {
+		if _, err := s.store.LinkStripeRefundTx(ctx, tx, row.ID, cn.ID); err != nil {
 			return domain.CreditNote{}, err
 		}
 	}

@@ -65,7 +65,6 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 			}
 			reader := &fakeRefundReader{facts: f}
 			s := NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil)
-			s.SetStripeRefundRecording(&PostgresStore{}, nil, nil)
 			s.SetRefundReader(reader)
 			link, err := s.checkLinkedStripeRefund(context.Background(), "t1", in)
 			if tc.field == "" {

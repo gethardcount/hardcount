@@ -997,7 +997,7 @@ func flakySvc(r *outsideRig, failOn int32) *creditnote.Service {
 	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore, failOn: failOn}, r.cards, r.h.creditSvc)
 	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
 	svc.SetUnbilledUsageReader(r.unbilled)
-	svc.SetStripeRefundRecording(cnStore, r.h.invStore, webhook.NewOutboxStore(r.h.db))
+	svc.SetStripeRefundRecording(r.h.invStore, webhook.NewOutboxStore(r.h.db))
 	return svc
 }
 

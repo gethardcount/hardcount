@@ -221,7 +221,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 		return 0, err
 	}
 	defer postgres.Rollback(tx)
-	notes, err := s.refunds.ListByInvoiceTx(ctx, tx, inv.ID)
+	notes, err := s.store.ListByInvoiceTx(ctx, tx, inv.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -10,10 +10,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// rowStore is a StripeRefundStore with one refund row (or none). Only the
+// rowStore is a Store with one refund row (or none). Only the
 // row read linkUnderLockTx makes is implemented.
 type rowStore struct {
-	StripeRefundStore
+	Store
 	row   *domain.InvoiceStripeRefund
 	reads int
 }
@@ -56,8 +56,7 @@ func TestLinkUnderLockTx(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewService(newMemStore(), &memInvoiceReader{}, nil)
-			s.SetStripeRefundRecording(&rowStore{row: tc.row}, nil, nil)
+			s := NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil)
 			got, err := s.linkUnderLockTx(context.Background(), nil, "inv_1", link, tc.existing)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {

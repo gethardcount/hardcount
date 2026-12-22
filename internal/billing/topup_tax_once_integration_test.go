@@ -61,7 +61,6 @@ func newUnusedCreditRefundService(db *postgres.DB, invStore *invoice.PostgresSto
 	svc := creditnote.NewService(cnStore, invStore, nil, creditSvc)
 	svc.SetNumberGenerator(settings)
 	svc.SetUnbilledUsageReader(noUnbilledUsage{})
-	svc.SetStripeRefundRecording(cnStore, invStore, nil)
 	return svc
 }
 

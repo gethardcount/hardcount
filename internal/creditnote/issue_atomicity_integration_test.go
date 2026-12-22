@@ -131,7 +131,7 @@ func (f *reversalFixture) recordRefund(svc *creditnote.Service, inv domain.Invoi
 func (f *reversalFixture) recorder(rev creditnote.TaxReverser) *creditnote.Service {
 	svc := creditnote.NewService(f.notes, f.invoices, nil)
 	svc.SetNumberGenerator(&seqNumbers{prefix: "REV"})
-	svc.SetStripeRefundRecording(f.notes, f.invoices, nopOutbox{})
+	svc.SetStripeRefundRecording(f.invoices, nopOutbox{})
 	svc.SetTaxReverser(rev)
 	return svc
 }

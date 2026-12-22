@@ -39,7 +39,7 @@ type oneRefundReader struct{ facts domain.StripeRefundFacts }
 // linkRefund wires svc to record refunds made in Stripe and to read refundID
 // from Stripe: a succeeded refund of cents of payment pi.
 func linkRefund(svc *creditnote.Service, db *postgres.DB, refundID, pi string, cents int64) {
-	svc.SetStripeRefundRecording(creditnote.NewPostgresStore(db), invoice.NewPostgresStore(db), nopOutbox{})
+	svc.SetStripeRefundRecording(invoice.NewPostgresStore(db), nopOutbox{})
 	svc.SetRefundReader(oneRefundReader{facts: domain.StripeRefundFacts{
 		ID: refundID, PaymentIntentID: pi, AmountCents: cents, Currency: "usd", Status: domain.StripeRefundSucceeded,
 	}})
@@ -67,7 +67,7 @@ func TestLinkAtCreate_IssueFailureLeavesNoHiddenDraft(t *testing.T) {
 	svc := creditnote.NewService(store, invStore, nil)
 	svc.SetNumberGenerator(&seqNumbers{prefix: "LINKF1"})
 	svc.SetAuditLogger(auditor)
-	svc.SetStripeRefundRecording(store, invStore, nopOutbox{})
+	svc.SetStripeRefundRecording(invStore, nopOutbox{})
 	svc.SetRefundReader(oneRefundReader{facts: domain.StripeRefundFacts{
 		ID: "re_link_f1", PaymentIntentID: "pi_link_f1", AmountCents: 4000, Currency: "usd", Status: domain.StripeRefundSucceeded,
 	}})

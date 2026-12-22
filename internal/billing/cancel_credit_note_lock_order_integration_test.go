@@ -91,7 +91,7 @@ func (r stripeRefund) ReadRefund(context.Context, string) (domain.StripeRefundFa
 // and to read refundID from Stripe: a refund of cents of the last period's
 // payment, pi_last_paid.
 func linkRefund(r *usageCancelRig, refundID string, cents int64) {
-	r.cn.SetStripeRefundRecording(creditnote.NewPostgresStore(r.db), r.invStore, discardOutbox{})
+	r.cn.SetStripeRefundRecording(r.invStore, discardOutbox{})
 	r.cn.SetRefundReader(stripeRefund{domain.StripeRefundFacts{
 		ID: refundID, PaymentIntentID: "pi_last_paid", AmountCents: cents, Currency: "usd", Status: domain.StripeRefundSucceeded,
 	}})
@@ -140,7 +140,7 @@ func TestCancel_ConcurrentCreditNoteOnThePeriodsInvoice_BothCommit(t *testing.T)
 			}
 		}},
 		{"Stripe refund recorded", func(r *usageCancelRig) func() (string, error) {
-			r.cn.SetStripeRefundRecording(creditnote.NewPostgresStore(r.db), r.invStore, discardOutbox{})
+			r.cn.SetStripeRefundRecording(r.invStore, discardOutbox{})
 			return func() (string, error) {
 				res, err := r.cn.RecordStripeRefund(r.ctx, r.tenantID, domain.StripeRefundSnapshot{
 					StripeEventID: "evt_lock_order", EventAt: r.cancelAt, StripeRefundID: "re_lock_order",
