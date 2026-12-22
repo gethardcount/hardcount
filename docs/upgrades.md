@@ -69,6 +69,20 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
+## Upgrade to the next release
+
+### Usage drafts from before v0.13.0
+
+Finalize or void each usage invoice that is still a draft before you upgrade.
+After it, a draft no longer keeps a credit grant from expiring, blocks a refund
+of unused credit, or counts in `waiting_for_credit_cents` and the gate until you
+finalize it. No release since v0.13.0 makes such a draft. This lists them:
+
+```sql
+SELECT tenant_id, livemode, id, invoice_number FROM invoices
+WHERE status = 'draft' AND billing_reason NOT IN ('manual', 'topup');
+```
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

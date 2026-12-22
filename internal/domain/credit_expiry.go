@@ -3,7 +3,6 @@ package domain
 import (
 	"slices"
 	"strings"
-	"time"
 )
 
 // creditDrawAsOfIssueReasons are the billing reasons of the invoices that test
@@ -40,11 +39,10 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //   - (i) An active subscription of the grant's customer is due
 //     at or before the grant expires. Its close draws on the grant.
 //   - (ii) A period invoice or a cancel's final invoice of the customer,
-//     issued at or before the grant expires, is a draft or is queued for
-//     collection. Its collection draws on the grant (DrawsCreditAsOfIssue).
-//     A voided invoice is left out only because a void clears
-//     auto_charge_pending in the same write: the rule does not test for
-//     the voided status.
+//     issued at or before the grant expires, is queued for collection. Its
+//     collection draws on the grant (DrawsCreditAsOfIssue). A voided invoice
+//     is left out only because a void clears auto_charge_pending in the same
+//     write: the rule does not test for the voided status.
 //
 // Both cases compare with `<=`, because a block is live at t when
 // t <= expires_at, which is the rule the drain uses. With `<`, a sweep that
@@ -53,10 +51,11 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 //
 // For a period close, the hand-off between the two cases has no gap. The
 // close moves the due instant and inserts the invoice queued for collection
-// in one transaction. Finalize, which issues a usage draft an earlier release
-// left, queues the invoice in the same write that finalizes it. So a sweep
-// that reads this expression once, with no lock, never retires a grant that
-// an owed close still needs.
+// in one transaction. So a sweep that reads this expression once, with no
+// lock, never retires a grant that an owed close still needs.
+//
+// A usage draft holds nothing. Only a release before v0.13.0 made one.
+// Finalize queues it, and it counts from then on.
 //
 // A cancel's final invoice has a gap before it is written. The cancel prices
 // with no transaction open, and case (i) does not hold a grant that expires
@@ -81,16 +80,6 @@ func creditDrawPendingSQL(g string) string {
 			 WHERE ` + creditDrawPendingWhereSQL(g) + `)`
 }
 
-// PendingCreditDraw is the invoice CreditDrawPendingInvoiceSQL selects: one
-// still to draw on a customer's credit.
-type PendingCreditDraw struct {
-	InvoiceNumber string
-	Status        InvoiceStatus
-	PeriodStart   time.Time
-	PeriodEnd     time.Time
-	Timezone      string
-}
-
 // TopupGrant is a top-up's grant as a credit note on the top-up reads it, at
 // the note's instant.
 type TopupGrant struct {
@@ -100,9 +89,9 @@ type TopupGrant struct {
 	// LiveRemainingCents is what is left of the grant at the instant, 0 once
 	// it is past its expires_at, swept or not.
 	LiveRemainingCents int64
-	// PendingDraw is the oldest issued invoice of the customer still to draw
-	// on the grant (CreditDrawPendingInvoiceSQL), nil when none is.
-	PendingDraw *PendingCreditDraw
+	// PendingDrawInvoice is the number of the customer's oldest invoice still
+	// to draw on the grant (CreditDrawPendingInvoiceSQL), "" when none is.
+	PendingDrawInvoice string
 }
 
 // TopupTakeBack is the credit an issued credit note takes back from the
@@ -121,15 +110,13 @@ type TopupTakeBack struct {
 	LostDispute bool
 }
 
-// CreditDrawPendingInvoiceSQL selects the oldest invoice that holds case (ii)
-// of CreditDrawOwedSQL for the grant row aliased g, as the columns of
-// PendingCreditDraw in order: its number, status, billing period and time
-// zone. No row when none is pending. A grant with no expiry is live for
-// every invoice. An unused credit refund refuses while there is one: its
+// CreditDrawPendingInvoiceSQL selects the number of the oldest invoice that
+// holds case (ii) of CreditDrawOwedSQL for the grant row aliased g. No row when
+// none is pending. A grant with no expiry is live for every invoice. An unused credit refund refuses while there is one: its
 // usage is billed, but the credit the invoice will draw is still in the
 // balance.
 func CreditDrawPendingInvoiceSQL(g string) string {
-	return `SELECT i.invoice_number, i.status, i.billing_period_start, i.billing_period_end, i.billing_timezone
+	return `SELECT i.invoice_number
 		FROM invoices i
 		WHERE ` + creditDrawPendingWhereSQL(g) + `
 		ORDER BY i.created_at, i.id
@@ -138,7 +125,7 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 
 // CustomerDrawsPendingSQL is a FROM list of the invoices, aliased i, that are
 // still to draw on credit of the customer, given as SQL expressions: each
-// usage invoice that is a draft or queued for collection. Only credit pays a
+// usage invoice queued for collection. Only credit pays a
 // usage invoice (Invoice.PaidFromCreditOnly), so the gate and the live balance
 // count every one. The expiry hold (case (ii) of CreditDrawOwedSQL) keeps to
 // the invoices that draw as of issue: a period close's and a cancel's.
@@ -146,12 +133,12 @@ func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id) g
 		   JOIN invoices i ON i.tenant_id = g.tenant_id AND i.customer_id = g.customer_id
 			   AND ` + PaidFromCreditOnlySQL("i") + `
-			   AND (i.status = 'draft' OR i.auto_charge_pending)`
+			   AND i.auto_charge_pending`
 }
 
 // creditDrawPendingWhereSQL is the rule every form reads: an invoice row
-// aliased i, issued while the grant row aliased g was live, that is a draft or
-// queued for collection, so its collection is still to draw on the grant.
+// aliased i, issued while the grant row aliased g was live, that is queued for
+// collection, so its collection is still to draw on the grant.
 func creditDrawPendingWhereSQL(g string) string {
 	reasons := make([]string, len(creditDrawAsOfIssueReasons))
 	for i, r := range creditDrawAsOfIssueReasons {
@@ -160,5 +147,5 @@ func creditDrawPendingWhereSQL(g string) string {
 	return `i.tenant_id = ` + g + `.tenant_id AND i.customer_id = ` + g + `.customer_id
 			   AND i.billing_reason IN (` + strings.Join(reasons, ",") + `)
 			   AND (` + g + `.expires_at IS NULL OR i.issued_at <= ` + g + `.expires_at)
-			   AND (i.status = 'draft' OR i.auto_charge_pending)`
+			   AND i.auto_charge_pending`
 }

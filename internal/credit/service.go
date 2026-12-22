@@ -285,7 +285,7 @@ func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenant
 
 // topupGrant is the grant's state as a note on its top-up reads it.
 func topupGrant(st commitGrantState) domain.TopupGrant {
-	g := domain.TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDraw: st.PendingDraw}
+	g := domain.TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDrawInvoice: st.PendingDrawInvoice}
 	if st.Live {
 		g.LiveRemainingCents = st.Remaining()
 	}

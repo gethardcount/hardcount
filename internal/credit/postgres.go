@@ -985,16 +985,16 @@ type commitGrantState struct {
 	// caller passed: drainPositiveBlocks' predicate, so credit is live at
 	// its expires_at and expired a moment later, swept or not.
 	Live bool
-	// PendingDraw is the oldest issued invoice still to draw on the grant
-	// (domain.CreditDrawPendingInvoiceSQL), nil when there is none.
-	PendingDraw *domain.PendingCreditDraw
+	// PendingDrawInvoice is domain.TopupGrant's: the number of the oldest
+	// invoice still to draw on the grant, "" when there is none.
+	PendingDrawInvoice string
 }
 
 func (g commitGrantState) Remaining() int64 { return g.AmountCents - g.ConsumedCents }
 
 // LockCommitGrantTx locates the commit grant funded by invoiceID, takes its
 // customer's credit lock and returns its state read after the lock, with
-// Live judged at `at` and PendingDraw read in the same statement.
+// Live judged at `at` and PendingDrawInvoice read in the same statement.
 // found=false when the invoice funded no grant; the take-back callers treat
 // that as corruption, since cash is about to move.
 func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error) {
@@ -1033,30 +1033,20 @@ func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 }
 
 // commitGrantStateSQL reads a grant's figures, its liveness at $3 and the
-// oldest issued invoice still to draw on it.
+// number of the oldest invoice still to draw on it.
 var commitGrantStateSQL = `
 		SELECT g.amount_cents, g.consumed_cents, g.cn_retired_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
-		       d.*
+		       COALESCE(d.invoice_number, '')
 		FROM customer_credit_ledger g
 		LEFT JOIN LATERAL (` + domain.CreditDrawPendingInvoiceSQL("g") + `) d ON true
 		WHERE g.tenant_id = $1 AND g.id = $2`
 
 // readCommitGrantStateTx runs commitGrantStateSQL for grant g, filling its
-// figures, Live and PendingDraw.
+// figures, Live and PendingDrawInvoice.
 func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, tenantID string, at time.Time, g *commitGrantState) error {
-	var (
-		drawNumber, drawStatus, drawTZ sql.NullString
-		drawStart, drawEnd             sql.NullTime
-	)
 	if err := tx.QueryRowContext(ctx, commitGrantStateSQL, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.TakenBackByNotesCents, &g.Live,
-		&drawNumber, &drawStatus, &drawStart, &drawEnd, &drawTZ); err != nil {
+		&g.PendingDrawInvoice); err != nil {
 		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)
-	}
-	if drawStatus.Valid { // NULL only when the lateral join found no invoice
-		g.PendingDraw = &domain.PendingCreditDraw{
-			InvoiceNumber: drawNumber.String, Status: domain.InvoiceStatus(drawStatus.String),
-			PeriodStart: drawStart.Time, PeriodEnd: drawEnd.Time, Timezone: drawTZ.String,
-		}
 	}
 	return nil
 }
@@ -1535,8 +1525,8 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	//     Retiring an expired grant sets its consumed_cents to amount_cents.
 	//   - domain.CreditDrawOwedSQL: a draw still owed. An active subscription
 	//     due by the grant's expiry, or a period or cancel invoice issued by
-	//     then and still a draft or queued for collection, may draw on the
-	//     grant, so it must not be retired yet.
+	//     then and still queued for collection, may draw on the grant, so it
+	//     must not be retired yet.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g

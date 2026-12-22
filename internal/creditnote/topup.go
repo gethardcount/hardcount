@@ -41,7 +41,7 @@ type topupHold struct {
 // holdTopupGrantTx takes the customer's credit lock and the top-up's grant
 // on tx, with the unused credit at the note's instant. It does not refuse
 // when an issued invoice is still to draw on the grant
-// (TopupGrant.PendingDraw); only an unused credit refund refuses then. Money
+// (TopupGrant.PendingDrawInvoice); only an unused credit refund refuses then. Money
 // returned outside Hardcount has already gone back, so the waiting invoice is
 // charged to the card instead.
 func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {

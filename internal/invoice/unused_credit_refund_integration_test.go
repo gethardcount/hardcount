@@ -463,69 +463,53 @@ func TestUnusedCreditRefund_UnusedAgainstLiveBalance(t *testing.T) {
 }
 
 // TestUnusedCreditRefund_PendingDrawSaysTheWayOut: while an invoice of the
-// customer is still to draw on the credit, its usage is no longer unbilled
-// but the credit is still in the balance, so the refund refuses with the one
-// way out the invoice's state leaves. A period close commits its invoice
-// queued for collection and draws the credit after, so queued is the common
-// row. Each row is its own customer's 90.00 top-up of 100.00 credit.
+// customer waits in the collection queue, its usage is no longer unbilled but
+// the credit it will draw is still in the balance. The refund refuses and says
+// when to try again, and the live balance and the gate count the draw. A usage
+// draft, which only a release before v0.13.0 made, counts nowhere until
+// Finalize queues it. The customer has a 90.00 top-up of 100.00 credit, and the
+// invoice is 10.00.
 func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Pending Draw")
-	cnSvc := newUnusedCreditRefundCNService(h)
-	// cycleInvoice is a June 2026 period invoice of a new customer.
-	cycleInvoice := func(t *testing.T, num string, status domain.InvoiceStatus) string {
-		cust, err := customer.NewPostgresStore(h.db).Create(ctx, h.tenantID, domain.Customer{ExternalID: "cus_" + num, DisplayName: num})
-		if err != nil {
-			t.Fatalf("create customer: %v", err)
-		}
-		inv := domain.Invoice{
-			CustomerID: cust.ID, InvoiceNumber: num, BillingReason: domain.BillingReasonSubscriptionCycle,
-			Status: status, PaymentStatus: domain.PaymentPending,
-			Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
-			BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), BillingPeriodEnd: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
-		}
-		if status == domain.InvoiceFinalized {
-			now := time.Now().UTC()
-			inv.IssuedAt = &now
-		}
-		if _, err := h.invStore.CreateWithLineItems(ctx, h.tenantID, inv, nil); err != nil {
-			t.Fatalf("create invoice: %v", err)
-		}
-		return cust.ID
+	topup := h.createTopup(t, ctx, "USD", 9000, 10000)
+	payOffline(t, h, ctx, topup.ID)
+	cust, err := customer.NewPostgresStore(h.db).Get(ctx, h.tenantID, h.custID)
+	if err != nil {
+		t.Fatal(err)
 	}
+	issued := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	draft, err := h.invStore.CreateWithLineItems(ctx, h.tenantID, domain.Invoice{
+		CustomerID: h.custID, InvoiceNumber: "HC-OLD-DRAFT-1", BillingReason: domain.BillingReasonSubscriptionCycle,
+		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
+		Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
+		BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), BillingPeriodEnd: issued, IssuedAt: &issued,
+	}, nil)
+	if err != nil {
+		t.Fatalf("create invoice: %v", err)
+	}
+	// counted checks what the live balance and the gate's marks count as still
+	// to draw.
+	counted := func(when string, waiting int64, draws string) {
+		t.Helper()
+		credits, err := credit.NewService(credit.NewPostgresStore(h.db)).SpendableCredit(ctx, h.tenantID, h.custID)
+		if usd := credits["USD"]; err != nil || usd.BalanceCents != 10000 || usd.WaitingForCreditCents != waiting {
+			t.Errorf("%s: live balance %+v, %v; want 10000 with %d waiting", when, usd, err, waiting)
+		}
+		if m, err := gate.NewPostgresStore(h.db).Marks(ctx, h.tenantID, cust.ExternalID); err != nil || m.Draws != draws {
+			t.Errorf("%s: gate marks %+v, %v; want draws %q", when, m, err, draws)
+		}
+	}
+	counted("a usage draft", 0, "")
 
-	for _, tc := range []struct {
-		name    string
-		pending func(t *testing.T) (customerID string)
-		want    string
-	}{
-		{"draft", func(t *testing.T) string { return cycleInvoice(t, "HC-DRAFT-1", domain.InvoiceDraft) },
-			"Draft invoice HC-DRAFT-1 for Jun 1, 2026 – Jun 30, 2026 is waiting to use this credit; finalize or void it, then try again."},
-		{"queued", func(t *testing.T) string { return cycleInvoice(t, "HC-QUEUED-1", domain.InvoiceFinalized) },
-			"Invoice HC-QUEUED-1 draws this credit at the next collection pass; try again once that pass has run."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			row := *h
-			row.custID = tc.pending(t)
-			topup := row.createTopup(t, ctx, "USD", 9000, 10000)
-			payOffline(t, &row, ctx, topup.ID)
-			// The live figure counts the draw too: the credit less the 10.00 the
-			// invoice still draws, which the gate also marks.
-			credits, err := credit.NewService(credit.NewPostgresStore(h.db)).SpendableCredit(ctx, h.tenantID, row.custID)
-			if usd := credits["USD"]; err != nil || usd.BalanceCents-usd.WaitingForCreditCents != 10000-1000 {
-				t.Errorf("after the draws still to come: %v, %v; want 9000", credits, err)
-			}
-			cust, err := customer.NewPostgresStore(h.db).Get(ctx, h.tenantID, row.custID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m, err := gate.NewPostgresStore(h.db).Marks(ctx, h.tenantID, cust.ExternalID); err != nil || !strings.HasSuffix(m.Draws, " 1000") {
-				t.Errorf("marks %+v, %v; want the invoice and its 1000", m, err)
-			}
-			_, err = cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: topup.ID, AllUnusedCredit: true})
-			if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("refund while a %s invoice waits to draw the credit: err = %v\nwant 409: %s", tc.name, err, tc.want)
-			}
-		})
+	fin, err := h.invStore.Finalize(ctx, h.tenantID, draft.ID, nil, nil)
+	if err != nil || !fin.AutoChargePending {
+		t.Fatalf("finalize: queued=%v err=%v, want queued", fin.AutoChargePending, err)
+	}
+	counted("finalized", 1000, draft.ID+" 1000")
+	_, err = newUnusedCreditRefundCNService(h).RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: topup.ID, AllUnusedCredit: true})
+	want := "Invoice HC-OLD-DRAFT-1 draws this credit at the next collection pass; try again once that pass has run."
+	if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("refund while a queued invoice waits to draw the credit: err = %v\nwant 409: %s", err, want)
 	}
 }
 

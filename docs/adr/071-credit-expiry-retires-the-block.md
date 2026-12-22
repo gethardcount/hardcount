@@ -1,7 +1,7 @@
 # ADR-071: Credit expiry retires the block — atomically, and retirement wins
 
 **Date:** 2026-07-03
-**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live; amended 2026-11-30, §2: a threshold invoice no longer draws as of its issue, see the [amendment](#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue); amended 2026-12-14, §2: a cancel's final invoice draws as of its issue, see the [amendment](#amendment-2026-12-14-a-cancels-final-invoice-draws-as-of-its-issue); amended 2026-12-16: the expiry waits only on the customer's credit lock, see the [amendment](#amendment-2026-12-16-the-customers-credit-lock-alone))
+**Status:** Accepted (shipped in P14; designed by the P14 adversarial panel — 3 lenses, all SHIP-WITH-FIXES; consolidated protocol in the remediation plan §4.4; amended 2026-10-19, §2; amended 2026-10-22, §2: the boundary instant is live; amended 2026-11-30, §2: a threshold invoice no longer draws as of its issue, see the [amendment](#amendment-2026-11-30-a-threshold-invoice-does-not-draw-as-of-its-issue); amended 2026-12-14, §2: a cancel's final invoice draws as of its issue, see the [amendment](#amendment-2026-12-14-a-cancels-final-invoice-draws-as-of-its-issue); amended 2026-12-16: the expiry waits only on the customer's credit lock, see the [amendment](#amendment-2026-12-16-the-customers-credit-lock-alone); amended 2026-12-22, §2: a usage draft holds no grant, see the [amendment](#amendment-2026-12-22-a-usage-draft-holds-no-grant))
 
 ## Summary
 
@@ -361,3 +361,20 @@ The flip of `consumed_cents` (§1) no longer compares it first. The credit
 lock and the re-read after it are the exactly-once gate: a second run of
 the same grant waits for the first, then reads no remainder and writes
 nothing. The flip still fails unless it changes exactly one row.
+
+## Amendment 2026-12-22: a usage draft holds no grant
+
+Case (ii) of the hold (§2) counts an invoice only while it is queued for
+collection (`auto_charge_pending`). A draft no longer counts. Every usage
+invoice is now created finalized and queued, so only a draft made before
+v0.13.0 could match.
+
+The same rule decides three other things: whether an unused credit refund is
+refused because an invoice is still to draw the credit, what
+`waiting_for_credit_cents` counts, and what the gate subtracts. Until such an
+old draft is finalized, it does none of the four. Finalize queues it in the
+same write, and it counts from then on. A grant retired before that stays
+retired, so the upgrade notes say to finalize or void usage drafts first.
+
+This replaces "A draft that nothing finalizes holds grants until someone does"
+in §2, and the last paragraph of the 2026-12-14 amendment for a draft.
