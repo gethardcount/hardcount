@@ -194,9 +194,9 @@ The invoice's notice is gone, and the list shows `credit_note` or
 Two log lines matter:
 
 - `refund webhook names a payment no Hardcount invoice holds`: the payment was
-  not made through Hardcount, so nothing was recorded. For the first 15
-  minutes after Stripe makes a refund, Hardcount asks Stripe to send the
-  event again instead, because it may not have recorded its own payment yet.
+  not made through Hardcount, so nothing was recorded. When the payment is
+  Hardcount's own and not recorded yet, the line says so and Stripe sends the
+  event again.
 - `refund webhook carries a status Hardcount does not know`: Stripe added a
   refund status. The delivery fails, so Stripe sends it again for up to three
   days. Upgrade Hardcount to a release that knows the status.

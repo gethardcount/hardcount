@@ -1015,10 +1015,9 @@ func TestE2E_StripeRefund_LinkRacesFirstSighting(t *testing.T) {
 
 // TestE2E_StripeRefund_InvoiceNotPaidYet: a young refund of a payment on an
 // invoice Hardcount has not marked paid asks Stripe to deliver it again; an
-// old one is flagged. A young refund of a payment no invoice holds asks for
-// redelivery too. An old one is acknowledged and recorded nowhere when
-// Stripe says the payment is not Hardcount's, and redelivered when the
-// payment carries Hardcount metadata.
+// old one is flagged. A refund of a payment no invoice holds, young or old, is
+// acknowledged and recorded nowhere when Stripe says the payment is not
+// Hardcount's, and redelivered when the payment carries Hardcount metadata.
 func TestE2E_StripeRefund_InvoiceNotPaidYet(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund not paid Co")
@@ -1055,13 +1054,17 @@ func TestE2E_StripeRefund_InvoiceNotPaidYet(t *testing.T) {
 		t.Errorf("credit notes: %d, want 0", n)
 	}
 
-	f.deliver(refundEvent("evt_rf_foreign_young", "refund.created", refundSpec{id: "re_foreign_young", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: now}, now)).want(t, 500, "young refund on a payment no invoice holds")
-	f.deliver(refundEvent("evt_rf_foreign_old", "refund.created", refundSpec{id: "re_foreign_old", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: old}, old)).want(t, 200, "old refund on a payment no invoice holds")
-	// An old refund of a Hardcount payment no invoice holds yet is not
-	// dropped: Stripe is asked to send it again.
+	f.deliver(refundEvent("evt_rf_foreign_young", "refund.created", refundSpec{id: "re_foreign_young", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: now}, now)).want(t, 200, "young refund of a payment made outside Hardcount")
+	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id = 'evt_rf_foreign_young'`); n != 1 {
+		t.Errorf("dedup rows for the refund of a payment made outside Hardcount: %d, want 1", n)
+	}
+	f.deliver(refundEvent("evt_rf_foreign_old", "refund.created", refundSpec{id: "re_foreign_old", pi: "pi_not_hardcount", status: "succeeded", amount: 700, created: old}, old)).want(t, 200, "old refund of a payment made outside Hardcount")
+	// A refund of a Hardcount payment no invoice holds yet is not dropped:
+	// Stripe is asked to send it again.
+	f.deliver(refundEvent("evt_rf_unheld_young", "refund.created", refundSpec{id: "re_unheld_young", pi: "pi_hc_unheld", status: "succeeded", amount: 700, created: now}, now)).want(t, 500, "young refund of a Hardcount payment no invoice holds")
 	f.deliver(refundEvent("evt_rf_unheld_old", "refund.created", refundSpec{id: "re_unheld_old", pi: "pi_hc_unheld", status: "succeeded", amount: 700, created: old}, old)).want(t, 500, "old refund of a Hardcount payment no invoice holds")
-	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id = 'evt_rf_unheld_old'`); n != 0 {
-		t.Errorf("dedup rows for a refund Stripe must redeliver: %d, want 0", n)
+	if n := flowCount(t, db, `SELECT count(*) FROM stripe_webhook_events WHERE stripe_event_id IN ('evt_rf_unheld_young', 'evt_rf_unheld_old')`); n != 0 {
+		t.Errorf("dedup rows for refunds Stripe must redeliver: %d, want 0", n)
 	}
 	// An old refund of another tenant's Hardcount payment, on a Stripe
 	// account the two share, is that tenant's: acknowledged, not sent again

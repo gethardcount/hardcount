@@ -1,7 +1,7 @@
 # ADR-134: Refunds made in Stripe are recorded as credit notes, or flagged
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note))
+**Status:** Accepted (amended 2026-12-07: the operator's create only links a refund, see the [amendment](#amendment-2026-12-07-the-operators-create-only-links-a-refund); amended 2026-12-17: the refund's row is read, not locked, see the [amendment](#amendment-2026-12-17-the-refunds-row-is-read-not-locked); amended 2026-12-22: one writer for the note, and a foreign refund is acknowledged at once, see the [amendment](#amendment-2026-12-22-one-writer-for-the-note))
 
 ## Summary
 
@@ -184,3 +184,10 @@ own recording flags the refund; the operator's create answers `422` with
 `param` `stripe_refund_id`, and says what is left. The audit rows tell the two
 apart: `origin` is `stripe_refund` for Hardcount's own recording and
 `stripe_refund_linked` for the operator's.
+
+A refund of a payment no invoice holds is now looked up at Stripe at once
+(decision 6). Before, one under 15 minutes old was sent back for redelivery
+without asking, so every refund of a charge made outside Hardcount failed its
+first delivery. The PaymentIntent already says whose payment it is, whatever
+the refund's age. A refund of the invoice's own payment before the invoice is
+marked paid still waits those 15 minutes.
