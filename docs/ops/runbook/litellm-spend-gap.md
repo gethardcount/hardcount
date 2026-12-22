@@ -275,8 +275,9 @@ does.
 
 Run the Check again: each customer's totals now match. The exceptions are
 a customer for whom step 2 of the Check found more in Hardcount, one with
-calls skipped or refused, one that step 1 of the Fix left out, and a wrong
-name you corrected, which LiteLLM's log keeps.
+calls skipped or refused, and one that step 1 of the Fix left out. A wrong
+name you corrected stays in LiteLLM's log: its line still says `no customer`,
+and the right customer shows more in Hardcount by the same tokens.
 
 ## Send refused calls again
 

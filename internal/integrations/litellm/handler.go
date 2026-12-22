@@ -185,7 +185,7 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	for _, payload := range body {
 		m, err := MapPayload(payload)
 		if err != nil {
-			logRefused(ctx, tenantID, payload, err)
+			logRefused(ctx, payload, err)
 			resp.Errors = append(resp.Errors, SpendRowError{ID: payload.ID, Error: err.Error()})
 			continue
 		}
@@ -215,7 +215,7 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 			respond.FromError(w, r, fmt.Errorf("batch aborted after %d accepted and %d deduplicated: %w", resp.Accepted, resp.Deduplicated, err), "usage_event")
 			return
 		default:
-			logRefused(ctx, tenantID, payload, err)
+			logRefused(ctx, payload, err)
 			resp.Errors = append(resp.Errors, SpendRowError{ID: payload.ID, Error: err.Error()})
 		}
 	}
@@ -277,7 +277,7 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usag
 // so the line carries what it takes to send the call again by hand once its
 // cause is fixed (docs/ops/runbook/litellm-spend-gap.md): the counts as the
 // record gave them, and no prompt or answer text. A resend is counted again.
-func logRefused(ctx context.Context, tenantID string, p StandardLoggingPayload, err error) {
+func logRefused(ctx context.Context, p StandardLoggingPayload, err error) {
 	reason := refusedInvalid
 	var unknown *unknownError
 	switch {
@@ -289,7 +289,7 @@ func logRefused(ctx context.Context, tenantID string, p StandardLoggingPayload, 
 	refusedCalls.WithLabelValues(reason).Inc()
 
 	attrs := []any{
-		"reason", reason, "error", err.Error(), "tenant_id", tenantID,
+		"reason", reason, "error", err.Error(),
 		"external_customer_id", p.callerID(), "litellm_id", p.ID, "call_type", p.CallType,
 		"model", p.Model, "custom_llm_provider", p.CustomLLMProvider,
 		"team_id", p.Metadata["team_id"], "request_tags", p.Metadata["request_tags"],
