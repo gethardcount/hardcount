@@ -134,7 +134,8 @@ already names the payment, so Hardcount can look it up.
   payment sooner.
 - **A payment that Stripe was never asked to take is canceled there**, so
   it can never go through. The invoice is then charged again as usual, and
-  the customer gets no payment-failed email.
+  the customer gets no payment-failed email. A top-up waits for you to
+  charge it again or send its link.
 - **An unclear answer to the first step charged nothing.** Stripe had not
   been asked to take the money yet. The invoice keeps its payment status,
   and the next charge can go at once.
@@ -150,7 +151,8 @@ payment, once no charge holds it, 5 minutes after the charge began: for a
 customer who paid another way, or a charge Stripe can never be asked about. If Stripe
 took that payment after all, it does not pay the invoice. Hardcount flags
 it for you to refund: `payment.received_on_voided_invoice` after a void,
-`payment.duplicate_charge` after a recorded payment.
+`payment.duplicate_charge` after a recorded payment. An unpaid top-up is
+different: it can only wait for Stripe's answer.
 
 More: [Card payment failure handling](../payments.md), every case in
 detail.

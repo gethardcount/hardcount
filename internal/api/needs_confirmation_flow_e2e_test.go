@@ -365,7 +365,7 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	chargesBefore = len(stripe.chargedCards())
 	declined := collectB("collect-b-1")
 	if declined.status != 402 || flowStr(declined.body, "error", "type") != "card_error" ||
-		flowStr(declined.body, "error", "code") != "card_declined" || declined.errMessage() != "Card was declined: The card was declined." {
+		flowStr(declined.body, "error", "code") != "card_declined" || declined.errMessage() != "The card was declined." {
 		t.Fatalf("collect on invoice B: %d %s, want 402 card_error card_declined with the reason", declined.status, declined.raw)
 	}
 	if again := collectB("collect-b-1"); again.status != 402 || string(again.raw) != string(declined.raw) || len(stripe.chargedCards()) != chargesBefore+1 {

@@ -484,15 +484,16 @@ type stripeCustomerEnsurer interface {
 // computes the tax, so Stripe's automatic_tax is off on purpose: the
 // UnitAmount already includes the tax from the invoice row.
 //
-// The metadata sets hardcount_purpose=hosted_invoice_pay. The payment-intent
-// webhook path then routes a successful charge to Invoice.RecordPayment by
-// its invoice_id, instead of taking it for a subscription-billing charge.
+// The metadata carries the invoice's id, by which the payment-intent webhook
+// finds the invoice and settles it (payment.Stripe.SettleSucceeded), and
+// hardcount_purpose=hosted_invoice_pay, by which a decline on this page leaves
+// the invoice as it was.
 //
 // `ensurer` finds or creates the Stripe customer, so the Checkout session
 // can attach the saved card to it. Without `customer` and
 // `setup_future_usage=off_session`, Stripe takes the card but never links it
-// to the Hardcount customer's Stripe customer record. The "save card" tick
-// on the hosted page would then do nothing.
+// to the Hardcount customer's Stripe customer record, so it could not be
+// charged later.
 type hostedInvoiceStripeAdapter struct {
 	clients *payment.StripeClients
 	ensurer stripeCustomerEnsurer

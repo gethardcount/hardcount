@@ -60,7 +60,7 @@
  *   what can work on this server and mode: `copy_payment_link` and
  *   `send_reminder` only when its payment page can take a card, the
  *   latter only when the server can send email, and `record_payment`
- *   in every case. It shows only while nothing is charged and no
+ *   unless the offer has expired. It shows only while nothing is charged and no
  *   payment page is open: while the customer has the page open, the
  *   top-up gets `payment_processing` with `code` `payment.page_open`
  *   and no action. `code` is `topup.awaiting_payment`, or names why the page

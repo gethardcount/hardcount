@@ -44,6 +44,9 @@ original text.
 
 ### Fixed
 
+- **The notice on a refund made in Stripe that is too large to record, or in another currency, no longer says to record it.** Its detail gives the one case where recording works, and how to dismiss it. Before, it named a request Hardcount refuses. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
+- **A declined card's message no longer says it twice.** **Collect payment** answers "The card was declined." where it said "Card was declined: The card was declined." The code `card_declined` is the same. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
+- **The page a customer sees after saving a card no longer says it will pay their upcoming invoices.** Usage is paid from credit, so the page now says the card is saved for later payments. ([#2199](https://github.com/gethardcount/hardcount/pull/2199))
 - **"Payment needs review" on a second payment, or on a payment for a voided invoice, clears once you refund that payment in full in Stripe.** Before, it stayed for good. A refund that fails later brings it back. After a lost dispute on that payment, the lost dispute's notice shows instead. ([#2198](https://github.com/gethardcount/hardcount/pull/2198))
 - **Home counts the invoices with a payment to refund in Stripe.** The line opens the invoice list filtered to them, `GET /v1/invoices?attention=payment_to_refund`. Before, only the invoice itself said so. ([#2198](https://github.com/gethardcount/hardcount/pull/2198))
 - **An extra payment made after a declined card on the same payment page is recorded as taken.** When the invoice had been voided or paid another way meanwhile, the payment attempt stayed `failed`. ([#2198](https://github.com/gethardcount/hardcount/pull/2198))

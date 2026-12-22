@@ -1594,7 +1594,7 @@ components:
           what can work on this server and mode: `copy_payment_link` and
           `send_reminder` only when its payment page can take a card, the
           latter only when the server can send email, and `record_payment`
-          in every case. It shows only while nothing is charged and no
+          unless the offer has expired. It shows only while nothing is charged and no
           payment page is open: while the customer has the page open, the
           top-up gets `payment_processing` with `code` `payment.page_open`
           and no action. `code` is `topup.awaiting_payment`, or names why the page
@@ -8193,7 +8193,8 @@ components:
           type: boolean
           description: |
             True when the customer can pay online now: the invoice is
-            finalized, something is owed, no payment is in progress, the
+            finalized or an unpaid top-up made in the last 60 days, something
+            is owed, no payment is in progress, the
             seller has Stripe connected for the invoice's mode, and it is not
             a usage invoice.
         pay_unavailable_reason:
@@ -11213,8 +11214,9 @@ paths:
       operationId: getHostedInvoice
       description: |
         Unauthenticated. The invoice's public token in the URL is the only
-        credential. Paid and voided invoices stay viewable. A draft is
-        never shown: it returns 404 like an unknown token, and so does a
+        credential. Paid and voided invoices stay viewable, and so is an
+        unpaid top-up, which is a draft until it is paid. Any other draft
+        returns 404 like an unknown token, and so does a
         token replaced by `POST /v1/invoices/{id}/rotate-public-token`.
         Share the page link with customers instead of calling this route.
       parameters:
@@ -11287,7 +11289,7 @@ paths:
                 pay_unavailable_reason: paid_from_credit
                 livemode: false
         "404":
-          description: Unknown token, or the invoice is a draft.
+          description: Unknown token, or the invoice is a draft that is not a top-up.
           content:
             application/json:
               schema:
@@ -11346,7 +11348,7 @@ paths:
                 type: string
                 format: binary
         "404":
-          description: Unknown token, or the invoice is a draft.
+          description: Unknown token, or the invoice is a draft that is not a top-up.
           content:
             application/json:
               schema:
@@ -11401,8 +11403,8 @@ paths:
         The hosted page's Pay button. Unauthenticated, like the hosted
         invoice page. Returns a Stripe Checkout URL for the amount due.
         Hardcount has already worked out the tax, so Stripe adds none.
-        Calling it again while the page is still open returns the same page,
-        unless the amount due changed. After paying, Stripe sends the
+        Calling it again while the page is still open returns the same page.
+        After paying, Stripe sends the
         customer back to the hosted page with `?paid=1`. The Stripe webhook,
         not this redirect, marks the invoice paid. The route takes no body.
       parameters:
@@ -11429,7 +11431,7 @@ paths:
         "400":
           $ref: "#/components/responses/InvalidBody"
         "404":
-          description: Unknown token, or the invoice is a draft.
+          description: Unknown token, or the invoice is a draft that is not a top-up.
           content:
             application/json:
               schema:
@@ -11443,7 +11445,8 @@ paths:
         "409":
           description: |
             The invoice cannot be paid now. The code says why:
-            `not_payable` when it is not finalized, nothing is owed, its
+            `not_payable` when it is neither finalized nor an unpaid top-up,
+            nothing is owed, its
             payment status is `unknown`, or it is a usage
             invoice, which the customer's prepaid credit pays.
             `payment_in_progress` when another payment for it has started.

@@ -49,7 +49,8 @@ export interface HostedInvoice {
   credit_notes: HostedInvoiceCreditNotesItem[];
   /**
      * True when the customer can pay online now: the invoice is
-     * finalized, something is owed, no payment is in progress, the
+     * finalized or an unpaid top-up made in the last 60 days, something
+     * is owed, no payment is in progress, the
      * seller has Stripe connected for the invoice's mode, and it is not
      * a usage invoice.
      */

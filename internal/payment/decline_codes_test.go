@@ -113,7 +113,7 @@ func TestPaymentError_CollectAnswer(t *testing.T) {
 		typ, code, message string
 	}{
 		{"declined with a decline code", 402, stripeDecline,
-			402, "card_error", "card_declined", "Card was declined: The card was declined."},
+			402, "card_error", "card_declined", "The card was declined."},
 		{"the bank asks the customer to confirm", 402,
 			`{"error":{"code":"authentication_required","decline_code":"authentication_required","message":"This payment requires authentication.","type":"card_error"}}`,
 			402, "card_error", "authentication_required", customerMustConfirmMessage},

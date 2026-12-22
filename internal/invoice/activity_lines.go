@@ -79,7 +79,8 @@ func createdLine(inv domain.Invoice, actor *activity.Actor, sub *activity.Part) 
 
 // finalizedLine is I-2. The amount is what the invoice asked for when it was
 // finalized: its total, before any credit applied at collection or credit
-// note issued later. A top-up is never finalized: its payment issues it.
+// note issued later. An operator never finalizes a top-up: its payment
+// issues it.
 func finalizedLine(inv domain.Invoice, actor *activity.Actor) activity.Line {
 	title := "Invoice finalized"
 	if inv.BillingReason == domain.BillingReasonTopup {

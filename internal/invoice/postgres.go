@@ -951,7 +951,8 @@ func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, te
 // sells is granted. The bool is true when this call paid the invoice.
 //
 // Locks are taken in this order: the invoice row, the customer's credit, the
-// tenant's number row, the ledger rows. Every other writer of these keeps it:
+// tenant's number row, the ledger rows. No other writer takes them in another
+// order, so two writers never wait for each other:
 //   - a credit note locks its invoice, then the customer (a commit refund),
 //     then the number row;
 //   - a cancel returns credit before it takes numbers;

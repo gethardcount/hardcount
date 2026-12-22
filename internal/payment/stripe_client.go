@@ -86,7 +86,7 @@ func (e *PaymentError) LogLevel() slog.Level {
 // (errs.SafeMessageError, ADR-026):
 //
 //   - a decline code: "Card was declined: " and the curated sentence for it
-//     (decline_codes.go);
+//     (decline_codes.go), or that sentence alone when it says so itself;
 //   - a card error with none: Stripe's sentence for the card, which Stripe
 //     writes to be shown to the cardholder, else "Card was declined.";
 //   - anything else: a fixed sentence, so Stripe's text about the request
@@ -98,7 +98,11 @@ func (e *PaymentError) OperatorSafeMessage() string {
 		return customerMustConfirmMessage
 	}
 	if e.DeclineCode != "" {
-		return "Card was declined: " + declineCodeToOperatorMessage(string(e.DeclineCode))
+		why := declineCodeToOperatorMessage(string(e.DeclineCode))
+		if strings.HasPrefix(why, "The card was declined") {
+			return why
+		}
+		return "Card was declined: " + why
 	}
 	if e.Card {
 		// A card error with no decline code, such as an expired card:

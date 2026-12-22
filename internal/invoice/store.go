@@ -225,8 +225,9 @@ type ListFilter struct {
 	IDs    []string
 	Limit  int
 	Offset int
-	// Attention narrows the list to invoices that need one kind of action
-	// (the Attention constants above). Empty = no filter. Home reads each kind's total with limit=1.
+	// Attention narrows the list to invoices that need one kind of action (the
+	// Attention constants above). Empty = no filter. Home reads each kind's
+	// total with limit=1.
 	Attention string
 	// Sort: column name from a closed set (validated by the store).
 	// Empty string means default (created_at).

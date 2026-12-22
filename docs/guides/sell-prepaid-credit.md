@@ -40,7 +40,7 @@ business name in **Settings → General**.
 | Top-up | The invoice that sells the credit: `billing_reason` `topup`, with one line. It is a draft with no number until it is paid. |
 | Issue | Give an invoice its number and make it final. An ordinary invoice is issued when you finalize it; a top-up is issued by its payment. |
 | Bought credit | The credit a paid top-up adds to the customer's balance (`grant_kind` `commit` in the API). |
-| Withdraw | Void a top-up nobody paid. It granted nothing, and its link stops working. |
+| Withdraw | Void a top-up nobody paid. It granted nothing, and its payment page says the offer was withdrawn. |
 
 Money a customer sends for credit, a bank transfer too, goes on a top-up:
 create one and record the payment on it. A grant (`POST /v1/credits/grant`)
@@ -133,8 +133,13 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
   the same key answers the same `402`; to charge again, use a new key. If
   the bank wants the customer to confirm the payment, the code is
   `authentication_required`: send the link.
-- **Stripe still confirming:** `200` with `payment_status` `unknown`. The
-  `invoice.paid` webhook event follows when the payment settles.
+- **Stripe still confirming:** `200` with `payment_status` `unknown`, or
+  `502` `payment_outcome_unknown` when Stripe never answered. Do not charge
+  again. Read the invoice (`GET /v1/invoices/{id}`) until its
+  `payment_status` is no longer `unknown`: `succeeded` is paid, and
+  `pending` or `failed` means nothing was charged. Do not wait for an event
+  alone: `invoice.paid` follows a payment, but no event is sent when the
+  charge ends without a bank being asked.
 
 ### Send the payment link
 
@@ -149,7 +154,8 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/send" \
 ```
 
 **You see:** `{"status":"sent"}`: the email is queued. The send is refused with `409` when the link
-could not work, and the message says why. Without Stripe connected in this
+could not work, such as for an offer older than 60 days, and the message says
+why. Without Stripe connected in this
 mode, it begins "This top-up's email is a link to pay it by card, and Stripe
 isn't connected in this mode".
 
@@ -195,7 +201,7 @@ usage arrives.
 
 ## Withdraw a top-up nobody paid
 
-Void it. It keeps no number, granted nothing, and its link stops working.
+Void it. It keeps no number, granted nothing, and its payment page says the offer was withdrawn.
 Here `UNPAID_ID` is a second top-up, created as in step 1 and not paid.
 
 ```bash
@@ -316,7 +322,9 @@ no tax, the first sentence ends "for USD 90.00.". The validity sentence is
 | Withdrawn | "Offer withdrawn", then "This offer was withdrawn by Acme Cloud." No number and no PDF. |
 
 **The receipt**, once paid: the usual receipt for the new invoice, plus
-"Credit added: USD 100.00" and the validity sentence.
+"Credit added: USD 100.00" and the validity sentence. A payment you record
+yourself sends no receipt: you took that money, so its receipt is yours to
+give.
 
 **No PDF until it is paid.** `GET /v1/invoices/{id}/pdf`, and the PDF link
 of the payment page, answer `409` `invalid_state`, "A top-up has no document
@@ -598,13 +606,14 @@ What it does, in order:
    unchanged for 24 hours under the same key.
 
 **What it does with the top-up's state** (`GET /v1/invoices/{id}`). A
-top-up stays a draft until it is paid; it is never finalized or written off.
+top-up stays a draft until its payment issues it: you cannot finalize it
+yourself.
 
 | `status` | `payment_status` | What it means | The handler |
 |---|---|---|---|
 | `paid` | `succeeded` | Paid, and the credit added | Done |
 | `draft` | `pending` or `failed` | Nothing was charged: no saved card, a declined or refused card, or no Stripe | Emails the payment link, once per top-up, and is done |
-| `draft` | `unknown` | Stripe is confirming the payment, or did not answer | Answers `500`, so the event comes again; `invoice.paid` or `payment.failed` settles it |
+| `draft` | `unknown` | Stripe is confirming the payment, or did not answer | Answers `500`, so the event comes again and the handler reads the top-up again |
 | `voided` | any | You withdrew the top-up | Done, and sends nothing |
 
 Answering `500` keeps the event: Hardcount sends it again after 1 minute,

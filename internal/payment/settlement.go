@@ -41,9 +41,13 @@ const settleBudget = 5 * time.Minute
 // through it, so the effects are the same whichever comes first (ADR-049).
 //
 // MarkPaidCardSettlementTransition writes the paid row, invoice.paid,
-// payment.succeeded and the receipt in one transaction. After it commits,
-// the invoice's open Checkout pages are expired and the card is stamped for
-// the activity timeline. Both are best-effort.
+// payment.succeeded and the receipt in one transaction. For an unpaid top-up
+// that transaction also issues it (its number, invoice.finalized) and grants
+// the credit it sells: invoice.PostgresStore's payInvoice, which calls
+// issueTopupTx and grantTopupCreditTx.
+//
+// After it commits, the invoice's open Checkout pages are expired and the card
+// is stamped for the activity timeline. Both are best-effort.
 //
 // Reporting a payment again is safe. The store decides under the row lock
 // whether the invoice is already paid, and an already-paid invoice gets no
@@ -438,9 +442,10 @@ func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, in
 
 // expireCheckoutSessionsBestEffort expires, at Stripe, every session for the
 // invoice not yet confirmed terminal — including superseded rows whose
-// earlier expire call failed (their sessions stay payable at Stripe). Errors
-// classify idempotently: already-expired = success; completed = the webhook
-// escalation owns the money consequence; anything else = rely on ExpiresAt.
+// earlier expire call failed (their sessions stay payable at Stripe). An
+// expire that fails is logged and leaves the row as it is: the session ends by
+// itself at ExpiresAt, and one already paid is reported by its webhook or the
+// hosted sweep (reconciler_hosted.go).
 func (s *Stripe) expireCheckoutSessionsBestEffort(ctx context.Context, tenantID string, inv domain.Invoice) {
 	if s.checkoutSessions == nil {
 		return
