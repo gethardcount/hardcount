@@ -23,8 +23,8 @@ import (
 // with usage_events.plan_id for no_price and not_on_plan (flag); Home's list
 // of usage no price bills reads those two (unpriced.go). The event answer
 // carries the status, the batch answer carries it per event and counts each,
-// the LiteLLM answer counts them, and hardcount_usage_unbilled_total{reason,
-// origin} counts every written row by status. The statuses:
+// the LiteLLM answer counts them, and hardcount_usage_unbilled_total{reason}
+// counts every written row by status. The statuses:
 //
 //   - after_close: its billing period was already invoiced, whatever the
 //     plan prices now. Only a one-off invoice can bill it.
@@ -313,8 +313,8 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 	return InOpen, ""
 }
 
-// OpenPeriodReader reads what ingest classifies against. Implemented in internal/api from the subscription store and the
-// pricing store.
+// OpenPeriodReader reads what ingest classifies against. Implemented in
+// internal/api from the subscription store and the pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriod returns the OpenPeriod of the customer's active
 	// subscription, with its plan's prices from its pin; nil when they have
@@ -371,7 +371,7 @@ func init() {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_usage_unbilled_total",
 		Help: "Usage events written with a billing_status, what Hardcount found when the event arrived (reason: after_close, no_price, not_on_plan, outside_subscription). Counted once per written row; a replay is not counted.",
-	}, []string{"reason", "origin"})
+	}, []string{"reason"})
 	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
 		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
 			unbilledEvents = are.ExistingCollector.(*prometheus.CounterVec)
@@ -446,7 +446,7 @@ func recordUnbilled(ctx context.Context, ev domain.UsageEvent, status string) {
 	if status == "" {
 		return
 	}
-	unbilledEvents.WithLabelValues(status, string(ev.Origin)).Inc()
+	unbilledEvents.WithLabelValues(status).Inc()
 	if status != BillingStatusAfterClose {
 		return
 	}
@@ -454,6 +454,5 @@ func recordUnbilled(ctx context.Context, ev domain.UsageEvent, status string) {
 		"customer_id", ev.CustomerID,
 		"meter_id", ev.MeterID,
 		"timestamp", ev.Timestamp,
-		"origin", string(ev.Origin),
 	)
 }

@@ -122,8 +122,8 @@ func seedMeter(t *testing.T, db *postgres.DB, tenantID, name, key string) string
 func seedUsageEvent(t *testing.T, db *postgres.DB, tenantID, customerID, meterID string, qty int64, ts time.Time) {
 	t.Helper()
 	execInTenantTx(t, db, tenantID, `
-		INSERT INTO usage_events (id, tenant_id, customer_id, meter_id, quantity, properties, timestamp, origin)
-		VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, $6, 'api')
+		INSERT INTO usage_events (id, tenant_id, customer_id, meter_id, quantity, properties, timestamp)
+		VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, $6)
 	`, postgres.NewID("hc_evt"), tenantID, customerID, meterID, qty, ts)
 }
 

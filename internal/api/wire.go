@@ -327,7 +327,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	pricingSvc.SetAuditLogger(auditLogger)
 	recipeSvc.SetAuditLogger(auditLogger)
 	providerCostH.SetAuditLogger(auditLogger)
-	usageSvc.SetAuditLogger(auditLogger)
 	webhookOutH.SetAuditLogger(auditLogger)
 	subSvc.SetAuditLogger(auditLogger)
 	invoiceSvc.SetAuditLogger(auditLogger)
@@ -381,7 +380,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	engine.MustValidate()
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
-		customerSvc, pricingSvc, recipeSvc, providerCostH, usageSvc)
+		customerSvc, pricingSvc, recipeSvc, providerCostH)
 	unpricedUsage := usage.NewUnpriced(usageStore, pricingStore, clk)
 	unpricedReporter := usage.NewUnpricedReporter(unpricedUsage, usageStore, outboxStore, clk)
 	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner, unpricedReporter)

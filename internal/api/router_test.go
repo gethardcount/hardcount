@@ -149,8 +149,7 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	want := map[group][]string{
 		ingest: {
 			"GET /v1/usage-events", "GET /v1/usage-events/aggregate",
-			"POST /v1/integrations/litellm/spend", "POST /v1/usage-events", "POST /v1/usage-events/backfill",
-			"POST /v1/usage-events/batch",
+			"POST /v1/integrations/litellm/spend", "POST /v1/usage-events", "POST /v1/usage-events/batch",
 		},
 		gate: {"GET /v1/gate"},
 		exports: {

@@ -74,7 +74,7 @@ it, take it from the customer's credit or put it on an invoice you make.
 `docker compose logs hardcount-api`.
 
 ```bash
-# How many events arrived after their period's invoice, one line per origin (api or backfill):
+# How many events arrived after their period's invoice:
 curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardcount_usage_unbilled_total{' | grep 'reason="after_close"'
 # Which ones: the WARN line per event.
 #   {"level":"WARN","msg":"usage event arrived after its period was invoiced — stored, billed on no invoice","customer_id":...,"meter_id":...,"timestamp":...}

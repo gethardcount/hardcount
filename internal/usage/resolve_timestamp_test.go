@@ -31,8 +31,8 @@ func rawMsg(s string) *json.RawMessage {
 // finding: a non-nil but malformed/non-string timestamp was silently
 // discarded and the event stamped at wall-clock now — back-dating or
 // future-dating usage into the wrong billing period with no signal to the
-// caller. A sent timestamp must parse or the ingest is rejected, matching
-// the Backfill and getSummary paths.
+// caller. A sent timestamp must parse or the ingest is rejected, as
+// getSummary does.
 func TestResolve_MalformedTimestampRejected(t *testing.T) {
 	h := NewHandler(NewService(newMemStore()), stubCustomer{}, stubMeter{})
 	ctx := context.Background()

@@ -44,7 +44,7 @@ OpenMeter `f04b561f` (`openmeter/ent/schema/llmcostprice.go`,
   `mapper.go:267/293` — and the payload.go comment was fixed.)*
 - usage_events.quantity is NUMERIC(38,12) (migration 0054 ALTERed it in place).
 - There is NO batch write path: BatchIngest loops per event, each in its
-  own tx. Every writer (live POST, batch, backfill, LiteLLM — plus
+  own tx. Every writer (live POST, batch, LiteLLM — plus
   the k6 bench profile, which drives the public endpoint like any other
   client) funnels through Service.ingest → store.Ingest. **Stamping
   lives in that single funnel; every path is covered by construction.**
@@ -145,7 +145,7 @@ model_raw hit, family fallback, miss→NULL; not_applicable scoping;
 micros rounding named-mode; RLS + livemode isolation on the new table
 (trigger verified); margin endpoint attribution (pinned-model rule vs
 flat rule → not-attributed row); export columns; stamp rides every funnel
-path (live/batch/backfill/LiteLLM). MANUAL_TEST flow orders rates BEFORE
+path (live/batch/LiteLLM). MANUAL_TEST flow orders rates BEFORE
 ingest.
 
 ## Limits to know today

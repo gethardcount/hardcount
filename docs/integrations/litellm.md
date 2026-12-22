@@ -231,8 +231,8 @@ takes no retry settings, so in every LiteLLM version it behaves like 1.83.9
 below: only a refused or dropped connection is tried once more. Use the
 form above.
 With either form, Hardcount accepts a single record, a list of records
-(`json_array`, the default), records one a line (`log_format: ndjson`, any
-number of them), or `{"events": [...]}`.
+(`json_array`, the default), or records one a line (`log_format: ndjson`, any
+number of them).
 
 ## 4. Set `user` on every call
 

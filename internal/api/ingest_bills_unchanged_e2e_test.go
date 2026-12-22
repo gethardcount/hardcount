@@ -50,7 +50,7 @@ func TestIngest_ValidEventsBillTheSame(t *testing.T) {
 		t.Fatalf("retried batch: %d %s", rec.Code, rec.Body.String())
 	}
 
-	r.must(http.MethodPost, "/v1/usage-events/backfill", d(20), ev("same-bf", 7, d(12)), http.StatusCreated)
+	r.must(http.MethodPost, "/v1/usage-events", d(20), ev("same-past", 7, d(12)), http.StatusCreated)
 	withDims := ev("same-dims", "2", d(13))
 	withDims["dimensions"] = map[string]any{"model": "m1", "region": "eu"}
 	r.must(http.MethodPost, "/v1/usage-events", d(14), withDims, http.StatusCreated)

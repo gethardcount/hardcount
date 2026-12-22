@@ -267,9 +267,6 @@ does.
 
    - A call of a canceled subscription is counted in `outside_subscription`
      instead, with no WARN line.
-   - `hardcount_usage_late_event_total` counts only events more than 24
-     hours old when they arrive, so it does not show which calls missed an
-     invoice either.
 
 ## Verify
 

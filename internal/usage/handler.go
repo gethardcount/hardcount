@@ -15,7 +15,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/api/timefilter"
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -57,13 +56,6 @@ func (h *Handler) Routes() chi.Router {
 	// (Aggregate type) for the response shape.
 	r.Get("/aggregate", h.aggregate)
 	return r
-}
-
-// Backfill is exported so the router mounts it on its own route, outside
-// the usage-events sub-router; its permission (usage:write) is in the API's
-// route table.
-func (h *Handler) Backfill(w http.ResponseWriter, r *http.Request) {
-	h.backfill(w, r)
 }
 
 // APIEvent is the public API input — developers send external identifiers.
@@ -257,7 +249,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		// A caller that sends a timestamp means it. Silently discarding a
 		// malformed/non-string value and falling back to wall-clock now
 		// back-dates or future-dates usage into the wrong billing period —
-		// reject it instead, matching the Backfill and getSummary paths.
+		// reject it instead, as getSummary does.
 		var ts any
 		if err := json.Unmarshal(*evt.Timestamp, &ts); err != nil {
 			return IngestInput{}, errs.Invalid("timestamp", "must be an RFC3339 string, e.g. 2026-05-31T12:00:00Z")
@@ -327,49 +319,13 @@ func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, ten
 	if errors.Is(err, errDuplicateKey) && idempotencyKey != "" {
 		if original, gerr := h.svc.GetByIdempotencyKey(r.Context(), tenantID, idempotencyKey); gerr == nil {
 			// A replay MUTATES NOTHING — it hands back the row the original
-			// request already wrote (and, for backfill, already audited).
-			// Declare that to the audit observer: without it every client
-			// retry of a backfill would report as an uncovered mutation, and
-			// a second audit row would record an insert that never happened.
-			audit.MarkSkip(r.Context())
+			// request already wrote.
 			w.Header().Set("Idempotent-Replayed", "true")
 			respond.JSON(w, r, http.StatusOK, original)
 			return
 		}
 	}
 	respond.FromError(w, r, err, "usage_event")
-}
-
-// backfill ingests a historical usage event — same payload shape as POST /
-// but the service enforces that timestamp is non-nil and strictly in the
-// past, and the row is tagged origin='backfill' in the audit trail.
-//
-// Use cases: CSV imports from a legacy system, reconciliation after a
-// dropped-event incident, migrating from another billing vendor. For
-// real-time ingest, use POST /usage-events instead.
-func (h *Handler) backfill(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-
-	var evt APIEvent
-	if !respond.DecodeStrict(w, r, &evt) {
-		return
-	}
-
-	input, err := h.resolve(r.Context(), tenantID, evt, nil)
-	if err != nil {
-		respond.FromError(w, r, err, "usage_event")
-		return
-	}
-
-	event, err := h.svc.Backfill(r.Context(), tenantID, input)
-	if err != nil {
-		// Same replay-as-success contract as live ingest — backfill
-		// shares the idempotency-key space.
-		h.respondIngestError(w, r, tenantID, input.IdempotencyKey, err)
-		return
-	}
-
-	respond.JSON(w, r, http.StatusCreated, event)
 }
 
 // parseListFilter pulls the shared list/aggregate query params off the

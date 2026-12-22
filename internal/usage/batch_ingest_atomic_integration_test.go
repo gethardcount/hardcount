@@ -40,7 +40,7 @@ func TestBatchIngest_Atomic(t *testing.T) {
 		return domain.UsageEvent{
 			CustomerID: customerID, MeterID: meterID,
 			Quantity: decimal.NewFromInt(qty), IdempotencyKey: key,
-			Timestamp: now, Origin: domain.UsageOriginAPI,
+			Timestamp: now,
 		}
 	}
 	countEvents := func() int {

@@ -92,19 +92,3 @@ func TestUsageEntries_StampOneInstant(t *testing.T) {
 		})
 	}
 }
-
-// Backfill's future check reads the bound instant, not the machine's time: at
-// a past instant, a backfill at that instant is accepted and one a second
-// later is refused.
-func TestBackfill_TheFutureIsAfterTheBoundInstant(t *testing.T) {
-	at := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
-	svc := NewService(newMemStore())
-	ctx := clock.WithEffectiveNow(testMode(), at)
-	if _, err := svc.Backfill(ctx, "t1", IngestInput{CustomerID: "cus_n", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &at}); err != nil {
-		t.Fatalf("a backfill at the bound instant: %v", err)
-	}
-	later := at.Add(time.Second)
-	if _, err := svc.Backfill(ctx, "t1", IngestInput{CustomerID: "cus_n", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &later}); err == nil {
-		t.Error("a backfill a second after the bound instant was accepted; want it refused as in the future")
-	}
-}

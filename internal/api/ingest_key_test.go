@@ -75,12 +75,12 @@ func TestE2E_IngestKey_SendsUsageAndReadsTheLiveBalance(t *testing.T) {
 		t.Errorf("batch answer %s, want ingested 2", batch.raw)
 	}
 	now := time.Now().UTC()
-	spend := as("POST", "/v1/integrations/litellm/spend", map[string]any{"events": []litellm.StandardLoggingPayload{{
+	spend := as("POST", "/v1/integrations/litellm/spend", []litellm.StandardLoggingPayload{{
 		ID: "chatcmpl-ingest-key-1", CallType: "completion", Model: "claude-3-5-sonnet-20241022",
 		CustomLLMProvider: "anthropic", User: "acme-ingest",
 		Usage:     &litellm.Usage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120},
 		StartTime: float64(now.Unix()), EndTime: float64(now.Unix()) + 1,
-	}}}).want(t, 200, "LiteLLM callback with the ingest key")
+	}}).want(t, 200, "LiteLLM callback with the ingest key")
 	if flowInt(spend.body, "accepted") != 2 {
 		t.Errorf("LiteLLM answer %s, want accepted 2 (input and output)", spend.raw)
 	}
@@ -139,7 +139,6 @@ var ingestKeyRoutes = map[string]bool{
 
 	"GET /v1/usage-events":             false,
 	"GET /v1/usage-events/aggregate":   false,
-	"POST /v1/usage-events/backfill":   false,
 	"POST /v1/api-keys":                false,
 	"GET /v1/api-keys":                 false,
 	"DELETE /v1/api-keys/{id}":         false,

@@ -13,31 +13,20 @@ import (
 // row near 2.7 KB) on every retry; 255 characters is at most 1,020 bytes.
 const MaxIdempotencyKeyLen = 255
 
-// UsageEventOrigin is the ingest path that produced a usage_events row.
-// 'api' covers real-time POST /usage-events (and /batch). 'backfill' covers
-// the explicit historical-ingest endpoint. Extend it as new sources appear.
-type UsageEventOrigin string
-
-const (
-	UsageOriginAPI      UsageEventOrigin = "api"
-	UsageOriginBackfill UsageEventOrigin = "backfill"
-)
-
 // UsageEvent is one metered usage event. Its Quantity is a NUMERIC(38, 12)
 // decimal, so AI usage primitives (GPU-hours, cached-token ratios, partial
 // KV-cache reads) round-trip exactly. Quantity maps to Stripe's
 // quantity_decimal. A response sends it as a JSON string ("0.50"). On a
 // request, the unmarshaller accepts both a number (5) and a string ("5.5").
 type UsageEvent struct {
-	ID             string           `json:"id"`
-	TenantID       string           `json:"tenant_id,omitempty"`
-	CustomerID     string           `json:"customer_id"`
-	MeterID        string           `json:"meter_id"`
-	Quantity       decimal.Decimal  `json:"quantity"`
-	Dimensions     map[string]any   `json:"dimensions,omitempty"`
-	IdempotencyKey string           `json:"idempotency_key,omitempty"`
-	Timestamp      time.Time        `json:"timestamp"`
-	Origin         UsageEventOrigin `json:"origin,omitempty"`
+	ID             string          `json:"id"`
+	TenantID       string          `json:"tenant_id,omitempty"`
+	CustomerID     string          `json:"customer_id"`
+	MeterID        string          `json:"meter_id"`
+	Quantity       decimal.Decimal `json:"quantity"`
+	Dimensions     map[string]any  `json:"dimensions,omitempty"`
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	Timestamp      time.Time       `json:"timestamp"`
 
 	// ProviderCostMicros is the cost-of-goods-sold (COGS) stamp (ADR-079):
 	// what serving this event cost the operator on their provider bill, in

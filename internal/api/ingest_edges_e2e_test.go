@@ -15,13 +15,13 @@ import (
 )
 
 // TestIngest_EdgeQuantitiesAndEmptyProperties sends, through the full router
-// to real Postgres, the B5 review-round-1 cases at all three doors:
+// to real Postgres, the B5 review-round-1 cases at both doors:
 //
 //   - a quantity of 10^26 or more written so that shopspring's float digit
 //     count misses it (coefficient 10^15..10^15+2). The column
 //     (NUMERIC(38,12)) cannot hold it, so a size check that let it through
-//     answered 500 on single and backfill, and a batch 422 carrying the
-//     Postgres error text. It must be a clean 422 naming quantity;
+//     answered 500 on single, and a batch 422 carrying the Postgres error
+//     text. It must be a clean 422 naming quantity;
 //   - 10^-12 written to 27 places. Trailing zeros do not count, so it fits
 //     and is stored as 0.000000000001;
 //   - "properties": null and {}, which carry no dimensions. They are taken
@@ -47,15 +47,12 @@ func TestIngest_EdgeQuantitiesAndEmptyProperties(t *testing.T) {
 		case "batch":
 			code, raw := r.do(http.MethodPost, "/v1/usage-events/batch", at, []map[string]any{e})
 			return code, string(raw)
-		case "backfill":
-			code, raw := r.do(http.MethodPost, "/v1/usage-events/backfill", at, e)
-			return code, string(raw)
 		default:
 			code, raw := r.do(http.MethodPost, "/v1/usage-events", at, e)
 			return code, string(raw)
 		}
 	}
-	doors := []string{"single", "backfill", "batch"}
+	doors := []string{"single", "batch"}
 
 	for name, qty := range map[string]any{
 		"over 10^26, exponent number": json.Number("1.000000000000001e26"),
@@ -110,8 +107,8 @@ func TestIngest_EdgeQuantitiesAndEmptyProperties(t *testing.T) {
 		FROM usage_events WHERE tenant_id = $1`, r.tenantID).Scan(&events, &tiny, &big, &withDims); err != nil {
 		t.Fatalf("read events: %v", err)
 	}
-	if events != len(accepted) || events != 15 || tiny != 3 || big != 3 || withDims != 3 {
-		t.Errorf("stored %d events (%d at 1e-12, %d at 9.99999999999999e25, %d with dimensions), want 15 (3, 3, 3)",
+	if events != len(accepted) || events != 10 || tiny != 2 || big != 2 || withDims != 2 {
+		t.Errorf("stored %d events (%d at 1e-12, %d at 9.99999999999999e25, %d with dimensions), want 10 (2, 2, 2)",
 			events, tiny, big, withDims)
 	}
 	var stored decimal.Decimal
@@ -123,14 +120,14 @@ func TestIngest_EdgeQuantitiesAndEmptyProperties(t *testing.T) {
 	}
 }
 
-// TestIngest_ZeroWithAHugeExponentStoredAsZero sends 0e9999999 to all three
+// TestIngest_ZeroWithAHugeExponentStoredAsZero sends 0e9999999 to both
 // doors through the full router to real Postgres. It is a zero, so it is
 // taken, and it is stored as plain 0 (domain.CheckDecimal).
 func TestIngest_ZeroWithAHugeExponentStoredAsZero(t *testing.T) {
 	r := newLagRig(t)
 	ts := lagP0.Add(24 * time.Hour)
 	at := lagP0.Add(48 * time.Hour)
-	for i, door := range []string{"/v1/usage-events", "/v1/usage-events/backfill", "/v1/usage-events/batch"} {
+	for i, door := range []string{"/v1/usage-events", "/v1/usage-events/batch"} {
 		var body any = map[string]any{
 			"external_customer_id": r.custExt, "event_name": "calls", "quantity": json.Number("0e9999999"),
 			"timestamp": ts.Format(time.RFC3339), "idempotency_key": fmt.Sprintf("zero-%d", i),
@@ -153,7 +150,7 @@ func TestIngest_ZeroWithAHugeExponentStoredAsZero(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM usage_events WHERE tenant_id = $1 AND quantity = 0`, r.tenantID).Scan(&zeros); err != nil {
 		t.Fatalf("read events: %v", err)
 	}
-	if zeros != 3 {
-		t.Errorf("%d zero events stored, want 3", zeros)
+	if zeros != 2 {
+		t.Errorf("%d zero events stored, want 2", zeros)
 	}
 }

@@ -19,9 +19,9 @@ import (
 // Usage that arrives after its period was invoiced (ADR-120 amendment
 // 2026-10-22). Hardcount still stores it and answers 2xx, and still bills it on
 // no invoice. What changed is that the caller and the operator are told:
-// the single-ingest and backfill 201 carry billing_status "after_close", the
+// the single-ingest 201 carries billing_status "after_close", the
 // batch and LiteLLM answers count after_close rows, and
-// hardcount_usage_unbilled_total{reason="after_close", origin} counts them.
+// hardcount_usage_unbilled_total{reason="after_close"} counts them.
 //
 // The flag must never be false: a flagged event must really be billed on no
 // invoice. Each test that flags an event checks the invoices too, and each
@@ -33,10 +33,10 @@ import (
 
 const afterCloseMetric = unbilledMetric + `{reason="after_close"}`
 
-// afterCloseCount reads hardcount_usage_unbilled_total{reason="after_close", origin}.
-func afterCloseCount(t *testing.T, origin string) float64 {
+// afterCloseCount reads hardcount_usage_unbilled_total{reason="after_close"}.
+func afterCloseCount(t *testing.T) float64 {
 	t.Helper()
-	return unbilledCount(t, "after_close", origin)
+	return unbilledCount(t, "after_close")
 }
 
 // doH is do with the response headers.
@@ -62,8 +62,7 @@ func (r *lagRig) doH(method, path string, at time.Time, body any) (int, map[stri
 }
 
 // postEvent posts one event of meter `meter` stamped ts with key, reaching
-// Hardcount at arrival, to path (/v1/usage-events or its backfill), and wants
-// status `want`. It returns the answer.
+// Hardcount at arrival, to path, and wants status `want`. It returns the answer.
 func (r *lagRig) postEvent(path, meter, key string, ts, arrival time.Time, qty int64, want int) map[string]any {
 	r.t.Helper()
 	code, out, _ := r.doH(http.MethodPost, path, arrival, map[string]any{
@@ -113,20 +112,19 @@ func (r *lagRig) planWith(code string, meters ...string) string {
 	return p["id"].(string)
 }
 
-// TestUsageAfterClose_SingleIngestAndBackfillAreFlagged: once April's invoice
+// TestUsageAfterClose_SingleIngestIsFlagged: once April's invoice
 // is built, an April event is answered 201 with billing_status after_close
 // and counted, and the May invoice really leaves it out. Events in the open
-// period carry no billing_status. A backfill into April is flagged the same
-// way, counted under origin backfill. A replay of a flagged event answers
+// period carry no billing_status. A replay of a flagged event answers
 // 200 with the original row and the billing_status its write stored, and is
 // not counted again.
 //
 // Mutation checks: compare ts <= period end instead of ts < period start →
 // the May event is flagged; count before the write → the replay is counted;
 // store no billing_status → the 200 carries none.
-func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
+func TestUsageAfterClose_SingleIngestIsFlagged(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
-	api0, bf0 := afterCloseCount(t, "api"), afterCloseCount(t, "backfill")
+	before := afterCloseCount(t)
 
 	out := r.postEvent("/v1/usage-events", "calls", "open-apr", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
 	wantStatus(t, "April event while April is open", out, "")
@@ -137,14 +135,8 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 
 	out = r.postEvent("/v1/usage-events", "calls", "late-apr", lagB.Add(-5*time.Minute), lagB.Add(3*time.Hour), 25, http.StatusCreated)
 	wantStatus(t, "April event after April's invoice", out, "after_close")
-	if got := afterCloseCount(t, "api") - api0; got != 1 {
-		t.Errorf("%s{origin=api} moved by %v, want 1", afterCloseMetric, got)
-	}
-
-	out = r.postEvent("/v1/usage-events/backfill", "calls", "bf-apr", lagP0.AddDate(0, 0, 25), lagB.Add(3*time.Hour), 9, http.StatusCreated)
-	wantStatus(t, "April backfill after April's invoice", out, "after_close")
-	if got := afterCloseCount(t, "backfill") - bf0; got != 1 {
-		t.Errorf("%s{origin=backfill} moved by %v, want 1", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 1 {
+		t.Errorf("%s moved by %v, want 1", afterCloseMetric, got)
 	}
 
 	out = r.postEvent("/v1/usage-events", "calls", "open-may", lagB.AddDate(0, 0, 9), lagB.AddDate(0, 0, 9), 4, http.StatusCreated)
@@ -160,8 +152,8 @@ func TestUsageAfterClose_SingleIngestAndBackfillAreFlagged(t *testing.T) {
 		t.Fatalf("replay: %d %v Idempotent-Replayed=%q, want 200 and the header", code, body, hdr.Get("Idempotent-Replayed"))
 	}
 	wantStatus(t, "replay of a flagged event", body, "after_close")
-	if got := afterCloseCount(t, "api") - api0; got != 1 {
-		t.Errorf("%s{origin=api} moved by %v after the replay, want still 1", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 1 {
+		t.Errorf("%s moved by %v after the replay, want still 1", afterCloseMetric, got)
 	}
 
 	// The flag is true: no invoice bills the flagged rows.
@@ -190,7 +182,7 @@ func TestUsageAfterClose_BatchCountsInsertedRowsOnly(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.postEvent("/v1/usage-events", "calls", "apr-1", lagP0.AddDate(0, 0, 19), lagP0.AddDate(0, 0, 19), 100, http.StatusCreated)
 	r.run(lagB.Add(2 * time.Hour))
-	api0 := afterCloseCount(t, "api")
+	before := afterCloseCount(t)
 
 	ev := func(key string, ts time.Time, qty int64) map[string]any {
 		return map[string]any{
@@ -210,8 +202,8 @@ func TestUsageAfterClose_BatchCountsInsertedRowsOnly(t *testing.T) {
 	if count(out, "ingested") != 2 || count(out, "deduplicated") != 1 || count(out, "after_close") != 1 {
 		t.Errorf("batch answer = %v, want ingested 2, deduplicated 1, after_close 1", out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 1 {
-		t.Errorf("%s{origin=api} moved by %v, want 1", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 1 {
+		t.Errorf("%s moved by %v, want 1", afterCloseMetric, got)
 	}
 
 	// A replay of the whole batch writes nothing and flags nothing.
@@ -219,8 +211,8 @@ func TestUsageAfterClose_BatchCountsInsertedRowsOnly(t *testing.T) {
 	if code != http.StatusCreated || count(out, "ingested") != 0 || count(out, "after_close") != 0 {
 		t.Errorf("batch replay: %d %v, want 201 with ingested 0 and after_close 0", code, out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 1 {
-		t.Errorf("%s{origin=api} moved by %v after the replay, want still 1", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 1 {
+		t.Errorf("%s moved by %v after the replay, want still 1", afterCloseMetric, got)
 	}
 }
 
@@ -254,7 +246,7 @@ func TestUsageAfterClose_LiteLLMCountsAfterClose(t *testing.T) {
 	r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagP0.AddDate(0, 0, 9),
 		litellmCall("call-open", r.custExt, lagP0.AddDate(0, 0, 9), 10, 5), http.StatusOK)
 	r.run(lagB.Add(2 * time.Hour))
-	api0 := afterCloseCount(t, "api")
+	before := afterCloseCount(t)
 
 	late := litellmCall("call-late", r.custExt, lagB.Add(-2*time.Minute), 7, 3)
 	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagB.Add(3*time.Hour), late, http.StatusOK)
@@ -265,8 +257,8 @@ func TestUsageAfterClose_LiteLLMCountsAfterClose(t *testing.T) {
 	if count(out, "deduplicated") != 2 || count(out, "after_close") != 0 {
 		t.Errorf("replay answer = %v, want deduplicated 2 and after_close 0", out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 2 {
-		t.Errorf("%s{origin=api} moved by %v, want 2", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 2 {
+		t.Errorf("%s moved by %v, want 2", afterCloseMetric, got)
 	}
 
 	r.run(lagP2.Add(2 * time.Hour))
@@ -282,13 +274,13 @@ func TestUsageAfterClose_LiteLLMCountsAfterClose(t *testing.T) {
 // on May's.
 func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
-	api0 := afterCloseCount(t, "api")
+	before := afterCloseCount(t)
 	out := r.postEvent("/v1/usage-events", "calls", "apr-grace", lagB.Add(-10*time.Minute), lagB.Add(20*time.Minute), 40, http.StatusCreated)
 	wantStatus(t, "April event inside the grace", out, "")
 	out = r.postEvent("/v1/usage-events", "calls", "may-grace", lagB.Add(10*time.Minute), lagB.Add(25*time.Minute), 6, http.StatusCreated)
 	wantStatus(t, "May event inside April's grace", out, "")
-	if got := afterCloseCount(t, "api") - api0; got != 0 {
-		t.Errorf("%s{origin=api} moved by %v, want 0", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 0 {
+		t.Errorf("%s moved by %v, want 0", afterCloseMetric, got)
 	}
 
 	r.run(lagB.Add(2 * time.Hour))
@@ -400,22 +392,22 @@ func TestUsageAfterClose_LiteLLMCacheWritesFlaggedPerWrittenRow(t *testing.T) {
 	r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagP0.AddDate(0, 0, 9),
 		litellmCall("call-open", r.custExt, lagP0.AddDate(0, 0, 9), 10, 5), http.StatusOK)
 	r.run(lagB.Add(2 * time.Hour))
-	api0 := afterCloseCount(t, "api")
+	before := afterCloseCount(t)
 
 	late := anthropicCall(t, "cache-write-5m-1h", "cw-late", r.custExt, lagB.Add(-2*time.Minute))
 	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagB.Add(3*time.Hour), late, http.StatusOK)
 	if count(out, "accepted") != 4 || count(out, "after_close") != 4 {
 		t.Errorf("late call answer = %v, want accepted 4 and after_close 4", out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 4 {
-		t.Errorf("%s{origin=api} moved by %v, want 4", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 4 {
+		t.Errorf("%s moved by %v, want 4", afterCloseMetric, got)
 	}
 	out = r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagB.Add(4*time.Hour), late, http.StatusOK)
 	if count(out, "accepted") != 0 || count(out, "deduplicated") != 4 || count(out, "after_close") != 0 {
 		t.Errorf("replay answer = %v, want deduplicated 4 and after_close 0", out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 4 {
-		t.Errorf("%s{origin=api} moved by %v after the replay, want still 4", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 4 {
+		t.Errorf("%s moved by %v after the replay, want still 4", afterCloseMetric, got)
 	}
 
 	r.run(lagP2.Add(2 * time.Hour))
@@ -434,14 +426,14 @@ func TestUsageAfterClose_LiteLLMCacheHitCountsNothing(t *testing.T) {
 	r, planT := newTokensRig(t)
 	r.newSub(planT, lagP0)
 	r.run(lagB.Add(2 * time.Hour))
-	api0 := afterCloseCount(t, "api")
+	before := afterCloseCount(t)
 
 	hit := anthropicCall(t, "cache-hit", "hit-late", r.custExt, lagB.Add(-2*time.Minute))
 	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagB.Add(3*time.Hour), hit, http.StatusOK)
 	if count(out, "accepted") != 0 || count(out, "cache_hits") != 1 || count(out, "after_close") != 0 {
 		t.Errorf("late cache hit answer = %v, want accepted 0, cache_hits 1 and after_close 0", out)
 	}
-	if got := afterCloseCount(t, "api") - api0; got != 0 {
-		t.Errorf("%s{origin=api} moved by %v, want 0", afterCloseMetric, got)
+	if got := afterCloseCount(t) - before; got != 0 {
+		t.Errorf("%s moved by %v, want 0", afterCloseMetric, got)
 	}
 }

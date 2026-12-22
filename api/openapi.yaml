@@ -1122,8 +1122,7 @@ components:
       type: object
       description: |
         One usage event: a quantity of one meter's usage, for one customer,
-        at one time. Returned by `POST /v1/usage-events` and
-        `POST /v1/usage-events/backfill`, and listed by
+        at one time. Returned by `POST /v1/usage-events` and listed by
         `GET /v1/usage-events`. An event counts toward the billing period
         its `timestamp` falls in.
       required: [id, customer_id, meter_id, quantity, timestamp]
@@ -1165,19 +1164,10 @@ components:
           description: |
             When the usage happened. It decides which billing period the
             event counts toward. An event sent without `timestamp` is
-            stamped with the time Hardcount received it. An event that is
-            not a backfill may be at most 5 minutes ahead of that time. There is no limit on how far
-            back it goes, but an event in a period whose invoice is already
-            built is stored and not billed (see `billing_status`).
-        origin:
-          type: string
-          enum: [api, backfill]
-          description: |
-            How the event arrived. `api`: `POST /v1/usage-events`, the batch
-            route or the LiteLLM integration. `backfill`:
-            `POST /v1/usage-events/backfill`.
-            Absent on the rows of `GET /v1/usage-events`, which does not
-            return it.
+            stamped with the time Hardcount received it. It may be at most
+            5 minutes ahead of that time. There is no limit on how far back
+            it goes, but an event in a period whose invoice is already built
+            is stored and not billed (see `billing_status`).
         provider_cost_cents:
           type: string
           description: |
@@ -1211,7 +1201,6 @@ components:
           token_type: input
         idempotency_key: req-7f3a9c
         timestamp: "2026-10-12T14:03:07Z"
-        origin: api
         provider_cost_cents: "0.3"
         provider_cost_source: table
 
@@ -1264,7 +1253,7 @@ components:
         What Hardcount found when the event arrived. It checked the event
         against the customer's subscriptions, the plans and prices in force,
         and the invoices already built at that moment. Sent on the answer
-        that wrote the event, and on a replay of a single or backfill call
+        that wrote the event, and on a replay of `POST /v1/usage-events`
         with the status stored then; a deduplicated batch row carries none.
         The event is stored all the same.
 
@@ -14982,7 +14971,6 @@ paths:
                   token_type: input
                 idempotency_key: req-7f3a9c
                 timestamp: "2026-10-12T14:03:07Z"
-                origin: api
                 provider_cost_cents: "0.3"
                 provider_cost_source: table
         "200":
@@ -15007,7 +14995,6 @@ paths:
                   token_type: input
                 idempotency_key: req-7f3a9c
                 timestamp: "2026-10-12T14:03:07Z"
-                origin: api
                 provider_cost_cents: "0.3"
                 provider_cost_source: table
         "400":
@@ -15065,8 +15052,8 @@ paths:
       description: |
         Lists the usage events of this account and mode, newest first by
         `timestamp`. The filters combine; `total` counts every matching
-        event. The rows carry no `origin` and no `billing_status`. Needs a
-        secret key; a usage-only key cannot call it.
+        event. The rows carry no `billing_status`. Needs a secret key; a
+        usage-only key cannot call it.
       parameters:
         - name: customer_id
           in: query
@@ -15371,203 +15358,6 @@ paths:
             customer's billing periods, or the write could not be answered. Retry the whole batch with
             the same keys after `Retry-After` (1 second): each event is
             recorded once.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: ingest_unavailable
-                  message: usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/usage-events/backfill:
-    post:
-      tags: [Usage]
-      summary: Backfill a past usage event
-      description: |
-        Records one usage event with a past timestamp. Same body as
-        `POST /v1/usage-events`, but `timestamp` is required and must not be
-        in the future. The event is marked `origin: backfill` and an
-        audit log entry is written.
-
-        The event counts toward the billing period its timestamp falls in
-        only if that period's invoice has not been built yet. An event for
-        an already-invoiced period is stored, but that invoice does not
-        bill it; to charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make. Its 201 carries
-        the `billing_status` Hardcount found (see the `billing_status`
-        field): `after_close` while the subscription that invoiced the
-        period is active, and `outside_subscription` once it has ended. If
-        the customer's active subscription has a billing period that holds
-        the event's time and is not invoiced yet, that period decides the
-        status instead.
-
-        Uses the same idempotency keys as `POST /v1/usage-events` and the
-        batch route: a repeated `idempotency_key` returns 200 with the
-        original event and an `Idempotent-Replayed: true` header, and writes
-        nothing. Needs a secret key: a usage-only key cannot backfill.
-      operationId: backfillUsageEvent
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [external_customer_id, event_name, quantity, timestamp, idempotency_key]
-              properties:
-                external_customer_id:
-                  type: string
-                  description: The customer's external_id (your identifier), not the internal hc_cus_ id.
-                event_name:
-                  type: string
-                  description: The meter's `event_name` (e.g. "tokens").
-                quantity:
-                  oneOf:
-                    - type: number
-                    - type: string
-                  description: |
-                    A JSON number (`5`) or a string holding one (`"5.5"`,
-                    for exact decimals). At most 12 decimal places; trailing
-                    zeros do not count. Its size must be under 10^26, and it
-                    is at most 100 characters. A negative value is a
-                    correction. A missing quantity, or any other value, is
-                    refused with 422 and `param: quantity`.
-                dimensions:
-                  type: object
-                  additionalProperties: true
-                  maxProperties: 16
-                  description: Scalar labels of the event. A price takes an event whose labels include the price's `dimension_match`.
-                idempotency_key:
-                  type: string
-                  maxLength: 255
-                  description: |
-                    Your unique ID for this event. Pick it once, before the
-                    first send, and send the same key on every retry of the
-                    event. Keys are unique per account and mode (live or
-                    test), forever. An event whose key was already used is
-                    not stored again: the first event wins and the new body
-                    is discarded. So never reuse a key for a different
-                    event, such as a batch index or a timestamp that can
-                    repeat, or that usage is lost. Empty or whitespace-only
-                    keys are refused with 422, and so are keys longer than
-                    255 characters. This is the only dedup key: the usage
-                    routes ignore the `Idempotency-Key` header.
-                timestamp:
-                  type: string
-                  format: date-time
-                  description: RFC 3339. Must not be in the future.
-            example:
-              external_customer_id: acme-42
-              event_name: tokens
-              quantity: "48000"
-              dimensions:
-                model: gpt-4o
-                provider: openai
-                token_type: input
-              idempotency_key: import-2026-09-30-0001
-              timestamp: "2026-09-30T23:10:00Z"
-      responses:
-        "201":
-          description: |
-            Event recorded. A `billing_status` is what Hardcount found when the
-            event arrived (see the `billing_status` field); the event is stored
-            all the same.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UsageEvent"
-              example:
-                id: hc_evt_db6eh6qq3gpgqfoq5c3o
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                meter_id: hc_mtr_dajr122q3gpgqfoq5c10
-                quantity: "48000"
-                dimensions:
-                  model: gpt-4o
-                  provider: openai
-                  token_type: input
-                idempotency_key: import-2026-09-30-0001
-                timestamp: "2026-09-30T23:10:00Z"
-                origin: backfill
-                provider_cost_cents: "12"
-                provider_cost_source: table
-                billing_status: outside_subscription
-        "200":
-          description: Idempotency replay. The original event, unchanged, with the `billing_status` its write found and an `Idempotent-Replayed` header.
-          headers:
-            Idempotent-Replayed:
-              schema:
-                type: string
-                enum: ["true"]
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UsageEvent"
-              example:
-                id: hc_evt_db6eh6qq3gpgqfoq5c3o
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                meter_id: hc_mtr_dajr122q3gpgqfoq5c10
-                quantity: "48000"
-                dimensions:
-                  model: gpt-4o
-                  provider: openai
-                  token_type: input
-                idempotency_key: import-2026-09-30-0001
-                timestamp: "2026-09-30T23:10:00Z"
-                origin: backfill
-                provider_cost_cents: "12"
-                provider_cost_source: table
-        "400":
-          description: "`invalid_request`: the body is not valid JSON, or a field other than `quantity` and `timestamp` has a value of the wrong JSON type."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid JSON body
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            `validation_error`: a missing, empty or whitespace-only
-            `idempotency_key`, or one longer than 255 characters (param
-            `idempotency_key`); missing `external_customer_id`, `event_name`
-            or `timestamp`; unknown customer or meter; a future or badly
-            formatted `timestamp`; more than 16 dimensions or a non-scalar
-            dimension value; a missing or malformed `quantity`, one with
-            more than 12 decimal places, one of 10^26 or more, or one
-            longer than 100 characters; a
-            `properties` field with a key (it was renamed `dimensions`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: must not be in the future for backfill — use POST /usage-events for real-time ingest
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: timestamp
-        "429":
-          $ref: "#/components/responses/RateLimited"
-        "503":
-          description: |
-            `ingest_unavailable`: the customer or meter lookup, the read of
-            the customer's billing periods, or the write could not be
-            answered. Retry with the
-            same key after `Retry-After` (1 second): the event is recorded
-            once.
           content:
             application/json:
               schema:
@@ -21970,7 +21760,7 @@ paths:
         up to two hours more when the window holds clock changes.
         `customer_id`, `meter_id` and `dimensions` narrow it like the event
         list. Columns: id, customer_id, meter_id, quantity, timestamp,
-        idempotency_key, origin, dimensions_json, provider_cost_cents
+        idempotency_key, dimensions_json, provider_cost_cents
         (what the event cost you at your provider, in US cents as a
         decimal; empty when unknown), provider_cost_source.
 
@@ -22345,8 +22135,8 @@ paths:
         each of LiteLLM's log formats: a JSON array of records
         (`log_format: json_array`, the default), records one a line
         (`log_format: ndjson`, any number of them), or one record
-        (`log_format: single`). It also takes `{"events": [...]}`. LiteLLM
-        sends every format with `Content-Type: application/json`; the route
+        (`log_format: single`). Records wrapped in `{"events": [...]}` are
+        refused with 400. LiteLLM sends every format with `Content-Type: application/json`; the route
         reads the body the same way whatever the `Content-Type`. The body is
         read one record at a time, up to 32 MB. Each record with token
         counts becomes usage events on the `tokens` meter, one per
@@ -22394,13 +22184,6 @@ paths:
                 - type: array
                   items:
                     $ref: "#/components/schemas/LitellmSpendLog"
-                - type: object
-                  required: [events]
-                  properties:
-                    events:
-                      type: array
-                      items:
-                        $ref: "#/components/schemas/LitellmSpendLog"
             example:
               id: chatcmpl-AZx81kq4ZtR2
               status: success

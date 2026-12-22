@@ -34,11 +34,11 @@ func TestStreamForExport_DateOnlyToIncludesLastSecondOfDay(t *testing.T) {
 	nextDay := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	for _, at := range []time.Time{lastSecond, nextDay} {
 		at := at
-		if _, err := svc.Backfill(ctx, tenantID, usage.IngestInput{
+		if _, err := svc.Ingest(ctx, tenantID, usage.IngestInput{
 			CustomerID: customerID, MeterID: meterID, Quantity: decimal.NewFromInt(1),
 			Timestamp: &at,
 		}); err != nil {
-			t.Fatalf("backfill %s: %v", at.Format(time.RFC3339Nano), err)
+			t.Fatalf("ingest %s: %v", at.Format(time.RFC3339Nano), err)
 		}
 	}
 

@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,22 +40,6 @@ func (m *memStore) Ingest(_ context.Context, tenantID string, e domain.UsageEven
 
 // IngestBatch mirrors the real store's atomic contract: any non-dup error
 // aborts the whole batch with nothing written; dups count as deduped.
-// IngestAudited mirrors the real store's shared-fate contract: an emit error
-// rolls the in-memory write back.
-func (m *memStore) IngestAudited(ctx context.Context, tenantID string, e domain.UsageEvent, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error) {
-	out, err := m.Ingest(ctx, tenantID, e)
-	if err != nil {
-		return out, err
-	}
-	if emit != nil {
-		if err := emit(nil, out); err != nil {
-			delete(m.events, out.ID) // shared fate: roll the write back
-			return domain.UsageEvent{}, err
-		}
-	}
-	return out, nil
-}
-
 func (m *memStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error) {
 	staged := newMemStore()
 	for k, v := range m.events {
@@ -262,18 +245,6 @@ func TestIngest(t *testing.T) {
 		}
 	})
 
-	t.Run("default origin is api", func(t *testing.T) {
-		e, err := svc.Ingest(ctx, "t1", IngestInput{
-			CustomerID: "cus_origin_api", MeterID: "mtr_1", Quantity: dec(1),
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if e.Origin != domain.UsageOriginAPI {
-			t.Errorf("got origin %q, want %q", e.Origin, domain.UsageOriginAPI)
-		}
-	})
-
 	t.Run("dimensions persist round-trip", func(t *testing.T) {
 		e, err := svc.Ingest(ctx, "t1", IngestInput{
 			CustomerID: "cus_dims", MeterID: "mtr_1", Quantity: dec(1),
@@ -351,68 +322,6 @@ func TestAggregateServerSide(t *testing.T) {
 	if got := agg.ByMeter[0].Total; !got.Equal(dec(int64(n))) {
 		t.Errorf("meter total: got %s, want %d (per-meter quantity truncated)", got.String(), n)
 	}
-}
-
-// TestBackfill exercises the audit-path contract: past timestamp required,
-// future / missing timestamp rejected, origin tagged 'backfill' on the row.
-func TestBackfill(t *testing.T) {
-	svc := NewService(newMemStore())
-	ctx := context.Background()
-
-	t.Run("past timestamp is accepted and tagged backfill", func(t *testing.T) {
-		past := time.Now().Add(-24 * time.Hour)
-		e, err := svc.Backfill(ctx, "t1", IngestInput{
-			CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(7), Timestamp: &past,
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if e.Origin != domain.UsageOriginBackfill {
-			t.Errorf("origin: got %q, want %q", e.Origin, domain.UsageOriginBackfill)
-		}
-		if !e.Timestamp.Equal(past.UTC()) {
-			t.Errorf("timestamp: got %v, want %v", e.Timestamp, past.UTC())
-		}
-	})
-
-	t.Run("missing timestamp rejected", func(t *testing.T) {
-		_, err := svc.Backfill(ctx, "t1", IngestInput{
-			CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1),
-		})
-		if err == nil {
-			t.Fatal("expected timestamp-required error")
-		}
-	})
-
-	t.Run("future timestamp rejected", func(t *testing.T) {
-		future := time.Now().Add(1 * time.Hour)
-		_, err := svc.Backfill(ctx, "t1", IngestInput{
-			CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &future,
-		})
-		if err == nil {
-			t.Fatal("expected future-timestamp error")
-		}
-	})
-
-	t.Run("one-second-ago accepted", func(t *testing.T) {
-		ts := time.Now().Add(-1 * time.Second)
-		_, err := svc.Backfill(ctx, "t1", IngestInput{
-			CustomerID: "cus_boundary", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &ts,
-		})
-		if err != nil {
-			t.Fatalf("one-second-ago backfill should be accepted: %v", err)
-		}
-	})
-
-	t.Run("missing customer_id still caught", func(t *testing.T) {
-		past := time.Now().Add(-1 * time.Hour)
-		_, err := svc.Backfill(ctx, "t1", IngestInput{
-			MeterID: "mtr_1", Quantity: dec(1), Timestamp: &past,
-		})
-		if err == nil {
-			t.Fatal("expected missing customer_id error")
-		}
-	})
 }
 
 // P10: quantity 0 meters PRESENCE — the old code silently coerced it to

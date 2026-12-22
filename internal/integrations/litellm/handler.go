@@ -120,9 +120,8 @@ type SpendRowError struct {
 }
 
 // spend handles the LiteLLM generic_api callback. Accepts each of
-// LiteLLM's log formats — a JSON array (json_array, the default), records
-// one a line (ndjson), one record (single) — and an operator buffer's
-// {"events": [...]} (decodeBody).
+// LiteLLM's log formats: a JSON array (json_array, the default), records
+// one a line (ndjson), one record (single). See decodeBody.
 //
 // Flow:
 //  1. Decode body; normalize every shape to []StandardLoggingPayload
@@ -165,6 +164,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("the request body is over the %d MB limit, so the batch was not saved — send fewer records per batch (LiteLLM: lower DEFAULT_BATCH_SIZE)", tooBig.Limit>>20))
 		case errors.Is(err, errEmptyBody):
 			respond.BadRequest(w, r, "empty body")
+		case errors.Is(err, errEventsWrapper):
+			respond.BadRequest(w, r, `the body wraps its records in "events", which this endpoint does not take; the batch was not saved. Send the records as a JSON array`)
 		default:
 			// A bad record names its line, so the operator can find it in
 			// what the proxy sent. Nothing of the batch was saved.
@@ -372,6 +373,11 @@ const MaxBodyBytes = 32 << 20
 // errEmptyBody is decodeBody's answer to a request with no body.
 var errEmptyBody = errors.New("empty body")
 
+// errEventsWrapper is decodeBody's answer to an object with an "events" key.
+// No LiteLLM log format sends one. Read as a record it would have no id, and
+// be answered 200 as skipped, so the calls inside it would be lost.
+var errEventsWrapper = errors.New(`records wrapped in "events"`)
+
 // decodeBody normalizes the request body into a slice of payloads.
 // Accepts:
 //   - Bare array: [payload, payload, ...] — what LiteLLM's generic_api
@@ -380,8 +386,8 @@ var errEmptyBody = errors.New("empty body")
 //     any number of records. A record split over lines reads too.
 //   - LiteLLM's single-record shape: one payload as the top-level object
 //     (log_format single), the one-record case of the above
-//   - Batched shape: { "events": [...] } (used by some operator-side buffers);
-//     a top-level object whose "events" array is not empty gives its events
+//
+// An object with an "events" key is refused (errEventsWrapper).
 //
 // The body is decoded one record at a time from the stream, so its bytes are
 // never held whole (see MaxBodyBytes). Any error leaves nothing decoded: the
@@ -443,23 +449,21 @@ func (d *bodyDecoder) array() ([]StandardLoggingPayload, error) {
 }
 
 // objects reads top-level JSON objects one after another until the body
-// ends: NDJSON, or a single record, or an events wrapper.
+// ends: NDJSON, or a single record.
 func (d *bodyDecoder) objects() ([]StandardLoggingPayload, error) {
 	batch := []StandardLoggingPayload{}
 	for record := 1; ; record++ {
-		// A single payload or { "events": [...] } share one decode.
 		var obj struct {
 			StandardLoggingPayload
-			Events []StandardLoggingPayload `json:"events"`
+			Events json.RawMessage `json:"events"`
 		}
 		if err := d.dec.Decode(&obj); err != nil {
 			return nil, d.recordFailed(record, err)
 		}
-		if len(obj.Events) > 0 {
-			batch = append(batch, obj.Events...)
-		} else {
-			batch = append(batch, obj.StandardLoggingPayload)
+		if obj.Events != nil {
+			return nil, errEventsWrapper
 		}
+		batch = append(batch, obj.StandardLoggingPayload)
 		if !d.dec.More() {
 			break
 		}

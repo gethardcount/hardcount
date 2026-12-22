@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,15 +10,10 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-
-	"log/slog"
-
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 type Service struct {
@@ -27,7 +21,6 @@ type Service struct {
 	// clock is real time: the server's clock (SetClock), the one the
 	// engine bills by.
 	clock clock.Clock
-	audit AuditEmitter
 	// periods reads the customer's open periods, to answer an event with
 	// its billing_status; see SetOpenPeriodReader.
 	periods OpenPeriodReader
@@ -36,12 +29,6 @@ type Service struct {
 func NewService(store Store) *Service {
 	return &Service{store: store, clock: clock.Real()}
 }
-
-// SetAuditLogger wires in-tx audit emission for BACKFILL. Live ingest stays
-// unaudited by design (machine metering; usage_events is the record) — but an
-// operator inserting BACKDATED usage is changing what a customer gets billed
-// for a period that may already have closed, so that action is recorded.
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
 
 // SetOpenPeriodReader wires the open-period reads that answer an event with
 // its billing_status (open_period.go). Optional:
@@ -74,64 +61,6 @@ type IngestInput struct {
 	// whole-call figure here would be stamped on every event of the call,
 	// counting the cost several times.
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
-}
-
-func (s *Service) Ingest(ctx context.Context, tenantID string, input IngestInput) (domain.UsageEvent, error) {
-	return s.ingest(ctx, tenantID, input, domain.UsageOriginAPI)
-}
-
-// Backfill ingests a historical usage event. Requires a non-nil timestamp
-// strictly in the past; rejects missing / future / equal-to-now values so
-// operators can't accidentally double-post a live event through the audit
-// path. The row is tagged origin='backfill'.
-//
-// Billing semantics: backfilled events count toward any period whose
-// [start, end) contains the event's timestamp, but only until that period's
-// invoice is built (INVOICE_GRACE_PERIOD after its end). A built
-// invoice keeps the quantities it copied into its line items, and nothing
-// re-aggregates a closed period, so a backfill into one is stored but not
-// billed, the same outcome as a late live event (see the late-usage note
-// in build), and its 201 says so (billing_status "after_close"). The
-// operator bills it with a one-off invoice.
-func (s *Service) Backfill(ctx context.Context, tenantID string, input IngestInput) (domain.UsageEvent, error) {
-	if input.Timestamp == nil {
-		return domain.UsageEvent{}, errs.Required("timestamp")
-	}
-	// A backfill may be dated up to the request's instant, not after it.
-	input, err := checkInput(ctx, input)
-	if err != nil {
-		return domain.UsageEvent{}, err
-	}
-	if input.Timestamp.After(s.clock.Now(ctx)) {
-		return domain.UsageEvent{}, errs.Invalid("timestamp", "must not be in the future for backfill — use POST /usage-events for real-time ingest")
-	}
-	return s.ingestAudited(ctx, tenantID, input, domain.UsageOriginBackfill, s.backfillEmission(ctx))
-}
-
-// backfillEmission records the operator's backdated insert on the ingest tx.
-// action=create + resource_type="usage_event" (frozen vocabulary); the
-// metadata carries what makes it billing-relevant: WHICH customer/meter, the
-// quantity, and the BACKDATED timestamp (the whole point — it may land in a
-// period that has already been invoiced).
-func (s *Service) backfillEmission(ctx context.Context) func(tx *sql.Tx, out domain.UsageEvent) error {
-	if s.audit == nil {
-		return nil
-	}
-	return func(tx *sql.Tx, out domain.UsageEvent) error {
-		return s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:       domain.AuditActionCreate,
-			ResourceType: "usage_event",
-			ResourceID:   out.ID,
-			Metadata: map[string]any{
-				"action":      "usage_backfilled",
-				"customer_id": out.CustomerID,
-				"meter_id":    out.MeterID,
-				"quantity":    out.Quantity.String(),
-				"event_at":    out.Timestamp.UTC().Format(time.RFC3339),
-				"origin":      string(out.Origin),
-			},
-		})
-	}
 }
 
 // MaxDimensionKeys caps the size of the JSONB dimensions map on each
@@ -241,18 +170,14 @@ func validateDimensions(dims map[string]any) error {
 	return nil
 }
 
-func (s *Service) ingest(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, error) {
+// Ingest checks one event and writes it, with the billing_status it finds. The
+// event's timestamp may be any past time.
+func (s *Service) Ingest(ctx context.Context, tenantID string, input IngestInput) (domain.UsageEvent, error) {
 	input, err := checkInput(ctx, input)
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
-	return s.ingestAudited(ctx, tenantID, input, origin, nil)
-}
-
-// ingestAudited is ingest with an optional in-tx audit emission. Only backfill
-// supplies one; every live path passes nil (see PostgresStore.IngestAudited).
-func (s *Service) ingestAudited(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error) {
-	prepared, err := s.prepare(ctx, tenantID, input, origin)
+	prepared, err := s.prepare(ctx, input)
 	if err != nil {
 		return domain.UsageEvent{}, err
 	}
@@ -264,65 +189,33 @@ func (s *Service) ingestAudited(ctx context.Context, tenantID string, input Inge
 		return domain.UsageEvent{}, err
 	}
 	s.flag(&prepared, period)
-	event, err := s.store.IngestAudited(ctx, tenantID, prepared, emit)
+	event, err := s.store.Ingest(ctx, tenantID, prepared)
 	if err == nil {
 		// Count only rows that actually landed. An idempotency-replay errors
 		// out of store.Ingest (no new row), so it isn't counted — the metric
-		// is true ingest throughput, not request volume. Single and backfill
-		// count here; batch and the LiteLLM doors count their own written
-		// rows.
+		// is true ingest throughput, not request volume. The batch and
+		// LiteLLM doors count their own written rows.
 		recordUsageIngested(1)
 		recordUnbilled(ctx, event, event.BillingStatus)
 	}
 	return event, storeFailure(err)
 }
 
-// lateUsageEvents counts events, other than backfills, whose timestamp is
-// more than 24h before their ingest's instant when they arrive, and
-// logs a WARN for each. That is all it measures. It is a proxy for "missed
-// its invoice": an event one minute after its invoice was built is not
-// counted, and a 25h-old event in a period that is still open is. The exact
-// per-event signal is billing_status "after_close" and
-// hardcount_usage_unbilled_total{reason="after_close"} (open_period.go); a
-// per-customer list of those events is not built. Backfill-origin events are
-// excluded: an operator posting history on purpose is not the silent leak
-// this counter exists to surface.
-var lateUsageEvents *prometheus.CounterVec
-
-func init() {
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "hardcount_usage_late_event_total",
-		Help: "Usage events, other than backfills, whose timestamp was more than 24h before the request's instant when they arrived. An event is counted when it is checked, before the write, and a resend counts again. Events left off an invoice are hardcount_usage_unbilled_total{reason=\"after_close\"}.",
-	}, []string{"origin"})
-	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
-		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
-			lateUsageEvents = are.ExistingCollector.(*prometheus.CounterVec)
-		} else {
-			panic(err)
-		}
-	} else {
-		lateUsageEvents = c
-	}
-}
-
 // prepare composes the event's row without writing it. It resolves the
-// event's timestamp, refuses one more than usageFutureSkew after the
-// request's instant or before the year 1, and records the event if it is
-// late. Its caller has run checkInput. It is split from ingest so BatchIngest
-// can prepare every event first and then write them all in one store
-// transaction.
-func (s *Service) prepare(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, error) {
+// event's timestamp, and refuses one more than usageFutureSkew after the
+// request's instant or before the year 1. Its caller has run checkInput.
+// It is split from Ingest so BatchIngest can prepare every event first and
+// then write them all in one store transaction.
+func (s *Service) prepare(ctx context.Context, input IngestInput) (domain.UsageEvent, error) {
 	// "Now" is the instant ctx carries, the request's; with none, a read of
 	// the clock. An event with no timestamp lands at that time, and the
 	// future gate below compares against it.
 	now := s.clock.Now(ctx)
 	ts := now
 	if input.Timestamp != nil {
-		// Reject future-dated live events (a small clock-skew tolerance keeps
-		// legitimate near-now client clocks working). Without this, only
-		// Backfill rejected future timestamps and a live POST could park usage
-		// in a future billing period. Backfill applies its own stricter
-		// past-only gate before reaching here.
+		// Refuse a future-dated event, which would park usage in a future
+		// billing period. The small tolerance keeps a client whose clock runs
+		// a little ahead working.
 		if input.Timestamp.After(now.Add(usageFutureSkew)) {
 			return domain.UsageEvent{}, errs.Invalid("timestamp", "must not be in the future")
 		}
@@ -345,36 +238,18 @@ func (s *Service) prepare(ctx context.Context, tenantID string, input IngestInpu
 	// invoice. Hardcount does not refuse late events (refusing would break
 	// retries and stream pipelines) and does not move them onto a later
 	// invoice; it flags them (billing_status "after_close", open_period.go).
-	// The late count below is a proxy (see lateUsageEvents), not a report of
-	// missed events.
-	ev := domain.UsageEvent{
+	return domain.UsageEvent{
 		CustomerID:     input.CustomerID,
 		MeterID:        input.MeterID,
 		Quantity:       input.Quantity,
 		Dimensions:     input.Dimensions,
 		IdempotencyKey: input.IdempotencyKey,
 		Timestamp:      ts,
-		Origin:         origin,
 		// Carries the provider's own cost into the INSERT, where it wins
 		// over the provider_cost_rates table. Nil leaves the table to price
 		// the event.
 		ProviderCostMicros: input.ObservedCostMicros,
-	}
-	if origin != domain.UsageOriginBackfill && ts.Before(now.Add(-24*time.Hour)) {
-		recordLate(ctx, ev)
-	}
-	return ev, nil
-}
-
-// recordLate counts and logs one late event (see lateUsageEvents).
-func recordLate(ctx context.Context, ev domain.UsageEvent) {
-	lateUsageEvents.WithLabelValues(string(ev.Origin)).Inc()
-	slog.WarnContext(ctx, "late usage event (>24h past) — may fall in an already-finalized period and go unbilled",
-		"customer_id", ev.CustomerID,
-		"meter_id", ev.MeterID,
-		"timestamp", ev.Timestamp,
-		"origin", string(ev.Origin),
-	)
+	}, nil
 }
 
 // BatchResult is what one batch wrote.
@@ -425,7 +300,7 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		var ev domain.UsageEvent
 		checked, err := checkInput(ctx, input)
 		if err == nil {
-			ev, err = s.prepare(ctx, tenantID, checked, domain.UsageOriginAPI)
+			ev, err = s.prepare(ctx, checked)
 		}
 		if err != nil {
 			batchErrs = append(batchErrs, fmt.Errorf("event[%d]: %w", i, err))

@@ -92,14 +92,14 @@ WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 # id and every insert failed on the foreign key. BATCH rows per statement via
 # generate_series; unique idempotency keys; ADR-044-shaped dims.
 IDS_SQL=$(q "SELECT 'ARRAY[' || string_agg(quote_literal(id), ',') || ']' FROM customers WHERE tenant_id='$TENANT'")
-INSERT_SQL="INSERT INTO usage_events (id, tenant_id, customer_id, meter_id, quantity, properties, idempotency_key, timestamp, origin, provider_cost_micros, provider_cost_source)
+INSERT_SQL="INSERT INTO usage_events (id, tenant_id, customer_id, meter_id, quantity, properties, idempotency_key, timestamp, provider_cost_micros, provider_cost_source)
 SELECT 'hc_evt_pgb_' || gen_random_uuid()::text, '$TENANT',
        (${IDS_SQL})[1 + floor(random() * $ncust)::int],
        'hc_mtr_bench', (floor(random() * 1000) + 1)::numeric,
        jsonb_build_object('model', (ARRAY['gpt-4','claude-3-opus','gemini-pro','llama-2-70b','mistral-large'])[1 + floor(random()*5)],
                           'operation', (ARRAY['input','output','embedding','moderation'])[1 + floor(random()*4)],
                           'cached', random() < 0.5),
-       'pgb-' || gen_random_uuid()::text, now(), 'api', NULL, 'not_applicable'
+       'pgb-' || gen_random_uuid()::text, now(), NULL, 'not_applicable'
 FROM generate_series(1, $BATCH) g;"
 
 # leg A: session-level GUCs (set once by PGOPTIONS), bare tx around the insert

@@ -25,23 +25,6 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 }
 
 func (s *PostgresStore) Ingest(ctx context.Context, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error) {
-	return s.IngestAudited(ctx, tenantID, event, nil)
-}
-
-// IngestAudited is Ingest with a hook, emit, run on the ingest's transaction
-// after the insert, only when the row was written. An emit error rolls the
-// write back.
-//
-// Only BACKFILL passes a hook, which writes an audit row:
-// live ingest (POST /v1/usage-events, /batch, the LiteLLM spend callback) is
-// machine metering at up to ~1000/s, usage_events IS the record, and a row
-// per event would double the write volume of the hottest path for no
-// forensic gain. An operator inserting BACKDATED usage is changing what a
-// customer will be billed for a period that may already have closed — an
-// operator action on the money path, not machine telemetry. Sharing the
-// ingest tx means a backfilled event that cannot be recorded is not ingested
-// at all.
-func (s *PostgresStore) IngestAudited(ctx context.Context, tenantID string, event domain.UsageEvent, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.UsageEvent{}, err
@@ -51,11 +34,6 @@ func (s *PostgresStore) IngestAudited(ctx context.Context, tenantID string, even
 	event, err = ingestOneTx(ctx, tx, tenantID, event)
 	if err != nil {
 		return domain.UsageEvent{}, err
-	}
-	if emit != nil {
-		if err := emit(tx, event); err != nil {
-			return domain.UsageEvent{}, fmt.Errorf("ingest emission: %w", err)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.UsageEvent{}, err
@@ -127,7 +105,7 @@ func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key s
 // eventColumns are the usage_events columns a written or replayed event is
 // answered with, scanned by eventDest.
 const eventColumns = `id, tenant_id, customer_id, meter_id,
-	quantity, properties, COALESCE(idempotency_key,''), timestamp, origin,
+	quantity, properties, COALESCE(idempotency_key,''), timestamp,
 	billing_status, COALESCE(plan_id,''),
 	provider_cost_micros, COALESCE(provider_cost_source,'')`
 
@@ -135,7 +113,7 @@ const eventColumns = `id, tenant_id, customer_id, meter_id,
 func eventDest(ev *domain.UsageEvent) []any {
 	return []any{&ev.ID, &ev.TenantID, &ev.CustomerID, &ev.MeterID,
 		&ev.Quantity, propertiesScanner{&ev.Dimensions},
-		&ev.IdempotencyKey, &ev.Timestamp, &ev.Origin,
+		&ev.IdempotencyKey, &ev.Timestamp,
 		&ev.BillingStatus, &ev.PlanID,
 		&ev.ProviderCostMicros, &ev.ProviderCostSource}
 }
@@ -146,7 +124,7 @@ func eventDest(ev *domain.UsageEvent) []any {
 var errDuplicateKey = errs.AlreadyExists("", "duplicate key")
 
 // ingestOneTx is the single-source INSERT every ingest path funnels
-// through (live POST, batch, backfill, LiteLLM). Runs on the caller's tx
+// through (live POST, batch, LiteLLM). Runs on the caller's tx
 // so Ingest keeps its own-commit shape while IngestBatch composes N
 // inserts atomically. Returns errDuplicateKey (no row written) when
 // the event's idempotency key already exists — via ON CONFLICT DO NOTHING
@@ -157,11 +135,6 @@ var errDuplicateKey = errs.AlreadyExists("", "duplicate key")
 func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error) {
 	id := postgres.NewID("hc_evt")
 
-	origin := string(event.Origin)
-	if origin == "" {
-		origin = string(domain.UsageOriginAPI)
-	}
-
 	props, err := propertiesJSON(event.Dimensions)
 	if err != nil {
 		return domain.UsageEvent{}, err
@@ -170,7 +143,7 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 	// Provider-cost stamp: the provider's cost is fixed when the event is
 	// stored, so a later rate edit does not change it. Resolution runs as a scalar
 	// subquery INSIDE this INSERT (every ingest path — live POST, batch,
-	// backfill, LiteLLM — funnels through here, so the site-set is closed
+	// LiteLLM — funnels through here, so the site-set is closed
 	// by construction, and it adds zero extra round trips on the hottest
 	// write path; an empty rate table costs ~nothing via the unique
 	// index). Key order: model_raw exact first (raw ids
@@ -208,17 +181,17 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 			WHERE micros BETWEEN -9223372036854775808 AND 9223372036854775807
 		)
 		INSERT INTO usage_events (id, tenant_id, customer_id, meter_id,
-			quantity, properties, idempotency_key, timestamp, origin,
+			quantity, properties, idempotency_key, timestamp,
 			billing_status, plan_id,
 			provider_cost_micros, provider_cost_source)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11,
 			CASE
-				WHEN $10::BIGINT IS NOT NULL THEN $10::BIGINT
+				WHEN $9::BIGINT IS NOT NULL THEN $9::BIGINT
 				WHEN (SELECT COUNT(*) FROM stamp) = 1
 					THEN (SELECT micros FROM stamp)::BIGINT
 			END,
 			CASE
-				WHEN $10::BIGINT IS NOT NULL THEN 'observed'
+				WHEN $9::BIGINT IS NOT NULL THEN 'observed'
 				WHEN $6::jsonb->>'provider' IS NULL
 				  OR $6::jsonb->>'token_type' IS NULL
 				  OR ($6::jsonb->>'model' IS NULL AND $6::jsonb->>'model_raw' IS NULL)
@@ -230,12 +203,12 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 	`, id, tenantID, event.CustomerID, event.MeterID,
 		event.Quantity,
 		props, postgres.NullableString(event.IdempotencyKey),
-		event.Timestamp, origin,
-		// $10: the provider's own cost of this event's tokens, when the
+		event.Timestamp,
+		// $9: the provider's own cost of this event's tokens, when the
 		// caller gave one. Non-NULL wins over both CASEs above; NULL leaves
 		// the provider_cost_rates table to price the event.
 		event.ProviderCostMicros,
-		// $11, $12 — what the door found before the write (Service.flag).
+		// $10, $11 — what the door found before the write (Service.flag).
 		event.BillingStatus, postgres.NullableString(event.PlanID),
 	).Scan(eventDest(&event)...)
 
@@ -697,11 +670,6 @@ func (s propertiesScanner) Scan(src any) error {
 // LIMIT/OFFSET-per-transaction paging, every event ingested mid-export shifted
 // the newest-first window and duplicated the row on a page boundary. A
 // duplicated usage row in a finance CSV reads as usage that did not happen.
-//
-// The SELECT carries `origin`, which List's does not — so the `origin` column
-// in usage-events.csv was always empty, and an operator could not tell an
-// operator BACKFILL from a metered API event in the artifact they reconcile
-// with. The export's columns are its own contract.
 func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(domain.UsageEvent) error) error {
 	return s.StreamForExportFiltered(ctx, tenantID, from, to, ExportFilter{}, fn)
 }
@@ -746,7 +714,7 @@ func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID st
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, tenant_id, customer_id, meter_id,
-			quantity, properties, COALESCE(idempotency_key,''), timestamp, origin,
+			quantity, properties, COALESCE(idempotency_key,''), timestamp,
 			provider_cost_micros, COALESCE(provider_cost_source,'')
 		FROM usage_events
 		`+where+`
@@ -760,7 +728,7 @@ func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID st
 		var e domain.UsageEvent
 		if err := rows.Scan(&e.ID, &e.TenantID, &e.CustomerID, &e.MeterID,
 			&e.Quantity, propertiesScanner{&e.Dimensions},
-			&e.IdempotencyKey, &e.Timestamp, &e.Origin,
+			&e.IdempotencyKey, &e.Timestamp,
 			&e.ProviderCostMicros, &e.ProviderCostSource); err != nil {
 			return err
 		}

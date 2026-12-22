@@ -16,7 +16,7 @@
  * What Hardcount found when the event arrived. It checked the event
  * against the customer's subscriptions, the plans and prices in force,
  * and the invoices already built at that moment. Sent on the answer
- * that wrote the event, and on a replay of a single or backfill call
+ * that wrote the event, and on a replay of `POST /v1/usage-events`
  * with the status stored then; a deduplicated batch row carries none.
  * The event is stored all the same.
  *

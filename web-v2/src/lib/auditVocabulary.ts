@@ -211,10 +211,9 @@ export const DEFAULT_RESOURCE_TYPES = [
   // snake_case form is the one every writer emits now.
   'provider_cost', 'recipe', 'tenant', 'user',
   // 'setting' — tenant settings saves (tenant/settings.go).
-  // 'usage_event' — operator usage backfill (usage/service.go).
-  'setting', 'usage_event',
-  // Only ever appears on export rows.
-  'audit_log',
+  'setting',
+  // Only ever appear on export rows.
+  'usage_event', 'audit_log',
 ]
 
 // The filter's fallback while the account's log is empty or its actions have

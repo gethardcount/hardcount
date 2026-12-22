@@ -3,7 +3,6 @@ package usage
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -67,7 +66,7 @@ func TestUsageAggregate_ClientGoneLogsAtWarn(t *testing.T) {
 // client has disconnected: with context.Canceled.
 type canceledWriteStore struct{ *memStore }
 
-func (canceledWriteStore) IngestAudited(context.Context, string, domain.UsageEvent, func(*sql.Tx, domain.UsageEvent) error) (domain.UsageEvent, error) {
+func (canceledWriteStore) Ingest(context.Context, string, domain.UsageEvent) (domain.UsageEvent, error) {
 	return domain.UsageEvent{}, context.Canceled
 }
 
