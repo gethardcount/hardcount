@@ -968,10 +968,9 @@ func (s *PostgresStore) insertLineItemTx(ctx context.Context, tx *sql.Tx, tenant
 	now := clock.Now(ctx)
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO credit_note_line_items (id, credit_note_id, tenant_id,
-			invoice_line_item_id, description, quantity, unit_amount_cents, amount_cents, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-	`, id, item.CreditNoteID, tenantID, postgres.NullableString(item.InvoiceLineItemID),
-		item.Description, item.Quantity, item.UnitAmountCents, item.AmountCents, now)
+			description, quantity, unit_amount_cents, amount_cents, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+	`, id, item.CreditNoteID, tenantID, item.Description, item.Quantity, item.UnitAmountCents, item.AmountCents, now)
 	if err != nil {
 		return domain.CreditNoteLineItem{}, err
 	}
