@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-23: the circuit breaker is removed; amended 2026-12-23, later: one rule for every interrupted charge)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-22: the circuit breaker is removed; amended 2026-12-22, later: one rule for every interrupted charge)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -432,7 +432,7 @@ same way. A row an earlier release left `unknown` on a paid invoice or a
 draft, if one exists, is now ended with no money moved and no email; the
 reconciler used to list it again on every pass.
 
-## Amendment 2026-12-23: the circuit breaker is removed
+## Amendment 2026-12-22: the circuit breaker is removed
 
 Charges and the reconciler's reads by PaymentIntent went through one circuit
 breaker, shared by every account: after 5 unclear answers in a row within a
@@ -455,7 +455,7 @@ can leave. Each charge leaves at most one: the charge at finalize, one for each
 queued invoice in a billing run, and one for each **Collect payment**. They
 take no money (Risks).
 
-## Amendment 2026-12-23, later: one rule for every interrupted charge
+## Amendment 2026-12-22, later: one rule for every interrupted charge
 
 **`processing` is removed.** A confirm answered with anything but success
 writes nothing: the invoice already says `unknown` on that PaymentIntent. So a

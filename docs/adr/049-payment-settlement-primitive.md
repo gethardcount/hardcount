@@ -1,6 +1,6 @@
 # ADR-049: A single payment-settlement primitive (discover-then-settle)
 
-- Status: Accepted (amended 2026-12-23: `unknown` is the one in-flight status)
+- Status: Accepted (amended 2026-12-22: `unknown` is the one in-flight status)
 - Date: 2026-06-07
 - Relates: ADR-001 (PaymentIntent-only Stripe), ADR-036 (dunning campaigns), ADR-030 (clock-pinned sim-time on financial writes)
 
@@ -131,7 +131,7 @@ What Hardcount does instead:
 
 The operator answers the dispute in Stripe and decides what a loss means: [Card disputes](../ops/runbook/card-disputes.md).
 
-## Amendment 2026-12-23: one status for a charge without a result
+## Amendment 2026-12-22: one status for a charge without a result
 
 `payment_status` no longer has the value `processing`. A charge writes
 `unknown` before its confirm (ADR-137), and a confirm that Stripe answers

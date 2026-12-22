@@ -282,7 +282,7 @@ page, so its invoice email asks the customer to pay as arranged and offers
 the hosted page. An email queued before the upgrade still offers **View &
 pay invoice**.
 
-## Amendment (2026-12-23): no below-minimum invoice email
+## Amendment (2026-12-22): no below-minimum invoice email
 
 The amendment of 2026-12-08 is undone. An amount Stripe refuses as below its
 minimum is now an ordinary refused charge: the invoice is `failed`, with no

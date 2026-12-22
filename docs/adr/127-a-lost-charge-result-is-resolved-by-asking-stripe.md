@@ -1,7 +1,7 @@
 # ADR-127: A lost charge result is resolved by asking Stripe before anything irreversible
 
 **Date:** 2026-10-19
-**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137; amended 2026-12-07: void or a recorded payment is the exit; amended 2026-12-15: an ended hold is free, and the stale-hold sweep is gone; amended 2026-12-23: `unknown` is the one in-flight status)
+**Status:** Accepted (amended 2026-10-20; amended 2026-10-23: a written-off park keeps its hold when Stripe refuses; amended 2026-10-29: a park keeps one attempt row and its hold; amended 2026-11-10: ADR-137; amended 2026-12-07: void or a recorded payment is the exit; amended 2026-12-15: an ended hold is free, and the stale-hold sweep is gone; amended 2026-12-22: `unknown` is the one in-flight status)
 **Supersedes:** [ADR-106](106-charge-intent-ledger.md) (the charge-intent
 ledger, parked since 2026-07-31), and since the 2026-10-20 amendment
 [ADR-108](108-parked-invoices-search-and-adopt.md) (the Stripe Search sweep). PR #1291 drafted a second record-based
@@ -634,7 +634,7 @@ the sweep that clears it and on its timing (R6), and the amendment of
 sweep are unchanged". The sweep's tests went with it. Its cases that still
 hold are claim tests now: `payment/interrupted_charge_integration_test.go`.
 
-## Amendment 2026-12-23: `unknown` is the one in-flight status
+## Amendment 2026-12-22: `unknown` is the one in-flight status
 
 `processing` is removed (ADR-049's amendment of the same day). Where a table or
 a paragraph above puts a processing payment on the invoice as `processing`, or
