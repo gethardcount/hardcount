@@ -994,7 +994,7 @@ func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 // failOn-th Get.
 func flakySvc(r *outsideRig, failOn int32) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(r.h.db)
-	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore, failOn: failOn}, r.cards, creditGranterAdapter{r.h.creditSvc})
+	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore, failOn: failOn}, r.cards, r.h.creditSvc)
 	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
 	svc.SetUnbilledUsageReader(r.unbilled)
 	svc.SetStripeRefundRecording(cnStore, r.h.invStore, webhook.NewOutboxStore(r.h.db))

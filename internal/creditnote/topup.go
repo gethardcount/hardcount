@@ -33,7 +33,7 @@ import (
 // topupHold is a top-up's grant as a note on it reads it, under the
 // customer's credit lock.
 type topupHold struct {
-	TopupGrant
+	domain.TopupGrant
 	grossPaid int64 // what the top-up was paid
 	unused    int64 // unusedCredit at the note's instant
 }
@@ -75,7 +75,7 @@ func (s *Service) readTopupHoldTx(ctx context.Context, tx *sql.Tx, tenantID stri
 // are) and is what was paid for the credit, tax included: a note's cash is a
 // share of it, and the note carries the top-up's tax on that share
 // (splitNote).
-func newTopupHold(inv domain.Invoice, g TopupGrant, spendable, unbilledCents int64) topupHold {
+func newTopupHold(inv domain.Invoice, g domain.TopupGrant, spendable, unbilledCents int64) topupHold {
 	return topupHold{TopupGrant: g, grossPaid: inv.TotalAmountCents, unused: unusedCredit(g, spendable, unbilledCents)}
 }
 

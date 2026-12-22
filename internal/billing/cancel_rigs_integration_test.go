@@ -144,7 +144,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	invStore := invoice.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(db))
-	cnSvc := creditnote.NewService(creditnote.NewPostgresStore(db), invStore, nil, &cnGrantAdapter{creditSvc})
+	cnSvc := creditnote.NewService(creditnote.NewPostgresStore(db), invStore, nil, creditSvc)
 	cnSvc.SetNumberGenerator(settings)
 	if o.taxRate > 0 {
 		if _, err := settings.Update(ctx, tenantID, func(ts *domain.TenantSettings) error {

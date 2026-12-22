@@ -368,7 +368,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 		{"the Stripe refund recorder, holding the invoice row", false, true, func(t *testing.T, inv domain.Invoice, pi string) (func(), *run) {
 			p := newPause()
 			cnStore := creditnote.NewPostgresStore(r.h.db)
-			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, creditGranterAdapter{r.h.creditSvc})
+			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, r.h.creditSvc)
 			svc.SetNumberGenerator(r.settings)
 			svc.SetStripeRefundRecording(cnStore, r.h.invStore, nopOutboxWriter{})
 			w := start(r.ctx, r.recorder(svc, pi))

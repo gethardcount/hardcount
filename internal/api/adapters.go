@@ -213,29 +213,6 @@ func (a *invoiceWriterAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context,
 	return a.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 }
 
-// creditGrantAdapter implements creditnote.CreditGranter over credit.Service.
-type creditGrantAdapter struct {
-	svc *credit.Service
-}
-
-// LockTopupGrantAndBalanceTx and TakeBackForTopupNoteTx (below) pass
-// a note on a top-up to credit.Service, on the credit note's transaction: the
-// note reads the grant and the customer's balance, then takes back the credit
-// it paid for (ADR-080).
-func (a *creditGrantAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-
-func (a *creditGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-
-func (a *creditGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
-	return a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
-}
-
 // unbilledUsageAdapter implements creditnote.UnbilledUsageReader over the
 // billing engine's live credit figure: the usage no invoice has billed yet,
 // per currency, which an unused credit refund counts as credit already used.

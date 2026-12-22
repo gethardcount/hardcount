@@ -227,7 +227,8 @@ const (
 	refundNotMadeLog = "stripe did not run the refund request (no Stripe credentials could be read, or Stripe refused the API key); the credit note's refund is 'unknown' until Retry refund sends it again"
 )
 
-// CreditGranter is the credit ledger as a note on a top-up uses it.
+// CreditGranter is the credit ledger as a note on a top-up uses it:
+// credit.Service.
 type CreditGranter interface {
 	// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the
 	// top-up funded and the customer's spendable balance in its currency at
@@ -235,25 +236,11 @@ type CreditGranter interface {
 	// TakeBackForTopupNoteTx takes `slice` of the grant back for a note
 	// on the top-up, bumps K, names the note in the ledger entry, and queues
 	// credit.commit_retired, in the same tx.
-	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)
+	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error)
 	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error
 	// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with
 	// no lock, for display (UnusedCredit) and the refund's preview.
-	TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)
-}
-
-// TopupGrant is a top-up's grant as a note on the top-up reads it, at the
-// note's instant (credit.TopupGrant).
-type TopupGrant struct {
-	GrantID               string
-	GrantedCents          int64 // G
-	TakenBackByNotesCents int64 // K, the credit every note on the top-up took back
-	// LiveRemainingCents is what is left of the grant, 0 once past its
-	// expires_at, swept or not.
-	LiveRemainingCents int64
-	// PendingDraw is the oldest issued invoice of the customer still to draw
-	// on the grant, nil when none is.
-	PendingDraw *domain.PendingCreditDraw
+	TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error)
 }
 
 // TaxReverser issues a reversal of the invoice's committed tax transaction.
@@ -918,7 +905,7 @@ const unusedCreditRefundReason = "Unused prepaid credit refunded"
 // neither is credit already used. An invoice already issued that has not
 // drawn its credit yet would make the figure high, so the refund refuses
 // while one is pending (TopupGrant.PendingDraw) instead of subtracting it.
-func unusedCredit(g TopupGrant, spendableCents, unbilledCents int64) int64 {
+func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int64 {
 	return min(g.LiveRemainingCents, max(spendableCents-unbilledCents, 0))
 }
 

@@ -91,6 +91,20 @@ type PendingCreditDraw struct {
 	Timezone      string
 }
 
+// TopupGrant is a top-up's grant as a credit note on the top-up reads it, at
+// the note's instant.
+type TopupGrant struct {
+	GrantID               string
+	GrantedCents          int64 // G
+	TakenBackByNotesCents int64 // K, the credit every note on the top-up took back
+	// LiveRemainingCents is what is left of the grant at the instant, 0 once
+	// it is past its expires_at, swept or not.
+	LiveRemainingCents int64
+	// PendingDraw is the oldest issued invoice of the customer still to draw
+	// on the grant (CreditDrawPendingInvoiceSQL), nil when none is.
+	PendingDraw *PendingCreditDraw
+}
+
 // CreditDrawPendingInvoiceSQL selects the oldest invoice that holds case (ii)
 // of CreditDrawOwedSQL for the grant row aliased g, as the columns of
 // PendingCreditDraw in order: its number, status, billing period and time

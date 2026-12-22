@@ -24,25 +24,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
-// creditGranterAdapter mirrors the api-package creditGrantAdapter for the
-// ADR-080 take-back pair (the production adapter is package-private).
-type creditGranterAdapter struct{ svc *credit.Service }
-
-func (a creditGranterAdapter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-func (a creditGranterAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (creditnote.TopupGrant, int64, bool, error) {
-	g, spendable, found, err := a.svc.TopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
-	return creditnote.TopupGrant(g), spendable, found, err
-}
-func (a creditGranterAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) error {
-	return a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
-}
-
 // newUnusedCreditRefundCNService wires the real creditnote service against
 // the harness's stores — the production seam set (numbers from tenant
-// settings, credit granter through the adapter, no Stripe refunder: the
+// settings, the credit service, no Stripe refunder: the
 // migration-month commits are offline-paid, so the out_of_band channel is
 // the default and no external refund leg fires).
 func newUnusedCreditRefundCNService(h *commitHarness) *creditnote.Service {
@@ -55,7 +39,7 @@ func newUnusedCreditRefundCNService(h *commitHarness) *creditnote.Service {
 // some.
 func newCardUnusedCreditRefundService(h *commitHarness, refunds creditnote.Refunder) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(h.db)
-	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, creditGranterAdapter{h.creditSvc})
+	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, h.creditSvc)
 	cnSvc.SetNumberGenerator(tenant.NewSettingsStore(h.db))
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{})
 	cnSvc.SetStripeRefundRecording(cnStore, h.invStore, webhook.NewOutboxStore(h.db))

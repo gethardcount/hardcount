@@ -396,11 +396,11 @@ type fakeCreditGranter struct{}
 
 // An unused credit refund is proven on real Postgres; the unit double holds
 // no commit grant.
-func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
-	return TopupGrant{}, 0, false, nil
+func (f *fakeCreditGranter) TopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (domain.TopupGrant, int64, bool, error) {
+	return domain.TopupGrant{}, 0, false, nil
 }
-func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (TopupGrant, int64, bool, error) {
-	return TopupGrant{}, 0, false, nil
+func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx, string, string, time.Time) (domain.TopupGrant, int64, bool, error) {
+	return domain.TopupGrant{}, 0, false, nil
 }
 
 func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) error {

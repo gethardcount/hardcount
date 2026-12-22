@@ -255,33 +255,19 @@ func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenant
 	return s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
 }
 
-// TopupGrant is a top-up's grant as a note on the top-up reads it, at the
-// note's instant.
-type TopupGrant struct {
-	GrantID               string
-	GrantedCents          int64 // G
-	TakenBackByNotesCents int64 // K, the credit every note on the top-up took back
-	// LiveRemainingCents is what is left of the grant at the instant, 0 once
-	// it is past its expires_at, swept or not.
-	LiveRemainingCents int64
-	// PendingDraw is the oldest issued invoice of the customer still to draw
-	// on the grant (domain.CreditDrawPendingInvoiceSQL), nil when none is.
-	PendingDraw *domain.PendingCreditDraw
-}
-
 // LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the top-up
 // invoiceID funded and the customer's spendable balance in its currency,
 // both at `at`, under the customer's credit lock. The figures stay as read
 // until the tx commits, because every ledger writer takes that lock first.
 // found=false when the invoice funded no grant.
-func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error) {
+func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error) {
 	st, found, err := s.store.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
-		return TopupGrant{}, 0, found, err
+		return domain.TopupGrant{}, 0, found, err
 	}
 	spendable, err := s.store.GetSpendableBalanceTx(ctx, tx, tenantID, st.CustomerID, at)
 	if err != nil {
-		return TopupGrant{}, 0, false, fmt.Errorf("read the spendable balance under the top-up's grant: %w", err)
+		return domain.TopupGrant{}, 0, false, fmt.Errorf("read the spendable balance under the top-up's grant: %w", err)
 	}
 	return topupGrant(st), spendable[st.Currency], true, nil
 }
@@ -289,17 +275,17 @@ func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, te
 // TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with no
 // lock, for display and the refund's preview
 // (PostgresStore.ReadTopupGrantAndBalanceTx).
-func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (TopupGrant, int64, bool, error) {
+func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (domain.TopupGrant, int64, bool, error) {
 	st, spendable, found, err := s.store.ReadTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
-		return TopupGrant{}, 0, found, err
+		return domain.TopupGrant{}, 0, found, err
 	}
 	return topupGrant(st), spendable, true, nil
 }
 
 // topupGrant is the grant's state as a note on its top-up reads it.
-func topupGrant(st commitGrantState) TopupGrant {
-	g := TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDraw: st.PendingDraw}
+func topupGrant(st commitGrantState) domain.TopupGrant {
+	g := domain.TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDraw: st.PendingDraw}
 	if st.Live {
 		g.LiveRemainingCents = st.Remaining()
 	}
