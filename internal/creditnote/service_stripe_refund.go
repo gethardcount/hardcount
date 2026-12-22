@@ -242,17 +242,14 @@ func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.S
 			if row, err = s.store.UpdateStripeRefundSnapshotTx(ctx, tx, row.ID, snap); err != nil {
 				return domain.StripeRefundRecordResult{}, err
 			}
-			res.Applied = true
 		}
 		res.Refund = &row
 	}
 	if noteHolds {
 		res.CreditNoteID = held.ID
-		flipped, _, err := s.applyNoteRefundStatusTx(ctx, tx, snap.StripeRefundID, snap.Status.CreditNoteRefundStatus(), snap.FailureReason)
-		if err != nil {
+		if _, err := s.applyNoteRefundStatusTx(ctx, tx, snap.StripeRefundID, snap.Status.CreditNoteRefundStatus(), snap.FailureReason); err != nil {
 			return domain.StripeRefundRecordResult{}, err
 		}
-		res.Applied = res.Applied || flipped
 	}
 	return res, nil
 }
@@ -265,7 +262,7 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 	if err != nil {
 		return domain.StripeRefundRecordResult{}, err
 	}
-	return domain.StripeRefundRecordResult{Refund: &rec, Applied: true}, nil
+	return domain.StripeRefundRecordResult{Refund: &rec}, nil
 }
 
 // decideAndRecord decides a refund (decideStripeRefund) and writes the
@@ -344,7 +341,7 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 			return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 		}
 	}
-	return domain.StripeRefundRecordResult{Refund: &rec, CreditNoteID: cn.ID, Recorded: true, Applied: true}, cn, nil
+	return domain.StripeRefundRecordResult{Refund: &rec, CreditNoteID: cn.ID}, cn, nil
 }
 
 // stripeRefundDecision is what decideStripeRefund picked for a refund whose
@@ -567,10 +564,10 @@ func errUsageUnread(err error) error {
 // stripeRefundID as domain.RefundMove allows for MoveByEvent, on tx, and
 // writes its audit row only when the status moved: a repeated or late event
 // writes none. found is false when no note holds the refund id.
-func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus, failureReason string) (flipped, found bool, err error) {
+func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus, failureReason string) (found bool, err error) {
 	cn, flipped, found, err := s.store.ApplyRefundWebhookStatusTx(ctx, tx, stripeRefundID, status)
 	if err != nil {
-		return false, false, fmt.Errorf("apply refund status: %w", err)
+		return false, fmt.Errorf("apply refund status: %w", err)
 	}
 	if flipped {
 		if err := s.auditNoteTx(ctx, tx, domain.AuditActionUpdate, cn, withoutEmpty(map[string]any{
@@ -581,10 +578,10 @@ func (s *Service) applyNoteRefundStatusTx(ctx context.Context, tx *sql.Tx, strip
 			"customer_id":             cn.CustomerID,
 			"provider_failure_reason": failureReason,
 		})); err != nil {
-			return false, false, fmt.Errorf("audit emission: %w", err)
+			return false, fmt.Errorf("audit emission: %w", err)
 		}
 	}
-	return flipped, found, nil
+	return found, nil
 }
 
 // maxDismissNoteLen bounds the operator's note on a dismissed refund.

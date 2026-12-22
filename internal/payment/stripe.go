@@ -1812,8 +1812,7 @@ func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, even
 	if err != nil {
 		return fmt.Errorf("%s: record refund %s: %w", event.EventType, refundID, err)
 	}
-	attrs := []any{"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "status", status,
-		"recorded", res.Recorded, "applied", res.Applied, "credit_note_id", res.CreditNoteID}
+	attrs := []any{"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "status", status, "credit_note_id", res.CreditNoteID}
 	if res.Refund != nil {
 		attrs = append(attrs, "invoice_id", res.Refund.InvoiceID, "outcome", string(res.Refund.Outcome),
 			"review_reason", string(res.Refund.ReviewReason))

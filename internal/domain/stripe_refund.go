@@ -247,7 +247,8 @@ func (r InvoiceStripeRefund) SupersededBy(s StripeRefundSnapshot) bool {
 	return s.Status.stage() > r.Status.stage()
 }
 
-// StripeRefundRecordResult says what one refund snapshot did.
+// StripeRefundRecordResult is a refund as Hardcount holds it after one
+// snapshot of it.
 type StripeRefundRecordResult struct {
 	// Refund is the row, nil when a credit note already held the refund and
 	// no row exists (Hardcount's own refund from before refunds carried
@@ -255,13 +256,6 @@ type StripeRefundRecordResult struct {
 	Refund *InvoiceStripeRefund
 	// CreditNoteID is the credit note that holds the refund, if any.
 	CreditNoteID string
-	// Recorded: this snapshot decided the refund's outcome. The row was
-	// written (inserted, or its awaiting row decided) and
-	// payment.refunded_in_stripe queued with it.
-	Recorded bool
-	// Applied: the snapshot changed something (the row or a credit note's
-	// refund status). False for a redelivery or an older event.
-	Applied bool
 }
 
 // StripeRefundFacts is a refund as a read from Stripe returns it, for the

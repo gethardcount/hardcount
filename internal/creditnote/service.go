@@ -1992,7 +1992,7 @@ func (s *Service) ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefund
 		return err
 	}
 	defer postgres.Rollback(tx)
-	_, found, err := s.applyNoteRefundStatusTx(ctx, tx, stripeRefundID, status, failureReason)
+	found, err := s.applyNoteRefundStatusTx(ctx, tx, stripeRefundID, status, failureReason)
 	if err != nil {
 		return err
 	}

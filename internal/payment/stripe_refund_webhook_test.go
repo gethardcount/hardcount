@@ -27,7 +27,7 @@ func (f *fakeExternalRefunds) RecordStripeRefund(_ context.Context, _ string, s 
 	if f.err != nil {
 		return domain.StripeRefundRecordResult{}, f.err
 	}
-	return domain.StripeRefundRecordResult{Recorded: true, Applied: true}, nil
+	return domain.StripeRefundRecordResult{}, nil
 }
 
 // refundRaw is a refund event body: data.object is a Stripe Refund

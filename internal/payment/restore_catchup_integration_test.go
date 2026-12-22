@@ -251,7 +251,7 @@ func (r *refundBook) RecordStripeRefund(ctx context.Context, tenantID string, sn
 	r.mu.Lock()
 	r.recorded = append(r.recorded, snap.StripeRefundID)
 	r.mu.Unlock()
-	return domain.StripeRefundRecordResult{Recorded: true}, nil
+	return domain.StripeRefundRecordResult{}, nil
 }
 
 func (r *refundBook) ApplyRefundWebhook(context.Context, string, string, domain.RefundStatus, string) error {
