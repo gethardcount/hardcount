@@ -118,38 +118,22 @@ The status tells you where the dispute is:
      and the credit taken back. When the bank returned more than the
      payment had left, an earlier refund already gave the rest back, and
      the notice says how much the customer has been paid twice: bill them
-     again or record the loss in your own books. It is critical while the note is not written
-     yet. That happens when Hardcount could not read the customer's usage
-     not invoiced yet as the loss arrived, or when the top-up became paid
-     while the loss was being recorded (the log line `lost dispute on a
-     top-up recorded without its credit note`). Until it is written, a
-     refund of the top-up's unused credit answers `409`
-     `dispute_loss_unrecorded`. Write it then:
-
-     ```bash
-     curl -s -X POST "$API/v1/invoices/$INVOICE_ID/disputes/$DISPUTE_ID/record-loss" \
-       -H "Authorization: Bearer $KEY" -H "Idempotency-Key: record-loss-$DISPUTE_ID"
-     ```
-
-     **You see:** the dispute, with `credit_note_id` set. `$DISPUTE_ID` is
-     the dispute's `id` (`hc_dsp_…`) from the disputes list. A `409` says
-     why it does not apply: the dispute is not lost, its loss is already
-     recorded, it is in another currency, or the credit notes and refunds
-     already return all of the payment. A `503`
-     `unbilled_usage_unavailable` means the usage still could not be read
-     and nothing was written: send the same request again. The cause is in
-     the server log, on the line `request refused as unavailable; the
-     client may send it again` with `resource` `dispute`.
+     again or record the loss in your own books.
+   - **The loss is recorded with its note or not at all.** While Hardcount
+     cannot write the note, because it could not read the customer's usage
+     not invoiced yet or has not recorded the top-up's payment, it records
+     nothing and answers Stripe with an error, so Stripe sends the event
+     again. Until then the invoice shows the dispute as it was. See
+     [A top-up's loss is not recorded](#a-top-ups-loss-is-not-recorded).
    - **A dispute in another currency** writes no note, and the notice says
      so. To take back the credit the payment bought, refund the unused
-     credit (`POST /v1/invoices/{id}/unused-credit/refund`) with its money
-     as `out_of_band_amount_cents`, since the bank returned it.
+     credit (`POST /v1/invoices/{id}/unused-credit/refund`) with
+     `paid_out_of_band` true, since the bank returned the money.
    - **After a partial loss,** a refund of unused credit can still return
      what the credit notes leave, but nothing more can go back to the card:
-     a refund to the card answers `422` and says to send the money as
-     `out_of_band_amount_cents` if you pay it back another way. Hardcount
-     does not pick that for you, because it records no payment nobody
-     stated.
+     a refund to the card answers `422` and says to send
+     `paid_out_of_band` if you pay it back another way. Hardcount does not
+     pick that for you, because it records no payment nobody stated.
 
    **If the invoice also shows "Payment needs review"** (for example, a
    second payment), the notice names the payment the bank took back. Check
@@ -164,8 +148,7 @@ The status tells you where the dispute is:
 5. **If a lost dispute later turns into a win** (Stripe calls it a late
    win), Stripe returns the money to your balance, the disputes list shows
    `won` and the lost notice goes away. On a top-up, the loss's credit note
-   stands and the credit it took back stays taken back, and an Info notice
-   (`dispute_won_after_loss`) says what to do. If the customer
+   stands and the credit it took back stays taken back. If the customer
    keeps that credit, sell it to them again: create a top-up for the money
    the bank returned and the credit it bought
    ([Sell prepaid credit](../../guides/sell-prepaid-credit.md)), then
@@ -176,6 +159,36 @@ The status tells you where the dispute is:
    top-up, undo the loss in your own books. If you billed the customer again and they paid,
    they have now paid twice: refund that invoice in Stripe, which Hardcount
    records as a credit note.
+
+## A top-up's loss is not recorded
+
+The log line `webhook processing failed` with `record the loss of dispute
+du_… on top-up hc_inv_… with its credit note` names the dispute, the invoice
+and the cause.
+
+The notice "no credit note records this loss" is another case: the loss is
+saved, but with no note. A refund of the payment was still pending, so nothing
+was left to record, and it failed afterwards. Or v0.15.0 or earlier saved the
+loss without its note. Go to step 3. The notice stays afterwards. When only
+part of the payment was pending, the loss's note is short by that part, with
+no such notice: take back the credit that part paid for the same way.
+
+1. **Fix the cause.** Stripe sends the event again for up to three days, and
+   the first delivery that works records the loss and takes the credit back.
+2. **If Stripe has stopped sending it,** resend the event from Stripe:
+   choose **Resend** on the dispute's `charge.dispute.closed` event in the
+   Stripe dashboard, or run `stripe events resend`
+   ([as for a refund](refund-made-in-stripe.md)).
+3. **If the event can no longer be sent,** a restore's catch-up acknowledged
+   it, or the notice shows, take the credit back by hand:
+   - Remove it with `POST /v1/credits/adjust`, a negative `amount_cents` and
+     a `description` that names the dispute. Remove no more than what is left
+     of the top-up's credit less the usage not invoiced yet, and no more than
+     the bank's money paid for. It may come out of the customer's other
+     credit first: promotional credit, then the credit that expires soonest.
+   - Record the loss in your own books: no credit note records it.
+   - Make no refund of that top-up's unused credit afterwards. Hardcount does
+     not count the money the bank returned, and could pay it back again.
 
 ## Verify
 

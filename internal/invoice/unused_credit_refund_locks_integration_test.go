@@ -25,8 +25,7 @@ import (
 // drawdown, the expiry sweep, a top-up's payment and another unused credit
 // refund share their locks. Each writer is held inside its locks while a note
 // is written, and the note's writer is held at its last lock (the number row)
-// while each runs; so are record-loss and the operator's create, which write such
-// notes too. Nothing may deadlock or time out, and a writer that shares no
+// while each runs; so is the operator's create, which writes such notes too. Nothing may deadlock or time out, and a writer that shares no
 // lock with the refund must not wait for it.
 
 // pause holds a writer at one step until the test lets it go.
@@ -216,25 +215,6 @@ func (r *lockRig) loss(store *invoice.PostgresStore, pi string) func(context.Con
 		})
 		return err
 	}
-}
-
-// unrecordedLoss records a lost dispute of 10.00 on the payment without its
-// note (the usage not invoiced yet could not be read), and returns its id,
-// for record-loss to write the note.
-func (r *lockRig) unrecordedLoss(t *testing.T, inv domain.Invoice, pi string) string {
-	t.Helper()
-	svc := newCardUnusedCreditRefundService(r.h, r.refunds)
-	failing := &switchableUnbilled{}
-	failing.fail.Store(true)
-	svc.SetUnbilledUsageReader(failing)
-	if err := r.loss(r.lossStore(svc), pi)(r.ctx); err != nil {
-		t.Fatalf("loss without its note: %v", err)
-	}
-	ds, err := r.h.invStore.ListDisputesByInvoice(r.ctx, r.h.tenantID, inv.ID)
-	if err != nil || len(ds) != 1 || ds[0].CreditNoteID != "" {
-		t.Fatalf("disputes %+v, %v; want one loss without its note", ds, err)
-	}
-	return ds[0].ID
 }
 
 // flaggedRefund records a refund made in Stripe of 1.00 of the payment that
@@ -495,7 +475,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 		})
 	}
 
-	// The two recorders, record-loss and the operator's create writing a note
+	// The two recorders and the operator's create writing a note
 	// on a top-up, against the writers that share its locks: each writer
 	// held while one runs, then it held at its number row while each writer
 	// runs. Each takes the customer's credit lock before the number row, as
@@ -504,8 +484,8 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 	// number row.
 	recorders := []struct {
 		name string
-		// prepare readies the top-up before any writer is held: the loss
-		// record-loss writes, the refund the operator's create records.
+		// prepare readies the top-up before any writer is held: the refund
+		// the operator's create records.
 		prepare func(t *testing.T, inv domain.Invoice, pi string) string
 		// note writes the note on the top-up paid by pi; held, it holds
 		// after its number row.
@@ -522,16 +502,6 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 				return r.loss(r.h.invStore, pi)
 			}
 			return r.loss(r.lossStore(r.pausedUnusedCreditRefund(held)), pi)
-		}},
-		{"record-loss", r.unrecordedLoss, func(held *pause, inv domain.Invoice, _, disputeID string) func(context.Context) error {
-			store := r.h.invStore
-			if held != nil {
-				store = r.lossStore(r.pausedUnusedCreditRefund(held))
-			}
-			return func(ctx context.Context) error {
-				_, err := store.RecordDisputeLoss(ctx, r.h.tenantID, inv.ID, disputeID)
-				return err
-			}
 		}},
 		{"the linked create", func(t *testing.T, _ domain.Invoice, pi string) string { return r.flaggedRefund(t, pi) },
 			func(held *pause, inv domain.Invoice, pi, re string) func(context.Context) error {
@@ -584,8 +554,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 				return r.unusedCreditRefundOf(r.cnSvc, other.ID)
 			}},
 			// After a loss nothing more goes to the card, and a flagged refund
-			// or a loss without its note stops the refund, so this one may be
-			// refused, under the same locks.
+			// stops the refund, so this one may be refused, under the same locks.
 			{"an unused credit refund of the same top-up", func(t *testing.T, inv domain.Invoice) func(context.Context) error {
 				return refusalIsAnEnd(r.unusedCreditRefundOf(r.cnSvc, inv.ID))
 			}},

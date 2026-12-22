@@ -82,9 +82,9 @@ func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 
 // DisputeLossRecorder writes the credit note that records a lost dispute on
 // a top-up's own payment, on the dispute recorder's transaction
-// (RecordStripeDispute, RecordDisputeLoss): money returned by the customer's
-// bank, taking back the unused credit it paid for. UnbilledUsageCents reads
-// the customer's usage not invoiced yet, before the transaction.
+// (RecordStripeDispute): money returned by the customer's bank, taking back
+// the unused credit it paid for. UnbilledUsageCents reads the customer's usage
+// not invoiced yet, before the transaction.
 // TakeBackForLostDisputeTx returns the note's id, or "" when the payment's
 // credit notes already return all of it. Satisfied by *creditnote.Service;
 // declared consumer-side so the invoice store needs no creditnote import.
@@ -3711,21 +3711,10 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		idx++
 	case AttentionOutsideReturnUnrecorded:
 		// A refund made in Stripe counts while it is flagged, whatever the
-		// reason: no note records it. A lost dispute
-		// counts while record-loss can still write its note: the invoice's
-		// documents leave room. This is creditnote's documentsRoom written out
-		// in SQL (the invoice's total, less the notes not voided, less the
-		// refunds made in Stripe that no note holds): a change to one is a
-		// change to the other.
-		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND (
-			EXISTS (SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
-			  AND r.outcome = 'needs_review')
-			OR EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.invoice_id = invoices.id
-			  AND d.stripe_payment_intent_id = invoices.stripe_payment_intent_id
-			  AND d.status = 'lost' AND d.credit_note_id IS NULL AND upper(d.currency) = upper(invoices.currency)
-			  AND invoices.total_amount_cents
-			    - (SELECT COALESCE(SUM(n.total_cents), 0) FROM credit_notes n WHERE n.invoice_id = invoices.id AND n.status <> 'voided')
-			    - (SELECT c.stripe_cents FROM (SELECT `+domain.CardRefundsSQL("invoices", "NULL")+`) c) > 0)))`)
+		// reason: no note records it.
+		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND EXISTS (
+			SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
+			  AND r.outcome = 'needs_review'))`)
 	}
 	if len(f.IDs) > 0 {
 		// ids=... filter — same shape as customer.ListFilter.IDs.

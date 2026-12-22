@@ -26,11 +26,10 @@ const REASON_LABELS: Record<string, string> = {
   // A refund made in the Stripe dashboard that Hardcount did not record
   // (ADR-134): the operator records it, attaches it or dismisses it.
   refunded_in_stripe: 'Refunded in Stripe',
-  // A chargeback open on a top-up's payment, a dispute the customer's bank
-  // won, and a lost one Stripe later recorded as won.
+  // A chargeback open on a top-up's payment, and a dispute the customer's bank
+  // won.
   dispute_open: 'Payment disputed',
   dispute_lost: 'Dispute lost',
-  dispute_won_after_loss: 'Dispute won after loss',
 }
 
 // attentionFilterLabel names the invoice list's attention filter
@@ -39,7 +38,7 @@ const REASON_LABELS: Record<string, string> = {
 export function attentionFilterLabel(value: string): string | null {
   switch (value) {
     case 'dispute_open': return 'Top-up payment disputed'
-    case 'outside_return_unrecorded': return 'Refund or lost dispute not recorded'
+    case 'outside_return_unrecorded': return 'Refund made in Stripe not recorded'
     default: return null
   }
 }

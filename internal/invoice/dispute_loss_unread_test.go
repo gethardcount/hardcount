@@ -3,6 +3,7 @@ package invoice
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -20,23 +21,41 @@ func (c *takeBackCounter) TakeBackForLostDisputeTx(context.Context, *sql.Tx, str
 	return "", nil
 }
 
-// TestRecordLossTx_UnreadUsageWritesNoNote: a lost dispute on a paid top-up
-// is recorded without its credit note when the customer's usage not invoiced
-// yet was never read, as when the read fails. RecordStripeDispute skips that
-// read when the invoice is not yet a paid top-up. The top-up can become paid
-// before the lock.
-func TestRecordLossTx_UnreadUsageWritesNoNote(t *testing.T) {
-	notes := &takeBackCounter{}
-	s := &PostgresStore{}
-	s.SetDisputeLossRecorder(notes)
-	inv := domain.Invoice{ID: "inv_topup", BillingReason: domain.BillingReasonTopup, Status: domain.InvoicePaid,
-		StripePaymentIntentID: "pi_topup", Currency: "USD"}
-	d := domain.InvoiceDispute{StripeDisputeID: "du_topup", StripePaymentIntentID: "pi_topup", Currency: "usd",
-		Status: domain.DisputeLost}
-
-	notRead := lossInput{}
-	got, err := s.recordLossTx(context.Background(), nil, "tenant", inv, d, notRead)
-	if err != nil || got.CreditNoteID != "" || notes.calls != 0 {
-		t.Errorf("recordLossTx = note %q, %v, %d notes asked for; want the loss with no note", got.CreditNoteID, err, notes.calls)
+// TestRecordLossTx_FailsUntilTheNoteCanBeWritten: a loss that takes a
+// top-up's credit back fails while its credit note cannot be written: the
+// usage was not read, or the top-up's payment is not recorded yet. A loss
+// that takes back no credit, and never will, is recorded as it is.
+func TestRecordLossTx_FailsUntilTheNoteCanBeWritten(t *testing.T) {
+	topup := func(status domain.InvoiceStatus) domain.Invoice {
+		return domain.Invoice{ID: "inv_topup", BillingReason: domain.BillingReasonTopup, Status: status,
+			StripePaymentIntentID: "pi_topup", Currency: "USD"}
+	}
+	// The one anomaly an unpaid top-up can hold: its own payment was charged
+	// in another currency, so a dispute on it is in that currency too.
+	mismatched := topup(domain.InvoiceDraft)
+	mismatched.PaymentAnomalyKind, mismatched.PaymentAnomalyPaymentIntentID = domain.EventPaymentCurrencyMismatch, "pi_topup"
+	unread := errors.New("not read")
+	for _, tc := range []struct {
+		name     string
+		inv      domain.Invoice
+		currency string
+		fails    bool
+	}{
+		{"paid, the usage not read", topup(domain.InvoicePaid), "usd", true},
+		{"not paid yet", topup(domain.InvoiceDraft), "usd", true},
+		{"not paid yet, charged and disputed in another currency", mismatched, "eur", false},
+		{"voided", topup(domain.InvoiceVoided), "usd", false},
+		{"not a top-up", domain.Invoice{ID: "inv_one_off", BillingReason: domain.BillingReasonManual, Status: domain.InvoiceFinalized, StripePaymentIntentID: "pi_topup", Currency: "USD"}, "usd", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notes := &takeBackCounter{}
+			s := &PostgresStore{}
+			s.SetDisputeLossRecorder(notes)
+			d := domain.InvoiceDispute{StripeDisputeID: "du_topup", StripePaymentIntentID: "pi_topup", Currency: tc.currency, Status: domain.DisputeLost}
+			got, err := s.recordLossTx(context.Background(), nil, "tenant", tc.inv, d, 0, unread)
+			if (err != nil) != tc.fails || got.CreditNoteID != "" || notes.calls != 0 {
+				t.Errorf("recordLossTx = note %q, %v, %d notes asked for; want an error: %v, and no note", got.CreditNoteID, err, notes.calls, tc.fails)
+			}
+		})
 	}
 }

@@ -20,9 +20,9 @@ export const ATTENTION_LISTS = {
   // these two lines count balances, not customers.
   outOfCredit: { query: 'balance=out', to: '/credits?balance=out' },
   lowOnCredit: { query: 'balance=low', to: '/credits?balance=low' },
-  // Paid top-ups: the bank holds a chargeback on the payment, or money went
-  // back outside Hardcount with no credit note yet. Either way, no credit
-  // note has taken back credit for that money.
+  // Paid top-ups: the bank holds a chargeback on the payment, or a refund was
+  // made in Stripe with no credit note yet. Either way, no credit note has
+  // taken back credit for that money.
   disputedTopups: { query: 'attention=dispute_open', to: '/invoices?attention=dispute_open' },
   unrecordedReturns: { query: 'attention=outside_return_unrecorded', to: '/invoices?attention=outside_return_unrecorded' },
   failed: { query: 'status=finalized&payment_status=failed', to: '/invoices?status=finalized&payment_status=failed' },
@@ -84,7 +84,7 @@ export function homeAttentionLines(c: AttentionCounts): AttentionLine[] {
   if (c.unrecordedReturns) {
     lines.push({
       severity: 'danger',
-      text: `${plural(c.unrecordedReturns, 'top-up has', 'top-ups have')} a refund or lost dispute not recorded yet`,
+      text: `${plural(c.unrecordedReturns, 'top-up has', 'top-ups have')} a refund made in Stripe not recorded yet`,
       to: ATTENTION_LISTS.unrecordedReturns.to,
     })
   }

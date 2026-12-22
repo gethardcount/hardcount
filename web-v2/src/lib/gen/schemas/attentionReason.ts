@@ -76,9 +76,9 @@
  *   record the loss in your own books. On a top-up whose own payment was disputed,
  *   Hardcount records it as a credit note that takes back the unused
  *   credit the money paid for, and the notice is a warning with the
- *   figures; it is critical while that note is not written yet
- *   (`POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss` writes
- *   it). Shown even on paid invoices, which is where disputes land.
+ *   figures. It is critical when no credit note records the loss though
+ *   the payment has money left to return; then take the credit back by
+ *   hand (`POST /v1/credits/adjust`). Shown even on paid invoices, which is where disputes land.
  *   When the invoice also has `payment_anomaly`, that reason stays and
  *   its message asks you to check Stripe before any refund. The
  *   disputes are at `GET /v1/invoices/{id}/disputes`.
@@ -88,11 +88,6 @@
  *   Stripe took, the date to respond by and the unused credit. Pause
  *   the customer's key at your gateway while it is open. It clears
  *   when the dispute closes.
- * - `dispute_won_after_loss`: Stripe recorded a top-up's lost dispute
- *   as won after Hardcount wrote the loss's credit note. Info: the money
- *   is back in your Stripe balance and the credit note stands, so sell
- *   the credit again as a top-up and record its payment as paid outside
- *   Hardcount.
  * - `refunded_in_stripe`: a refund of the invoice's payment was made
  *   in Stripe outside Hardcount, and Hardcount did not record it as a
  *   credit note: the invoice was not paid yet, the currency differs,
@@ -142,7 +137,6 @@ export const AttentionReason = {
   no_payment_method: 'no_payment_method',
   dispute_lost: 'dispute_lost',
   dispute_open: 'dispute_open',
-  dispute_won_after_loss: 'dispute_won_after_loss',
   refunded_in_stripe: 'refunded_in_stripe',
   amount_below_minimum: 'amount_below_minimum',
   paid_from_credit: 'paid_from_credit',

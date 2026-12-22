@@ -648,7 +648,7 @@ func TestE2E_StripeRefund_OverCreditedIsFlaggedAndDismissed(t *testing.T) {
 	const pi = "pi_rf_over"
 	f.pay(invID, pi, 10000).want(t, 200, "pay the top-up")
 	f.call("POST", "/v1/invoices/"+invID+"/unused-credit/refund", map[string]any{
-		"credit_cents": 4000, "refund_amount_cents": 0, "out_of_band_amount_cents": 4000, "reason": "goodwill",
+		"credit_cents": 4000, "paid_out_of_band": true, "reason": "goodwill",
 	}).want(t, 201, "refund out of band")
 
 	created := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()

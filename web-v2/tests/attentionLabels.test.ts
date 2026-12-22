@@ -18,7 +18,6 @@ test('a refund made in Stripe that is not recorded has a label', () => {
 test('the dispute notices have labels', () => {
   assert.equal(attentionReasonLabel('dispute_open', 'payment.dispute_open'), 'Payment disputed')
   assert.equal(attentionReasonLabel('dispute_lost', 'payment.dispute_lost'), 'Dispute lost')
-  assert.equal(attentionReasonLabel('dispute_won_after_loss', 'payment.dispute_won_after_loss'), 'Dispute won after loss')
 })
 
 test('a usage invoice credit does not cover yet has a label', () => {
@@ -68,6 +67,6 @@ test('payment status filter chip reads in words', () => {
 // The invoice list's chip when Home opens it filtered to a kind of attention.
 test('the invoice list names its attention filter', () => {
   assert.equal(attentionFilterLabel('dispute_open'), 'Top-up payment disputed')
-  assert.equal(attentionFilterLabel('outside_return_unrecorded'), 'Refund or lost dispute not recorded')
+  assert.equal(attentionFilterLabel('outside_return_unrecorded'), 'Refund made in Stripe not recorded')
   assert.equal(attentionFilterLabel('something_else'), null)
 })

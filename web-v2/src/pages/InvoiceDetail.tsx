@@ -14,7 +14,6 @@ import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDa
 import { taxReversalText } from '@/lib/creditNoteTax'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
-import { RecordLossAction } from '@/components/RecordLossAction'
 import { CardRefundActions } from '@/components/CardRefundActions'
 import { adjustmentNotes, cardPartState, returnedAnotherWayBadge } from '@/lib/creditNoteRefunds'
 import { canRefundUnusedCredit, refundOutcome } from '@/lib/topupRefund'
@@ -401,7 +400,6 @@ export default function InvoiceDetailPage() {
     },
   })
   const flaggedRefunds = flaggedStripeRefunds(stripeRefundsData?.data)
-  const lossAction = invoice?.attention?.actions?.find(a => a.code === 'record_dispute_loss')
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['invoice', id] })
@@ -936,29 +934,16 @@ export default function InvoiceDetailPage() {
           onCopyPaymentLink={copyPublicLink}
           onRecordPayment={() => setShowRecordPaymentDialog(true)}
           // Record as credit note / Attach / Dismiss for each refund made in
-          // Stripe that Hardcount flagged, and Record the loss for a lost
-          // dispute: the notice's record actions name what they act on.
-          extraActions={flaggedRefunds.length > 0 || lossAction ? (
-            <>
-              {lossAction?.target_id && (
-                <RecordLossAction
-                  invoiceId={invoice.id}
-                  disputeId={lossAction.target_id}
-                  primary={genericActions(invoice.attention?.actions).length === 0}
-                  onChanged={invalidateAll}
-                />
-              )}
-              {flaggedRefunds.length > 0 && (
-                <StripeRefundActions
-                  invoice={invoice}
-                  refunds={flaggedRefunds}
-                  creditNotes={allCreditNotes}
-                  noticeActions={invoice.attention?.actions ?? []}
-                  primary={genericActions(invoice.attention?.actions).length === 0 && !lossAction}
-                  onChanged={invalidateAll}
-                />
-              )}
-            </>
+          // Stripe that Hardcount flagged.
+          extraActions={flaggedRefunds.length > 0 ? (
+            <StripeRefundActions
+              invoice={invoice}
+              refunds={flaggedRefunds}
+              creditNotes={allCreditNotes}
+              noticeActions={invoice.attention?.actions ?? []}
+              primary={genericActions(invoice.attention?.actions).length === 0}
+              onChanged={invalidateAll}
+            />
           ) : undefined}
           acting={acting}
           charging={collectMutation.isPending}

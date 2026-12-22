@@ -151,11 +151,11 @@ func (h *Handler) PreviewUnusedCreditRefund(w http.ResponseWriter, r *http.Reque
 // credit, or all_unused_credit, and where the cash goes. The path names the
 // top-up, so a body with invoice_id gets the unknown-field 422.
 type UnusedCreditRefundRequest struct {
-	Reason               string `json:"reason"`
-	CreditCents          int64  `json:"credit_cents"`
-	AllUnusedCredit      bool   `json:"all_unused_credit"`
-	RefundAmountCents    *int64 `json:"refund_amount_cents,omitempty"`
-	OutOfBandAmountCents *int64 `json:"out_of_band_amount_cents,omitempty"`
+	Reason          string `json:"reason"`
+	CreditCents     int64  `json:"credit_cents"`
+	AllUnusedCredit bool   `json:"all_unused_credit"`
+	// PaidOutOfBand: the operator pays the cash back outside Stripe.
+	PaidOutOfBand bool `json:"paid_out_of_band"`
 }
 
 // RefundUnusedCredit refunds a paid top-up's unused credit with a credit note
@@ -176,12 +176,11 @@ func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cn, err := h.svc.RefundUnusedCredit(r.Context(), tenantID, UnusedCreditRefundInput{
-		InvoiceID:            chi.URLParam(r, "id"),
-		CreditCents:          body.CreditCents,
-		AllUnusedCredit:      body.AllUnusedCredit,
-		Reason:               body.Reason,
-		RefundAmountCents:    body.RefundAmountCents,
-		OutOfBandAmountCents: body.OutOfBandAmountCents,
+		InvoiceID:       chi.URLParam(r, "id"),
+		CreditCents:     body.CreditCents,
+		AllUnusedCredit: body.AllUnusedCredit,
+		Reason:          body.Reason,
+		PaidOutOfBand:   body.PaidOutOfBand,
 	})
 	if err != nil {
 		respond.FromError(w, r, err, "invoice")

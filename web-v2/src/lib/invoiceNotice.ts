@@ -147,13 +147,12 @@ export function sendConfirm(o: {
   }
 }
 
-// The record actions name a refund made in Stripe or a lost dispute that the
-// notice's own buttons act on (StripeRefundActions draws the refunds'). The
-// generic action row leaves them out, so no button shows twice or disabled.
-const OWN_BUTTON_ACTIONS = new Set(['record_stripe_refund', 'record_dispute_loss'])
+// record_stripe_refund names a refund made in Stripe that the notice's own
+// buttons act on (StripeRefundActions). The generic action row leaves it out,
+// so no button shows twice or disabled.
 
 export function genericActions<T extends { code: string }>(actions: readonly T[] | undefined | null): T[] {
-  return (actions ?? []).filter(a => !OWN_BUTTON_ACTIONS.has(a.code))
+  return (actions ?? []).filter(a => a.code !== 'record_stripe_refund')
 }
 
 // dueByShown: the notice's "Due by" line, except on an open chargeback,

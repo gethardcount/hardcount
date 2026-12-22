@@ -28,10 +28,6 @@ func (f fakeDisputeReader) NoticeDisputesByInvoices(_ context.Context, _ string,
 	return out, nil
 }
 
-func (f fakeDisputeReader) RecordDisputeLoss(context.Context, string, string, string) (domain.InvoiceDispute, error) {
-	return domain.InvoiceDispute{}, nil
-}
-
 // spyTopupCredit reports a top-up's notes, room and unused credit, and
 // counts the reads.
 type spyTopupCredit struct {

@@ -156,10 +156,10 @@ test('the finalize confirmation hedges a charge while the Stripe connection is u
   }
 })
 
-// The record actions name a refund or a dispute the notice's own buttons act
-// on; the generic row leaves them out, so no button shows twice or disabled.
-test('the generic action row leaves out the record actions', () => {
-  const actions = [{ code: 'record_stripe_refund', target_id: 're_1' }, { code: 'retry_payment' }, { code: 'record_dispute_loss', target_id: 'hc_dsp_1' }]
+// record_stripe_refund names a refund the notice's own buttons act on; the
+// generic row leaves it out, so no button shows twice or disabled.
+test('the generic action row leaves out record_stripe_refund', () => {
+  const actions = [{ code: 'record_stripe_refund', target_id: 're_1' }, { code: 'retry_payment' }]
   assert.deepEqual(genericActions(actions), [{ code: 'retry_payment' }])
   assert.deepEqual(genericActions(undefined), [])
 })

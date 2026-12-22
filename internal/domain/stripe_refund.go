@@ -144,7 +144,9 @@ const (
 // later is flagged instead. After an upgrade, Stripe can send refund.updated
 // for a refund made before the upgrade. The operator may already have
 // recorded that refund by hand, and a second credit note would count it
-// twice. Both instants are Stripe's: the event's creation time and the
+// twice. The same can happen at any time: the refund's earlier events may never
+// have reached Hardcount, and the operator may have recorded it by hand
+// meanwhile. Both instants are Stripe's: the event's creation time and the
 // refund's.
 const stripeRefundLateAfter = 24 * time.Hour
 

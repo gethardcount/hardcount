@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`.
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`. Amended 2026-12-22: a refund goes to one place ([amendment](#amendment-2026-12-22-a-refund-goes-to-one-place)), and a lost dispute is recorded with its credit note or not at all ([amendment](#amendment-2026-12-22-a-loss-commits-with-its-note)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -213,7 +213,9 @@ refund at face (over-refund); charging consumption at face under-refunds.
   note only when it inserts it (`InsertNoteTx`), so the number row cannot
   come before the customer's lock, which would deadlock with the payment of
   the customer's other top-up.
-- **The recording never waits on credit.** The usage not invoiced yet is read
+- **The recording never waits on credit.** *(Amended 2026-12-22 for lost
+  disputes: [a loss commits with its note](#amendment-2026-12-22-a-loss-commits-with-its-note).
+  It still holds for a refund made in Stripe.)* The usage not invoiced yet is read
   before the transaction. When it cannot be read, a refund is flagged
   `credit_note_not_written` and a dispute is recorded with no note; a
   Critical notice says why, and the linked create or record-loss writes it.
@@ -320,3 +322,47 @@ one loss needs a writer that skips the invoice lock. If one ever did, the
 condition makes its naming fail. Without it the second note would overwrite
 the only link between the loss and its note, and the first note would stop
 counting as returned by the bank.
+
+## Amendment 2026-12-22: a refund goes to one place
+
+A refund of unused credit goes all to the card or all another way. Its body
+takes one optional `paid_out_of_band` in place of the two amounts, and the
+preview proposes the same field. Left out or false, the cash goes to the card
+that paid, or another way for a top-up not paid by card.
+
+No refund needs a split. One payment pays a top-up in full. Every credit note
+counts whole against what the documents leave, but only its card refund counts
+against the card. So the card always has at least what the documents leave,
+except after a lost dispute, when it takes nothing. If it ever has less, the
+records are wrong: the refund fails with an internal error (`cardTakes`).
+
+After a lost dispute, a refund without `paid_out_of_band` is refused. Hardcount
+does not switch by itself, since that would record a payment nobody made.
+
+## Amendment 2026-12-22: a loss commits with its note
+
+A lost dispute on a top-up is recorded with its credit note, in one
+transaction, or not at all. Before, a loss whose note could not be written was
+saved without it, and record-loss wrote it later. That second path needed its
+own route, button, notice, list filter and refusal of unused credit refunds.
+
+- **The event fails instead** when the usage not invoiced yet cannot be read,
+  or the top-up became paid between that read and the lock. Nothing is
+  written, and Stripe sends the event again.
+- **It fails too while the top-up is not paid yet,** when the dispute is on a
+  payment Hardcount made for it (`InvoiceDispute.LossWaitsForPayment`). Saved
+  then, the loss would never take back the credit the payment grants.
+- **The error is never a not-found,** which the webhook acknowledges for good.
+- **A loss that takes back no credit is still saved at once, with no note:**
+  on a voided top-up, on an extra payment, in another currency, or on a
+  payment already returned in full. That last one is known only once the usage
+  is read, so while the usage cannot be read, it fails too.
+- **A refund still pending counts as returned.** If it took all of the
+  payment's room and then fails, no note records the loss. No mechanism waits
+  for this rare case: the lost notice turns Critical, and the operator takes
+  the credit back by hand.
+
+Record-loss is removed, with `dispute_loss_unrecorded` and the
+`record_dispute_loss` action. A refund made in Stripe keeps its fallback
+(`credit_note_not_written`): it is flagged, and the operator's create records
+it.

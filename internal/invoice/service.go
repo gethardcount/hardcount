@@ -405,10 +405,10 @@ func (s *Service) SetCustomerSearcher(c CustomerSearcher) {
 }
 
 // TopupCreditReader reads what the dispute notices on a top-up show: its
-// issued credit notes, which the lost notice reads the loss's note from;
-// what its payment's documents still leave to return (DocumentsRoom), which
-// says whether record-loss can still write a loss's note; and its unused
-// credit, which the open-chargeback notice states. Satisfied by
+// issued credit notes, which the lost notice reads the loss's note from; what
+// its payment's documents still leave to return (DocumentsRoom), which says
+// whether a loss with no note returned money no credit note records; and its
+// unused credit, which the open-chargeback notice states. Satisfied by
 // *creditnote.Service; declared consumer-side, since invoice may not import
 // creditnote (internal/arch/boundaries_test.go). `at` is the action's time,
 // so the grant's expiry is judged as the drawdown judges it.
@@ -490,29 +490,18 @@ func (s *Service) CardRefusedForGood(ctx context.Context, tenantID, invoiceID, s
 }
 
 // DisputeReader reads the card disputes Stripe reported against invoices
-// (#979), and records a lost one's credit note on a top-up
-// (RecordDisputeLoss). Satisfied by *PostgresStore, which also records them
-// from the charge.dispute.* webhooks.
+// (#979). Satisfied by *PostgresStore, which also records them from the
+// charge.dispute.* webhooks.
 type DisputeReader interface {
 	ListDisputesByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceDispute, error)
 	NoticeDisputesByInvoices(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.InvoiceDispute, error)
-	RecordDisputeLoss(ctx context.Context, tenantID, invoiceID, disputeID string) (domain.InvoiceDispute, error)
 }
 
 // SetDisputeReader wires the dispute records behind the dispute notices, the
-// timeline's dispute rows, GET /v1/invoices/{id}/disputes and its
-// record-loss. Optional: when nil no dispute is reported.
+// timeline's dispute rows and GET /v1/invoices/{id}/disputes. Optional: when
+// nil no dispute is reported.
 func (s *Service) SetDisputeReader(r DisputeReader) {
 	s.disputes = r
-}
-
-// RecordDisputeLoss writes the credit note of a lost dispute on a top-up that
-// has none (PostgresStore.RecordDisputeLoss).
-func (s *Service) RecordDisputeLoss(ctx context.Context, tenantID, invoiceID, disputeID string) (domain.InvoiceDispute, error) {
-	if s.disputes == nil {
-		return domain.InvoiceDispute{}, errs.ErrNotFound
-	}
-	return s.disputes.RecordDisputeLoss(ctx, tenantID, invoiceID, disputeID)
 }
 
 // ListDisputes returns the invoice's card disputes, oldest first. Empty when
@@ -1313,12 +1302,9 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.ChargeHeld = f.chargeHeld[inv.ID]
 	atc.RetryBlockingDeclineCode = f.refusedCard[inv.ID]
 	if d, ok := f.dispute[inv.ID]; ok {
-		switch d.Status {
-		case domain.DisputeLost:
+		if d.Status == domain.DisputeLost {
 			atc.LostDispute = &d
-		case domain.DisputeWon: // only a won loss with its credit note is read
-			atc.WonAfterLoss = &d
-		default:
+		} else {
 			atc.OpenChargeback = &d
 		}
 	}

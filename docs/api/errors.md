@@ -208,7 +208,6 @@ first:
 | `invoice_not_manual` | You tried to add a line to a top-up, which is created whole, or to a usage invoice still a draft from v0.12.0 or earlier | Bill the charge on its own invoice |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit, or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |
-| `dispute_loss_unrecorded` | Refunding a top-up's unused credit while a dispute the customer's bank won on its payment has no credit note yet | Write it with `POST /v1/invoices/{id}/disputes/{dispute_id}/record-loss`, then refund what is left |
 | `payment_disputed` | Refunding a top-up's unused credit, or marking a credit note's refund returned another way, while the customer's bank disputes the payment | Answer the dispute in Stripe and wait for its outcome. For unused credit: refund it if you win. For a credit note's refund: retry it if you win, or mark it returned another way if you lose. |
 | `stripe_customer_already_set` | Two first card actions for the same customer ran at once, and each made a Stripe customer. The other one's was recorded, and Hardcount could not read it back. | Retry: it uses the Stripe customer recorded |
 
@@ -298,7 +297,7 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `tax_provider_not_configured` | A top-up, or a purchase from a credit page: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, which changes both live and test; then retry. A retry alone answers the same. |
 | `tax_unknown` | A top-up, or a purchase from a credit page: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
 | `tax_unavailable` | A top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made. | Retry the same request |
-| `unbilled_usage_unavailable` | Record-loss, or a credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
+| `unbilled_usage_unavailable` | A credit note with `stripe_refund_id` on a top-up, could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
 ### 504 Gateway Timeout
 

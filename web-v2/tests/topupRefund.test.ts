@@ -1,5 +1,5 @@
 // The "Refund unused credit" dialog on a paid top-up shows only what the
-// server's preview says, and sends the refund the preview's own split. Its
+// server's preview says, and sends the refund where the preview says. Its
 // toast is decided from the credit note the refund answers with. Only a paid
 // top-up offers it.
 import { test } from 'vitest'
@@ -32,7 +32,7 @@ import { errorSentence } from '../src/lib/errorCopy.ts'
 // $90.00 paid for $100.00 of credit, $60.00 of it unused, all of it to the card.
 const preview = (over: Partial<UnusedCreditRefundPreview> = {}): UnusedCreditRefundPreview => ({
   currency: 'USD', unused_credit_cents: 6000, refund_cents: 5400, takes_all: false, room_cents: 9000,
-  card_cents: 9000, paid_by_card: true, refund_amount_cents: 5400, out_of_band_amount_cents: 0,
+  card_cents: 9000, paid_by_card: true, paid_out_of_band: false,
   already_returned_cents: 0, ...over,
 })
 
@@ -52,19 +52,17 @@ test('the first lines say what the customer can still spend, with usage kept bac
 test('the refund line gives the cash and, when it differs, the credit it takes back', () => {
   assert.equal(refundLine(preview(), 'all', 0), 'Refund: $54.00 for $60.00 of credit.')
   assert.equal(refundLine(preview({ unused_credit_cents: 5400 }), 'all', 0), 'Refund: $54.00')
-  assert.equal(refundLine(preview({ refund_cents: 2700, refund_amount_cents: 2700 }), 'part', 3000), 'Refund: $27.00 for $30.00 of credit.')
-  assert.equal(refundLine(preview({ refund_cents: 3000, refund_amount_cents: 3000 }), 'part', 3000), 'Refund: $30.00')
+  assert.equal(refundLine(preview({ refund_cents: 2700 }), 'part', 3000), 'Refund: $27.00 for $30.00 of credit.')
+  assert.equal(refundLine(preview({ refund_cents: 3000 }), 'part', 3000), 'Refund: $30.00')
   assert.equal(refundButtonLabel(preview()), 'Refund $54.00')
 })
 
-test('where the money goes follows the preview’s split', () => {
+test('where the money goes follows the preview’s destination', () => {
   assert.deepEqual(whereItGoes(preview()), ["To the customer's card: $54.00."])
-  assert.deepEqual(whereItGoes(preview({ card_cents: 4000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })),
-    ["To the customer's card: $40.00. Pay the other $14.00 back yourself: Hardcount records it as returned another way."])
   // After a lost dispute the card takes nothing.
-  assert.deepEqual(whereItGoes(preview({ card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
+  assert.deepEqual(whereItGoes(preview({ card_cents: 0, paid_out_of_band: true })),
     ["The card can't take any more, so pay the customer back yourself. Hardcount records $54.00 as returned another way."])
-  assert.deepEqual(whereItGoes(preview({ paid_by_card: false, card_cents: 0, refund_amount_cents: 0, out_of_band_amount_cents: 5400 })),
+  assert.deepEqual(whereItGoes(preview({ paid_by_card: false, card_cents: 0, paid_out_of_band: true })),
     ['This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records $54.00 as returned another way.'])
   assert.deepEqual(whereItGoes(preview({ already_returned_cents: 3600 })),
     ["To the customer's card: $54.00.", 'Already returned on this payment: $36.00.'])
@@ -73,7 +71,7 @@ test('where the money goes follows the preview’s split', () => {
 // The server refuses a part that returns the last of the payment ("send
 // all_unused_credit"); the dialog moves to All of it and says why instead.
 test('a part that takes all moves the choice to All of it, never showing the server’s refusal', () => {
-  const lastOfIt = preview({ takes_all: true, refund_cents: 4000, refund_amount_cents: 0, refused: { code: 'validation_error', message: 'This refund returns the last of the payment, so it takes all $60.00 of unused credit; send all_unused_credit.' } })
+  const lastOfIt = preview({ takes_all: true, refund_cents: 4000, refused: { code: 'validation_error', message: 'This refund returns the last of the payment, so it takes all $60.00 of unused credit; send all_unused_credit.' } })
   assert.equal(movesToAll(lastOfIt, 'part'), true)
   assert.equal(previewRefusal(lastOfIt, 'part'), null)
   assert.equal(movesToAll(preview({ takes_all: true }), 'all'), false)
@@ -110,10 +108,9 @@ test('a refusal of the whole refund fills the dialog; a refusal of a part goes u
   assert.equal(previewRefusal(preview(), 'all'), null)
 })
 
-test('the refund is sent the preview’s own split, with all_unused_credit or credit_cents', () => {
-  const p = preview({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(unusedCreditRefundRequest('all', 0, p), { all_unused_credit: true, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
-  assert.deepEqual(unusedCreditRefundRequest('part', 3000, p), { credit_cents: 3000, refund_amount_cents: 4000, out_of_band_amount_cents: 1400 })
+test('the refund is sent the preview’s destination, with all_unused_credit or credit_cents', () => {
+  assert.deepEqual(unusedCreditRefundRequest('all', 0, preview()), { all_unused_credit: true, paid_out_of_band: false })
+  assert.deepEqual(unusedCreditRefundRequest('part', 3000, preview({ paid_out_of_band: true })), { credit_cents: 3000, paid_out_of_band: true })
 })
 
 const note = (over: Record<string, unknown> = {}) => ({
@@ -131,9 +128,6 @@ test('the toast says what the refund did, read from its credit note', () => {
   assert.deepEqual(refundOutcome(note({ refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' })), {
     tone: 'success', title: 'Refund recorded', description: 'CN-0007 records $54.00 as returned another way and takes back $60.00 of credit.',
   })
-  // Part to the card, the rest returned another way.
-  assert.equal(refundOutcome(note({ refund_amount_cents: 4000, out_of_band_amount_cents: 1400, refund_status: 'succeeded' })).description,
-    '$60.00 of credit taken back on CN-0007. $14.00 is recorded as returned another way.')
   assert.deepEqual(refundOutcome(note({ refund_status: 'failed' })), {
     tone: 'warning', title: 'Card refund failed',
     description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 failed: retry it, or mark it as returned another way, on the credit note.',

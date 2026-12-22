@@ -279,11 +279,10 @@ type UnusedCreditRefundPreview struct {
 	// or after a lost dispute.
 	CardCents  int64 `json:"card_cents"`
 	PaidByCard bool  `json:"paid_by_card"`
-	// RefundAmountCents and OutOfBandAmountCents are the split the preview
-	// proposes, which the dashboard sends with the request: the card gets
-	// RefundCents up to CardCents, and the rest is returned another way.
-	RefundAmountCents    int64 `json:"refund_amount_cents"`
-	OutOfBandAmountCents int64 `json:"out_of_band_amount_cents"`
+	// PaidOutOfBand is the destination the preview proposes, which the
+	// dashboard sends with the request: true when the card cannot take the
+	// refund, so the operator pays it back outside Stripe.
+	PaidOutOfBand bool `json:"paid_out_of_band"`
 	// AlreadyReturnedCents is what earlier notes and refunds made in Stripe
 	// that no note holds already returned on the payment.
 	AlreadyReturnedCents int64 `json:"already_returned_cents"`

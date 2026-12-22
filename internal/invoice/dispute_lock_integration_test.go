@@ -5,12 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/webhook"
@@ -31,7 +29,7 @@ import (
 // locks on the invoice are FOR KEY SHARE, which FOR SHARE lets through, so a
 // writer waits only at its own invoice lock.
 //
-// Mutation-verify: in RecordStripeDispute or RecordDisputeLoss, delete the
+// Mutation-verify: in RecordStripeDispute, delete the
 // invoice lock's FOR NO KEY UPDATE, weaken it to FOR SHARE, or move the
 // dispute row's read above the lock → that writer's cases fail.
 func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
@@ -101,27 +99,6 @@ func TestDisputeWriters_WaitForTheInvoiceRowFirst(t *testing.T) {
 					}
 					if n := r.outboxEvents(t, domain.EventPaymentDisputeClosed, du); n != 0 {
 						t.Errorf("%d payment.dispute_closed events, want none", n)
-					}
-				},
-			}
-		}},
-		{"record-loss", func(t *testing.T, inv domain.Invoice, pi string) heldWrite {
-			id := r.unrecordedLoss(t, inv, pi)
-			return heldWrite{
-				write: func(ctx context.Context) error {
-					_, err := store.RecordDisputeLoss(ctx, r.h.tenantID, inv.ID, id)
-					return err
-				},
-				held: func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(r.ctx, `UPDATE invoice_disputes SET status = 'won' WHERE id = $1`, id)
-					return err
-				},
-				check: func(t *testing.T, err error) {
-					if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "This dispute is not lost") {
-						t.Errorf("record-loss: %v, want 409: This dispute is not lost", err)
-					}
-					if n := len(unusedCreditRefundNotes(t, r.ctx, r.cnSvc, r.h.tenantID, inv.ID)); n != 0 {
-						t.Errorf("%d credit notes, want none", n)
 					}
 				},
 			}

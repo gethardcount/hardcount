@@ -74,9 +74,9 @@ the screen, and that the main things an operator does work end to end.
   top-up paid by a recorded payment refunds all of its credit as money
   returned another way: the note shows on the invoice, the balance drops to
   nothing and the Bought row reads "Taken back". "Mark as returned another
-  way" on a failed card refund and "Record the loss" on a lost dispute ask
-  first. Only Stripe makes those two states, so their answers are stubbed in
-  the browser, and each test checks what the button sends.
+  way" on a failed card refund asks first. Only Stripe makes that state, so
+  its answers are stubbed in the browser, and the test checks what the button
+  sends.
 - `webhooks.spec.ts` answers the webhook events list itself, with 60 events. Each
   row shows its delivery status. A refresh that fails says so and keeps the
   list. A later page is not read again by itself, and the pager leads back.

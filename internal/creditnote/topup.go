@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
@@ -198,9 +197,7 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // money. An unused credit refund, decide, the operator's create, a recorded
 // note's take-back on a top-up and a lost dispute's note read it, from notes
 // and card read under the credit-note lock; DocumentsRoom reads it for the
-// lost notice. The invoice list's outside_return_unrecorded filter writes the
-// same figure in SQL (invoice/postgres.go): a change to one is a change to
-// the other.
+// lost notice.
 //
 // Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
 // and a refund of 40.00 made in Stripe that was dismissed, so no note holds
@@ -237,7 +234,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // refunds and the refunds made in Stripe that no note holds
 // (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
 // says the bank won a dispute on the payment. An unused credit refund then
-// sends nothing to the card (unusedCreditRefundSplit, sendable); a path that
+// sends nothing to the card (cardTakes, sendable); a path that
 // records a refund already made (RecordStripeRefund, the operator's create) still
 // records it.
 type cardRoom struct {
@@ -253,15 +250,6 @@ func (c cardRoom) sendable() int64 {
 		return 0
 	}
 	return c.refundable
-}
-
-// errNothingMoreToTheCard refuses a refund a path would send to the card
-// after the bank won a dispute on the payment: Stripe refuses it
-// (charge_disputed), and the customer already has the money. instead says
-// what the operator does with the amount.
-func errNothingMoreToTheCard(instead string) error {
-	return errs.Invalid("refund_amount_cents",
-		"The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; "+instead)
 }
 
 // cardRoomTx reads the invoice's cardRoom on tx, leaving out the refund made

@@ -471,11 +471,10 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 		inv, pi := r.topup(t, 9000, 10000, 0)
 		r.dispute(t, "du_cap_part", pi, domain.DisputeLost, 3600, "usd")
 		_, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
-		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" || !strings.Contains(err.Error(), "dispute") {
-			t.Fatalf("refund to the card after a loss: %v, want 422 on refund_amount_cents naming the dispute", err)
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "paid_out_of_band" || !strings.Contains(err.Error(), "dispute") {
+			t.Fatalf("refund to the card after a loss: %v, want 422 on paid_out_of_band naming the dispute", err)
 		}
-		oob := int64(5400)
-		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, OutOfBandAmountCents: &oob})
+		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, PaidOutOfBand: true})
 		if err != nil || cn.TotalCents != 5400 || cn.OutOfBandAmountCents != 5400 || cn.CreditTakenBackCents != 6000 {
 			t.Errorf("refund out of band: %+v, %v; want 54.00 out of band for 60.00 of credit", cn, err)
 		}
@@ -541,90 +540,113 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 	})
 }
 
-// TestTopupLostDispute_UnbilledReadFails: the recording never waits on
-// credit. When the usage not invoiced yet cannot be read, the loss is
-// recorded without its note and a Critical notice says why; the operator's
-// record-loss then writes it.
-func TestTopupLostDispute_UnbilledReadFails(t *testing.T) {
-	r := newOutsideRig(t, "Outside Loss Unbilled Fails")
-	r.h.invSvc.SetTopupCreditReader(r.svc)
-	inv, pi := r.topup(t, 9000, 10000, 0)
+// noUsage is an unbilled usage read whose failure is itself a not-found.
+type noUsage struct{}
 
-	r.unbilled.fail.Store(true)
-	d := r.dispute(t, "du_out_unbilled", pi, domain.DisputeLost, 9000, "usd")
-	if d.Status != domain.DisputeLost || d.CreditNoteID != "" {
-		t.Fatalf("dispute: status %s, note %q; want lost with no note", d.Status, d.CreditNoteID)
-	}
-	if n := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)); n != 0 {
-		t.Errorf("%d notes while the credit could not be read, want none", n)
-	}
-	got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if att := got.Attention; att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Severity != domain.AttentionSeverityCritical {
-		t.Errorf("notice = %+v, want a Critical dispute_lost", att)
-	}
-
-	r.unbilled.fail.Store(false)
-	d, err = r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, inv.ID, d.ID)
-	if err != nil {
-		t.Fatalf("record-loss: %v", err)
-	}
-	cn := r.note(t, inv.ID, d.CreditNoteID)
-	if cn.TotalCents != 9000 || cn.CreditTakenBackCents != 10000 {
-		t.Errorf("record-loss note = %+v, want 90.00 taking all 100.00 of credit", cn)
-	}
-	got, _ = r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
-	if att := got.Attention; att == nil || att.Severity != domain.AttentionSeverityWarning {
-		t.Errorf("notice after record-loss = %+v, want a Warning", att)
-	}
-	if _, err := r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, inv.ID, d.ID); !errors.Is(err, errs.ErrInvalidState) {
-		t.Errorf("a second record-loss: %v, want 409", err)
-	}
+func (noUsage) UnbilledUsage(context.Context, string, string) (map[string]int64, error) {
+	return nil, fmt.Errorf("rate the open period: plan: %w", errs.ErrNotFound)
 }
 
-// TestTopupLostDispute_WonLater: when Stripe records a top-up's lost dispute
-// as won later, the invoice keeps an Info notice if the loss had its credit
-// note, which stands, so the operator sells the credit again. A loss that
-// never got its note leaves nothing to do, and no notice.
-func TestTopupLostDispute_WonLater(t *testing.T) {
+// TestTopupLostDispute_WaitsForItsNote: a lost dispute on a top-up is
+// recorded with its credit note or not at all. While the note cannot be
+// written, because the usage not invoiced yet cannot be read or the top-up's
+// payment is not recorded yet, the event fails and nothing is written. The
+// error names the invoice and the dispute, and is never a not-found, which
+// the webhook acknowledges for good. The same event sent again once the cause
+// is gone records the loss and takes the credit back, once.
+func TestTopupLostDispute_WaitsForItsNote(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		withNote bool
+		name  string
+		setup func(t *testing.T, r *outsideRig) (inv domain.Invoice, pi string, fix func())
 	}{
-		{"with its credit note", true},
-		{"without a credit note", false},
+		{"the usage cannot be read", func(t *testing.T, r *outsideRig) (domain.Invoice, string, func()) {
+			inv, pi := r.topup(t, 9000, 10000, 0)
+			r.svc.SetUnbilledUsageReader(noUsage{})
+			return inv, pi, func() { r.svc.SetUnbilledUsageReader(r.unbilled) }
+		}},
+		{"the payment is not recorded yet", func(t *testing.T, r *outsideRig) (domain.Invoice, string, func()) {
+			inv := r.h.createTopup(t, r.ctx, "USD", 9000, 10000)
+			execBypassStamp(t, r.h.db, `UPDATE invoices SET stripe_payment_intent_id = 'pi_out_unsettled' WHERE id = $1`, inv.ID)
+			return inv, "pi_out_unsettled", func() { payByCard(t, r.h, r.ctx, inv.ID, "pi_out_unsettled") }
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newOutsideRig(t, "Outside Loss Won "+tc.name)
-			r.h.invSvc.SetTopupCreditReader(r.svc)
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			r.unbilled.fail.Store(!tc.withNote)
-			if d := r.dispute(t, "du_won_later", pi, domain.DisputeLost, 9000, "usd"); (d.CreditNoteID != "") != tc.withNote {
-				t.Fatalf("lost dispute's note %q, want one: %v", d.CreditNoteID, tc.withNote)
+			r := newOutsideRig(t, "Outside Loss Waits "+tc.name)
+			inv, pi, fix := tc.setup(t, r)
+			at := r.next()
+			lost := domain.DisputeSnapshot{
+				StripeEventID: "evt_waits", EventAt: at, StripeDisputeID: "du_waits", StripePaymentIntentID: pi,
+				Status: domain.DisputeLost, AmountCents: 9000, Currency: "usd", OpenedAt: at,
 			}
-			r.unbilled.fail.Store(false)
-			r.dispute(t, "du_won_later", pi, domain.DisputeWon, 9000, "usd")
+			_, err := r.h.invStore.RecordStripeDispute(r.ctx, r.h.tenantID, lost)
+			if err == nil || errors.Is(err, errs.ErrNotFound) || !strings.Contains(err.Error(), inv.ID) || !strings.Contains(err.Error(), "du_waits") {
+				t.Fatalf("loss whose note cannot be written: %v; want an error naming %s and du_waits, not a not-found", err, inv.ID)
+			}
+			if ds, err := r.h.invStore.ListDisputesByInvoice(r.ctx, r.h.tenantID, inv.ID); err != nil || len(ds) != 0 {
+				t.Fatalf("disputes %+v, %v; want nothing recorded", ds, err)
+			}
 
-			got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
-			if err != nil {
-				t.Fatalf("get: %v", err)
-			}
-			att := got.Attention
-			if !tc.withNote {
-				if att != nil {
-					t.Errorf("notice = %+v, want none", att)
+			fix()
+			for range 2 {
+				res, err := r.h.invStore.RecordStripeDispute(r.ctx, r.h.tenantID, lost)
+				if err != nil {
+					t.Fatalf("the event sent again: %v", err)
 				}
-				return
+				if cn := r.note(t, inv.ID, res.Dispute.CreditNoteID); cn.TotalCents != 9000 || cn.CreditTakenBackCents != 10000 {
+					t.Errorf("the loss's note = %+v, want 90.00 taking all 100.00 of credit", cn)
+				}
 			}
-			want := "Stripe recorded this top-up's lost dispute as won, so the money is back in your Stripe balance.\n" +
-				"The credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
-			if att == nil || att.Severity != domain.AttentionSeverityInfo || att.Reason != domain.AttentionReasonDisputeWonAfterLoss || att.Message != want {
-				t.Errorf("notice = %+v, want an Info dispute_won_after_loss saying %q", att, want)
+			if n := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)); n != 1 {
+				t.Errorf("%d notes, want one", n)
 			}
 		})
 	}
+}
+
+// TestLostDispute_RecordedWithNoNote: a loss that takes back no credit is
+// recorded at once with no credit note: the payment's documents already
+// return all of it, or the dispute is on an extra payment.
+func TestLostDispute_RecordedWithNoNote(t *testing.T) {
+	r := newOutsideRig(t, "Loss With No Note")
+	full, fullPI := r.topup(t, 9000, 10000, 0)
+	r.refund(t, full.ID, fullPI, 9000, domain.StripeRefundSucceeded)
+	extra, _ := r.topup(t, 9000, 10000, 0)
+	execBypassStamp(t, r.h.db, `UPDATE invoices SET payment_anomaly_payment_intent_id = 'pi_out_extra' WHERE id = $1`, extra.ID)
+	for name, d := range map[string]domain.InvoiceDispute{
+		"returned in full": r.dispute(t, "du_none_full", fullPI, domain.DisputeLost, 9000, "usd"),
+		"an extra payment": r.dispute(t, "du_none_extra", "pi_out_extra", domain.DisputeLost, 9000, "usd"),
+	} {
+		if d.Status != domain.DisputeLost || d.CreditNoteID != "" {
+			t.Errorf("%s: %s with note %q, want lost with no note", name, d.Status, d.CreditNoteID)
+		}
+	}
+}
+
+// TestTopupLostDispute_NoticeAfterThePendingRefundFails: a refund made in
+// Stripe of the whole payment, still pending, leaves a lost dispute nothing to
+// record. When that refund then fails, no credit note records the loss, so the
+// notice turns Critical. It has no action.
+func TestTopupLostDispute_NoticeAfterThePendingRefundFails(t *testing.T) {
+	r := newOutsideRig(t, "Loss Then Refund Fails")
+	r.h.invSvc.SetTopupCreditReader(r.svc)
+	inv, pi := r.topup(t, 9000, 10000, 0)
+	row := r.refund(t, inv.ID, pi, 9000, domain.StripeRefundPending)
+	if d := r.dispute(t, "du_pending", pi, domain.DisputeLost, 9000, "usd"); d.CreditNoteID != "" {
+		t.Fatalf("loss recorded with note %s while the pending refund counts, want none", d.CreditNoteID)
+	}
+	notice := func(severity domain.AttentionSeverity, says string) {
+		t.Helper()
+		got, err := r.h.invSvc.Get(r.ctx, r.h.tenantID, inv.ID)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if att := got.Attention; att == nil || att.Reason != domain.AttentionReasonDisputeLost || att.Severity != severity || !strings.Contains(att.Message, says) || len(att.Actions) != 0 {
+			t.Errorf("notice = %+v, want a %s dispute_lost saying %q, with no action", att, severity, says)
+		}
+	}
+	notice(domain.AttentionSeverityWarning, "nothing left to record")
+	recordStripeRefund(t, r.ctx, r.svc, r.h.tenantID, row.StripeRefundID, pi, 9000, domain.StripeRefundFailed, r.next())
+	notice(domain.AttentionSeverityCritical, "no credit note records this loss")
 }
 
 // TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund: every refund made
@@ -890,8 +912,7 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 		// documents leave 10.00.
 		r := newOutsideRig(t, "Room Linked")
 		inv, pi := r.topup(t, 10000, 10000, 0)
-		oob := int64(3000)
-		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 3000, OutOfBandAmountCents: &oob}); err != nil {
+		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 3000, PaidOutOfBand: true}); err != nil {
 			t.Fatalf("refund: %v", err)
 		}
 		dismiss(r, t, inv.ID, r.lateRefund(t, inv.ID, pi, 6000))
@@ -910,8 +931,7 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 			// where the documents leave 10.00.
 			r := newOutsideRig(t, "Room Recorded "+earlier)
 			inv, pi := r.topup(t, 10000, 10000, 0)
-			oob := int64(5000)
-			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000, OutOfBandAmountCents: &oob}); err != nil {
+			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000, PaidOutOfBand: true}); err != nil {
 				t.Fatalf("refund: %v", err)
 			}
 			if earlier == "dismissed" {
@@ -924,27 +944,6 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 				t.Errorf("refund: %s (%s), want needs_review (exceeds_creditable)", row.Outcome, row.ReviewReason)
 			}
 		})
-	}
-}
-
-// TestUnusedCreditRefund_WaitsForAnUnrecordedLoss: while a lost dispute on
-// the payment has no credit note and record-loss can still write it, an
-// unused credit refund is refused and names record-loss: a refund paid out of
-// band would record a payment nobody made, and record-loss could then write a
-// second note.
-func TestUnusedCreditRefund_WaitsForAnUnrecordedLoss(t *testing.T) {
-	r := newOutsideRig(t, "Unused Credit Refund Waits For Loss")
-	inv, pi := r.topup(t, 9000, 10000, 0)
-	r.unbilled.fail.Store(true)
-	d := r.dispute(t, "du_unrecorded", pi, domain.DisputeLost, 3000, "usd")
-	r.unbilled.fail.Store(false)
-	if d.CreditNoteID != "" {
-		t.Fatalf("loss recorded with note %s, want none", d.CreditNoteID)
-	}
-	oob := int64(9000)
-	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, OutOfBandAmountCents: &oob})
-	if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "record-loss") {
-		t.Errorf("refund while the loss has no note: %+v, %v; want 409 naming record-loss", cn, err)
 	}
 }
 
@@ -988,77 +987,46 @@ func flakySvc(r *outsideRig) *creditnote.Service {
 	return svc
 }
 
-// TestTopupOutsideNote_RedeliveryAfterTheFallback: when the usage not
-// invoiced yet cannot be read, both recorders record what happened without
-// its note (the refund flagged credit_note_not_written, the loss with no
-// note). Stripe's redelivery of that event, and a later event, once the
-// usage reads again, record nothing twice and write no note: the note stays
-// for the operator, whose action writes it once.
-func TestTopupOutsideNote_RedeliveryAfterTheFallback(t *testing.T) {
-	t.Run("the Stripe refund recorder", func(t *testing.T) {
-		r := newOutsideRig(t, "Redelivery Refund")
-		inv, pi := r.topup(t, 9000, 10000, 0)
-		r.unbilled.fail.Store(true)
-		row := r.refund(t, inv.ID, pi, 4500, domain.StripeRefundSucceeded)
-		r.unbilled.fail.Store(false)
-		snap := domain.StripeRefundSnapshot{
-			StripeEventID: row.LastStripeEventID, EventAt: row.LastEventAt, StripeRefundID: row.StripeRefundID, StripePaymentIntentID: pi,
-			AmountCents: 4500, Currency: "usd", Status: domain.StripeRefundSucceeded, CreatedAt: row.RefundCreatedAt,
+// TestTopupStripeRefund_RedeliveryAfterTheFallback: when the usage not
+// invoiced yet cannot be read, a refund made in Stripe is flagged
+// credit_note_not_written, with no note. Stripe's redelivery of that event,
+// and a later event, once the usage reads again, record nothing twice and
+// write no note: the note stays for the operator, whose create writes it once.
+func TestTopupStripeRefund_RedeliveryAfterTheFallback(t *testing.T) {
+	r := newOutsideRig(t, "Redelivery Refund")
+	inv, pi := r.topup(t, 9000, 10000, 0)
+	r.unbilled.fail.Store(true)
+	row := r.refund(t, inv.ID, pi, 4500, domain.StripeRefundSucceeded)
+	r.unbilled.fail.Store(false)
+	snap := domain.StripeRefundSnapshot{
+		StripeEventID: row.LastStripeEventID, EventAt: row.LastEventAt, StripeRefundID: row.StripeRefundID, StripePaymentIntentID: pi,
+		AmountCents: 4500, Currency: "usd", Status: domain.StripeRefundSucceeded, CreatedAt: row.RefundCreatedAt,
+	}
+	later := snap
+	later.StripeEventID, later.EventAt = snap.StripeEventID+"_later", r.next()
+	for _, ev := range []domain.StripeRefundSnapshot{snap, later} {
+		if _, err := r.svc.RecordStripeRefund(r.ctx, r.h.tenantID, ev); err != nil {
+			t.Fatalf("redeliver %s: %v", ev.StripeEventID, err)
 		}
-		later := snap
-		later.StripeEventID, later.EventAt = snap.StripeEventID+"_later", r.next()
-		for _, ev := range []domain.StripeRefundSnapshot{snap, later} {
-			if _, err := r.svc.RecordStripeRefund(r.ctx, r.h.tenantID, ev); err != nil {
-				t.Fatalf("redeliver %s: %v", ev.StripeEventID, err)
-			}
-		}
-		rows, err := r.svc.ListStripeRefunds(r.ctx, r.h.tenantID, inv.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) != 1 || rows[0].ReviewReason != domain.StripeRefundReviewCreditNoteNotWritten || len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)) != 0 {
-			t.Fatalf("after the redeliveries: %+v; want the one refund still flagged credit_note_not_written, and no note", rows)
-		}
-		if cn, err := r.link(inv.ID, pi, rows[0]); err != nil || cn.CreditTakenBackCents != 5000 {
-			t.Fatalf("the operator's linked create: %+v, %v; want a note taking 50.00", cn, err)
-		}
-		if _, err := r.link(inv.ID, pi, rows[0]); err == nil {
-			t.Errorf("a second linked create of the same refund succeeded")
-		}
-	})
-	t.Run("the dispute recorder", func(t *testing.T) {
-		r := newOutsideRig(t, "Redelivery Loss")
-		inv, pi := r.topup(t, 9000, 10000, 0)
-		r.unbilled.fail.Store(true)
-		d := r.dispute(t, "du_redeliver", pi, domain.DisputeLost, 9000, "usd")
-		r.unbilled.fail.Store(false)
-		snap := domain.DisputeSnapshot{
-			StripeEventID: d.LastStripeEventID, EventAt: d.LastEventAt, StripeDisputeID: d.StripeDisputeID,
-			StripePaymentIntentID: pi, Status: domain.DisputeLost, AmountCents: 9000, Currency: "usd", OpenedAt: d.OpenedAt,
-		}
-		later := snap
-		later.StripeEventID, later.EventAt = snap.StripeEventID+"_later", r.next()
-		for _, ev := range []domain.DisputeSnapshot{snap, later} {
-			res, err := r.h.invStore.RecordStripeDispute(r.ctx, r.h.tenantID, ev)
-			if err != nil || res.Dispute.CreditNoteID != "" {
-				t.Fatalf("redeliver %s: note %q, %v; want the loss still without its note", ev.StripeEventID, res.Dispute.CreditNoteID, err)
-			}
-		}
-		if n := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)); n != 0 {
-			t.Fatalf("%d notes after the redeliveries, want none", n)
-		}
-		if got, err := r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, inv.ID, d.ID); err != nil || got.CreditNoteID == "" {
-			t.Fatalf("record-loss: %+v, %v; want the loss's note", got, err)
-		}
-		if _, err := r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, inv.ID, d.ID); !errors.Is(err, errs.ErrInvalidState) {
-			t.Errorf("a second record-loss: %v, want 409", err)
-		}
-	})
+	}
+	rows, err := r.svc.ListStripeRefunds(r.ctx, r.h.tenantID, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ReviewReason != domain.StripeRefundReviewCreditNoteNotWritten || len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, inv.ID)) != 0 {
+		t.Fatalf("after the redeliveries: %+v; want the one refund still flagged credit_note_not_written, and no note", rows)
+	}
+	if cn, err := r.link(inv.ID, pi, rows[0]); err != nil || cn.CreditTakenBackCents != 5000 {
+		t.Fatalf("the operator's linked create: %+v, %v; want a note taking 50.00", cn, err)
+	}
+	if _, err := r.link(inv.ID, pi, rows[0]); err == nil {
+		t.Errorf("a second linked create of the same refund succeeded")
+	}
 }
 
 // TestTopupLostDispute_ThenWon: Stripe can record a lost dispute as won
-// later. The loss's note stands, so the refund finds the payment returned in
-// full, and no dispute notice remains: the lost notice said to sell the
+// later. The loss's note stands and its credit stays taken back, so the refund
+// finds the payment returned in full, and no notice remains: the lost notice said to sell the
 // credit again as a top-up paid outside Hardcount.
 func TestTopupLostDispute_ThenWon(t *testing.T) {
 	r := newOutsideRig(t, "Lost Then Won")
@@ -1069,6 +1037,9 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 	if cn := r.note(t, inv.ID, lost.CreditNoteID); won.CreditNoteID != lost.CreditNoteID || cn.Status != domain.CreditNoteIssued {
 		t.Fatalf("after the win: dispute names %q, note %+v; want the loss's issued note standing", won.CreditNoteID, cn)
 	}
+	if back, left := r.takenBack(t, inv.ID); back != 10000 || left != 0 {
+		t.Errorf("after the win: %d credit taken back, %d left; want all 10000 still taken back", back, left)
+	}
 	var de *errs.DomainError
 	if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); !errors.As(err, &de) || de.Message != "This payment has already been returned in full." {
 		t.Errorf("refund after the win: %v, want 409: the payment has already been returned in full", err)
@@ -1077,70 +1048,8 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Attention != nil && (got.Attention.Reason == domain.AttentionReasonDisputeLost || got.Attention.Reason == domain.AttentionReasonDisputeOpen) {
-		t.Errorf("notice after the win: %+v, want no dispute notice", got.Attention)
-	}
-}
-
-// TestRecordDisputeLoss_Refusals: record-loss answers 404 for a dispute not on
-// the invoice before anything else, 503 having written nothing when the usage
-// not invoiced yet cannot be read, and 409 with a sentence for each loss it
-// cannot record.
-func TestRecordDisputeLoss_Refusals(t *testing.T) {
-	r := newOutsideRig(t, "Record Loss Refusals")
-	lost := func(t *testing.T, pi, du string, cents int64, currency string) string {
-		return r.dispute(t, du, pi, domain.DisputeLost, cents, currency).ID
-	}
-	for _, tc := range []struct {
-		name      string
-		setup     func(t *testing.T) (invoiceID, disputeID string)
-		failUsage bool
-		kind      error
-		says      string
-	}{
-		{"a dispute not on the invoice, which is no top-up", func(t *testing.T) (string, string) {
-			return r.h.seedPayable(t, r.ctx, r.h.custID, 5000, 950), "hc_dsp_none"
-		}, false, errs.ErrNotFound, ""},
-		{"not lost", func(t *testing.T) (string, string) {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			return inv.ID, r.dispute(t, "du_ref_open", pi, domain.DisputeNeedsResponse, 9000, "usd").ID
-		}, false, errs.ErrInvalidState, "not lost"},
-		{"already recorded", func(t *testing.T) (string, string) {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			return inv.ID, lost(t, pi, "du_ref_done", 3000, "usd")
-		}, false, errs.ErrInvalidState, "already recorded"},
-		{"in another currency", func(t *testing.T) (string, string) {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			return inv.ID, lost(t, pi, "du_ref_eur", 9000, "eur")
-		}, false, errs.ErrInvalidState, "unused-credit/refund) with its money as out_of_band_amount_cents"},
-		{"nothing left to record", func(t *testing.T) (string, string) {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			r.refund(t, inv.ID, pi, 9000, domain.StripeRefundSucceeded)
-			return inv.ID, lost(t, pi, "du_ref_full", 9000, "usd")
-		}, false, errs.ErrInvalidState, "returned in full"},
-		{"another payment's dispute", func(t *testing.T) (string, string) {
-			inv, _ := r.topup(t, 9000, 10000, 0)
-			execBypassStamp(t, r.h.db, `UPDATE invoices SET payment_anomaly_payment_intent_id = 'pi_ref_other' WHERE id = $1`, inv.ID)
-			return inv.ID, lost(t, "pi_ref_other", "du_ref_other", 9000, "usd")
-		}, false, errs.ErrInvalidState, "not on the payment"},
-		{"the usage unread", func(t *testing.T) (string, string) {
-			inv, pi := r.topup(t, 9000, 10000, 0)
-			r.unbilled.fail.Store(true)
-			return inv.ID, lost(t, pi, "du_ref_unread", 9000, "usd")
-		}, true, errs.ErrUnavailable, "wrote nothing"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			invoiceID, disputeID := tc.setup(t)
-			notes := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, invoiceID))
-			_, err := r.h.invSvc.RecordDisputeLoss(r.ctx, r.h.tenantID, invoiceID, disputeID)
-			r.unbilled.fail.Store(false)
-			if !errors.Is(err, tc.kind) || !strings.Contains(fmt.Sprint(err), tc.says) {
-				t.Errorf("record-loss: %v, want %v saying %q", err, tc.kind, tc.says)
-			}
-			if n := len(unusedCreditRefundNotes(t, r.ctx, r.svc, r.h.tenantID, invoiceID)); n != notes {
-				t.Errorf("%d notes after the refusal, want %d", n, notes)
-			}
-		})
+	if got.Attention != nil {
+		t.Errorf("notice after the win: %+v, want none", got.Attention)
 	}
 }
 
