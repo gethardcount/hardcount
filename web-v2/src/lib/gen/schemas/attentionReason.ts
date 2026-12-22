@@ -15,7 +15,8 @@
 /**
  * Why an invoice needs your attention, as a closed code. A code is never
  * reused for another meaning; a retired code stays reserved
- * (`dunning_exhausted`, retired with automatic payment retries).
+ * (`dunning_exhausted`, retired with automatic payment retries, and
+ * `amount_below_minimum`, now `payment_failed`).
  * `Attention.code` carries the open, provider-specific sub-code.
  * - `tax_calculation_failed`: the tax provider could not calculate
  *   tax. The cause is in `code`.
@@ -24,9 +25,10 @@
  *   profile.
  * - `payment_failed`: the last charge failed. `code` is
  *   `payment.declined` for a decline, `payment.card_refused` when the
- *   bank refused the card for good, or
- *   `payment.authentication_required` when the bank wants the customer
- *   to confirm the payment. Stripe's own message is in
+ *   bank refused the card for good, `payment.authentication_required`
+ *   when the bank wants the customer to confirm the payment, or
+ *   `payment.refused` when Stripe refused the charge itself, for an
+ *   amount below its minimum charge for example. Stripe's own message is in
  *   `provider_response`.
  * - `payment_unconfirmed`: a charge got an unclear answer from Stripe.
  *   Hardcount asks Stripe what happened.
@@ -63,7 +65,7 @@
  *   payment page is open: while the customer has the page open, the
  *   top-up gets `payment_processing` with `code` `payment.page_open`
  *   and no action. `code` is `topup.awaiting_payment`, or names why the page
- *   can't take a card: `topup.below_minimum`, `topup.payment_page_off`,
+ *   can't take a card: `topup.payment_page_off`,
  *   `topup.payment_link_missing` or `topup.stripe_not_connected`.
  * - `no_payment_method`: the customer has no card ready to charge. The
  *   invoice stays queued, and the automatic charge collects it on its
@@ -103,17 +105,6 @@
  *   (`POST /v1/credit-notes/{id}/attach-stripe-refund`), or dismiss it
  *   (`POST /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss`).
  *   Shown even on paid invoices, which is where refunds land.
- * - `amount_below_minimum`: Stripe refused to charge the invoice, or
- *   refused a payment page for it, because the amount is below
- *   Stripe's minimum charge. The minimum depends on the currency the
- *   Stripe account settles in; Stripe's reply, in
- *   `provider_response`, names it. Nothing was charged, the invoice
- *   stays `finalized` with `payment_status` `pending`, it is not
- *   charged again automatically, and the customer is not emailed. Void it or record a
- *   payment. `POST /v1/invoices/{id}/collect` asks Stripe again.
- *   Stripe's answer can change (for a
- *   converted charge the minimum is the settlement currency's), and a
- *   different answer ends this reason.
  * - `paid_from_credit`: a usage invoice (one a subscription's billing
  *   made) that the customer's credit does not cover yet. No card is
  *   charged for it: each billing run applies the customer's credit, and
@@ -138,6 +129,5 @@ export const AttentionReason = {
   dispute_lost: 'dispute_lost',
   dispute_open: 'dispute_open',
   refunded_in_stripe: 'refunded_in_stripe',
-  amount_below_minimum: 'amount_below_minimum',
   paid_from_credit: 'paid_from_credit',
 } as const;

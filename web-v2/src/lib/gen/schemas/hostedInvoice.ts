@@ -50,9 +50,8 @@ export interface HostedInvoice {
   /**
      * True when the customer can pay online now: the invoice is
      * finalized, something is owed, no payment is in progress, the
-     * seller has Stripe connected for the invoice's mode, Stripe's
-     * latest answer for the amount was not that it is below its
-     * minimum charge, and it is not a usage invoice.
+     * seller has Stripe connected for the invoice's mode, and it is not
+     * a usage invoice.
      */
   pay_enabled: boolean;
   /**
@@ -65,9 +64,7 @@ export interface HostedInvoice {
      * `online_payment_unavailable` when the seller has no payment
      * provider connected for this mode, or the server has no
      * `HOSTED_INVOICE_BASE_URL` for Stripe to send the customer back
-     * to; `amount_below_minimum` when
-     * Stripe's latest answer refused the amount as below its minimum
-     * charge.
+     * to.
      */
   pay_unavailable_reason?: HostedInvoicePayUnavailableReason;
   /**

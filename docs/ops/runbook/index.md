@@ -17,7 +17,6 @@ Stripe troubleshooting is out of scope.
 | `hardcount_email_outbox_failing_emails` or `hardcount_email_outbox_oldest_due_age_seconds` firing, emails dead-lettered, or customers report missing invoice emails | [Emails not going out](email-outbox-backed-up.md) |
 | `hardcount_webhook_outbox_oldest_pending_age_seconds` firing, or `webhook_outbox` rows dead-lettered | [Webhook outbox backed up](webhook-outbox-backed-up.md) |
 | One customer's webhook endpoint keeps failing (`hardcount_webhook_deliveries_total{status="failed"}`) | [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
-| `hardcount_stripe_breaker_state == 2`, or automatic charges skipped | [Stripe circuit breaker open](stripe-circuit-breaker-open.md) |
 | Invoices stuck with an unconfirmed payment for hours, or `reconciler error` in the logs with `get payment intent` on every billing run for the same invoice | [A charge's result is unclear](unclear-charge.md#unconfirmed-with-a-paymentintent) |
 | A payment `processing` for days | [A charge's result is unclear: processing](unclear-charge.md#processing-for-days) |
 | An account sees another account's data | [Data leak between accounts suspected](rls-leak-suspected.md) |
@@ -32,7 +31,6 @@ Stripe troubleshooting is out of scope.
 | An upgrade stops with `waited 5s for a table lock` | [A database upgrade stopped: table lock](migration-failed-midway.md#it-waited-5s-for-a-table-lock) |
 | `hardcount_stripe_key_unusable_total` rising, or "Stripe refused this tenant's API key" in the logs: charges paused until the key is fixed in Settings → Payments | [Health checks, alerts and logs](monitoring.md) |
 | An invoice notice reads "Customer must confirm payment" | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |
-| An invoice notice reads "Below Stripe's minimum charge", or a customer's hosted page has no Pay button for a small amount | [An invoice is below Stripe's minimum charge](below-stripe-minimum.md) |
 | **Collect payment**, void or offline payment refused with "A charge on this invoice is being confirmed with Stripe" | [A charge's result is unclear: a charge hold](unclear-charge.md#a-charge-hold) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
 | `hardcount_creditnote_pending_tax_reversals` above zero for a day, or "The last try failed" under a credit note | [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md) |

@@ -33,7 +33,7 @@ type CheckoutClaim struct {
 	CreatedAt       time.Time
 }
 
-// ErrInvoiceNotPayable is returned by ClaimOpen when the payable re-check
+// ErrInvoiceNotPayable is returned by ClaimOpenAudited when the payable re-check
 // inside the claim transaction fails — the invoice settled or voided under
 // the caller. The mint-vs-settle TOCTOU killer: the FOR SHARE read
 // serializes against the paid-flip's FOR UPDATE, so either the claim aborts
@@ -42,7 +42,7 @@ type CheckoutClaim struct {
 // to an honest 409 via the standard taxonomy.
 var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state").WithCode("not_payable")
 
-// ErrTopupExpired is returned by ClaimOpen for an unpaid top-up past its pay
+// ErrTopupExpired is returned by ClaimOpenAudited for an unpaid top-up past its pay
 // window (domain.Invoice.TopupTooOld). Its message is for the customer on the
 // hosted page.
 var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be paid").WithCode(domain.TopupTooOldCode)
@@ -63,19 +63,15 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 	return &CheckoutSessionStore{db: db}
 }
 
-// ClaimOpen inserts the open claim for an invoice, re-verifying payability
-// in the same transaction. Returns (claim, winner=true) when this call
-// created the claim; (existing, winner=false) when an open claim already
+// ClaimOpenAudited inserts the open claim for an invoice, re-verifying
+// payability in the same transaction. Returns (claim, winner=true) when this
+// call created the claim; (existing, winner=false) when an open claim already
 // exists (the partial unique index is the concurrent-double-POST guard —
 // the loser gets the winner's row and re-drives its Stripe create with the
 // winner's claim-derived idempotency key).
-func (s *CheckoutSessionStore) ClaimOpen(ctx context.Context, tenantID, invoiceID string, amountCents int64, currency string, livemode bool) (CheckoutClaim, bool, error) {
-	return s.ClaimOpenAudited(ctx, tenantID, invoiceID, amountCents, currency, livemode, nil)
-}
-
-// ClaimOpenAudited is ClaimOpen with an in-tx audit emission hook (ADR-090).
-// emit fires ONLY on the winner path (the call that actually created the
-// claim) — the loser/reuse paths mutate nothing new, so they record nothing.
+//
+// emit writes the audit row in the claim's transaction (ADR-090). It runs only
+// for the winner: the loser changes nothing. nil writes no audit row.
 func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, invoiceID string, amountCents int64, currency string, livemode bool, emit func(tx *sql.Tx, claim CheckoutClaim) error) (CheckoutClaim, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

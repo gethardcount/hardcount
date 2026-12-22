@@ -123,7 +123,7 @@ type PaymentCanceler interface {
 // (set by auth middleware) so the underlying enqueue / brand lookup
 // stamps the right tenant_settings + email_outbox row.
 type EmailSender interface {
-	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error
+	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error
 	// SendTopupOffer sends an unpaid top-up's link: "Buy prepaid credit".
 	// pay is what the customer pays, credit what they get.
 	SendTopupOffer(ctx context.Context, tenantID, invoiceID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error

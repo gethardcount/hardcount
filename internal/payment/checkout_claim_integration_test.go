@@ -68,7 +68,7 @@ func TestClaimOpen_ConcurrentDoublePOST_OneWinner(t *testing.T) {
 		go func(slot int) {
 			defer wg.Done()
 			<-start
-			c, w, err := store.ClaimOpen(ctx, tenantID, invID, 10000, "USD", false)
+			c, w, err := store.ClaimOpenAudited(ctx, tenantID, invID, 10000, "USD", false, nil)
 			results[slot] = res{c, w, err}
 		}(i)
 	}
@@ -106,17 +106,17 @@ func TestClaimOpen_PayableRecheck(t *testing.T) {
 	store := NewCheckoutSessionStore(db)
 
 	paid := seedClaimInvoice(t, db, ctx, tenantID, "paid", "succeeded", 0)
-	if _, _, err := store.ClaimOpen(ctx, tenantID, paid, 1000, "USD", false); !errors.Is(err, ErrInvoiceNotPayable) {
+	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, paid, 1000, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
 		t.Fatalf("paid invoice: err = %v, want ErrInvoiceNotPayable", err)
 	}
 
 	processing := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "processing", 5000)
-	if _, _, err := store.ClaimOpen(ctx, tenantID, processing, 5000, "USD", false); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, processing, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("processing invoice: err = %v, want ErrChargeInFlight", err)
 	}
 
 	fresh := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 7500)
-	claim, winner, err := store.ClaimOpen(ctx, tenantID, fresh, 9999, "USD", false) // stale caller amount
+	claim, winner, err := store.ClaimOpenAudited(ctx, tenantID, fresh, 9999, "USD", false, nil) // stale caller amount
 	if err != nil || !winner {
 		t.Fatalf("fresh claim: winner=%v err=%v", winner, err)
 	}
@@ -133,7 +133,7 @@ func TestSupersede_CASExactlyOnce(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Supersede CAS")
 	invID := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 4000)
 	store := NewCheckoutSessionStore(db)
-	claim, _, err := store.ClaimOpen(ctx, tenantID, invID, 4000, "USD", false)
+	claim, _, err := store.ClaimOpenAudited(ctx, tenantID, invID, 4000, "USD", false, nil)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}

@@ -21,13 +21,6 @@ var (
 		},
 		[]string{"reason"},
 	)
-
-	stripeBreakerState = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "hardcount_stripe_breaker_state",
-			Help: "Global circuit breaker state for Stripe calls. 0=closed, 1=half_open, 2=open.",
-		},
-	)
 )
 
 // recordPaymentCharge records a payment charge result ("succeeded" or "failed").
@@ -39,18 +32,4 @@ func recordPaymentCharge(result string) {
 // Stripe key was refused ("rejected") or is not connected ("not_configured").
 func recordStripeKeyUnusable(reason string) {
 	stripeKeyUnusable.WithLabelValues(reason).Inc()
-}
-
-// RecordStripeBreakerState updates the global breaker state gauge. Called
-// from the breaker's OnStateChange hook. Values mirror gobreaker's semantics:
-// 0=closed (normal), 1=half_open (probing), 2=open (rejecting).
-func RecordStripeBreakerState(state string) {
-	var v float64
-	switch state {
-	case "half_open":
-		v = 1
-	case "open":
-		v = 2
-	}
-	stripeBreakerState.Set(v)
 }

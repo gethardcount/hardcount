@@ -375,18 +375,17 @@ func (s *Sender) hostedInvoiceURL(publicToken string) string {
 // derives it from the email_outbox row.
 //
 // The email offers "View & pay" only when the hosted page will offer Pay: the
-// invoice is owed and has a hosted page, it is not written off, paid from
-// credit (a usage invoice) or below Stripe's minimum, and Stripe is connected
-// (canPayOnline). The Stripe check is read last, so a failed read never holds
+// invoice is owed and has a hosted page, it is not written off or paid
+// from credit (a usage invoice), and Stripe is connected (canPayOnline). The Stripe check is read last, so a failed read never holds
 // up another invoice's email.
-func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error {
+func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
 	amount := formatAmount(totalCents, currency)
 	zeroDue := totalCents == 0
 
 	payOnline := false
-	if hostedURL != "" && !zeroDue && !writtenOff && !paidFromCredit && !belowMinimum {
+	if hostedURL != "" && !zeroDue && !writtenOff && !paidFromCredit {
 		var err error
 		if payOnline, err = s.canPayOnline(ctx, tenantID); err != nil {
 			return fmt.Errorf("invoice email: read the Stripe connection: %w", err)

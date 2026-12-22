@@ -113,13 +113,9 @@ type outboxMessage struct {
 	// prepaid credit only (domain.Invoice.PaidFromCreditOnly). Its hosted
 	// page has no Pay button, so the invoice email offers "View invoice" and
 	// says the next credit purchase pays it.
-	InvoicePaidFromCredit bool `json:"invoice_paid_from_credit,omitempty"`
-	// InvoiceBelowMinimum marks an invoice Stripe refused to charge as below
-	// its minimum (domain.Invoice.BelowStripeMinimum). Its hosted page has no
-	// Pay button, so the invoice email offers "View invoice".
-	InvoiceBelowMinimum bool   `json:"invoice_below_minimum,omitempty"`
-	PublicToken         string `json:"public_token,omitempty"`
-	PDF                 []byte `json:"pdf,omitempty"`
+	InvoicePaidFromCredit bool   `json:"invoice_paid_from_credit,omitempty"`
+	PublicToken           string `json:"public_token,omitempty"`
+	PDF                   []byte `json:"pdf,omitempty"`
 }
 
 // topupCredit is the credit a receipt names: nil unless the row is a
@@ -232,7 +228,7 @@ func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emai
 }
 
 // SendInvoice enqueues an invoice email. Satisfies invoice.EmailSender.
-func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit, belowMinimum bool) error {
+func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	return s.enqueue(ctx, tenantID, TypeInvoice, outboxMessage{
 		To:            to,
 		Cc:            cc,
@@ -245,7 +241,6 @@ func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc 
 		// Rows an older binary queued decode to false: the ordinary copy.
 		InvoiceWrittenOff:     writtenOff,
 		InvoicePaidFromCredit: paidFromCredit,
-		InvoiceBelowMinimum:   belowMinimum,
 	})
 }
 

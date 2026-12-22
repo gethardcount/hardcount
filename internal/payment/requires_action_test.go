@@ -69,7 +69,7 @@ func TestConfirmPaymentIntent_PaymentNeedingTheCustomerFailsAsConfirmDecline(t *
 	if !errors.As(err, &pe) {
 		t.Fatalf("err = %#v, want a *PaymentError", err)
 	}
-	if pe.Unknown || IsUnknownPaymentFailure(err) {
+	if pe.Unknown {
 		t.Fatalf("a refused payment was read as an unclear outcome: %v", err)
 	}
 	if errors.Is(err, ErrPaymentTransient) {
@@ -212,7 +212,7 @@ func TestCreatePaymentIntent_RequestRefusalIsDefiniteWithNoCardWords(t *testing.
 	if !errors.As(err, &pe) {
 		t.Fatalf("err = %#v, want a *PaymentError", err)
 	}
-	if pe.Unknown || IsUnknownPaymentFailure(err) || errors.Is(err, ErrPaymentTransient) {
+	if pe.Unknown || errors.Is(err, ErrPaymentTransient) {
 		t.Fatalf("a refusal Stripe answered was read as unclear or transient: %v", err)
 	}
 	var ke *StripeKeyError

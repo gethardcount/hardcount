@@ -95,7 +95,4 @@ func TestChargeInvoice_CredentialReadErrorLeavesInvoiceUntouched(t *testing.T) {
 	if got := invoices.invoices["inv_1"]; got.PaymentStatus != domain.PaymentPending {
 		t.Fatalf("payment_status = %s, want pending (untouched)", got.PaymentStatus)
 	}
-	if IsUnknownPaymentFailure(err) {
-		t.Error("a credentials read error counted as an unknown payment outcome")
-	}
 }

@@ -17,9 +17,6 @@ const REASON_LABELS: Record<string, string> = {
   // A double charge, an amount or currency mismatch, or a payment that
   // arrived on a voided invoice: someone must look at it.
   payment_anomaly: 'Payment needs review',
-  // Stripe refused the amount, not the card: no automatic step will collect
-  // it, so the operator voids it or records a payment.
-  amount_below_minimum: 'Below Stripe\u2019s minimum charge',
   // A usage invoice credit does not cover yet: no card is charged for it,
   // and the customer's next credit purchase pays it.
   paid_from_credit: 'Awaiting credit',

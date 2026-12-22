@@ -79,18 +79,17 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 	action := time.Date(2026, 11, 16, 23, 59, 58, 0, time.UTC)
 	arrived := action.Add(time.Minute)
 	for _, c := range []struct {
-		name         string
-		client       *mockStripeClient
-		paid         bool
-		declined     bool
-		stamped      domain.InvoicePaymentStatus // the stamp's status; updated_at is its time
-		belowMinimum bool
+		name     string
+		client   *mockStripeClient
+		paid     bool
+		declined bool
+		stamped  domain.InvoicePaymentStatus // the stamp's status; updated_at is its time
 	}{
 		{name: "a success", client: &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}, paid: true},
 		{name: "a decline", client: &mockStripeClient{shouldFail: true}, declined: true},
 		{name: "a refusal with no PaymentIntent", client: &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "invalid payment method"}}, stamped: domain.PaymentFailed},
 		{name: "a payment still processing", client: &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}, stamped: domain.PaymentProcessing},
-		{name: "a refusal below Stripe's minimum", client: &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}, belowMinimum: true},
+		{name: "a refusal below Stripe's minimum", client: &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}, stamped: domain.PaymentFailed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			invoices := &stampTimeUpdater{mockInvoiceUpdater: newMockInvoiceUpdater()}
@@ -104,12 +103,6 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 			if c.paid {
 				if paid := invoices.invoices["inv_1"].PaidAt; paid == nil || !paid.Equal(arrived) {
 					t.Errorf("paid_at %v, want %v, when Stripe's answer arrived", paid, arrived)
-				}
-				return
-			}
-			if c.belowMinimum {
-				if at := invoices.invoices["inv_1"].BelowMinimumAt; at == nil || !at.Equal(arrived) {
-					t.Errorf("below_minimum_at %v, want %v, when Stripe's answer arrived", at, arrived)
 				}
 				return
 			}

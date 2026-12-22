@@ -924,10 +924,6 @@ export default function InvoiceDetailPage() {
           // "pay" link, where the operator confirms the recipient.
           onSendReminder={() => setShowEmailModal(true)}
           sendReminderOff={emailItem.note}
-          // Reuses the page's existing void confirmation rather than voiding
-          // straight from the notice: void is irreversible, and the dialog is
-          // where the consequences are spelled out.
-          onVoidInvoice={() => setShowVoidConfirm(true)}
           // An unpaid top-up's notice offers the menu's own copy-link and
           // record-payment actions; a payment the customer must confirm
           // offers copy-link when the server can't send email.

@@ -240,7 +240,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	COALESCE(payment_anomaly_kind,''), COALESCE(payment_anomaly_payment_intent_id,''), COALESCE(payment_anomaly_captured_cents,0),
 	COALESCE(billing_timezone,''), charge_attempt_seq,
 	COALESCE(provider_payment_status,''), provider_synced_at,
-	bill_to_snapshot, supplier_snapshot, below_minimum_at, paid_out_of_band, invoice_emailed_at,
+	bill_to_snapshot, supplier_snapshot, paid_out_of_band, invoice_emailed_at,
 	tax_inclusive, customer_started`
 
 // qualifiedInvCols returns invCols with every column reference prefixed
@@ -627,9 +627,6 @@ func errTopupFinalize() error {
 // settled" instead of payment.duplicate_charge; a recorded decline turned
 // back into "unknown".
 //
-// It clears below_minimum_at: this answer from Stripe replaces an earlier
-// below-minimum one (StampBelowMinimum).
-//
 // attemptSeq is the charge_attempt_seq the attempt read — the value its
 // Stripe idempotency key was built from. Every writer that records an outcome
 // bumps the column in the same statement (TestChargeAttemptSeqBumpedByEveryPIStamp),
@@ -673,50 +670,11 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 	}
 	return s.updateOrReread(ctx, tenantID, id, `
 		UPDATE invoices SET payment_status = $1, stripe_payment_intent_id = $2,
-			last_payment_error = $3, updated_at = $4, below_minimum_at = NULL,
+			last_payment_error = $3, updated_at = $4,
 			charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $5 AND charge_attempt_seq = $6
 		RETURNING `+invCols,
 		paymentStatus, postgres.NullableString(stripePaymentIntentID),
-		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
-}
-
-// StampBelowMinimum records a charge Stripe refused because the invoice's
-// amount is below Stripe's minimum charge (domain.ErrBelowMinimumCharge). It
-// is not a failed payment, so payment_status goes to 'pending' (from
-// 'pending', or from 'failed' when an earlier decline left it there), and in
-// the same write:
-//   - auto_charge_pending is cleared, so the auto-charge sweep does not ask
-//     Stripe again every tick;
-//   - below_minimum_at is stamped, which the attention notice and the hosted
-//     page read (domain.Invoice.BelowStripeMinimum); the next
-//     charge outcome Stripe gives clears it (StampChargeOutcome, and
-//     MarkPaymentFailedReportingTransition when it moves the invoice);
-//   - last_payment_error keeps Stripe's sentence, which names the minimum;
-//   - stripe_payment_intent_id is cleared and charge_attempt_seq bumped, as
-//     for any attempt outcome with no PaymentIntent (StampChargeOutcome): the
-//     next charge gets a fresh idempotency key.
-//
-// The UPDATE runs only when both hold. Otherwise nothing changes, and the
-// invoice comes back as it stands with applied false:
-//   - charge_attempt_seq still equals attemptSeq. A payment or a decline
-//     recorded while Stripe was being asked moves it. Without this check,
-//     Stripe's below-minimum reply would overwrite that outcome.
-//   - The invoice is open for payment (openForPaymentSQL: finalized, or an
-//     unpaid top-up with tax_status 'ok'). A void does not move
-//     charge_attempt_seq. Without this check, an invoice voided while Stripe
-//     was being asked would lose its PaymentIntent and get payment_status
-//     'pending'.
-//
-// Both checks prevent the harm this write must avoid: undoing an event
-// recorded while Stripe was being asked.
-func (s *PostgresStore) StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error) {
-	return s.updateOrReread(ctx, tenantID, id, `
-		UPDATE invoices SET payment_status = 'pending', stripe_payment_intent_id = NULL,
-			last_payment_error = $1, auto_charge_pending = FALSE, below_minimum_at = $2, updated_at = $2,
-			charge_attempt_seq = charge_attempt_seq + 1
-		WHERE id = $3 AND charge_attempt_seq = $4 AND `+openForPaymentSQL+`
-		RETURNING `+invCols,
 		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
 }
 
@@ -868,7 +826,6 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 				stripe_payment_intent_id = $1,
 				last_payment_error = $2,
 				failure_notified_pi = $1,
-				below_minimum_at = NULL,
 				charge_attempt_seq = charge_attempt_seq + 1,
 				auto_charge_claimed_until = CASE
 					WHEN $5 THEN NULL
@@ -2326,7 +2283,7 @@ var openForPaymentSQL = domain.OpenForPaymentSQL("invoices")
 
 // lockInvoiceForChargeClaim takes the invoice row lock before a charge
 // claim's UPDATE. Without it the UPDATE could miss a hosted session created
-// concurrently: the hosted claim (payment.CheckoutSessionStore.ClaimOpen)
+// concurrently: the hosted claim (payment.CheckoutSessionStore.ClaimOpenAudited)
 // holds FOR SHARE on this row while it inserts the session, but never changes
 // the row, so an UPDATE whose snapshot predates that commit waits for the
 // lock and then proceeds on its old snapshot, blind to the new session.
@@ -2534,7 +2491,7 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 //
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
-// re-check refusing, the breaker open, unreadable credentials, a 429 or a
+// re-check refusing, unreadable credentials, a 429 or a
 // refused key on the create), and after a decline. A settled charge needs no
 // call: its paid write (markPaidLockedTx) clears the hold. An unclear outcome
 // of the confirm (timeout, unknown, 429) never releases: the confirm may be
@@ -3502,7 +3459,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		&inv.ProviderPaymentStatus, &inv.ProviderSyncedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &inv.BillToSnapshot, Open: s.openBillTo},
 		domain.SnapshotScanner[domain.DocumentSupplier]{Dst: &inv.SupplierSnapshot},
-		&inv.BelowMinimumAt, &inv.PaidOutOfBand, &inv.InvoiceEmailedAt,
+		&inv.PaidOutOfBand, &inv.InvoiceEmailedAt,
 		&inv.TaxInclusive, &inv.CustomerStarted,
 	}
 }
@@ -4024,7 +3981,7 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	defer postgres.Rollback(tx)
 
 	// Lock the row before the UPDATE reads the clock. A hosted page's claim
-	// (ClaimOpen) holds a share lock while it reads whether the hold has
+	// (ClaimOpenAudited) holds a share lock while it reads whether the hold has
 	// ended. Waiting here first means that claim has committed before
 	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
 	// ended too and refuses. The UPDATE alone would not do: it reads the
@@ -4039,7 +3996,7 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	var inv domain.Invoice
 	err = tx.QueryRowContext(ctx, `
 		UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
-			last_payment_error = NULL, updated_at = $3, below_minimum_at = NULL,
+			last_payment_error = NULL, updated_at = $3,
 			charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $1 AND charge_attempt_seq = $4
 		  AND auto_charge_claimed_until = $5 AND auto_charge_claimed_until > clock_timestamp()

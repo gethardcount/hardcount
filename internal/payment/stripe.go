@@ -16,7 +16,6 @@ import (
 	hardcountauth "github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
@@ -89,7 +88,6 @@ type Stripe struct {
 	emailReceipt       EmailReceipt
 	customerEmail      CustomerEmailResolver
 	emailPaymentFailed EmailPaymentFailed
-	breaker            *breaker.Breaker // optional; nil = no breaker
 	pmAttacher         PaymentMethodAttacher
 	customerResolver   CustomerByStripeIDResolver // optional; resolves SetupIntent.customer → hardcount id
 	refundUpdater      RefundStatusUpdater        // required; applies async refund-webhook status to a CN (MustHandleRefunds)
@@ -212,12 +210,8 @@ type PaymentIntentParams struct {
 }
 
 type PaymentIntentResult struct {
-	ID           string
-	Status       string
-	ClientSecret string
-	// CreatedAt is the PI's Stripe-side creation instant (unix seconds).
-	// Populated by the read. Zero when unset.
-	CreatedAt int64
+	ID     string
+	Status string
 	// Purpose is the hardcount_purpose PI metadata (e.g. "topup",
 	// "hosted_invoice_pay"). Populated by GetPaymentIntent so the reconciler
 	// routes a recovered failure as the webhook does: a hosted Checkout
@@ -260,11 +254,6 @@ type PaymentIntentResult struct {
 // InvoiceUpdater updates invoice payment status.
 type InvoiceUpdater interface {
 	StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, paymentStatus domain.InvoicePaymentStatus, stripePaymentIntentID, lastPaymentError string) (domain.Invoice, bool, error)
-	// StampBelowMinimum records Stripe's "below the minimum charge" refusal
-	// (domain.ErrBelowMinimumCharge): payment_status 'pending', the
-	// auto-charge queue cleared, below_minimum_at and Stripe's sentence, under
-	// the same seq CAS as StampChargeOutcome.
-	StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error)
 	// MarkPaidCardSettlementTransition marks the invoice paid by a card and
 	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
 	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
@@ -305,7 +294,7 @@ type InvoiceUpdater interface {
 	// comparing its token (ADR-127). The chokepoint calls it on a decline —
 	// Stripe answered, so no charge is in flight and holding it adds no
 	// protection — and when the charge can have taken no money: its re-check refused,
-	// the breaker was open, the credentials could not be read, or the create
+	// the credentials could not be read, or the create
 	// got a 429 or a refused key. An unclear outcome of the confirm (unknown
 	// / timeout / still-processing / 429) never releases: the confirm may be
 	// running at Stripe, and the unknown sweep leaves the invoice alone until
@@ -367,14 +356,6 @@ func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail 
 	if s.customerEmail == nil {
 		s.customerEmail = customerEmail
 	}
-}
-
-// SetBreaker wires a global circuit breaker around Stripe calls. When
-// set, ChargeInvoice short-circuits with breaker.ErrOpen if the breaker
-// is rejecting — the Stripe call is not made, the charge hold is released,
-// and the invoice state is left untouched, so the caller tries again later.
-func (s *Stripe) SetBreaker(b *breaker.Breaker) {
-	s.breaker = b
 }
 
 // PaymentMethodAttacher persists a PM row after a Stripe setup_intent
@@ -500,38 +481,6 @@ func (s *Stripe) MustHandleRefunds() {
 	if s.refundUpdater == nil || s.externalRefunds == nil {
 		panic("payment.Stripe: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder), so no refund event would move a credit note or record a refund made in Stripe")
 	}
-}
-
-// IsUnknownPaymentFailure classifies an error returned from ChargeInvoice
-// as a Stripe-side unknown outcome (5xx, timeout, network) — the failure
-// category that should feed the circuit breaker. Explicit card declines
-// and validation errors return false. Exported so the breaker factory can
-// reuse the exact same classification used at the charge site.
-func IsUnknownPaymentFailure(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, ErrPaymentTransient) {
-		return false // nothing reached Stripe: not an incident signal
-	}
-	var bm *BelowMinimumError
-	if errors.As(err, &bm) {
-		return false // Stripe answered at once: the amount, not an outage
-	}
-	var pe *PaymentError
-	if errors.Is(err, errNothingConfirmed) {
-		// Stopped before the confirm: only Stripe's own unclear answer to the
-		// create is an incident signal, not Hardcount's save failing or its
-		// hold having moved on.
-		return errors.As(err, &pe) && pe.Unknown
-	}
-	if errors.As(err, &pe) {
-		return pe.Unknown
-	}
-	// Plain error with no classification — assume unknown to be conservative.
-	// A wrapped non-PaymentError from our own code shouldn't happen; if it
-	// does we'd rather trip the breaker than miss a real incident.
-	return true
 }
 
 // ChargeInvoice creates a Stripe PaymentIntent for a finalized invoice.
@@ -700,10 +649,6 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	if !inv.OpenForPayment() {
 		return notSent("invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable"))
 	}
-	// Nor a top-up past its pay window: the charge would start after it.
-	if inv.TopupTooOld(s.clock.Now(ctx)) {
-		return notSent("top-up too old", domain.ErrTopupTooOld)
-	}
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
 		purpose, description = piPurposeTopup, "Prepaid credit"
@@ -799,24 +744,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 
-	var sent chargeSent
-	if s.breaker != nil {
-		var out any
-		out, err = s.breaker.Execute(sendCtx, func(ctx context.Context) (any, error) {
-			return s.sendCharge(ctx, tenantID, inv, hold, trigger, params)
-		})
-		if errors.Is(err, breaker.ErrOpen) {
-			// The breaker stopped the charge before any request: nothing was
-			// sent, so the hold is released at once.
-			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "breaker open")
-			return domain.Invoice{}, &notSentError{cause: "the circuit breaker is open"}
-		}
-		if out != nil {
-			sent = out.(chargeSent)
-		}
-	} else {
-		sent, err = s.sendCharge(sendCtx, tenantID, inv, hold, trigger, params)
-	}
+	sent, err := s.sendCharge(sendCtx, tenantID, inv, hold, trigger, params)
 	var ce *confirmError
 	if errors.As(err, &ce) {
 		return domain.Invoice{}, s.afterConfirmError(ctx, tenantID, ce, hold, purpose, trigger, stripePaymentMethodID, sentKey, live)
@@ -951,23 +879,26 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		s.reportUnusableKey(ctx, tenantID, live, inv.ID, ke)
 		return err
 	}
-	var bm *BelowMinimumError
-	if errors.As(err, &bm) {
-		return s.recordBelowMinimum(ctx, tenantID, inv, hold, bm, trigger, stripePaymentMethodID)
-	}
-	// Stripe refused the create itself (an invalid request): a definite
-	// failure with no PaymentIntent. Nothing for a webhook to match and
-	// nothing to tell the customer, so it is stamped.
+	// Stripe refused the create itself (an invalid request, or an amount below
+	// its minimum charge): a definite failure with no PaymentIntent. Nothing
+	// for a webhook to match and nothing to tell the customer, so it is
+	// stamped.
 	var pe *PaymentError
 	if !errors.As(err, &pe) {
 		pe = &PaymentError{Message: errs.Scrub(err.Error())}
+	}
+	refusal := fmt.Errorf("payment failed: %w", pe)
+	var bm *BelowMinimumError
+	if errors.As(err, &bm) {
+		// Returned as it is, so Collect answers 409 amount_below_minimum.
+		pe, refusal = &PaymentError{Message: bm.Message}, bm
 	}
 	recordChargeAttempt(ctx, s.invoices, tenantID, inv, "", trigger, domain.ChargeAttemptFailed, pe.Message,
 		chargedCard{paymentMethodID: stripePaymentMethodID, declineCode: pe.DeclineCode})
 	s.stampFailedWithoutPayment(ctx, tenantID, inv, pe.Message, sentKey)
 	recordPaymentCharge("failed")
 	s.releaseAfterAnswer(ctx, tenantID, inv.ID, hold)
-	return fmt.Errorf("payment failed: %w", pe)
+	return refusal
 }
 
 // afterConfirmError ends a charge whose confirm did not succeed. The invoice
@@ -1046,10 +977,9 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 		chargedCard{paymentMethodID: stripePaymentMethodID})
 	recordPaymentCharge("failed")
 	if ke != nil {
-		// Still the key error (it must not count as a Stripe failure in the
-		// breaker every tenant shares), but one that says the invoice is no
-		// longer as it was: it is unknown on the PaymentIntent, and
-		// collecting again is refused until the payment has been read.
+		// Still the key error, but one that says the invoice is no longer as
+		// it was: it is unknown on the PaymentIntent, and collecting again is
+		// refused until the payment has been read.
 		return &StripeKeyError{Reason: ke.Reason, Message: ke.Message, AtConfirm: true}
 	}
 	return fmt.Errorf("payment state unknown: %w", unknown)
@@ -1062,101 +992,6 @@ func (s *Stripe) releaseAfterAnswer(ctx context.Context, tenantID, invoiceID str
 		slog.Warn("release charge hold after a definite answer failed — the hold ends on its own within 5 minutes",
 			"invoice_id", invoiceID, "error", rerr)
 	}
-}
-
-// recordBelowMinimum handles Stripe's "below the minimum charge" refusal
-// (domain.ErrBelowMinimumCharge), whichever charge got it: auto-charge or
-// Collect payment. Stripe made no PaymentIntent, so nothing was charged and
-// no webhook or reconciler will report anything. Unlike a decline it marks
-// nothing failed and sends no email:
-//   - the attempt row records the try and Stripe's sentence (ADR-102), with
-//     outcome below_minimum, which the timeline shows as a refusal, not a
-//     failed payment;
-//   - markBelowMinimum stamps the invoice, and then the charge hold is
-//     released: the answer is final.
-//
-// It returns the refusal for the caller (Collect answers 409
-// amount_below_minimum).
-func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, bm *BelowMinimumError, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID string) error {
-	recordChargeAttempt(ctx, s.invoices, tenantID, inv, "", trigger, domain.ChargeAttemptBelowMinimum, bm.Message,
-		chargedCard{paymentMethodID: stripePaymentMethodID})
-	// Stamped before the hold is released, so the sweep cannot claim the
-	// still-queued invoice in between and ask Stripe again.
-	s.markBelowMinimum(ctx, tenantID, inv, bm)
-	if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-		slog.WarnContext(ctx, "release charge hold after a below-minimum refusal failed — the hold ends on its own within 5 minutes",
-			"invoice_id", inv.ID, "error", rerr)
-	}
-	return bm
-}
-
-// RecordCheckoutBelowMinimum records Stripe refusing the hosted page's
-// Checkout Session because the amount is below its minimum charge. For a
-// customer with no card it is the first time Hardcount learns this, so it is
-// recorded as a charge's refusal is: the invoice is stamped (no Pay button,
-// the operator's notice, out of the auto-charge queue). No charge attempt row:
-// no charge was made. inv is the invoice as read for the Pay click; its
-// charge_attempt_seq is the CAS.
-func (s *Stripe) RecordCheckoutBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
-	s.markBelowMinimum(ctx, tenantID, inv, bm)
-}
-
-// markBelowMinimum is StampBelowMinimum at the time Stripe's refusal arrived.
-func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
-	ctx = clock.AtArrival(ctx, s.clock) // Stripe's refusal is a result: see SettleFailed
-	current, applied, serr := stampBelowMinimumWithRetry(ctx, s.invoices, tenantID, inv, bm.Message)
-	switch {
-	case serr != nil:
-		// Nothing was charged, but the invoice does not say so. A queued
-		// invoice stays queued, and the auto-charge sweep's next charge gets
-		// the same answer and records it. An invoice out of the queue
-		// (Collect on a failed invoice, a card-less invoice's Pay click)
-		// keeps its earlier state until it is charged or paid for again;
-		// this line is the record.
-		slog.ErrorContext(ctx, "could not record that Stripe refused a charge as below its minimum; the invoice keeps its earlier payment state until it is charged again",
-			"invoice_id", inv.ID, "tenant_id", tenantID, "error", serr)
-		return
-	case !applied:
-		slog.InfoContext(ctx, "below-minimum refusal not recorded: another outcome was recorded on this invoice during the call, or it is no longer finalized",
-			"invoice_id", inv.ID, "payment_status", current.PaymentStatus, "status", current.Status)
-		return
-	}
-	slog.WarnContext(ctx, "Stripe refused to charge this invoice because the amount is below its minimum charge; it stays open and unpaid, with no customer email, until the operator voids it or records a payment",
-		"invoice_id", inv.ID, "tenant_id", tenantID, "invoice_number", inv.InvoiceNumber,
-		"amount_due_cents", inv.AmountDueCents, "currency", inv.Currency, "stripe_message", bm.Message)
-
-}
-
-// stampBelowMinimumWithRetry is StampBelowMinimum with the bounded retry of
-// persistChargeOutcomeWithRetry. A retry after a commit-ambiguous error is
-// refused by the first attempt's own seq bump; a refused retry whose row
-// carries this stamp at seq+1 is that first attempt, and counts as applied.
-// One case fools the check: an earlier refusal left below_minimum_at set, and
-// a claim that took this attempt's ended hold moved the seq. A retry that did
-// not apply then counts as applied; only the log line differs.
-func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
-	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
-	var lastErr error
-	for i, d := range delays {
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				return domain.Invoice{}, false, fmt.Errorf("ctx canceled recording a below-minimum refusal (attempt %d): %w", i+1, ctx.Err())
-			}
-		}
-		current, applied, err := invoices.StampBelowMinimum(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !applied && i > 0 && current.ChargeAttemptSeq == inv.ChargeAttemptSeq+1 && current.BelowMinimumAt != nil &&
-			current.PaymentStatus == domain.PaymentPending {
-			applied = true
-		}
-		return current, applied, nil
-	}
-	return domain.Invoice{}, false, fmt.Errorf("record below-minimum refusal failed after %d attempts: %w", len(delays), lastErr)
 }
 
 // releaseUnsentHold frees the hold of a charge that cannot have taken any

@@ -184,6 +184,7 @@ func TestClassifyInvoiceAttention_PaymentFailed(t *testing.T) {
 	inv := draft()
 	inv.PaymentStatus = domain.PaymentFailed
 	inv.LastPaymentError = "card declined: insufficient funds"
+	inv.StripePaymentIntentID = "pi_declined"
 	inv.UpdatedAt = time.Now()
 
 	att := classifyInvoiceAttention(inv, attentionContext{})
@@ -732,17 +733,27 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 			i.StripePaymentIntentID = "pi_x"
 			return i
 		}(), withCard, domain.AttentionReasonPaymentUnconfirmed, domain.AttentionSeverityInfo,
-			"Stripe hasn't confirmed this charge yet, and Hardcount re-checks automatically until it does.",
-			"3-D Secure", nil},
+			"Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
+			"check the Stripe connection in Settings", nil},
 		{"declined", func() domain.Invoice {
 			i := queued()
 			i.PaymentStatus = domain.PaymentFailed
 			i.LastPaymentError = "Your card was declined."
+			i.StripePaymentIntentID = "pi_x"
 			return i
 		}(), withCard,
 			domain.AttentionReasonPaymentFailed, domain.AttentionSeverityCritical,
 			"The customer's card was declined.",
 			"", []domain.AttentionAction{domain.AttentionActionUpdatePaymentMethod, domain.AttentionActionRetryPayment}},
+		{"refused by Stripe, no bank asked", func() domain.Invoice {
+			i := queued()
+			i.PaymentStatus = domain.PaymentFailed
+			i.LastPaymentError = "Amount must be at least $0.50 usd"
+			return i
+		}(), withCard,
+			domain.AttentionReasonPaymentFailed, domain.AttentionSeverityCritical,
+			"Stripe refused this charge, so nothing was charged; Stripe's reply says why.",
+			"", []domain.AttentionAction{domain.AttentionActionRetryPayment, domain.AttentionActionUpdatePaymentMethod}},
 		{"recovery charge in flight on a written-off invoice", func() domain.Invoice {
 			i := queued()
 			i.Status = domain.InvoiceUncollectible
@@ -914,83 +925,6 @@ func TestRefusedCardAttention_HostedPayOff(t *testing.T) {
 	}
 }
 
-func belowMinimumInvoice() domain.Invoice {
-	at := time.Date(2026, 10, 22, 6, 46, 57, 0, time.UTC)
-	return domain.Invoice{
-		ID: "hc_inv_min", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-		AmountDueCents: 30, Currency: "USD", UpdatedAt: at.Add(time.Hour),
-		TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		LastPaymentError: "Amount must be at least $0.50 usd",
-		BelowMinimumAt:   &at,
-	}
-}
-
-// An invoice Stripe refused as below its minimum charge reads as that, for
-// the operator to act on, and not as a decline, a scheduled charge or a
-// missing card: each of those promises a charge that cannot happen.
-func TestClassify_AmountBelowMinimum(t *testing.T) {
-	inv := belowMinimumInvoice()
-	for name, atc := range map[string]attentionContext{
-		"card on file":       {HasPaymentMethod: true},
-		"no card on file":    {},
-		"retry still queued": {HasPaymentMethod: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			in := inv
-			if name == "retry still queued" {
-				in.AutoChargePending = true
-			}
-			att := classifyInvoiceAttention(in, atc)
-			if att == nil || att.Reason != domain.AttentionReasonAmountBelowMinimum || att.Code != "payment.amount_too_small" ||
-				att.Severity != domain.AttentionSeverityWarning {
-				t.Fatalf("attention %+v, want warning amount_below_minimum / payment.amount_too_small", att)
-			}
-			checkShape(t, att.Message)
-			if !sameActions(actionCodes(att), domain.AttentionActionVoidInvoice) {
-				t.Errorf("actions %v, want only void_invoice", actionCodes(att))
-			}
-			if att.ProviderResponse != inv.LastPaymentError {
-				t.Errorf("provider_response %q, want Stripe's sentence", att.ProviderResponse)
-			}
-			if att.Since == nil || !att.Since.Equal(*inv.BelowMinimumAt) {
-				t.Errorf("since %v, want the refusal's time %v", att.Since, inv.BelowMinimumAt)
-			}
-			for _, w := range []string{"void", "record a payment"} {
-				if !strings.Contains(att.Message, w) {
-					t.Errorf("message %q does not name %q", att.Message, w)
-				}
-			}
-			if !strings.Contains(att.Detail, "next invoice") {
-				t.Errorf("detail %q does not say how to bill it on the next invoice", att.Detail)
-			}
-			// Collect payment asks Stripe again. Credit does not pay an
-			// invoice the operator makes, so the detail offers none.
-			if !strings.Contains(att.Detail, "Collect payment asks Stripe again") || strings.Contains(att.Detail, "credit") {
-				t.Errorf("detail %q, want Collect payment to ask Stripe again and no credit", att.Detail)
-			}
-			// The minimum depends on the account's settlement currency, so
-			// Hardcount names no figure; Stripe's sentence in provider_response
-			// does.
-			if strings.Contains(att.Detail, "$0.50") {
-				t.Errorf("detail %q names a minimum; it is true only for an account that settles in USD", att.Detail)
-			}
-		})
-	}
-
-	t.Run("a later decline or a paid invoice reads as itself", func(t *testing.T) {
-		failed := belowMinimumInvoice()
-		failed.PaymentStatus = domain.PaymentFailed
-		if att := classifyInvoiceAttention(failed, attentionContext{HasPaymentMethod: true}); att == nil || att.Reason != domain.AttentionReasonPaymentFailed {
-			t.Errorf("failed: %+v, want payment_failed", att)
-		}
-		paid := belowMinimumInvoice()
-		paid.Status, paid.PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded
-		if att := classifyInvoiceAttention(paid, attentionContext{}); att != nil {
-			t.Errorf("paid: %+v, want none", att)
-		}
-	})
-}
-
 // TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy: a charge that is
 // being confirmed resolves itself, so the notice says to wait and offers no
 // action.
@@ -1009,13 +943,13 @@ func TestUnconfirmedWithAPaymentIntentKeepsTheWaitingCopy(t *testing.T) {
 	if att.Severity != domain.AttentionSeverityInfo {
 		t.Errorf("severity = %v, want info — this one really is resolving itself", att.Severity)
 	}
-	if !strings.Contains(att.Message, "re-checks automatically") {
-		t.Error("a resolvable charge should still tell the operator to wait")
+	if !strings.Contains(att.Message, "asks Stripe again at each billing run") {
+		t.Errorf("message must say who asks Stripe again, got %q", att.Message)
 	}
 	if len(att.Actions) != 0 {
 		t.Errorf("a charge that resolves itself must offer no action, got %+v", att.Actions)
 	}
-	if !strings.Contains(att.Detail, "Check the payment in Stripe") {
+	if !strings.Contains(att.Detail, "check the Stripe connection") {
 		t.Errorf("detail must keep the stuck-for-hours advice, got %q", att.Detail)
 	}
 }
@@ -1193,8 +1127,9 @@ func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 func TestNeedsConfirmationAttention(t *testing.T) {
 	failed := domain.Invoice{
 		ID: "inv_1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
-		LastPaymentError: "This payment requires authentication. If the customer is off session, ask them to return to your application and complete the payment.",
-		UpdatedAt:        time.Date(2026, 10, 22, 21, 0, 0, 0, time.UTC),
+		LastPaymentError:      "This payment requires authentication. If the customer is off session, ask them to return to your application and complete the payment.",
+		StripePaymentIntentID: "pi_declined",
+		UpdatedAt:             time.Date(2026, 10, 22, 21, 0, 0, 0, time.UTC),
 	}
 	att := classifyInvoiceAttention(failed, attentionContext{
 		HasPaymentMethod: true, RetryBlockingDeclineCode: domain.AuthenticationRequiredCode,
@@ -1239,7 +1174,7 @@ func TestNeedsConfirmationAttention(t *testing.T) {
 func refusedCardInvoice() domain.Invoice {
 	return domain.Invoice{
 		ID: "inv_1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
-		LastPaymentError: "Your card was declined.",
+		LastPaymentError: "Your card was declined.", StripePaymentIntentID: "pi_declined",
 	}
 }
 
@@ -1729,9 +1664,6 @@ func TestTopupAwaitingPaymentAttention(t *testing.T) {
 	const offLine = "This server can't send email, so copy the link and send it yourself."
 	noToken := unpaidTopup()
 	noToken.PublicToken = ""
-	below := unpaidTopup()
-	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
-	below.BelowMinimumAt = &at
 	cases := []struct {
 		name    string
 		inv     domain.Invoice
@@ -1749,8 +1681,6 @@ func TestTopupAwaitingPaymentAttention(t *testing.T) {
 		{"no hosted page", unpaidTopup(), attentionContext{StripeConnected: true, HostedPayOff: true}, "topup.payment_page_off", false,
 			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
 		{"no link token", noToken, attentionContext{StripeConnected: true}, "topup.payment_link_missing", false,
-			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
-		{"below Stripe's minimum", below, attentionContext{StripeConnected: true}, "topup.below_minimum", false,
 			[]domain.AttentionAction{domain.AttentionActionRecordPayment}},
 	}
 	for _, tc := range cases {

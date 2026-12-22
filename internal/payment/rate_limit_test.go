@@ -76,9 +76,8 @@ func withCannedStripe(t *testing.T, status int, body string) *cannedStripe {
 	return c
 }
 
-// A rate-limited charge never ran, so it must be "try again next tick": the
-// same signal as the breaker short-circuit, which writes no invoice state,
-// records no failed attempt and sends no email. Before the fix it fell
+// A rate-limited charge never ran, so it must be "try again next tick",
+// which writes no invoice state, records no failed attempt and sends no email. Before the fix it fell
 // through to "outcome unknown" and parked the invoice for a person.
 func TestCreatePaymentIntent_RateLimitIsTransient(t *testing.T) {
 	stub := withCannedStripe(t, http.StatusTooManyRequests, stripe429)
@@ -88,9 +87,6 @@ func TestCreatePaymentIntent_RateLimitIsTransient(t *testing.T) {
 	_, err := c.CreateUnconfirmedPaymentIntent(ctx, PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
 	if !errors.Is(err, ErrPaymentTransient) {
 		t.Fatalf("err = %v, want ErrPaymentTransient", err)
-	}
-	if IsUnknownPaymentFailure(err) {
-		t.Fatalf("a rate limit was reported as an unknown outcome: %v", err)
 	}
 	if stub.calls != 1 {
 		t.Fatalf("Stripe was called %d times, want 1 (stripe-go does not retry a rate_limit 429)", stub.calls)

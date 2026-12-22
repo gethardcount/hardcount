@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 // fakeStripe is the Stripe side of the interrupted-charge tests (#976,
@@ -89,7 +88,6 @@ type fakePI struct {
 	key, purpose, invoiceID    string
 	declineCode, failureMsg    string
 	amount                     int64
-	created                    int64
 	refunded                   bool
 }
 
@@ -127,7 +125,7 @@ func (f *fakeStripe) newPI(p PaymentIntentParams, status string) *fakePI {
 		id: fmt.Sprintf("pi_fake_%d", f.seq), status: status, customer: p.CustomerID, card: p.PaymentMethodID,
 		key: p.IdempotencyKey, purpose: p.Metadata["hardcount_purpose"],
 		invoiceID: p.Metadata["hardcount_invoice_id"],
-		amount:    p.AmountCents, created: time.Now().Unix() + int64(f.seq), // strictly increasing: oldest first is well defined
+		amount:    p.AmountCents,
 	}
 	if status == "requires_payment_method" {
 		pi.declineCode, pi.failureMsg = "generic_decline", "Your card was declined."
@@ -155,7 +153,7 @@ func (f *fakeStripe) addPI(customer, invoiceID, purpose, status string, amount i
 	defer f.mu.Unlock()
 	f.seq++
 	pi := &fakePI{id: fmt.Sprintf("pi_fake_%d", f.seq), status: status, customer: customer,
-		purpose: purpose, invoiceID: invoiceID, amount: amount, created: time.Now().Unix() + int64(f.seq)}
+		purpose: purpose, invoiceID: invoiceID, amount: amount}
 	f.pis = append(f.pis, pi)
 	return pi
 }
@@ -242,7 +240,7 @@ func (f *fakeStripe) setCustomer(stripeCustomerID, mode string) {
 
 func (f *fakeStripe) result(pi *fakePI) PaymentIntentResult {
 	res := PaymentIntentResult{
-		ID: pi.id, Status: pi.status, CreatedAt: pi.created, Purpose: pi.purpose,
+		ID: pi.id, Status: pi.status, Purpose: pi.purpose,
 	}
 	setFakeListFields(&res, pi)
 	if pi.status == "succeeded" {

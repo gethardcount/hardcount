@@ -160,8 +160,8 @@ func humanizeDeclineCode(code string) string {
 // leaves the invoice for a later run, and Collect payment answers 503 (502
 // for a refused key). errors.Is finds it in:
 //   - notSentError: the charge stopped before its first request to Stripe
-//     (the circuit breaker was open, the credentials could not be read, or
-//     the re-check found the charge hold gone or unreadable);
+//     (the credentials could not be read, or the re-check found the charge
+//     hold gone or unreadable);
 //   - notConfirmedError: the charge stopped after a create that may have
 //     reached Stripe, before the confirm;
 //   - a 429 from Stripe to the create, which leaves at most an unconfirmed
@@ -176,7 +176,7 @@ func humanizeDeclineCode(code string) string {
 //     with Unknown set). When stripe-go resent the confirm after a network
 //     error, the first send may still be running at Stripe and charge the
 //     card.
-var ErrPaymentTransient = errors.New("payment attempt skipped; upstream breaker open, timeout before Stripe, or Stripe rate limit")
+var ErrPaymentTransient = errors.New("payment attempt skipped; timeout before Stripe, or Stripe rate limit")
 
 // notSentError is a charge that stopped before its first request to Stripe.
 // cause says in words what stopped it. err is the error behind that, or nil.
@@ -570,7 +570,7 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 	if err != nil {
 		return PaymentIntentResult{}, classifyPaymentIntentWriteError(err)
 	}
-	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status), ClientSecret: pi.ClientSecret}, nil
+	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
 // ConfirmPaymentIntent confirms a PaymentIntent that CreateUnconfirmedPaymentIntent
@@ -627,7 +627,7 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 		}
 		return PaymentIntentResult{}, werr
 	}
-	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status), ClientSecret: pi.ClientSecret}, nil
+	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
 // classifyPaymentIntentWriteError maps a create or confirm error: a 429 is transient, a refused key is a key error,
@@ -760,8 +760,6 @@ func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 	res := PaymentIntentResult{
 		ID:                  pi.ID,
 		Status:              string(pi.Status),
-		ClientSecret:        pi.ClientSecret,
-		CreatedAt:           pi.Created,
 		Purpose:             pi.Metadata["hardcount_purpose"],
 		InvoiceID:           pi.Metadata["hardcount_invoice_id"],
 		TenantID:            pi.Metadata["hardcount_tenant_id"],

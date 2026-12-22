@@ -97,7 +97,7 @@ interface HostedInvoicePayload {
   }
   pay_enabled: boolean
   // Why an owed invoice can't be paid online: "paid_from_credit" (a usage
-  // invoice, which prepaid credit pays), "amount_below_minimum", or
+  // invoice, which prepaid credit pays) or
   // "online_payment_unavailable" (no payment provider connected, or no
   // hosted invoice address on the server).
   pay_unavailable_reason?: string
@@ -752,7 +752,7 @@ export default function HostedInvoicePage() {
 
             {/* Owed, but it can't be paid online: a usage invoice, which
                 prepaid credit pays; the seller has no payment provider
-                connected; or the amount is below the card minimum. Say so
+                connected; or an offer has expired. Say so
                 instead of offering a Pay button that can only fail. */}
             {/* Not while a payment the customer just made settles: an offer
                 paid on its last day must not read as expired. */}

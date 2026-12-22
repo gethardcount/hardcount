@@ -21,7 +21,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/hostedinvoice"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/payment"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
@@ -235,18 +234,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	recipeSvc := recipe.NewService(db, recipeStore, recipeRegistry, pricingSvc, usageStore)
 	recipeH := recipe.NewHandler(recipeSvc)
 
-	// One breaker for charges and the reconciler, across tenants, so both back
-	// off together while Stripe is failing.
-	stripeBreaker := breaker.New(breaker.Config{
-		FailureThreshold: 5,
-		Cooldown:         30 * time.Second,
-		Interval:         60 * time.Second,
-		Countable:        payment.IsUnknownPaymentFailure,
-		OnStateChange: func(_, to breaker.State) {
-			payment.RecordStripeBreakerState(string(to))
-		},
-	})
-
 	// The Stripe adapter: charges, and the webhooks Stripe sends.
 	stripeAdapter := payment.NewStripe(stripeClient, invoiceStore, webhookStore, paymentSetupStore)
 	stripeAdapter.SetCardFetcher(stripeClient)
@@ -254,7 +241,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	stripeAdapter.SetAnomalyRecorder(invoiceStore)
 	checkoutSessionStore := payment.NewCheckoutSessionStore(db)
 	stripeAdapter.SetCheckoutSessionStore(checkoutSessionStore, stripeClients)
-	stripeAdapter.SetBreaker(stripeBreaker)
 	stripeAdapter.SetRefundStatusUpdater(creditNoteSvc)
 	stripeAdapter.SetDisputeRecorder(invoiceStore)
 	invoiceStore.SetDisputeLossRecorder(creditNoteSvc)
@@ -279,14 +265,13 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// still processing. It waits 60 s, or 30 minutes for a processing one, so
 	// the webhook usually settles it first.
 	paymentReconciler := payment.NewReconciler(stripeClient, invoiceStore, stripeAdapter, 60*time.Second)
-	paymentReconciler.SetBreaker(stripeBreaker)
 	paymentReconciler.SetProcessingReconcileAfter(30 * time.Minute)
 	paymentReconciler.SetHostedSessions(checkoutSessionStore, stripeClient, stripeAdapter)
 
 	// The public page: the hosted invoice.
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
 	// A named variable, so audit.MustWired can check its emitter.
-	hostedInvoiceStripe := &hostedInvoiceStripeAdapter{clients: stripeClients, ensurer: paymentMethodsStripe, sessions: checkoutSessionStore, audit: auditLogger, belowMinimum: stripeAdapter}
+	hostedInvoiceStripe := &hostedInvoiceStripeAdapter{clients: stripeClients, ensurer: paymentMethodsStripe, sessions: checkoutSessionStore, audit: auditLogger}
 	hostedInvoiceH := hostedinvoice.New(hostedinvoice.Deps{
 		Invoices:    invoiceSvc,
 		Customers:   customerStore,

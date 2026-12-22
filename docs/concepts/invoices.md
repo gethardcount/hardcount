@@ -159,9 +159,7 @@ billing run applies $1.22 of it: `credits_applied_cents` is 622,
   - no payment is in flight;
   - Stripe is connected in the invoice's mode;
   - the server has `HOSTED_INVOICE_BASE_URL`, the page's own address, for
-    Stripe to send the customer back to;
-  - Stripe has not refused the amount as below its minimum charge
-    ([what to do](../ops/runbook/below-stripe-minimum.md)).
+    Stripe to send the customer back to.
 
 ## Credit notes
 

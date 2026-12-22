@@ -245,9 +245,6 @@ func TestChargeInvoice_NetworkErrorThenKeyInUse_IsNotADecline(t *testing.T) {
 			if !pe.Unknown {
 				t.Errorf("charge error = %q classified as a definite failure, want an unclear outcome (Unknown)", err)
 			}
-			if !IsUnknownPaymentFailure(err) {
-				t.Error("IsUnknownPaymentFailure = false: callers would read this unclear outcome as a definite failure")
-			}
 			if got := pe.OperatorErrorCode(); got != "payment_outcome_unknown" {
 				t.Errorf("API error code = %q, want payment_outcome_unknown", got)
 			}

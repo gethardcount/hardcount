@@ -140,14 +140,6 @@ const (
 	// refund Hardcount did record raises nothing: the books are right.
 	AttentionReasonRefundedInStripe AttentionReason = "refunded_in_stripe"
 
-	// AttentionReasonAmountBelowMinimum: Stripe refused to charge the invoice
-	// because its amount is below Stripe's minimum charge
-	// (ErrBelowMinimumCharge). Nothing was charged, no automatic step will
-	// collect it, and the customer was not told, so the operator decides:
-	// void it, record a payment made another way, or add the amount to the
-	// next invoice by hand. Lago parity (the invoice stays pending).
-	AttentionReasonAmountBelowMinimum AttentionReason = BelowMinimumCode
-
 	// AttentionReasonPaidFromCredit: a usage invoice (PaidFromCreditOnly)
 	// that credit does not cover yet. No card is charged for it. It stays
 	// queued: each billing run applies the customer's credit, so their next
@@ -203,11 +195,6 @@ const (
 	// refused. Offered on a tax notice and on an invoice queued for the
 	// automatic charge with no usable Stripe key.
 	AttentionActionConnectTaxProvider AttentionAction = "connect_tax_provider"
-	// AttentionActionVoidInvoice opens the invoice's void confirmation.
-	// Offered only on an amount below Stripe's minimum charge (which Stripe
-	// will never charge): void destroys an invoice, so it must never become a
-	// generic "something is wrong here" suggestion.
-	AttentionActionVoidInvoice AttentionAction = "void_invoice"
 	// AttentionActionRecordStripeRefund records a refund made in Stripe that
 	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
 	// with stripe_refund_id). Its TargetID is the refund's Stripe id.

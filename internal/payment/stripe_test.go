@@ -77,7 +77,7 @@ func (m *mockStripeClient) CreateUnconfirmedPaymentIntent(_ context.Context, par
 	if id == "" {
 		id = "pi_mock"
 	}
-	return PaymentIntentResult{ID: id, Status: "requires_confirmation", ClientSecret: "pi_secret_test"}, nil
+	return PaymentIntentResult{ID: id, Status: "requires_confirmation"}, nil
 }
 
 func (m *mockStripeClient) ConfirmPaymentIntent(_ context.Context, id string, _ PaymentIntentParams) (PaymentIntentResult, error) {
@@ -102,7 +102,7 @@ func (m *mockStripeClient) ConfirmPaymentIntent(_ context.Context, id string, _ 
 	if status == "" {
 		status = "requires_capture"
 	}
-	return PaymentIntentResult{ID: id, Status: status, ClientSecret: "pi_secret_test"}, nil
+	return PaymentIntentResult{ID: id, Status: status}, nil
 }
 
 func (m *mockStripeClient) CancelPaymentIntent(_ context.Context, _ string) error {
@@ -196,27 +196,6 @@ func (m *mockInvoiceUpdater) StampChargeOutcome(ctx context.Context, tenantID, i
 	if piID != "" {
 		m.byPI[piID] = id
 	}
-	return inv, true, nil
-}
-
-// StampBelowMinimum mirrors the store: the seq CAS, finalized only, and the
-// invoice left pending, out of the auto-charge queue, with the stamp.
-func (m *mockInvoiceUpdater) StampBelowMinimum(ctx context.Context, _, id string, attemptSeq int64, errMsg string) (domain.Invoice, bool, error) {
-	inv, ok := m.invoices[id]
-	if !ok {
-		return domain.Invoice{}, false, errs.ErrNotFound
-	}
-	if inv.ChargeAttemptSeq != attemptSeq || inv.Status != domain.InvoiceFinalized {
-		return inv, false, nil
-	}
-	now := clock.Now(ctx)
-	inv.PaymentStatus = domain.PaymentPending
-	inv.StripePaymentIntentID = ""
-	inv.LastPaymentError = errMsg
-	inv.AutoChargePending = false
-	inv.BelowMinimumAt = &now
-	inv.ChargeAttemptSeq++
-	m.invoices[id] = inv
 	return inv, true, nil
 }
 

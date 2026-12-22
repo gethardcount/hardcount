@@ -471,28 +471,27 @@ func TestCollectFailureNext(t *testing.T) {
 }
 
 // belowMinimumCharger answers as payment.Stripe does when Stripe refuses the
-// amount as below its minimum charge: the charger has already left the
-// invoice pending and out of the queue.
-type belowMinimumCharger struct{ calls int }
+// amount as below its minimum charge: the charger has marked the invoice
+// failed, and left it queued.
+type belowMinimumCharger struct{ store *mockInvoices }
 
-func (c *belowMinimumCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
-	c.calls++
+func (c belowMinimumCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
+	c.store.stampPaymentStatus(inv.ID, domain.PaymentFailed)
 	return domain.Invoice{}, &payment.BelowMinimumError{Message: "Amount must be at least $0.50 usd"}
 }
 
 // A refusal below Stripe's minimum is a normal outcome of the sweep, not an
-// error.
-func TestCollectOne_BelowMinimumIsNotAnError(t *testing.T) {
-	e, _, notifier, inv := collectFixture()
+// error, and it takes the invoice out of the queue.
+func TestCollectOne_BelowMinimumLeavesTheQueue(t *testing.T) {
+	e, invoices, notifier, inv := collectFixture()
 	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
-	charger := &belowMinimumCharger{}
-	e.charger = charger
+	e.charger = belowMinimumCharger{store: invoices}
 
 	if _, err := e.collectOne(postgres.WithLivemode(context.Background(), false), inv, nil); err != nil {
 		t.Fatalf("err = %v, want none", err)
 	}
-	if charger.calls != 1 || len(notifier.sent) != 0 {
-		t.Errorf("charges %d, invoice emails %d; want 1 and 0", charger.calls, len(notifier.sent))
+	if autoChargePending(t, invoices, inv.ID) || len(notifier.sent) != 0 {
+		t.Errorf("queued %v, invoice emails %d; want not queued and 0", autoChargePending(t, invoices, inv.ID), len(notifier.sent))
 	}
 }
 

@@ -46,11 +46,6 @@ test('a usage invoice: the line in place of Pay says the next credit purchase pa
   assert.equal(payUnavailableCopy('Acme', 'paid_from_credit'), 'Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first.')
 })
 
-test('below the card minimum: the line in place of Pay says so, and who to contact', () => {
-  assert.equal(payUnavailableCopy('Acme', 'amount_below_minimum'), payErrorCopy('amount_below_minimum', 'Acme', 409))
-  assert.match(payUnavailableCopy('', 'amount_below_minimum'), /Contact the sender of this invoice to pay another way/)
-})
-
 test('a bad link reads as an invalid link, not "invoice not found"', () => {
   assert.equal(loadErrorCopy(404).title, 'This link isn’t valid')
   assert.equal(loadErrorCopy(500).title, 'We couldn’t load this invoice')

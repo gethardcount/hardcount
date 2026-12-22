@@ -272,15 +272,10 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	case inv.PaymentStatus == domain.PaymentProcessing:
 		return classifyPaymentProcessing(inv, atc)
 	// Before every pending state that offers a card: no card is charged for
-	// a usage invoice, so the below-minimum, no-card, scheduled and awaiting
-	// notices would each ask for or promise a charge that does not happen.
+	// a usage invoice, so the no-card, scheduled and awaiting notices
+	// would each ask for or promise a charge that does not happen.
 	case inv.PaidFromCreditOnly() && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
 		return classifyPaidFromCredit(inv)
-	// Before every other pending state: Stripe refused this amount, so the
-	// no-card, scheduled and awaiting notices would each promise a charge
-	// that cannot happen.
-	case inv.BelowStripeMinimum():
-		return classifyAmountBelowMinimum(inv)
 	// A top-up the customer started waits for the customer, not the seller:
 	// the scheduler withdraws it if they do not pay
 	// (Service.WithdrawAbandonedTopups).
@@ -299,36 +294,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyAwaitingPayment(inv)
 	}
 	return nil
-}
-
-// classifyAmountBelowMinimum is the notice for an invoice Stripe refused to
-// charge because its amount is below Stripe's minimum (ErrBelowMinimumCharge).
-// Warning, not Critical: no money was lost and nothing is failing, but no
-// automatic step will ever collect it, so it waits on the operator. Void is
-// the one button; Record offline payment is already in the page's menu, and
-// with a card on file Collect payment stays on the page: it asks Stripe again
-// (its answer can change with the account's settlement currency; it answers
-// at once and charges nothing if not). Stripe's sentence, which names the
-// minimum, goes in ProviderResponse; the detail names no figure, because the
-// minimum depends on the account's settlement currency.
-func classifyAmountBelowMinimum(inv domain.Invoice) *domain.Attention {
-	since := *inv.BelowMinimumAt
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityWarning,
-		Reason:   domain.AttentionReasonAmountBelowMinimum,
-		Code:     "payment.amount_too_small",
-		Message:  "This amount is below Stripe's minimum charge, so Hardcount won't charge it; void the invoice or record a payment made another way.",
-		Detail: "Stripe won't charge this amount because it is below Stripe's minimum, which depends on the currency your Stripe account settles in; " +
-			"Stripe's reply under Provider response names it. Nothing was charged. " +
-			"Hardcount doesn't retry it on its own and doesn't email the customer about it. " +
-			"With a card on file, Collect payment asks Stripe again. " +
-			"To collect it later, add the amount to the customer's next invoice by hand, then void this one. Record offline payment is in the ⋯ menu.",
-		DocURL:           docURL("amount-below-minimum"),
-		Actions:          []domain.AttentionActionItem{{Code: domain.AttentionActionVoidInvoice, Label: "Void invoice"}},
-		ProviderResponse: inv.LastPaymentError,
-		Since:            &since,
-		DueBy:            inv.DueAt,
-	}
 }
 
 // classifyRecoveryInFlight surfaces a bad-debt recovery charge that an operator
@@ -472,6 +437,9 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 	if atc.ChargeHeld {
 		return classifyChargeHeld()
 	}
+	if inv.LastPaymentError != "" && inv.StripePaymentIntentID == "" {
+		return classifyRefusedCharge(inv, since)
+	}
 	// Update Payment Method is the primary action: the card on file
 	// is broken, retrying with the same card will decline again.
 	// Retry Payment is offered as secondary for transient declines
@@ -492,6 +460,28 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 		Actions: []domain.AttentionActionItem{
 			{Code: domain.AttentionActionUpdatePaymentMethod, Label: "Update payment method"},
 			{Code: domain.AttentionActionRetryPayment, Label: "Retry payment"},
+		},
+		ProviderResponse: inv.LastPaymentError,
+		Since:            &since,
+	}
+}
+
+// classifyRefusedCharge is the payment-failure notice when Stripe refused the
+// charge request itself, so no bank was asked and no card was declined
+// (payment.Stripe's stampFailedWithoutPayment, which alone leaves a failure
+// with an error and no PaymentIntent). The amount can be below Stripe's
+// minimum charge, for example. Update payment method comes second: the saved
+// card can be the cause, such as one that no longer exists at Stripe.
+func classifyRefusedCharge(inv domain.Invoice, since time.Time) *domain.Attention {
+	return &domain.Attention{
+		Severity: domain.AttentionSeverityCritical,
+		Reason:   domain.AttentionReasonPaymentFailed,
+		Code:     "payment.refused",
+		Message:  "Stripe refused this charge, so nothing was charged; Stripe's reply says why.",
+		DocURL:   docURL("payment-failed"),
+		Actions: []domain.AttentionActionItem{
+			{Code: domain.AttentionActionRetryPayment, Label: "Retry payment"},
+			{Code: domain.AttentionActionUpdatePaymentMethod, Label: "Update payment method"},
 		},
 		ProviderResponse: inv.LastPaymentError,
 		Since:            &since,
@@ -589,38 +579,21 @@ func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since t
 	}
 }
 
+// classifyPaymentUnconfirmed is the notice while a charge's result is not
+// known. It offers no action: the reconciler (payment.Reconciler) asks Stripe
+// at each billing run, and records the payment or ends the attempt. The detail
+// names the cause the operator can fix here: a Stripe connection that does not
+// work. The rest are in docs/ops/runbook/unclear-charge.md.
 func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
-	// No operator action: the reconciler re-queries the provider on the next
-	// tick and now settles the outcome COMPLETELY — mark + email +
-	// event, identical to the webhook (ADR-049 Phase 2). The prior disabled
-	// "Check provider" button was non-functional (no endpoint); an on-demand
-	// re-check is deferred until real stuck-payment pressure (ADR-049), so the
-	// dead button is removed rather than shipped greyed-out.
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
 		Reason:   domain.AttentionReasonPaymentUnconfirmed,
 		Code:     "payment.unconfirmed",
-		// Honest scope (2026-07-06 truth pass; cause corrected 2026-07-31):
-		// the reconciler settles TERMINAL Stripe outcomes and skips the rest,
-		// so a PaymentIntent that stays non-terminal keeps this banner and the
-		// operator's lever is at the provider. The advice below is therefore
-		// kept, deliberately — it is the honest thing to say about a state we
-		// do not resolve for them.
-		//
-		// The CAUSE this note used to give was wrong, and the phrasing spread
-		// into ADR-107 before anyone checked it: it blamed "off-session SCA
-		// nobody completes". Off-session SCA is a DECLINE — Stripe's
-		// authentication_required is a decline code, which arrives as a card
-		// error and settles the invoice FAILED (classifyNeedsConfirmation),
-		// never reaching this banner. A live requires_action PaymentIntent comes from
-		// the hosted checkout, where the customer is present and mid-3DS, and
-		// that one expires with its session inside the hour.
-		Message: "Stripe hasn't confirmed this charge yet, and Hardcount re-checks automatically until it does.",
-		Detail: "If it stays here for hours, the charge may be waiting on the customer (for example 3-D Secure). " +
-			"Check the payment in Stripe, then cancel or retry it there.",
-		DocURL: docURL("payment-unconfirmed"),
-		Since:  &since,
+		Message:  "Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
+		Detail:   "If it stays here for hours, check the Stripe connection in Settings, under Payments.",
+		DocURL:   docURL("payment-unconfirmed"),
+		Since:    &since,
 	}
 }
 
@@ -792,11 +765,10 @@ func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
 }
 
 // classifyTopupAwaitingPayment is the notice on a top-up nobody has paid,
-// with nothing charged. It offers what can work here. A card payment needs
-// an amount Stripe accepts (a top-up can carry the below-minimum stamp, which
-// BelowStripeMinimum leaves to finalized invoices), then, in the order the
-// send refuses (topupSendRefusal), the hosted page's address, the top-up's
-// link token and Stripe in this mode; emailing the link also needs SMTP.
+// with nothing charged. It offers what can work here. A card payment needs,
+// in the order the send refuses (topupSendRefusal), the hosted page's address,
+// the top-up's link token and Stripe in this mode; emailing the link also
+// needs SMTP.
 // Record a payment is offered in every case: this notice shows only while
 // nothing is charged and no payment page is open (the page-open notice comes
 // first), when nothing holds a recorded payment back.
@@ -809,10 +781,6 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 	}
 	record := domain.AttentionActionItem{Code: domain.AttentionActionRecordPayment, Label: "Record a payment"}
 	switch {
-	case inv.BelowMinimumAt != nil:
-		att.Code = "topup.below_minimum"
-		att.Message = "Stripe refused this amount as below its minimum charge, so it can't be paid by card."
-		att.Detail = "Record a payment you received, or withdraw the top-up and sell a larger one."
 	case atc.HostedPayOff:
 		att.Code = "topup.payment_page_off"
 		att.Message = "This server has no payment page address, so the customer can't pay this top-up online."

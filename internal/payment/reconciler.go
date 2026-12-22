@@ -2,14 +2,12 @@ package payment
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
@@ -81,7 +79,6 @@ type Reconciler struct {
 	// hammered every tick. Defaults to 30m (ADR-049 Phase 2).
 	olderThanProcessing time.Duration
 	now                 func() time.Time // the cutoffs for stale rows only (when a row counts as stale); no settle writes it
-	breaker             *breaker.Breaker // optional; skip reconcile ticks when breaker is open
 	// settler routes recovered terminals through the shared settlement
 	// primitive so they fire the full side-effects (event, email).
 	settler Settler
@@ -117,14 +114,6 @@ func (r *Reconciler) SetProcessingReconcileAfter(d time.Duration) {
 	if d > 0 {
 		r.olderThanProcessing = d
 	}
-}
-
-// SetBreaker wires the same global circuit breaker used by ChargeInvoice.
-// When the breaker is open, the reconciler skips unresolved invoices this
-// tick rather than piling Stripe reads onto an already-sick service; the
-// next tick after cooldown picks them up.
-func (r *Reconciler) SetBreaker(b *breaker.Breaker) {
-	r.breaker = b
 }
 
 // Run reconciles unresolved payments against Stripe:
@@ -256,25 +245,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 	// resolver can look up credentials. Background ctx has no auth.
 	ctx = auth.WithTenantID(ctx, inv.TenantID)
 
-	var res PaymentIntentResult
-	var err error
-	if r.breaker != nil {
-		var out any
-		out, err = r.breaker.Execute(ctx, func(ctx context.Context) (any, error) {
-			return r.client.GetPaymentIntent(ctx, inv.StripePaymentIntentID)
-		})
-		if errors.Is(err, breaker.ErrOpen) {
-			// Breaker open — don't pile reads onto Stripe while it's
-			// struggling; return silently so Run() doesn't log a per-invoice
-			// error for every unresolved invoice.
-			return false, nil
-		}
-		if out != nil {
-			res = out.(PaymentIntentResult)
-		}
-	} else {
-		res, err = r.client.GetPaymentIntent(ctx, inv.StripePaymentIntentID)
-	}
+	res, err := r.client.GetPaymentIntent(ctx, inv.StripePaymentIntentID)
 	if err != nil {
 		// Stripe did not answer the read (a 5xx, the network, a refused key,
 		// the PaymentIntent not in this account): leave the invoice as it is

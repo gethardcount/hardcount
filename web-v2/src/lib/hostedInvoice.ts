@@ -159,7 +159,7 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
     // Stripe refused the amount as below its minimum charge: no card can pay
     // it, so "try again" would be false.
     case 'amount_below_minimum':
-      return belowMinimumCopy(who)
+      return `This amount is below the minimum for a card payment, so it can\u2019t be paid online. Contact ${who} to pay another way.`
     // A page opened before the offer's 60 days were up.
     case 'topup_too_old':
       return expiredCopy(who)
@@ -172,8 +172,7 @@ export function payErrorCopy(code: string | undefined, seller: string, status = 
 
 // payUnavailableCopy is the line shown in place of the Pay button when the
 // invoice is owed but can't be paid online: a usage invoice, which the
-// customer's prepaid credit pays (the invoice email says the same); the
-// amount is below Stripe's minimum charge; an offer is past its 60 days to
+// customer's prepaid credit pays (the invoice email says the same); an offer is past its 60 days to
 // be paid; or (any other reason) the seller has no payment provider
 // connected or the server has no address for Stripe to send the customer
 // back to. The copy names no setting: the customer can't change one.
@@ -181,17 +180,12 @@ export function payUnavailableCopy(seller: string, reason?: string, subject: Hos
   const it = thing(subject)
   const who = seller || `the sender of this ${it}`
   if (reason === 'paid_from_credit') return 'Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first.'
-  if (reason === 'amount_below_minimum') return belowMinimumCopy(who)
   if (reason === 'topup_too_old') return expiredCopy(who)
   return `Online payment isn't set up for this ${it}. Contact ${who} to arrange payment.`
 }
 
 function expiredCopy(who: string): string {
   return `This offer has expired, so it can\u2019t be paid. Contact ${who} for a new one.`
-}
-
-function belowMinimumCopy(who: string): string {
-  return `This amount is below the minimum for a card payment, so it can\u2019t be paid online. Contact ${who} to pay another way.`
 }
 
 // loadErrorCopy is the page shown when the link does not resolve. A 404 is

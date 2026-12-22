@@ -92,8 +92,8 @@ func TestTwoStep_PendingSaveFails_NoConfirmSent(t *testing.T) {
 	r.stripe.invoices = failPendingSave{InvoiceUpdater: r.invoices}
 	_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
 	r.stripe.invoices = r.invoices
-	if !errors.Is(err, ErrPaymentTransient) || IsUnknownPaymentFailure(err) {
-		t.Fatalf("err = %v, want ErrPaymentTransient (nothing confirmed), not counted as a Stripe failure", err)
+	if !errors.Is(err, ErrPaymentTransient) {
+		t.Fatalf("err = %v, want ErrPaymentTransient (nothing confirmed)", err)
 	}
 	if r.fake.confirms != 0 {
 		t.Fatalf("confirms = %d after the pending save failed, want 0", r.fake.confirms)
@@ -137,7 +137,7 @@ func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testin
 		r.rewire(&confirmFailer{fakeStripe: r.fake, confirmErrs: []error{ErrStripeCredentialsUnavailable}})
 		inv := r.seed("INV-TS-NOTSENT")
 		_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
-		if !IsUnknownPaymentFailure(err) {
+		if pe := (*PaymentError)(nil); !errors.As(err, &pe) || !pe.Unknown {
 			t.Fatalf("err = %v, want an unknown outcome", err)
 		}
 		if errors.Is(err, domain.ErrChargeNotConfirmed) {
@@ -165,7 +165,7 @@ func TestTwoStep_ConfirmFails_ResolvedByReadingTheStampedPaymentIntent(t *testin
 		r.rewire(&confirmFailer{fakeStripe: r.fake, chargedThen: fmt.Errorf("%w: stripe rate limit: Request rate limit exceeded", ErrPaymentTransient)})
 		inv := r.seed("INV-TS-429")
 		_, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
-		if !IsUnknownPaymentFailure(err) {
+		if pe := (*PaymentError)(nil); !errors.As(err, &pe) || !pe.Unknown {
 			t.Fatalf("err = %v, want an unknown outcome", err)
 		}
 		piA := r.fake.onlyPI()

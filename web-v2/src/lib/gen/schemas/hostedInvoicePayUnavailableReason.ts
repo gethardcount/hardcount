@@ -22,16 +22,13 @@
  * `online_payment_unavailable` when the seller has no payment
  * provider connected for this mode, or the server has no
  * `HOSTED_INVOICE_BASE_URL` for Stripe to send the customer back
- * to; `amount_below_minimum` when
- * Stripe's latest answer refused the amount as below its minimum
- * charge.
+ * to.
  */
 export type HostedInvoicePayUnavailableReason = typeof HostedInvoicePayUnavailableReason[keyof typeof HostedInvoicePayUnavailableReason];
 
 
 export const HostedInvoicePayUnavailableReason = {
   online_payment_unavailable: 'online_payment_unavailable',
-  amount_below_minimum: 'amount_below_minimum',
   paid_from_credit: 'paid_from_credit',
   topup_too_old: 'topup_too_old',
 } as const;

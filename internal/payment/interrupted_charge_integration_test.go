@@ -282,7 +282,7 @@ func (r *chargeRig) assertNoSecondCharge(invoiceID string) {
 		}
 	}
 	inv := r.get(invoiceID)
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, invoiceID, inv.AmountDueCents, inv.Currency, false); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, invoiceID, inv.AmountDueCents, inv.Currency, false, nil); !errors.Is(err, ErrChargeInFlight) {
 		r.t.Errorf("hosted page claim: err = %v, want ErrChargeInFlight while the earlier charge may have taken money", err)
 		if err == nil {
 			// The customer pays on the hosted page: Checkout's own PaymentIntent.
@@ -445,25 +445,25 @@ func TestInterruptedCharge_HostedPage(t *testing.T) {
 	if err != nil || !c.ok() {
 		t.Fatalf("claim: %v", err)
 	}
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("live hold: hosted claim err = %v, want ErrChargeInFlight", err)
 	}
 	r.ageHold(inv.ID, endedHoldAge) // the charger died before its stamp
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false); err != nil {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil); err != nil {
 		t.Fatalf("ended hold, nothing stamped: hosted claim err = %v, want the page to open", err)
 	}
 
 	paid := r.seed("INV-SH-HOSTED-PAID")
 	charged := r.crashAfterCharge(paid, autoCharge, "")
 	r.ageHold(paid.ID, endedHoldAge)
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false); !errors.Is(err, ErrChargeInFlight) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
 		t.Fatalf("ended hold on an unknown invoice: hosted claim err = %v, want ErrChargeInFlight (its charge may have taken the money)", err)
 	}
 	r.runClean()
 	if got := r.get(paid.ID); got.Status != domain.InvoicePaid || got.StripePaymentIntentID != charged.id {
 		t.Fatalf("after the sweep found the payment: %s with PI %q, want paid with %q", got.Status, got.StripePaymentIntentID, charged.id)
 	}
-	if _, _, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false); !errors.Is(err, ErrInvoiceNotPayable) {
+	if _, _, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, paid.ID, rigDue, "USD", false, nil); !errors.Is(err, ErrInvoiceNotPayable) {
 		t.Fatalf("hosted claim on the paid invoice: err = %v, want ErrInvoiceNotPayable (the page shows paid)", err)
 	}
 }
@@ -773,7 +773,7 @@ func TestInterruptedCharge_Concurrency(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, _, errs[i] = r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false)
+				_, _, errs[i] = r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil)
 			}()
 		}
 		close(start)
@@ -884,4 +884,28 @@ func TestInterruptedCharge_ProcessingOnAVoidedInvoice_FollowedUntilItEnds(t *tes
 	if got.Status != domain.InvoiceVoided || got.PaymentAnomalyKind != domain.EventPaymentReceivedOnVoidedInvoice {
 		t.Fatalf("after it succeeded: %s, anomaly %q; want voided with %s", got.Status, got.PaymentAnomalyKind, domain.EventPaymentReceivedOnVoidedInvoice)
 	}
+}
+
+// Stripe hangs on the create until the caller's deadline ends, as in an
+// outage. Nothing was charged and nothing is held: the invoice stays pending,
+// and the next charge pays it once.
+func TestInterruptedCharge_CreateHangs_LeavesTheInvoiceFree(t *testing.T) {
+	r := newChargeRig(t, "SH Create Hangs")
+	inv := r.seed("INV-SH-HANG")
+	r.fake.queue(fakeMode{kind: fakeHang})
+
+	ctx, cancel := context.WithTimeout(r.ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, err := r.chargeAs(ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, domain.ErrChargeNotConfirmed) {
+		t.Fatalf("err = %v, want domain.ErrChargeNotConfirmed", err)
+	}
+	if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentPending || r.hold(inv.ID) != nil {
+		t.Fatalf("after the hang: %s, hold %v; want pending and no hold", got.PaymentStatus, r.hold(inv.ID))
+	}
+
+	paid, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
+	if err != nil {
+		t.Fatalf("the next charge: %v", err)
+	}
+	r.assertPaidOnce(inv.ID, paid.StripePaymentIntentID)
 }
