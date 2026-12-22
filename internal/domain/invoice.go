@@ -68,37 +68,30 @@ const (
 type InvoicePaymentStatus string
 
 const (
-	PaymentPending    InvoicePaymentStatus = "pending"
-	PaymentProcessing InvoicePaymentStatus = "processing"
-	PaymentSucceeded  InvoicePaymentStatus = "succeeded"
-	PaymentFailed     InvoicePaymentStatus = "failed"
-	// PaymentUnknown marks a Stripe charge attempt that returned an ambiguous
-	// error (5xx, timeout, connection reset), where the response cannot tell
-	// us whether Stripe processed the charge. A reconciler resolves these by
-	// asking Stripe after a cool-off window.
+	PaymentPending   InvoicePaymentStatus = "pending"
+	PaymentSucceeded InvoicePaymentStatus = "succeeded"
+	PaymentFailed    InvoicePaymentStatus = "failed"
+	// PaymentUnknown marks an invoice whose charge was sent to Stripe and has
+	// no result yet: Stripe is still working on it, or its answer was lost (a
+	// 5xx, a timeout, a crash). Every charge writes it before the confirm. The
+	// webhook settles it, or the reconciler does by asking Stripe after a
+	// cool-off window.
 	PaymentUnknown InvoicePaymentStatus = "unknown"
 )
 
-// IsInFlight reports whether a charge attempt is still settling. Its outcome
-// is not final yet, so the captured amount is unknown. This is the one
-// definition of "in flight", and it has two states:
-//   - processing: the charge is open at the provider (for example, an
-//     off-session SCA requires_action maps here).
-//   - unknown: an ambiguous provider error that may or may not have charged.
-//     A reconciler resolves it.
+// IsInFlight reports whether a charge attempt is still settling: its result is
+// not known, so neither is the captured amount. This is the one definition of
+// "in flight".
 //
-// Any path that changes an invoice must refuse or defer while this is true.
-// Void, offline payment and credit notes do. Changing an invoice with an open
-// payment strands captured money, or reverses tax on a sale that may still
-// complete. Stripe enforces the same rule ("you can't void or edit an
-// invoice with open payments"). The one
-// exception is void and offline payment of an unknown charge once its hold
-// has ended (PaymentBlocksAction).
+// A path that changes an invoice refuses or waits while this is true: crediting
+// or re-charging an invoice with an open payment strands captured money, or
+// reverses tax on a sale that may still complete. Void and offline payment are
+// the exception, once the charge's hold has ended (PaymentBlocksAction).
 //
 // Code outside this file asks Invoice.PaymentInFlight instead, which answers
 // for the whole invoice row. A test in internal/arch enforces that.
 func (s InvoicePaymentStatus) IsInFlight() bool {
-	return s == PaymentProcessing || s == PaymentUnknown
+	return s == PaymentUnknown
 }
 
 // PaymentInFlight reports whether a payment may be open on this invoice: one

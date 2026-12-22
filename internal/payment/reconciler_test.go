@@ -28,13 +28,6 @@ func (m *mockReconcileStore) EndAttemptAfterOfflinePayment(context.Context, stri
 	return false, nil
 }
 
-func (m *mockReconcileStore) StampChargeOutcome(_ context.Context, _, id string, _ int64, _ domain.InvoicePaymentStatus, _, _ string) (domain.Invoice, bool, error) {
-	if inv, ok := m.byID[id]; ok {
-		return *inv, false, nil
-	}
-	return domain.Invoice{}, false, errs.ErrNotFound
-}
-
 func newMockReconcileStore(unknowns ...domain.Invoice) *mockReconcileStore {
 	byID := make(map[string]*domain.Invoice, len(unknowns))
 	for i := range unknowns {
@@ -69,16 +62,6 @@ func (m *mockReconcileStore) RecordProviderSync(_ context.Context, _, id, provid
 	now := time.Now().UTC()
 	inv.ProviderSyncedAt = &now
 	return nil
-}
-
-func (m *mockReconcileStore) ListProcessingPayments(_ context.Context, _ time.Time, _ int) ([]domain.Invoice, error) {
-	var out []domain.Invoice
-	for _, inv := range m.unknowns {
-		if inv.PaymentStatus == domain.PaymentProcessing {
-			out = append(out, inv)
-		}
-	}
-	return out, nil
 }
 
 func (m *mockReconcileStore) Get(_ context.Context, _, id string) (domain.Invoice, error) {

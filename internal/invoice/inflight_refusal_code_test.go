@@ -34,9 +34,6 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 		body    string
 		handler func(h *Handler) http.HandlerFunc
 	}{
-		// A void waits for a processing payment; an unknown one with no charge
-		// hold can be voided.
-		{"void", domain.PaymentProcessing, "{}", func(h *Handler) http.HandlerFunc { return h.void }},
 		{"collect", domain.PaymentUnknown, "{}", func(h *Handler) http.HandlerFunc { return h.collectPayment }},
 		// send validates its payload before reaching the gate, so it needs one.
 		{"send", domain.PaymentUnknown, `{"email":"a@b.test"}`, func(h *Handler) http.HandlerFunc { return h.sendEmail }},

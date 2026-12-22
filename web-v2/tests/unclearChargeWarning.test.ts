@@ -16,7 +16,7 @@ test('said on an unclear charge, and on no other invoice', () => {
   assert.ok(said('finalized', 'unknown'))
   assert.ok(said('uncollectible', 'unknown'), 'an invoice written off on v0.12.0 or earlier')
   const others: [string, string, string?][] = [
-    ['finalized', 'processing'], ['finalized', 'failed'], ['finalized', 'pending'],
+    ['finalized', 'failed'], ['finalized', 'pending'],
     ['paid', 'succeeded'], ['draft', 'unknown', 'topup'],
   ]
   for (const [status, payment, reason] of others) {

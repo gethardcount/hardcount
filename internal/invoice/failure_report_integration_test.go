@@ -44,9 +44,9 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 			stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentFailed, pid(pi), "declined")
 		}
 	}
-	processing := func(pi string) step {
+	inFlight := func(pi string) step {
 		return func(t *testing.T, id string) {
-			stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentProcessing, pid(pi), "")
+			stampOutcome(t, db, store, ctx, tenantID, id, domain.PaymentUnknown, pid(pi), "")
 		}
 	}
 	// hardcountAttempt writes the attempt row the charge call writes when Stripe
@@ -118,12 +118,12 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 		{"webhook for the first attempt, before its charge call reports", none, none, webhookReport, "pi_X", true, true},
 		{"webhook redelivery of the recorded decline", decline("pi_X"), none, webhookReport, "pi_X", true, false},
 		{"stale webhook for an older attempt, invoice failed on a newer one", steps(decline("pi_A"), decline("pi_B")), none, webhookReport, "pi_A", false, false},
-		{"stale webhook for an older attempt, newer one processing", steps(decline("pi_A"), processing("pi_B")), none, webhookReport, "pi_A", false, false},
-		{"webhook for the processing attempt itself", processing("pi_B"), none, webhookReport, "pi_B", true, true},
+		{"stale webhook for an older attempt, newer one in flight", steps(decline("pi_A"), inFlight("pi_B")), none, webhookReport, "pi_A", false, false},
+		{"webhook for the attempt in flight itself", inFlight("pi_B"), none, webhookReport, "pi_B", true, true},
 
 		// A hosted Checkout attempt never moves the invoice.
 		{"hosted decline on an invoice with no attempt", none, none, hostedReport, "pi_H", false, false},
-		{"hosted decline while an attempt is processing", processing("pi_B"), none, hostedReport, "pi_H", false, false},
+		{"hosted decline while an attempt is in flight", inFlight("pi_B"), none, hostedReport, "pi_H", false, false},
 
 		// The attempt history decides a report about a PaymentIntent the
 		// invoice does not hold.
@@ -135,7 +135,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 		{"webhook decline on a paid invoice", markPaid, none, webhookReport, "pi_X", false, false},
 		{"late failure for the PaymentIntent that then succeeded (3DS retry on one PI)", markPaidWith("pi_X"), none, webhookReport, "pi_X", false, false},
 		{"webhook decline on an invoice paid with no PaymentIntent", markPaidWith(""), none, webhookReport, "pi_X", false, false},
-		{"stale decline while the invoice waits on an attempt whose row was lost", steps(hardcountAttempt("pi_A"), decline("pi_A"), processing("pi_B")), none, webhookReport, "pi_A", false, false},
+		{"stale decline while the invoice waits on an attempt whose row was lost", steps(hardcountAttempt("pi_A"), decline("pi_A"), inFlight("pi_B")), none, webhookReport, "pi_A", false, false},
 		{"own decline on an invoice paid during the call", none, markPaid, ownDeclineReport, "pi_X", false, false},
 	}
 

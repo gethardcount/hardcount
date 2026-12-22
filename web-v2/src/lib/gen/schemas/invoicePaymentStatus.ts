@@ -16,13 +16,12 @@
  * The state of the invoice's payment.
  * - `pending`: nothing has been charged yet, or a charge is about to
  *   be sent.
- * - `processing`: Stripe is still working on a charge.
  * - `succeeded`: the invoice is paid.
  * - `failed`: the last charge was declined or refused. Nothing charges
  *   it again on its own: collect it with
  *   `POST /v1/invoices/{id}/collect`, record a payment, or void it.
- * - `unknown`: a Stripe charge is being confirmed, or its answer was
- *   unclear. Every card charge shows it for the moment the charge
+ * - `unknown`: a Stripe charge is being confirmed, Stripe is still
+ *   working on it, or its answer was unclear. Every card charge shows it for the moment the charge
  *   takes: Hardcount records the Stripe payment on the invoice
  *   (`stripe_payment_intent_id`) before any money moves, then confirms
  *   it. If the answer is unclear (a 5xx, a timeout or a dropped
@@ -39,7 +38,6 @@ export type InvoicePaymentStatus = typeof InvoicePaymentStatus[keyof typeof Invo
 
 export const InvoicePaymentStatus = {
   pending: 'pending',
-  processing: 'processing',
   succeeded: 'succeeded',
   failed: 'failed',
   unknown: 'unknown',

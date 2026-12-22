@@ -81,7 +81,7 @@ func TestWebhookHandler_SuccessfulPayment(t *testing.T) {
 	invoices := newMockInvoiceUpdaterH()
 	invoices.invoices["inv_1"] = mockInvoice{
 		id: "inv_1", tenantID: "t1", status: "finalized",
-		paymentStatus: "processing", stripePI: "pi_test_abc", currency: "USD",
+		paymentStatus: "unknown", stripePI: "pi_test_abc", currency: "USD",
 	}
 	invoices.byPI["pi_test_abc"] = "inv_1"
 
@@ -409,7 +409,7 @@ func TestWebhookHandler_TransientFailureRedelivers(t *testing.T) {
 	invoices := newMockInvoiceUpdaterH()
 	invoices.invoices["inv_1"] = mockInvoice{
 		id: "inv_1", tenantID: "t1", status: "finalized",
-		paymentStatus: "processing", stripePI: "pi_test_abc", currency: "USD",
+		paymentStatus: "unknown", stripePI: "pi_test_abc", currency: "USD",
 	}
 	invoices.byPI["pi_test_abc"] = "inv_1"
 	// First delivery hits a transient DB blip on the card settle.
@@ -551,22 +551,9 @@ func newMockInvoiceUpdaterH() *mockInvoiceUpdaterHandler {
 	}
 }
 
-// StampChargeOutcome: the webhook-handler tests never run the charge path,
-// so this fake does not model the attempt-seq CAS (see mockInvoiceUpdater).
-
-func (m *mockInvoiceUpdaterHandler) StampChargeOutcome(_ context.Context, tenantID, id string, _ int64, ps domain.InvoicePaymentStatus, piID, errMsg string) (domain.Invoice, bool, error) {
-	inv, ok := m.invoices[id]
-	if !ok {
-		return domain.Invoice{}, false, fmt.Errorf("not found")
-	}
-	inv.paymentStatus = string(ps)
-	inv.stripePI = piID
-	inv.lastError = errMsg
-	m.invoices[id] = inv
-	if piID != "" {
-		m.byPI[piID] = id
-	}
-	return domain.Invoice{ID: id, TenantID: tenantID, PaymentStatus: ps}, true, nil
+// StampChargeRefused is never called: the webhook-handler tests run no charge.
+func (m *mockInvoiceUpdaterHandler) StampChargeRefused(context.Context, string, string, int64, string) (domain.Invoice, bool, error) {
+	return domain.Invoice{}, false, fmt.Errorf("no charge runs in these tests")
 }
 
 func (m *mockInvoiceUpdaterHandler) GetByStripePaymentIntentID(_ context.Context, _, piID string) (domain.Invoice, error) {

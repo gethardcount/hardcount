@@ -270,27 +270,6 @@ func TestClassifyInvoiceAttention_PriorityOrder(t *testing.T) {
 	}
 }
 
-func TestClassifyInvoiceAttention_PaymentProcessing(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentProcessing
-	inv.UpdatedAt = time.Now()
-
-	att := classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil {
-		t.Fatalf("expected attention")
-	}
-	if att.Severity != domain.AttentionSeverityInfo {
-		t.Errorf("severity = %s, want info", att.Severity)
-	}
-	if att.Reason != domain.AttentionReasonPaymentProcessing {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonPaymentProcessing)
-	}
-	if len(att.Actions) != 0 {
-		t.Errorf("processing should expose no actions (waiting on provider), got %d", len(att.Actions))
-	}
-}
-
 // A queued invoice with a card on file, and Stripe not connected in its mode
 // or its key refused: the automatic charge does not charge it now, so the
 // notice promises no charge now, offers no Charge now, and sends the operator
@@ -420,48 +399,6 @@ func TestClassifyInvoiceAttention_EmptyPaymentErrorFallsBackToGeneric(t *testing
 	}
 }
 
-// TestClassify_PaymentProcessing_AgeAware locks ADR-049 Phase 4: a fresh
-// in-flight payment is Info ("resolves automatically"), but a REAL invoice
-// stuck processing past the expected-settle window escalates to Warning and
-// points the operator at Stripe, and a zero Now stays Info.
-func TestClassify_PaymentProcessing_AgeAware(t *testing.T) {
-	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	base := func(updatedAgo time.Duration) domain.Invoice {
-		return domain.Invoice{
-			ID: "hc_inv_test", Status: domain.InvoiceFinalized,
-			PaymentStatus: domain.PaymentProcessing, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-			UpdatedAt: now.Add(-updatedAgo),
-		}
-	}
-
-	t.Run("fresh real → Info, auto-resolve copy", func(t *testing.T) {
-		att := classifyInvoiceAttention(base(1*time.Hour), attentionContext{Now: now})
-		if att == nil || att.Severity != domain.AttentionSeverityInfo {
-			t.Fatalf("att = %+v, want Info", att)
-		}
-		if !strings.Contains(att.Message, "automatically") {
-			t.Errorf("fresh copy = %q, want it to mention automatic confirmation", att.Message)
-		}
-	})
-
-	t.Run("stale real → Warning, points to Stripe", func(t *testing.T) {
-		att := classifyInvoiceAttention(base(7*time.Hour), attentionContext{Now: now})
-		if att == nil || att.Severity != domain.AttentionSeverityWarning {
-			t.Fatalf("att = %+v, want Warning past the stale window", att)
-		}
-		if !strings.Contains(att.Message, "Stripe") {
-			t.Errorf("stale copy = %q, want it to point at Stripe (no false auto-resolve promise)", att.Message)
-		}
-	})
-
-	t.Run("zero Now → stays Info", func(t *testing.T) {
-		att := classifyInvoiceAttention(base(7*time.Hour), attentionContext{})
-		if att == nil || att.Severity != domain.AttentionSeverityInfo {
-			t.Errorf("zero Now must not escalate: %+v", att)
-		}
-	})
-}
-
 // TestClassify_PaymentUnconfirmed_NoDeadAction: the unconfirmed banner no longer
 // ships a non-functional "Check provider" button — the reconciler resolves it
 // automatically (ADR-049 Phase 2); an on-demand action is deferred.
@@ -501,44 +438,6 @@ func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
 	}
 	if !att.Since.Equal(updated) {
 		t.Errorf("Since = %v, want UpdatedAt %v", att.Since, updated)
-	}
-}
-
-// TestRecoveryInFlight_NarrowByDesign pins the bad-debt-recovery banner and,
-// more importantly, its SILENCE.
-//
-// Post-ADR-113 no charge path admits uncollectible, so the state is reachable
-// only for rows whose charge was in flight when the removal deployed. The
-// banner stays for those, and
-// it must fire ONLY while a payment is genuinely in flight — a
-// written-off invoice sitting at `failed` is the usual write-off, and
-// lighting those up would put a permanent banner on the most common
-// terminal state there is.
-func TestRecoveryInFlight_NarrowByDesign(t *testing.T) {
-	cases := []struct {
-		name    string
-		status  domain.InvoiceStatus
-		payment domain.InvoicePaymentStatus
-		want    bool
-	}{
-		{"written off + recovery in flight", domain.InvoiceUncollectible, domain.PaymentProcessing, true},
-		{"written off + failed", domain.InvoiceUncollectible, domain.PaymentFailed, false},
-		{"written off + pending", domain.InvoiceUncollectible, domain.PaymentPending, false},
-		{"written off + unknown", domain.InvoiceUncollectible, domain.PaymentUnknown, false},
-		{"voided + processing", domain.InvoiceVoided, domain.PaymentProcessing, false},
-		{"paid + processing", domain.InvoicePaid, domain.PaymentProcessing, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			inv := draft()
-			inv.Status = tc.status
-			inv.PaymentStatus = tc.payment
-			got := classifyInvoiceAttention(inv, attentionContext{})
-			fired := got != nil && got.Code == "payment.recovery_processing"
-			if fired != tc.want {
-				t.Fatalf("recovery banner fired=%v, want %v (attention=%+v)", fired, tc.want, got)
-			}
-		})
 	}
 }
 
@@ -681,7 +580,7 @@ func noPMInvoice() domain.Invoice {
 // TestPaymentStateCopy_EveryBranch covers the remaining payment notices.
 func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	withCard := attentionContext{HasPaymentMethod: true, StripeConnected: true, Now: now}
+	withCard := attentionContext{HasPaymentMethod: true, StripeConnected: true}
 	queued := func() domain.Invoice {
 		inv := noPMInvoice()
 		inv.UpdatedAt = now
@@ -715,18 +614,6 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 			domain.AttentionReasonPaymentProcessing, domain.AttentionSeverityInfo,
 			"The customer has the payment page open or just paid on it, so Hardcount holds charges until that finishes, usually within an hour.",
 			"", nil},
-		{"processing fresh", func() domain.Invoice { i := queued(); i.PaymentStatus = domain.PaymentProcessing; return i }(), withCard,
-			domain.AttentionReasonPaymentProcessing, domain.AttentionSeverityInfo,
-			"Stripe is confirming this payment, and this page updates automatically when it's done.",
-			"", nil},
-		{"processing stale", func() domain.Invoice {
-			i := queued()
-			i.PaymentStatus = domain.PaymentProcessing
-			i.UpdatedAt = now.Add(-7 * time.Hour)
-			return i
-		}(), withCard, domain.AttentionReasonPaymentProcessing, domain.AttentionSeverityWarning,
-			"Stripe still hasn't confirmed this payment after 6 hours, so check it in Stripe.",
-			"usually confirmed within seconds", nil},
 		{"unconfirmed with a payment id", func() domain.Invoice {
 			i := queued()
 			i.PaymentStatus = domain.PaymentUnknown
@@ -754,14 +641,6 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 			domain.AttentionReasonPaymentFailed, domain.AttentionSeverityCritical,
 			"Stripe refused this charge, so nothing was charged; Stripe's reply says why.",
 			"", []domain.AttentionAction{domain.AttentionActionRetryPayment, domain.AttentionActionUpdatePaymentMethod}},
-		{"recovery charge in flight on a written-off invoice", func() domain.Invoice {
-			i := queued()
-			i.Status = domain.InvoiceUncollectible
-			i.PaymentStatus = domain.PaymentProcessing
-			return i
-		}(), withCard, domain.AttentionReasonPaymentProcessing, domain.AttentionSeverityInfo,
-			"Stripe is still confirming a payment on this written-off invoice, so don't charge it again.",
-			"stays written off", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

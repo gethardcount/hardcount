@@ -43,10 +43,11 @@ test('charge now: a card charge returned before amount_paid was re-read never cl
   assert.equal(o.description, undefined)
 })
 
-test('charge now: a charge still confirming is "started", not paid', () => {
-  const o = collectOutcome(inv('finalized', 'processing'))
+test('charge now: a charge Stripe has not confirmed is "started", not paid', () => {
+  const o = collectOutcome(inv('finalized', 'unknown'))
   assert.equal(o.tone, 'info')
   assert.equal(o.title, 'Payment started')
+  assert.match(o.description ?? '', /not confirmed it yet/)
 })
 
 test('charge now: a failure recorded during the call is an error', () => {
@@ -55,14 +56,8 @@ test('charge now: a failure recorded during the call is an error', () => {
   assert.equal(o.title, 'INV-1 payment failed')
 })
 
-test('charge now: an unknown outcome is a warning', () => {
-  const o = collectOutcome(inv('finalized', 'unknown'))
-  assert.equal(o.tone, 'warning')
-  assert.equal(o.title, 'Payment status unknown')
-})
-
 test('charge now: nothing ever reads "Payment initiated"', () => {
-  for (const [s, p] of [['paid', 'succeeded'], ['finalized', 'processing'], ['finalized', 'failed'], ['finalized', 'unknown'], ['finalized', 'pending']]) {
+  for (const [s, p] of [['paid', 'succeeded'], ['finalized', 'failed'], ['finalized', 'unknown'], ['finalized', 'pending']]) {
     const o = collectOutcome(inv(s, p))
     assert.notEqual(o.title, 'Payment initiated')
     if (p !== 'succeeded') assert.notEqual(o.tone, 'success', `${p} must not read as success`)

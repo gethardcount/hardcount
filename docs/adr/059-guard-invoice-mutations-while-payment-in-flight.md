@@ -1,11 +1,11 @@
 # ADR-059: Guard invoice mutations while a payment is in flight
 
 **Date:** 2026-06-22
-**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard); amended 2026-12-15: an ended charge hold refuses nothing)
+**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard); amended 2026-12-15: an ended charge hold refuses nothing; amended 2026-12-23: `unknown` is the one in-flight status)
 
 ## Summary
 
-A payment is in flight when its invoice's `payment_status` is `processing` or `unknown`, so the captured amount is not yet known. While a payment is in flight, `Void`, `MarkUncollectible` and `RecordOfflinePayment` reject the invoice with a 409, and every check uses one predicate, `IsInFlight()`. There is one exception, added by ADR-107. A parked invoice is `unknown` with no PaymentIntent id, so its payment can never be identified. It may still be written off with `MarkUncollectible`. Dunning's manual resolve now voids only through `invoice.Service.Void`, so it gets the same check, and it cancels the PaymentIntent only after the void succeeds. The automatic clawback (crediting unused service after a cancel or downgrade) cannot return an error to a person. While the payment is in flight, it keeps its credit note as a draft. A scheduled job issues the draft once the payment settles. If the invoice is instead voided or written off, the draft is voided, because an invoice that collected nothing has nothing to give back. Without these rules, Hardcount could leave captured money on a voided invoice, record too small a paid amount, or reverse tax on a completed sale. Simply skipping the clawback would instead over-charge the customer.
+A payment is in flight when its invoice's `payment_status` is `unknown`, so the captured amount is not yet known. While a payment is in flight, `Void`, `MarkUncollectible` and `RecordOfflinePayment` reject the invoice with a 409, and every check uses one predicate, `IsInFlight()`. There is one exception, added by ADR-107. A parked invoice is `unknown` with no PaymentIntent id, so its payment can never be identified. It may still be written off with `MarkUncollectible`. Dunning's manual resolve now voids only through `invoice.Service.Void`, so it gets the same check, and it cancels the PaymentIntent only after the void succeeds. The automatic clawback (crediting unused service after a cancel or downgrade) cannot return an error to a person. While the payment is in flight, it keeps its credit note as a draft. A scheduled job issues the draft once the payment settles. If the invoice is instead voided or written off, the draft is voided, because an invoice that collected nothing has nothing to give back. Without these rules, Hardcount could leave captured money on a voided invoice, record too small a paid amount, or reverse tax on a completed sale. Simply skipping the clawback would instead over-charge the customer.
 
 ## Context
 
@@ -191,3 +191,12 @@ an ended hold no longer refuses them (`PaymentBlocksActionHeld`;
 `ChargeHeldTx` reads a hold as live or none). A void also clears the hold in
 its own write. The stale-hold sweep is gone, so after an interrupted charge
 these refusals last until its hold ends: five minutes after its claim at most.
+
+## Amendment 2026-12-23: `unknown` is the one in-flight status
+
+`processing` is removed (ADR-049's amendment of the same day), so
+`IsInFlight()` is `payment_status = 'unknown'`. A payment Stripe is still
+working on now follows the rule for an unclear charge: a void or a recorded
+payment waits for the charge hold to end, not for Stripe's result. If the
+payment then succeeds, it is flagged for the operator to refund. An unpaid
+top-up still waits for the result.

@@ -17,7 +17,6 @@ export type ListInvoicesPaymentStatus = typeof ListInvoicesPaymentStatus[keyof t
 
 export const ListInvoicesPaymentStatus = {
   pending: 'pending',
-  processing: 'processing',
   succeeded: 'succeeded',
   failed: 'failed',
   unknown: 'unknown',

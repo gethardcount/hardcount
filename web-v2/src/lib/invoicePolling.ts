@@ -17,7 +17,7 @@ type PollableInvoice = {
 // a hosted-page payment) without manually refreshing.
 //
 // Cadences are tuned to the speed of the underlying signal:
-//   - 2s  for in-flight charges (processing/unknown) — Stripe webhook
+//   - 2s  for in-flight charges (unknown) — Stripe webhook
 //          typically lands within 1-3s
 //   - 5s  for payment-failed — the customer's hosted-page payment lands
 //          on a second-to-minute scale
@@ -56,7 +56,7 @@ export function pollIntervalForInvoice(invoice?: PollableInvoice): number | fals
     return false
   }
   // In-flight charge — webhook resolution imminent.
-  if (invoice.payment_status === 'processing' || invoice.payment_status === 'unknown') return 2000
+  if (paymentIsUnresolved(invoice.payment_status)) return 2000
   // A decline waiting for the operator or the customer.
   if (invoice.payment_status === 'failed') return 5000
   // Awaiting first charge / customer setup.

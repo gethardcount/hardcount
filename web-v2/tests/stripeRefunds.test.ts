@@ -57,7 +57,7 @@ test('a refund on an invoice that is not paid can be recorded only once it is pa
   const r = refund({ review_reason: 'invoice_not_paid' })
   assert.equal(stripeRefundChoices(r, { status: 'finalized', payment_status: 'pending' }, []).record, false)
   assert.equal(stripeRefundChoices(r, paid, []).record, true)
-  assert.equal(stripeRefundChoices(r, { status: 'paid', payment_status: 'processing' }, []).record, false)
+  assert.equal(stripeRefundChoices(r, { status: 'paid', payment_status: 'unknown' }, []).record, false)
 })
 
 test('refunds the server refuses to record offer Dismiss only', () => {

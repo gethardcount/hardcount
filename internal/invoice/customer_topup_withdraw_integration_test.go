@@ -76,7 +76,7 @@ func TestWithdrawAbandonedTopups_OnlyTheCustomersUnpaidAfterTwoHours(t *testing.
 	paidNotRecorded := h.startCustomerTopup(t, ctx, 30*time.Hour)
 	h.recordSession(t, paidNotRecorded.ID, "completed", -25*time.Hour)
 	charging := h.startCustomerTopup(t, ctx, 3*time.Hour)
-	bypassExec(t, h.db, `UPDATE invoices SET payment_status = 'processing' WHERE id = $1`, charging.ID)
+	bypassExec(t, h.db, `UPDATE invoices SET payment_status = 'unknown' WHERE id = $1`, charging.ID)
 	held := h.startCustomerTopup(t, ctx, 3*time.Hour)
 	bypassExec(t, h.db, `UPDATE invoices SET auto_charge_claimed_until = now() + interval '5 minutes' WHERE id = $1`, held.ID)
 	live := h.startCustomerTopup(t, ctx, 3*time.Hour)

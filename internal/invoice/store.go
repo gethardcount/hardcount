@@ -208,7 +208,7 @@ type ListFilter struct {
 	CreatedTo   time.Time
 	// Overdue restricts to open invoices past their due date that
 	// haven't settled and aren't mid-payment: status='finalized',
-	// due_at < now(), payment_status not in (succeeded, processing).
+	// due_at < now(), payment_status not in (succeeded, unknown).
 	// Backs the dashboard's "Past due" tab (Stripe-parity segment).
 	Overdue bool
 	// IDs scopes the result to a specific set of invoice IDs. Used by

@@ -148,7 +148,6 @@ test('payment predicates: collect, awaiting payment, in flight', () => {
   assert.equal(invoiceCanCollect(open), true)
   assert.equal(invoiceCanCollect({ ...open, amount_due_cents: 0 }), false)
   assert.equal(invoiceCanCollect({ ...open, payment_status: 'succeeded' }), false)
-  assert.equal(invoiceCanCollect({ ...open, payment_status: 'processing' }), false)
   // An unclear charge (unknown) is not collectible: it may already have been taken.
   assert.equal(invoiceCanCollect({ ...open, payment_status: 'unknown' }), false)
   for (const status of ['voided', 'uncollectible', 'paid', 'draft']) {
@@ -159,17 +158,15 @@ test('payment predicates: collect, awaiting payment, in flight', () => {
   assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'topup', tax_status: 'pending' }), false)
   assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'manual' }), false)
 
-  // Awaiting payment: open, nothing succeeded or processing. An unclear charge
+  // Awaiting payment: open, nothing succeeded. An unclear charge
   // (unknown) still awaits.
   assert.equal(invoiceAwaitingPayment(open), true)
   assert.equal(invoiceAwaitingPayment({ ...open, payment_status: 'unknown' }), true)
-  assert.equal(invoiceAwaitingPayment({ ...open, payment_status: 'processing' }), false)
   assert.equal(invoiceAwaitingPayment({ ...open, payment_status: 'succeeded' }), false)
   assert.equal(invoiceAwaitingPayment({ ...open, status: 'voided' }), false)
 
-  assert.equal(invoicePaymentInFlight({ ...open, payment_status: 'processing' }), 'processing')
-  assert.equal(invoicePaymentInFlight({ ...open, payment_status: 'unknown' }), 'unknown')
-  assert.equal(invoicePaymentInFlight(open), null)
+  assert.equal(invoicePaymentInFlight({ ...open, payment_status: 'unknown' }), true)
+  assert.equal(invoicePaymentInFlight(open), false)
   assert.equal(invoicePaymentSucceeded({ ...open, payment_status: 'succeeded' }), true)
   assert.equal(invoicePaymentSucceeded(open), false)
 })

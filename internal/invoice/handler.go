@@ -393,7 +393,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	paymentStatus, ok := respond.ParseFilter(w, r, "payment_status", domain.PaymentPending, domain.PaymentProcessing,
+	paymentStatus, ok := respond.ParseFilter(w, r, "payment_status", domain.PaymentPending,
 		domain.PaymentSucceeded, domain.PaymentFailed, domain.PaymentUnknown)
 	if !ok {
 		return
@@ -844,7 +844,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 
 	// Explicit audit row for the money-movement action — "Collected payment on
 	// INV-NNN", the row an auditor looks for when money left the customer's card
-	// outside a billing run. Written for a payment still processing too: it is
+	// outside a billing run. Written for a payment Stripe has not finished too: it is
 	// the audit log's only row for this charge (a later settle writes no
 	// operator row). payment_status says which outcome the click had. A
 	// declined Collect returns above and writes no row here; its charge

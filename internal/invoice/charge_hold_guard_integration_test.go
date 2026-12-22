@@ -43,19 +43,20 @@ var heldChargeActions = []operatorAction{
 	}, domain.InvoicePaid},
 }
 
-// requireChargeInProgressRefusal asserts the 409 the two actions share and
-// that the invoice was left exactly where the charge found it.
-func requireChargeInProgressRefusal(t *testing.T, store *invoice.PostgresStore, ctx context.Context, tenantID, id string, got domain.Invoice, err error) {
+// requireHoldRefusal asserts the 409 the two actions share, whose message says
+// the charge is being confirmed with Stripe and to try again shortly
+// (ADR-127), and that the invoice was left exactly where the charge found it.
+func requireHoldRefusal(t *testing.T, store *invoice.PostgresStore, ctx context.Context, tenantID, id string, got domain.Invoice, err error) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("action went through while a charge was in progress (status now %s) — Stripe may be taking the money", got.Status)
 	}
-	if !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("want an invalid-state refusal (HTTP 409), got %v", err)
-	}
 	var de *errs.DomainError
-	if !errors.As(err, &de) || de.Code != "payment_in_flight" {
-		t.Fatalf("want code payment_in_flight, got %v", err)
+	if !errors.Is(err, errs.ErrInvalidState) || !errors.As(err, &de) || de.Code != "payment_in_flight" {
+		t.Fatalf("want an invalid-state refusal (HTTP 409) with code payment_in_flight, got %v", err)
+	}
+	if !strings.Contains(de.Message, "being confirmed with Stripe") || !strings.Contains(de.Message, "Try again in a few minutes") {
+		t.Fatalf("the refusal must say the charge is being confirmed with Stripe and to try again shortly, got %q", de.Message)
 	}
 	cur, gerr := store.Get(ctx, tenantID, id)
 	if gerr != nil {
@@ -63,18 +64,6 @@ func requireChargeInProgressRefusal(t *testing.T, store *invoice.PostgresStore, 
 	}
 	if cur.Status != domain.InvoiceFinalized {
 		t.Fatalf("a refused action changed the invoice: status %s", cur.Status)
-	}
-}
-
-// requireHoldRefusal is requireChargeInProgressRefusal for a refusal caused by
-// the charge hold, whose message must say the charge is being confirmed with
-// Stripe and tell the operator to try again shortly (ADR-127).
-func requireHoldRefusal(t *testing.T, store *invoice.PostgresStore, ctx context.Context, tenantID, id string, got domain.Invoice, err error) {
-	t.Helper()
-	requireChargeInProgressRefusal(t, store, ctx, tenantID, id, got, err)
-	var de *errs.DomainError
-	if errors.As(err, &de) && (!strings.Contains(de.Message, "being confirmed with Stripe") || !strings.Contains(de.Message, "Try again in a few minutes")) {
-		t.Fatalf("the refusal must say the charge is being confirmed with Stripe and to try again shortly, got %q", de.Message)
 	}
 }
 
@@ -205,21 +194,6 @@ func TestChargeHold_StaleReadIsRefusedUnderTheLock(t *testing.T) {
 				t.Fatal("the race never ran")
 			}
 			requireHoldRefusal(t, store, ctx, tenantID, inv.ID, got, err)
-		})
-
-		// The same race on payment_status: the charge reports 'processing'
-		// after the service's read. Only the locked row carries it.
-		t.Run(a.name+"/charge reported processing after the service read the invoice", func(t *testing.T) {
-			inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HOLD-PROC-"+suffix)
-			racer := &raceAfterGet{PostgresStore: store, race: func() {
-				stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentProcessing, "pi_stale_"+suffix, "")
-			}}
-			svc := invoice.NewService(racer, nil, tenant.NewSettingsStore(db))
-			got, err := a.run(ctx, svc, tenantID, inv.ID)
-			if !racer.done {
-				t.Fatal("the race never ran")
-			}
-			requireChargeInProgressRefusal(t, store, ctx, tenantID, inv.ID, got, err)
 		})
 	}
 }

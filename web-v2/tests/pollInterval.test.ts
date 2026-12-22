@@ -19,10 +19,7 @@ function inv(status: string, payment_status: string): Invoice {
 }
 
 test('a written-off invoice with a recovery IN FLIGHT keeps polling', () => {
-  for (const ps of ['processing', 'unknown']) {
-    const got = pollIntervalForInvoice(inv('uncollectible', ps))
-    assert.notEqual(got, false, `uncollectible + ${ps} must keep polling — the in-flight banner can never clear otherwise`)
-  }
+  assert.equal(pollIntervalForInvoice(inv('uncollectible', 'unknown')), 2000, 'the in-flight banner can never clear otherwise')
 })
 
 test('a settled written-off invoice stops polling — the negative control', () => {
@@ -40,9 +37,9 @@ test('draft and voided stay terminal', () => {
   assert.equal(pollIntervalForInvoice(inv('draft', 'pending')), false)
   assert.equal(pollIntervalForInvoice(inv('voided', 'pending')), false)
   // …even mid-flight: a voided invoice's charge is cancelled, not awaited.
-  assert.equal(pollIntervalForInvoice(inv('voided', 'processing')), false)
+  assert.equal(pollIntervalForInvoice(inv('voided', 'unknown')), false)
 })
 
 test('an ordinary in-flight invoice still polls (regression guard)', () => {
-  assert.notEqual(pollIntervalForInvoice(inv('finalized', 'processing')), false)
+  assert.equal(pollIntervalForInvoice(inv('finalized', 'unknown')), 2000)
 })

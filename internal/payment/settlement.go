@@ -81,7 +81,7 @@ const settleBudget = 5 * time.Minute
 func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domain.Invoice, paymentIntentID string, capturedCents int64, source SettlementSource) error {
 	// Idempotency guard, symmetric with SettleFailed's out-of-order guard:
 	// skip if the invoice is already settled paid. The webhook path resolves a
-	// `processing` invoice (guard passes), but a non-webhook source — the
+	// `unknown` invoice (guard passes), but a non-webhook source — the
 	// reconciler recovering a success the webhook already delivered — would
 	// otherwise re-fire the receipt email + payment.succeeded event.
 	// MarkPaidCardSettlementTransition itself is a no-op on a paid invoice;
@@ -117,7 +117,7 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// transitioned reports whether THIS call did the finalized→paid move.
 	// The already-paid check at the top is a fast path that catches the
 	// serial redelivery (re-read sees paid); a truly concurrent redelivery of
-	// the same charge slips past it because both readers saw `processing`. The
+	// the same charge slips past it because both readers saw `unknown`. The
 	// SELECT … FOR UPDATE serializes those two, and exactly one gets
 	// transitioned=true — the once-only gate for both the in-tx events and
 	// receipt, and the post-commit best-effort side-effects below (session

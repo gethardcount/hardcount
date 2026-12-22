@@ -614,77 +614,43 @@ func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
 }
 
-// StampChargeOutcome records a charge attempt's outcome on the invoice:
-// processing on a named PaymentIntent, or a failure with no PaymentIntent.
-// "Unknown" is written only by StampPendingConfirm, before the charge
-// confirms (ADR-137). A failure that
-// names a PaymentIntent goes through MarkPaymentFailedReportingTransition, which
-// applies the same seq CAS for the charge call (ChargedAtSeq). The write lands AFTER a Stripe round-trip, and
-// another outcome can be recorded during it: the PaymentIntent's own webhook
-// (paid or declined), an offline payment, a hosted Checkout payment, a credit
-// cover. A late write over any of those undid it (P13) — a paid invoice lost
-// paid_at and its PaymentIntent, so a second capture read as "already
-// settled" instead of payment.duplicate_charge; a recorded decline turned
-// back into "unknown".
+// StampChargeRefused records that Stripe refused a charge outright, with no
+// PaymentIntent to follow: payment_status 'failed' with Stripe's reason. A
+// decline names its PaymentIntent and goes through
+// MarkPaymentFailedReportingTransition, which its webhook and the reconciler
+// also report through.
 //
-// attemptSeq is the charge_attempt_seq the attempt read — the value its
-// Stripe idempotency key was built from. Every writer that records an outcome
-// bumps the column in the same statement (TestChargeAttemptSeqBumpedByEveryPIStamp),
-// and status='paid' is only ever set by one of them, so "seq unchanged" means
-// exactly "nothing was recorded since this attempt began". That one CAS covers
-// a named and an unnamed attempt alike, which no comparison of state or
-// PaymentIntent id can: a failure with no id cannot tell its own attempt from
-// someone else's. Ending an attempt that took no payment moves the counter
-// too (EndUnstampedAttempt, EndAttemptWithoutPayment), so that attempt's own
-// late stamp is refused.
+// The write lands after a round trip to Stripe, and another outcome can be
+// recorded during it: an offline payment, a hosted Checkout payment, an
+// earlier charge's webhook. Writing over any of those would undo it (P13).
+// attemptSeq is the charge_attempt_seq the attempt read, the value its Stripe
+// idempotency key was built from. Every writer that records an outcome moves
+// the column in the same statement (TestChargeAttemptSeqBumpedByEveryPIStamp),
+// so an unchanged value means nothing was recorded since the attempt began.
+// Ending an attempt that took no payment moves it too (EndUnstampedAttempt,
+// EndAttemptWithoutPayment), so that attempt's own late write is refused.
 //
-// A refusal's stamp also clears the charge hold, in the same write: Stripe has
-// answered, so the attempt is over. The hold it clears is the attempt's own.
-// A claim that takes an ended hold moves the seq, so a late stamp is refused
-// and leaves the next owner's hold alone. It also takes the invoice out of the
-// automatic charge's queue (auto_charge_pending), as every write of 'failed'
-// does: only the operator's Collect payment charges a failed invoice.
+// The same write clears the charge hold: Stripe has answered, so the attempt
+// is over. The hold it clears is the attempt's own. A claim that takes an
+// ended hold moves the counter, so a late write is refused and leaves the
+// next owner's hold alone. It also takes the invoice out of the automatic
+// charge's queue (auto_charge_pending), as every write of 'failed' does: only
+// the operator's Collect payment charges a failed invoice.
 //
-// Writes that do not record an outcome leave the seq alone and so do not
-// block the stamp: a void that lands mid-charge still gets it, and on that
-// row it is the reconciler's only handle on a PaymentIntent that may have
-// captured. Since #975 a void refuses while the charge hold is live, so it
-// lands mid-charge only once the hold has lapsed under a stalled charger.
-//
-// The CAS is in the UPDATE's own WHERE, so under READ COMMITTED it is
-// re-checked against a concurrent settle's committed row after waiting on its
-// lock. A refused stamp re-reads in the same transaction and returns the row
-// as it now stands with applied=false and a nil error.
-func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, paymentStatus domain.InvoicePaymentStatus, stripePaymentIntentID, lastPaymentError string) (domain.Invoice, bool, error) {
-	switch paymentStatus {
-	case domain.PaymentProcessing:
-		if stripePaymentIntentID == "" {
-			return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: %q must name its PaymentIntent", paymentStatus)
-		}
-	case domain.PaymentFailed:
-		// A failure that names a PaymentIntent is a report the webhook and
-		// reconciler may repeat; it goes through
-		// MarkPaymentFailedReportingTransition so the invoice is moved once
-		// and notified once between them. Only a failure with nothing to
-		// match (the create itself failed) is stamped here.
-		if stripePaymentIntentID != "" {
-			return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: a failure naming a PaymentIntent goes through MarkPaymentFailedReportingTransition")
-		}
-	default:
-		// succeeded goes through MarkPaid*, which also flips status and
-		// amounts and emits the paid events.
-		return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: %q is not a charge outcome", paymentStatus)
-	}
+// The counter is checked in the UPDATE's own WHERE, so under READ COMMITTED it
+// is checked again after waiting on a concurrent settle's lock. A refused
+// write reads the row again in the same transaction and returns it with
+// applied=false and a nil error.
+func (s *PostgresStore) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	return s.updateOrReread(ctx, tenantID, id, `
-		UPDATE invoices SET payment_status = $1, stripe_payment_intent_id = $2,
-			last_payment_error = $3, updated_at = $4,
+		UPDATE invoices SET payment_status = 'failed', stripe_payment_intent_id = NULL,
+			last_payment_error = $1, updated_at = $2,
 			charge_attempt_seq = charge_attempt_seq + 1,
-			auto_charge_claimed_until = CASE WHEN $1 = 'failed' THEN NULL ELSE auto_charge_claimed_until END,
-			auto_charge_pending = auto_charge_pending AND $1 <> 'failed'
-		WHERE id = $5 AND charge_attempt_seq = $6
+			auto_charge_claimed_until = NULL,
+			auto_charge_pending = FALSE
+		WHERE id = $3 AND charge_attempt_seq = $4
 		RETURNING `+invCols,
-		paymentStatus, postgres.NullableString(stripePaymentIntentID),
-		postgres.NullableString(lastPaymentError), clock.Now(ctx), id, attemptSeq)
+		postgres.NullableString(reason), clock.Now(ctx), id, attemptSeq)
 }
 
 // updateOrReread runs one invoice UPDATE on a new tenant transaction and
@@ -722,7 +688,7 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 // was the first notice for that PaymentIntent. It is the one writer of a
 // failure that carries a PaymentIntent: the charge call's own decline, the
 // payment_intent.payment_failed webhook and the reconciler all report here.
-// (A decline with no PaymentIntent is stamped by StampChargeOutcome — there
+// (A decline with no PaymentIntent is stamped by StampChargeRefused — there
 // is nothing to notify about and nothing for a webhook to match.)
 //
 // The invoice records one attempt at a time: the one it is waiting on. A
@@ -822,16 +788,14 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 		).Scan(s.scanInvDest(&inv)...)
 	} else {
 		// A failure that ends the attempt the invoice was in flight on
-		// (unknown or processing on this PaymentIntent) frees that attempt's
+		// (unknown on this PaymentIntent) frees that attempt's
 		// hold: no claim admits an in-flight invoice, so the hold is its
 		// own. In any other state the hold may be a charger's that has
 		// claimed and not yet stamped, and stays. (See ADR-137.)
 		//
 		// A failed invoice leaves the automatic charge's queue: only the
 		// operator's Collect payment charges it.
-		endsInFlightAttempt := holdsThisPI &&
-			(domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentUnknown ||
-				domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentProcessing)
+		endsInFlightAttempt := holdsThisPI && domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentUnknown
 		err = tx.QueryRowContext(ctx, `
 			UPDATE invoices SET
 				payment_status = 'failed',
@@ -2733,9 +2697,8 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 // (auto_charge_claimed_until) and last_payment_error are cleared.
 //
 // The counter moves past the value the attempt's stamp returned. Its charger
-// may have stalled in its confirm and still hold that value: its late
-// "processing" or failure (StampChargeOutcome) is then refused, and cannot
-// put the ended invoice back in flight on a canceled PaymentIntent.
+// may have stalled in its confirm and still hold that value: its late failure
+// (StampChargeRefused) is then refused, and cannot overwrite the next charge.
 //
 // A compare-and-set on the invoice still being unknown on this PaymentIntent:
 // a webhook or another sweep that settled it since makes this a no-op
@@ -2932,13 +2895,6 @@ func (s *PostgresStore) HostedPaymentUnsettledTx(ctx context.Context, tx *sql.Tx
 	return live, nil
 }
 
-// ListUnknownPayments returns invoices whose payment_status is 'unknown' and
-// whose last update is older than `olderThan` — the reconciler's cooling
-// window before querying Stripe for the authoritative outcome.
-func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	return s.listInflightPayments(ctx, domain.PaymentUnknown, olderThan, limit)
-}
-
 // RecordProviderSync stamps what the reconciler just observed at the provider:
 // the verbatim PaymentIntent status and the moment we looked (migration 0167).
 //
@@ -2973,25 +2929,18 @@ func (s *PostgresStore) RecordProviderSync(ctx context.Context, tenantID, id, pr
 	return tx.Commit()
 }
 
-// ListProcessingPayments returns invoices stuck in payment_status 'processing'
-// older than the cool-off — the dropped-webhook backstop (ADR-049 Phase 2).
-// Same tenant-crossing + livemode-scoped shape as ListUnknownPayments.
-func (s *PostgresStore) ListProcessingPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	return s.listInflightPayments(ctx, domain.PaymentProcessing, olderThan, limit)
-}
-
-// listInflightPayments lists invoices in one non-terminal payment_status older
-// than the cool-off, for the reconciler sweep. TxBypass crosses tenants for the
-// sweep; the livemode filter prevents test-mode rows from being reconciled
-// under a live ctx (see #13). Status is a trusted internal enum (not user
-// input), interpolated into the predicate.
+// ListUnknownPayments returns invoices whose charge has no result yet and
+// whose last update is older than olderThan, for the reconciler to read at
+// Stripe. The wait lets the webhook settle most of them first. TxBypass
+// crosses tenants; the livemode filter keeps test-mode rows out of a live run
+// (see #13).
 //
-// The unknown sweep also lists an invoice paid out of band whose charge
-// attempt is still open: an operator recorded a payment on it while its
-// charge was unclear, and the paid write cleared its PaymentIntent. The row
-// comes back with the attempt's PaymentIntent, so the sweep reads that charge
-// until Stripe answers (Reconciler.reconcileAfterOfflinePayment).
-func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.InvoicePaymentStatus, olderThan time.Time, limit int) ([]domain.Invoice, error) {
+// It also lists an invoice paid out of band whose charge attempt is still
+// open: an operator recorded a payment on it while its charge was unclear,
+// and the paid write cleared its PaymentIntent. The row comes back with the
+// attempt's PaymentIntent, so the sweep reads that charge until Stripe
+// answers (Reconciler.reconcileAfterOfflinePayment).
+func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
@@ -3006,23 +2955,11 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		limit = 50
 	}
 
-	afterOffline := ""
-	if status == domain.PaymentUnknown {
-		afterOffline = `
-		UNION ALL
-		SELECT ` + openAttemptInvCols + `
-		FROM invoices i
-		JOIN invoice_charge_attempts a ON a.tenant_id = i.tenant_id AND a.invoice_id = i.id
-		WHERE i.status = 'paid' AND i.paid_out_of_band
-		  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
-		  AND i.updated_at < $2
-		  AND i.livemode = $3`
-	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+invCols+` FROM invoices
-		WHERE payment_status = $1
-		  AND updated_at < $2
-		  AND livemode = $3
+		WHERE payment_status = 'unknown'
+		  AND updated_at < $1
+		  AND livemode = $2
 		  -- This sweep resolves by reading the PaymentIntent by id. A charge
 		  -- saves its PaymentIntent before confirming, so an unclear outcome
 		  -- always names one; a row without one has nothing to read.
@@ -3037,24 +2974,22 @@ func (s *PostgresStore) listInflightPayments(ctx context.Context, status domain.
 		  -- and it stays unknown because a voided invoice is never paid.
 		  AND NOT (status = 'voided'
 		       AND payment_anomaly_payment_intent_id IS NOT DISTINCT FROM stripe_payment_intent_id)
-		`+afterOffline+`
+		UNION ALL
+		SELECT `+openAttemptInvCols+`
+		FROM invoices i
+		JOIN invoice_charge_attempts a ON a.tenant_id = i.tenant_id AND a.invoice_id = i.id
+		WHERE i.status = 'paid' AND i.paid_out_of_band
+		  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
+		  AND i.updated_at < $1
+		  AND i.livemode = $2
 		-- Least-recently-observed first, never-observed ahead of everything
-		-- (migration 0167). This replaced ORDER BY updated_at ASC, which was a
-		-- liveness sink: the reconciler writes NOTHING when it finds a
-		-- non-terminal PaymentIntent, so such a row's updated_at froze and it
-		-- headed this LIMITed queue forever — once batch-size of them
-		-- accumulated the sweep returned only stuck rows and never reached a
-		-- NEW ambiguous charge that Stripe resolves in one call. Now every poll
-		-- stamps provider_synced_at, so a row that cannot be resolved rotates to
-		-- the back and the queue round-robins.
-		--
-		-- Ordering, NOT exclusion, is the fix on purpose: these rows must keep
-		-- being polled (the sweep is what notices when the customer finally
-		-- authenticates), and every exclusion added during this arc risked
-		-- hiding a row from the very code that would end its wait.
+		-- (migration 0167): every poll stamps provider_synced_at, so a row that
+		-- cannot be resolved rotates to the back and never keeps this LIMITed
+		-- queue from a newly unclear charge. Such rows are ordered last, not
+		-- left out: the sweep is what notices when their payment finishes.
 		ORDER BY provider_synced_at ASC NULLS FIRST, updated_at ASC
-		LIMIT $4
-	`, string(status), olderThan, live, limit)
+		LIMIT $3
+	`, olderThan, live, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -3629,18 +3564,14 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		// overdue semantics, but computed in SQL so the filter
 		// paginates server-side. due_at compares against DB
 		// wall-clock now().
-		// 'unknown' is excluded alongside 'processing' because the comment above
-		// already states the intent — "not mid-payment" — and IsInFlight has
-		// always meant processing OR unknown. Leaving it in listed an invoice
-		// whose charge is unresolved as past-due and chaseable, when no
-		// charge path will touch it and its money may already have been
-		// taken. The filter said what it meant; the SQL did not match it.
+		// 'unknown' is excluded: no charge path takes such an invoice, and its
+		// money may already have been taken, so it is not one to chase.
 		clauses = append(clauses, fmt.Sprintf(
 			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status <> ALL($%d::text[]))",
 			idx, idx+1))
 		args = append(args,
 			string(domain.InvoiceFinalized),
-			[]string{string(domain.PaymentSucceeded), string(domain.PaymentProcessing), string(domain.PaymentUnknown)})
+			[]string{string(domain.PaymentSucceeded), string(domain.PaymentUnknown)})
 		idx += 2
 	}
 	switch f.Attention {

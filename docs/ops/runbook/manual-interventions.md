@@ -55,8 +55,7 @@ on the top-up. Its credit pays the usage invoice.
    `POST /v1/invoices/{id}/record-payment` (optional body
    `{"note": "Cheque #1234"}`). It also sends `invoice.paid` and writes the
    audit row. Record payment is refused while
-   a card charge on the invoice is at Stripe: the invoice's `payment_status`
-   is `processing`, or a charge holds the invoice. Every charge does this
+   a charge holds the invoice. Every charge does this
    for the second or so it takes. On an unclear charge (`unknown`) it is
    allowed once the hold has ended, 5 minutes after the charge began; if
    that charge succeeds later, it is flagged as `payment.duplicate_charge`

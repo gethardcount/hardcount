@@ -223,6 +223,25 @@ func TestUnclearCharge_PaymentRecorded_StripeAnswersLater(t *testing.T) {
 		sweepStopped(t, r, inv)
 	})
 
+	// Stripe answered the charge, "processing", and finished it after the
+	// operator recorded the payment.
+	for _, reportedBy := range []string{"webhook", "sweep"} {
+		t.Run("Stripe was still processing it, then it succeeds, reported by the "+reportedBy, func(t *testing.T) {
+			r := newChargeRig(t, "Exit Record Answered "+reportedBy)
+			inv := r.seed("INV-EXIT-REC-ANSWERED-" + reportedBy)
+			pi := r.stillProcessing(inv)
+			record(r, inv)
+			r.fake.setStatus(pi.id, "succeeded")
+			if reportedBy == "webhook" {
+				r.lateWebhook("payment_intent.succeeded", inv.ID, pi.id)
+			}
+			r.ageUpdated(inv.ID, 5*time.Minute)
+			r.runClean()
+			flaggedOnce(t, r, inv)
+			sweepStopped(t, r, inv)
+		})
+	}
+
 	t.Run("the invoice re-read fails: the charge stays open, and the next run flags it", func(t *testing.T) {
 		r := newChargeRig(t, "Exit Record Reread")
 		inv := r.seed("INV-EXIT-REC-REREAD")

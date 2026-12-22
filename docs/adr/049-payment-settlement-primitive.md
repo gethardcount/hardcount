@@ -1,6 +1,6 @@
 # ADR-049: A single payment-settlement primitive (discover-then-settle)
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-23: `unknown` is the one in-flight status)
 - Date: 2026-06-07
 - Relates: ADR-001 (PaymentIntent-only Stripe), ADR-036 (dunning campaigns), ADR-030 (clock-pinned sim-time on financial writes)
 
@@ -130,6 +130,15 @@ What Hardcount does instead:
 - **Surfaced.** A lost dispute raises the `dispute_lost` attention reason, which pierces the terminal-status early return as payment anomalies do. The timeline shows an opened row and a closed row. `GET /v1/invoices/{id}/disputes` lists them.
 
 The operator answers the dispute in Stripe and decides what a loss means: [Card disputes](../ops/runbook/card-disputes.md).
+
+## Amendment 2026-12-23: one status for a charge without a result
+
+`payment_status` no longer has the value `processing`. A charge writes
+`unknown` before its confirm (ADR-137), and a confirm that Stripe answers
+"processing" writes nothing more: the invoice stays `unknown`. One reconciler
+sweep reads every such payment, a minute after the invoice's last change and
+once its charge hold has ended. The sweep of `processing` payments, its
+30-minute wait and the age-aware banner of Phase 4 are gone.
 
 ## Consequences
 

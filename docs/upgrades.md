@@ -167,6 +167,22 @@ WHERE status IN ('finalized', 'draft') AND payment_status = 'pending'
   AND below_minimum_at IS NOT NULL;
 ```
 
+### Payments Stripe is still working on
+
+`payment_status` loses the value `processing`: such a payment is `unknown`, as
+every charge whose result is not known yet. Migration 00318 rewrites the
+invoices that hold it, and the reconciler asks Stripe about each one on its
+first run. Code that reads `processing`, or sends it as the invoice list's
+`payment_status` filter, reads or sends `unknown` instead.
+
+A failed invoice now leaves the automatic charge's queue, and 00318 takes the
+earlier ones out: their `auto_charge_pending` becomes false. **Collect payment**
+charges them, as before. A failed usage invoice stays queued, for credit to pay.
+
+Stop every copy of v0.15.0 before the first new one starts. v0.15.0 does not
+run on the upgraded database, which refuses `processing`. To go back, restore
+the backup.
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

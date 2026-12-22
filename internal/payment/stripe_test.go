@@ -169,18 +169,10 @@ func newMockInvoiceUpdater() *mockInvoiceUpdater {
 	}
 }
 
-// StampChargeOutcome models the real store's attempt-seq CAS (P13), so a
+// StampChargeRefused models the real store's attempt-seq CAS (P13), so a
 // charge-path test exercises the same refusal production does. The SQL itself
 // is proven in internal/invoice/charge_outcome_guard_integration_test.go.
-func (m *mockInvoiceUpdater) StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, ps domain.InvoicePaymentStatus, piID, errMsg string) (domain.Invoice, bool, error) {
-	if ps == domain.PaymentFailed && piID != "" {
-		// Mirror the store: a failure naming a PaymentIntent is a report, not a stamp.
-		return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: a failure naming a PaymentIntent goes through MarkPaymentFailedReportingTransition")
-	}
-	if ps == domain.PaymentUnknown {
-		// Mirror the store: only StampPendingConfirm writes unknown.
-		return domain.Invoice{}, false, fmt.Errorf("stamp charge outcome: %q is not a charge outcome", ps)
-	}
+func (m *mockInvoiceUpdater) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	inv, ok := m.invoices[id]
 	if !ok {
 		return domain.Invoice{}, false, errs.ErrNotFound
@@ -188,18 +180,13 @@ func (m *mockInvoiceUpdater) StampChargeOutcome(ctx context.Context, tenantID, i
 	if inv.ChargeAttemptSeq != attemptSeq {
 		return inv, false, nil
 	}
-	inv.PaymentStatus = ps
-	inv.StripePaymentIntentID = piID
-	inv.LastPaymentError = errMsg
+	inv.PaymentStatus = domain.PaymentFailed
+	inv.StripePaymentIntentID = ""
+	inv.LastPaymentError = reason
 	inv.ChargeAttemptSeq++
 	inv.UpdatedAt = clock.Now(ctx)
 	m.invoices[id] = inv
-	if ps == domain.PaymentFailed {
-		m.holdReleases = append(m.holdReleases, id) // the store clears the hold in this write
-	}
-	if piID != "" {
-		m.byPI[piID] = id
-	}
+	m.holdReleases = append(m.holdReleases, id) // the store clears the hold in this write
 	return inv, true, nil
 }
 
@@ -434,7 +421,7 @@ func (m *mockInvoiceUpdater) MarkPaymentFailedReportingTransition(_ context.Cont
 	if !alreadyRecorded {
 		inv.ChargeAttemptSeq++
 	}
-	if (inv.PaymentStatus == domain.PaymentUnknown || inv.PaymentStatus == domain.PaymentProcessing) && inv.StripePaymentIntentID == piID {
+	if inv.PaymentStatus == domain.PaymentUnknown && inv.StripePaymentIntentID == piID {
 		m.holdReleases = append(m.holdReleases, id) // the store clears the hold in this write
 	}
 	inv.PaymentStatus = domain.PaymentFailed
@@ -540,9 +527,9 @@ func TestChargeInvoice_Success(t *testing.T) {
 		t.Errorf("metadata missing hardcount_invoice_id")
 	}
 
-	// Verify invoice updated to processing
-	if result.PaymentStatus != domain.PaymentProcessing {
-		t.Errorf("payment_status: got %q, want processing", result.PaymentStatus)
+	// Stripe has not finished the payment: the invoice waits as unknown.
+	if result.PaymentStatus != domain.PaymentUnknown {
+		t.Errorf("payment_status: got %q, want unknown", result.PaymentStatus)
 	}
 	if result.StripePaymentIntentID != "pi_test_123" {
 		t.Errorf("stripe_pi: got %q, want pi_test_123", result.StripePaymentIntentID)
@@ -689,7 +676,7 @@ func TestHandleWebhook_PaymentSucceeded(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus:         domain.PaymentProcessing,
+		PaymentStatus:         domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_abc",
 	}
 	invoices.byPI["pi_abc"] = "inv_1"
@@ -722,7 +709,7 @@ func TestHandleWebhook_PaymentFailed(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus:         domain.PaymentProcessing,
+		PaymentStatus:         domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_def",
 	}
 	invoices.byPI["pi_def"] = "inv_1"
@@ -825,7 +812,7 @@ func TestHandleWebhook_DuplicateEvent(t *testing.T) {
 
 	// Reset invoice to verify second call doesn't change it
 	inv := invoices.invoices["inv_1"]
-	inv.PaymentStatus = domain.PaymentProcessing
+	inv.PaymentStatus = domain.PaymentUnknown
 	inv.Status = domain.InvoiceFinalized
 	invoices.invoices["inv_1"] = inv
 
@@ -837,7 +824,7 @@ func TestHandleWebhook_DuplicateEvent(t *testing.T) {
 
 	// Invoice should NOT have been updated again
 	inv = invoices.invoices["inv_1"]
-	if inv.PaymentStatus != domain.PaymentProcessing {
+	if inv.PaymentStatus != domain.PaymentUnknown {
 		t.Errorf("duplicate event should not update: got %q", inv.PaymentStatus)
 	}
 }
@@ -866,7 +853,7 @@ func TestHandleWebhook_TransientFailureNotConsumed(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus:         domain.PaymentProcessing,
+		PaymentStatus:         domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_transient",
 	}
 	invoices.byPI["pi_transient"] = "inv_1"
@@ -896,7 +883,7 @@ func TestHandleWebhook_TransientFailureNotConsumed(t *testing.T) {
 	// Stripe redelivers; the blip has cleared. The event must re-process.
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus:         domain.PaymentProcessing,
+		PaymentStatus:         domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_transient",
 	}
 	invoices.byPI["pi_transient"] = "inv_1"

@@ -1,7 +1,7 @@
 package domain
 
 // A charge of an open invoice is in flight while its payment's result is not
-// known yet (unknown or processing), while a charge attempt holds it (a live
+// known yet (unknown), while a charge attempt holds it (a live
 // charge hold), or while the customer may be paying it on the
 // hosted page. Every charge claim refuses such an invoice. One definition, so
 // the claims cannot drift apart: each condition below holds when its reason
@@ -12,7 +12,7 @@ package domain
 
 // PaymentNotInFlightSQL holds unless the payment's result is not known yet.
 func PaymentNotInFlightSQL(alias string) string {
-	return column(alias, "payment_status") + " NOT IN ('unknown', 'processing')"
+	return column(alias, "payment_status") + " <> 'unknown'"
 }
 
 // ChargeHoldFreeSQL holds when the invoice has no live charge hold: none is

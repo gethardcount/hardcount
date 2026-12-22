@@ -42,11 +42,9 @@ export function attentionFilterLabel(value: string): string | null {
 
 export function attentionReasonLabel(reason: string, code?: string): string {
   // Codes that share payment_processing: the customer is on the payment
-  // page, a charge is being confirmed with Stripe, or a payment on a
-  // written-off invoice is being confirmed.
+  // page, or a charge is being confirmed with Stripe.
   if (code === 'payment.page_open') return 'Customer is paying'
   if (code === 'payment.charge_held') return 'Confirming payment'
-  if (code === 'payment.recovery_processing') return 'Payment in progress'
   // A failed payment the customer's bank wants them to confirm (3-D Secure):
   // the card is not refused, the customer has to act.
   if (code === 'payment.authentication_required') return 'Customer must confirm payment'

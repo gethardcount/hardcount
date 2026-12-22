@@ -42,12 +42,12 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 			 WHERE id = $1`, id, pi, msg)
 		return
 	}
-	if _, applied, err := store.StampChargeOutcome(ctx, tenantID, id, cur.ChargeAttemptSeq, ps, pi, msg); err != nil || !applied {
+	if _, applied, err := store.StampChargeRefused(ctx, tenantID, id, cur.ChargeAttemptSeq, msg); err != nil || !applied {
 		t.Fatalf("stamp %s/%q: applied=%v err=%v", ps, pi, applied, err)
 	}
 }
 
-// TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins (P13): the charge
+// TestStampChargeRefused_OutcomeRecordedDuringTheCallWins (P13): the charge
 // path stamps its outcome after a Stripe round-trip, and another outcome can
 // be recorded during it. Each case reads the attempt's seq (as the charge
 // does when it builds its idempotency key), runs the competing writer through
@@ -57,7 +57,7 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 // Applied cases are the negative controls: writes the guard must not block (a
 // new charge starting from the previous attempt's failure, a void that
 // landed mid-charge, a failure with no PaymentIntent).
-func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
+func TestStampChargeRefused_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Charge Outcome Guard")
@@ -102,31 +102,23 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		// before runs before the attempt reads its seq; during runs after,
 		// i.e. while the Stripe call is in flight.
 		before, during step
-		status         domain.InvoicePaymentStatus
-		pi             string
 		applied        bool
 	}{
-		// Refused — a paid invoice is never un-settled.
-		{"own webhook paid, then processing with the PI", none, markPaid("pi_X"), domain.PaymentProcessing, "pi_X", false},
-		{"own webhook paid, then failed with no PI", none, markPaid("pi_X"), domain.PaymentFailed, "", false},
-		{"paid offline, then processing", none, markPaidOffline, domain.PaymentProcessing, "pi_X", false},
-		{"paid offline (no PI), then failed with no PI", none, markPaidOffline, domain.PaymentFailed, "", false},
-		// Refused — a decline its own webhook already recorded stays recorded.
-		{"own decline webhook, then processing with the PI", none, markFailed("pi_X"), domain.PaymentProcessing, "pi_X", false},
-		{"own decline webhook, then failed with no PI (would drop a known decline's PaymentIntent)", none, markFailed("pi_X"), domain.PaymentFailed, "", false},
+		// Refused: a paid invoice is never un-settled.
+		{"paid by card", none, markPaid("pi_X"), false},
+		{"paid offline", none, markPaidOffline, false},
+		// Refused: a recorded decline keeps its PaymentIntent.
+		{"declined, by webhook", none, markFailed("pi_X"), false},
 
-		// Applied — a new attempt starting from the previous attempt's failure.
-		{"previous attempt failed, then processing for a new PI", markFailed("pi_W"), none, domain.PaymentProcessing, "pi_X", true},
-		{"previous attempt failed, then failed with no PI", markFailed("pi_W"), none, domain.PaymentFailed, "", true},
-		// Applied — the previous attempt's decline webhook lands mid-call,
+		// Applied: a new attempt starting from the previous attempt's failure.
+		{"previous attempt failed", markFailed("pi_W"), none, true},
+		// Applied: the previous attempt's decline webhook lands mid-call,
 		// re-recording a failure already on the row. It records nothing new,
 		// so it must not refuse this attempt's outcome.
-		{"previous attempt's decline webhook lands mid-call (after its sync decline)", syncDecline("pi_W"), markFailed("pi_W"), domain.PaymentProcessing, "pi_X", true},
-		{"previous attempt's decline webhook redelivered mid-call", markFailed("pi_W"), markFailed("pi_W"), domain.PaymentProcessing, "pi_X", true},
-		// Applied — voided mid-charge: the stamp is the reconciler's only
-		// handle on a PaymentIntent that may have captured.
-		{"voided mid-charge, then processing", none, void, domain.PaymentProcessing, "pi_X", true},
-		{"no interleaving, processing", none, none, domain.PaymentProcessing, "pi_X", true},
+		{"previous attempt's decline webhook lands mid-call (after its sync decline)", syncDecline("pi_W"), markFailed("pi_W"), true},
+		{"previous attempt's decline webhook redelivered mid-call", markFailed("pi_W"), markFailed("pi_W"), true},
+		{"voided mid-charge", none, void, true},
+		{"no interleaving", none, none, true},
 	}
 
 	for i, tc := range cases {
@@ -143,9 +135,9 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 				t.Fatalf("get before stamp: %v", err)
 			}
 
-			got, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, attempt.ChargeAttemptSeq, tc.status, tc.pi, "charge outcome")
+			got, applied, err := store.StampChargeRefused(ctx, tenantID, inv.ID, attempt.ChargeAttemptSeq, "refused by Stripe")
 			if err != nil {
-				t.Fatalf("StampChargeOutcome: %v — a refused stamp is not an error", err)
+				t.Fatalf("StampChargeRefused: %v — a refused stamp is not an error", err)
 			}
 			if applied != tc.applied {
 				t.Fatalf("applied = %v, want %v", applied, tc.applied)
@@ -161,8 +153,8 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 			}
 
 			if tc.applied {
-				if after.PaymentStatus != tc.status || after.StripePaymentIntentID != tc.pi {
-					t.Fatalf("stamp refused: row is %s/%q, want %s/%q", after.PaymentStatus, after.StripePaymentIntentID, tc.status, tc.pi)
+				if after.PaymentStatus != domain.PaymentFailed || after.StripePaymentIntentID != "" || after.LastPaymentError != "refused by Stripe" {
+					t.Fatalf("row is %s/%q (%q), want failed with no PaymentIntent and Stripe's reason", after.PaymentStatus, after.StripePaymentIntentID, after.LastPaymentError)
 				}
 				if after.ChargeAttemptSeq != before.ChargeAttemptSeq+1 {
 					t.Errorf("charge_attempt_seq %d → %d, want +1 for a recorded outcome", before.ChargeAttemptSeq, after.ChargeAttemptSeq)
@@ -183,56 +175,20 @@ func TestStampChargeOutcome_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 		})
 	}
 
-	t.Run("a failure naming a PaymentIntent is a report, not a stamp", func(t *testing.T) {
-		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-P13-FAILPI")
-		if _, _, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, domain.PaymentFailed, "pi_X", "declined"); err == nil {
-			t.Fatal("stamped a named decline; want a refusal — it would skip the once-per-PaymentIntent notice and the attempt check")
-		}
-	})
-
-	// The sweeps read the PaymentIntent the invoice names, so processing must
-	// name one. Unknown is written only by StampPendingConfirm, before the
-	// confirm, so this writer refuses it with or without a PaymentIntent.
-	t.Run("processing with no PaymentIntent, and unknown, are refused", func(t *testing.T) {
-		for _, tc := range []struct {
-			ps domain.InvoicePaymentStatus
-			pi string
-		}{{domain.PaymentProcessing, ""}, {domain.PaymentUnknown, ""}, {domain.PaymentUnknown, "pi_X"}} {
-			inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-P13-REFUSE-"+string(tc.ps)+tc.pi)
-			if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, tc.ps, tc.pi, "timeout"); err == nil || applied {
-				t.Fatalf("stamped %s on %q (applied=%v err=%v); want a refusal", tc.ps, tc.pi, applied, err)
-			}
-			after, err := store.Get(ctx, tenantID, inv.ID)
-			if err != nil {
-				t.Fatalf("get after: %v", err)
-			}
-			if after.PaymentStatus != inv.PaymentStatus || after.ChargeAttemptSeq != inv.ChargeAttemptSeq {
-				t.Fatalf("the refused stamp changed the row: %s/seq %d → %s/seq %d", inv.PaymentStatus, inv.ChargeAttemptSeq, after.PaymentStatus, after.ChargeAttemptSeq)
-			}
-		}
-	})
-
-	t.Run("succeeded is not a charge outcome — it goes through MarkPaid", func(t *testing.T) {
-		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-P13-SUCC")
-		if _, _, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, domain.PaymentSucceeded, "pi_X", ""); err == nil {
-			t.Fatal("stamped succeeded; want a refusal — it would mark payment succeeded without status, amounts or paid events")
-		}
-	})
-
 	t.Run("missing invoice is ErrNotFound", func(t *testing.T) {
-		_, _, err := store.StampChargeOutcome(ctx, tenantID, "hc_inv_does_not_exist", 0, domain.PaymentProcessing, "pi_X", "")
+		_, _, err := store.StampChargeRefused(ctx, tenantID, "hc_inv_does_not_exist", 0, "refused")
 		if !errors.Is(err, errs.ErrNotFound) {
 			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 }
 
-// TestStampChargeOutcome_WaitsForAnInFlightSettle proves the CAS is evaluated
+// TestStampChargeRefused_WaitsForAnInFlightSettle proves the CAS is evaluated
 // against the settle's COMMITTED row, not a snapshot taken before it: the
 // stamp's UPDATE blocks on the settle's row lock, and once the settle commits
 // (bumping the seq), the UPDATE re-checks its WHERE and refuses. A guard moved
 // into a Go read-then-write would read the pre-settle row and overwrite.
-func TestStampChargeOutcome_WaitsForAnInFlightSettle(t *testing.T) {
+func TestStampChargeRefused_WaitsForAnInFlightSettle(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Charge Outcome Lock Wait")
@@ -255,13 +211,13 @@ func TestStampChargeOutcome_WaitsForAnInFlightSettle(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		got, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, domain.PaymentProcessing, "pi_late", "timeout")
+		got, applied, err := store.StampChargeRefused(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, "refused")
 		done <- result{got, applied, err}
 	}()
 
 	select {
 	case r := <-done:
-		t.Fatalf("StampChargeOutcome returned while the settle held the row lock (applied=%v err=%v) — it did not wait", r.applied, r.err)
+		t.Fatalf("StampChargeRefused returned while the settle held the row lock (applied=%v err=%v) — it did not wait", r.applied, r.err)
 	case <-time.After(300 * time.Millisecond):
 	}
 
@@ -278,7 +234,7 @@ func TestStampChargeOutcome_WaitsForAnInFlightSettle(t *testing.T) {
 
 	r := <-done
 	if r.err != nil {
-		t.Fatalf("StampChargeOutcome: %v", r.err)
+		t.Fatalf("StampChargeRefused: %v", r.err)
 	}
 	if r.applied || r.inv.Status != domain.InvoicePaid || r.inv.PaymentStatus != domain.PaymentSucceeded ||
 		r.inv.StripePaymentIntentID != "pi_win" || r.inv.PaidAt == nil {

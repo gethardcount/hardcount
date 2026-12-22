@@ -19,13 +19,6 @@ import (
 // can be wired independently of the hot charge / webhook paths.
 type ReconcileInvoiceStore interface {
 	ListUnknownPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error)
-	// ListProcessingPayments returns invoices stuck in payment_status
-	// 'processing' older than the (longer) processing cool-off — the dropped-
-	// webhook backstop (ADR-049 Phase 2). A healthy card PI resolves in seconds
-	// via webhook and async methods legitimately sit in processing for days, so
-	// this window is much longer than the unknown one to keep the webhook
-	// winning the common race.
-	ListProcessingPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error)
 	// Get re-reads an invoice fresh immediately before settling, so a webhook
 	// that won the race during the GetPaymentIntent round-trip is observed
 	// (the snapshot from the sweep list may be stale).
@@ -62,8 +55,8 @@ type Settler interface {
 // Reconciler resolves invoices stuck in PaymentUnknown by asking Stripe for
 // the authoritative PaymentIntent state. Every Hardcount charge puts its
 // invoice in PaymentUnknown before the confirm (StampPendingConfirm), and a
-// definite answer moves it on. It stays there when that answer is lost (a
-// timeout, a 5xx, a crash). Stripe may have charged the card, so the
+// definite answer moves it on. It stays there while Stripe works on the
+// payment, and when the answer is lost (a timeout, a 5xx, a crash). Stripe may have charged the card, so the
 // invoice must not be charged again blindly.
 //
 // Cool-off window: unknown invoices younger than `olderThan` are skipped to
@@ -72,13 +65,8 @@ type Settler interface {
 type Reconciler struct {
 	client    StripeClient
 	invoices  ReconcileInvoiceStore
-	olderThan time.Duration // cool-off for the 'unknown' sweep (short)
-	// olderThanProcessing is the cool-off for the stale-'processing' sweep —
-	// much longer than olderThan so the webhook wins the common race and
-	// async methods (which legitimately sit in processing for days) aren't
-	// hammered every tick. Defaults to 30m (ADR-049 Phase 2).
-	olderThanProcessing time.Duration
-	now                 func() time.Time // the cutoffs for stale rows only (when a row counts as stale); no settle writes it
+	olderThan time.Duration    // the unknown sweep's cool-off
+	now       func() time.Time // the cutoffs for stale rows only (when a row counts as stale); no settle writes it
 	// settler routes recovered terminals through the shared settlement
 	// primitive so they fire the full side-effects (event, email).
 	settler Settler
@@ -89,37 +77,22 @@ type Reconciler struct {
 	hostedCards  CheckoutCardRecorder
 }
 
-// NewReconciler constructs a Reconciler. If olderThan <= 0, defaults to 60s
-// (the 'unknown' cool-off). The stale-'processing' cool-off defaults to 30m;
-// override with SetProcessingReconcileAfter.
+// NewReconciler constructs a Reconciler. If olderThan <= 0, it defaults to 60s.
 func NewReconciler(client StripeClient, invoices ReconcileInvoiceStore, settler Settler, olderThan time.Duration) *Reconciler {
 	if olderThan <= 0 {
 		olderThan = 60 * time.Second
 	}
 	return &Reconciler{
-		client:              client,
-		invoices:            invoices,
-		settler:             settler,
-		olderThan:           olderThan,
-		olderThanProcessing: 30 * time.Minute,
-		now:                 func() time.Time { return time.Now().UTC() },
-	}
-}
-
-// SetProcessingReconcileAfter overrides the stale-'processing' cool-off. The
-// caller picks it relative to the scheduler tick so the webhook wins the common
-// race: long enough that a healthy card PI always resolves via webhook first,
-// short enough that a dropped webhook resolves within an acceptable window.
-func (r *Reconciler) SetProcessingReconcileAfter(d time.Duration) {
-	if d > 0 {
-		r.olderThanProcessing = d
+		client:    client,
+		invoices:  invoices,
+		settler:   settler,
+		olderThan: olderThan,
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 }
 
 // Run reconciles unresolved payments against Stripe:
-//   - 'unknown' (ambiguous charge outcomes) past the short cool-off,
-//   - stale 'processing' (the dropped-webhook backstop, ADR-049 Phase 2) past
-//     the longer processing cool-off, and
+//   - invoices left 'unknown' past the cool-off, and
 //   - finished hosted Checkout sessions (reconciler_hosted.go).
 //
 // All route recovered terminals through the settler, so a backstop-recovered
@@ -137,11 +110,9 @@ func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 		return 0, []error{err}
 	}
 	var panics scheduler.Panics
-	n1, e1 := r.sweep(ctx, "unknown", r.invoices.ListUnknownPayments, r.olderThan, limit, &panics)
-	n2, e2 := r.sweep(ctx, "processing", r.invoices.ListProcessingPayments, r.olderThanProcessing, limit, &panics)
-	n3, e3 := r.sweepHostedSessions(ctx, limit, &panics)
-	errs := append(e1, e2...)
-	errs = append(errs, e3...)
+	n1, errs := r.sweepUnknown(ctx, limit, &panics)
+	n2, e2 := r.sweepHostedSessions(ctx, limit, &panics)
+	errs = append(errs, e2...)
 	if panics.Panicked() {
 		// The panic drops errs, which only the caller logs. Log them here, so
 		// another row's failure is not hidden while one row keeps panicking.
@@ -154,7 +125,7 @@ func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 		}
 		panics.Repanic()
 	}
-	return n1 + n2 + n3, errs
+	return n1 + n2, errs
 }
 
 // guardRow runs one row of a sweep under panics' guard (args name the row in
@@ -172,14 +143,13 @@ func guardRow(panics *scheduler.Panics, check func(), args ...any) (panicked boo
 	return panicked
 }
 
-// sweep lists invoices in one non-terminal state older than the given cool-off
+// sweepUnknown lists the invoices left unknown for longer than the cool-off
 // and reconciles each against Stripe. A check that panics is stamped with the
 // row's last observation (guardRow).
-func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.Context, time.Time, int) ([]domain.Invoice, error), olderThan time.Duration, limit int, panics *scheduler.Panics) (int, []error) {
-	before := r.now().Add(-olderThan)
-	invoices, err := list(ctx, before, limit)
+func (r *Reconciler) sweepUnknown(ctx context.Context, limit int, panics *scheduler.Panics) (int, []error) {
+	invoices, err := r.invoices.ListUnknownPayments(ctx, r.now().Add(-r.olderThan), limit)
 	if err != nil {
-		return 0, []error{fmt.Errorf("list %s payments: %w", label, err)}
+		return 0, []error{fmt.Errorf("list unknown payments: %w", err)}
 	}
 
 	var (
@@ -198,7 +168,7 @@ func (r *Reconciler) sweep(ctx context.Context, label string, list func(context.
 			err     error
 		)
 		panicked := guardRow(panics, func() { changed, err = r.reconcileOne(rowCtx, inv) },
-			"step", "reconcile_"+label, "invoice_id", inv.ID, "tenant_id", inv.TenantID)
+			"step", "reconcile_unknown", "invoice_id", inv.ID, "tenant_id", inv.TenantID)
 		cancel()
 		if panicked {
 			r.recordSync(ctx, inv, inv.ProviderPaymentStatus)
@@ -238,8 +208,7 @@ const (
 
 // reconcileOne queries Stripe for the PI and, on a TERMINAL status, settles the
 // invoice through the shared primitive (succeeded / failed). A still-in-flight
-// status is left for the webhook. Covers both the 'unknown' and stale-
-// 'processing' sweeps.
+// status is left for the webhook and the next run.
 func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool, error) {
 	// Stamp the invoice's tenant onto ctx so the per-tenant Stripe client
 	// resolver can look up credentials. Background ctx has no auth.
@@ -271,7 +240,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 		return r.settle(ctx, inv, res.ID, res.AmountReceivedCents, res.Purpose, "", terminalSucceeded, res.Status, "", "", "")
 
 	case "canceled", "requires_payment_method":
-		if res.Status == "canceled" && !answered(res) && res.Purpose != PurposeHostedInvoicePay && inv.PaymentStatus == domain.PaymentUnknown {
+		if res.Status == "canceled" && !answered(res) && res.Purpose != PurposeHostedInvoicePay {
 			// Canceled with no answer: no confirm ever reached a bank (a
 			// two-step charge canceled below, whose end was not saved). That is
 			// not a failed payment: end the attempt with no customer email.
@@ -280,7 +249,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 		return r.settleDeclined(ctx, inv, res)
 
 	case "requires_confirmation", "requires_action", "requires_capture":
-		// An unknown invoice on one of Hardcount's own PaymentIntents that
+		// The invoice is on one of Hardcount's own PaymentIntents, which
 		// never finished. Still awaiting its confirm: the confirm never
 		// reached Stripe (a crash, a passed deadline, a failed connection).
 		// Awaiting the customer or a capture: neither is expected (Hardcount's
@@ -291,7 +260,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 		// customer email: no bank took a charge. A cancel Stripe refuses
 		// means a confirm got there first; the next tick reads what it did.
 		// The hosted page's PaymentIntent is the customer's to finish.
-		if res.Purpose != PurposeHostedInvoicePay && inv.PaymentStatus == domain.PaymentUnknown {
+		if res.Purpose != PurposeHostedInvoicePay {
 			if err := r.client.CancelPaymentIntent(ctx, res.ID); err != nil {
 				// Stamped so the row rotates: a cancel refused every tick (a
 				// key that may read but not write) must not head the queue.
@@ -319,19 +288,9 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 
 	case "processing":
 		// Not terminal, so nothing settles here — but RECORD WHAT WE OBSERVED
-		// (migration 0167). This branch used to return with no write at all.
-		//
-		// That mattered because the sweep is LIMITed and ordered by how
-		// recently we looked: a row nothing ever writes never ages, so it
-		// headed the queue permanently and, once batch-size of them
-		// accumulated, newly-ambiguous charges were never reached at all. It is
-		// not a hypothetical shape — this package's own contract notes that
-		// "async methods legitimately sit in processing for days", and those
-		// are exactly the rows that used to freeze.
-		//
-		// Recording the observation makes the queue rotate instead, and makes a
-		// long-running payment diagnosable (provider_synced_at shows when it was
-		// last seen processing) rather than merely silent.
+		// (migration 0167). The sweep is LIMITed and ordered by how recently
+		// we looked: a row nothing writes would head the queue forever, and
+		// enough of them would keep it from a newly unclear charge.
 		r.recordSync(ctx, inv, res.Status)
 		slog.Debug("reconcile: PI still in flight, recorded and skipping",
 			"invoice_id", inv.ID, "stripe_payment_intent_id", res.ID, "stripe_status", res.Status)

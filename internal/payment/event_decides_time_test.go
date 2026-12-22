@@ -9,11 +9,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-func processingInvoice() (*mockInvoiceUpdater, *mockWebhookStore) {
+func inFlightInvoice() (*mockInvoiceUpdater, *mockWebhookStore) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_ev",
+		PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: "pi_ev",
 	}
 	invoices.byPI["pi_ev"] = "inv_1"
 	return invoices, newMockWebhookStore()
@@ -23,7 +23,7 @@ var succeeded = domain.StripeWebhookEvent{StripeEventID: "evt_ev", EventType: "p
 
 // A test-mode payment event is paid at the machine's time.
 func TestHandleWebhook_APaymentIsPaidAtTheMachinesTime(t *testing.T) {
-	invoices, webhooks := processingInvoice()
+	invoices, webhooks := inFlightInvoice()
 	s := NewStripe(&mockStripeClient{}, invoices, webhooks, nil)
 	if err := s.HandleWebhook(postgres.WithLivemode(context.Background(), false), "t1", succeeded); err != nil {
 		t.Fatalf("HandleWebhook: %v", err)

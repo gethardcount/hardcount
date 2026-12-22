@@ -36,13 +36,11 @@
  *   captured amount that differs from the amount booked, a payment in
  *   another currency, or a payment on a voided invoice. Shown even on
  *   paid and voided invoices.
- * - `payment_processing`: a payment may be in progress. Stripe is
- *   still processing a charge, which settles on its own. Its `code`
- *   names the other cases: `payment.page_open`, the customer has the
+ * - `payment_processing`: a payment may be in progress. Its `code`
+ *   names the case: `payment.page_open`, the customer has the
  *   hosted payment page open; `payment.charge_held`, a retry of a
  *   failed invoice is being confirmed with Stripe, and nothing can be
- *   done to it until that ends; `payment.recovery_processing`, a charge
- *   is in progress on a written-off invoice.
+ *   done to it until that ends.
  * - `payment_scheduled`: the invoice is queued for the automatic
  *   charge, with a card on file. `code` is `payment.scheduled` when the
  *   next run charges it. It is `payment.stripe_not_connected` when no

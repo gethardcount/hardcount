@@ -72,8 +72,7 @@ func (a answersLater) CreateUnconfirmedPaymentIntent(ctx context.Context, p Paym
 // A charge's result is its own event: it is recorded when it arrives, not at
 // the instant the charge's action carries. An inline success
 // is paid then; a decline is recorded failed then; a refusal with no
-// PaymentIntent is stamped failed then; a payment Stripe is still processing
-// is stamped processing then; a refusal below Stripe's minimum is stamped
+// PaymentIntent is stamped failed then; a refusal below Stripe's minimum is stamped
 // then.
 func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 	action := time.Date(2026, 11, 16, 23, 59, 58, 0, time.UTC)
@@ -83,13 +82,11 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 		client   *mockStripeClient
 		paid     bool
 		declined bool
-		stamped  domain.InvoicePaymentStatus // the stamp's status; updated_at is its time
 	}{
 		{name: "a success", client: &mockStripeClient{piID: "pi_ok", chargeStatus: "succeeded"}, paid: true},
 		{name: "a decline", client: &mockStripeClient{shouldFail: true}, declined: true},
-		{name: "a refusal with no PaymentIntent", client: &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "invalid payment method"}}, stamped: domain.PaymentFailed},
-		{name: "a payment still processing", client: &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}, stamped: domain.PaymentProcessing},
-		{name: "a refusal below Stripe's minimum", client: &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}, stamped: domain.PaymentFailed},
+		{name: "a refusal with no PaymentIntent", client: &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "invalid payment method"}}},
+		{name: "a refusal below Stripe's minimum", client: &mockStripeClient{shouldFail: true, failErr: &BelowMinimumError{Message: "Amount must be at least $0.50 usd"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			invoices := &stampTimeUpdater{mockInvoiceUpdater: newMockInvoiceUpdater()}
@@ -112,18 +109,17 @@ func TestChargeInvoice_AnInlineResultIsRecordedWhenItArrives(t *testing.T) {
 				}
 				return
 			}
-			if stored := invoices.invoices["inv_1"]; stored.PaymentStatus != c.stamped || !stored.UpdatedAt.Equal(arrived) {
-				t.Errorf("invoice %s updated at %v, want %s at %v, when Stripe's answer arrived", stored.PaymentStatus, stored.UpdatedAt, c.stamped, arrived)
+			if stored := invoices.invoices["inv_1"]; stored.PaymentStatus != domain.PaymentFailed || !stored.UpdatedAt.Equal(arrived) {
+				t.Errorf("invoice %s updated at %v, want failed at %v, when Stripe's answer arrived", stored.PaymentStatus, stored.UpdatedAt, arrived)
 			}
 		})
 	}
 }
 
-// TestChargeInvoice_ProcessingStaysProcessing confirms a genuinely in-flight
-// status (async methods / a PI Stripe returned non-terminal) is NOT settled
-// inline — it stays `processing` and awaits the webhook (+ the reconciler
-// backstop from Phase 2).
-func TestChargeInvoice_ProcessingStaysProcessing(t *testing.T) {
+// Stripe took the charge and has not finished it. The charge writes nothing
+// more: the invoice stays unknown on its PaymentIntent, for the webhook or the
+// reconciler to settle, and is returned like that.
+func TestChargeInvoice_StillProcessingAtStripe_StaysUnknown(t *testing.T) {
 	client := &mockStripeClient{piID: "pi_async", chargeStatus: "processing"}
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = finalizedPendingInvoice()
@@ -133,18 +129,10 @@ func TestChargeInvoice_ProcessingStaysProcessing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ChargeInvoice: %v", err)
 	}
-	if got.PaymentStatus != domain.PaymentProcessing {
-		t.Errorf("returned invoice: got %q, want processing", got.PaymentStatus)
-	}
-	stored := invoices.invoices["inv_1"]
-	if stored.PaymentStatus != domain.PaymentProcessing {
-		t.Errorf("stored invoice: got %q, want processing (in-flight awaits webhook)", stored.PaymentStatus)
-	}
-	if stored.Status == domain.InvoicePaid {
-		t.Error("an in-flight charge must NOT mark the invoice paid")
-	}
-	if stored.StripePaymentIntentID != "pi_async" {
-		t.Errorf("stripe_payment_intent_id: got %q, want pi_async", stored.StripePaymentIntentID)
+	for name, inv := range map[string]domain.Invoice{"returned": got, "stored": invoices.invoices["inv_1"]} {
+		if inv.Status != domain.InvoiceFinalized || inv.PaymentStatus != domain.PaymentUnknown || inv.StripePaymentIntentID != "pi_async" {
+			t.Errorf("%s invoice: %s, %s on %q; want finalized, unknown on pi_async", name, inv.Status, inv.PaymentStatus, inv.StripePaymentIntentID)
+		}
 	}
 }
 

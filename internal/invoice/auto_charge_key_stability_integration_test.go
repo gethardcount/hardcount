@@ -107,7 +107,7 @@ func TestChargeKey_MovesOnEveryRecordedOutcome(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Key Advance")
 	store := invoice.NewPostgresStore(db)
 
-	t.Run("StampChargeOutcome", func(t *testing.T) {
+	t.Run("StampChargeRefused", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-KEY-ADV-1")
 		before := chargeKey(t, store, ctx, tenantID, inv.ID)
 

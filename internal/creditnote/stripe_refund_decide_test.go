@@ -80,7 +80,7 @@ func TestDecideStripeRefund(t *testing.T) {
 			},
 			want: stripeRefundDecision{outcome: domain.StripeRefundOtherPayment}},
 		{name: "invoice not paid yet, young refund: redeliver",
-			inv:  func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentProcessing },
+			inv:  func(i *domain.Invoice) { i.Status, i.PaymentStatus = domain.InvoiceFinalized, domain.PaymentUnknown },
 			snap: func(s *domain.StripeRefundSnapshot) { s.Young = true },
 			want: stripeRefundDecision{retry: true}},
 		{name: "invoice not paid, old refund",

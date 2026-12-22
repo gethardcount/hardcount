@@ -27,7 +27,7 @@ import (
 //   - marking the invoice paid, which clears any hold: nothing can charge a
 //     paid invoice, and a charger that has claimed and not yet written its
 //     PaymentIntent finds that write refused;
-//   - marking it failed, only when it was in flight (unknown or processing)
+//   - marking it failed, only when it was in flight (unknown)
 //     on that PaymentIntent: no claim admits an in-flight invoice, so that
 //     hold is the attempt's own;
 //   - marking it failed because Stripe refused the charge itself, under the

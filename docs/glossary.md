@@ -289,7 +289,7 @@ follows.
   5 minutes are up, and the next charge takes the invoice.
   [More](concepts/payments.md#when-the-answer-is-unclear)
 - **reconciler**: The check that asks Stripe what happened to payments
-  Hardcount did not hear back about: `unknown` and `processing` payments.
+  Hardcount did not hear back about: `unknown` payments.
   It runs with every scheduled billing run, hourly (every 5 minutes when
   `APP_ENV` is `local` or not set).
   [More](concepts/payments.md#when-the-answer-is-unclear)

@@ -1290,11 +1290,7 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 // BillingPeriodDisplay from its row and the page's facts. tenantLoc caches
 // the tenant timezone across the page.
 func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f attentionFacts, tenantLoc **time.Location) domain.Invoice {
-	// Wall-clock now ages the in-flight payment banner (Info → Warning past the
-	// expected-settle window). Deliberately NOT s.clock.Now(ctx): processing
-	// staleness is a real-world duration (the provider settles in wall-clock).
-	atc := attentionContext{Now: time.Now().UTC()} //nolint:forbidigo // wall-clock: processing-staleness is a real-world duration (provider settles in wall-clock)
-	atc.HasPaymentMethod = inv.CustomerID != "" && f.paymentReady[inv.CustomerID]
+	atc := attentionContext{HasPaymentMethod: inv.CustomerID != "" && f.paymentReady[inv.CustomerID]}
 	if queuedWithNoCard(inv, atc.HasPaymentMethod) {
 		atc.CustomerHasEmail = f.hasEmail[inv.CustomerID]
 	}
@@ -1731,12 +1727,9 @@ func voidRefusal(inv domain.Invoice) error {
 	if inv.Status == domain.InvoiceVoided {
 		return errs.InvalidState("invoice is already voided")
 	}
-	// A processing payment may still succeed: voiding now would strand
-	// captured money on a voided invoice and reverse tax on a sale that
-	// completes, so the void waits for its outcome. An unknown one is
-	// allowed once its charge hold has ended (the live hold is checked under
-	// the row lock): it is the exit for a charge Stripe cannot be asked
-	// about. A payment Stripe took after all is flagged
+	// An invoice whose payment is unknown can be voided once its charge hold
+	// has ended (the live hold is checked under the row lock): it is the exit
+	// for a charge Stripe cannot be asked about. A payment Stripe took after all is flagged
 	// (payment.received_on_voided_invoice) and owed back. Checked before any
 	// tax reversal can fire.
 	if b := domain.PaymentBlocksAction(inv, domain.ActionVoid); b.Blocked {
@@ -1867,7 +1860,7 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // Allowed source states: finalized; an unpaid top-up, a draft that the
 // payment recorded here issues; and uncollectible (an invoice written off
 // before write-offs were removed, whose customer paid after all).
-// Rejects paid (nothing to do), voided (terminal), a processing payment,
+// Rejects paid (nothing to do), voided (terminal),
 // a charge that holds the invoice, and a top-up past its pay window
 // (TopupPayRefusal). It also rejects a finalized usage
 // invoice: credit is the only thing that pays a usage invoice still being

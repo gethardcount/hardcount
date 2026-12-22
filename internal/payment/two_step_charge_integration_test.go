@@ -21,7 +21,7 @@ func newTwoStepRig(t *testing.T, name string) *chargeRig {
 }
 
 // ageUpdated moves the invoice's last update into the past, past the
-// reconciler's cooling window for unknown and processing payments.
+// reconciler's cooling window for unknown payments.
 // ageUpdated is "age has passed since the invoice's last write": its
 // updated_at, and its charge hold if it has one, move back by age. The unknown
 // sweep reads an invoice once its last write is a minute old and no charge
@@ -423,5 +423,59 @@ func TestTwoStep_Decline_NextAttemptIsANewPaymentIntent(t *testing.T) {
 	got = r.get(inv.ID)
 	if got.Status != domain.InvoicePaid || r.fake.countPIs() != 2 {
 		t.Fatalf("after the retry: %s with %d PaymentIntents, want paid with 2 (one declined, one succeeded)", got.Status, r.fake.countPIs())
+	}
+}
+
+// stillProcessing charges inv with Collect payment, and Stripe answers the
+// confirm "processing": it took the charge and has not finished it. The
+// invoice waits as unknown on that PaymentIntent, still queued, under the
+// charge's hold.
+func (r *chargeRig) stillProcessing(inv domain.Invoice) fakePI {
+	r.t.Helper()
+	r.fake.queueConfirm(fakeMode{kind: fakeCreate, status: "processing"})
+	charged, err := r.chargeAs(r.ctx, collect, inv.ID, "pm_card_1")
+	if err != nil {
+		r.t.Fatalf("Collect payment: %v", err)
+	}
+	pi := r.fake.onlyPI()
+	for name, got := range map[string]domain.Invoice{"returned": charged, "stored": r.get(inv.ID)} {
+		if got.PaymentStatus != domain.PaymentUnknown || got.StripePaymentIntentID != pi.id || !got.AutoChargePending {
+			r.t.Fatalf("%s invoice: %s on %q, queued %v; want unknown on %s, queued", name, got.PaymentStatus, got.StripePaymentIntentID, got.AutoChargePending, pi.id)
+		}
+	}
+	if r.hold(inv.ID) == nil {
+		r.t.Fatal("the hold is gone while Stripe still works on the charge")
+	}
+	r.assertNoSecondCharge(inv.ID)
+	r.ageHold(inv.ID, endedHoldAge)
+	return pi
+}
+
+// The reconciler records the result of a payment Stripe finished later, when
+// its webhook never came. A payment that cannot be made any more, with no
+// bank asked, puts the invoice back where the next run charges it.
+func TestTwoStep_StillProcessing_SettledByTheSweep(t *testing.T) {
+	for _, tc := range []struct {
+		name, num, atStripe string
+		status              domain.InvoiceStatus
+		payment             domain.InvoicePaymentStatus
+		queued              bool
+	}{
+		{"it succeeds", "INV-A2-PROC-OK", "succeeded", domain.InvoicePaid, domain.PaymentSucceeded, false},
+		{"the bank declines it", "INV-A2-PROC-NO", "requires_payment_method", domain.InvoiceFinalized, domain.PaymentFailed, false},
+		{"it is canceled with no charge", "INV-A2-PROC-CXL", "canceled", domain.InvoiceFinalized, domain.PaymentPending, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTwoStepRig(t, "A2 "+tc.num)
+			inv := r.seed(tc.num)
+			pi := r.stillProcessing(inv)
+			r.fake.setStatus(pi.id, tc.atStripe)
+			r.runClean()
+			got := r.get(inv.ID)
+			if got.Status != tc.status || got.PaymentStatus != tc.payment || got.AutoChargePending != tc.queued || r.hold(inv.ID) != nil {
+				t.Fatalf("after the sweep: %s, %s, queued %v, hold %v; want %s, %s, queued %v, no hold",
+					got.Status, got.PaymentStatus, got.AutoChargePending, r.hold(inv.ID), tc.status, tc.payment, tc.queued)
+			}
+		})
 	}
 }

@@ -253,7 +253,10 @@ type PaymentIntentResult struct {
 
 // InvoiceUpdater updates invoice payment status.
 type InvoiceUpdater interface {
-	StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, paymentStatus domain.InvoicePaymentStatus, stripePaymentIntentID, lastPaymentError string) (domain.Invoice, bool, error)
+	// StampChargeRefused records that Stripe refused a charge outright, with no
+	// PaymentIntent to follow: the invoice is failed with Stripe's reason. It
+	// applies only while the counter is the one the attempt read.
+	StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error)
 	// MarkPaidCardSettlementTransition marks the invoice paid by a card and
 	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
 	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
@@ -294,8 +297,8 @@ type InvoiceUpdater interface {
 	// comparing its token (ADR-127). The chokepoint calls it when the charge
 	// can have taken no money and no outcome is recorded: its re-check
 	// refused, the credentials could not be read, or the create got a 429 or
-	// a refused key. An unclear outcome of the confirm (unknown / timeout /
-	// still-processing / 429) never releases: the confirm may be running at
+	// a refused key. An unclear outcome of the confirm (a timeout, a
+	// 429, a payment Stripe is still working on) never releases: the confirm may be running at
 	// Stripe, and the unknown sweep leaves the invoice alone until the hold
 	// has ended. A recorded outcome needs no call: the write that records a
 	// payment, a decline or a refusal clears the hold.
@@ -780,43 +783,11 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		return settled, nil
 	}
 
-	// Stripe is still processing the payment: the invoice follows it as
-	// processing, through the same compare-and-set on the counter (P13). On a
-	// context detached from the caller unless the caller was cancelled: the
-	// deadline can pass while this is written. If the write is lost the
-	// invoice stays unknown on the PaymentIntent, which the unknown sweep
-	// reads. "Processing" is Stripe's answer, so it is dated when it arrived,
-	// as a settle is.
-	stampCtx := clock.AtArrival(ctx, s.clock)
-	if !errors.Is(ctx.Err(), context.Canceled) {
-		var cancelStamp context.CancelFunc
-		stampCtx, cancelStamp = run.Record(stampCtx)
-		defer cancelStamp()
-	}
-	current, applied, err := s.invoices.StampChargeOutcome(stampCtx, tenantID, inv.ID, stamped.ChargeAttemptSeq,
-		domain.PaymentProcessing, result.ID, "")
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if !applied {
-		logRefusedChargeOutcome(ctx, current, domain.PaymentProcessing, result.ID, sentKey)
-		paid := current.Status == domain.InvoicePaid || current.PaymentStatus == domain.PaymentSucceeded
-		if !paid && current.StripePaymentIntentID != "" && current.StripePaymentIntentID != result.ID {
-			// The invoice names another attempt's PaymentIntent. This
-			// payment's failure was settled while the stamp was on its way
-			// (by its webhook, which frees the hold), and a later attempt has
-			// since put its own PaymentIntent on the invoice: in flight, or
-			// already failed. Either way the row describes that attempt, not
-			// this charge, so it is not returned as this charge's outcome. A
-			// paid row is returned: the invoice is settled.
-			//
-			// The error is not a decline. This payment's failure was recorded,
-			// and its customer told, by the settle that won.
-			return domain.Invoice{}, fmt.Errorf("charge of invoice %s: payment %s was settled by another writer during the call, and the invoice now names %s (%s)",
-				inv.ID, result.ID, current.StripePaymentIntentID, current.PaymentStatus)
-		}
-	}
-	return current, nil
+	// Stripe took the charge and has not finished it. Nothing is written: the
+	// invoice already says unknown on this PaymentIntent, and its webhook or
+	// the reconciler records the result. The hold stays until it ends, and the
+	// invoice stays queued, so a charge that ends with no payment is made again.
+	return stamped, nil
 }
 
 // beforeConfirmError ends a charge that stopped before its confirm: no money
@@ -938,7 +909,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 				slog.Error("could not record a declined charge — its webhook or the unknown sweep records it",
 					"invoice_id", inv.ID, "stripe_payment_intent_id", pi, "error", serr)
 			case !res.Recorded:
-				logRefusedChargeOutcome(ctx, current, domain.PaymentFailed, pi, sentKey)
+				logRefusedChargeOutcome(ctx, current, pi, sentKey)
 			}
 		} else {
 			s.stampFailedWithoutPayment(ctx, tenantID, inv, pe.Message, sentKey)
@@ -1040,24 +1011,19 @@ func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode
 	}
 }
 
-// logRefusedChargeOutcome names a charge whose outcome stamp was refused
+// logRefusedChargeOutcome names a failed charge whose write was refused
 // because another outcome was recorded while it was in flight (P13). If the
 // row now records this attempt's own PaymentIntent, its webhook simply got
-// there first. Otherwise this attempt's PaymentIntent is recorded nowhere on
-// the invoice: if it captures, its webhook resolves the invoice by metadata —
-// a paid invoice then raises payment.duplicate_charge — but if that webhook
-// is lost, this line and the charge-attempt row are the only record. An empty
-// attemptPI is an attempt whose outcome is unknown and unnamed.
-func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attempted domain.InvoicePaymentStatus, attemptPI, sentKey string) {
+// there first. attemptPI is empty when Stripe refused the charge outright.
+func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemptPI, sentKey string) {
 	if attemptPI != "" && current.StripePaymentIntentID == attemptPI {
 		slog.InfoContext(ctx, "charge outcome already recorded by its webhook; stamp skipped",
 			"invoice_id", current.ID, "payment_intent_id", attemptPI,
 			"recorded_payment_status", current.PaymentStatus)
 		return
 	}
-	slog.WarnContext(ctx, "another payment outcome was recorded on this invoice while this charge was in flight; this charge's result was not written over it. If this charge also captured, its webhook raises payment.duplicate_charge on a paid invoice; if no webhook follows, look the charge up in the Stripe dashboard by idempotency key",
+	slog.WarnContext(ctx, "another payment outcome was recorded on this invoice while this charge was in flight; this charge's failure was not written over it",
 		"invoice_id", current.ID,
-		"attempted_payment_status", attempted,
 		"attempt_payment_intent_id", attemptPI,
 		"recorded_payment_status", current.PaymentStatus,
 		"recorded_payment_intent_id", current.StripePaymentIntentID,
@@ -1091,9 +1057,9 @@ func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, tenantID string,
 	defer cancel()
 	// The write is refused if another outcome was recorded during the call
 	// (P13); fresh is the invoice as it then stands.
-	if fresh, applied, perr := persistChargeOutcomeWithRetry(ctx, s.invoices, tenantID, inv, domain.PaymentFailed, "", message); perr == nil {
+	if fresh, applied, perr := stampRefusedWithRetry(ctx, s.invoices, tenantID, inv, message); perr == nil {
 		if !applied {
-			logRefusedChargeOutcome(ctx, fresh, domain.PaymentFailed, "", sentKey)
+			logRefusedChargeOutcome(ctx, fresh, "", sentKey)
 		}
 	} else {
 		// Nothing was charged, but the failure is not on the invoice.
@@ -1104,7 +1070,7 @@ func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, tenantID string,
 
 // settleDeclineWithRetry reports the charge call's own decline through
 // settleFailed with a bounded retry on a store error, mirroring
-// persistChargeOutcomeWithRetry: losing this write leaves the decline off the
+// stampRefusedWithRetry: losing this write leaves the decline off the
 // invoice until a webhook or the next attempt records it. A retry after a
 // commit-ambiguous error is safe — the first attempt's commit left the
 // invoice holding this PaymentIntent, so the retry only confirms the notice
@@ -1130,7 +1096,7 @@ func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, in
 	return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("report declined charge failed after %d attempts: %w", len(delays), lastErr)
 }
 
-// persistChargeOutcomeWithRetry records a definite failure with no
+// stampRefusedWithRetry records a definite failure with no
 // PaymentIntent (stampFailedWithoutPayment) with a bounded retry, mirroring
 // settleDeclineWithRetry. The caller fails loud if every attempt fails.
 //
@@ -1142,11 +1108,7 @@ func (s *Stripe) settleDeclineWithRetry(ctx context.Context, tenantID string, in
 // attempt, and counts as applied. One case fools the check: the row already
 // held this outcome, and a claim that took this attempt's ended hold moved
 // the seq. Only the log line differs.
-//
-// It writes on the ctx it is handed. An unclear outcome needs no save here:
-// StampPendingConfirm, the one writer of payment_status 'unknown', stamped
-// the invoice unknown on the PaymentIntent before the confirm (ADR-137).
-func persistChargeOutcomeWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, status domain.InvoicePaymentStatus, piID, message string) (domain.Invoice, bool, error) {
+func stampRefusedWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
 	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
 	var lastErr error
 	for i, d := range delays {
@@ -1154,21 +1116,21 @@ func persistChargeOutcomeWithRetry(ctx context.Context, invoices InvoiceUpdater,
 			select {
 			case <-time.After(d):
 			case <-ctx.Done():
-				return domain.Invoice{}, false, fmt.Errorf("ctx canceled persisting charge outcome (attempt %d): %w", i+1, ctx.Err())
+				return domain.Invoice{}, false, fmt.Errorf("ctx canceled recording a refused charge (attempt %d): %w", i+1, ctx.Err())
 			}
 		}
-		current, applied, err := invoices.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, status, piID, message)
+		current, applied, err := invoices.StampChargeRefused(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
 		if err != nil {
 			lastErr = err
 			continue
 		}
 		if !applied && i > 0 && current.ChargeAttemptSeq == inv.ChargeAttemptSeq+1 &&
-			current.PaymentStatus == status && current.StripePaymentIntentID == piID {
+			current.PaymentStatus == domain.PaymentFailed && current.StripePaymentIntentID == "" {
 			applied = true
 		}
 		return current, applied, nil
 	}
-	return domain.Invoice{}, false, fmt.Errorf("persist charge outcome failed after %d attempts: %w", len(delays), lastErr)
+	return domain.Invoice{}, false, fmt.Errorf("record refused charge failed after %d attempts: %w", len(delays), lastErr)
 }
 
 // chargedCard is what the charge call knows about the card on an attempt: the

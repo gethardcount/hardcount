@@ -41,9 +41,6 @@ func TestChargeClaimStateOf_AgreesWithTheClaim(t *testing.T) {
 		{"payment unknown", func(id string) {
 			bypassExec(t, db, `UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = 'pi_state_unknown' WHERE id = $1`, id)
 		}, domain.ChargeHeldByAttempt},
-		{"payment processing", func(id string) {
-			bypassExec(t, db, `UPDATE invoices SET payment_status = 'processing', stripe_payment_intent_id = 'pi_state_processing' WHERE id = $1`, id)
-		}, domain.ChargeHeldByAttempt},
 		{"a live hold", func(id string) {
 			bypassExec(t, db, `UPDATE invoices SET auto_charge_claimed_until = now() + interval '5 minutes' WHERE id = $1`, id)
 		}, domain.ChargeHeldByAttempt},
