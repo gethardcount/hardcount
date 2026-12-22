@@ -191,12 +191,14 @@ The invoice's notice is gone, and the list shows `credit_note` or
 `dismissed`. For a recorded note on an invoice with Stripe Tax, the note's
 `tax_transaction_id` names the reversal.
 
-Two log lines matter:
+Three log lines matter:
 
-- `refund webhook names a payment no Hardcount invoice holds`: the payment was
-  not made through Hardcount, so nothing was recorded. When the payment is
-  Hardcount's own and not recorded yet, the line says so and Stripe sends the
-  event again.
+- `refund webhook names a payment no Hardcount invoice holds — acknowledged`:
+  the payment was not made through Hardcount, so nothing was recorded.
+- `refund webhook names a Hardcount payment no invoice holds yet`: Hardcount
+  made the payment and has not recorded it. The delivery fails, so Stripe
+  sends the event again for up to three days. If it keeps failing, find the
+  invoice `hardcount_invoice_id` names and its payment.
 - `refund webhook carries a status Hardcount does not know`: Stripe added a
   refund status. The delivery fails, so Stripe sends it again for up to three
   days. Upgrade Hardcount to a release that knows the status.

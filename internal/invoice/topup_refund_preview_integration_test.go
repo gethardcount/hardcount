@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/tenant"
 )
 
 // TestUnusedCreditRefundPreview_IsWhatTheRefundDoes: the refund's preview is
@@ -185,6 +186,7 @@ func TestUnusedCreditRefundPreview_ReadsOnAReadOnlyTransaction(t *testing.T) {
 	inv, _ := r.topup(t, 9000, 10000, 0)
 	probe := &readOnlyProbe{PostgresStore: creditnote.NewPostgresStore(r.h.db)}
 	svc := creditnote.NewService(probe, r.h.invStore, r.cards, r.h.creditSvc)
+	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
 	svc.SetUnbilledUsageReader(r.unbilled)
 	if _, err := svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); err != nil {
 		t.Fatalf("preview: %v", err)

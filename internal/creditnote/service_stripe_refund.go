@@ -31,12 +31,11 @@ import (
 // KEY UPDATE, on the same transaction, and every value it compares or sets
 // from the refund's row comes from a read made after that lock. Those
 // writers are RecordStripeRefund, AttachStripeRefund and the operator's link
-// at create (createAndIssueLinked). The lookup
-// before the lock only finds the invoice: a refund's row names its invoice,
-// and invoice_id is never rewritten. The same writers take the invoice's
-// credit-note lock next, as every writer of its credit notes does; the
-// double-refund guard reads refund rows under that lock
-// (refundBlockedByStripeRefund).
+// at create (createAndIssueLinked). The lookup before the lock only finds the
+// invoice: a refund's row names its invoice, and invoice_id is never
+// rewritten. The same writers take the invoice's credit-note lock next, as
+// every writer of its credit notes does; the double-refund guard reads refund
+// rows under that lock (refundBlockedByStripeRefund).
 //
 // DismissStripeRefund takes no invoice lock. It writes only the operator's
 // decision on a flagged refund, as one conditional update from needs_review,

@@ -1615,7 +1615,8 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 }
 
 // refundWebhookRaceWindow bounds redelivery for a refund webhook that arrives
-// before its credit note's stripe_refund_id row commits. The create→persist is
+// before its credit note's stripe_refund_id row commits, or before the invoice
+// it refunds is marked paid (domain.StripeRefundSnapshot.Young). The create→persist is
 // synchronous (the first refund leg, RetryRefund) and beats the async webhook, so this is rare;
 // the window just has to comfortably exceed Stripe's first redelivery backoff
 // while keeping a genuinely-foreign refund from looping for days.
@@ -1748,15 +1749,16 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 }
 
 // unmatchedRefund decides what a refund whose PaymentIntent no invoice holds
-// does, by asking Stripe whose payment it is. A payment Hardcount made for this tenant carries
-// hardcount_invoice_id on its PaymentIntent, and its record can still be on
-// its way (a hosted-page payment whose settle has not landed): the delivery
-// fails, so Stripe sends it again for up to three days, instead of the
-// refund being dropped for good. A PaymentIntent with no Hardcount metadata
-// is a charge the tenant made outside Hardcount on the same Stripe account,
-// and one whose hardcount_tenant_id names another tenant is that tenant's
-// payment on a Stripe account the two share: both are acknowledged. When
-// Stripe cannot be asked, the delivery fails too. Logged at Warn either way.
+// does, by asking Stripe whose payment it is. A payment Hardcount made for
+// this tenant carries hardcount_invoice_id on its PaymentIntent, and its
+// record can still be on its way (a hosted-page payment whose settle has not
+// landed): the delivery fails, so Stripe sends it again for up to three days,
+// instead of the refund being dropped for good. A PaymentIntent with no
+// Hardcount metadata is a charge the tenant made outside Hardcount on the same
+// Stripe account, and one whose hardcount_tenant_id names another tenant is
+// that tenant's payment on a Stripe account the two share: both are
+// acknowledged. When Stripe cannot be asked, the delivery fails too. Logged at
+// Warn either way.
 func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, pi, status string) error {
 	if s.client == nil {
 		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — Stripe will send it again",

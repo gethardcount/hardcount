@@ -1108,7 +1108,7 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 	f.stripeRefunds["re_elsewhere"] = refundJSON("re_elsewhere", "pi_another", 1000, "succeeded", nil)
 	f.mu.Unlock()
 	link := func(refundID string) flowResp {
-		return f.call("POST", "/v1/credit-notes", map[string]any{"invoice_id": invID, "stripe_refund_id": refundID})
+		return f.call("POST", "/v1/credit-notes", map[string]any{"invoice_id": invID, "stripe_refund_id": refundID, "reason": "  "})
 	}
 	cn := link("re_late").want(t, 201, "link the late refund").body
 	if flowStr(cn, "status") != "issued" || flowStr(cn, "stripe_refund_id") != "re_late" || flowStr(cn, "refund_status") != "succeeded" ||
