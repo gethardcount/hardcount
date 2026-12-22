@@ -1112,10 +1112,11 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 }
 
 // PreviewUnusedCreditRefund works out what a refund of the top-up's unused
-// credit would do, reading from input the invoice and the credit asked for
-// (not its split or reason), by the refund's own steps (unusedCreditRefundPrecheck,
-// planUnusedCreditRefundTx, unusedCreditRefundSplit) on one read-only
-// transaction that reads the grant with no lock. It proposes a split, which
+// credit would do. It reads the invoice and the credit asked for from input,
+// not its split or reason. It runs the refund's own steps
+// (unusedCreditRefundPrecheck, planUnusedCreditRefundTx,
+// unusedCreditRefundSplit) on one read-only transaction that reads the grant
+// with no lock. It proposes a split, which
 // the dashboard sends with the request: the card gets the refund up to what
 // it can take, and the rest is returned another way. When the refund would
 // refuse, Refused holds its code and message, and the figures are those the

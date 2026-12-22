@@ -11,9 +11,9 @@ import (
 
 // LockedNotes is an invoice's credit notes, voided ones too, as LockNotesTx
 // read them under the invoice's credit-note lock. The lock ends with the
-// transaction, so the value is good for one insert on that transaction. An
-// insert takes the value for the note's own invoice, which refuses a caller
-// that never took the lock; it does not check the transaction.
+// transaction, so the value is good for one insert on that transaction. The
+// insert refuses an empty value, or one for another invoice than the note's.
+// It does not check the transaction.
 type LockedNotes struct {
 	invoiceID string
 	notes     []domain.CreditNote
