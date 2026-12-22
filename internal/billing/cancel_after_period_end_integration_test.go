@@ -289,9 +289,9 @@ func TestImmediateCancel_MidPeriod_FinalInvoice_Control(t *testing.T) {
 func TestImmediateCancel_TwoPeriodsBehind_EachPeriodInvoicedOnce(t *testing.T) {
 	r := newCancelRig(t, "991 cancel two periods behind")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	// The engine computes P2 from P1; a month and ten days past P1 is inside
-	// the third period whichever way the month clamps.
-	cancelAt := p1.AddDate(0, 1, 10)
+	// P2 is the first of the month after P1, so ten days past it is inside
+	// the third period whatever day the test runs on.
+	cancelAt := domain.NextBillingPeriodEnd(p1, time.UTC).AddDate(0, 0, 10)
 	r.ingestAt(t, p1.Add(time.Hour), 50, 4)           // 200c in [P1, P2)
 	r.ingestAt(t, cancelAt.Add(-48*time.Hour), 30, 1) // 30c in [P2, tc)
 	canceled, err := r.endPlan(t, r.at(cancelAt))
