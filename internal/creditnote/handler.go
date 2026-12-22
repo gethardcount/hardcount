@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -121,6 +122,28 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond.JSON(w, r, http.StatusCreated, cn)
+}
+
+// PreviewUnusedCreditRefund answers what refunding a paid top-up's unused
+// credit would do (GET /v1/invoices/{id}/unused-credit): all of it, or
+// credit_cents of it.
+func (h *Handler) PreviewUnusedCreditRefund(w http.ResponseWriter, r *http.Request) {
+	tenantID := auth.TenantID(r.Context())
+	ask := domain.UnusedCreditRefundAsk{AllUnusedCredit: true}
+	if v := r.URL.Query().Get("credit_cents"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			respond.ValidationField(w, r, "credit_cents", "credit_cents is not a positive whole number of cents.")
+			return
+		}
+		ask = domain.UnusedCreditRefundAsk{CreditCents: n}
+	}
+	preview, err := h.svc.PreviewUnusedCreditRefund(r.Context(), tenantID, chi.URLParam(r, "id"), ask)
+	if err != nil {
+		respond.FromError(w, r, err, "invoice")
+		return
+	}
+	respond.JSON(w, r, http.StatusOK, preview)
 }
 
 // UnusedCreditRefundRequest is the body of

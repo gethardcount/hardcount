@@ -416,18 +416,6 @@ type TopupCreditReader interface {
 	ListIssuedForInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
 	DocumentsRoom(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
 	UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error)
-	// PreviewUnusedCreditRefund works out what refunding the top-up's unused
-	// credit would do, by the refund's own steps.
-	PreviewUnusedCreditRefund(ctx context.Context, tenantID, invoiceID string, ask domain.UnusedCreditRefundAsk) (domain.UnusedCreditRefundPreview, error)
-}
-
-// PreviewTopupRefund is what refunding the paid top-up's unused credit would
-// do, and why the refund would refuse (GET /v1/invoices/{id}/unused-credit).
-func (s *Service) PreviewTopupRefund(ctx context.Context, tenantID, invoiceID string, ask domain.UnusedCreditRefundAsk) (domain.UnusedCreditRefundPreview, error) {
-	if s.topupCredit == nil {
-		return domain.UnusedCreditRefundPreview{}, fmt.Errorf("the refund preview has no top-up credit reader wired (SetTopupCreditReader)")
-	}
-	return s.topupCredit.PreviewUnusedCreditRefund(ctx, tenantID, invoiceID, ask)
 }
 
 // SetTopupCreditReader wires the reads behind the dispute notices on a

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -288,7 +287,6 @@ func (h *Handler) Routes() chi.Router {
 	// paid_out_of_band=true flag on POST /v1/invoices/{id}/pay.
 	r.Post("/{id}/record-payment", h.recordOfflinePayment)
 	r.Get("/{id}/payment-timeline", h.paymentTimeline)
-	r.Get("/{id}/unused-credit", h.unusedCredit)
 	r.Get("/{id}/disputes", h.listDisputes)
 	r.Post("/{id}/disputes/{dispute_id}/record-loss", h.recordDisputeLoss)
 	r.Get("/{id}/stripe-refunds", h.listStripeRefunds)
@@ -471,27 +469,6 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond.JSON(w, r, http.StatusOK, resp)
-}
-
-// unusedCredit answers what refunding a paid top-up's unused credit would do:
-// all of it, or credit_cents of it.
-func (h *Handler) unusedCredit(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	ask := domain.UnusedCreditRefundAsk{AllUnusedCredit: true}
-	if v := r.URL.Query().Get("credit_cents"); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n <= 0 {
-			respond.ValidationField(w, r, "credit_cents", "credit_cents is not a positive whole number of cents.")
-			return
-		}
-		ask = domain.UnusedCreditRefundAsk{CreditCents: n}
-	}
-	preview, err := h.svc.PreviewTopupRefund(r.Context(), tenantID, chi.URLParam(r, "id"), ask)
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-	respond.JSON(w, r, http.StatusOK, preview)
 }
 
 // CreditGrant is the credit a paid top-up granted, as GET
