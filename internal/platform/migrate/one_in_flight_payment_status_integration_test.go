@@ -1,9 +1,8 @@
 package migrate
 
 import (
-	"cmp"
 	"context"
-	"os"
+	"net/url"
 	"testing"
 )
 
@@ -18,11 +17,16 @@ const oneInFlightVersion = 318
 // row-level security applies to: without the bypass they would change no row.
 func TestOneInFlightPaymentStatus(t *testing.T) {
 	const name = "hardcount_test_one_in_flight_mig"
-	_, db := scratchDB(t, name)
+	adminDSN, db := scratchDB(t, name)
 	mustExec(t, db, `ALTER DATABASE `+name+` OWNER TO hardcount_test_app`)
 	mustExec(t, db, `ALTER SCHEMA public OWNER TO hardcount_test_app`)
-	dsn := withDBName(t, cmp.Or(os.Getenv("TEST_DATABASE_URL"),
-		"postgres://hardcount_test_app:hardcount_test_app@localhost:5432/hardcount_test?sslmode=disable"), name)
+	// The direct address: PgBouncer does not know a scratch database.
+	appURL, err := url.Parse(adminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appURL.User = url.UserPassword("hardcount_test_app", "hardcount_test_app")
+	dsn := appURL.String()
 	ctx := context.Background()
 	files := filesBefore(t, oneInFlightVersion+3)
 	if err := up(ctx, dsn, filesBefore(t, oneInFlightVersion)); err != nil {
