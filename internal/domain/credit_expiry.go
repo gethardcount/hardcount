@@ -111,10 +111,10 @@ type TopupTakeBack struct {
 }
 
 // CreditDrawPendingInvoiceSQL selects the number of the oldest invoice that
-// holds case (ii) of CreditDrawOwedSQL for the grant row aliased g. No row when
-// none is pending. A grant with no expiry is live for every invoice. An unused credit refund refuses while there is one: its
-// usage is billed, but the credit the invoice will draw is still in the
-// balance.
+// holds case (ii) of CreditDrawOwedSQL for the grant row aliased g. No row
+// when none is pending. A grant with no expiry is live for every invoice. An
+// unused credit refund refuses while there is one: its usage is billed, but
+// the credit the invoice will draw is still in the balance.
 func CreditDrawPendingInvoiceSQL(g string) string {
 	return `SELECT i.invoice_number
 		FROM invoices i
@@ -125,10 +125,10 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 
 // CustomerDrawsPendingSQL is a FROM list of the invoices, aliased i, that are
 // still to draw on credit of the customer, given as SQL expressions: each
-// usage invoice queued for collection. Only credit pays a
-// usage invoice (Invoice.PaidFromCreditOnly), so the gate and the live balance
-// count every one. The expiry hold (case (ii) of CreditDrawOwedSQL) keeps to
-// the invoices that draw as of issue: a period close's and a cancel's.
+// usage invoice queued for collection. Only credit pays a usage invoice
+// (Invoice.PaidFromCreditOnly), so the gate and the live balance count every
+// one. The expiry hold (case (ii) of CreditDrawOwedSQL) keeps to the invoices
+// that draw as of issue: a period close's and a cancel's.
 func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id) g
 		   JOIN invoices i ON i.tenant_id = g.tenant_id AND i.customer_id = g.customer_id

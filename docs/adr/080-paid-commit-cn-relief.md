@@ -235,7 +235,9 @@ A cancel's final invoice now draws credit as of its issue
 ([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-12-14-a-cancels-final-invoice-draws-as-of-its-issue)).
 So `domain.CreditDrawPendingInvoiceSQL` returns one that is a draft or
 queued for collection, and relief refuses while it is, as for a period
-invoice: the credit it will draw is still in the balance.
+invoice: the credit it will draw is still in the balance. Since 2026-12-22 a
+draft no longer counts, only a queued invoice
+([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-12-22-a-usage-draft-holds-no-grant)).
 
 ## Amendment 2026-12-09: tax on a top-up's notes
 

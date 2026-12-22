@@ -134,8 +134,8 @@ const (
 	// StripeRefundReviewCreditNoteNotWritten: the refund passed every check,
 	// but its credit note on a top-up is not written yet: the customer's
 	// unbilled usage could not be read before the transaction, so the credit
-	// it paid for could not be worked out. The operator records it with
-	// the operator's create (POST /v1/credit-notes with stripe_refund_id).
+	// it paid for could not be worked out. The operator's create (POST
+	// /v1/credit-notes with stripe_refund_id) records it.
 	StripeRefundReviewCreditNoteNotWritten StripeRefundReviewReason = "credit_note_not_written"
 )
 

@@ -76,9 +76,16 @@ Then go on one of two ways:
 Finalize or void each usage invoice that is still a draft before you upgrade.
 After it, a draft no longer keeps a credit grant from expiring, blocks a refund
 of unused credit, or counts in `waiting_for_credit_cents` and the gate until you
-finalize it. No release since v0.13.0 makes such a draft. This lists them:
+finalize it. No release since v0.13.0 makes such a draft.
+
+On v0.12.0 or earlier, Finalize charges the customer's saved card for what their
+credit does not cover. From v0.13.0 on, only credit pays a usage invoice.
+
+Run this as the database owner to list the drafts. No rows means there is
+nothing to do:
 
 ```sql
+SET app.bypass_rls = 'on';
 SELECT tenant_id, livemode, id, invoice_number FROM invoices
 WHERE status = 'draft' AND billing_reason NOT IN ('manual', 'topup');
 ```

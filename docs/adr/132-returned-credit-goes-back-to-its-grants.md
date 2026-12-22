@@ -291,7 +291,8 @@ returned for. `domain.CreditDrawOwedSQL` is its only form, and
 and clears its `auto_charge_pending` in one write, before it returns the
 credit. `CreditDrawOwedSQL` counts an invoice only while it is a draft or
 has `auto_charge_pending` set. So the invoice being voided never keeps its
-own grant live.
+own grant live. Since 2026-12-22 a draft no longer counts at all
+([ADR-071 amendment](071-credit-expiry-retires-the-block.md#amendment-2026-12-22-a-usage-draft-holds-no-grant)).
 
 ## Amendment 2026-12-16: the return takes the customer's credit lock alone
 

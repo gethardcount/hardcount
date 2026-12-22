@@ -1266,7 +1266,7 @@ func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID s
 
 // auditIssuedTx writes the credit_note.issued audit row on tx, the one
 // writer of it: the figures every issue states, and the keys the issuing
-// path adds (facts), so each path's row keeps the keys it always had.
+// path adds (facts).
 func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.CreditNote, facts map[string]any) error {
 	if err := s.auditNoteTx(ctx, tx, "credit_note.issued", cn, issuedMetadata(cn, facts)); err != nil {
 		return fmt.Errorf("audit emission: %w", err)
