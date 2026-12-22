@@ -22,13 +22,13 @@ import (
 // invoice and acknowledges, or as ErrNotFound, which the webhook
 // acknowledges: either would keep the money and drop the credit. It must
 // fail the settle, so the payment is retried.
-func TestTopupGrantError_NeverMatchesInvalidStateOrNotFound(t *testing.T) {
+func TestTopupPayError_NeverMatchesInvalidStateOrNotFound(t *testing.T) {
 	for _, cause := range []error{
 		errs.InvalidState("cannot grant"),
 		errs.NotFound("customer"),
 		fmt.Errorf("wrapped: %w", errs.ErrNotFound),
 	} {
-		err := topupGrantError("hc_inv_1", cause)
+		err := topupPayError("hc_inv_1", cause)
 		if errors.Is(err, errs.ErrInvalidState) || errors.Is(err, errs.ErrNotFound) {
 			t.Errorf("grant error %v still matches %v", err, cause)
 		}

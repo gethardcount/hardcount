@@ -1933,17 +1933,10 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	//
 	// The payment refusal runs again under MarkPaidOffline's row lock, with
 	// the charge hold: a charge claimed after the read above would otherwise
-	// collect the same invoice a second time (#975). The same transaction
-	// queues invoice.paid and invoice.payment_recorded.
+	// collect the same invoice a second time (#975). When that charge has
+	// already settled, MarkPaidOffline refuses the payment as already paid.
 	updated, err := s.store.MarkPaidOffline(ctx, tenantID, id, now,
 		func(tx *sql.Tx, locked domain.Invoice) error {
-			// A charge that settled after the read above leaves the row paid.
-			// The paid transition would then change nothing, and the request
-			// would answer 200 and expire Checkout for a payment it did not
-			// record.
-			if locked.Status == domain.InvoicePaid {
-				return errs.InvalidState("invoice is already paid")
-			}
 			return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionRecordOfflinePayment)
 		},
 		func(tx *sql.Tx, paid domain.Invoice) error {

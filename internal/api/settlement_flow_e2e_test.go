@@ -405,7 +405,9 @@ func TestE2E_InvoiceSettlement_AsManyAtOnceAsConnections(t *testing.T) {
 					answers <- answer{code, err}
 				}()
 			}
-			testutil.WaitForLockWaiters(t, context.Background(), admin, "FROM invoices", settles)
+			// Any waiting statement counts: the paid settle's read names every
+			// invoice column, and pg_stat_activity cuts it before FROM invoices.
+			testutil.WaitForLockWaiters(t, context.Background(), admin, "", settles)
 			held.release()
 			for i := range settles {
 				select {

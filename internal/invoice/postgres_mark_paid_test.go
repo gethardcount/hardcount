@@ -3,12 +3,14 @@ package invoice_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -58,6 +60,35 @@ func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
 	}
 	if second.Status != domain.InvoicePaid {
 		t.Errorf("after the duplicate settle: status=%q, want paid", second.Status)
+	}
+}
+
+// Already paid is decided before whether the invoice may be paid, and a
+// succeeded payment counts as paid whatever the status says. The other order
+// would refuse it, and the settle would report a repeated webhook as a payment
+// on a voided invoice. No code writes this row: the paid write sets both.
+func TestMarkPaidCardSettlement_SucceededPaymentIsAlreadyPaid(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx := postgres.WithLivemode(context.Background(), false)
+	store := invoice.NewPostgresStore(db)
+	tenantID := testutil.CreateTestTenant(t, db, "Succeeded Is Already Paid")
+	invID := seedFinalizedInvoice(t, db, ctx, tenantID)
+
+	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	if _, err := tx.ExecContext(ctx, `UPDATE invoices SET status = 'voided', payment_status = 'succeeded' WHERE id = $1`, invID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, paidNow, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_again", time.Now().UTC(), 0, nil)
+	if err != nil || paidNow || got.Status != domain.InvoiceVoided || got.AmountDueCents != 1000 {
+		t.Fatalf("settle: status %s, due %d, paidNow %v, err %v; want the row unchanged and no error", got.Status, got.AmountDueCents, paidNow, err)
 	}
 }
 
@@ -387,8 +418,8 @@ func TestPaidFlip_FiresInvoicePaidOnceOnTransition(t *testing.T) {
 	if n := paidEvents(); n != 1 {
 		t.Fatalf("after the transition: events %v, want one %s", rec.events, domain.EventInvoicePaid)
 	}
-	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now.Add(time.Minute), nil, nil); err != nil {
-		t.Fatalf("second payment: %v", err)
+	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now.Add(time.Minute), nil, nil); !errors.Is(err, errs.ErrInvalidState) {
+		t.Fatalf("second payment: err %v, want refused as already paid", err)
 	}
 	if n := paidEvents(); n != 1 {
 		t.Errorf("paying the paid invoice again emitted invoice.paid: events %v, want one", rec.events)

@@ -290,7 +290,7 @@ func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 				// A second credit grant for one top-up (ADR-078). The
 				// grant runs in the transaction that pays the top-up,
 				// which moves it from unpaid to paid under its row lock
-				// (invoice.issueAndPayTopupLockedTx), so it runs once.
+				// (invoice.payInvoice), so it runs once.
 				// If this index fires, that broke. The violation has
 				// aborted the transaction anyway: never catch-and-continue
 				// here.
