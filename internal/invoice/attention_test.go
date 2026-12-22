@@ -1437,6 +1437,10 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		if fmt.Sprint(att.Actions) != fmt.Sprint(want) {
 			t.Errorf("%s: actions %+v, want %+v", reason, att.Actions, want)
 		}
+		// Only such a refund's detail says plainly how to record it.
+		if says := strings.Contains(att.Detail, "To record it: "); says != (want != nil && reason != domain.StripeRefundReviewCreditNoteNotWritten) {
+			t.Errorf("%s: detail %q: says how to record it = %v", reason, att.Detail, says)
+		}
 		if att.Since == nil || !att.Since.Equal(r.RefundCreatedAt) {
 			t.Errorf("%s: since %v, want the refund's creation", reason, att.Since)
 		}

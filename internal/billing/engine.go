@@ -909,10 +909,10 @@ const maxPeriodsPerSubPerCall = 10000
 // call; after downtime it bills every missed period here.
 //
 // A period end is due once grace has passed after it, at the instant
-// bound on ctx (a run's row or a request). grace is the run's invoice grace (ADR-120; 0 for the operator's one-subscription
-// close). So after downtime the older periods bill at once, and the newest
-// waits for its grace. The due queries (GetDueBilling, GetDueBillingForTenant)
-// use the same rule.
+// bound on ctx (a run's row or a request). grace is the run's invoice grace
+// (ADR-120; 0 for the operator's one-subscription close). So after downtime
+// the older periods bill at once, and the newest waits for its grace. The due
+// queries (GetDueBilling, GetDueBillingForTenant) use the same rule.
 //
 // Returns the number of invoices generated (skipped periods don't count)
 // and any fatal error. Invoices generated before an error stay committed:
@@ -2013,8 +2013,9 @@ func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, 
 }
 
 // tenantLocation reads the tenant's billing timezone (the one org-level
-// timezone, ADR-077). Every calendar step is computed in it
-// (period boundaries, ADR-058), so billing dates never depend on the host's time.Local or a time value's own Location.
+// timezone, ADR-077). Every calendar step is computed in it (period
+// boundaries, ADR-058), so billing dates never depend on the host's
+// time.Local or a time value's own Location.
 //
 // It returns UTC only when the setting is UTC or unset. A failed settings
 // read is an error, never UTC:

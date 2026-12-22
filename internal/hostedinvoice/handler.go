@@ -208,9 +208,9 @@ type HostedInvoicePayload struct {
 	// them, so total minus credit notes minus what was paid adds up to the
 	// amount due (M-04). Empty, never absent.
 	CreditNotes []viewCreditNote `json:"credit_notes"`
-	// PayEnabled is a convenience flag for the SPA. Equivalent to
-	// "invoice.status == finalized && amount_due > 0", but computed
-	// server-side so the rule lives in one place.
+	// PayEnabled: the customer can pay online now. The invoice can take a
+	// payment (payEnabled), it is not a top-up past its pay window, and the
+	// seller can take a card (onlinePaymentReady).
 	PayEnabled bool `json:"pay_enabled"`
 	// Topup is set for a top-up: the credit it sells, which the page shows
 	// in place of an amount due ("You pay $X. You get $Y of credit"). Absent
@@ -543,7 +543,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		PayEnabled:           owed && online,
 		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
 		PayUnavailableReason: payUnavailableReason(owed, online, fromCredit, expired),
-		// resolveToken pinned the row's livemode onto the request ctx.
+		// resolveInvoice pinned the row's livemode onto the request ctx.
 		Livemode: live,
 	})
 }

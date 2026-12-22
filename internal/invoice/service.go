@@ -1128,9 +1128,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 
 	// A refused card (#966), or a bank's request that the customer confirm
 	// the payment, changes only the payment-failure notice, so only failed
-	// invoices open for payment, unpaid top-ups among them, join the read. A read error leaves it empty:
-	// the notice then shows the ordinary decline, which still leads with
-	// Update payment method.
+	// invoices open for payment, unpaid top-ups among them, join the read. A
+	// read error leaves it empty: the notice then shows the ordinary decline,
+	// which still leads with Update payment method.
 	if s.cardRefusals != nil {
 		ids := distinct(page, func(inv domain.Invoice) string {
 			if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
@@ -1736,7 +1736,8 @@ func voidRefusal(inv domain.Invoice) error {
 	// An invoice whose payment is unknown can be voided once its charge hold
 	// has ended (the live hold is checked under the row lock): it is the exit
 	// for a charge Stripe cannot be asked about. A payment Stripe took after all is flagged
-	// (payment.received_on_voided_invoice) and owed back. Checked before any
+	// (payment.received_on_voided_invoice) and owed back. An unpaid top-up is
+	// refused until Stripe answers (PaymentBlocksAction). Checked before any
 	// tax reversal can fire.
 	if b := domain.PaymentBlocksAction(inv, domain.ActionVoid); b.Blocked {
 		return errs.InvalidState(b.Message).WithCode(b.Code)
@@ -1874,8 +1875,9 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // it would carry no tax. Money the customer sent is recorded on a top-up
 // instead. A written-off usage invoice is accepted: its own lines were taxed.
 //
-// An 'unknown' payment is allowed once its hold has ended, for a customer who
-// paid another way: a card payment Stripe took after all is flagged as
+// An invoice whose payment is 'unknown' is allowed once its hold has ended,
+// for a customer who paid another way; an unpaid top-up is refused until
+// Stripe answers. A card payment Stripe took after all is flagged as
 // payment.duplicate_charge, to refund.
 //
 // note is a short operator memo persisted in the audit metadata
@@ -2033,7 +2035,8 @@ func (s *Service) GetByPublicToken(ctx context.Context, token string) (domain.In
 	return inv, livemode, nil
 }
 
-// SetPublicToken persists a rotated public_token on a non-draft invoice.
+// SetPublicToken persists a rotated public_token on an invoice that is
+// not a draft, or on a top-up.
 // Exposed on the service so the operator rotate-public-token endpoint
 // (T0-17.4) can delegate without reaching past the service boundary.
 func (s *Service) SetPublicToken(ctx context.Context, tenantID, invoiceID, token string) error {
@@ -2142,7 +2145,7 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		if *input.CommitGrantedCents <= 0 {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "must be greater than 0")
 		}
-		if *input.CommitGrantedCents > 100_000_000 { // matches the credit grant cap; raise on first DP ask (ADR-078)
+		if *input.CommitGrantedCents > 100_000_000 { // maxCommitGrantCents, the credit grant cap; raise on first DP ask (ADR-078)
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "cannot exceed 100000000 (1,000,000.00 in that currency)")
 		}
 		if domain.InvoiceLineItemType(lineType) != domain.LineTypeAddOn {

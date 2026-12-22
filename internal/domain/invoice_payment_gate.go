@@ -31,13 +31,15 @@ type PaymentBlock struct {
 // copy of the in-flight test, paymentIsUnresolved in
 // web-v2/src/lib/status.ts.
 //
-// There are two cases:
+// There are three cases:
 //   - No payment in flight: nothing is blocked here. The caller's own status
 //     rules (paid, voided, draft) still apply. They stay out of this function
 //     on purpose, because they differ per action.
-//   - In flight: the charge is resolving on the PaymentIntent the invoice
-//     names, so every action but void and offline payment is refused and the
-//     operator is told to wait.
+//   - In flight on an unpaid top-up: every action is refused until Stripe
+//     answers.
+//   - In flight on any other invoice: the charge is resolving on the
+//     PaymentIntent the invoice names, so every action but void and offline
+//     payment is refused and the operator is told to wait.
 func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 	if !inv.PaymentInFlight() {
 		return PaymentBlock{}
@@ -54,7 +56,7 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 		}
 	}
 
-	// Such an invoice can be voided or paid offline: the exits for a customer
+	// Any other invoice can be voided or paid offline: the exits for a customer
 	// who paid another way, and for a charge Stripe cannot be asked about (the
 	// key revoked, the PaymentIntent gone from the account). Neither moves
 	// money. A payment Stripe took after all is flagged for a refund, as

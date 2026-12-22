@@ -57,11 +57,12 @@ import (
 //   - a claim that takes an ended hold: the attempt before it stopped without
 //     saying why.
 //
-// In the last two, Stripe may have saved an error under the old key and would
-// answer the next charge with it. A create that got a 429 or a refused key, or
-// was not sent because the credentials could not be read, keeps the counter:
-// the next charge sends the same key, and if the first send went through
-// after all, gets that PaymentIntent and not a second one.
+// After an attempt that took no payment, or stopped without saying why, Stripe
+// may have saved an error under the old key and would answer the next charge
+// with it. A create that got a 429 or a refused key, or was not sent because
+// the credentials could not be read, keeps the counter: the next charge sends
+// the same key, and if the first send went through after all, gets that
+// PaymentIntent and not a second one.
 //
 // The counter also tells an attempt's late write that something was recorded
 // since it began: a write that compares the value the attempt read is then

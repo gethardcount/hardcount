@@ -86,6 +86,10 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 // a unique index allows one per invoice, so of two Pay presses at once the
 // second gets the first one's claim.
 //
+// A claim here is a checkout_sessions row. What a charge writes on the invoice
+// is called its charge hold (domain/charge_hold.go), and a live one refuses
+// the page.
+//
 // emit writes the audit row in the claim's transaction (ADR-090). It runs only
 // for the winner: the loser changes nothing. nil writes no audit row.
 func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, invoiceID string, amountCents int64, currency string, livemode bool, emit func(tx *sql.Tx, claim CheckoutClaim) error) (CheckoutClaim, bool, error) {

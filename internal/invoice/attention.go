@@ -1077,13 +1077,21 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 	default:
 		why = "Hardcount could not match it to the invoice"
 	}
-	detail := "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". " +
-		"To record it: POST /v1/credit-notes with invoice_id and stripe_refund_id; Hardcount calls nothing at Stripe for it. " +
-		"To dismiss it: POST /v1/invoices/" + inv.ID + "/stripe-refunds/" + r.StripeRefundID + "/dismiss with a note."
-	if r.ReviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
+	detail := "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". "
+	const recordIt = "POST /v1/credit-notes with invoice_id and stripe_refund_id; Hardcount calls nothing at Stripe for it. "
+	dismissIt := "To dismiss it: POST /v1/invoices/" + inv.ID + "/stripe-refunds/" + r.StripeRefundID + "/dismiss with a note."
+	switch r.ReviewReason {
+	case domain.StripeRefundReviewCreditNoteNotWritten:
 		// The notice's action records it.
-		detail = "Stripe refund " + r.StripeRefundID + " on payment " + r.StripePaymentIntentID + ". " +
-			"Record it as a credit note to take back the credit this refund paid for."
+		detail += "Record it as a credit note to take back the credit this refund paid for."
+	case domain.StripeRefundReviewCurrencyMismatch:
+		// A credit note is in the invoice's currency, so it cannot be recorded.
+		detail += dismissIt
+	case domain.StripeRefundReviewExceedsCreditable, domain.StripeRefundReviewExceedsCardRefundable:
+		// Recording it is refused until something frees room for it.
+		detail += "Recording it is refused while it is more than what is left. If an earlier refund made in Stripe has failed since, record it: " + recordIt + dismissIt
+	default:
+		detail += "To record it: " + recordIt + dismissIt
 	}
 	// The refunds the server would record carry the action that records
 	// them, naming the refund, so the dashboard needs no second read. The

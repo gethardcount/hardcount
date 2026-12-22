@@ -86,7 +86,8 @@ const (
 // A path that changes an invoice refuses or waits while this is true: crediting
 // or re-charging an invoice with an open payment strands captured money, or
 // reverses tax on a sale that may still complete. Void and offline payment are
-// the exception, once the charge's hold has ended (PaymentBlocksAction).
+// the exception, once the charge's hold has ended, but not on an unpaid top-up
+// (PaymentBlocksAction).
 //
 // Code outside this file asks Invoice.PaymentInFlight instead, which answers
 // for the whole invoice row. A test in internal/arch enforces that.
@@ -488,9 +489,9 @@ type Invoice struct {
 	// InvoiceEmailedAt is the send-once marker for the invoice email that the
 	// auto-charge collector sends when no card can pay the invoice. It is
 	// stamped after the email is queued, and checked so the next visit sends
-	// nothing more. An operator's "Email invoice" does not stamp it. The finalize response
-	// carries it, so "Save & send" can skip its own send when the collector
-	// already emailed the invoice.
+	// nothing more. An operator's "Email invoice" does not stamp it. The
+	// finalize response carries it, so "Save & send" can skip its own send
+	// when the collector already emailed the invoice.
 	InvoiceEmailedAt *time.Time `json:"invoice_emailed_at,omitempty"`
 	// ChargeAttemptSeq seeds the Stripe charge idempotency key
 	// (payment.ChargeIdempotencyKey). charge_hold.go says what moves it. It

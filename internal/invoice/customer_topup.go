@@ -68,8 +68,8 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 	return inv, nil
 }
 
-// CustomerTopupOffer is what a customer can buy from their cost link: credit
-// in Currency, from MinCents.
+// CustomerTopupOffer is what a customer can buy from their cost link, the
+// credit page of the guides: credit in Currency, from MinCents.
 type CustomerTopupOffer struct {
 	Currency string
 	MinCents int64

@@ -2436,8 +2436,9 @@ export const getGetHostedInvoiceUrl = (token: string,) => {
 
 /**
  * Unauthenticated. The invoice's public token in the URL is the only
- * credential. Paid and voided invoices stay viewable. A draft is
- * never shown: it returns 404 like an unknown token, and so does a
+ * credential. Paid and voided invoices stay viewable, and so is an
+ * unpaid top-up, which is a draft until it is paid. Any other draft
+ * returns 404 like an unknown token, and so does a
  * token replaced by `POST /v1/invoices/{id}/rotate-public-token`.
  * Share the page link with customers instead of calling this route.
  * @summary Data behind the hosted invoice page
@@ -2648,8 +2649,8 @@ export const getCreateHostedInvoiceCheckoutUrl = (token: string,) => {
  * The hosted page's Pay button. Unauthenticated, like the hosted
  * invoice page. Returns a Stripe Checkout URL for the amount due.
  * Hardcount has already worked out the tax, so Stripe adds none.
- * Calling it again while the page is still open returns the same page,
- * unless the amount due changed. After paying, Stripe sends the
+ * Calling it again while the page is still open returns the same page.
+ * After paying, Stripe sends the
  * customer back to the hosted page with `?paid=1`. The Stripe webhook,
  * not this redirect, marks the invoice paid. The route takes no body.
  * @summary Start paying the invoice in Stripe Checkout

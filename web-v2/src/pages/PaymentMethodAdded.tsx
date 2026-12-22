@@ -55,7 +55,7 @@ export default function PaymentMethodAddedPage() {
                 <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
                 <h1 className="text-xl font-semibold text-foreground">Payment method added</h1>
                 <p className="text-sm text-muted-foreground">
-                  Your card is on file. You can close this tab — we'll use it for upcoming invoices automatically.
+                  Your card is saved for later payments. You can close this tab.
                 </p>
                 <div className="flex items-start gap-2 rounded-md bg-muted/50 px-3 py-2 text-left mt-6">
                   <ShieldCheck size={16} className="text-muted-foreground shrink-0 mt-0.5" />

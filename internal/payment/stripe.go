@@ -596,8 +596,8 @@ func chargeRequest(tenantID string, inv domain.Invoice, stripeCustomerID, stripe
 //
 // A charge that stops before step 4 took nothing (beforeConfirmError). After
 // step 3 the invoice says "unknown on this PaymentIntent", which holds
-// whatever the confirm did, and the unknown sweep can read the PaymentIntent
-// by id (afterConfirmError).
+// whatever the confirm did, and the unknown sweep (Reconciler,
+// reconciler.go) can read the PaymentIntent by id (afterConfirmError).
 func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string, trigger domain.ChargeAttemptTrigger) (domain.Invoice, error) {
 	// Check.
 	if why, err := chargeRefusal(inv, stripePaymentMethodID); err != nil {
@@ -1857,8 +1857,8 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 // RecordCheckoutCard records the card a finished Checkout session saved to the
 // customer's Stripe customer (setup_future_usage, ADR-021) as the customer's
 // payment method. Two callers: the checkout.session.completed webhook, and
-// the reconciler's hosted sweep for a paid session whose webhooks were lost —
-// without the sweep's call, Hardcount recorded the payment but showed "no payment
+// the reconciler's hosted sweep (reconciler_hosted.go) for a paid session
+// whose webhooks were lost. Without the sweep's call, Hardcount recorded the payment but showed "no payment
 // method" and asked the customer, on the next invoice, for a card they had
 // just given. A default card already on file with the same
 // Stripe payment method is left alone, so a webhook and the sweep both
@@ -1871,19 +1871,10 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		return nil
 	}
 
-	// A checkout.session.completed event fires for BOTH save-PM and
-	// no-save-PM flows. We only want to mark the customer's setup
-	// as 'ready' when a PM was actually attached to the Stripe
-	// customer (= can be auto-charged for future invoices).
-	// FetchCardDetails lists PMs attached to the customer; success
-	// confirms attachment, failure means no PM saved (a one-off
-	// hosted-invoice payment without ticking "save card").
-	//
-	// Pre-fix the upsert ran unconditionally with status='ready'
-	// + empty card details on no-save flows — operator-reported
-	// inconsistency: dashboard showed "Payment method active" with
-	// no card on file. Now no-save flows leave the setup row at
-	// its prior state.
+	// The customer's setup becomes 'ready' only when Stripe has a card
+	// attached to its customer, so the dashboard never shows an active
+	// payment method with no card behind it. FetchCardDetails reads that
+	// card; ErrNoSavedCard leaves the setup row as it was.
 	if s.cardFetcher == nil || stripeCustomerID == "" {
 		slog.Info("checkout.session.completed: no cardFetcher or stripe customer — skipping setup update",
 			"customer_id", customerID)

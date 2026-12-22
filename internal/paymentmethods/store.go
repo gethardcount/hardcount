@@ -188,8 +188,7 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (Payment
 // always a method a charge can use.
 //
 // A card saved through a setup flow becomes the default (makeDefault, ADR-021):
-// the customer, or the operator for them, gave this card to be charged, and
-// the setup and update pages say Hardcount will use it for upcoming invoices.
+// the customer, or the operator for them, gave this card to be charged.
 // The other active defaults are cleared first, in this tx, on the insert and
 // the conflict path alike, so the one-default-per-customer index never sees
 // two and a redelivery of a card already saved beside still promotes it.
