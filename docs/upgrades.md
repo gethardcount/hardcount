@@ -157,7 +157,10 @@ it `failed`, as any charge Stripe refuses. One refused before the upgrade
 stays `pending` and reads as an invoice nobody has charged yet. Nothing
 charges it on its own. Void an invoice, or withdraw a top-up (a `draft`), or
 record a payment. With a card on file, **Collect payment** asks Stripe again,
-and a refusal then marks it `failed`. To list them (in `psql`):
+and a refusal then marks it `failed`.
+
+List them before you upgrade: migration 00320 drops the column that marks them.
+Run this on v0.15.0 as the database owner, and keep the result:
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -166,6 +169,8 @@ FROM invoices
 WHERE status IN ('finalized', 'draft') AND payment_status = 'pending'
   AND below_minimum_at IS NOT NULL;
 ```
+
+No rows means there is nothing to do.
 
 ### Payments Stripe is still working on
 
@@ -180,7 +185,8 @@ earlier ones out: their `auto_charge_pending` becomes false. **Collect payment**
 charges them, as before. A failed usage invoice stays queued, for credit to pay.
 
 Stop every copy of v0.15.0 before the first new one starts. v0.15.0 does not
-run on the upgraded database, which refuses `processing`. To go back, restore
+run on the upgraded database, which refuses `processing` and has no
+`below_minimum_at` column. To go back, restore
 the backup.
 
 ## Upgrade to v0.15.0

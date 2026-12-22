@@ -24,7 +24,7 @@ func TestOneInFlightPaymentStatus(t *testing.T) {
 	dsn := withDBName(t, cmp.Or(os.Getenv("TEST_DATABASE_URL"),
 		"postgres://hardcount_test_app:hardcount_test_app@localhost:5432/hardcount_test?sslmode=disable"), name)
 	ctx := context.Background()
-	files := filesBefore(t, oneInFlightVersion+2)
+	files := filesBefore(t, oneInFlightVersion+3)
 	if err := up(ctx, dsn, filesBefore(t, oneInFlightVersion)); err != nil {
 		t.Fatalf("Up to the file before: %v", err)
 	}
