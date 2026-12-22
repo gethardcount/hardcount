@@ -324,7 +324,7 @@ func TestUnusedCreditRefund_RefusedWhileStripeIsNotConnected(t *testing.T) {
 		t.Fatalf("refused refund changed something: %d notes, balance %d (was %d), %d refunds asked", n, after, before, refunds.n.Load())
 	}
 
-	preview, err := cnSvc.PreviewUnusedCreditRefund(ctx, h.tenantID, inv.ID, domain.UnusedCreditRefundAsk{CreditCents: 6000})
+	preview, err := cnSvc.PreviewUnusedCreditRefund(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 6000})
 	if err != nil || preview.Refused == nil || preview.Refused.Code != errs.CodeStripeNotConnected {
 		t.Fatalf("preview: refused %+v, err %v; want stripe_not_connected", preview.Refused, err)
 	}

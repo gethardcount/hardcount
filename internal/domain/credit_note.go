@@ -257,14 +257,6 @@ type CreditNoteLineItem struct {
 	CreatedAt         time.Time `json:"created_at"`
 }
 
-// UnusedCreditRefundAsk is how much unused credit a refund of a paid top-up
-// takes back, in the refund body's words: all of it (AllUnusedCredit), or
-// CreditCents.
-type UnusedCreditRefundAsk struct {
-	AllUnusedCredit bool
-	CreditCents     int64
-}
-
 // UnusedCreditRefundPreview is what refunding a paid top-up's unused credit
 // would do (GET /v1/invoices/{id}/unused-credit), worked out by the refund's
 // own steps.

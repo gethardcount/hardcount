@@ -23,12 +23,14 @@ import (
 // said takes_all. takes_all is said on a refusal too: the part that returns
 // the last of the payment is refused, and all_unused_credit takes it all.
 func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
-	all := domain.UnusedCreditRefundAsk{AllUnusedCredit: true}
-	part := func(c int64) domain.UnusedCreditRefundAsk { return domain.UnusedCreditRefundAsk{CreditCents: c} }
+	all := creditnote.UnusedCreditRefundInput{AllUnusedCredit: true}
+	part := func(c int64) creditnote.UnusedCreditRefundInput {
+		return creditnote.UnusedCreditRefundInput{CreditCents: c}
+	}
 	for _, tc := range []struct {
 		name     string
 		setup    func(t *testing.T, r *outsideRig) string // returns the top-up's id
-		ask      domain.UnusedCreditRefundAsk
+		ask      creditnote.UnusedCreditRefundInput
 		code     string // the refusal's code, "" when the refund issues
 		takesAll bool
 	}{
@@ -123,7 +125,8 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOutsideRig(t, "Preview "+tc.name)
 			id := tc.setup(t, r)
-			pv, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, id, tc.ask)
+			tc.ask.InvoiceID = id
+			pv, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, tc.ask)
 			if err != nil {
 				t.Fatalf("preview: %v", err)
 			}
@@ -183,7 +186,7 @@ func TestUnusedCreditRefundPreview_ReadsOnAReadOnlyTransaction(t *testing.T) {
 	inv, _ := r.topup(t, 9000, 10000, 0)
 	probe := &readOnlyProbe{PostgresStore: creditnote.NewPostgresStore(r.h.db)}
 	r.svc.SetStripeRefundRecording(probe, r.h.invStore, webhook.NewOutboxStore(r.h.db))
-	if _, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, inv.ID, domain.UnusedCreditRefundAsk{AllUnusedCredit: true}); err != nil {
+	if _, err := r.svc.PreviewUnusedCreditRefund(r.ctx, r.h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
 	if probe.readOnly != "on" {

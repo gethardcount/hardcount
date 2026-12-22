@@ -1112,7 +1112,8 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 }
 
 // PreviewUnusedCreditRefund works out what a refund of the top-up's unused
-// credit would do, by the refund's own steps (unusedCreditRefundPrecheck,
+// credit would do, reading from input the invoice and the credit asked for
+// (not its split or reason), by the refund's own steps (unusedCreditRefundPrecheck,
 // planUnusedCreditRefundTx, unusedCreditRefundSplit) on one read-only
 // transaction that reads the grant with no lock. It proposes a split, which
 // the dashboard sends with the request: the card gets the refund up to what
@@ -1120,8 +1121,7 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 // refuse, Refused holds its code and message, and the figures are those the
 // refund had worked out before it refused. errs.ErrNotFound when there is no
 // such invoice.
-func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID, invoiceID string, ask domain.UnusedCreditRefundAsk) (domain.UnusedCreditRefundPreview, error) {
-	input := UnusedCreditRefundInput{InvoiceID: invoiceID, AllUnusedCredit: ask.AllUnusedCredit, CreditCents: ask.CreditCents}
+func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string, input UnusedCreditRefundInput) (domain.UnusedCreditRefundPreview, error) {
 	ctx, inv, unbilled, err := s.unusedCreditRefundPrecheck(ctx, tenantID, input)
 	if err != nil {
 		return refusedPreview(domain.UnusedCreditRefundPreview{}, err)
