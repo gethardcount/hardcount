@@ -1975,7 +1975,7 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 			}
 			return false, fmt.Errorf("charge invoice %s refused: %w", inv.ID, err)
 		}
-		// Transient (an open breaker, a rate limit, unreadable credentials,
+		// Transient (a rate limit, unreadable credentials,
 		// a refused Stripe key, an unclear answer before the confirm): no
 		// payment was confirmed and nothing counts as a decline. Whether a
 		// later run can claim the invoice depends on what the charger did

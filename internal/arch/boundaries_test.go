@@ -90,7 +90,7 @@ func domainImports(t *testing.T, internal, dom string, isDomain func(string) boo
 	seen := map[string]bool{}
 	fset := token.NewFileSet()
 	// WalkDir, not ReadDir: the original non-recursive read skipped domain
-	// SUBPACKAGES (internal/payment/breaker/ is prod code), so a
+	// SUBPACKAGES, which can be prod code, so a
 	// cross-domain import added there passed this gate unreviewed — the
 	// "a new edge fails this test" guarantee was narrower than claimed
 	// (2026-07-19 truth audit). A subpackage's edges count as its root

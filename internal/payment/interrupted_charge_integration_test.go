@@ -885,3 +885,27 @@ func TestInterruptedCharge_ProcessingOnAVoidedInvoice_FollowedUntilItEnds(t *tes
 		t.Fatalf("after it succeeded: %s, anomaly %q; want voided with %s", got.Status, got.PaymentAnomalyKind, domain.EventPaymentReceivedOnVoidedInvoice)
 	}
 }
+
+// Stripe hangs on the create until the caller's deadline ends, as in an
+// outage. Nothing was charged and nothing is held: the invoice stays pending,
+// and the next charge pays it once.
+func TestInterruptedCharge_CreateHangs_LeavesTheInvoiceFree(t *testing.T) {
+	r := newChargeRig(t, "SH Create Hangs")
+	inv := r.seed("INV-SH-HANG")
+	r.fake.queue(fakeMode{kind: fakeHang})
+
+	ctx, cancel := context.WithTimeout(r.ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, err := r.chargeAs(ctx, autoCharge, inv.ID, "pm_card_1"); !errors.Is(err, domain.ErrChargeNotConfirmed) {
+		t.Fatalf("err = %v, want domain.ErrChargeNotConfirmed", err)
+	}
+	if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentPending || r.hold(inv.ID) != nil {
+		t.Fatalf("after the hang: %s, hold %v; want pending and no hold", got.PaymentStatus, r.hold(inv.ID))
+	}
+
+	paid, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1")
+	if err != nil {
+		t.Fatalf("the next charge: %v", err)
+	}
+	r.assertPaidOnce(inv.ID, paid.StripePaymentIntentID)
+}

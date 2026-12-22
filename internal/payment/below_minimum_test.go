@@ -6,11 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -41,9 +39,6 @@ func TestCreatePaymentIntent_BelowMinimumIsItsOwnOutcome(t *testing.T) {
 	}
 	if errors.Is(err, ErrPaymentTransient) {
 		t.Errorf("err is a transient skip: the invoice would stay queued and Stripe be asked every tick")
-	}
-	if IsUnknownPaymentFailure(err) {
-		t.Errorf("a below-minimum refusal counted for the shared breaker")
 	}
 
 	t.Run("another 400 stays a definite failure", func(t *testing.T) {
@@ -137,28 +132,6 @@ func TestRecordCheckoutBelowMinimum_Stamps(t *testing.T) {
 	}
 	if len(invoices.chargeAttempts) != 0 || len(invoices.holdReleases) != 0 {
 		t.Errorf("attempt rows %d, hold releases %d, want none: no charge was made", len(invoices.chargeAttempts), len(invoices.holdReleases))
-	}
-}
-
-// One tenant's sub-minimum invoices must not open the breaker every tenant
-// shares: the refusal is about the amount, not an outage.
-func TestChargeInvoice_BelowMinimum_LeavesTheBreakerClosed(t *testing.T) {
-	withCannedStripe(t, http.StatusBadRequest, stripeAmountTooSmall)
-	invoices := newMockInvoiceUpdater()
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
-	b := breaker.New(breaker.Config{Countable: IsUnknownPaymentFailure, FailureThreshold: 3, Cooldown: time.Hour})
-	s.SetBreaker(b)
-	for i := 0; i < 6; i++ {
-		inv := pendingSnapshot()
-		inv.ID = "inv_" + string(rune('a'+i))
-		inv.AmountDueCents = 30
-		invoices.invoices[inv.ID] = inv
-		if _, err := s.ChargeInvoice(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), "t1", inv, testHold, "cus_stripe", "pm_test"); !errors.Is(err, domain.ErrBelowMinimumCharge) {
-			t.Fatalf("charge %d: err = %v, want ErrBelowMinimumCharge", i+1, err)
-		}
-	}
-	if st := b.State(); st != breaker.StateClosed {
-		t.Errorf("breaker is %s after six below-minimum refusals, want closed", st)
 	}
 }
 

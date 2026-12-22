@@ -46,9 +46,6 @@ func assertKeyError(t *testing.T, err error, reason string) {
 	if !errors.As(err, &ke) || ke.Reason != reason {
 		t.Fatalf("err = %#v, want a StripeKeyError with reason %q", err, reason)
 	}
-	if IsUnknownPaymentFailure(err) {
-		t.Errorf("a refused key counted for the shared breaker: one tenant's key would open it for every tenant")
-	}
 }
 
 func TestCreatePaymentIntent_RefusedKeyIsNotADecline(t *testing.T) {

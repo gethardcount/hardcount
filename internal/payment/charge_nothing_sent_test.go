@@ -7,19 +7,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/auth"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// A charge that sends nothing to Stripe releases its hold (ADR-127). The
-// breaker refusing the call and credentials that could not be read both stop
-// the charge before any request leaves, so the hold speaks for no lost
-// charge. Kept, it would block the invoice (every charge, the hosted page,
-// void, offline payment) until it ended, up to five minutes, for every invoice
-// charged while the shared breaker was open.
+// A charge that sends nothing to Stripe releases its hold (ADR-127). Kept, the
+// hold would block the invoice (every charge, the hosted page, void, offline
+// payment) for up to five minutes.
 //
 // A 429 on the create releases the hold too: at most an unconfirmed
 // PaymentIntent exists. A 429 on the confirm is the control: the hold stays,
@@ -60,44 +55,6 @@ func TestChargeInvoice_NothingSent_ReleasesTheHold(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("breaker open", func(t *testing.T) {
-		client := &mockStripeClient{shouldFail: true, failErr: &PaymentError{Message: "An unknown error occurred", Unknown: true}}
-		invoices := newMockInvoiceUpdater()
-		inv := pendingSnapshot()
-		invoices.invoices[inv.ID] = inv
-		s := NewStripe(client, invoices, newMockWebhookStore(), nil)
-		b := breaker.New(breaker.Config{Countable: IsUnknownPaymentFailure, FailureThreshold: 5, Cooldown: time.Hour})
-		s.SetBreaker(b)
-		for i := 0; i < 5; i++ {
-			invoices.invoices[inv.ID] = inv // each unclear outcome is another invoice's, in effect
-			if _, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test"); err == nil {
-				t.Fatalf("setup: charge %d succeeded, want an unclear outcome", i+1)
-			}
-		}
-		if st := b.State(); st != breaker.StateOpen {
-			t.Fatalf("setup: breaker is %s after five unclear outcomes, want open", st)
-		}
-		invoices.invoices[inv.ID] = inv
-		creates, releases := client.createCalls, len(invoices.holdReleases)
-
-		_, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test")
-		if !errors.Is(err, ErrPaymentTransient) {
-			t.Fatalf("err = %v, want ErrPaymentTransient", err)
-		}
-		if !errors.Is(err, domain.ErrChargeNotConfirmed) {
-			t.Errorf("err = %v, want domain.ErrChargeNotConfirmed: the breaker stopped it", err)
-		}
-		if !strings.Contains(err.Error(), "circuit breaker") {
-			t.Errorf("err = %v, want it to name the circuit breaker", err)
-		}
-		if client.createCalls != creates {
-			t.Fatalf("Stripe received %d creates while the breaker was open", client.createCalls-creates)
-		}
-		if got := len(invoices.holdReleases) - releases; got != 1 {
-			t.Errorf("releases = %d, want 1: nothing was sent, so the hold must not wait to end", got)
-		}
-	})
 
 	t.Run("the hold's re-check refuses", func(t *testing.T) {
 		client := &mockStripeClient{}

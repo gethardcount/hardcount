@@ -2534,7 +2534,7 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 //
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
-// re-check refusing, the breaker open, unreadable credentials, a 429 or a
+// re-check refusing, unreadable credentials, a 429 or a
 // refused key on the create), and after a decline. A settled charge needs no
 // call: its paid write (markPaidLockedTx) clears the hold. An unclear outcome
 // of the confirm (timeout, unknown, 429) never releases: the confirm may be

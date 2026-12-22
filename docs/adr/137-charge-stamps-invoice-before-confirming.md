@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-23: the circuit breaker is removed)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -431,3 +431,26 @@ the write that pays an invoice sets `succeeded`. v0.10.0 wrote `unknown` the
 same way. A row an earlier release left `unknown` on a paid invoice or a
 draft, if one exists, is now ended with no money moved and no email; the
 reconciler used to list it again on every pass.
+
+## Amendment 2026-12-23: the circuit breaker is removed
+
+Charges and the reconciler's reads by PaymentIntent went through one circuit
+breaker, shared by every account: after 5 unclear answers in a row within a
+minute, it refused both for 30 seconds. It is gone, and nothing replaces it.
+What this ADR, ADR-059 and ADR-127 say about it no longer applies.
+
+It did not protect a billing run while Stripe hung. Its count started again
+every 60 seconds, so 5 unclear answers had to fit in one minute. In a run a
+hanging charge waits 30 seconds and a read up to 92, one after another, so the
+count never reached 5. It could open on answers that came back fast, which
+cost a run little, or on many Collect requests at once. And one account's
+failing calls stopped the charges of every account.
+
+No money rule needed it. A charge whose create got no answer frees its hold
+and leaves the payment status as it was. One whose confirm got no answer
+leaves the invoice `unknown` until the reconciler reads it.
+
+The breaker no longer limits how many unconfirmed PaymentIntents an incident
+can leave. Each charge leaves at most one: the charge at finalize, one for each
+queued invoice in a billing run, and one for each **Collect payment**. They
+take no money (Risks).

@@ -9,7 +9,6 @@ import "errors"
 //     had ended or was about to end;
 //   - the invoice had changed since the charge took its hold;
 //   - reading the hold or the invoice failed;
-//   - the circuit breaker was open;
 //   - the tenant's Stripe credentials could not be read from the database;
 //   - Stripe answered the request that creates the payment with a 429;
 //   - Stripe's answer to that request did not say whether it made the

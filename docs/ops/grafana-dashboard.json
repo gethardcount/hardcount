@@ -193,23 +193,9 @@
     },
     {
       "datasource": "Prometheus",
-      "title": "Stripe circuit breaker (0 = closed, 1 = half-open, 2 = open)",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 41 },
-      "id": 10,
-      "targets": [
-        {
-          "expr": "hardcount_stripe_breaker_state",
-          "legendFormat": "state",
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "datasource": "Prometheus",
       "title": "Tax provider outcomes",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 41 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 41 },
       "id": 11,
       "targets": [
         {

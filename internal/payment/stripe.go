@@ -16,7 +16,6 @@ import (
 	hardcountauth "github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/payment/breaker"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
@@ -89,7 +88,6 @@ type Stripe struct {
 	emailReceipt       EmailReceipt
 	customerEmail      CustomerEmailResolver
 	emailPaymentFailed EmailPaymentFailed
-	breaker            *breaker.Breaker // optional; nil = no breaker
 	pmAttacher         PaymentMethodAttacher
 	customerResolver   CustomerByStripeIDResolver // optional; resolves SetupIntent.customer → hardcount id
 	refundUpdater      RefundStatusUpdater        // required; applies async refund-webhook status to a CN (MustHandleRefunds)
@@ -301,7 +299,7 @@ type InvoiceUpdater interface {
 	// comparing its token (ADR-127). The chokepoint calls it on a decline —
 	// Stripe answered, so no charge is in flight and holding it adds no
 	// protection — and when the charge can have taken no money: its re-check refused,
-	// the breaker was open, the credentials could not be read, or the create
+	// the credentials could not be read, or the create
 	// got a 429 or a refused key. An unclear outcome of the confirm (unknown
 	// / timeout / still-processing / 429) never releases: the confirm may be
 	// running at Stripe, and the unknown sweep leaves the invoice alone until
@@ -363,14 +361,6 @@ func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail 
 	if s.customerEmail == nil {
 		s.customerEmail = customerEmail
 	}
-}
-
-// SetBreaker wires a global circuit breaker around Stripe calls. When
-// set, ChargeInvoice short-circuits with breaker.ErrOpen if the breaker
-// is rejecting — the Stripe call is not made, the charge hold is released,
-// and the invoice state is left untouched, so the caller tries again later.
-func (s *Stripe) SetBreaker(b *breaker.Breaker) {
-	s.breaker = b
 }
 
 // PaymentMethodAttacher persists a PM row after a Stripe setup_intent
@@ -496,38 +486,6 @@ func (s *Stripe) MustHandleRefunds() {
 	if s.refundUpdater == nil || s.externalRefunds == nil {
 		panic("payment.Stripe: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder), so no refund event would move a credit note or record a refund made in Stripe")
 	}
-}
-
-// IsUnknownPaymentFailure classifies an error returned from ChargeInvoice
-// as a Stripe-side unknown outcome (5xx, timeout, network) — the failure
-// category that should feed the circuit breaker. Explicit card declines
-// and validation errors return false. Exported so the breaker factory can
-// reuse the exact same classification used at the charge site.
-func IsUnknownPaymentFailure(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, ErrPaymentTransient) {
-		return false // nothing reached Stripe: not an incident signal
-	}
-	var bm *BelowMinimumError
-	if errors.As(err, &bm) {
-		return false // Stripe answered at once: the amount, not an outage
-	}
-	var pe *PaymentError
-	if errors.Is(err, errNothingConfirmed) {
-		// Stopped before the confirm: only Stripe's own unclear answer to the
-		// create is an incident signal, not Hardcount's save failing or its
-		// hold having moved on.
-		return errors.As(err, &pe) && pe.Unknown
-	}
-	if errors.As(err, &pe) {
-		return pe.Unknown
-	}
-	// Plain error with no classification — assume unknown to be conservative.
-	// A wrapped non-PaymentError from our own code shouldn't happen; if it
-	// does we'd rather trip the breaker than miss a real incident.
-	return true
 }
 
 // ChargeInvoice creates a Stripe PaymentIntent for a finalized invoice.
@@ -791,24 +749,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 
-	var sent chargeSent
-	if s.breaker != nil {
-		var out any
-		out, err = s.breaker.Execute(sendCtx, func(ctx context.Context) (any, error) {
-			return s.sendCharge(ctx, tenantID, inv, hold, trigger, params)
-		})
-		if errors.Is(err, breaker.ErrOpen) {
-			// The breaker stopped the charge before any request: nothing was
-			// sent, so the hold is released at once.
-			s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "breaker open")
-			return domain.Invoice{}, &notSentError{cause: "the circuit breaker is open"}
-		}
-		if out != nil {
-			sent = out.(chargeSent)
-		}
-	} else {
-		sent, err = s.sendCharge(sendCtx, tenantID, inv, hold, trigger, params)
-	}
+	sent, err := s.sendCharge(sendCtx, tenantID, inv, hold, trigger, params)
 	var ce *confirmError
 	if errors.As(err, &ce) {
 		return domain.Invoice{}, s.afterConfirmError(ctx, tenantID, ce, hold, purpose, trigger, stripePaymentMethodID, sentKey, live)
@@ -1038,10 +979,9 @@ func (s *Stripe) afterConfirmError(ctx context.Context, tenantID string, ce *con
 		chargedCard{paymentMethodID: stripePaymentMethodID})
 	recordPaymentCharge("failed")
 	if ke != nil {
-		// Still the key error (it must not count as a Stripe failure in the
-		// breaker every tenant shares), but one that says the invoice is no
-		// longer as it was: it is unknown on the PaymentIntent, and
-		// collecting again is refused until the payment has been read.
+		// Still the key error, but one that says the invoice is no longer as
+		// it was: it is unknown on the PaymentIntent, and collecting again is
+		// refused until the payment has been read.
 		return &StripeKeyError{Reason: ke.Reason, Message: ke.Message, AtConfirm: true}
 	}
 	return fmt.Errorf("payment state unknown: %w", unknown)

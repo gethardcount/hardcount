@@ -17,7 +17,6 @@ Stripe troubleshooting is out of scope.
 | `hardcount_email_outbox_failing_emails` or `hardcount_email_outbox_oldest_due_age_seconds` firing, emails dead-lettered, or customers report missing invoice emails | [Emails not going out](email-outbox-backed-up.md) |
 | `hardcount_webhook_outbox_oldest_pending_age_seconds` firing, or `webhook_outbox` rows dead-lettered | [Webhook outbox backed up](webhook-outbox-backed-up.md) |
 | One customer's webhook endpoint keeps failing (`hardcount_webhook_deliveries_total{status="failed"}`) | [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
-| `hardcount_stripe_breaker_state == 2`, or automatic charges skipped | [Stripe circuit breaker open](stripe-circuit-breaker-open.md) |
 | Invoices stuck with an unconfirmed payment for hours, or `reconciler error` in the logs with `get payment intent` on every billing run for the same invoice | [A charge's result is unclear](unclear-charge.md#unconfirmed-with-a-paymentintent) |
 | A payment `processing` for days | [A charge's result is unclear: processing](unclear-charge.md#processing-for-days) |
 | An account sees another account's data | [Data leak between accounts suspected](rls-leak-suspected.md) |
