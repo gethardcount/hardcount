@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -305,40 +304,6 @@ func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
 	}
 }
 
-// heldRelease holds one LiteLLM call for the unknown user lag_typo, ended at
-// end, then releases it into the rig's customer at at and returns the answer.
-func (r *lagRig) heldRelease(end, at time.Time) map[string]any {
-	r.t.Helper()
-	return r.heldReleaseVia(end, end.Add(time.Minute), at)
-}
-
-// heldReleaseVia is heldRelease with the call reaching Hardcount at arrive.
-func (r *lagRig) heldReleaseVia(end, arrive, at time.Time) map[string]any {
-	r.t.Helper()
-	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", arrive,
-		litellmCall(fmt.Sprintf("held-%d", end.Unix()), "lag_typo", end, 10, 5), http.StatusOK)
-	if count(out, "held") != 2 {
-		r.t.Fatalf("hold answer = %v, want held 2", out)
-	}
-	return r.must(http.MethodPost, "/v1/usage-events/held/release", at, map[string]any{
-		"external_customer_id": "lag_typo", "customer_id": r.custID,
-	}, http.StatusOK)
-}
-
-// TestUsageAfterClose_HeldReleaseInTheGrace: rows stamped after April ended
-// and released inside April's grace, before April's invoice, belong to May,
-// which the subscription prices: in_open_period.
-//
-// Mutation check: drop the grace branch from the classification → outside.
-func TestUsageAfterClose_HeldReleaseInTheGrace(t *testing.T) {
-	r, planT := newTokensRig(t)
-	r.newSub(planT, lagP0)
-	out := r.heldRelease(lagB.Add(10*time.Minute), lagB.Add(20*time.Minute))
-	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "outside_open_period") != 0 {
-		t.Errorf("release answer = %v, want released 2, in_open_period 2", out)
-	}
-}
-
 // storedThresholdInvoice writes the finalized spend-threshold invoice an
 // earlier release would have issued on the rig's subscription for
 // [from, to), billing usageCents, and returns its id. Nothing writes one
@@ -364,14 +329,14 @@ func (r *lagRig) storedThresholdInvoice(from, to time.Time, usageCents int64) st
 // spend-threshold invoice an earlier release issued for April 1 to 20 is
 // still stored after the upgrade (migration 00259). Usage stamped before its
 // end and sent after it is classified like any usage in April's open
-// period: the single ingest answers no billing_status, and a held release
-// counts its rows in_open_period. April's close bills the whole month,
+// period: the single ingest answers no billing_status, and a LiteLLM call
+// counts no row in after_close. April's close bills the whole month,
 // including the usage the threshold invoice billed (the upgrade note in
 // docs/upgrades.md).
 //
 // Mutation check: classify an event before a stored paid threshold
 // invoice's end as after_close → the ingest answer carries it and the
-// release counts outside_open_period.
+// LiteLLM answer counts 2.
 func TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen(t *testing.T) {
 	r, planT := newTokensRig(t)
 	r.newSub(planT, lagP0)
@@ -386,9 +351,10 @@ func TestUsageAfterClose_StoredThresholdInvoiceLeavesThePeriodOpen(t *testing.T)
 
 	out := r.postEvent("/v1/usage-events", "tokens", "tokens-apr15", lagP0.AddDate(0, 0, 14), thrEnd.Add(time.Hour), 30, http.StatusCreated)
 	wantStatus(t, "event before the paid threshold invoice's end", out, "")
-	out = r.heldReleaseVia(lagP0.AddDate(0, 0, 15), thrEnd.Add(2*time.Hour), thrEnd.Add(3*time.Hour))
-	if count(out, "released") != 2 || count(out, "in_open_period") != 2 || count(out, "outside_open_period") != 0 {
-		t.Errorf("release before the paid threshold invoice's end = %v, want released 2, in_open_period 2", out)
+	out = r.must(http.MethodPost, "/v1/integrations/litellm/spend", thrEnd.Add(2*time.Hour),
+		litellmCall("llm-apr16", r.custExt, lagP0.AddDate(0, 0, 15), 10, 5), http.StatusOK)
+	if count(out, "accepted") != 2 || count(out, "after_close") != 0 {
+		t.Errorf("LiteLLM call before the paid threshold invoice's end = %v, want accepted 2, after_close 0", out)
 	}
 
 	r.run(lagB.Add(2 * time.Hour))
@@ -426,9 +392,8 @@ func anthropicCall(t *testing.T, name, id, user string, end time.Time) map[strin
 // answers after_close 4. Its replay writes nothing and answers 0. No invoice
 // bills the four rows.
 //
-// Mutation checks: count the after-close rows of both mappings → 6 (the two
-// pre-split rows on top of the four written); count every after-close row
-// of the written mapping, written or deduplicated → the replay answers 4.
+// Mutation check: count a call's after-close rows whether or not they were
+// written → the replay answers 4.
 func TestUsageAfterClose_LiteLLMCacheWritesFlaggedPerWrittenRow(t *testing.T) {
 	r, planT := newTokensRig(t)
 	r.newSub(planT, lagP0)
@@ -457,46 +422,6 @@ func TestUsageAfterClose_LiteLLMCacheWritesFlaggedPerWrittenRow(t *testing.T) {
 	if got := usageBilled(r.invoices()); got != 15 {
 		r.logInvoices(r.invoices())
 		t.Errorf("usage on all invoices = %dc, want 15c: the open call only", got)
-	}
-}
-
-// TestUsageAfterClose_LiteLLMPreSplitCallCountsOldWayRows: a call whose
-// :input a release before the cache-write split stored in April, at the old
-// quantity (fresh input plus the writes), and whose :output it never stored.
-// LiteLLM resends it after April's invoice. Hardcount writes it the old way: its
-// :input is deduplicated and only its :output is written, with no write rows.
-// The answer counts after_close 1, the :output. The :input stays billed on
-// April's invoice; the :output is billed nowhere.
-//
-// Mutation checks: count the after-close rows of both mappings → 2; count
-// every after-close row of the written mapping, written or deduplicated → 2.
-func TestUsageAfterClose_LiteLLMPreSplitCallCountsOldWayRows(t *testing.T) {
-	r, planT := newTokensRig(t)
-	r.newSub(planT, lagP0)
-	end := lagB.Add(-2 * time.Minute)
-	out := r.postEvent("/v1/usage-events", "tokens", "ps-1:input", end, end.Add(time.Minute), 101000, http.StatusCreated)
-	wantStatus(t, "pre-split :input while April is open", out, "")
-	r.run(lagB.Add(2 * time.Hour))
-	api0 := afterCloseCount(t, "api")
-
-	call := anthropicCall(t, "cache-write-5m-1h", "ps-1", r.custExt, end)
-	out = r.must(http.MethodPost, "/v1/integrations/litellm/spend", lagB.Add(3*time.Hour), call, http.StatusOK)
-	if count(out, "accepted") != 1 || count(out, "deduplicated") != 1 || count(out, "after_close") != 1 {
-		t.Errorf("resend of a pre-split call = %v, want accepted 1, deduplicated 1 and after_close 1", out)
-	}
-	if got := afterCloseCount(t, "api") - api0; got != 1 {
-		t.Errorf("%s{origin=api} moved by %v, want 1", afterCloseMetric, got)
-	}
-
-	r.run(lagP2.Add(2 * time.Hour))
-	invs := r.invoices()
-	if got := r.cycleInvoice(invs, lagP0).sum("usage"); got != 101000 {
-		r.logInvoices(invs)
-		t.Errorf("April usage = %dc, want 101000c: the pre-split :input", got)
-	}
-	if got := usageBilled(invs); got != 101000 {
-		r.logInvoices(invs)
-		t.Errorf("usage on all invoices = %dc, want 101000c: no write rows on top, the flagged :output nowhere", got)
 	}
 }
 

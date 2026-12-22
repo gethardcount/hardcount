@@ -1,7 +1,24 @@
 # ADR-122: LiteLLM usage for an unknown customer is held and released by its key, never re-timed
 
 **Date:** 2026-10-17
-**Status:** Accepted (amended 2026-10-27: release counts follow the plan stretches and count `no_price`; amended 2026-11-30: the `pending_threshold_invoice` count is removed, see the [amendment](#amendment-2026-11-30-no-pending_threshold_invoice-count))
+**Status:** Withdrawn 2026-12-23. Hardcount no longer holds usage: see the [withdrawal](#withdrawn-2026-12-23)
+
+## Withdrawn 2026-12-23
+
+Hardcount refuses a LiteLLM call whose customer or meter does not exist, as it
+refuses any other usage for one. The call is an entry in the answer's
+`errors`, one WARN that carries its token counts, and one count on
+`hardcount_litellm_refused_calls_total`. Nothing of it is stored. The operator
+fixes the cause and sends the call again from LiteLLM's spend log
+([runbook](../ops/runbook/litellm-spend-gap.md#send-refused-calls-again)).
+
+Holding a call took a second usage table, three routes and a dashboard notice,
+and rules for a release, a discard and a resend that arrive in any order.
+LiteLLM's spend log already keeps every call, and sending it again was already
+the way to recover a batch lost in an outage. A held call was also usually not
+billed once released, because the customer's plan had started after it.
+
+The rest of this page is the decision as it stood.
 
 ## Summary
 

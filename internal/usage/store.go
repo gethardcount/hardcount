@@ -23,6 +23,10 @@ type Store interface {
 	// errors. Returns the indices of the events it inserted, the number
 	// deduplicated, and the error.
 	IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error)
+	// IngestCall writes one LiteLLM call's rows in one transaction. It
+	// reports false, with nothing written, when any of their keys is already
+	// stored.
+	IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error)
 	// GetByIdempotencyKey returns the event a replayed key originally
 	// wrote (errs.ErrNotFound when absent). Backs replay-as-success on
 	// the public ingest door.

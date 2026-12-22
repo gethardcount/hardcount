@@ -250,9 +250,7 @@ func (s *Server) routes() chi.Router {
 
 		// Usage ingest: its own, much larger bucket, because LiteLLM drops a
 		// rate-limited event for good, and no Idempotency, because each event's
-		// own key already stops a second copy, and releasing or discarding
-		// held usage marks each held row once, so a second call finds nothing
-		// held (route_table.go's usage entries say what held usage is).
+		// own key already stops a second copy.
 		r.Group(func(r chi.Router) {
 			r.Use(s.ingestLimiter.Middleware())
 			r.Use(refuseUnknownQuery)
@@ -260,7 +258,7 @@ func (s *Server) routes() chi.Router {
 			r.Use(requestTime)
 			r.Post("/usage-events/backfill", s.usageH.Backfill)
 			r.Mount("/usage-events", s.usageH.Routes())
-			r.Mount("/integrations/litellm", litellm.New(s.customerStore, s.pricingSvc, s.usageSvc, s.usageSvc).Routes())
+			r.Mount("/integrations/litellm", litellm.New(s.customerStore, s.pricingSvc, s.usageSvc).Routes())
 		})
 
 		// The gate: its own bucket, for a gateway that asks about each active

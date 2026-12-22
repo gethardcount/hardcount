@@ -89,8 +89,8 @@ func TestFirstInvoiceTroubleshootingMatchesTheAPI(t *testing.T) {
 	}
 
 	// The counts of rows Hardcount stores and does not bill are the
-	// usage.UnbilledCounts fields: not held (kept apart until released) and
-	// not skipped (calls that bill nothing, not stored).
+	// usage.UnbilledCounts fields: not skipped (calls that bill nothing, not
+	// stored).
 	var unbilled []string
 	ty := reflect.TypeOf(usage.UnbilledCounts{})
 	for k := 0; k < ty.NumField(); k++ {

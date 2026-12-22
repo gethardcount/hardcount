@@ -23,9 +23,8 @@ import (
 // with usage_events.plan_id for no_price and not_on_plan (flag); Home's list
 // of usage no price bills reads those two (unpriced.go). The event answer
 // carries the status, the batch answer carries it per event and counts each,
-// the LiteLLM answer and the held-usage release count them, and
-// hardcount_usage_unbilled_total{reason, origin} counts every written row by
-// status. The statuses:
+// the LiteLLM answer counts them, and hardcount_usage_unbilled_total{reason,
+// origin} counts every written row by status. The statuses:
 //
 //   - after_close: its billing period was already invoiced, whatever the
 //     plan prices now. Only a one-off invoice can bill it.
@@ -62,9 +61,9 @@ import (
 // meter but no price takes the event, that period's close logs its
 // unpriced-usage WARN.
 //
-// The rule is one function, classify, shared by ingest and the held-usage
-// release. Ingest reads the open period, with its plan's prices from its pin,
-// BEFORE it writes the event, and that order is what keeps after_close true.
+// The rule is one function, classify. Ingest reads the open period, with its
+// plan's prices from its pin, BEFORE it writes the event, and that order is
+// what keeps after_close true.
 // Every writer of a period start (the cycle close, BillDueNow) reads the
 // period's usage first, and only then moves the period start past it, in the
 // transaction that commits the close (billing's commitPeriodClose, whose
@@ -314,8 +313,7 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 	return InOpen, ""
 }
 
-// OpenPeriodReader reads what ingest and the held-usage release classify
-// against. Implemented in internal/api from the subscription store and the
+// OpenPeriodReader reads what ingest classifies against. Implemented in internal/api from the subscription store and the
 // pricing store.
 type OpenPeriodReader interface {
 	// OpenPeriod returns the OpenPeriod of the customer's active

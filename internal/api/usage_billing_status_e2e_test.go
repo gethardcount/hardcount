@@ -371,21 +371,21 @@ func TestBillingStatus_LiteLLMCounts(t *testing.T) {
 	}
 }
 
-// TestBillingStatus_HeldReleaseCountsNoPrice: held LiteLLM rows are released
-// into a subscription whose plan prices tokens for gpt-4o input only. The
-// input row is in_open_period and billed; the output row no price takes
-// counts as no_price, never in_open_period, and is not billed.
+// TestBillingStatus_LiteLLMCallCountsNoPrice: a LiteLLM call of a customer
+// whose plan prices tokens for gpt-4o input only. The input row is billed;
+// the output row, which no price takes, counts as no_price and is not.
 //
-// Mutation check: classify released rows without their labels → both rows
+// Mutation check: classify the call's rows without their labels → both rows
 // no_price.
-func TestBillingStatus_HeldReleaseCountsNoPrice(t *testing.T) {
+func TestBillingStatus_LiteLLMCallCountsNoPrice(t *testing.T) {
 	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
-	plan := r.planPricing("plan_held", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
+	plan := r.planPricing("plan_input_only", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
 	r.newSub(plan, lagP0)
-	out := r.heldRelease(lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 4))
-	if count(out, "released") != 2 || count(out, "no_price") != 1 || count(out, "in_open_period") != 1 {
-		t.Errorf("release answer = %v, want released 2, no_price 1, in_open_period 1", out)
+	at := lagP0.AddDate(0, 0, 3)
+	out := r.must(http.MethodPost, "/v1/integrations/litellm/spend", at, litellmCall("llm", r.custExt, at, 10, 5), http.StatusOK)
+	if count(out, "accepted") != 2 || count(out, "no_price") != 1 {
+		t.Errorf("LiteLLM call = %v, want accepted 2, no_price 1", out)
 	}
 	r.run(lagB.Add(2 * time.Hour))
 	if got := usageBilled(r.invoices()); got != 10 {

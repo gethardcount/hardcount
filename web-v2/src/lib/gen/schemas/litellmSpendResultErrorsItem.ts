@@ -15,6 +15,6 @@
 export type LitellmSpendResultErrorsItem = {
   /** The LiteLLM record id. */
   id: string;
-  /** Why the record was not recorded, such as a missing `user`. */
+  /** Why the record was refused, such as `customer "acme-42" not found`. */
   error: string;
 };

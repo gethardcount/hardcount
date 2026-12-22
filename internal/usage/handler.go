@@ -36,8 +36,6 @@ type Handler struct {
 	svc       *Service
 	customers CustomerResolver
 	meters    MeterResolver
-	// Held-usage routes only; see SetHeldDeps.
-	heldCustomers CustomerLookup
 }
 
 func NewHandler(svc *Service, customers CustomerResolver, meters MeterResolver) *Handler {
@@ -58,11 +56,6 @@ func (h *Handler) Routes() chi.Router {
 	// semantics match the list query exactly. See internal/usage/store.go
 	// (Aggregate type) for the response shape.
 	r.Get("/aggregate", h.aggregate)
-	// Held usage: rows the LiteLLM callback could not
-	// ingest because their customer or meter did not exist.
-	r.Get("/held", h.listHeld)
-	r.Post("/held/release", h.releaseHeld)
-	r.Post("/held/discard", h.discardHeld)
 	return r
 }
 

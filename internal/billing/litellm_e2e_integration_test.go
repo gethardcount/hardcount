@@ -127,7 +127,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 		"endTime":%d
 	}`, eventTS)
 
-	handler := litellm.New(customerStore, pricingSvc, usageSvc, usageSvc)
+	handler := litellm.New(customerStore, pricingSvc, usageSvc)
 	post := func(body string) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/spend", strings.NewReader(body)).WithContext(authCtx)

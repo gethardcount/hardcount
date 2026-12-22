@@ -85,9 +85,6 @@ These routes answer a set of rows in one response. They have no `total`, and
 they take no `limit` or `offset`: a request that sends one is refused with
 `422`, `param` naming it:
 
-- `GET /v1/usage-events/held` lists the 200 external customers whose held
-  usage arrived last. `total_customers` and `total_rows` count all of it.
-  Release or discard held usage to see the rest.
 - `GET /v1/invoices/{id}/payment-timeline` can leave rows out. It then
   answers `truncated: true`.
 - `GET /v1/webhook_events/{id}/deliveries`, `GET /v1/members`,

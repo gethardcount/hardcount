@@ -278,6 +278,11 @@ func (s orderStore) IngestBatch(ctx context.Context, tenantID string, events []d
 	return s.memStore.IngestBatch(ctx, tenantID, events)
 }
 
+func (s orderStore) IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error) {
+	s.log.steps = append(s.log.steps, "write")
+	return s.memStore.IngestCall(ctx, tenantID, events)
+}
+
 // TestIngest_ReadsOpenPeriodsBeforeTheWrite: the order is what keeps the
 // flag true (open_period.go). Read after the write, a close that billed the
 // row and committed between them would make the row look unbilled.
@@ -367,49 +372,40 @@ func TestIngest_OpenPeriodReadFailureIs503(t *testing.T) {
 	}
 }
 
-// TestIngestCall_AfterCloseCountsWrittenRowsOnly: a LiteLLM call arrives as
-// two mappings, of which the store writes one, and in it some rows may be
-// deduplicated. Only the rows the store newly wrote, in the mapping it
-// wrote, count as after_close: 4 for the split written whole, 1 for the
-// pre-split mapping with :input already stored, 0 for a replay.
+// TestIngestCall_AfterCloseCountsWrittenRowsOnly: a LiteLLM call's rows
+// count as after_close when they are written, and a second record of the
+// call, which adds nothing, counts none.
 //
-// Mutation checks: count every after-close row of the written mapping
-// (ignore Written) → 2 and 4 instead of 1 and 0; count both mappings → 6.
+// Mutation check: count a call the store reports as already stored → 4
+// instead of 0.
 func TestIngestCall_AfterCloseCountsWrittenRowsOnly(t *testing.T) {
 	ts := opApr.AddDate(0, 0, 20)
 	ev := func(key string, q int64) CallEvent {
 		return CallEvent{Quantity: dec(q), IdempotencyKey: key, Timestamp: &ts}
 	}
-	in := CallInput{
-		CustomerID: "cus_1", MeterID: "mtr_1",
-		Events:    []CallEvent{ev("c:input", 1000), ev("c:cache_write_5m", 40000), ev("c:cache_write_1h", 60000), ev("c:output", 500)},
-		Legacy:    []CallEvent{ev("c:input", 101000), ev("c:output", 500)},
-		LegacyKey: "c:input",
-	}
+	split := []CallEvent{ev("c:input", 1000), ev("c:cache_write_5m", 40000), ev("c:cache_write_1h", 60000), ev("c:output", 500)}
 	c := unbilledEvents.WithLabelValues(BillingStatusAfterClose, string(domain.UsageOriginAPI))
+	svc := NewService(newMemStore())
+	svc.SetOpenPeriodReader(&orderReader{log: &stepLog{}})
 	for _, tc := range []struct {
-		name    string
-		legacy  bool
-		written []int
-		want    int
+		name   string
+		events []CallEvent
+		want   CallResult
 	}{
-		{"split, written whole", false, nil, 4},
-		{"pre-split, :input already stored", true, []int{1}, 1},
-		{"replay", false, []int{}, 0},
+		{"first record", split, CallResult{Inserted: 4, Unbilled: UnbilledCounts{AfterClose: 4}}},
+		{"the same record again", split, CallResult{Deduplicated: 4}},
+		{"a record with the writes inside the input", []CallEvent{ev("c:input", 101000), ev("c:output", 500)}, CallResult{Deduplicated: 2}},
 	} {
-		store := &heldMemStore{memStore: newMemStore(), callLegacy: tc.legacy, callWritten: tc.written}
-		svc := NewService(store)
-		svc.SetOpenPeriodReader(&orderReader{log: &stepLog{}})
 		before := testutil.ToFloat64(c)
-		res, err := svc.IngestCall(context.Background(), "t1", in)
+		res, err := svc.IngestCall(context.Background(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1", Events: tc.events})
 		if err != nil {
 			t.Fatalf("%s: ingest call: %v", tc.name, err)
 		}
-		if res.Unbilled.AfterClose != tc.want {
-			t.Errorf("%s: after_close = %d, want %d", tc.name, res.Unbilled.AfterClose, tc.want)
+		if res != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, res, tc.want)
 		}
-		if got := testutil.ToFloat64(c) - before; got != float64(tc.want) {
-			t.Errorf("%s: counter moved by %v, want %d", tc.name, got, tc.want)
+		if got := testutil.ToFloat64(c) - before; got != float64(tc.want.Unbilled.AfterClose) {
+			t.Errorf("%s: counter moved by %v, want %d", tc.name, got, tc.want.Unbilled.AfterClose)
 		}
 	}
 }
@@ -417,14 +413,14 @@ func TestIngestCall_AfterCloseCountsWrittenRowsOnly(t *testing.T) {
 // TestIngestCall_ReadsOpenPeriodsBeforeTheWrite: as for the other doors, the
 // read comes first, and a failed read writes nothing.
 //
-// Mutation checks: read the periods after IngestCallResolvingHeld → the
+// Mutation checks: read the periods after the store's IngestCall → the
 // order test fails; ignore the read error → the call is written.
 func TestIngestCall_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	ts := opApr.AddDate(0, 0, 20)
 	in := CallInput{CustomerID: "cus_1", MeterID: "mtr_1", Events: []CallEvent{{Quantity: dec(1), IdempotencyKey: "o:input", Timestamp: &ts}}}
 
 	log := &stepLog{}
-	svc := NewService(&callOrderStore{heldMemStore: &heldMemStore{memStore: newMemStore()}, log: log})
+	svc := NewService(orderStore{newMemStore(), log})
 	svc.SetOpenPeriodReader(&orderReader{log: log})
 	if _, err := svc.IngestCall(context.Background(), "t1", in); err != nil {
 		t.Fatalf("ingest call: %v", err)
@@ -434,7 +430,7 @@ func TestIngestCall_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	}
 
 	log = &stepLog{}
-	svc = NewService(&callOrderStore{heldMemStore: &heldMemStore{memStore: newMemStore()}, log: log})
+	svc = NewService(orderStore{newMemStore(), log})
 	svc.SetOpenPeriodReader(&orderReader{log: log, err: errLookupInfra})
 	if _, err := svc.IngestCall(context.Background(), "t1", in); !errors.Is(err, errs.ErrUnavailable) {
 		t.Fatalf("ingest call with a failed read: %v, want errs.ErrUnavailable", err)
@@ -442,39 +438,6 @@ func TestIngestCall_ReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	if strings.Contains(strings.Join(log.steps, " "), "write") {
 		t.Errorf("call order = %v, want no write after a failed read", log.steps)
 	}
-}
-
-// callOrderStore logs IngestCallResolvingHeld.
-type callOrderStore struct {
-	*heldMemStore
-	log *stepLog
-}
-
-func (s *callOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
-	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
-}
-
-// heldOrderStore logs every write of the held store's ingest doors and of
-// the plain ones.
-type heldOrderStore struct {
-	*heldMemStore
-	log *stepLog
-}
-
-func (s *heldOrderStore) IngestAudited(ctx context.Context, tenantID string, e domain.UsageEvent, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error) {
-	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestAudited(ctx, tenantID, e, emit)
-}
-
-func (s *heldOrderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error) {
-	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestBatch(ctx, tenantID, events)
-}
-
-func (s *heldOrderStore) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
-	s.log.steps = append(s.log.steps, "write")
-	return s.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
 }
 
 // TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite: at every door the
@@ -515,7 +478,7 @@ func TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 	for name, run := range doors {
 		t.Run(name, func(t *testing.T) {
 			log := &stepLog{}
-			svc := NewService(&heldOrderStore{heldMemStore: &heldMemStore{memStore: newMemStore()}, log: log})
+			svc := NewService(orderStore{newMemStore(), log})
 			svc.SetOpenPeriodReader(&orderReader{log: log})
 			flagged, err := run(svc)
 			if err != nil {

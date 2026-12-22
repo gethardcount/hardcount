@@ -14,9 +14,7 @@ Back to the [runbook index](index.md).
 | The invoice is built | `hardcount_usage_unpriced_quantity_total{mode}` rises, and the server logs a WARN `cycle: usage matched no price of its plan — not billed` |
 
 - The answer is the API's response to the request that sent the event. A
-  batch, a LiteLLM delivery and a release of
-  [held usage](../../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)
-  carry a `no_price` count instead.
+  batch and a LiteLLM delivery carry a `no_price` count instead.
 - Usage of a meter the plan has no price for at all is `not_on_plan`. The
   invoice-time WARN and counter leave it out, and so does the customer
   usage call. Home's card lists it. The Fix below applies to it too: find its events with the

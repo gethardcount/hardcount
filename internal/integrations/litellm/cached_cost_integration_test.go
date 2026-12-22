@@ -51,7 +51,7 @@ func TestSpend_CachedCallCostOnRealStore(t *testing.T) {
 	}
 
 	svc := usage.NewService(store)
-	h := New(customer.NewPostgresStore(db), pricing.NewService(prices), svc, svc)
+	h := New(customer.NewPostgresStore(db), pricing.NewService(prices), svc)
 	stamped := func(t *testing.T, id string) (int64, map[string]string) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)

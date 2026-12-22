@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
-
-	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // The litellm-1.83.9-mock-anthropic-*.json records were built by LiteLLM
@@ -92,15 +90,6 @@ func TestMapPayload_CacheWriteSplit(t *testing.T) {
 			t.Errorf("%s model = %v", tt, e.Dimensions["model"])
 		}
 	}
-	// The pre-split mapping of the same call, for a replay of a call first
-	// recorded before the fix: input carries the writes, no write events.
-	wantLegacy := map[string]int64{TokenTypeInput: 101000, TokenTypeOutput: 500}
-	if got := quantities(t, m.Legacy); !sameQuantities(got, wantLegacy) {
-		t.Fatalf("legacy events = %v, want %v", got, wantLegacy)
-	}
-	if m.LegacyKey != p.ID+":"+TokenTypeInput {
-		t.Fatalf("legacy key = %q, want the call's input key", m.LegacyKey)
-	}
 }
 
 // Cache reads and cache writes split off the same prompt: every token is in
@@ -123,29 +112,44 @@ func TestMapPayload_CacheWriteSplitWithCacheRead(t *testing.T) {
 	if got := quantities(t, m.Events); !sameQuantities(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
-	wantLegacy := map[string]int64{TokenTypeInput: 8000, TokenTypeCacheRead: 2000, TokenTypeOutput: 50}
-	if got := quantities(t, m.Legacy); !sameQuantities(got, wantLegacy) {
-		t.Fatalf("legacy = %v, want %v", got, wantLegacy)
-	}
 }
 
-// A call whose cache writes are its whole prompt still carries an input
-// event (quantity 0): that key is the claim a replay of a pre-split record
-// collides with (see usage.PostgresStore.IngestCallResolvingHeld).
-func TestMapPayload_CacheWriteSplitKeepsAZeroInput(t *testing.T) {
-	five, one := int64(3000), int64(0)
-	p := StandardLoggingPayload{
-		ID: "rw0", CallType: "acompletion", EndUser: "cus_x", Model: "claude-sonnet-4-5", CustomLLMProvider: "anthropic",
-		Usage: &Usage{PromptTokens: 3000, CompletionTokens: 5, CacheCreationInputTokens: 3000,
-			PromptTokensDetails: &PromptTokensDetails{CacheCreationTokenDetails: &CacheCreationTokenDetails{Ephemeral5mInputTokens: &five, Ephemeral1hInputTokens: &one}}},
-	}
-	m, err := MapPayload(p)
-	if err != nil {
-		t.Fatalf("map: %v", err)
-	}
-	want := map[string]int64{TokenTypeInput: 0, TokenTypeCacheWrite5m: 3000, TokenTypeOutput: 5}
-	if got := quantities(t, m.Events); !sameQuantities(got, want) {
-		t.Fatalf("events = %v, want %v", got, want)
+// Every call has an input event, whose key all records of the call share, even
+// when no token of its prompt was fresh. A malformed negative prompt counts as
+// 0: written as it is, a key that may only send usage would lose the whole
+// call, and any other key would store a correction nobody sent.
+// Mutation-verify: emit the input event only above 0 → the first two cases
+// lose it; drop max(…, 0) → input -40.
+func TestMapPayload_InputEventIsAlwaysThere(t *testing.T) {
+	five := int64(3000)
+	for name, tc := range map[string]struct {
+		usage Usage
+		want  map[string]int64
+	}{
+		"the prompt is all cache writes": {
+			Usage{PromptTokens: 3000, CompletionTokens: 5, CacheCreationInputTokens: 3000,
+				PromptTokensDetails: &PromptTokensDetails{CacheCreationTokenDetails: &CacheCreationTokenDetails{Ephemeral5mInputTokens: &five}}},
+			map[string]int64{TokenTypeInput: 0, TokenTypeCacheWrite5m: 3000, TokenTypeOutput: 5},
+		},
+		"the prompt is all cache reads": {
+			Usage{PromptTokens: 3000, CompletionTokens: 5, CacheReadInputTokens: 3000},
+			map[string]int64{TokenTypeInput: 0, TokenTypeCacheRead: 3000, TokenTypeOutput: 5},
+		},
+		"a negative prompt": {
+			Usage{PromptTokens: -40, CompletionTokens: 5},
+			map[string]int64{TokenTypeInput: 0, TokenTypeOutput: 5},
+		},
+	} {
+		u := tc.usage
+		m, err := MapPayload(StandardLoggingPayload{
+			ID: "rw0", CallType: "acompletion", EndUser: "cus_x", Model: "claude-sonnet-4-5", CustomLLMProvider: "anthropic", Usage: &u,
+		})
+		if err != nil {
+			t.Fatalf("%s: map: %v", name, err)
+		}
+		if got := quantities(t, m.Events); !sameQuantities(got, tc.want) || m.Events[0].IdempotencyKey != "rw0:input" {
+			t.Errorf("%s: events = %v, first key %q; want %v, rw0:input first", name, got, m.Events[0].IdempotencyKey, tc.want)
+		}
 	}
 }
 
@@ -229,10 +233,7 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 				t.Fatalf("map: %v", err)
 			}
 			if got := quantities(t, m.Events); !sameQuantities(got, tc.want) {
-				t.Fatalf("events = %v, want %v (the pre-split mapping)", got, tc.want)
-			}
-			if m.Legacy != nil {
-				t.Fatalf("legacy = %v, want nil: the fallback IS the old mapping", m.Legacy)
+				t.Fatalf("events = %v, want %v (the writes inside the input)", got, tc.want)
 			}
 			if d := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues(p.CustomLLMProvider, tc.reason)) - before; d != 1 {
 				t.Fatalf("hardcount_litellm_cache_write_unsplit_total{%s,%s} moved by %v, want 1", p.CustomLLMProvider, tc.reason, d)
@@ -241,16 +242,7 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 	}
 }
 
-// A call with no cache writes is unchanged, and an unknown provider does not
-// become a metric label.
-func TestMapPayload_NoCacheWritesUnchanged(t *testing.T) {
-	m, err := MapPayload(spendPayload("plain"))
-	if err != nil {
-		t.Fatalf("map: %v", err)
-	}
-	if m.Legacy != nil || m.LegacyKey != "" {
-		t.Fatalf("legacy mapping set for a call without cache writes: %+v", m)
-	}
+func TestMetricProvider_UnknownIsOther(t *testing.T) {
 	if metricProvider("evil-é-provider") != "other" {
 		t.Fatal("an unknown provider must fold into other")
 	}
@@ -323,30 +315,5 @@ func TestMapPayload_FailureSkipped(t *testing.T) {
 	anon.User, anon.EndUser = "", ""
 	if m, err := MapPayload(anon); err != nil || m.Skip != SkipFailure {
 		t.Fatalf("failure with no user: skip %q, err %v; want SkipFailure and no error", m.Skip, err)
-	}
-}
-
-// ReleaseHeld finds a held cache-write row's input row from its key alone
-// (usage.CallInputKey), so it must agree with the keys this mapper writes:
-// every write row maps to the call's input key, no other row does.
-func TestCallInputKey_MatchesMapperKeys(t *testing.T) {
-	for _, p := range []StandardLoggingPayload{
-		mockAnthropicRecord(t, "cache-write-5m-1h"),
-		openaiCall("resp_1", 12_000, 4_000, ptr(3_000), ptr(4_000), 500),
-	} {
-		m, err := MapPayload(p)
-		if err != nil {
-			t.Fatalf("map: %v", err)
-		}
-		roles := byRole(t, m.Events)
-		inputKey := roles[TokenTypeInput].IdempotencyKey
-		for tt, e := range roles {
-			got, ok := usage.CallInputKey(e.IdempotencyKey)
-			isWrite := tt == TokenTypeCacheWrite5m || tt == TokenTypeCacheWrite1h ||
-				tt == TokenTypeCacheWrite30m || tt == TokenTypeCacheWrite12h
-			if ok != isWrite || (isWrite && got != inputKey) {
-				t.Errorf("CallInputKey(%q) = %q, %v; want %q, %v", e.IdempotencyKey, got, ok, inputKey, isWrite)
-			}
-		}
 	}
 }

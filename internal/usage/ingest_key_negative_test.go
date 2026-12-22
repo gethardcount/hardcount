@@ -56,7 +56,7 @@ func TestNegativeQuantity_OnlyASecretKeyOrASessionMaySendOne(t *testing.T) {
 			})
 		}
 		t.Run(c.name+"/litellm", func(t *testing.T) {
-			svc := NewService(&heldMemStore{memStore: newMemStore()})
+			svc := NewService(newMemStore())
 			_, err := svc.IngestCall(auth.WithCaller(testMode(), c.caller), "t1", CallInput{
 				CustomerID: "cus_1", MeterID: "mtr_1", Events: []CallEvent{{Quantity: dec(-1), IdempotencyKey: "c:input"}},
 			})

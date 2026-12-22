@@ -464,13 +464,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"api key revoke [path key]", "DELETE", at("/v1/api-keys/%s", func(f scopeRefs) string { return f.apiKey }), none, 404, "", 0},
 	}
 
-	// holdsUnknown names the cases whose door keeps an unknown reference
-	// instead of refusing it: LiteLLM holds a row for a `user` it cannot
-	// resolve in the caller's tenant and mode (#1044, ADR-122). For those,
-	// the held row is the expected write; every other table must still be
-	// untouched, so the foreign customer is never resolved or billed.
-	holdsUnknown := map[string]bool{"litellm spend [user]": true}
-	refuse := func(t *testing.T, method, path, auth string, body any, ids []string, status int, message string, holds bool) {
+	refuse := func(t *testing.T, method, path, auth string, body any, ids []string, status int, message string) {
 		t.Helper()
 		before := snapshot(ids)
 		code, out := call(method, path, auth, body)
@@ -481,18 +475,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			t.Errorf("error message = %q, want it to contain %q", errMessage(out), message)
 		}
 		diff := changed(before, snapshot(ids))
-		if holds {
-			var rest []string
-			for _, d := range strings.Split(diff, "; ") {
-				if d != "" && !strings.HasPrefix(d, "usage_held_events ") {
-					rest = append(rest, d)
-				}
-			}
-			if !strings.Contains(diff, "usage_held_events ") {
-				t.Errorf("the unknown reference was not held: %v", out)
-			}
-			diff = strings.Join(rest, "; ")
-		}
 		if diff != "" {
 			t.Errorf("a refused request changed the database: %s", diff)
 		}
@@ -500,7 +482,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 	for _, c := range cases {
 		for _, f := range foreign {
 			t.Run(c.name+"/"+f.name, func(t *testing.T) {
-				refuse(t, c.method, c.path(own, f.refs), aLive, c.body(own, f.refs), f.refs.ids(), c.refused, c.message, holdsUnknown[c.name])
+				refuse(t, c.method, c.path(own, f.refs), aLive, c.body(own, f.refs), f.refs.ids(), c.refused, c.message)
 			})
 		}
 		if c.control != 0 {
@@ -571,7 +553,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		for _, f := range foreign {
 			t.Run(f.name, func(t *testing.T) {
 				stripeCalls = 0
-				refuse(t, "POST", "/v1/customers/"+f.refs.cus+"/payment-methods/setup-session", aLive, map[string]any{}, f.refs.ids(), 404, "", false)
+				refuse(t, "POST", "/v1/customers/"+f.refs.cus+"/payment-methods/setup-session", aLive, map[string]any{}, f.refs.ids(), 404, "")
 				if stripeCalls != 0 {
 					t.Errorf("made %d Stripe call(s) for a customer outside the caller's tenant and mode, want 0", stripeCalls)
 				}

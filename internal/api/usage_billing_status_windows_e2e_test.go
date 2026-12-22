@@ -1,36 +1,11 @@
 package api
 
-import (
-	"testing"
-
-	"github.com/gethardcount/hardcount/internal/domain"
-)
+import "testing"
 
 // billing_status follows the windows the close bills a meter's usage over,
 // not only the period: a window starts when the subscription's plan did, and
 // an instant of a meter is billed by one plan only. Each test checks the
 // answers against the invoices the close builds.
-
-// TestBillingStatus_HeldReleaseCountsTheUnbilledMetric: rows the held-usage
-// release writes with a billing_status are counted in
-// hardcount_usage_unbilled_total, as every other written row is (origin
-// backfill, as the release writes them).
-//
-// Mutation check: drop the count from Release → the counter does not move.
-func TestBillingStatus_HeldReleaseCountsTheUnbilledMetric(t *testing.T) {
-	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
-	tokens := r.newMeter("tokens")
-	plan := r.planPricing("plan_held_metric", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "gpt-4o", "token_type": "input"}})
-	r.newSub(plan, lagP0)
-	n0 := unbilledCount(t, "no_price", string(domain.UsageOriginBackfill))
-	out := r.heldRelease(lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 4))
-	if count(out, "no_price") != 1 {
-		t.Fatalf("release answer = %v, want no_price 1", out)
-	}
-	if got := unbilledCount(t, "no_price", string(domain.UsageOriginBackfill)) - n0; got != 1 {
-		t.Errorf("%s{reason=no_price,origin=backfill} moved by %v, want 1", unbilledMetric, got)
-	}
-}
 
 // TestBillingStatus_OutsideSubscription_StaysTrueWhenAPlanStartsThatDay: an
 // event answered outside_subscription at 09:00 on day D stays unbilled when

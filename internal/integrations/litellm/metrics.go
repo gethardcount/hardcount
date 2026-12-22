@@ -15,7 +15,29 @@ var cacheWriteUnsplit *prometheus.CounterVec
 // or "failure", never a free string from the payload, so it is bounded.
 var skippedWithTokens *prometheus.CounterVec
 
+// refusedCalls counts calls Hardcount refused inside a 200 (logRefused), by
+// reason.
+var refusedCalls *prometheus.CounterVec
+
+// The reasons of refusedCalls.
+const (
+	refusedCustomerNotFound = "customer_not_found"
+	refusedMeterNotFound    = "meter_not_found"
+	refusedNoCustomer       = "no_customer"
+	refusedInvalid          = "invalid"
+)
+
 func init() {
+	refusedCalls = register(prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "hardcount_litellm_refused_calls_total",
+		Help: "LiteLLM calls Hardcount refused and did not store, in a batch it answered 200. reason: customer_not_found, meter_not_found, no_customer (the record names none) or invalid. A resend is counted again.",
+	}, []string{"reason"}))
+	// Each reason starts at 0: a series born at 1 has no earlier sample, so
+	// increase() would miss the first refused call after a restart.
+	for _, r := range []string{refusedCustomerNotFound, refusedMeterNotFound, refusedNoCustomer, refusedInvalid} {
+		refusedCalls.WithLabelValues(r)
+	}
+
 	skippedWithTokens = register(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_skipped_with_tokens_total",
 		Help: "LiteLLM records Hardcount skipped that carry tokens: a call type it does not bill (call_type is LiteLLM's), or a failed call with tokens or a cost (call_type failure).",

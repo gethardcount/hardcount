@@ -356,11 +356,14 @@ func (s *PostgresStore) CustomerProviderCost(ctx context.Context, tenantID, cust
 
 	// Unresolved = costable-but-unmatched: source is NULL AND no stamp.
 	// ('not_applicable' rows are excluded by the source IS NULL predicate.)
+	// A row of 0 costs 0 at any rate, so it needs none: a LiteLLM call whose
+	// whole prompt was cached has an input row of 0.
 	err = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM usage_events
 		WHERE tenant_id = $1 AND customer_id = $2
 		  AND timestamp >= $3 AND timestamp < $4
 		  AND provider_cost_micros IS NULL AND provider_cost_source IS NULL
+		  AND quantity <> 0
 	`, tenantID, customerID, from, to).Scan(&unresolvedEvents)
 	if err != nil {
 		return nil, 0, err

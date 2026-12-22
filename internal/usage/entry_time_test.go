@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -26,27 +25,15 @@ func (c *usageSteppingClock) Now(ctx context.Context) time.Time {
 	return c.at
 }
 
-// releaseSpy records the NotAfter a held release hands the store: the
-// release's instant.
-type releaseSpy struct {
-	*heldMemStore
-	notAfter []time.Time
-}
-
-func (r *releaseSpy) ReleaseHeld(ctx context.Context, tenantID string, in ReleaseHeldInput, emit func(*sql.Tx, ReleaseHeldResult) error) (ReleaseHeldResult, error) {
-	r.notAfter = append(r.notAfter, in.NotAfter)
-	return r.heldMemStore.ReleaseHeld(ctx, tenantID, in, emit)
-}
-
 // callSpy records the events a LiteLLM call hands the store.
 type callSpy struct {
-	*heldMemStore
+	*memStore
 	events []domain.UsageEvent
 }
 
-func (c *callSpy) IngestCallResolvingHeld(ctx context.Context, tenantID string, call StoreCall) (CallResult, error) {
-	c.events = append(c.events, call.Events...)
-	return c.heldMemStore.IngestCallResolvingHeld(ctx, tenantID, call)
+func (c *callSpy) IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error) {
+	c.events = append(c.events, events...)
+	return c.memStore.IngestCall(ctx, tenantID, events)
 }
 
 // Every ingest entry runs on the instant bound above the service, as the API
@@ -82,7 +69,7 @@ func TestUsageEntries_StampOneInstant(t *testing.T) {
 			}
 		})
 		t.Run("IngestCall: one instant for the call's events, from "+base.name, func(t *testing.T) {
-			store := &callSpy{heldMemStore: &heldMemStore{memStore: newMemStore()}}
+			store := &callSpy{memStore: newMemStore()}
 			svc, server := setup(store)
 			ev := func(key string) CallEvent { return CallEvent{Quantity: dec(1), IdempotencyKey: key} }
 			if _, err := svc.IngestCall(base.ctx(), "t1", CallInput{
@@ -103,20 +90,6 @@ func TestUsageEntries_StampOneInstant(t *testing.T) {
 				t.Errorf("%d server reads; want %d for the call", server.reads, base.serverReads)
 			}
 		})
-	}
-}
-
-// A held release runs on the request's instant: rows stamped after it stay
-// held.
-func TestRelease_NotAfterIsTheBoundInstant(t *testing.T) {
-	at := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
-	store := &releaseSpy{heldMemStore: &heldMemStore{memStore: newMemStore()}}
-	svc := NewService(store)
-	if _, err := svc.Release(clock.WithEffectiveNow(testMode(), at), "t1", ReleaseInput{ExternalCustomerID: "ext_n", CustomerID: "cus_n", MeterIDs: map[string]string{"tokens": "mtr_1"}}); err != nil {
-		t.Fatalf("Release: %v", err)
-	}
-	if len(store.notAfter) != 1 || !store.notAfter[0].Equal(at) {
-		t.Errorf("not after %v; want %v", store.notAfter, at)
 	}
 }
 

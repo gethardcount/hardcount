@@ -3,7 +3,6 @@ package litellm
 import (
 	"bufio"
 	"encoding/json"
-	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -335,7 +334,7 @@ func TestMapPayload_KeyShape(t *testing.T) {
 	t.Run("the longest id kept as is still fits the longest role", func(t *testing.T) {
 		// 255 characters less ":cache_write_5m" is the longest id kept as
 		// is; one more character and it is hashed. Either way every key of a
-		// call with both cache-write roles fits, so HoldCall accepts it.
+		// call with both cache-write roles fits, so its rows are stored.
 		rec := proxyRecord(t, "messages-split")
 		limit := domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
 		for _, n := range []int{limit, limit + 1} {
@@ -486,13 +485,9 @@ func TestMapPayload_ProxyFixtures(t *testing.T) {
 // /v1/messages call and a gpt-image-1 call. The Messages call bills five
 // events; the image call is skipped, and the WARN names its call type.
 func TestSpend_SkippedRecordWithTokensIsLogged(t *testing.T) {
-	var logs strings.Builder
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
+	logs := captureWarnings(t)
 	ing := &fakeIngester{}
-	h := New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{})
+	h := New(fakeCustomers{}, fakeMeters{}, ing)
 	code, body := postSpend(t, h, proxyRecord(t, "messages-split"), proxyRecord(t, "image-generation"))
 	if code != http.StatusOK {
 		t.Fatalf("status %d body %s", code, body)

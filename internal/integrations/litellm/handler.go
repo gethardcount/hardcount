@@ -35,23 +35,10 @@ type MeterLookup interface {
 
 // Ingester is the narrow surface the adapter calls to write one call's
 // events, once its customer and meter are found. Implemented by
-// *usage.Service. It writes the call in one transaction
-// (usage.PostgresStore.IngestCallResolvingHeld). Held usage is a call kept
-// unbilled in usage_held_events because its customer or meter did not exist
-// when it arrived. So:
-//   - a key held and then discarded by an operator is not written;
-//   - a key still held is written, and its held row is marked released;
-//   - a call first stored before cache writes were split off input is
-//     written in that earlier shape again.
+// *usage.Service. It writes the call whole, or nothing of it when the call
+// is already stored.
 type Ingester interface {
 	IngestCall(ctx context.Context, tenantID string, in usage.CallInput) (usage.CallResult, error)
-}
-
-// Holder keeps a call whose customer or meter does not exist yet as held
-// usage, in one transaction, so it is not lost. Implemented by
-// *usage.Service. A key already held is counted as deduplicated.
-type Holder interface {
-	HoldCall(ctx context.Context, tenantID string, in usage.HoldCallInput) (usage.CallResult, error)
 }
 
 // Handler exposes POST /v1/integrations/litellm/spend. Auth is a Bearer
@@ -62,17 +49,15 @@ type Handler struct {
 	customers CustomerLookup
 	meters    MeterLookup
 	ingester  Ingester
-	holder    Holder
 }
 
-// New constructs the LiteLLM adapter handler. All four deps are
+// New constructs the LiteLLM adapter handler. All three deps are
 // required — adapter does no useful work without persistence.
-func New(customers CustomerLookup, meters MeterLookup, ingester Ingester, holder Holder) *Handler {
+func New(customers CustomerLookup, meters MeterLookup, ingester Ingester) *Handler {
 	return &Handler{
 		customers: customers,
 		meters:    meters,
 		ingester:  ingester,
-		holder:    holder,
 	}
 }
 
@@ -90,7 +75,7 @@ func (h *Handler) Routes() chi.Router {
 // the existing /v1/usage-events/batch response so partners using
 // both surfaces see one shape:
 //
-//	{ "accepted": N, "deduplicated": D, "held": H, "skipped": M, "cache_hits": C,
+//	{ "accepted": N, "deduplicated": D, "skipped": M, "cache_hits": C,
 //	  "after_close": A, "no_price": P, "not_on_plan": O, "outside_subscription": S,
 //	  "errors": [{ "id": "...", "error": "..." }] }
 //
@@ -99,14 +84,8 @@ func (h *Handler) Routes() chi.Router {
 // answer them with (usage open_period.go). They are stored all the same. A
 // replay never counts.
 //
-// held counts rows whose customer or meter does not exist yet. They are
-// kept in usage_held_events, not billed, and shown to the operator, who
-// releases them once the customer or meter exists. They are not errors[]:
-// LiteLLM reads a 200 as delivered, so a row listed there is never sent
-// again.
-//
-// accepted counts rows the store newly recorded. deduplicated counts rows
-// it already had, or already held: a success, since LiteLLM sending a batch
+// accepted counts rows the store newly recorded. deduplicated counts the
+// rows of calls it already had: a success, since LiteLLM sending a batch
 // again is normal, but not new usage. The two are kept apart so an operator
 // reconciling spend can tell a resend from new usage: a pure resend
 // reports no accepted rows.
@@ -119,15 +98,15 @@ func (h *Handler) Routes() chi.Router {
 type SpendResponse struct {
 	Accepted     int `json:"accepted"`
 	Deduplicated int `json:"deduplicated"`
-	Held         int `json:"held"`
 	Skipped      int `json:"skipped"`
 	CacheHits    int `json:"cache_hits"`
 	usage.UnbilledCounts
 	Errors []SpendRowError `json:"errors,omitempty"`
 }
 
-// SpendRowError carries the per-payload reason a particular row was
-// rejected. The adapter is intentionally permissive — one bad row
+// SpendRowError is one call Hardcount refused and did not store, and why: its
+// customer or the tokens meter does not exist, or the record is not valid
+// (logRefused). The adapter is intentionally permissive — one bad row
 // doesn't fail the whole batch. A per-row errors[] entry inside a 200
 // keeps the rest of the batch: LiteLLM reads any 2xx as delivered.
 // LiteLLM 1.83.9 never sends a batch again once Hardcount has answered;
@@ -149,17 +128,16 @@ type SpendRowError struct {
 //  1. Decode body; normalize every shape to []StandardLoggingPayload
 //  2. For each payload: MapPayload → the call's events, or a skip
 //  3. Resolve external_customer_id + event_name once for the call
-//  4. Write the call in one transaction (usage.Service.IngestCall, or
-//     HoldCall when the customer or meter does not exist yet), idempotent
-//     via the usage_events UNIQUE (tenant_id, livemode, idempotency_key) —
-//     tenant-wide, NOT per customer/meter, which is why the mapper
-//     suffixes the key per token type
-//  5. Tally accepted / deduplicated / held / skipped / errors; return 200
+//  4. Write the call in one transaction (usage.Service.IngestCall),
+//     idempotent via the usage_events UNIQUE (tenant_id, livemode,
+//     idempotency_key) — tenant-wide, NOT per customer/meter, which is why
+//     the mapper suffixes the key per token type
+//  5. Tally accepted / deduplicated / skipped / errors; return 200
 //
 // The status code answers one question: did Hardcount reach a verdict on
-// this batch? A verdict on one row stays 200, counted in held, errors[] or
-// deduplicated: a customer or meter that does not exist yet (the row is
-// held), a payload that fails validation, a row the store already has. So
+// this batch? A verdict on one call stays 200, counted in errors[] or
+// deduplicated: a customer or meter that does not exist, a payload that
+// fails validation, a call the store already has. So
 // one misconfigured call never fails the batch, and never makes LiteLLM
 // send it again.
 //
@@ -207,10 +185,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	for _, payload := range body {
 		m, err := MapPayload(payload)
 		if err != nil {
-			resp.Errors = append(resp.Errors, SpendRowError{
-				ID:    payload.ID,
-				Error: err.Error(),
-			})
+			logRefused(ctx, payload, err)
+			resp.Errors = append(resp.Errors, SpendRowError{ID: payload.ID, Error: err.Error()})
 			continue
 		}
 		if m.Skip == SkipCacheHit {
@@ -227,14 +203,10 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		res, err := h.persist(ctx, tenantID, m)
 		switch {
 		case err == nil:
-			if res.held {
-				resp.Held += res.Inserted
-			} else {
-				resp.Accepted += res.Inserted
-				resp.UnbilledCounts = resp.Plus(res.Unbilled)
-			}
-			// Rows the store already had, or already held: a success, but
-			// not new usage, so not counted as accepted.
+			resp.Accepted += res.Inserted
+			resp.UnbilledCounts = resp.Plus(res.Unbilled)
+			// A call the store already had: a success, but not new usage,
+			// so not counted as accepted.
 			resp.Deduplicated += res.Deduplicated
 		case errors.Is(err, errs.ErrUnavailable):
 			// No verdict: stop the whole batch, so LiteLLM sends it again.
@@ -243,105 +215,100 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 			respond.FromError(w, r, fmt.Errorf("batch aborted after %d accepted and %d deduplicated: %w", resp.Accepted, resp.Deduplicated, err), "usage_event")
 			return
 		default:
-			resp.Errors = append(resp.Errors, SpendRowError{
-				ID:    payload.ID,
-				Error: err.Error(),
-			})
+			logRefused(ctx, payload, err)
+			resp.Errors = append(resp.Errors, SpendRowError{ID: payload.ID, Error: err.Error()})
 		}
 	}
 
-	if len(resp.Errors) > 0 || resp.Held > 0 {
-		slog.WarnContext(r.Context(), "litellm spend: rows held or refused",
-			"tenant_id", tenantID,
-			"accepted", resp.Accepted,
-			"deduplicated", resp.Deduplicated,
-			"held", resp.Held,
-			"skipped", resp.Skipped,
-			"errors", len(resp.Errors),
-		)
-	}
 	respond.JSON(w, r, http.StatusOK, resp)
 }
 
-// callOutcome is what persist did with one call.
-type callOutcome struct {
-	usage.CallResult
-	// held is true when the call's rows were held, not ingested.
-	held bool
-}
+// unknownError is the refusal of a call that names something Hardcount does
+// not have: reason is its label on refusedCalls.
+type unknownError struct{ reason, message string }
+
+func (e *unknownError) Error() string { return e.message }
 
 // persist resolves the call's customer and meter once and writes all its
 // events in one transaction. Every event of a call has the same customer
-// and the same `tokens` meter, so a call is ingested whole or held whole.
-// It classifies every error into a VERDICT (returned as a per-row error:
-// a validation failure) or a NON-VERDICT (storeUnavailable: the store could
-// not be reached or could not commit). Both lookup stores return
-// errs.ErrNotFound only on sql.ErrNoRows and the driver's error otherwise,
-// so a database failure is never taken for a customer that does not exist.
-func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (callOutcome, error) {
+// and the same `tokens` meter.
+// It classifies every error into a VERDICT (returned as a per-row error: an
+// unknown customer or meter, or a validation failure) or a NON-VERDICT
+// (storeUnavailable: the store could not be reached or could not commit).
+// Both lookup stores return errs.ErrNotFound only on sql.ErrNoRows and the
+// driver's error otherwise, so a database failure is never taken for a
+// customer that does not exist.
+func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usage.CallResult, error) {
 	first := m.Events[0]
 	cust, err := h.customers.GetByExternalID(ctx, tenantID, first.ExternalCustomerID)
+	if errors.Is(err, errs.ErrNotFound) {
+		return usage.CallResult{}, &unknownError{refusedCustomerNotFound, fmt.Sprintf("customer %q not found", first.ExternalCustomerID)}
+	}
 	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			return h.hold(ctx, tenantID, m, domain.HeldReasonCustomerNotFound)
-		}
-		return callOutcome{}, storeUnavailable("customer lookup", err)
+		return usage.CallResult{}, storeUnavailable("customer lookup", err)
 	}
 	meter, err := h.meters.GetMeterByEventName(ctx, tenantID, first.EventName)
+	if errors.Is(err, errs.ErrNotFound) {
+		return usage.CallResult{}, &unknownError{refusedMeterNotFound, fmt.Sprintf("meter %q not found", first.EventName)}
+	}
 	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			return h.hold(ctx, tenantID, m, domain.HeldReasonMeterNotFound)
-		}
-		return callOutcome{}, storeUnavailable("meter lookup", err)
+		return usage.CallResult{}, storeUnavailable("meter lookup", err)
 	}
 
 	res, err := h.ingester.IngestCall(ctx, tenantID, usage.CallInput{
 		CustomerID: cust.ID,
 		MeterID:    meter.ID,
 		Events:     callEvents(m.Events),
-		Legacy:     callEvents(m.Legacy),
-		LegacyKey:  m.LegacyKey,
 	})
-	if err != nil {
-		// Verdicts on the call itself stay per-row: a bad payload must
-		// never 503, or LiteLLM retries it until max_retries is spent.
-		// Classified on Kind sentinels only — a DomainError's Code is not
-		// a verdict signal (a future infra error carrying a code would be
-		// misfiled as per-row). A failed open-period read is
-		// neither, so it is a non-verdict: 503, nothing written.
-		if errors.Is(err, errs.ErrValidation) || errors.Is(err, errs.ErrNotFound) {
-			return callOutcome{}, err
-		}
-		return callOutcome{}, storeUnavailable("ingest", err)
+	// Verdicts on the call itself stay per-row: a bad payload must never
+	// 503, or LiteLLM retries it until max_retries is spent. Classified on
+	// Kind sentinels only — a DomainError's Code is not a verdict signal (a
+	// future infra error carrying a code would be misfiled as per-row). A
+	// failed open-period read is neither, so it is a non-verdict: 503,
+	// nothing written.
+	if err != nil && !errors.Is(err, errs.ErrValidation) && !errors.Is(err, errs.ErrNotFound) {
+		return usage.CallResult{}, storeUnavailable("ingest", err)
 	}
-	return callOutcome{CallResult: res}, nil
+	return res, err
 }
 
-// hold keeps a call whose customer or meter does not exist yet as held
-// usage. The rows keep their idempotency keys, so a release later writes
-// each at most once, and a LiteLLM resend of a call already held is counted
-// as deduplicated. A hold that cannot be written is a NON-verdict: 503, so
-// LiteLLM resends the batch rather than reading a 200 as delivered.
-func (h *Handler) hold(ctx context.Context, tenantID string, m Mapping, reason domain.HeldUsageReason) (callOutcome, error) {
-	first := m.Events[0]
-	res, err := h.holder.HoldCall(ctx, tenantID, usage.HoldCallInput{
-		Source:             domain.HeldUsageSourceLiteLLM,
-		ExternalCustomerID: first.ExternalCustomerID,
-		EventName:          first.EventName,
-		Reason:             reason,
-		Events:             callEvents(m.Events),
-		Legacy:             callEvents(m.Legacy),
-		LegacyKey:          m.LegacyKey,
-	})
+// logRefused counts one call Hardcount refused with a 200 and logs it.
+// LiteLLM never sends such a call again and Hardcount stores nothing of it,
+// so the line carries what it takes to send the call again by hand once its
+// cause is fixed (docs/ops/runbook/litellm-spend-gap.md): the counts as the
+// record gave them, and no prompt or answer text. A resend is counted again.
+func logRefused(ctx context.Context, p StandardLoggingPayload, err error) {
+	reason := refusedInvalid
+	var unknown *unknownError
 	switch {
-	case err == nil:
-		return callOutcome{CallResult: res, held: true}, nil
-	case errors.Is(err, errs.ErrValidation):
-		// The call itself is bad; holding it would only fail later.
-		return callOutcome{}, err
-	default:
-		return callOutcome{}, storeUnavailable("hold", err)
+	case errors.As(err, &unknown):
+		reason = unknown.reason
+	case errors.Is(err, ErrMissingUser):
+		reason = refusedNoCustomer
 	}
+	refusedCalls.WithLabelValues(reason).Inc()
+
+	attrs := []any{
+		"reason", reason, "error", err.Error(),
+		"external_customer_id", p.callerID(), "litellm_id", p.ID, "call_type", p.CallType,
+		"model", p.Model, "custom_llm_provider", p.CustomLLMProvider,
+		"team_id", p.Metadata["team_id"], "request_tags", p.Metadata["request_tags"],
+	}
+	if at := p.callTime(); at != nil {
+		attrs = append(attrs, "ended_at", *at)
+	}
+	if u := p.tokenUsage(); u != nil {
+		attrs = append(attrs, "prompt_tokens", u.PromptTokens, "completion_tokens", u.CompletionTokens,
+			"cache_read_tokens", u.cachedReadTokens(), "cache_write_tokens", u.cacheWriteTokens())
+		if d := u.PromptTokensDetails; d != nil && d.CacheCreationTokenDetails != nil {
+			for _, l := range d.CacheCreationTokenDetails.lifetimes() {
+				if l.n != nil {
+					attrs = append(attrs, l.tokenType+"_tokens", *l.n)
+				}
+			}
+		}
+	}
+	slog.WarnContext(ctx, "litellm: refused a call; it is not stored and not billed (hardcount_litellm_refused_calls_total)", attrs...)
 }
 
 // callEvents drops the per-event customer and meter, which persist resolved

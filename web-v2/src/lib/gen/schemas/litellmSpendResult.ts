@@ -22,14 +22,8 @@ import type { LitellmSpendResultErrorsItem } from './litellmSpendResultErrorsIte
 export interface LitellmSpendResult {
   /** Usage events newly recorded. */
   accepted: number;
-  /** Usage events already recorded, or already held, by an earlier delivery. */
+  /** Usage events of calls an earlier delivery already recorded. */
   deduplicated: number;
-  /**
-     * Usage events kept because their customer or meter does not
-     * exist yet. Not billed until released with
-     * `POST /v1/usage-events/held/release`.
-     */
-  held: number;
   /** Records that bill nothing - a call type Hardcount does not bill (even when it carries tokens), no token counts, a failed call (`status` `failure`) or a LiteLLM response-cache hit. */
   skipped: number;
   /** The LiteLLM response-cache hits among `skipped`. LiteLLM's own spend counts them as $0. */
@@ -59,9 +53,9 @@ export interface LitellmSpendResult {
      */
   outside_subscription: number;
   /**
-     * One entry per record that was not recorded. A record's events are
-     * recorded together or not at all. Absent when every record was
-     * recorded, held or skipped.
+     * One entry per record that was refused. Nothing of it is stored,
+     * and LiteLLM does not send it again. Absent when no record was
+     * refused.
      */
   errors?: LitellmSpendResultErrorsItem[];
 }

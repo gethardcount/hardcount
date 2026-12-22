@@ -79,8 +79,7 @@ func TestSpend_FullDefaultLiteLLMBatchIsAccepted(t *testing.T) {
 	}
 
 	ing := &fakeIngester{}
-	hold := &fakeHolder{}
-	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, hold), body)
+	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
@@ -88,11 +87,11 @@ func TestSpend_FullDefaultLiteLLMBatchIsAccepted(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode answer: %v", err)
 	}
-	if resp.Accepted != 2*records || len(resp.Errors) != 0 || resp.Skipped != 0 || resp.Held != 0 {
+	if resp.Accepted != 2*records || len(resp.Errors) != 0 || resp.Skipped != 0 {
 		t.Fatalf("answer %+v, want %d accepted (input and output per call) and no errors", resp, 2*records)
 	}
-	if ing.calls != records || hold.calls != 0 {
-		t.Fatalf("ingested %d calls and held %d, want %d ingested", ing.calls, hold.calls, records)
+	if ing.calls != records {
+		t.Fatalf("ingested %d calls, want %d", ing.calls, records)
 	}
 	seen := map[string]bool{}
 	for _, call := range ing.got {
@@ -116,8 +115,7 @@ func TestSpend_BodyOverTheCapIs413(t *testing.T) {
 	}
 
 	ing := &fakeIngester{}
-	hold := &fakeHolder{}
-	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, hold), body)
+	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), body)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413; body %s", rec.Code, rec.Body.String())
 	}
@@ -133,8 +131,8 @@ func TestSpend_BodyOverTheCapIs413(t *testing.T) {
 	if env.Error.Code != "batch_too_large" || !strings.Contains(env.Error.Message, "32 MB") || !strings.Contains(env.Error.Message, "not saved") {
 		t.Fatalf("error %+v, want code batch_too_large naming the 32 MB limit and that nothing was saved", env.Error)
 	}
-	if ing.calls != 0 || hold.calls != 0 {
-		t.Fatalf("ingested %d calls and held %d from a refused body, want none", ing.calls, hold.calls)
+	if ing.calls != 0 {
+		t.Fatalf("ingested %d calls from a refused body, want none", ing.calls)
 	}
 }
 

@@ -28,20 +28,13 @@ type Service struct {
 	// engine bills by.
 	clock clock.Clock
 	audit AuditEmitter
-	// held keeps usage rows that could not be ingested yet. Taken
-	// from the store when it implements HeldStore (PostgresStore does).
-	held HeldStore
 	// periods reads the customer's open periods, to answer an event with
 	// its billing_status; see SetOpenPeriodReader.
 	periods OpenPeriodReader
 }
 
 func NewService(store Store) *Service {
-	s := &Service{store: store, clock: clock.Real()}
-	if h, ok := store.(HeldStore); ok {
-		s.held = h
-	}
-	return s
+	return &Service{store: store, clock: clock.Real()}
 }
 
 // SetAuditLogger wires in-tx audit emission for BACKFILL. Live ingest stays
@@ -169,11 +162,12 @@ func CheckNoNUL(field, value string) error {
 // drift without letting events be parked in a future billing period.
 const usageFutureSkew = 5 * time.Minute
 
-// checkInput is checkEvent, plus the customer and the meter the event is
-// written for, which read no clock. It returns the input with its quantity as
-// it is recorded. The single, batch, backfill and LiteLLM doors' events pass
-// here; a held row has no customer or meter yet and passes checkEvent alone
-// (heldEvent).
+// checkInput is the checks every event passes at every door: it names a
+// customer and a meter, its key, dimensions and quantity can be stored, and a
+// negative quantity comes from a caller that may send one. It returns the
+// input with its quantity as it is recorded, and reads no clock. An empty key
+// is each door's to refuse: the HTTP doors require one (resolve), and
+// LiteLLM's are never empty (mapper.go).
 func checkInput(ctx context.Context, input IngestInput) (IngestInput, error) {
 	if strings.TrimSpace(input.CustomerID) == "" {
 		return input, errs.Required("customer_id")
@@ -181,47 +175,34 @@ func checkInput(ctx context.Context, input IngestInput) (IngestInput, error) {
 	if strings.TrimSpace(input.MeterID) == "" {
 		return input, errs.Required("meter_id")
 	}
-	q, err := checkEvent(ctx, input.IdempotencyKey, input.Dimensions, input.Quantity)
-	if err != nil {
-		return input, err
-	}
-	input.Quantity = q
-	return input, nil
-}
-
-// checkEvent is the checks every event passes at every door, held rows too:
-// its key, its dimensions and its quantity can be stored, and a negative
-// quantity comes from a caller that may send one. It returns the quantity as
-// it is recorded. An empty key is each door's to refuse: the HTTP doors
-// require one (resolve), and LiteLLM's are never empty (mapper.go).
-func checkEvent(ctx context.Context, key string, dims map[string]any, quantity decimal.Decimal) (decimal.Decimal, error) {
 	// A longer key could fail its unique index (Postgres caps a btree row near
 	// 2.7 KB) on every retry. 255 characters is at most 1,020 bytes.
-	if utf8.RuneCountInString(key) > domain.MaxIdempotencyKeyLen {
-		return quantity, errs.Invalid("idempotency_key", longKeyMessage)
+	if utf8.RuneCountInString(input.IdempotencyKey) > domain.MaxIdempotencyKeyLen {
+		return input, errs.Invalid("idempotency_key", longKeyMessage)
 	}
-	if err := CheckNoNUL("idempotency_key", key); err != nil {
-		return quantity, err
+	if err := CheckNoNUL("idempotency_key", input.IdempotencyKey); err != nil {
+		return input, err
 	}
-	if err := validateDimensions(dims); err != nil {
-		return quantity, err
+	if err := validateDimensions(input.Dimensions); err != nil {
+		return input, err
 	}
 	// A quantity of 0 stays 0: an event may record that a request happened
 	// with nothing to bill. Turning 0 into 1 would bill one unit for every
 	// such event. A missing quantity is refused at the HTTP doors
 	// (parseQuantity), so 0 here was sent as 0. A negative value is a
 	// correction, which only some callers may send (below).
-	q, err := checkQuantity(quantity)
+	q, err := checkQuantity(input.Quantity)
 	if err != nil {
-		return quantity, err
+		return input, err
 	}
 	// A correction lowers what the customer is billed, so only a caller that
 	// may move money sends one: a dashboard session or a secret key. A
 	// usage-only key cannot, nor can a caller of any other kind.
 	if c := auth.CallerOf(ctx); q.IsNegative() && !c.IsSession() && c.KeyType != auth.KeyTypeSecret {
-		return quantity, errs.Invalid("quantity", "quantity is negative, a correction, which a usage-only key cannot send: send corrections with a secret key")
+		return input, errs.Invalid("quantity", "quantity is negative, a correction, which a usage-only key cannot send: send corrections with a secret key")
 	}
-	return q, nil
+	input.Quantity = q
+	return input, nil
 }
 
 // checkQuantity refuses a quantity the NUMERIC(38,12) column cannot store
@@ -311,7 +292,7 @@ var lateUsageEvents *prometheus.CounterVec
 func init() {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_usage_late_event_total",
-		Help: "Usage events, other than backfills, whose timestamp was more than 24h before the request's instant when they arrived. An API event is counted when it is checked, before the write; a LiteLLM event after its call is written. Either way a resend counts again. Events left off an invoice are hardcount_usage_unbilled_total{reason=\"after_close\"}.",
+		Help: "Usage events, other than backfills, whose timestamp was more than 24h before the request's instant when they arrived. An event is counted when it is checked, before the write, and a resend counts again. Events left off an invoice are hardcount_usage_unbilled_total{reason=\"after_close\"}.",
 	}, []string{"origin"})
 	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
 		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
@@ -324,39 +305,13 @@ func init() {
 	}
 }
 
-// prepare composes the event's row without writing it (build), then
-// records the event as late if it is. Its caller has run checkInput. It is
-// split from ingest so BatchIngest can prepare every event first and then
-// write them all in one store transaction.
+// prepare composes the event's row without writing it. It resolves the
+// event's timestamp, refuses one more than usageFutureSkew after the
+// request's instant or before the year 1, and records the event if it is
+// late. Its caller has run checkInput. It is split from ingest so BatchIngest
+// can prepare every event first and then write them all in one store
+// transaction.
 func (s *Service) prepare(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, error) {
-	ev, late, err := s.build(ctx, tenantID, input, origin)
-	if err != nil {
-		return domain.UsageEvent{}, err
-	}
-	if late {
-		recordLate(ctx, ev)
-	}
-	return ev, nil
-}
-
-// recordLate counts and logs one late event (see lateUsageEvents).
-func recordLate(ctx context.Context, ev domain.UsageEvent) {
-	lateUsageEvents.WithLabelValues(string(ev.Origin)).Inc()
-	slog.WarnContext(ctx, "late usage event (>24h past) — may fall in an already-finalized period and go unbilled",
-		"customer_id", ev.CustomerID,
-		"meter_id", ev.MeterID,
-		"timestamp", ev.Timestamp,
-		"origin", string(ev.Origin),
-	)
-}
-
-// build is prepare without recording anything. Its caller has run
-// checkInput. build resolves the event's timestamp, refuses one more than
-// usageFutureSkew after the request's instant or before the year 1,
-// composes the row, and reports whether the row is late. A caller that
-// builds rows it may not write (IngestCall builds a call's two mappings and
-// writes one) records only the rows it wrote.
-func (s *Service) build(ctx context.Context, tenantID string, input IngestInput, origin domain.UsageEventOrigin) (domain.UsageEvent, bool, error) {
 	// "Now" is the instant ctx carries, the request's; with none, a read of
 	// the clock. An event with no timestamp lands at that time, and the
 	// future gate below compares against it.
@@ -369,12 +324,12 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 		// in a future billing period. Backfill applies its own stricter
 		// past-only gate before reaching here.
 		if input.Timestamp.After(now.Add(usageFutureSkew)) {
-			return domain.UsageEvent{}, false, errs.Invalid("timestamp", "must not be in the future")
+			return domain.UsageEvent{}, errs.Invalid("timestamp", "must not be in the future")
 		}
 		// Nor before year 1, which Postgres cannot store either: a LiteLLM
 		// endTime at or above 9.2e18 seconds converts to such a date on amd64.
 		if input.Timestamp.Year() < 1 {
-			return domain.UsageEvent{}, false, errs.Invalid("timestamp", "must not be before the year 1")
+			return domain.UsageEvent{}, errs.Invalid("timestamp", "must not be before the year 1")
 		}
 		ts = input.Timestamp.UTC()
 	}
@@ -390,10 +345,9 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 	// invoice. Hardcount does not refuse late events (refusing would break
 	// retries and stream pipelines) and does not move them onto a later
 	// invoice; it flags them (billing_status "after_close", open_period.go).
-	// The late flag below feeds a counter that is a proxy (see
-	// lateUsageEvents), not a report of missed events.
-	late := origin != domain.UsageOriginBackfill && ts.Before(now.Add(-24*time.Hour))
-	return domain.UsageEvent{
+	// The late count below is a proxy (see lateUsageEvents), not a report of
+	// missed events.
+	ev := domain.UsageEvent{
 		CustomerID:     input.CustomerID,
 		MeterID:        input.MeterID,
 		Quantity:       input.Quantity,
@@ -405,7 +359,22 @@ func (s *Service) build(ctx context.Context, tenantID string, input IngestInput,
 		// over the provider_cost_rates table. Nil leaves the table to price
 		// the event.
 		ProviderCostMicros: input.ObservedCostMicros,
-	}, late, nil
+	}
+	if origin != domain.UsageOriginBackfill && ts.Before(now.Add(-24*time.Hour)) {
+		recordLate(ctx, ev)
+	}
+	return ev, nil
+}
+
+// recordLate counts and logs one late event (see lateUsageEvents).
+func recordLate(ctx context.Context, ev domain.UsageEvent) {
+	lateUsageEvents.WithLabelValues(string(ev.Origin)).Inc()
+	slog.WarnContext(ctx, "late usage event (>24h past) — may fall in an already-finalized period and go unbilled",
+		"customer_id", ev.CustomerID,
+		"meter_id", ev.MeterID,
+		"timestamp", ev.Timestamp,
+		"origin", string(ev.Origin),
+	)
 }
 
 // BatchResult is what one batch wrote.

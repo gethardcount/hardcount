@@ -82,11 +82,11 @@ you bill real customers ([step 6](#6-stop-a-customer-whose-credit-has-run-out)).
    Then start the proxy with `DATABASE_URL=postgresql://…`, an empty Postgres
    database of its own. It makes its tables.
 
-Do steps 1 and 2 before LiteLLM sends its first call. Usage that arrives
-before the customer or the meter exists is held. Once released, usage for a
-customer created after the calls is usually not invoiced, because it
-predates the subscription
-([held usage](#usage-for-a-customer-hardcount-does-not-know-yet)).
+Do steps 1 and 2 before LiteLLM sends its first call. Hardcount refuses
+usage that arrives before the customer or the meter exists, and stores
+nothing of it. You can send it again later, but a plan does not bill calls
+from before it started
+([an unknown customer](#usage-for-a-customer-hardcount-does-not-know-yet)).
 
 ## 1. Load prices for your models
 
@@ -285,8 +285,8 @@ user, which is where Hardcount reads the customer. For Claude Code, set
 Without the header:
 
 - Claude Code calls arrive with Claude Code's own user ID (its
-  `metadata.user_id`, which includes the session) as the customer. Hardcount
-  holds them under that ID, so there is no customer to release them to.
+  `metadata.user_id`, which includes the session) as the customer. No
+  customer has that ID, so Hardcount refuses them.
 - A call with no customer at all is refused, as above.
 
 The client chooses this header, so whoever runs the client chooses the
@@ -453,7 +453,7 @@ Which customers are refused, and how far past zero one can go:
 | `HARDCOUNT_URL` | required | Your Hardcount address |
 | `HARDCOUNT_INGEST_KEY` | required | The usage-only key |
 | `HARDCOUNT_ON_ERROR` | `serve` | What a call gets when Hardcount cannot answer (`429`, `5xx`, no connection) and no recent answer is held: `serve` or `refuse`. Serving can cost you usage on credit the customer does not have. |
-| `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is held or lost, not billed. |
+| `HARDCOUNT_UNKNOWN_CUSTOMER` | `refuse` | A call with no customer, or one Hardcount does not know: `serve` or `refuse`. Such usage is refused, not billed. |
 | `HARDCOUNT_LAST_ANSWER_SECONDS` | `300` | Whole seconds, 0 to 3600. How old the last answer for a customer may be when Hardcount cannot answer. A customer last refused stays refused until then. |
 | `HARDCOUNT_TOP_UP_URL` | none | An `http://` or `https://` address in ASCII, with no spaces: your billing page, or the page where your app gives each customer their credit page. The `402` then reads `Top up at <address>.` Not one customer's credit page: every refused customer would see it. |
 
@@ -539,9 +539,10 @@ to the cache, so Hardcount takes those out of `input`.
 | `cache_write_12h` | OpenAI cache writes with the 12-hour lifetime, if any | `<call>:write_12h` |
 | `output` | `usage.completion_tokens` | `<call>:output` |
 
-The idempotency key is a unique ID for each event. If LiteLLM sends the same
-call again, Hardcount counts it once. Hardcount saves a call's events together, or
-none of them. Each event is dated with the time the call ended.
+The idempotency key is a unique ID for each event. Hardcount saves a call's
+events together, or none of them. If LiteLLM sends the same call again, the
+first record stays and the second adds nothing, even when the two split the
+prompt differently. Each event is dated with the time the call ended.
 
 `<call>` is LiteLLM's call ID, the same ID as the call's row in
 LiteLLM's spend log, so a replay from that log counts each call once.
@@ -624,12 +625,6 @@ two lifetimes, takes its input and write costs from your
 [provider cost rates](../ai-pricing.md#see-your-margin) instead:
 LiteLLM 1.83.9's figures do not price the 1-hour writes correctly, and
 LiteLLM gives one figure for all of a call's writes.
-
-Hardcount builds from before this split saved a call's cache writes inside
-one `input` event. If LiteLLM sends again a call that such a build saved
-that way, Hardcount saves it the old way again. A cache-write row of that
-call that Hardcount was holding is then not billed when you release it. So
-its writes are not billed twice.
 
 A streamed Claude call (Claude Code streams) usually arrives without the
 split: LiteLLM 1.83.9 keeps only the usage of the last streamed event,
@@ -794,35 +789,36 @@ its spend log, as above.
 ## Response
 
 `POST /v1/integrations/litellm/spend` answers 200 with counts, plus an
-`errors` list when some rows were refused. For a call whose `user` is not a
-Hardcount customer yet, both of its events are held:
+`errors` list when some calls were refused. For one call of `acme-proxy` and
+one of `acme-2`, which is not a Hardcount customer:
 
 ```json
 {
-  "accepted": 0,
+  "accepted": 2,
   "deduplicated": 0,
-  "held": 2,
   "skipped": 0,
   "cache_hits": 0,
   "after_close": 0,
   "no_price": 0,
   "not_on_plan": 0,
-  "outside_subscription": 0
+  "outside_subscription": 0,
+  "errors": [
+    {"id": "chatcmpl-AZx81kq4ZtR2", "error": "customer \"acme-2\" not found"}
+  ]
 }
 ```
 
 | Field | Meaning |
 |---|---|
 | `accepted` | New events Hardcount saved. |
-| `deduplicated` | Events Hardcount already had, or already held, from an earlier send of the same call. |
-| `held` | Events Hardcount kept but did not bill, because the customer or the `tokens` meter does not exist yet. See the next section. |
+| `deduplicated` | Events of calls Hardcount already had from an earlier send. |
 | `skipped` | Calls that bill nothing: a kind of call Hardcount does not bill (see [Which LiteLLM calls bill](#which-litellm-calls-bill)), a call with zero tokens, a failed call, or a LiteLLM response-cache hit. |
 | `cache_hits` | The LiteLLM response-cache hits among `skipped`. LiteLLM's own spend counts them as $0. |
 | `after_close` | Of `accepted`, events whose time was already invoiced, such as a replay after the invoice was built. To charge them, see [late usage](../concepts/usage-events.md#late-usage). A resent event counted in `deduplicated` is never counted here. |
 | `no_price` | Of `accepted`, events no price of the customer's plan takes: usually a model the plan has no price for. To bill later calls, add a price for the model: from each subscriber's next billing period, or from now with `effective: from_now`. |
 | `not_on_plan` | Of `accepted`, events in a billing period not invoiced yet, of a meter the customer's plan has no price for. |
 | `outside_subscription` | Of `accepted`, events whose time no subscription of the customer bills. For example, there is none yet, or the call was before the plan started, or after it ended. |
-| `errors` | Rows Hardcount refused and did not keep: a call with no `user` or no `id`, or a record that is not valid. |
+| `errors` | Calls Hardcount refused and did not keep: the customer or the `tokens` meter does not exist, the call has no `user` or no `id`, or the record is not valid. |
 
 The four counts `after_close`, `no_price`, `not_on_plan` and
 `outside_subscription` say what Hardcount found when each event arrived.
@@ -840,9 +836,10 @@ They are not a promise:
 The invoice is the final answer
 ([what Hardcount found when the event arrived](../api-surface.md#what-hardcount-found-when-the-event-arrived)).
 
-A refused row does not fail the batch. LiteLLM sees a 200 and treats the
-batch as delivered, and does not send it again. So a row in `errors` is
-lost unless you fix the call and send it again.
+A refused call does not fail the batch. LiteLLM sees a 200, treats the
+batch as delivered, and does not send it again. So a call in `errors` is
+not billed unless you fix the cause and
+[send it again](#usage-for-a-customer-hardcount-does-not-know-yet).
 
 The status code answers a different question: could Hardcount save the batch
 at all?
@@ -867,63 +864,33 @@ connection.
 ## Usage for a customer Hardcount does not know yet
 
 When a call's `user` matches no customer, or the `tokens` meter does not
-exist, Hardcount holds the call's events instead of billing them:
+exist, Hardcount refuses the call. It stores nothing of it, bills nothing,
+and does not keep it for later.
 
-- **Kept.** Each event is stored with its idempotency key, quantity,
-  labels and time. Nothing is lost.
-- **Shown.** The **Usage** page shows a notice such as "2 usage rows held:
-  customer 'acme-2' does not exist yet", with what to do.
-  `GET /v1/usage-events/held` returns the same list.
-- **Released once.** Create the customer (or the meter), then click
-  **Release** on the notice, or call:
+**How you find out:**
 
-  ```bash
-  curl -s -X POST "$HARDCOUNT/v1/usage-events/held/release" \
-    -H "Authorization: Bearer $HARDCOUNT_KEY" \
-    -H "Content-Type: application/json" \
-    -d '{"external_customer_id":"acme-2"}'
-  ```
+- The metric `hardcount_litellm_refused_calls_total` rises, by `reason`:
+  `customer_not_found`, `meter_not_found`, `no_customer` or `invalid`.
+  [Alert on it](../ops/runbook/monitoring.md).
+- The server logs one WARN for each refused call, `litellm: refused a call`.
+  It names the customer ID the call carried, LiteLLM's call ID, the model,
+  the token counts and the time the call ended. It has no prompt or answer
+  text.
 
-  Each held event becomes a usage event under its original idempotency
-  key and time, so a call LiteLLM sent again after you created the
-  customer is not counted twice. Releasing twice adds nothing. If the
-  `user` value had a typo, pass `"customer_id":"hc_cus_…"` to release
-  into the right customer. One release takes at most 5,000 events;
-  `more_to_release` counts the rest, and releasing again takes them.
-- **Resent after the customer exists.** If LiteLLM sends a held call again
-  after you create the customer, Hardcount records it then and marks the held
-  events released. There is nothing left to release for that call.
-- **Discarded, if wrong.** **Discard** (or `POST
-  /v1/usage-events/held/discard`) marks the events as never to be billed.
-  Hardcount keeps them as a record. If LiteLLM sends a discarded call again,
-  even after you create the customer, it is counted as `deduplicated` and
-  not billed.
+**What to do:**
 
-**What a release counts.** A released event counts toward the billing
-period its time falls in, the same rule as any late usage
-([the decision](../adr/120-invoice-grace-period-for-late-usage.md)). The release
-answer counts what Hardcount found for each event when it wrote it, the same
-way as the counts above:
+1. Create the customer or the meter, or have your app send the right `user`.
+2. Send the calls again from LiteLLM's spend log:
+   [LiteLLM spend gap](../ops/runbook/litellm-spend-gap.md#send-refused-calls-again).
+   You can correct a wrong `user` on the way. A call Hardcount already has is
+   not billed twice.
 
-- `in_open_period`: in a billing period not invoiced yet, and a price of
-  the plan that bills that time takes it. Events Hardcount does not check
-  count here too: after the end of the subscription's current period.
-- `no_price`: in a billing period not invoiced yet, and that plan prices
-  the meter but no price takes the event (a model with no price).
-- `not_on_plan`: in a billing period not invoiced yet, on a meter the plan
-  does not price. Add the meter to the plan if later usage should be
-  charged.
-- `outside_open_period`: before the day the subscription started, after it
-  ended, or in a period whose invoice is already built. For a customer created after the calls, this is the usual case.
-  To charge for it, see [late usage](../concepts/usage-events.md#late-usage).
+A call sent again is billed in the period it ended in. Two kinds of call are
+stored but not billed, and you charge them by hand
+([late usage](../concepts/usage-events.md#late-usage)):
 
-The invoice is the final answer. Events whose meter still does not exist
-stay held, counted in `still_held`.
-
-The Usage page lists the 200 customers whose usage was held most recently.
-When more are held, the notice says how many it does not list. `GET
-/v1/usage-events/held` returns `total_customers` and `total_rows` for all
-of them.
+- a call from before the customer's plan started;
+- a call in a period whose invoice is already built.
 
 ## Things to know
 
@@ -975,9 +942,8 @@ of them.
   `bedrock` or `vertex_ai` too, for the events that take your provider
   costs. Without them, those events have no cost, and the margin report
   counts them as unresolved.
-- **The `tokens` meter must exist.** Without it, each event is held, the
-  same as for an unknown `user`, until you create the meter and release
-  it.
+- **The `tokens` meter must exist.** Without it, each call is refused, the
+  same as for an unknown `user`.
 - **One Hardcount account for each API key.** Each key belongs to one
   account, a separate set of customers, data and keys. A LiteLLM proxy that
   serves several accounts must send each account's usage with that

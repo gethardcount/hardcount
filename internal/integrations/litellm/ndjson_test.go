@@ -42,7 +42,7 @@ func TestSpend_NDJSONBatchIsAccepted(t *testing.T) {
 	}
 
 	ing := &fakeIngester{}
-	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{}), body)
+	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200; body %s", rec.Code, rec.Body.String())
 	}
@@ -102,7 +102,7 @@ func TestSpend_BadNDJSONLineIs400WithItsLine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ing := &fakeIngester{}
-			rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{}), []byte(c.body))
+			rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), []byte(c.body))
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) {
 				t.Fatalf("answer %d %s, want 400 naming %s", rec.Code, rec.Body.String(), c.want)
 			}
@@ -148,7 +148,7 @@ func TestSpend_NDJSONOverTheCapIs413(t *testing.T) {
 		t.Fatalf("body is %d bytes, want over the %d-byte cap", len(body), MaxBodyBytes)
 	}
 	ing := &fakeIngester{}
-	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{}), body)
+	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), body)
 	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "batch_too_large") {
 		t.Fatalf("answer %d %s, want 413 batch_too_large", rec.Code, rec.Body.String())
 	}
@@ -166,7 +166,7 @@ func TestSpend_BadLineDeepInALargeSendIsNamed(t *testing.T) {
 	lines := bytes.Split(liteLLMNDJSON(t, 512, "cus_acme_corp", 8400), []byte("\n"))
 	lines[299] = []byte(`{"id":"broken", "user": }`)
 	ing := &fakeIngester{}
-	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing, &fakeHolder{}), bytes.Join(lines, []byte("\n")))
+	rec := postCapped(t, New(fakeCustomers{}, fakeMeters{}, ing), bytes.Join(lines, []byte("\n")))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "line 300 (record 300)") {
 		t.Fatalf("answer %d %s, want 400 naming line 300 (record 300)", rec.Code, rec.Body.String())
 	}

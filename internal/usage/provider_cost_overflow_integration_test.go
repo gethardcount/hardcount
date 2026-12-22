@@ -22,7 +22,7 @@ import (
 // what the customer is billed, so such an event is still stored and billed:
 // it gets no cost and counts as unresolved, which leaves the margin out
 // (ADR-079). Every door shares the INSERT, so each is checked here: a single
-// ingest, a batch, a LiteLLM call and a held-usage release.
+// ingest, a batch and a LiteLLM call.
 //
 // Mutation-verify: drop the BIGINT range guard in ingestOneTx's stamp → every
 // door below fails with a database error.
@@ -120,58 +120,28 @@ func TestIngest_ProviderCostTooLargeIsStoredWithNoCost(t *testing.T) {
 	}
 	wantNoCost("batch-1", "307445734561825861")
 
-	// A LiteLLM call is written whole.
+	// A LiteLLM call is written whole. Its row of 0 has no rate and no cost.
+	noRate := map[string]any{"provider": "anthropic", "model": "claude-3.5-sonnet", "token_type": "cache_read"}
 	res, err := svc.IngestCall(ctx, tenantID, usage.CallInput{
 		CustomerID: cust.ID, MeterID: meter.ID,
 		Events: []usage.CallEvent{
 			{Quantity: decimal.RequireFromString("1000000000000000000000"), Dimensions: dims, IdempotencyKey: "call-1:input", Timestamp: &ts},
+			{Quantity: decimal.Zero, Dimensions: noRate, IdempotencyKey: "call-1:cache_read", Timestamp: &ts},
 		},
 	})
 	if err != nil {
 		t.Fatalf("ingest call: %v", err)
 	}
-	if res.Inserted != 1 {
-		t.Fatalf("call inserted %d, want 1", res.Inserted)
+	if res.Inserted != 2 {
+		t.Fatalf("call inserted %d, want 2", res.Inserted)
 	}
 	wantNoCost("call-1:input", "1000000000000000000000")
 
-	// A held row is released, not refused.
-	if _, err := svc.HoldCall(ctx, tenantID, usage.HoldCallInput{
-		Source:             domain.HeldUsageSourceLiteLLM,
-		ExternalCustomerID: "cus_late",
-		EventName:          "tokens",
-		Reason:             domain.HeldReasonCustomerNotFound,
-		Events: []usage.CallEvent{{
-			Quantity:       decimal.RequireFromString("1000000000000000000000"),
-			Dimensions:     dims,
-			IdempotencyKey: "held-1:input",
-			Timestamp:      &ts,
-		}},
-	}); err != nil {
-		t.Fatalf("hold: %v", err)
-	}
-	late, err := customer.NewPostgresStore(db).Create(ctx, tenantID, domain.Customer{ExternalID: "cus_late", DisplayName: "Late"})
-	if err != nil {
-		t.Fatalf("late customer: %v", err)
-	}
-	rel, err := svc.Release(ctx, tenantID, usage.ReleaseInput{
-		ExternalCustomerID: "cus_late", CustomerID: late.ID,
-		MeterIDs: map[string]string{"tokens": meter.ID},
-	})
-	if err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	if rel.Released != 1 {
-		t.Fatalf("release = %+v, want 1 released", rel)
-	}
-	wantNoCost("held-1:input", "1000000000000000000000")
-
-	// The margin report counts each uncosted event as unresolved.
+	// The margin report counts each uncosted event as unresolved, except the
+	// row of 0, which costs 0 at any rate.
+	// Mutation-verify: drop "quantity <> 0" in CustomerProviderCost → 6.
 	from, to := ts.Add(-time.Hour), ts.Add(time.Hour)
 	if _, unresolved, err := store.CustomerProviderCost(ctx, tenantID, cust.ID, from, to); err != nil || unresolved != 5 {
 		t.Errorf("cus_big unresolved = %d (err %v), want 5", unresolved, err)
-	}
-	if _, unresolved, err := store.CustomerProviderCost(ctx, tenantID, late.ID, from, to); err != nil || unresolved != 1 {
-		t.Errorf("cus_late unresolved = %d (err %v), want 1", unresolved, err)
 	}
 }

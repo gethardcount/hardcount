@@ -200,14 +200,14 @@ variable into the JSON for you.
 
    <!-- docs-run: output unless=4a -->
    ```json
-   {"accepted":2,"deduplicated":0,"held":0,"skipped":0,"cache_hits":0,"after_close":0,"no_price":0,"not_on_plan":0,"outside_subscription":0}
+   {"accepted":2,"deduplicated":0,"skipped":0,"cache_hits":0,"after_close":0,"no_price":0,"not_on_plan":0,"outside_subscription":0}
    ```
 
    Did 4a first? Then you see:
 
    <!-- docs-run: output if=4a -->
    ```json
-   {"accepted":0,"deduplicated":2,"held":0,"skipped":0,"cache_hits":0,"after_close":0,"no_price":0,"not_on_plan":0,"outside_subscription":0}
+   {"accepted":0,"deduplicated":2,"skipped":0,"cache_hits":0,"after_close":0,"no_price":0,"not_on_plan":0,"outside_subscription":0}
    ```
 
    Both ways use the same idempotency keys, so Hardcount counts the tokens once.
@@ -347,7 +347,7 @@ variable into the JSON for you.
 |---|---|
 | A step prints `null` | The request failed. Run the same command without the last `jq` part to see the error message. |
 | `external_customer_id is required` in step 4a, or `payload.user is required` in step 4b | `CUSTOMER_REF` is not set. A variable lasts only as long as its terminal. Run the page again from the top in one terminal, with `acme-2` in place of `acme-1` in step 2. |
-| `customer "acme-1" not found`, or `"held":2` in step 4b | Step 2 did not run. Step 4a refuses usage for a customer Hardcount does not know, and step 4b holds it. Run steps 2 and 3, then step 4 again. Do not release the held usage from the **Usage** page: it is from before the plan started, so the plan does not bill it. |
+| `customer "acme-1" not found` in step 4a or 4b | Step 2 did not run. Hardcount refuses usage for a customer it does not know. Run steps 2 and 3, then step 4 again. |
 | `customer with external_id "acme-1" already exists` | You ran this page before. In step 2, change `acme-1` to `acme-2`, then run steps 2 to 8 again. |
 | `INVOICE_ID` is `null`, or the invoice has no token lines | The usage went to another customer, or was sent before the plan started in step 3 or after it ended in step 6. Run steps 2 to 8 again with a new name in step 2. |
 | `after_close`, `no_price`, `not_on_plan` or `outside_subscription` is not 0 in step 4b | Hardcount stored the events but will not bill them. `no_price` means no price of the plan takes their `model` and `token_type`. In step 4a, the same reason is in the event's `billing_status`: run the command without the last `jq` part to see it. |

@@ -48,7 +48,7 @@ func (r *lagRig) storedFlags() map[string]storedFlag {
 // flagged key answers the stored status.
 //
 // The plan prices calls for model a only and has no price on tokens. The
-// LiteLLM call and the held release write tokens rows.
+// LiteLLM call writes tokens rows.
 //
 // Mutation: drop the flag before the insert at any door → its rows are
 // stored with an empty status. Store the plan for every status → the
@@ -79,13 +79,10 @@ func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 		t.Fatalf("batch: %d %v, want 201 with no_price 1 and outside_subscription 1", code, out)
 	}
 
-	// The LiteLLM door, and a held release, write tokens rows.
+	// The LiteLLM door writes tokens rows.
 	out = r.must(http.MethodPost, "/v1/integrations/litellm/spend", at, litellmCall("llm", r.custExt, at, 10, 5), http.StatusOK)
 	if count(out, "not_on_plan") != 2 {
 		t.Fatalf("LiteLLM call = %v, want not_on_plan 2", out)
-	}
-	if out := r.heldRelease(at, at.Add(time.Hour)); count(out, "not_on_plan") != 2 {
-		t.Fatalf("held release = %v, want not_on_plan 2", out)
 	}
 
 	// after_close, once April is invoiced.
@@ -104,7 +101,7 @@ func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 	got := r.storedFlags()
 	llm := 0
 	for key, f := range got {
-		if strings.HasPrefix(key, "llm") || strings.HasPrefix(key, "held-") {
+		if strings.HasPrefix(key, "llm") {
 			llm++
 			want[key] = storedFlag{"not_on_plan", plan}
 		}
@@ -112,8 +109,8 @@ func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 			t.Errorf("stored %s = %+v, want %+v", key, f, want[key])
 		}
 	}
-	if llm != 4 || len(got) != len(want) {
-		t.Errorf("stored %d rows, %d of them LiteLLM or released; want %d and 4", len(got), llm, len(want))
+	if llm != 2 || len(got) != len(want) {
+		t.Errorf("stored %d rows, %d of them LiteLLM's; want %d and 2", len(got), llm, len(want))
 	}
 
 	// A replay answers the stored status.

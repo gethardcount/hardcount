@@ -113,12 +113,6 @@ follows.
   event counts toward its period only while that period's invoice is not
   made yet, like any late usage. Each backfill is recorded in the audit log.
   [More](concepts/usage-events.md#late-usage)
-- **held usage**: Usage from a LiteLLM proxy whose customer, or `tokens`
-  meter, does not exist yet. Hardcount keeps it without billing it and shows
-  it on the **Usage** page. Once the customer exists, you release it, and
-  it becomes usage events under its original keys and times; or you discard
-  it. [More](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet),
-  and [the decision](adr/122-hold-and-release-usage-for-unknown-customers.md)
 - **plan**: A price package you sell: a currency and its usage prices,
   billed each month. Its meters
   are the meters it has a price for. A subscription has one plan.
