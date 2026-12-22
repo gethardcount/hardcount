@@ -94,9 +94,8 @@ func TestSettleSucceeded_AlreadyPaid(t *testing.T) {
 // TestSettleSucceeded_DuplicateCharge_PayloadNamesTheOriginalPayment: the
 // payment.duplicate_charge payload says how the first payment was made. A
 // card payment names its PaymentIntent on the invoice; an offline one has
-// none, so the invoice's paid_out_of_band tells it apart. Before #1370 the offline case was told
-// apart by an "out_of_band:" prefix in recorded_payment_intent_id; without
-// the flag it would read the same as a credits-paid invoice ("").
+// none, so the invoice's paid_out_of_band tells it apart from an invoice paid
+// by credit.
 func TestSettleSucceeded_DuplicateCharge_PayloadNamesTheOriginalPayment(t *testing.T) {
 	for _, c := range []struct {
 		name    string

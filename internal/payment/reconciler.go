@@ -56,8 +56,8 @@ type Settler interface {
 // the authoritative PaymentIntent state. Every Hardcount charge puts its
 // invoice in PaymentUnknown before the confirm (StampPendingConfirm), and a
 // definite answer moves it on. It stays there while Stripe works on the
-// payment, and when the answer is lost (a timeout, a 5xx, a crash). Stripe may have charged the card, so the
-// invoice must not be charged again blindly.
+// payment, and when the answer is lost (a timeout, a 5xx, a crash). Stripe may
+// have charged the card, so the invoice must not be charged again blindly.
 //
 // Cool-off window: unknown invoices younger than `olderThan` are skipped to
 // let the webhook (payment_intent.succeeded / failed) arrive first, which
@@ -343,20 +343,19 @@ func (r *Reconciler) reconcileAfterOfflinePayment(ctx context.Context, inv domai
 // (declined, or canceled after a decline) through the settlement primitive,
 // as the webhook does. The PI purpose travels with the report: it marks a
 // hosted Checkout attempt, which never moves the invoice. The decline code
-// and card ride
-// along (#966): a hard decline the charge response never reported must still
-// stop Collect from charging that card. So does Stripe's card
-// message, the customer email's reason, as on the webhook; the "reconciled:"
-// text is the invoice's only.
+// and card go too: a hard decline the charge response never reported must
+// still stop Collect from charging that card. So does Stripe's card message,
+// the customer email's reason, as on the webhook; the "reconciled:" text is
+// the invoice's only.
 func (r *Reconciler) settleDeclined(ctx context.Context, inv domain.Invoice, res PaymentIntentResult) (bool, error) {
 	return r.settle(ctx, inv, res.ID, 0, res.Purpose, "reconciled: "+res.Status, terminalFailed, res.Status, res.DeclineCode, res.PaymentMethodID, res.CardMessage)
 }
 
 // endWithoutPayment ends an unknown invoice's attempt whose PaymentIntent
 // took no payment: the invoice goes back where a charge picks it up
-// (EndAttemptWithoutPayment), with no email. A write that
-// fails or does not apply stamps the row with what Stripe showed, so it
-// rotates instead of heading the queue every tick.
+// (EndAttemptWithoutPayment), with no email. A write that fails or does not
+// apply stamps the row with what Stripe showed, so it rotates instead of
+// heading the queue every tick.
 func (r *Reconciler) endWithoutPayment(ctx context.Context, inv domain.Invoice, paymentIntentID, providerStatus, reason string) (bool, error) {
 	status, applied, err := r.invoices.EndAttemptWithoutPayment(ctx, inv.TenantID, inv.ID, paymentIntentID, reason)
 	if err != nil || !applied {
@@ -424,9 +423,8 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 
 	switch kind {
 	case terminalSucceeded:
-		// capturedCents = the PI's amount_received (not the pre-fix
-		// literal 0) so the ADR-068 amount-mismatch alarm works on the
-		// backstop path exactly as it does on the webhook path.
+		// capturedCents is the PaymentIntent's amount_received, so the
+		// amount-mismatch alarm (ADR-068) works here as on the webhook path.
 		if err := r.settler.SettleSucceeded(ctx, inv.TenantID, fresh, piID, capturedCents, SourceReconciler); err != nil {
 			r.recordSync(ctx, inv, providerStatus) // so a settle that keeps failing rotates
 			return false, fmt.Errorf("settle succeeded: %w", err)

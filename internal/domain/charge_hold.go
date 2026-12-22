@@ -4,11 +4,17 @@ import (
 	"time"
 )
 
-// The charge hold is invoices.auto_charge_claimed_until (ADR-127). Read on
-// the database clock, it is one of two things:
+// One charge of an invoice at a time is kept by two columns: the charge hold
+// and the charge counter. Their rules are here; the functions that write
+// them point here.
 //
-//   - Live (set, not ended): a charge holds the invoice. While it is live, no
-//     other charge takes it, and void and offline payment are refused.
+// # The charge hold
+//
+// The hold is invoices.auto_charge_claimed_until (ADR-127), set by a charge's
+// claim. Read on the database clock, it is one of two things:
+//
+//   - Live (set, not ended): a charge holds the invoice. No other charge
+//     takes it, and void and offline payment are refused.
 //   - Free (NULL, or set and ended): no charge holds the invoice.
 //
 // An ended hold is free because a charge confirms only a PaymentIntent it
@@ -17,27 +23,53 @@ import (
 //   - it wrote its PaymentIntent, and payment_status is unknown or settled;
 //   - it did not, and it never will, so it confirms nothing.
 //
-// A claim that takes an ended hold moves the charge counter
-// (charge_attempt_seq), so the next charge sends a fresh idempotency key:
-// Stripe may have saved an error under the old one (ADR-127, amendment
-// 2026-12-15).
-//
 // These writes clear a hold:
-//   - the charge that took it, by comparing the value it wrote;
+//   - ReleaseChargeHold and EndUnstampedAttempt: the charge that took it
+//     sent no confirm. Both compare the value its claim wrote;
 //   - marking the invoice paid, which clears any hold: nothing can charge a
-//     paid invoice, and a charger that has claimed and not yet written its
+//     paid invoice, and a charge that has claimed and not yet written its
 //     PaymentIntent finds that write refused;
-//   - marking it failed, only when it was in flight (unknown)
-//     on that PaymentIntent: no claim admits an in-flight invoice, so that
+//   - marking it failed on a PaymentIntent, only when it was in flight
+//     (unknown) on that one: no claim admits an in-flight invoice, so that
 //     hold is the attempt's own;
-//   - marking it failed because Stripe refused the charge itself, under the
-//     charge counter the attempt read: a claim that takes an ended hold moves
-//     the counter;
-//   - ending an unknown attempt whose PaymentIntent took nothing
-//     (EndAttemptWithoutPayment), which also moves the charge counter;
+//   - StampChargeRefused: Stripe refused the charge itself. It compares the
+//     counter, so it cannot clear a later charge's hold;
+//   - EndAttemptWithoutPayment: an unknown attempt's PaymentIntent took
+//     nothing;
 //   - a void, which is refused while a hold is live.
 //
-// A hold nobody clears simply ends.
+// A confirm with no clear answer (a timeout, a 429) clears nothing: it may
+// still be running at Stripe. A hold nobody clears ends by itself.
+//
+// # The charge counter
+//
+// The counter is invoices.charge_attempt_seq (ADR-105). The charge's Stripe
+// idempotency key is built from it (payment.ChargeIdempotencyKey), so the
+// next charge is a new one for Stripe exactly when the counter has moved.
+//
+// These writes move it, and no others:
+//   - every write of stripe_payment_intent_id, including one that sets it to
+//     none (TestChargeAttemptSeqBumpedByEveryPIStamp checks this): the charge
+//     after a recorded decline is a new one, not the declined PaymentIntent
+//     again;
+//   - EndUnstampedAttempt and EndAttemptWithoutPayment: the attempt took no
+//     payment;
+//   - a claim that takes an ended hold: the attempt before it stopped without
+//     saying why.
+//
+// In the last two, Stripe may have saved an error under the old key and would
+// answer the next charge with it. A create that got a 429 or a refused key, or
+// was not sent because the credentials could not be read, keeps the counter:
+// the next charge sends the same key, and if the first send went through
+// after all, gets that PaymentIntent and not a second one.
+//
+// The counter also tells an attempt's late write that something was recorded
+// since it began: a write that compares the value the attempt read is then
+// refused.
+//
+// The key is not what stops a second payment. Stripe matches it for 24 hours
+// and for the same card only. What stops it is the invoice naming the
+// PaymentIntent before the confirm: no claim takes an unknown invoice.
 
 // ChargeHold is one owner's hold on an invoice: the exact
 // auto_charge_claimed_until value its claim wrote. It is the owner's token.

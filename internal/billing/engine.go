@@ -909,8 +909,7 @@ const maxPeriodsPerSubPerCall = 10000
 // call; after downtime it bills every missed period here.
 //
 // A period end is due once grace has passed after it, at the instant
-// bound on ctx (a run's row or a request). grace is
-// the run's invoice grace (ADR-120; 0 for the operator's one-subscription
+// bound on ctx (a run's row or a request). grace is the run's invoice grace (ADR-120; 0 for the operator's one-subscription
 // close). So after downtime the older periods bill at once, and the newest
 // waits for its grace. The due queries (GetDueBilling, GetDueBillingForTenant)
 // use the same rule.
@@ -1711,8 +1710,9 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 //
 // It returns true only when the invoice came back paid; the error, if any, is
 // what stopped it. A charge Stripe has not finished returns false and no
-// error: its webhook or the reconciler records the result later. The sweep counts every error except a refused claim
-// and work left for the next run (domain.ErrLeftForNextRun).
+// error: its webhook or the reconciler records the result later. The sweep
+// counts every error except a refused claim and work left for the next run
+// (domain.ErrLeftForNextRun).
 func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Time) (bool, error) {
 	// Fix one instant on ctx for every write about this invoice: the one the
 	// caller already put on ctx (CollectInvoice after a finalize), else the
@@ -1732,18 +1732,17 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Ti
 	// invoice re-read, which could send Stripe a different idempotency key.
 	//
 	// The claim is also refused while a charge's result is unknown (the
-	// payment reconciler asks Stripe) and while another charge's hold is live
-	// (ADR-127): charging now could take a second payment. An ended hold is
-	// taken: a charge that wrote its PaymentIntent on the invoice left
-	// payment_status unknown, which this claim refuses; one that did not can
-	// no longer write it, as that write needs a live hold.
+	// payment reconciler asks Stripe) and while another charge's hold is live:
+	// charging now could take a second payment. An ended hold is taken
+	// (domain/charge_hold.go says why that is safe).
 	hold, cerr := e.invoices.ClaimAutoCollect(ctx, inv.TenantID, inv.ID)
 	if cerr != nil {
 		return false, fmt.Errorf("claim auto-charge %s: %w", inv.ID, cerr)
 	}
 	if !hold.Held() {
 		// Refused: another charge attempt has not finished, the customer is
-		// paying on the hosted page, or nothing is left to charge. notCollectedFor asks the store which.
+		// paying on the hosted page, or nothing is left to charge.
+		// notCollectedFor asks the store which.
 		return false, e.notCollectedFor(ctx, inv, "another run was collecting it just then", errChargeClaimRefused)
 	}
 	// release frees this run's charge hold, matched by the value its claim
@@ -2015,8 +2014,7 @@ func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, 
 
 // tenantLocation reads the tenant's billing timezone (the one org-level
 // timezone, ADR-077). Every calendar step is computed in it
-// (period boundaries, ADR-058), so billing dates
-// never depend on the host's time.Local or a time value's own Location.
+// (period boundaries, ADR-058), so billing dates never depend on the host's time.Local or a time value's own Location.
 //
 // It returns UTC only when the setting is UTC or unset. A failed settings
 // read is an error, never UTC:

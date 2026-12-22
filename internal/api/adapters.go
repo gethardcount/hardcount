@@ -784,8 +784,8 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 		// The claim was closed while this create was in flight: by a settle
 		// or a void, or by another Pay press that found it stale. Handing
 		// out this URL would leave a page beside a newer one, or on an
-		// invoice that is no longer payable. Close this session. If this expire fails, the
-		// recorded id lets the sweeps finish the job.
+		// invoice that is no longer payable. Close this session. If this
+		// expire fails, the recorded id lets the sweeps finish the job.
 		if perr := a.expireStripeSession(ctx, sc, sess.ID); perr != nil {
 			slog.WarnContext(ctx, "checkout: expire of a replaced claim's session failed",
 				"claim_id", claim.ID, "error", perr)

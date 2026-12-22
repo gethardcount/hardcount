@@ -13,12 +13,31 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CheckoutClaim is one row of the checkout_sessions claim ledger (0125,
-// ADR-068). A claim is created BEFORE the Stripe session exists
-// (StripeSessionID empty) and filled via CAS once the create returns; the
-// claim ID derives the Stripe idempotency key, so any re-drive — crash
-// recovery, the concurrent-double-POST loser — converges on the same
-// Stripe session.
+// CheckoutClaim is one row of checkout_sessions: one hosted payment page of an
+// invoice (ADR-068). The row is written before the Stripe session exists
+// (StripeSessionID empty) and filled once Stripe answers. The create's Stripe
+// idempotency key is the claim's id, so sending the create again, after a
+// crash or from a second Pay press at the same moment, gets the same session.
+//
+// Status is one of five. "Blocks a charge" is domain.HostedCheckoutLiveSQL's
+// answer: whether a card on file may be charged beside the page.
+//
+//	status           written by                               blocks a charge
+//	open             ClaimOpenAudited: the customer pressed   yes: with no session, for
+//	                 Pay. One per invoice.                    domain.UnfilledClaimBlock; with
+//	                                                          one, as below
+//	superseded       Supersede: the page went stale and the   yes, once a session is recorded:
+//	                 customer pressed Pay again               it may still be payable
+//	completed        MarkCompleted (the webhook) and          yes, until the payment is
+//	                 MarkSessionCompleted (the hosted         recorded
+//	                 sweep): the customer paid on the page
+//	invoice_settled  invoice.PostgresStore, from open, when   no: nothing is left to charge
+//	                 the invoice is paid or voided
+//	expired          MarkExpired: the session is closed at    no: nothing can be paid on it
+//	                 Stripe. ReleaseRefused: Stripe refused
+//	                 to make one
+//
+// A recorded session stops blocking 24 hours after its expiry in any status.
 type CheckoutClaim struct {
 	ID              string
 	TenantID        string
@@ -34,12 +53,10 @@ type CheckoutClaim struct {
 }
 
 // ErrInvoiceNotPayable is returned by ClaimOpenAudited when the payable re-check
-// inside the claim transaction fails — the invoice settled or voided under
-// the caller. The mint-vs-settle TOCTOU killer: the FOR SHARE read
-// serializes against the paid-flip's FOR UPDATE, so either the claim aborts
-// here, or it commits first and the settle's in-tx close is guaranteed to
-// see the row. errs.InvalidState-kinded so peer-import-free handlers map it
-// to an honest 409 via the standard taxonomy.
+// inside the claim transaction fails: the invoice was paid or voided after
+// the caller read it. The re-check's share lock waits for a payment's row
+// lock, so either the claim is refused here, or it commits first and the
+// payment closes the claim. Handlers answer it as a 409.
 var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state").WithCode("not_payable")
 
 // ErrTopupExpired is returned by ClaimOpenAudited for an unpaid top-up past its pay
@@ -64,11 +81,10 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 }
 
 // ClaimOpenAudited inserts the open claim for an invoice, re-verifying
-// payability in the same transaction. Returns (claim, winner=true) when this
-// call created the claim; (existing, winner=false) when an open claim already
-// exists (the partial unique index is the concurrent-double-POST guard —
-// the loser gets the winner's row and re-drives its Stripe create with the
-// winner's claim-derived idempotency key).
+// payability in the same transaction. It returns (claim, true) when this call
+// created the claim, and (existing, false) when an open claim already exists:
+// a unique index allows one per invoice, so of two Pay presses at once the
+// second gets the first one's claim.
 //
 // emit writes the audit row in the claim's transaction (ADR-090). It runs only
 // for the winner: the loser changes nothing. nil writes no audit row.
@@ -79,10 +95,9 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	}
 	defer postgres.Rollback(tx)
 
-	// Payable re-check under FOR SHARE: serializes vs the settle's FOR
-	// UPDATE paid-flip. A session minted after expire-on-settle already ran
-	// would otherwise survive on a paid invoice with no remaining expire
-	// trigger.
+	// Check again that the invoice can be paid, under a share lock that waits
+	// for a payment being recorded. Otherwise a session could be created just
+	// after that payment expired the open ones, and nothing would close it.
 	var openForPayment, topupPayable bool
 	var paymentStatus string
 	var amountDue int64
@@ -105,9 +120,8 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentUnknown {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}
-	// Refuses while a charge hold is live: a charge is on its way to Stripe,
-	// and the invoice's payment_status stays pending or failed until the
-	// charge writes its PaymentIntent on it. An ended hold is free (ADR-127).
+	// Refuse while a charge hold is live: a charge is on its way to Stripe,
+	// and payment_status does not show it yet (domain/charge_hold.go).
 	// Every charge claim locks this row FOR UPDATE first, so this read sees
 	// its hold, or the claim sees the session inserted here. That write
 	// (StampPendingConfirm) locks the row before it reads the clock, so once
@@ -138,9 +152,8 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 		return CheckoutClaim{}, false, ErrTopupExpired
 	}
 	if amountCents != amountDue {
-		// The caller minted its intent from a stale read; re-anchor on the
-		// locked row's truth so the session amount can never drift from the
-		// invoice within this claim.
+		// The caller's read is stale: ask for what the locked row says is
+		// due.
 		amountCents = amountDue
 	}
 
@@ -162,11 +175,9 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	`, claim.ID, tenantID, invoiceID, livemode, amountCents, currency).Scan(&claim.CreatedAt)
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
-			// Loser protocol. The violation ABORTED this tx (25P02 — no
-			// further statements run on it), so the winner's row must be
-			// read on a FRESH tx. If the winner's claim vanished in the gap
-			// (settled/superseded already), retry the whole claim — bounded,
-			// because each retry either wins the insert or finds a row.
+			// Another Pay press claimed first. The violation aborted this
+			// transaction, so read that claim on a new one. If it has closed
+			// since, try the whole claim again, up to three times.
 			postgres.Rollback(tx)
 			for attempt := 0; attempt < 3; attempt++ {
 				existing, gErr := s.GetOpenForInvoice(ctx, tenantID, invoiceID)
@@ -176,7 +187,7 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 				if !errors.Is(gErr, errs.ErrNotFound) {
 					return CheckoutClaim{}, false, fmt.Errorf("fetch winning claim after unique violation: %w", gErr)
 				}
-				// Winner's claim already closed — re-attempt the claim.
+				// That claim has closed: claim again.
 				c, w, rErr := s.ClaimOpenAudited(ctx, tenantID, invoiceID, amountCents, currency, livemode, emit)
 				if rErr == nil || !postgres.IsUniqueViolation(rErr) {
 					return c, w, rErr
@@ -232,10 +243,9 @@ func scanOpenClaim(ctx context.Context, tx *sql.Tx, invoiceID string) (CheckoutC
 	return c, nil
 }
 
-// FillSession records the Stripe session onto the claim via CAS
-// (stripe_session_id IS NULL). Losing the CAS is fine — the idempotency key
-// guarantees both racers hold the SAME session, so the row already carries
-// these values. It returns the claim's status after the write: a claim
+// FillSession records the Stripe session on the claim, if none is recorded
+// yet. When one is, it is the same session, as both creates sent the claim's
+// idempotency key. It returns the claim's status after the write: a claim
 // superseded while its create was in flight still records the session (so
 // the sweeps can find it), but the caller must not hand its URL out.
 func (s *CheckoutSessionStore) FillSession(ctx context.Context, tenantID, claimID, stripeSessionID, url string, expiresAt time.Time) (string, error) {
@@ -282,10 +292,9 @@ func (s *CheckoutSessionStore) Supersede(ctx context.Context, tenantID, claimID 
 	return n == 1, nil
 }
 
-// MarkCompleted is the checkout.session.completed truth-sync: the session
-// finished at Stripe. Keyed on the Stripe session id (webhook-side lookup);
-// TxBypass because the webhook carries no tenant ctx and the row is located
-// by the globally-unique Stripe id.
+// MarkCompleted records the checkout.session.completed webhook: the customer
+// finished the page at Stripe. It finds the claim by the Stripe session id,
+// across tenants (TxBypass), because the webhook's ctx names no tenant.
 func (s *CheckoutSessionStore) MarkCompleted(ctx context.Context, stripeSessionID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -301,10 +310,10 @@ func (s *CheckoutSessionStore) MarkCompleted(ctx context.Context, stripeSessionI
 	return tx.Commit()
 }
 
-// ListUnresolvedForInvoice returns every claim whose Stripe session may
-// still be payable — the settle-time expire sweep's input (all rows not yet
-// confirmed expired/completed, not just the open one: a superseded row's
-// session stays live at Stripe if its expire call failed).
+// ListUnresolvedForInvoice returns every claim whose Stripe session may still
+// be payable, for the caller to expire. That is more than the open one: a
+// superseded or invoice_settled claim's session stays live at Stripe until an
+// expire call succeeds.
 func (s *CheckoutSessionStore) ListUnresolvedForInvoice(ctx context.Context, tenantID, invoiceID string) ([]CheckoutClaim, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -343,8 +352,8 @@ func (s *CheckoutSessionStore) ListUnresolvedForInvoice(ctx context.Context, ten
 	return out, rows.Err()
 }
 
-// MarkExpired records a confirmed Stripe-side expire (or an
-// "already expired" response, which is the same truth).
+// MarkExpired records that the claim's session is closed at Stripe: Stripe
+// expired it now, or answered that it already had.
 func (s *CheckoutSessionStore) MarkExpired(ctx context.Context, tenantID, claimID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -380,9 +389,9 @@ func (s *CheckoutSessionStore) ReleaseRefused(ctx context.Context, tenantID, cla
 	return tx.Commit()
 }
 
-// ErrSessionCompleted: a Stripe expire attempt found the session COMPLETED —
-// the customer already paid it. The caller must NOT mint a replacement (a
-// second payable vehicle = the double charge); the webhook settles it.
+// ErrSessionCompleted says that an expire call found the session completed: the
+// customer has paid it. The caller must not create another page, which could
+// take a second payment; the webhook records this one.
 var ErrSessionCompleted = errors.New("checkout session already completed")
 
 // ListHostedToReconcile is the hosted sweep's input (reconciler_hosted.go):

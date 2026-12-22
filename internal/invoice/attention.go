@@ -717,8 +717,8 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 // classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose
 // customer has no PaymentSetup ready. The invoice IS queued
 // (auto_charge_pending), but automation cannot conjure the card, so the
-// operator/customer is the mover. The collector
-// emails the customer the invoice once.
+// operator/customer is the mover. The collector emails the customer the
+// invoice once.
 //
 // Message line 1 says what happens to THIS invoice: with Stripe, the
 // automatic charge collects it once a card arrives; without Stripe, no card

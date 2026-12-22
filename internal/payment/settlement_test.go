@@ -112,14 +112,11 @@ func TestSettleSucceeded_MarksPaidFromAnySource(t *testing.T) {
 	}
 }
 
-// TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce is the failed-path
-// twin of the H7 success-path test: two at-least-once deliveries of the SAME
-// payment_intent.payment_failed that race — both holding a stale `unknown`
-// snapshot, so both slip past SettleFailed's already-settled fast-path guard —
-// must fire the failure-notification set (payment.failed event + customer
-// email) EXACTLY once. The PI-keyed transition gate in
-// MarkPaymentFailedReportingTransition de-dupes them. Pre-fix both fired,
-// double-emailing the customer and double-firing the outbound webhook.
+// Two deliveries of one payment_intent.payment_failed webhook at the same
+// moment, both holding a stale `unknown` copy of the invoice, queue
+// payment.failed and the customer email once.
+// MarkPaymentFailedReportingTransition decides which is first, by
+// PaymentIntent.
 func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
@@ -275,14 +272,9 @@ func TestSettleFailed_OutOfOrderGuardLivesInPrimitive(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Post-commit durability tiering (2026-07-05): the receipt enqueue runs FIRST
-// post-commit — before any Stripe network call — and the whole side-effect
-// block is detached from the caller's cancellation via run.Detach.
-// Pre-fix the receipt sat at the very bottom, below the checkout-session
-// expire sweep and the card fetch: a process death or a webhook-client
-// disconnect during those seconds-wide network calls silently dropped the
-// receipt enqueue (which has NO reconciler behind it), while the comment
-// above it claimed the window was "sub-ms".
+// The receipt is queued before any call to Stripe that follows a settle, and
+// the settle runs on when its caller goes away: nothing would queue a lost
+// receipt again.
 // ---------------------------------------------------------------------------
 
 // callSequencer records the order fakes fire in and the ctx cancellation

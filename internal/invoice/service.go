@@ -1546,19 +1546,9 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 // changes only who paid (ADR-111). A credit note reverses its own share
 // through ReverseTax under its own reference (creditnote/service.go).
 //
-// This comment previously cited two authorities for reversing on write-off and
-// BOTH WERE FALSE. It attributed to Stripe: "When an invoice is voided or
-// marked uncollectible, you must reverse the corresponding tax transaction" —
-// a string that does not exist in Stripe's documentation, which describes its
-// own reporting behaviour and imposes nothing on an integrator. And it cited
-// EU VAT Directive Art. 90, which says the OPPOSITE: reduction on non-payment
-// happens "under conditions which shall be determined by the Member States",
-// with Art. 90(2) allowing derogation entirely. Two invented citations holding
-// up a money decision.
-//
-// Best-effort: a transient failure
-// logs but does NOT block the status transition — the invoice is the operator's
-// primary record and must stay flippable even if upstream is unreachable.
+// Best-effort: a transient failure logs but does NOT block the status
+// transition — the invoice is the operator's primary record and must stay
+// flippable even if upstream is unreachable.
 //
 // Reverses only the portion NOT already reversed by prior credit notes. A
 // finalized-unpaid invoice can have credit notes, each of which already fired
@@ -1689,12 +1679,8 @@ func (s *Service) Void(ctx context.Context, tenantID, id string) (domain.Invoice
 	// Atomic: flip status to voided AND reverse the consumed customer credits
 	// (credits applied to this invoice reduce amount_due without touching the
 	// ledger balance; voiding must hand them back) in ONE transaction. A
-	// reversal failure rolls the void back, so the invoice never lands
-	// voided-but-credits-still-consumed — the pre-fix shape, where the handler
-	// called ReverseForInvoice as a separate WARN-swallowed step AFTER the void
-	// committed, silently stripped the customer of paid-with credits on any
-	// transient failure (no reconciler re-drove it). The 0106 dedup index keeps
-	// the in-tx reversal exactly-once across redelivery.
+	// reversal failure rolls the void back, so an invoice is never voided with
+	// the customer's credit still used up.
 	//
 	// The refusal above ran on a copy read before the row lock; a charge can
 	// claim the invoice between that read and this write (#975), so it runs
@@ -1860,17 +1846,17 @@ const recordOnUsageInvoice = "A usage invoice is paid from the customer's prepai
 // Allowed source states: finalized; an unpaid top-up, a draft that the
 // payment recorded here issues; and uncollectible (an invoice written off
 // before write-offs were removed, whose customer paid after all).
-// Rejects paid (nothing to do), voided (terminal),
-// a charge that holds the invoice, and a top-up past its pay window
-// (TopupPayRefusal). It also rejects a finalized usage
-// invoice: credit is the only thing that pays a usage invoice still being
-// collected, because the tax was charged when the credit was bought (ADR-078's
-// 2026-12-09 amendment), so money recorded on it would carry no tax. Money
-// the customer sent is recorded on a top-up instead. A written-off one keeps
-// this path: it was taxed before tax moved to the top-up, and nothing writes
-// one off now. An 'unknown' payment is allowed once
-// its hold has ended, for a customer who paid another way: a card payment
-// Stripe took after all is flagged as payment.duplicate_charge, to refund.
+//
+// It rejects a paid or voided invoice, one a charge holds, a top-up past its
+// pay window (TopupPayRefusal) and a finalized usage invoice. Only credit
+// pays a usage invoice still being collected: the tax was charged when the
+// credit was bought (ADR-078's 2026-12-09 amendment), so money recorded on
+// it would carry no tax. Money the customer sent is recorded on a top-up
+// instead. A written-off usage invoice is accepted: its own lines were taxed.
+//
+// An 'unknown' payment is allowed once its hold has ended, for a customer who
+// paid another way: a card payment Stripe took after all is flagged as
+// payment.duplicate_charge, to refund.
 //
 // note is a short operator memo persisted in the audit metadata
 // (e.g. "Cheque #1234", "Wire 2026-05-20"). Not surfaced in
@@ -1907,34 +1893,25 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	if err := s.TopupPayRefusal(ctx, inv); err != nil {
 		return domain.Invoice{}, err
 	}
-	// BAD-DEBT RECOVERY WARNINGS. Deliberately WARN, never refuse — the money
-	// already arrived. The governing rule for this whole area: refuse to CREATE
-	// a bad money event (the card path gates these), never refuse to RECORD one
-	// that already happened, because refusing only makes the books wrong too.
-	//
-	// But silence is not the alternative to refusal. The warning means the
-	// recorded payment does not reconcile with what the tenant has told the
-	// tax authority, and nothing downstream will notice: nothing re-reports a
-	// reversed tax, so the discrepancy is invisible the instant it is
-	// created.
+	// Warn, and record the payment, when the write-off had reversed the
+	// invoice's tax: nothing reports that tax again, so the payment does not
+	// match what the tax authority was told. Refusing would not help, as the
+	// money has arrived (domain.RecoveryWarnsOnOfflinePayment).
 	if w := domain.RecoveryWarnsOnOfflinePayment(inv); w != nil {
 		slog.WarnContext(ctx, "offline payment recorded on a written-off invoice with an unreconciled consequence — "+w.Message,
 			"invoice_id", inv.ID, "invoice_number", inv.InvoiceNumber, "code", w.Code,
 			"amount_cents", inv.AmountDueCents, "currency", inv.Currency)
 	}
 	now := s.clock.Now(ctx)
-	// MarkPaidOffline atomically flips status='paid',
-	// payment_status='succeeded', amount_paid=amount_due, amount_due=0 — the
-	// same end state as a successful engine charge, so reports and the
-	// customer balance treat the recovery identically — and records
-	// how the money came: paid_out_of_band, with no PaymentIntent (Stripe's
-	// paid_out_of_band). Nothing was charged at Stripe, so there is no
-	// PaymentIntent to record, and no card to refund.
+	// MarkPaidOffline leaves the invoice as a card payment would, so reports
+	// and the customer balance treat both alike, and marks it
+	// paid_out_of_band, with no PaymentIntent: nothing was charged at Stripe,
+	// so there is no card to refund.
 	//
 	// The payment refusal runs again under MarkPaidOffline's row lock, with
 	// the charge hold: a charge claimed after the read above would otherwise
-	// collect the same invoice a second time (#975). When that charge has
-	// already settled, MarkPaidOffline refuses the payment as already paid.
+	// collect the same invoice a second time. When that charge has already
+	// settled, MarkPaidOffline refuses the payment as already paid.
 	updated, err := s.store.MarkPaidOffline(ctx, tenantID, id, now,
 		func(tx *sql.Tx, locked domain.Invoice) error {
 			return s.refuseWhileChargeHeld(ctx, tx, locked, domain.ActionRecordOfflinePayment)

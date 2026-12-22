@@ -293,11 +293,8 @@ type InvoiceUpdater interface {
 	// comparing its token (ADR-127). The chokepoint calls it when the charge
 	// can have taken no money and no outcome is recorded: its re-check
 	// refused, the credentials could not be read, or the create got a 429 or
-	// a refused key. An unclear outcome of the confirm (a timeout, a
-	// 429, a payment Stripe is still working on) never releases: the confirm may be running at
-	// Stripe, and the unknown sweep leaves the invoice alone until the hold
-	// has ended. A recorded outcome needs no call: the write that records a
-	// payment, a decline or a refusal clears the hold.
+	// a refused key. domain/charge_hold.go lists every write that clears a
+	// hold, and why an unclear confirm clears none.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
 	// invoice. While the hold is the caller's and the counter is the one it
@@ -346,8 +343,7 @@ func (s *Stripe) SetEmailReceipt(receipt EmailReceipt, customerEmail CustomerEma
 
 // SetEmailPaymentFailed configures the post-decline email sender. It
 // points the customer at the hosted invoice URL where they can update PM
-// and retry. The customer-email
-// resolver is shared with the receipt path.
+// and retry. The customer-email resolver is shared with the receipt path.
 func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail CustomerEmailResolver) {
 	s.emailPaymentFailed = sender
 	if s.customerEmail == nil {
@@ -499,47 +495,11 @@ func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv doma
 	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, domain.ChargeTriggerChargeNow)
 }
 
-// ChargeIdempotencyKey is the SINGLE SOURCE for an invoice charge's Stripe
-// idempotency key. Exported so tests derive the key from this function instead
-// of re-typing the format — a test that hardcodes the shape keeps passing when
-// the real key changes, which is the divergence class §3.6 of
-// docs/dev/manual-test-strategy.md exists to catch.
-//
-// The key answers exactly one question: is this call the SAME charge attempt as
-// before, or a new one? It must move exactly when an attempt's outcome is
-// recorded:
-//
-//   - a RECORDED decline must get a FRESH key, so a retry after the customer
-//     fixes their card isn't handed the declined PI forever (no liveness sink);
-//   - a charge whose result was lost (a crash, a shutdown) does NOT
-//     rely on the key to avoid a second charge. The key only dedupes the same
-//     invoice, counter, card and amount within Stripe's 24 hours; another
-//     charge kind, a changed card, a pruned key or the hosted page all go
-//     around it (#976). The invoice names the charge's PaymentIntent before
-//     the confirm (ADR-137), so no claim admits it until the unknown sweep has
-//     read that PaymentIntent. A charge that stopped before then confirmed
-//     nothing. After an unclear create or a stamp that did not apply, the
-//     charger moves the seq (after a crash, the claim that takes the ended
-//     hold does), so the next charge gets a fresh key and is not handed a
-//     500 Stripe saved under the old one. A 429 or unreadable credentials
-//     keep the seq.
-//
-// charge_attempt_seq is that signal directly. Three kinds of write move it:
-//   - every write of stripe_payment_intent_id, including one that sets it to
-//     none;
-//   - ending an attempt that took no payment (EndUnstampedAttempt,
-//     EndAttemptWithoutPayment);
-//   - a claim that takes an ended hold.
-//
-// Nothing else moves it (migration 0165, ADR-105 amendments, CI-enforced by
-// TestChargeAttemptSeqBumpedByEveryPIStamp).
-//
-// It replaced inv.UpdatedAt, which was a PROXY for the same question and
-// answered a much broader one — "did anything at all touch this row?" — making
-// every unrelated writer an accidental participant in the payment protocol. A
-// tax-commit stamp or a credit application landing in the crash window
-// re-seeded the key and minted a second PaymentIntent for an invoice already
-// being charged (observed in #677; fixed in #678).
+// ChargeIdempotencyKey builds an invoice charge's Stripe idempotency key from
+// the charge counter, so a charge is a new one for Stripe exactly when the
+// counter has moved (domain/charge_hold.go says what moves it and why). It is
+// the one place that builds the key; tests call it too, so a changed format
+// cannot pass them unseen.
 //
 // The purpose suffix keeps charges with different PI metadata distinct even
 // at the same seq: Stripe answers "same key, different parameters" with a
@@ -907,8 +867,8 @@ func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID stri
 // are paused until the Stripe key is fixed: a metric, an ERROR line, and, for
 // a key Stripe refused, the Settings → Payments notice (the same row a failed
 // Connect check writes; reconnecting, or a charge that goes through, clears
-// it). A key that is not connected
-// has no row to mark. A lost mark is written again by the next charge.
+// it). A key that is not connected has no row to mark. A lost mark is written
+// again by the next charge.
 func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemode bool, invoiceID string, ke *StripeKeyError) {
 	recordStripeKeyUnusable(ke.Reason)
 	slog.ErrorContext(ctx, "charge not sent: Stripe refused this tenant's API key, or none is connected for this mode. Charges for this tenant and mode are paused (not failed) until the key is fixed under Settings → Payments",
@@ -1259,8 +1219,9 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// A SetupIntent Hardcount created (its Checkout setup sessions stamp
 	// hardcount_customer_id in setup_intent_data.metadata: the operator's Add
 	// payment method link, and the card-update link before it was removed)
-	// saved a card to be charged: it becomes the default (ADR-021). Read before the resolver fallback below, which also
-	// lets in SetupIntents Hardcount did not create; their card is added beside.
+	// saved a card to be charged: it becomes the default (ADR-021). Read
+	// before the resolver fallback below, which also lets in SetupIntents
+	// Hardcount did not create; their card is added beside.
 	fromHardcountSetup := customerID != ""
 
 	// Metadata is best-effort: Stripe Checkout doesn't copy a session's
@@ -1342,10 +1303,11 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 
 // refundWebhookRaceWindow bounds redelivery for a refund webhook that arrives
 // before its credit note's stripe_refund_id row commits, or before the invoice
-// it refunds is marked paid (domain.StripeRefundSnapshot.Young). The create→persist is
-// synchronous (the first refund leg, RetryRefund) and beats the async webhook, so this is rare;
-// the window just has to comfortably exceed Stripe's first redelivery backoff
-// while keeping a genuinely-foreign refund from looping for days.
+// it refunds is marked paid (domain.StripeRefundSnapshot.Young). The
+// create→persist is synchronous (the first refund leg, RetryRefund) and beats
+// the async webhook, so this is rare; the window just has to comfortably
+// exceed Stripe's first redelivery backoff while keeping a genuinely-foreign
+// refund from looping for days.
 const refundWebhookRaceWindow = 15 * time.Minute
 
 // disputeWebhookRaceWindow bounds redelivery for a dispute webhook that

@@ -225,8 +225,8 @@ func (s *Stripe) SettleFailed(ctx context.Context, tenantID string, inv domain.I
 }
 
 // settleFailed is SettleFailed returning the invoice as it now stands and what
-// the report did, for the charge call, which logs a refused report and
-// releases its hold from them.
+// the report did, for the charge call, which logs a report that did not move
+// the invoice.
 func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.Invoice, f PaymentFailure, source SettlementSource) (domain.Invoice, domain.PaymentFailureResult, error) {
 	// Ignore an out-of-order failure for an already-settled invoice. Webhooks
 	// arrive at-least-once and without ordering guarantees, so a stale
@@ -301,9 +301,8 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 
 // receiptAmountCents is the figure the payment receipt calls "your
 // payment": the amount Stripe actually captured for THIS charge, or the
-// invoice's recorded amount_paid when the webhook predates captured-
-// amount threading. It was TotalAmountCents — wrong whenever credits or
-// partial payments made the charge smaller than the invoice total.
+// invoice's recorded amount_paid when the caller does not know it. It is not
+// the invoice total, which can be more than the charge.
 func receiptAmountCents(capturedCents int64, fresh domain.Invoice) int64 {
 	if capturedCents > 0 {
 		return capturedCents
@@ -429,9 +428,10 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 
 // ExpireCheckoutSessions is StopCollection's first leg on its own: it expires
 // at Stripe the Checkout sessions still open for the invoice, so a customer
-// cannot pay it twice. Recording a payment runs it after its commit. Best-effort, as for a void: ExpiresAt (at most an hour)
-// bounds a session whose expire call fails, and a payment that still lands
-// raises the duplicate-charge alarm. It does not cancel the PaymentIntent.
+// cannot pay it twice. Recording a payment runs it after its commit.
+// Best-effort, as for a void: a session whose expire call fails ends within
+// an hour (ExpiresAt), and a payment that still lands raises the
+// duplicate-charge alarm. It does not cancel the PaymentIntent.
 func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice) {
 	s.expireCheckoutSessionsBestEffort(ctx, tenantID, inv)
 }

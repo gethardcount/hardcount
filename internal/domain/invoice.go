@@ -457,25 +457,16 @@ type Invoice struct {
 	LastPaymentError  string `json:"last_payment_error,omitempty"`
 	AutoChargePending bool   `json:"auto_charge_pending,omitempty"`
 	// InvoiceEmailedAt is the send-once marker for the invoice email that the
-	// auto-charge collector sends when no card can pay the invoice. It is stamped after the
-	// email is queued and checked so the next visit sends nothing more. An
-	// operator's "Email invoice" does not stamp it. The finalize response
+	// auto-charge collector sends when no card can pay the invoice. It is
+	// stamped after the email is queued, and checked so the next visit sends
+	// nothing more. An operator's "Email invoice" does not stamp it. The finalize response
 	// carries it, so "Save & send" can skip its own send when the collector
 	// already emailed the invoice.
 	InvoiceEmailedAt *time.Time `json:"invoice_emailed_at,omitempty"`
 	// ChargeAttemptSeq seeds the Stripe charge idempotency key
-	// (payment.ChargeIdempotencyKey). Three kinds of write move it:
-	//   - every write of stripe_payment_intent_id, including one that sets it
-	//     to none: each records a charge attempt's outcome;
-	//   - ending an attempt that took no payment (EndUnstampedAttempt,
-	//     EndAttemptWithoutPayment);
-	//   - a claim that takes an ended charge hold.
-	//
-	// Nothing else moves it. So the charge after a recorded decline, or after
-	// an attempt that took no payment, sends a fresh key, and an ended
-	// attempt's late write of its outcome is refused. It is never
-	// serialized, because it is a payment-protocol detail, not invoice data
-	// an operator reads.
+	// (payment.ChargeIdempotencyKey). charge_hold.go says what moves it. It
+	// is never serialized: it is part of how a charge is sent, not invoice
+	// data an operator reads.
 	ChargeAttemptSeq int64 `json:"-"`
 
 	// ProviderPaymentStatus is Stripe's verbatim PaymentIntent status at the
