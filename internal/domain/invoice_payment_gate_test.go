@@ -14,7 +14,7 @@ import (
 // later on a customer's invoice.
 func TestPaymentBlocksAction_Matrix(t *testing.T) {
 	settled := Invoice{PaymentStatus: PaymentPending}
-	resolving := Invoice{PaymentStatus: PaymentProcessing, StripePaymentIntentID: "pi_1"}
+	resolving := Invoice{PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}
 	unknownWithPI := Invoice{PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}
 
 	every := []InvoiceAction{
@@ -41,7 +41,7 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 	})
 
 	// The exits for a charge Stripe cannot be asked about, or a customer who
-	// paid another way (ADR-137). A processing charge allows neither.
+	// paid another way (ADR-137).
 	exit := map[InvoiceAction]bool{ActionVoid: true, ActionRecordOfflinePayment: true}
 
 	t.Run("a resolving charge says wait, except void and offline payment of an unclear one", func(t *testing.T) {
@@ -176,7 +176,6 @@ func TestEmailActionsRefuseAnUnresolvedPayment(t *testing.T) {
 		inv  Invoice
 	}{
 		{"unknown", Invoice{PaymentStatus: PaymentUnknown, StripePaymentIntentID: "pi_1"}},
-		{"resolving", Invoice{PaymentStatus: PaymentProcessing, StripePaymentIntentID: "pi_1"}},
 	} {
 		if got := PaymentBlocksAction(tc.inv, ActionEmailInvoice); !got.Blocked {
 			t.Errorf("%s: allowed — this email asks the customer to pay an invoice whose payment is unresolved", tc.name)
@@ -193,7 +192,7 @@ func TestEmailActionsRefuseAnUnresolvedPayment(t *testing.T) {
 // TestPaymentBlocksActionHeld_Matrix (#975, ADR-127): a live hold refuses
 // both actions on a pending, failed or unknown invoice. With no live hold
 // they are allowed: an ended hold's attempt confirms nothing more (ADR-127
-// amendment 2026-12-15). 'processing' keeps its own refusal.
+// amendment 2026-12-15).
 func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 	actions := []InvoiceAction{ActionVoid, ActionRecordOfflinePayment}
 	cases := []struct {
@@ -208,7 +207,6 @@ func TestPaymentBlocksActionHeld_Matrix(t *testing.T) {
 		{"failed live", PaymentFailed, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
 		{"pending free", PaymentPending, "", ChargeHoldNone, "", ""},
 		{"failed free", PaymentFailed, "pi_1", ChargeHoldNone, "", ""},
-		{"processing free", PaymentProcessing, "pi_1", ChargeHoldNone, "", "payment_in_flight"},
 		{"unknown live", PaymentUnknown, "pi_1", ChargeHoldLive, "", "payment_in_flight"},
 		{"unknown no hold", PaymentUnknown, "pi_1", ChargeHoldNone, "", ""},
 	}

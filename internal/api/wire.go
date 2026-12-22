@@ -261,11 +261,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		PaymentSetups:     paymentSetupStore,
 	})
 
-	// The reconciler asks Stripe for a charge whose outcome is unknown or
-	// still processing. It waits 60 s, or 30 minutes for a processing one, so
-	// the webhook usually settles it first.
+	// The reconciler asks Stripe for a charge whose outcome is unknown. It
+	// waits 60 s, so the webhook usually settles it first.
 	paymentReconciler := payment.NewReconciler(stripeClient, invoiceStore, stripeAdapter, 60*time.Second)
-	paymentReconciler.SetProcessingReconcileAfter(30 * time.Minute)
 	paymentReconciler.SetHostedSessions(checkoutSessionStore, stripeClient, stripeAdapter)
 
 	// The public page: the hosted invoice.

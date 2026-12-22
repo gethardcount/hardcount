@@ -143,7 +143,7 @@ func TestChargeDecline_InvoiceVoidedDuringCall_NoEmail(t *testing.T) {
 // Gap #1: a late decline webhook for an OLDER attempt must not move an
 // invoice that already holds a newer one — no relink, no seq bump, no notice.
 func TestSettleFailed_StaleOlderAttempt_LeavesInvoiceAlone(t *testing.T) {
-	for _, status := range []domain.InvoicePaymentStatus{domain.PaymentFailed, domain.PaymentProcessing, domain.PaymentUnknown} {
+	for _, status := range []domain.InvoicePaymentStatus{domain.PaymentFailed, domain.PaymentUnknown} {
 		t.Run(string(status), func(t *testing.T) {
 			invoices := newMockInvoiceUpdater()
 			invoices.invoices["inv_1"] = domain.Invoice{
@@ -246,7 +246,7 @@ func TestSettleFailed_HostedAttemptTheInvoiceHolds_Records(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_H", ChargeAttemptSeq: 4,
+		PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: "pi_H", ChargeAttemptSeq: 4,
 	}
 	s, _ := newDeclineStripe(&mockStripeClient{}, invoices)
 

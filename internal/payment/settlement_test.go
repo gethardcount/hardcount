@@ -53,7 +53,7 @@ func (staticCustomerEmail) GetCustomerEmail(_ context.Context, _, _ string) (str
 
 // TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce locks the H7
 // fix: two at-least-once deliveries of the SAME payment_intent.succeeded that
-// race — both fetch the invoice while it's still `processing`, so both carry a
+// race — both fetch the invoice while it's still `unknown`, so both carry a
 // stale snapshot that slips past the fast-path already-paid guard — must settle
 // the invoice once and fire the side-effects EXACTLY once: payment.succeeded is
 // now enqueued IN-TX by the card-settlement transition, the receipt email
@@ -64,7 +64,7 @@ func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) 
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_abc", TotalAmountCents: 2900, Currency: "USD",
 	}
 	invoices.byPI["pi_abc"] = "inv_1"
@@ -74,7 +74,7 @@ func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) 
 	s.SetEmailReceipt(email, staticCustomerEmail{})
 
 	// The stale snapshot both racing deliveries hold: invoice still
-	// `processing`, so it passes SettleSucceeded's already-paid
+	// `unknown`, so it passes SettleSucceeded's already-paid
 	// fast-path guard (the Status/PaymentStatus check at the top) each time. The
 	// transition gate (MarkPaidCardSettlementTransition) is what de-dupes them.
 	stale := invoices.invoices["inv_1"]
@@ -101,7 +101,7 @@ func TestSettleSucceeded_MarksPaidFromAnySource(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_abc",
+		PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: "pi_abc",
 	}
 	invoices.byPI["pi_abc"] = "inv_1"
 
@@ -123,7 +123,7 @@ func TestSettleSucceeded_MarksPaidFromAnySource(t *testing.T) {
 
 // TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce is the failed-path
 // twin of the H7 success-path test: two at-least-once deliveries of the SAME
-// payment_intent.payment_failed that race — both holding a stale `processing`
+// payment_intent.payment_failed that race — both holding a stale `unknown`
 // snapshot, so both slip past SettleFailed's already-settled fast-path guard —
 // must fire the failure-notification set (payment.failed event + customer
 // email) EXACTLY once. The PI-keyed transition gate in
@@ -133,7 +133,7 @@ func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_x", TotalAmountCents: 4200, Currency: "USD",
 	}
 	invoices.byPI["pi_x"] = "inv_1"
@@ -142,7 +142,7 @@ func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 	s.SetEmailPaymentFailed(failedEmail, staticCustomerEmail{})
 
-	// Both racers hold the same stale `processing` snapshot.
+	// Both racers hold the same stale `unknown` snapshot.
 	stale := invoices.invoices["inv_1"]
 	for i := 0; i < 2; i++ {
 		if err := s.SettleFailed(context.Background(), "t1", stale, PaymentFailure{PaymentIntentID: "pi_x", Message: "Your card was declined."}, SourceWebhook); err != nil {
@@ -202,7 +202,7 @@ func TestSettleFailed_NewPIFiresAgain(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_a",
 	}
 	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
@@ -227,7 +227,7 @@ func TestSettleFailed_RecordsFromAnySource(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, StripePaymentIntentID: "pi_def",
+		PaymentStatus: domain.PaymentUnknown, StripePaymentIntentID: "pi_def",
 	}
 	invoices.byPI["pi_def"] = "inv_1"
 
@@ -330,7 +330,7 @@ func TestSettleSucceeded_ReceiptRidesSettleTx_AndDetachedFromCancel(t *testing.T
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown,
 		StripePaymentIntentID: "pi_abc", TotalAmountCents: 2900, Currency: "USD",
 	}
 	invoices.byPI["pi_abc"] = "inv_1"
@@ -373,7 +373,7 @@ func TestSettleFailed_NoticeRidesFailStampTx_DetachedFromCancel(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", InvoiceNumber: "HC-1",
-		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentProcessing,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentUnknown,
 	}
 	invoices.byPI["pi_abc"] = "inv_1"
 	seq := &callSequencer{}

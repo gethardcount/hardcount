@@ -10,26 +10,26 @@ import (
 )
 
 // flakyUpdater embeds the full mock InvoiceUpdater and fails the first N
-// StampChargeOutcome calls, so the load-bearing-write retry can be exercised.
+// StampChargeRefused calls, so the load-bearing-write retry can be exercised.
 type flakyUpdater struct {
 	*mockInvoiceUpdater
 	failFirst int
 	calls     int
 }
 
-func (f *flakyUpdater) StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, ps domain.InvoicePaymentStatus, piID, errMsg string) (domain.Invoice, bool, error) {
+func (f *flakyUpdater) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	f.calls++
 	if f.calls <= f.failFirst {
 		return domain.Invoice{}, false, errors.New("transient db blip")
 	}
-	return f.mockInvoiceUpdater.StampChargeOutcome(ctx, tenantID, id, attemptSeq, ps, piID, errMsg)
+	return f.mockInvoiceUpdater.StampChargeRefused(ctx, tenantID, id, attemptSeq, reason)
 }
 
-// TestPersistChargeOutcomeWithRetry: a definite failure with no PaymentIntent
+// TestStampRefusedWithRetry: a definite failure with no PaymentIntent
 // is saved with a bounded retry, so a transient failure is retried, and a
 // permanent failure surfaces (so the caller logs loud) rather than being
 // silently dropped.
-func TestPersistChargeOutcomeWithRetry(t *testing.T) {
+func TestStampRefusedWithRetry(t *testing.T) {
 	inv := domain.Invoice{ID: "inv_1", TenantID: "t1"}
 
 	t.Run("recovers after transient failures", func(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPersistChargeOutcomeWithRetry(t *testing.T) {
 		base.invoices["inv_1"] = inv
 		f := &flakyUpdater{mockInvoiceUpdater: base, failFirst: 2}
 
-		_, applied, err := persistChargeOutcomeWithRetry(context.Background(), f, "t1", inv, domain.PaymentFailed, "", "stripe not configured")
+		_, applied, err := stampRefusedWithRetry(context.Background(), f, "t1", inv, "stripe not configured")
 		if err != nil || !applied {
 			t.Fatalf("expected recovery after retries, got applied=%v err=%v", applied, err)
 		}
@@ -54,7 +54,7 @@ func TestPersistChargeOutcomeWithRetry(t *testing.T) {
 		base.invoices["inv_1"] = inv
 		f := &flakyUpdater{mockInvoiceUpdater: base, failFirst: 99}
 
-		_, _, err := persistChargeOutcomeWithRetry(context.Background(), f, "t1", inv, domain.PaymentFailed, "", "stripe not configured")
+		_, _, err := stampRefusedWithRetry(context.Background(), f, "t1", inv, "stripe not configured")
 		if err == nil {
 			t.Fatal("expected an error after exhausting retries so the caller fails loud, got nil")
 		}
@@ -72,7 +72,7 @@ func TestPersistChargeOutcomeWithRetry(t *testing.T) {
 		base.invoices["inv_1"] = moved
 		f := &flakyUpdater{mockInvoiceUpdater: base}
 
-		got, applied, err := persistChargeOutcomeWithRetry(context.Background(), f, "t1", inv, domain.PaymentFailed, "", "stripe not configured")
+		got, applied, err := stampRefusedWithRetry(context.Background(), f, "t1", inv, "stripe not configured")
 		if err != nil || applied {
 			t.Fatalf("applied=%v err=%v, want a refused stamp with no error", applied, err)
 		}
@@ -91,17 +91,17 @@ type ctxCheckingUpdater struct {
 	*mockInvoiceUpdater
 }
 
-func (f *ctxCheckingUpdater) StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, ps domain.InvoicePaymentStatus, piID, errMsg string) (domain.Invoice, bool, error) {
+func (f *ctxCheckingUpdater) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Invoice{}, false, err
 	}
-	return f.mockInvoiceUpdater.StampChargeOutcome(ctx, tenantID, id, attemptSeq, ps, piID, errMsg)
+	return f.mockInvoiceUpdater.StampChargeRefused(ctx, tenantID, id, attemptSeq, reason)
 }
 
-// TestPersistChargeOutcome_CallerCancelledLeavesInvoiceReplayable: the save
+// TestStampRefused_CallerCancelledLeavesInvoiceReplayable: the save
 // writes on the ctx it is handed, so on a cancelled caller ctx the stamp does
 // not land and the invoice stays at the same charge_attempt_seq.
-func TestPersistChargeOutcome_CallerCancelledLeavesInvoiceReplayable(t *testing.T) {
+func TestStampRefused_CallerCancelledLeavesInvoiceReplayable(t *testing.T) {
 	base := newMockInvoiceUpdater()
 	inv := domain.Invoice{ID: "inv_1", TenantID: "t1", PaymentStatus: domain.PaymentPending}
 	base.invoices["inv_1"] = inv
@@ -111,7 +111,7 @@ func TestPersistChargeOutcome_CallerCancelledLeavesInvoiceReplayable(t *testing.
 	defer cancel()
 	<-ctx.Done()
 
-	if _, _, err := persistChargeOutcomeWithRetry(ctx, f, "t1", inv, domain.PaymentFailed, "", "stripe not configured"); err == nil {
+	if _, _, err := stampRefusedWithRetry(ctx, f, "t1", inv, "stripe not configured"); err == nil {
 		t.Fatal("stamp landed on a cancelled caller ctx; want it dropped so the invoice stays replayable")
 	}
 	if got := base.invoices["inv_1"]; got.PaymentStatus != domain.PaymentPending || got.ChargeAttemptSeq != 0 {
@@ -126,9 +126,9 @@ type lostCommitReplyUpdater struct {
 	calls int
 }
 
-func (f *lostCommitReplyUpdater) StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, ps domain.InvoicePaymentStatus, piID, errMsg string) (domain.Invoice, bool, error) {
+func (f *lostCommitReplyUpdater) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	f.calls++
-	got, applied, err := f.mockInvoiceUpdater.StampChargeOutcome(ctx, tenantID, id, attemptSeq, ps, piID, errMsg)
+	got, applied, err := f.mockInvoiceUpdater.StampChargeRefused(ctx, tenantID, id, attemptSeq, reason)
 	if f.calls == 1 {
 		return domain.Invoice{}, false, errors.New("driver: bad connection")
 	}
@@ -138,13 +138,13 @@ func (f *lostCommitReplyUpdater) StampChargeOutcome(ctx context.Context, tenantI
 // The retry after a lost commit reply is refused by the first attempt's own
 // seq bump. That is this attempt's write, not another payment's: it must
 // count as applied.
-func TestPersistChargeOutcome_LostCommitReplyCountsAsApplied(t *testing.T) {
+func TestStampRefused_LostCommitReplyCountsAsApplied(t *testing.T) {
 	base := newMockInvoiceUpdater()
 	inv := domain.Invoice{ID: "inv_1", TenantID: "t1", PaymentStatus: domain.PaymentPending, ChargeAttemptSeq: 2}
 	base.invoices["inv_1"] = inv
 	f := &lostCommitReplyUpdater{mockInvoiceUpdater: base}
 
-	got, applied, err := persistChargeOutcomeWithRetry(context.Background(), f, "t1", inv, domain.PaymentFailed, "", "stripe not configured")
+	got, applied, err := stampRefusedWithRetry(context.Background(), f, "t1", inv, "stripe not configured")
 	if err != nil || !applied {
 		t.Fatalf("applied=%v err=%v, want applied — the row holds this attempt's own outcome", applied, err)
 	}

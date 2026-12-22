@@ -103,6 +103,7 @@ func (m *mockInvoices) stampPaymentStatus(id string, status domain.InvoicePaymen
 	for i, inv := range m.invoices {
 		if inv.ID == id {
 			m.invoices[i].PaymentStatus = status
+			m.invoices[i].AutoChargePending = false // the store's paid and failed writes clear it
 		}
 	}
 }
@@ -566,7 +567,7 @@ type mockInvoices struct {
 	createErr error
 	// getErr, when set, is returned by GetInvoice — drives the
 	// collector's reload-failure arms without breaking the mock's
-	// other by-ID lookups (SetAutoChargePending still succeeds).
+	// other by-ID lookups (they still succeed).
 	getErr error
 	// settleErr, when set, is returned by SettleZeroDue, which writes nothing.
 	settleErr error
@@ -765,16 +766,6 @@ func (m *mockInvoices) SetInvoiceEmailedAt(_ context.Context, _, id string, at t
 	for i, inv := range m.invoices {
 		if inv.ID == id {
 			m.invoices[i].InvoiceEmailedAt = &at
-			return nil
-		}
-	}
-	return fmt.Errorf("not found")
-}
-
-func (m *mockInvoices) SetAutoChargePending(_ context.Context, _, id string, pending bool) error {
-	for i, inv := range m.invoices {
-		if inv.ID == id {
-			m.invoices[i].AutoChargePending = pending
 			return nil
 		}
 	}

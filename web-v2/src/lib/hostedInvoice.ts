@@ -116,24 +116,16 @@ export function hostedHasPdf(subject: HostedSubject): boolean {
   return subject === 'invoice'
 }
 
-// paymentCheckState is the unresolved payment the page tells the customer
-// about, or null. A voided invoice says nothing of one: it is no longer owed,
-// and a charge that succeeds on it is refunded, never "nothing further".
-export function paymentCheckState(inv: { status?: string | null; payment_status?: string }): 'processing' | 'unknown' | null {
-  if (inv.status === 'voided') return null
-  return invoicePaymentInFlight({ ...inv, amount_due_cents: 0, currency: '' })
+// showsPaymentCheck is whether the page tells the customer about an unresolved
+// payment. A voided invoice says nothing of one: it is no longer owed, and a
+// charge that succeeds on it is refunded, never "nothing further".
+export function showsPaymentCheck(inv: { status?: string | null; payment_status?: string }): boolean {
+  return inv.status !== 'voided' && invoicePaymentInFlight({ ...inv, amount_due_cents: 0, currency: '' })
 }
 
 // paymentCheckCopy is what the page says in place of Pay while a payment is
-// unresolved: being confirmed (processing), or being checked with the
-// payment provider (unknown).
-export function paymentCheckCopy(state: 'processing' | 'unknown', subject: HostedSubject = 'invoice'): { title: string; body: string } {
-  if (state === 'processing') {
-    return {
-      title: `A payment for this ${thing(subject)} is being confirmed`,
-      body: "You don't need to do anything — we'll email a receipt once it completes.",
-    }
-  }
+// unresolved.
+export function paymentCheckCopy(subject: HostedSubject = 'invoice'): { title: string; body: string } {
   return {
     title: `We're checking a recent payment for this ${thing(subject)}`,
     body: "Payment is paused here so you can't be charged twice while we confirm it with our payment provider. If you've already been charged, nothing further is needed.",

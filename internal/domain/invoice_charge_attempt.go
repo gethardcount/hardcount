@@ -165,7 +165,7 @@ const (
 //     one it charged with, which means nothing was recorded during the call.
 //   - A webhook or reconciler report about a different PaymentIntent: never
 //     while the invoice waits on an in-flight attempt, since no Hardcount
-//     charge starts from 'processing' or 'unknown'. Yes if it is Hardcount's
+//     charge starts from 'unknown'. Yes if it is Hardcount's
 //     newest attempt, whose charge call's own report was lost. No if
 //     Hardcount has made a newer one (a late decline for an older attempt).
 //     With no Hardcount row to judge by, only if the invoice holds no
@@ -182,7 +182,7 @@ func (r PaymentFailureReport) MovesInvoice(status InvoiceStatus, paymentStatus I
 		return false
 	case r.ChargedAtSeq != nil:
 		return seq == *r.ChargedAtSeq
-	case holdsPI != "" && (paymentStatus == PaymentProcessing || paymentStatus == PaymentUnknown):
+	case holdsPI != "" && paymentStatus == PaymentUnknown:
 		return false
 	case standing == AttemptNewest:
 		return true

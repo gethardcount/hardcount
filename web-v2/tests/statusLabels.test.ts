@@ -15,7 +15,6 @@ test('invoiceStatus folds lifecycle and payment into one Stripe-style badge', ()
   assert.deepEqual(invoiceStatus({ status: 'finalized', payment_status: 'pending', due_at: '2026-10-31T00:00:00Z' }, now), { label: 'Open', tone: 'info' })
   assert.deepEqual(invoiceStatus({ status: 'finalized', payment_status: 'pending', due_at: '2026-09-12T00:00:00Z' }, now), { label: 'Past due', tone: 'danger' })
   assert.deepEqual(invoiceStatus({ status: 'finalized', payment_status: 'failed' }, now), { label: 'Payment failed', tone: 'danger' })
-  assert.deepEqual(invoiceStatus({ status: 'finalized', payment_status: 'processing' }, now), { label: 'Processing', tone: 'info' })
   assert.deepEqual(invoiceStatus({ status: 'paid', payment_status: 'succeeded' }, now), { label: 'Paid', tone: 'success' })
   // A voided invoice's leftover payment_status ("pending") must not leak.
   assert.deepEqual(invoiceStatus({ status: 'voided', payment_status: 'pending' }, now), { label: 'Void', tone: 'neutral' })
@@ -47,9 +46,8 @@ test('generic codes read as sentence case, never snake_case', () => {
 })
 
 test('invoicePaymentChip never repeats what the invoice badge already says', () => {
-  // Badge "Payment failed" / "Processing" / "Paid": no chip beside it.
+  // Badge "Payment failed" / "Paid": no chip beside it.
   assert.equal(invoicePaymentChip({ status: 'finalized', payment_status: 'failed' }), null)
-  assert.equal(invoicePaymentChip({ status: 'finalized', payment_status: 'processing' }), null)
   assert.equal(invoicePaymentChip({ status: 'finalized', payment_status: 'succeeded' }), null)
   assert.equal(invoicePaymentChip({ status: 'paid', payment_status: 'succeeded' }), null)
   // Drafts have no payment yet; a void or write-off is no longer collected,

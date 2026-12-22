@@ -41,7 +41,7 @@ func TestSettle_ALivePaymentSettlesOnEveryPath(t *testing.T) {
 		{domain.StripeWebhookEvent{StripeEventID: "evt_ev_failed", EventType: "payment_intent.payment_failed", PaymentIntentID: "pi_ev"}, domain.PaymentFailed},
 	} {
 		t.Run("a payment's event, "+c.event.EventType, func(t *testing.T) {
-			invoices, webhooks := processingInvoice()
+			invoices, webhooks := inFlightInvoice()
 			s := NewStripe(&mockStripeClient{}, invoices, webhooks, nil)
 			if err := s.HandleWebhook(live(), "t1", c.event); err != nil {
 				t.Fatalf("HandleWebhook: %v", err)
@@ -98,7 +98,7 @@ func TestSettle_RealTimeIsTheServersClock(t *testing.T) {
 	live := func() context.Context { return postgres.WithLivemode(context.Background(), true) }
 
 	t.Run("paid", func(t *testing.T) {
-		invoices, webhooks := processingInvoice()
+		invoices, webhooks := inFlightInvoice()
 		s := NewStripe(&mockStripeClient{}, invoices, webhooks, nil)
 		s.SetClock(clock.NewFake(serverNow))
 		if err := s.SettleSucceeded(live(), "t1", invoices.invoices["inv_1"], "pi_ev", 0, SourceWebhook); err != nil {

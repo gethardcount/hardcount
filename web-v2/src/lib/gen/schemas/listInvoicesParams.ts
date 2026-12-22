@@ -35,7 +35,7 @@ subscription_id?: string;
  */
 status?: ListInvoicesStatus;
 /**
- * Only invoices with this payment status: `pending`, `processing`,
+ * Only invoices with this payment status: `pending`,
  * `succeeded`, `failed` or `unknown`. Any other value is a 422
  * with `param: payment_status`.
  */
@@ -61,7 +61,7 @@ to?: string;
 /**
  * `true` keeps only open invoices past their due date: `finalized`,
  * `due_at` before the current real time, and `payment_status` not
- * `succeeded`, `processing` or `unknown`. Any other value applies
+ * `succeeded` or `unknown`. Any other value applies
  * no filter. The dashboard's Past due view uses it.
  */
 overdue?: boolean;

@@ -705,7 +705,7 @@ func (h *Handler) checkoutReturnURLs(token string) (successURL, cancelURL string
 // it (PaidFromCreditOnly).
 func payEnabled(inv domain.Invoice) bool {
 	// PaymentInFlight is load-bearing here, not decorative. An invoice whose
-	// payment is 'processing' or 'unknown' may have a live PaymentIntent, so the
+	// payment is 'unknown' may have a live PaymentIntent, so the
 	// claim inside the checkout store refuses it — and without this term the page
 	// happily rendered a Pay button that answered 409 when the customer pressed
 	// it. A button that cannot do what it says is the UI-lies class, and on the

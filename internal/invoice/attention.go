@@ -76,14 +76,6 @@ type attentionContext struct {
 	// which then offers the link to copy. Zero value (false) means sending works.
 	InvoiceEmailOff bool
 
-	// Now is wall-clock now, used only to age the in-flight payment banner
-	// (processing → Info under the expected-settle window, Warning past it).
-	// Staleness is a REAL-WORLD duration (the provider settles in wall-clock),
-	// so this is wall-clock time. Zero value disables
-	// the age escalation (the banner stays Info) — safe for callers that don't
-	// set it.
-	Now time.Time
-
 	// PaymentPageOpen: the customer has a hosted payment page that may still
 	// take their money, or a hosted payment Hardcount has not recorded yet
 	// (HostedCheckoutLiveSQL). While it holds, every Hardcount charge refuses to
@@ -153,14 +145,6 @@ type attentionContext struct {
 	// are flagged, StripeRefundReview included: the notice counts them.
 	StripeRefundsFlagged int
 }
-
-// processingStaleAfter is how long a payment may sit `processing` before the
-// in-flight banner escalates from Info to Warning. Cards confirm in seconds
-// (inline, ADR-049 Phase 3) or within the reconciler's window (Phase 2), so a
-// card past this is genuinely anomalous — point the operator at Stripe. Tunable;
-// will need to go method-specific (cards: hours; ACH/SEPA: days) when an async
-// method is enabled (ADR-049 deferred tail).
-const processingStaleAfter = 6 * time.Hour
 
 // docURL returns the operator-facing documentation link for an attention
 // reason. No such pages are published yet, so it returns "" and doc_url is
@@ -241,19 +225,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 	case refund != nil:
 		return classifyRefundedInStripe(inv, *refund, atc.StripeRefundsFlagged)
 	}
-	// A BAD-DEBT RECOVERY charge in flight pierces the early-return, for the
-	// same reason the anomaly does: the state lives only on a row the return
-	// hides. An operator charged a written-off invoice, the provider has not
-	// answered yet, and without this the page shows nothing at all — so a
-	// second operator sees a written-off invoice with no sign that money is
-	// moving, and charges it again.
-	//
-	// Deliberately NARROW: `processing` only. A written-off invoice sitting at
-	// `failed` must stay silent: the operator wrote it off, and the silence
-	// there is a decision, not an oversight.
-	if inv.Status == domain.InvoiceUncollectible && inv.PaymentStatus == domain.PaymentProcessing {
-		return classifyRecoveryInFlight(inv)
-	}
 	if inv.Status == domain.InvoicePaid || inv.Status == domain.InvoiceVoided || inv.Status == domain.InvoiceUncollectible {
 		return nil
 	}
@@ -269,8 +240,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyTaxAttention(inv, atc)
 	case inv.PaymentStatus == domain.PaymentUnknown:
 		return classifyPaymentUnconfirmed(inv)
-	case inv.PaymentStatus == domain.PaymentProcessing:
-		return classifyPaymentProcessing(inv, atc)
 	// Before every pending state that offers a card: no card is charged for
 	// a usage invoice, so the no-card, scheduled and awaiting notices
 	// would each ask for or promise a charge that does not happen.
@@ -294,31 +263,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyAwaitingPayment(inv)
 	}
 	return nil
-}
-
-// classifyRecoveryInFlight surfaces a bad-debt recovery charge that an operator
-// started on a written-off invoice and the provider has not yet answered.
-//
-// Info, not Warning: nothing is wrong. The whole point of the banner is that
-// the invoice STILL READS as written off everywhere else — status, badge,
-// public page — so without it a second operator sees no sign that money is in
-// motion and charges the card again.
-//
-// Reuses AttentionReasonPaymentProcessing rather than minting a reason: the
-// fact is the same one that reason already names (a charge is in flight at the
-// provider), and the closed reason enum is a public contract. The Code carries
-// the recovery-specific granularity, which is what it is for.
-func classifyRecoveryInFlight(inv domain.Invoice) *domain.Attention {
-	since := inv.UpdatedAt
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityInfo,
-		Reason:   domain.AttentionReasonPaymentProcessing,
-		Code:     "payment.recovery_processing",
-		Message:  "Stripe is still confirming a payment on this written-off invoice, so don't charge it again.",
-		Detail:   "The invoice stays written off until that payment succeeds or fails.",
-		DocURL:   docURL("payment-processing"),
-		Since:    &since,
-	}
 }
 
 // classifyTaxAttention branches on the typed tax_error_code persisted
@@ -593,42 +537,6 @@ func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 		Message:  "Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
 		Detail:   "If it stays here for hours, check the Stripe connection in Settings, under Payments.",
 		DocURL:   docURL("payment-unconfirmed"),
-		Since:    &since,
-	}
-}
-
-// classifyPaymentProcessing surfaces the in-flight charge state. Hardcount now
-// confirms it automatically — inline from the synchronous charge response
-// (ADR-049 Phase 3) or via the reconciler backstop if the provider callback is
-// delayed/dropped (Phase 2) — so the healthy state needs no operator action.
-//
-// Age-aware: an invoice still `processing` past processingStaleAfter is
-// anomalous for a card (it should have settled inline or via the reconciler),
-// so escalate Info → Warning and point the operator at the provider — without
-// falsely promising auto-resolution for the stuck case. Zero atc.Now keeps it
-// Info (callers that don't set it).
-func classifyPaymentProcessing(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	since := inv.UpdatedAt
-
-	stale := !atc.Now.IsZero() && atc.Now.Sub(inv.UpdatedAt) > processingStaleAfter
-	if stale {
-		return &domain.Attention{
-			Severity: domain.AttentionSeverityWarning,
-			Reason:   domain.AttentionReasonPaymentProcessing,
-			Code:     "payment.processing",
-			Message:  fmt.Sprintf("Stripe still hasn't confirmed this payment after %d hours, so check it in Stripe.", int(processingStaleAfter.Hours())),
-			Detail:   "Card payments are usually confirmed within seconds, so a payment this old needs a look.",
-			DocURL:   docURL("payment-processing"),
-			Since:    &since,
-		}
-	}
-
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityInfo,
-		Reason:   domain.AttentionReasonPaymentProcessing,
-		Code:     "payment.processing",
-		Message:  "Stripe is confirming this payment, and this page updates automatically when it's done.",
-		DocURL:   docURL("payment-processing"),
 		Since:    &since,
 	}
 }

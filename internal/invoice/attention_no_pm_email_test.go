@@ -181,7 +181,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		svc.SetStripeChecker(&countingStripe{})
 
 		inv := finalizedUnpaidNoPM()
-		inv.PaymentStatus = domain.PaymentProcessing // in-flight, not the no-PM branch
+		inv.PaymentStatus = domain.PaymentUnknown // in-flight, not the no-PM branch
 		_ = svc.attachAttention(ctx, inv)
 		if spy.calls != 0 {
 			t.Errorf("a non-pending invoice must not trigger a customer lookup, got %d", spy.calls)

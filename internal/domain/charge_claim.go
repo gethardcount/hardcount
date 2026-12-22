@@ -18,6 +18,6 @@ const (
 	// page (HostedCheckoutLiveSQL).
 	ChargePayingOnHostedPage
 	// ChargeHeldByAttempt: a charge attempt holds it, or the result of one is
-	// not known yet (payment unknown or processing).
+	// not known yet (payment unknown).
 	ChargeHeldByAttempt
 )

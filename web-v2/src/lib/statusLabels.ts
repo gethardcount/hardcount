@@ -29,15 +29,13 @@ export interface InvoiceStatusInput {
 
 // invoiceStatus is the single badge for an invoice: lifecycle and payment
 // folded together, as Stripe shows them (Draft, Open, Past due, Paid, Void,
-// Uncollectible, plus Processing and Payment failed while a charge is in
-// flight or has failed). `nowMs` is the invoice's now (hooks/useNow) and only
+// Uncollectible, plus Payment failed). `nowMs` is the invoice's now (hooks/useNow) and only
 // decides Past due. While it is not known (undefined), the badge is the
 // stored status: an open invoice reads Open.
 export function invoiceStatus(inv: InvoiceStatusInput, nowMs: number | undefined): StatusDisplay {
   // A top-up is stored as a draft until its payment issues it, but it is
   // finished work waiting for money, and voiding it withdraws it.
   if (inv.billing_reason === 'topup' && inv.status === 'draft') {
-    if (inv.payment_status === 'processing') return { label: 'Processing', tone: 'info' }
     if (inv.payment_status === 'failed') return { label: 'Payment failed', tone: 'danger' }
     return { label: 'Awaiting payment', tone: 'info' }
   }
@@ -49,7 +47,6 @@ export function invoiceStatus(inv: InvoiceStatusInput, nowMs: number | undefined
     case 'paid': return { label: 'Paid', tone: 'success' }
   }
   if (inv.payment_status === 'succeeded') return { label: 'Paid', tone: 'success' }
-  if (inv.payment_status === 'processing') return { label: 'Processing', tone: 'info' }
   if (inv.payment_status === 'failed') return { label: 'Payment failed', tone: 'danger' }
   if (inv.status === 'finalized') {
     const due = inv.due_at ? new Date(inv.due_at).getTime() : NaN
@@ -66,8 +63,8 @@ export function invoiceStatus(inv: InvoiceStatusInput, nowMs: number | undefined
 // except "Unknown" on a write-off: an unclear charge (Stripe has not confirmed
 // it yet) could be written off on v0.12.0 and is marked paid later if it
 // succeeded (docs/payments.md), so money may still arrive; and when the badge already
-// reads Paid, Processing or Payment failed, a
-// "Succeeded"/"Processing"/"Failed" chip next to it is the same fact twice.
+// reads Paid or Payment failed, a
+// "Succeeded"/"Failed" chip next to it is the same fact twice.
 // What is left is the payment state the badge does not show (Pending or
 // Unknown beside Open).
 export function invoicePaymentChip(inv: InvoiceStatusInput): StatusDisplay | null {
@@ -79,7 +76,7 @@ export function invoicePaymentChip(inv: InvoiceStatusInput): StatusDisplay | nul
 }
 
 // The payment states invoiceStatus folds into the badge of a finalized invoice.
-const PAYMENT_IN_BADGE = new Set(['succeeded', 'processing', 'failed'])
+const PAYMENT_IN_BADGE = new Set(['succeeded', 'failed'])
 
 export interface SubscriptionStatusInput {
   status: SubscriptionStatus
@@ -111,7 +108,7 @@ export function sentEmailStatus(em: { status: string }): StatusDisplay {
 // sentence-case label.
 const TONES: Record<string, StatusTone> = {
   active: 'success', succeeded: 'success', delivered: 'success', resolved: 'success', ready: 'success', recovered: 'success',
-  pending: 'warning', paused: 'warning', escalated: 'warning', processing: 'info',
+  pending: 'warning', paused: 'warning', escalated: 'warning',
   failed: 'danger', revoked: 'danger', expired: 'danger', disabled: 'neutral',
   archived: 'neutral', canceled: 'neutral', draft: 'neutral', skipped: 'neutral', no_endpoints: 'neutral',
   issued: 'info', accepted: 'success', voided: 'neutral',

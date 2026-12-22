@@ -138,11 +138,11 @@ func TestSettleSucceeded_DuplicateCharge_PayloadNamesTheOriginalPayment(t *testi
 // snapshot (empty recorded PI) must NOT be the comparand. Same-PI concurrent
 // loser = silence; different-PI = duplicate_charge.
 func TestSettleSucceeded_DuplicatePI_TransitionSkip(t *testing.T) {
-	// Caller snapshot is PRE-settle (processing, no recorded PI — checkout
+	// Caller snapshot is PRE-settle (unknown, no recorded PI — checkout
 	// shape); the stored row is already paid by pi_A (the concurrent winner).
 	snapshot := domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, AmountDueCents: 1000,
+		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 1000,
 	}
 	stored := snapshot
 	stored.Status = domain.InvoicePaid
@@ -202,7 +202,7 @@ func TestSettleSucceeded_AnomalyWriteFails_ErrorReachesTheCaller(t *testing.T) {
 	}
 	unpaid := domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, AmountDueCents: 1000,
+		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 1000,
 	}
 	for _, c := range []struct {
 		name             string
@@ -231,7 +231,7 @@ func TestSettleSucceeded_AnomalyWriteFails_ErrorReachesTheCaller(t *testing.T) {
 func TestSettleSucceeded_AmountMismatch(t *testing.T) {
 	inv := domain.Invoice{
 		ID: "inv_m", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, AmountDueCents: 1000,
+		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 1000,
 	}
 	s, invoices, _ := newAnomalyHarness(inv)
 
@@ -245,7 +245,7 @@ func TestSettleSucceeded_AmountMismatch(t *testing.T) {
 
 	inv2 := domain.Invoice{
 		ID: "inv_m2", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, AmountDueCents: 600,
+		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 600,
 	}
 	s2, invoices2, anomalies2 := newAnomalyHarness(inv2)
 	// The drifted-session shape: Stripe captured 1000, the invoice books 600.
@@ -274,7 +274,7 @@ func TestSettleSucceeded_NoAnomalyRecorder_FailsTheCall(t *testing.T) {
 	}
 	unpaid := domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentProcessing, AmountDueCents: 1000,
+		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 1000,
 	}
 	for _, c := range []struct {
 		name             string

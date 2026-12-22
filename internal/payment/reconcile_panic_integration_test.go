@@ -7,8 +7,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// TestReconcile_PanickingRow_RotatesAndTheRestGoesOn: the unknown and
-// processing sweeps list the least recently checked rows first, and stamp a
+// TestReconcile_PanickingRow_RotatesAndTheRestGoesOn: the unknown
+// sweep lists the least recently checked rows first, and stamps a
 // row only once its Stripe read is handled. A row whose check panicked (the
 // real trigger: a nil dereference on one unusual row, as in flexprice #1615)
 // was never stamped, so it came back first on every tick, and the panic ended
@@ -24,7 +24,7 @@ import (
 //   - U1: 'unknown', the oldest, so first; its read panics.
 //   - E:  'unknown'; Stripe has no such PaymentIntent, a read error.
 //   - U2: 'unknown'; its PaymentIntent succeeded.
-//   - P:  'processing'; its PaymentIntent succeeded and no webhook came.
+//   - P:  'unknown', the newest; its PaymentIntent succeeded too.
 func TestReconcile_PanickingRow_RotatesAndTheRestGoesOn(t *testing.T) {
 	r := newChargeRig(t, "Reconcile Panicking Row")
 	logs := captureLogs(t)
@@ -51,7 +51,7 @@ func TestReconcile_PanickingRow_RotatesAndTheRestGoesOn(t *testing.T) {
 
 	p := r.seed("INV-RP-P")
 	pPI := succeededPI(p)
-	set(p, "processing", pPI, "2 hours")
+	set(p, "unknown", pPI, "1 hour")
 
 	recovered := func() (p any) {
 		defer func() { p = recover() }()

@@ -50,30 +50,15 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 		}
 		return state != domain.ChargeHoldNone
 	}
-	// inFlight seeds an invoice a charger claimed and left in flight on
-	// pi_slow with the given payment status, its hold ending at holdEnds.
-	inFlight := func(t *testing.T, num string, status domain.InvoicePaymentStatus, holdEnds string) domain.Invoice {
+	// inFlight seeds an invoice a charger claimed and left unknown on pi_slow,
+	// its hold ending at holdEnds.
+	inFlight := func(t *testing.T, num, holdEnds string) domain.Invoice {
 		t.Helper()
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, num)
 		if hold, err := store.ClaimAutoCollect(ctx, tenantID, inv.ID); err != nil || !hold.Held() {
 			t.Fatalf("claim: held=%v err=%v", hold.Held(), err)
 		}
-		if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, domain.PaymentProcessing, "pi_slow", ""); err != nil || !applied {
-			t.Fatalf("stamp processing: applied=%v err=%v", applied, err)
-		}
-		if status == domain.PaymentUnknown {
-			tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
-			if err != nil {
-				t.Fatalf("begin: %v", err)
-			}
-			defer postgres.Rollback(tx)
-			if _, err := tx.ExecContext(ctx, `UPDATE invoices SET payment_status = 'unknown' WHERE id = $1`, inv.ID); err != nil {
-				t.Fatalf("set unknown: %v", err)
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatalf("commit: %v", err)
-			}
-		}
+		stampOutcome(t, db, store, ctx, tenantID, inv.ID, domain.PaymentUnknown, "pi_slow", "")
 		setHold(t, inv.ID, holdEnds)
 		return inv
 	}
@@ -87,17 +72,12 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 		return res
 	}
 
-	for _, tc := range []struct {
-		name     string
-		status   domain.InvoicePaymentStatus
-		holdEnds string
-	}{
-		{"a decline for an unknown charge, hold still live", domain.PaymentUnknown, "5 minutes"},
-		{"a failure for a processing payment, hold still live", domain.PaymentProcessing, "5 minutes"},
-		{"a failure that arrives after the hold ended", domain.PaymentProcessing, "-11 minutes"},
+	for _, tc := range []struct{ name, num, holdEnds string }{
+		{"a decline while the hold is live", "INV-SFH-live", "5 minutes"},
+		{"a decline after the hold ended", "INV-SFH-ended-hold", "-11 minutes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inv := inFlight(t, "INV-SFH-"+string(tc.status)+tc.holdEnds, tc.status, tc.holdEnds)
+			inv := inFlight(t, tc.num, tc.holdEnds)
 			if res := fail(t, inv.ID, "pi_slow"); !res.Recorded {
 				t.Fatal("setup: the failure must be recorded on the invoice")
 			}
@@ -108,7 +88,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	}
 
 	t.Run("a payment that succeeds frees the hold", func(t *testing.T) {
-		inv := inFlight(t, "INV-SFH-paid", domain.PaymentUnknown, "5 minutes")
+		inv := inFlight(t, "INV-SFH-paid", "5 minutes")
 		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_slow", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatalf("mark paid: %v", err)
 		}
@@ -122,7 +102,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	// or repeated failure report for pi_slow must not free that charger's
 	// hold: with the hold gone, a second charger could claim beside it.
 	t.Run("a repeated failure report leaves a new charger's hold alone", func(t *testing.T) {
-		inv := inFlight(t, "INV-SFH-repeat", domain.PaymentProcessing, "5 minutes")
+		inv := inFlight(t, "INV-SFH-repeat", "5 minutes")
 		fail(t, inv.ID, "pi_slow")
 		if held(t, inv.ID) {
 			t.Fatal("setup: the first failure frees the first attempt's hold")
@@ -161,7 +141,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	// PaymentIntent that arrives now must leave the new charger's hold. Only
 	// the payment-status half of the rule tells the two apart.
 	t.Run("a late failure for an attempt already ended leaves a new charger's hold", func(t *testing.T) {
-		inv := inFlight(t, "INV-SFH-ended", domain.PaymentUnknown, "5 minutes")
+		inv := inFlight(t, "INV-SFH-ended", "5 minutes")
 		if status, ended, err := store.EndAttemptWithoutPayment(ctx, tenantID, inv.ID, "pi_slow", domain.AttemptReasonNeverConfirmed); err != nil || !ended || status != domain.PaymentPending {
 			t.Fatalf("setup: end the attempt: status %q ended %v err %v, want pending, ended", status, ended, err)
 		}
@@ -182,7 +162,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	// A failure report for a PaymentIntent the invoice is not in flight on
 	// (an older attempt's) leaves the current attempt and its hold alone.
 	t.Run("a failure for another PaymentIntent leaves the hold", func(t *testing.T) {
-		inv := inFlight(t, "INV-SFH-other", domain.PaymentProcessing, "5 minutes")
+		inv := inFlight(t, "INV-SFH-other", "5 minutes")
 		fail(t, inv.ID, "pi_other")
 		if !held(t, inv.ID) {
 			t.Error("a failure for another PaymentIntent freed the in-flight attempt's hold")
@@ -193,10 +173,9 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 // The window this change opens: charger A is still inside its confirm when
 // A's failure is settled by its webhook, which frees A's hold. Charger B then
 // claims and stamps its own PaymentIntent. When A's confirm returns, A runs
-// the tail of its charge: it reports its decline, or stamps "processing", and
-// releases its hold. Each of those writes is guarded by something A read (the
-// counter its stamp returned, the hold value its claim wrote), so none of
-// them may touch B's attempt: the invoice stays unknown on B's PaymentIntent,
+// the tail of its charge: it reports its decline, or stamps a refusal, which
+// also clears a hold. Each of those writes is guarded by the
+// counter A's stamp returned, so none of them may touch B's attempt: the invoice stays unknown on B's PaymentIntent,
 // under B's hold, with the counter where B's stamp left it.
 func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -263,11 +242,8 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 		domain.PaymentFailureReport{PaymentIntentID: "pi_A", Message: "card declined", DeclineCode: "insufficient_funds", ChargedAtSeq: &seqA}, nil); err != nil || res.Recorded {
 		t.Fatalf("A's own decline report: recorded=%v err=%v, want it not recorded as the invoice's current attempt", res.Recorded, err)
 	}
-	if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, seqA, domain.PaymentProcessing, "pi_A", ""); err != nil || applied {
-		t.Fatalf("A's processing stamp: applied=%v err=%v, want it refused", applied, err)
-	}
-	if err := store.ReleaseChargeHold(ctx, tenantID, inv.ID, h1); err != nil {
-		t.Fatalf("A's release: %v", err)
+	if _, applied, err := store.StampChargeRefused(ctx, tenantID, inv.ID, seqA, "refused"); err != nil || applied {
+		t.Fatalf("A's refusal stamp: applied=%v err=%v, want it refused", applied, err)
 	}
 
 	got, err := store.Get(ctx, tenantID, inv.ID)

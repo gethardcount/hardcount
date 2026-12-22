@@ -47,7 +47,7 @@ var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state"
 // hosted page.
 var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be paid").WithCode(domain.TopupTooOldCode)
 
-// ErrChargeInFlight is the in-flight guard: a PaymentIntent is processing
+// ErrChargeInFlight is the in-flight guard: a PaymentIntent is in flight
 // (the auto-charge sweep or Collect racing the customer's Pay click), or a
 // drifted session the customer just completed is settling. Parity with the
 // void and offline-payment guards.
@@ -100,11 +100,9 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 	if !openForPayment || amountDue <= 0 {
 		return CheckoutClaim{}, false, ErrInvoiceNotPayable
 	}
-	// IsInFlight semantics, not just 'processing' (domain.InvoicePaymentStatus.
-	// IsInFlight): 'unknown' means a PaymentIntent MAY be live and charging, so
-	// letting the customer pay through the hosted page is the same double charge
-	// by a customer-facing route.
-	if paymentStatus == "processing" || paymentStatus == "unknown" {
+	// A PaymentIntent may be live and charging, so letting the customer pay
+	// through the hosted page could charge them twice.
+	if domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentUnknown {
 		return CheckoutClaim{}, false, ErrChargeInFlight
 	}
 	// Refuses while a charge hold is live: a charge is on its way to Stripe,

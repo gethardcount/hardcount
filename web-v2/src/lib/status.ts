@@ -16,15 +16,14 @@ export function creditNoteReasonLabel(reason: string): string {
 // paymentIsUnresolved mirrors domain.InvoicePaymentStatus.IsInFlight(), the
 // server's single source for whether a payment blocks operator actions
 // (domain.PaymentBlocksAction). Call it instead of comparing payment_status by
-// hand: `!== 'succeeded' && !== 'processing'` misses 'unknown' (Stripe has not
-// confirmed the charge yet), and offers Collect payment on an invoice that may
-// already be charged.
+// hand: 'unknown' (Stripe has not confirmed the charge yet) is easy to miss, and
+// then the page offers Collect payment on an invoice that may already be charged.
 //
 // This is the one copy. The durable version is the server returning
 // per-action availability so the dashboard derives instead of mirroring;
 // until then, this is the single place to change.
 export function paymentIsUnresolved(paymentStatus: string): boolean {
-  return paymentStatus === 'processing' || paymentStatus === 'unknown'
+  return paymentStatus === 'unknown'
 }
 
 // paymentStatusLabel names an invoice's payment_status in words, for the
@@ -33,7 +32,6 @@ export function paymentIsUnresolved(paymentStatus: string): boolean {
 export function paymentStatusLabel(status: string): string {
   switch (status) {
     case 'pending': return 'Payment pending'
-    case 'processing': return 'Payment processing'
     case 'succeeded': return 'Paid'
     case 'failed': return 'Payment failed'
     // Stripe has not confirmed the charge yet.

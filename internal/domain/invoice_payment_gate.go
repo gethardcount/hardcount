@@ -36,9 +36,8 @@ type PaymentBlock struct {
 //     rules (paid, voided, draft) still apply. They stay out of this function
 //     on purpose, because they differ per action.
 //   - In flight: the charge is resolving on the PaymentIntent the invoice
-//     names, so every action is refused and the operator is told to wait.
-//     Void and offline payment of an 'unknown' charge are the exception,
-//     below.
+//     names, so every action but void and offline payment is refused and the
+//     operator is told to wait.
 func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 	if !inv.PaymentInFlight() {
 		return PaymentBlock{}
@@ -55,15 +54,14 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 		}
 	}
 
-	// An unclear charge (payment status unknown) can be voided or paid
-	// offline: the exits for a customer who paid another way, and for a
+	// Such an invoice can be voided or paid offline: the exits for a customer who paid another way, and for a
 	// charge Stripe cannot be asked about (the key revoked, the PaymentIntent
 	// gone from the account). Neither moves money. A payment Stripe took
 	// after all is flagged for a refund, as payment.received_on_voided_invoice
 	// or payment.duplicate_charge, and does not settle the invoice. A charge
 	// request that may still reach Stripe is refused by
 	// PaymentBlocksActionHeld's live-hold rule.
-	if inv.PaymentStatus == PaymentUnknown && (action == ActionVoid || action == ActionRecordOfflinePayment) {
+	if action == ActionVoid || action == ActionRecordOfflinePayment {
 		return PaymentBlock{}
 	}
 
@@ -93,7 +91,7 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 //
 // A live hold refuses every action, whatever the payment status. An ended
 // hold refuses nothing: its attempt confirms nothing more (ADR-127,
-// amendment 2026-12-15). PaymentBlocksAction already decides 'processing'.
+// amendment 2026-12-15).
 func PaymentBlocksActionHeld(inv Invoice, action InvoiceAction, hold ChargeHoldState) PaymentBlock {
 	if b := PaymentBlocksAction(inv, action); b.Blocked {
 		return b
@@ -114,10 +112,6 @@ const ChargeHoldRefusalMessage = "A charge on this invoice is being confirmed wi
 func inFlightMessage(action InvoiceAction) string {
 	const why = "a charge on this invoice is still being confirmed by the payment provider"
 	switch action {
-	case ActionVoid:
-		return why + " — wait for it to report an outcome before voiding, so a paid invoice is not annulled"
-	case ActionRecordOfflinePayment:
-		return why + " — wait for it to report an outcome before recording an offline payment"
 	case ActionIssueCreditNote:
 		return why + " — wait for it to report an outcome before crediting, so money that was never collected is not refunded"
 	case ActionCollectPayment:

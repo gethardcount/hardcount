@@ -67,51 +67,6 @@ func TestReconciler_RecoveredFailureRoutesThroughSettler(t *testing.T) {
 	}
 }
 
-// TestReconciler_StaleProcessingSweptToSucceeded proves the new stale-
-// 'processing' sweep (the dropped-webhook backstop) resolves a processing
-// invoice whose PI actually succeeded at Stripe.
-func TestReconciler_StaleProcessingSweptToSucceeded(t *testing.T) {
-	store := newMockReconcileStore(domain.Invoice{
-		ID: "inv_p", TenantID: "t1", PaymentStatus: domain.PaymentProcessing,
-		StripePaymentIntentID: "pi_p",
-	})
-	client := &mockStripeClient{piStates: map[string]PaymentIntentResult{
-		"pi_p": {ID: "pi_p", Status: "succeeded"},
-	}}
-	rec := &recordingSettler{}
-	r := NewReconciler(client, store, rec, time.Second)
-
-	resolved, errs := r.Run(postgres.WithLivemode(context.Background(), true), 10)
-	if len(errs) != 0 {
-		t.Fatalf("errs: %v", errs)
-	}
-	if resolved != 1 || len(rec.succeeded) != 1 || rec.succeeded[0].invoiceID != "inv_p" {
-		t.Fatalf("stale-processing sweep: resolved=%d succeeded=%+v, want one SettleSucceeded for inv_p", resolved, rec.succeeded)
-	}
-}
-
-// TestReconciler_StillInFlightProcessingSkipped: a processing invoice whose PI
-// is genuinely still in flight at Stripe is left alone (no premature settle).
-func TestReconciler_StillInFlightProcessingSkipped(t *testing.T) {
-	store := newMockReconcileStore(domain.Invoice{
-		ID: "inv_p", TenantID: "t1", PaymentStatus: domain.PaymentProcessing,
-		StripePaymentIntentID: "pi_p",
-	})
-	client := &mockStripeClient{piStates: map[string]PaymentIntentResult{
-		"pi_p": {ID: "pi_p", Status: "processing"},
-	}}
-	rec := &recordingSettler{}
-	r := NewReconciler(client, store, rec, time.Second)
-
-	resolved, errs := r.Run(postgres.WithLivemode(context.Background(), true), 10)
-	if len(errs) != 0 {
-		t.Fatalf("errs: %v", errs)
-	}
-	if resolved != 0 || len(rec.succeeded) != 0 || len(rec.failed) != 0 {
-		t.Fatalf("still-in-flight processing must be skipped: resolved=%d succ=%+v fail=%+v", resolved, rec.succeeded, rec.failed)
-	}
-}
-
 // TestReconciler_RaceGuardSkipsWebhookWinner: the sweep listed a stale snapshot,
 // but the webhook settled the invoice during the GetPaymentIntent round-trip.
 // The fresh re-read sees it already paid → the reconciler must NOT re-settle

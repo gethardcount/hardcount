@@ -44,12 +44,10 @@ export function collectOutcome(inv: {
       : { tone: 'success', title: `${n} paid` }
   }
   switch (inv.payment_status) {
-    case 'processing':
-      return { tone: 'info', title: 'Payment started', description: 'Stripe is confirming it. This page updates when it is done.' }
     case 'failed':
       return { tone: 'error', title: `${n} payment failed`, description: `The reason is shown on this ${thing}.` }
     case 'unknown':
-      return { tone: 'warning', title: 'Payment status unknown', description: `Hardcount couldn't confirm the result with Stripe. See the notice on this ${thing}.` }
+      return { tone: 'info', title: 'Payment started', description: 'Stripe has not confirmed it yet. This page updates when it does.' }
     default:
       return { tone: 'info', title: `${n} not charged`, description: 'No payment was made. Refresh to see the latest status.' }
   }

@@ -68,14 +68,12 @@ func TestBuildInvWhere_Overdue(t *testing.T) {
 			t.Fatalf("overdue clause missing %q in %q", frag, where)
 		}
 	}
-	// 'unknown' is excluded with 'processing': the clause means "not
-	// mid-payment", and IsInFlight means processing or unknown. An invoice
-	// whose charge is unresolved is not past-due and chaseable: its money may
-	// already have left the customer's account.
+	// An invoice whose charge has no result yet is not past-due and
+	// chaseable: its money may already have left the customer's account.
 	statuses, _ := args[len(args)-1].([]string)
 	if len(args) != 2 || args[0] != "finalized" ||
-		!slices.Equal(statuses, []string{"succeeded", "processing", "unknown"}) {
-		t.Fatalf("want [finalized [succeeded processing unknown]] args, got %v", args)
+		!slices.Equal(statuses, []string{"succeeded", "unknown"}) {
+		t.Fatalf("want [finalized [succeeded unknown]] args, got %v", args)
 	}
 }
 

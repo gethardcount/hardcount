@@ -8072,8 +8072,8 @@ export const getCollectInvoicePaymentUrl = (id: string,) => {
  * covered, is marked paid, and no credit is applied again.
  *
  * A paid invoice sends the `invoice.paid` webhook event (and
- * `payment.succeeded` for a card payment). A payment Stripe is still
- * processing answers 200 with `payment_status: processing`: check
+ * `payment.succeeded` for a card payment). A payment Stripe has not
+ * confirmed yet answers 200 with `payment_status: unknown`: check
  * `payment_status` on the returned invoice. A declined card answers
  * 402; the invoice's `payment_status` becomes `failed`,
  * `payment.failed` is sent and the customer is emailed, except for a

@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-23: the circuit breaker is removed)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-23: the circuit breaker is removed; amended 2026-12-23, later: one rule for every interrupted charge)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -454,3 +454,20 @@ The breaker no longer limits how many unconfirmed PaymentIntents an incident
 can leave. Each charge leaves at most one: the charge at finalize, one for each
 queued invoice in a billing run, and one for each **Collect payment**. They
 take no money (Risks).
+
+## Amendment 2026-12-23, later: one rule for every interrupted charge
+
+**`processing` is removed.** A confirm answered with anything but success
+writes nothing: the invoice already says `unknown` on that PaymentIntent. So a
+crash, a timeout and a payment Stripe is still working on leave the same row,
+and the unknown sweep reads them all. **Collect payment** answers `200` with
+`payment_status` `unknown`.
+
+**The queue flag follows from that.** An automatic charge that is still
+`unknown` stays queued (`auto_charge_pending`), whatever stopped it. If its
+PaymentIntent is canceled with no charge, the invoice goes back to `pending`
+and the next run charges it again. The write that pays the invoice clears the
+flag, and so does the write that records a decline or a refusal. Before, a
+failed invoice could keep it: a **Collect payment** that ended with no payment
+could then return the invoice to `pending`, and the automatic charge would
+take the card unasked.

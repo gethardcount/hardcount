@@ -84,10 +84,9 @@ beside the invoice's own `status`.
 | `payment_status` | What it means |
 |---|---|
 | `pending` | Not charged yet: the invoice is waiting for a card or its first charge, or, a usage invoice, for credit. |
-| `processing` | Stripe accepted the charge but has not finished it, as with some bank debits. |
 | `succeeded` | The money arrived. The invoice is `paid`. |
 | `failed` | Stripe declined the charge. The invoice stays open until you act. |
-| `unknown` | A charge is at Stripe and Hardcount has no answer yet. Every charge is `unknown` for a second or so. It stays `unknown` when the answer is unclear. See [When the answer is unclear](#when-the-answer-is-unclear). |
+| `unknown` | A charge is at Stripe and Hardcount has no answer yet. Every charge is `unknown` for a second or so. It stays `unknown` while Stripe is still working on the charge, or when the answer is unclear. See [When the answer is unclear](#when-the-answer-is-unclear). |
 
 ## After a failed payment
 
@@ -113,11 +112,11 @@ Two declines need something from the customer first:
 Each charge first creates its PaymentIntent at Stripe, which moves no
 money, and puts it on the invoice with the payment status `unknown`. Only
 then does Hardcount ask Stripe to take the money. So an invoice is `unknown`
-for the second or so its charge takes. Then it is `succeeded`, `failed` or
-`processing`.
+for the second or so its charge takes. Then it is `succeeded` or
+`failed`.
 
-A charge can end without a clear answer: a timeout, a Stripe server error
-or a dropped connection. Hardcount never guesses. If Stripe was already
+A charge can end without a clear answer: a timeout, a Stripe server error,
+a dropped connection, or a payment Stripe is still working on. Hardcount never guesses. If Stripe was already
 asked to take the money, the payment status stays `unknown`. The invoice
 already names the payment, so Hardcount can look it up.
 
@@ -140,10 +139,9 @@ already names the payment, so Hardcount can look it up.
   been asked to take the money yet. The invoice keeps its payment status,
   and the next charge can go at once.
 
-While a payment is `processing` or `unknown`, Hardcount refuses to charge
+While a payment is `unknown`, Hardcount refuses to charge
 the invoice again, and the hosted invoice page offers no **Pay**. It refuses to void the invoice or record a payment
-on it while the payment is `processing`, or while a charge holds the
-invoice. So the customer cannot pay twice, and money cannot arrive on an
+on it while a charge holds the invoice. So the customer cannot pay twice, and money cannot arrive on an
 invoice that no longer asks for it. That includes the moment a charge is
 running.
 

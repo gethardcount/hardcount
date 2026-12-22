@@ -210,7 +210,7 @@ export default function InvoiceDetailPage() {
   // refetchInterval polls based on transient invoice state — see
   // pollIntervalForInvoice. Operator stays on this page after clicking
   // Pay/Retry; webhook arrives → next tick refetches → UI flips
-  // "Processing" → "Paid" without manual refresh. Returns false on
+  // "Confirming payment" → "Paid" without manual refresh. Returns false on
   // terminal states so paid/voided invoices don't keep polling
   // forever.
   const { data: invoiceData, isLoading, error: loadError, refetch } = useGetInvoice(id!, {
@@ -578,7 +578,7 @@ export default function InvoiceDetailPage() {
   // An unpaid top-up is the one draft that is sent: its email is its pay link.
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
   // An unpaid top-up's menu offers the payment link only when its notice does.
-  const showEmailInvoice = sendable && invoice.status !== 'voided' && invoicePaymentInFlight(invoice) === null && menuOffersLink(invoice, 'send_reminder')
+  const showEmailInvoice = sendable && invoice.status !== 'voided' && !invoicePaymentInFlight(invoice) && menuOffersLink(invoice, 'send_reminder')
   const emailItem = emailActionState(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
@@ -586,7 +586,7 @@ export default function InvoiceDetailPage() {
   const unpaidTopup = isUnpaidTopup(invoice)
   // While its charge is being confirmed the server refuses every action on
   // a top-up, Withdraw included.
-  const topupChargeInFlight = unpaidTopup && invoicePaymentInFlight(invoice) !== null
+  const topupChargeInFlight = unpaidTopup && invoicePaymentInFlight(invoice)
   // What a top-up sells: its credit and how long it lasts.
   const credit = invoice.billing_reason === 'topup' ? topupCredit(lineItems) : null
 
@@ -768,11 +768,10 @@ export default function InvoiceDetailPage() {
                 </DropdownMenuItem>
               )}
 
-              {/* Refused while a payment is processing: voiding an invoice
-                  whose charge may succeed would annul something that is about
-                  to be paid. An unclear charge (unknown) may be voided. */}
+              {/* An invoice whose charge is unclear (unknown) may be voided.
+                  A top-up waits for Stripe's answer. */}
               {invoice.status !== 'voided' && invoice.status !== 'paid' &&
-                (invoicePaymentInFlight(invoice) === null || unclearCharge) && (
+                !topupChargeInFlight && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem

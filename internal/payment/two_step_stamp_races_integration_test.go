@@ -24,8 +24,9 @@ func (c commitThenError) StampPendingConfirm(ctx context.Context, tenantID strin
 	return domain.Invoice{}, false, errors.New("commit: connection reset by peer")
 }
 
-// The stamp committed but the charger was told it failed. The charger frees
-// its hold and returns "nothing confirmed". That must not free the invoice
+// The stamp committed but the charger was told it failed. The charger returns
+// "nothing confirmed", and its hold ends on its own: the counter moved, so
+// ending the attempt changes nothing. That must not free the invoice
 // for a second charge while the first PaymentIntent can still be confirmed:
 // no confirm is sent, no claim admits the invoice (it is unknown), the sweep
 // cancels the PaymentIntent, and the next charge takes exactly one payment.
@@ -48,7 +49,7 @@ func TestTwoStep_StampCommittedButReportedFailed_OnePayment(t *testing.T) {
 	}
 	r.assertNoSecondCharge(inv.ID) // every claim and the hosted page refuse it
 
-	r.timePasses(inv.ID, 2*time.Minute) // past the unknown sweep's cool-off
+	r.timePasses(inv.ID, 6*time.Minute) // past the hold and the unknown sweep's cool-off
 	r.runClean()
 	if st := r.fake.pi(first.id).status; st != "canceled" {
 		t.Fatalf("the unconfirmed PaymentIntent is %s, want canceled before the invoice is freed", st)

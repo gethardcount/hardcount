@@ -130,23 +130,20 @@ export function invoicePaymentSucceeded(inv: InvoiceMoneyInput): boolean {
 }
 
 /**
- * Which unresolved payment the invoice carries: 'processing' (a charge still
- * confirming) or 'unknown' (Stripe has not confirmed the charge yet), or null.
+ * Whether the invoice has a card charge Stripe has not confirmed yet (unknown).
  * Same rule as paymentIsUnresolved in lib/status.
  */
-export function invoicePaymentInFlight(inv: InvoiceMoneyInput): 'processing' | 'unknown' | null {
-  if (!inv.payment_status || !paymentIsUnresolved(inv.payment_status)) return null
-  return inv.payment_status === 'processing' ? 'processing' : 'unknown'
+export function invoicePaymentInFlight(inv: InvoiceMoneyInput): boolean {
+  return !!inv.payment_status && paymentIsUnresolved(inv.payment_status)
 }
 
 /**
- * Whether the invoice has a card charge Stripe has not answered (unknown).
- * Void and Record payment end it once its charge hold ends (the server
- * refuses them for the hold's 5 minutes, and the page does not know the
- * hold). Not an unpaid top-up, whose every action waits for Stripe.
+ * Whether an operator can end that charge by hand, with Void or Record
+ * payment. The server refuses both for the charge hold's 5 minutes, and the
+ * page does not know the hold. Not an unpaid top-up, whose every action waits for Stripe.
  */
 export function hasUnclearCharge(inv: InvoiceMoneyInput): boolean {
-  return invoicePaymentInFlight(inv) === 'unknown' && !(inv.status === 'draft' && inv.billing_reason === 'topup')
+  return invoicePaymentInFlight(inv) && !(inv.status === 'draft' && inv.billing_reason === 'topup')
 }
 
 /**
@@ -182,7 +179,7 @@ export function awaitingCredit(inv: { status?: string | null; billing_reason?: s
 export function invoiceCanCollect(inv: InvoiceMoneyInput): boolean {
   return openForPayment(inv) &&
     !invoicePaymentSucceeded(inv) &&
-    invoicePaymentInFlight(inv) === null &&
+    !invoicePaymentInFlight(inv) &&
     inv.amount_due_cents > 0
 }
 
@@ -198,11 +195,10 @@ export function invoiceShowsCollect(inv: InvoiceMoneyInput, hasPaymentMethod: bo
 }
 
 /**
- * Open with no payment succeeded or processing. An unclear charge ('unknown':
+ * Open with no payment succeeded. An unclear charge ('unknown':
  * Stripe has not confirmed it yet) still awaits payment.
  */
 export function invoiceAwaitingPayment(inv: InvoiceMoneyInput): boolean {
   return inv.status === 'finalized' &&
-    !invoicePaymentSucceeded(inv) &&
-    inv.payment_status !== 'processing'
+    !invoicePaymentSucceeded(inv)
 }

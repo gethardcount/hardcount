@@ -96,7 +96,7 @@ func TestClaimOpen_ConcurrentDoublePOST_OneWinner(t *testing.T) {
 }
 
 // TestClaimOpen_PayableRecheck: the claim tx re-verifies the invoice under
-// FOR SHARE — paid/voided → ErrInvoiceNotPayable; a processing charge →
+// FOR SHARE — paid/voided → ErrInvoiceNotPayable; an unknown charge →
 // ErrChargeInFlight (an auto-charge racing the Pay click); a stale caller
 // amount is re-anchored to the locked row's amount_due.
 func TestClaimOpen_PayableRecheck(t *testing.T) {
@@ -110,9 +110,9 @@ func TestClaimOpen_PayableRecheck(t *testing.T) {
 		t.Fatalf("paid invoice: err = %v, want ErrInvoiceNotPayable", err)
 	}
 
-	processing := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "processing", 5000)
-	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, processing, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
-		t.Fatalf("processing invoice: err = %v, want ErrChargeInFlight", err)
+	inFlight := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "unknown", 5000)
+	if _, _, err := store.ClaimOpenAudited(ctx, tenantID, inFlight, 5000, "USD", false, nil); !errors.Is(err, ErrChargeInFlight) {
+		t.Fatalf("invoice with a charge in flight: err = %v, want ErrChargeInFlight", err)
 	}
 
 	fresh := seedClaimInvoice(t, db, ctx, tenantID, "finalized", "pending", 7500)

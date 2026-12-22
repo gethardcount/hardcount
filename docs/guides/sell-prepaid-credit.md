@@ -133,7 +133,7 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/collect" \
   the same key answers the same `402`; to charge again, use a new key. If
   the bank wants the customer to confirm the payment, the code is
   `authentication_required`: send the link.
-- **Stripe still confirming:** `200` with `payment_status` `processing`. The
+- **Stripe still confirming:** `200` with `payment_status` `unknown`. The
   `invoice.paid` webhook event follows when the payment settles.
 
 ### Send the payment link
@@ -556,7 +556,7 @@ def on_webhook(raw: bytes, signature: str) -> int:
                 if status != 200:
                     return 500
                 inv = body["invoice"]
-                if inv["status"] == "draft" and inv["payment_status"] in ("processing", "unknown"):
+                if inv["status"] == "draft" and inv["payment_status"] == "unknown":
                     return 500  # still settling: invoice.paid or payment.failed follows
                 if inv["status"] == "draft" and topup["id"] not in linked:  # nothing was charged
                     email = api("GET", f"/customers/{cus}")[1]["email"]
@@ -604,7 +604,7 @@ top-up stays a draft until it is paid; it is never finalized or written off.
 |---|---|---|---|
 | `paid` | `succeeded` | Paid, and the credit added | Done |
 | `draft` | `pending` or `failed` | Nothing was charged: no saved card, a declined or refused card, or no Stripe | Emails the payment link, once per top-up, and is done |
-| `draft` | `processing` or `unknown` | Stripe is confirming the payment, or did not answer | Answers `500`, so the event comes again; `invoice.paid` or `payment.failed` settles it |
+| `draft` | `unknown` | Stripe is confirming the payment, or did not answer | Answers `500`, so the event comes again; `invoice.paid` or `payment.failed` settles it |
 | `voided` | any | You withdrew the top-up | Done, and sends nothing |
 
 Answering `500` keeps the event: Hardcount sends it again after 1 minute,

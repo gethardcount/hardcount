@@ -737,7 +737,7 @@ func (c *LiveStripeClient) CancelPaymentIntent(ctx context.Context, paymentInten
 }
 
 // GetPaymentIntent fetches the current state of a PaymentIntent. The unknown
-// and processing sweeps read it: Stripe is the source of truth for what a
+// sweep reads it: Stripe is the source of truth for what a
 // charge did. A failed read (a refused key, a PaymentIntent not in this
 // account, a 5xx, no answer) is an error the sweep reports and retries on a
 // later tick; the invoice stays as it is.

@@ -27,7 +27,6 @@ func TestSettleZeroDue_EachRefusalSaysWhy(t *testing.T) {
 		{"a draft", "status = 'draft'", "not_payable"},
 		{"voided", "status = 'voided'", "not_payable"},
 		{"payment unknown", "payment_status = 'unknown'", "payment_in_flight"},
-		{"payment processing", "payment_status = 'processing'", "payment_in_flight"},
 		{"something due", "amount_due_cents = 100", ""},
 		{"tax not calculated", "tax_status = 'pending'", ""},
 	} {

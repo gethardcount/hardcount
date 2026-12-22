@@ -10,7 +10,6 @@ in the table, then follow its Check, Fix and Verify. Back to the
 |---|---|
 | Invoices show `payment_unconfirmed` for hours, and the invoice has a Stripe PaymentIntent | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
 | `reconciler error` in the logs with `get payment intent`, on every billing run for the same invoice | [Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent) |
-| An invoice says "Stripe still hasn't confirmed this payment", or its payment is `processing`, for days | [Processing for days](#processing-for-days) |
 | **Collect payment**, void or offline payment answers "A charge on this invoice is being confirmed with Stripe" | [A charge hold](#a-charge-hold) |
 | Incomplete payments in the Stripe dashboard that Hardcount never confirmed | [How a charge reaches Stripe](#how-a-charge-reaches-stripe) |
 
@@ -31,7 +30,8 @@ That is the automatic charge and **Collect payment**
 
 Hardcount confirms only a PI that step 2 put on the invoice. So for the
 second or so that a charge takes, the invoice shows "Confirming payment"
-(`payment_unconfirmed`). Then it is paid, failed or processing.
+(`payment_unconfirmed`). Then it is paid or failed. It stays `unknown` while
+Stripe is still working on the payment.
 
 While the invoice is `unknown`, Hardcount refuses a credit note, a second
 charge and **Pay** on the hosted invoice page. A void or an offline payment
@@ -55,7 +55,8 @@ Where a charge stops decides what it leaves:
 - **After step 2, with no definite answer to the confirm:** the invoice
   already says `unknown` on that PI, so nothing more needs saving. That covers
   a crash, a timeout, a 5xx, a 409, a 429, a key Stripe refuses and a
-  closed **Collect payment**. The charge hold stays until it ends, at most
+  closed **Collect payment**, and a payment Stripe is still working on. The
+  charge hold stays until it ends, at most
   5 minutes after the charge began. Then the reconciler reads the PI by its
   ID and records what Stripe says
   ([Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent)).
@@ -77,6 +78,9 @@ flags a second payment it learns about (`payment.duplicate_charge`) for you
 to refund in Stripe ([ADR-068](../../adr/068-checkout-session-dedup.md)).
 A charge Hardcount itself makes cannot be that second channel while it is
 at Stripe: the charge holds the invoice, and an offline payment is refused.
+
+<!-- Keeps older links to this page's former "Processing for days" section working. -->
+<a id="processing-for-days"></a>
 
 ## Unconfirmed, with a PaymentIntent
 
@@ -118,8 +122,8 @@ event arrives.
 - Stripe cannot be read: an outage, Stripe disconnected for this mode, a
   rejected key, or a PI that is not in the connected Stripe account. The
   invoice stays `unknown`, and nothing charges it.
-- The PI is still `processing` at Stripe. The reconciler waits for it to
-  end.
+- The PI is still `processing` at Stripe. Card payments end within seconds;
+  a payment method that settles later, such as a bank debit, can take days.
 - Stripe refused the cancel of a PI that never finished. Either a confirm
   got there first, and the next run reads what it did, or the account's key
   may read PaymentIntents but not cancel them.
@@ -160,11 +164,13 @@ it again. Hardcount refuses to charge an invoice whose payment is `unknown`
 
 1. **Stripe cannot be read for now:** fix the connection under Settings →
    Payments if it is broken. The next billing run settles the PI.
-2. **Stripe refuses the cancel on every run:** cancel the PI in the Stripe
+2. **The PI is still `processing` at Stripe:** wait. Its webhook or the
+   reconciler records the result, and nothing charges the invoice meanwhile.
+3. **Stripe refuses the cancel on every run:** cancel the PI in the Stripe
    dashboard, or give the account's key permission to write PaymentIntents.
    The next run records that no money was taken, and the invoice is charged
    again as usual.
-3. **Stripe can never show the PI** (the key is revoked for good, or the
+4. **Stripe can never show the PI** (the key is revoked for good, or the
    account now uses another Stripe account), or the customer paid another
    way. First, if the Stripe account can still be opened, look at the PI in
    Stripe's own dashboard. If it succeeded, the customer paid by card into
@@ -204,45 +210,6 @@ WHERE i.status = 'paid' AND i.paid_out_of_band
 ORDER BY i.tenant_id, i.livemode, i.id;
 ```
 
-## Processing for days
-
-**Symptom:** an invoice's `payment_status` is `processing`, and after 6 hours
-its notice reads "Stripe still hasn't confirmed this payment after 6 hours,
-so check it in Stripe."
-
-**Why:** Stripe has the payment and has not finished it. Card payments end
-within seconds; a payment method that settles later, such as a bank debit,
-can take days. While the payment is processing, Hardcount does not charge the
-invoice. Void and offline payment are refused. The payment's webhook ends the wait. Without one, the
-reconciler reads the PaymentIntent on each scheduled run once the payment is
-30 minutes old, and records what Stripe said.
-
-**Check:**
-
-```sql
-SET app.bypass_rls = 'on';
-SELECT id, stripe_payment_intent_id, provider_payment_status, provider_synced_at
-FROM invoices
-WHERE payment_status = 'processing' AND updated_at < now() - interval '1 day'
-LIMIT 20;
-```
-
-`provider_payment_status` is the PaymentIntent's status at Stripe when the
-reconciler last read it (`provider_synced_at`).
-
-**Fix:**
-
-- Stripe still shows the payment `processing`: wait. Nothing in Hardcount
-  ends it sooner, and nothing charges the invoice twice meanwhile.
-- Stripe shows it `succeeded` or failed, and the invoice still says
-  `processing`: the webhook was lost and the reconciler has not run. Check
-  it runs ([A background job is stuck](background-job-stuck.md)); its log
-  lines start with `reconcile:`. It settles the payment on its next run.
-
-**Verify:** the query no longer returns the invoice. A payment that
-succeeded marks the invoice paid. One that failed puts the invoice back to
-`failed`, as any decline does.
-
 <!-- The anchors below keep older links to this page's former "Interrupted" and "A charge hold that does not clear" sections working. -->
 <a id="interrupted-hardcount-cannot-ask-stripe"></a>
 <a id="a-charge-hold-that-does-not-clear"></a>
@@ -280,8 +247,7 @@ WHERE id = '<invoice id>';
 **Fix:** wait 5 minutes and try again. If `hold_live` is still true, a new
 charge has taken the invoice, and its hold ends the same way. If the action
 is refused with another message, read the payment status: `unknown` is
-[Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent), and
-`processing` is [Processing for days](#processing-for-days).
+[Unconfirmed, with a PaymentIntent](#unconfirmed-with-a-paymentintent).
 
 Do not clear `auto_charge_claimed_until` (the charge hold) by hand on an open
 invoice. A hold that has not ended belongs to a charge that may be about to

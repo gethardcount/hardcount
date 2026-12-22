@@ -73,10 +73,10 @@ const (
 	// both PaymentIntents and the captured amount.
 	AttentionReasonPaymentAnomaly AttentionReason = "payment_anomaly"
 
-	// AttentionReasonPaymentProcessing: charge attempt is in flight at
-	// the provider — Stripe has accepted the PaymentIntent but hasn't
-	// returned a final outcome. Self-resolves; no operator action.
-	// Stripe parity: `processing` status on the payment_intent.
+	// AttentionReasonPaymentProcessing: a payment may be in progress, though
+	// the invoice names none yet. The customer has the payment page open or
+	// just paid on it, or a charge holds the invoice. It ends by itself, so
+	// the operator has nothing to do.
 	AttentionReasonPaymentProcessing AttentionReason = "payment_processing"
 
 	// AttentionReasonPaymentScheduled: invoice is finalized and unpaid

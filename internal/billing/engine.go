@@ -350,7 +350,6 @@ type InvoiceWriter interface {
 	// still owed and why. Nothing gates on it.
 	ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error)
 	ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error)
-	SetAutoChargePending(ctx context.Context, tenantID, id string, pending bool) error
 	// SetTaxTransaction persists the upstream provider's tax_transaction
 	// reference (Stripe: tx_xxx) after CommitTax succeeds, with the
 	// transaction's lines (nil when they could not be read). Required for
@@ -1933,28 +1932,17 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		//     payment_intent.payment_failed webhook also runs;
 		//   - a failure with no PaymentIntent through
 		//     stampFailedWithoutPayment.
-		// Clear auto_charge_pending: the sweep never charges a declined
-		// invoice again (ADR-116). The operator's Collect payment does.
-		//
-		// Clear it even when the charger could not record 'failed':
-		//   - After a decline or a refused confirm, payment_status stays
-		//     'unknown' with the PaymentIntent on the invoice, which
-		//     ClaimAutoCollect never takes. The payment_failed webhook, or the
-		//     Reconciler, records the outcome later. When the Reconciler ends
-		//     the attempt without a payment (EndAttemptWithoutPayment), the
-		//     cleared flag makes the invoice 'failed', so the automatic charge
-		//     does not take it again.
-		//   - After a refused create the invoice is as it was. Left queued, the
-		//     next run would send the same refused charge again.
+		// The write of 'failed' also takes the invoice out of this queue: only
+		// the operator's Collect payment charges it again (ADR-116). When that
+		// write is lost:
+		//   - after a decline, the invoice stays 'unknown' on its
+		//     PaymentIntent, which ClaimAutoCollect never takes; the webhook or
+		//     the Reconciler records the decline later;
+		//   - after a refused create, the invoice is still queued, and the
+		//     next run sends the same refused charge again.
 		var pe *payment.PaymentError
 		belowMinimum := errors.Is(err, domain.ErrBelowMinimumCharge)
 		if belowMinimum || (errors.As(err, &pe) && !pe.Unknown) {
-			if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
-				// Log and go on: a flag left set does no harm once the
-				// charger recorded 'failed', as the sweep lists and claims
-				// only invoices whose payment is pending.
-				slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
-			}
 			// A normal outcome for a small invoice, not an error of this run.
 			if belowMinimum {
 				slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
@@ -1986,14 +1974,6 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		return false, fmt.Errorf("charge invoice %s: %w", inv.ID, err)
 	}
 
-	// Clear auto_charge_pending, so the API stops showing the invoice as
-	// queued for the automatic charge. A settled charge's paid write has
-	// already cleared it; a charge left processing has had no paid write.
-	if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
-		// Log and go on: a flag left set does no harm to a charge, as the
-		// sweep lists and claims only invoices whose payment is pending.
-		slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
-	}
 	slog.Info("auto-charge retry succeeded", "invoice_id", inv.ID)
 	return true, nil
 }

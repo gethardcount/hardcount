@@ -170,7 +170,7 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 		{name: "claim refused, now unknown", inv: openInvoice(), refuse: true, changedTo: &unknown, wantCode: "payment_in_flight"},
 		{name: "claim refused, now nothing due", inv: openInvoice(), refuse: true, changedTo: &nothingDue, wantCode: "no_amount_due"},
 		{name: "nothing due, voided before the settle", inv: nothingDue, changedTo: &voided, wantCode: "not_payable"},
-		{name: "nothing due, payment processing", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.PaymentStatus = 0, domain.PaymentProcessing }), wantCode: "payment_in_flight"},
+		{name: "nothing due, payment in flight", inv: with(func(i *domain.Invoice) { i.AmountDueCents, i.PaymentStatus = 0, domain.PaymentUnknown }), wantCode: "payment_in_flight"},
 		{name: "a top-up past its pay window, which the claim refuses", inv: tooOld, refuse: true, wantCode: domain.TopupTooOldCode},
 		{name: "a top-up past its pay window, paid on its page meanwhile", inv: tooOld, refuse: true, pageLive: true, wantCode: "payment_in_progress"},
 	} {
@@ -222,7 +222,7 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 		creditErr    error
 		chargeErr    error
 		nothingDue   bool
-		processing   bool
+		inFlight     bool
 		covered      bool // credit covers the whole invoice
 		usage        bool // a usage invoice, the one kind credit pays
 		wantStatus   int
@@ -250,8 +250,8 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 			if tc.nothingDue {
 				seed.AmountDueCents = 0
 			}
-			if tc.processing {
-				seed.PaymentStatus = domain.PaymentProcessing
+			if tc.inFlight {
+				seed.PaymentStatus = domain.PaymentUnknown
 			}
 			if tc.usage {
 				seed.BillingReason = domain.BillingReasonSubscriptionCycle
