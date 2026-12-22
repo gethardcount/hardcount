@@ -79,8 +79,7 @@ export interface Attention {
   provider_response?: string;
   /**
      * When the condition started, so you can sort by age. For a tax
-     * reason it is when tax was deferred, for `amount_below_minimum`
-     * when Stripe refused the amount, for `dispute_lost` when the
+     * reason it is when tax was deferred, for `dispute_lost` when the
      * dispute closed, for `dispute_open` when Stripe opened it, and for
      * `refunded_in_stripe` when the refund was
      * made. Otherwise it is when the invoice last changed. Absent when

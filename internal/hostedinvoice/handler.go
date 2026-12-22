@@ -117,11 +117,6 @@ type StripeReadiness interface {
 // send the customer back to.
 const PayUnavailableOnline = errs.CodeOnlinePaymentUnavailable
 
-// PayUnavailableBelowMinimum is pay_unavailable_reason when Stripe refused to
-// charge the invoice because the amount is below its minimum charge
-// (domain.ErrBelowMinimumCharge): no card can pay it online.
-const PayUnavailableBelowMinimum = domain.BelowMinimumCode
-
 // PayUnavailablePaidFromCredit is pay_unavailable_reason for a usage invoice
 // that is owed (domain.Invoice.PaidFromCreditOnly): no card is charged for
 // it, and the customer's next credit purchase pays it.
@@ -223,9 +218,9 @@ type HostedInvoicePayload struct {
 	Topup *viewTopup `json:"topup,omitempty"`
 	// PayUnavailableReason says why an owed invoice has no Pay button:
 	// "online_payment_unavailable" when it can't be paid online (no payment
-	// provider connected, or no hosted invoice address on this server), the
-	// below-minimum code, or "topup_too_old" for a top-up past its pay
-	// window. Empty when Pay is enabled, or when nothing is owed.
+	// provider connected, or no hosted invoice address on this server),
+	// "paid_from_credit" for a usage invoice, or "topup_too_old" for a top-up
+	// past its pay window. Empty when Pay is enabled, or when nothing is owed.
 	PayUnavailableReason string `json:"pay_unavailable_reason,omitempty"`
 	// Livemode marks whether this invoice is real money. The SPA shows a
 	// "Test mode" banner when false — an unmarked test invoice is
@@ -538,7 +533,6 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	belowMinimum := inv.BelowStripeMinimum()
 	fromCredit := inv.AwaitingCredit()
 	respond.JSON(w, r, http.StatusOK, HostedInvoicePayload{
 		Invoice:              toViewInvoice(inv),
@@ -546,9 +540,9 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		BillTo:               billTo,
 		Branding:             branding,
 		CreditNotes:          toViewCreditNotes(notes),
-		PayEnabled:           owed && online && !belowMinimum,
+		PayEnabled:           owed && online,
 		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
-		PayUnavailableReason: payUnavailableReason(owed, online, belowMinimum, fromCredit, expired),
+		PayUnavailableReason: payUnavailableReason(owed, online, fromCredit, expired),
 		// resolveToken pinned the row's livemode onto the request ctx.
 		Livemode: live,
 	})
@@ -579,15 +573,6 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 	// window closed can still send it.
 	if inv.TopupTooOld(clock.Now(r.Context())) {
 		respond.Error(w, r, http.StatusConflict, domain.TopupTooOldCode, "this offer has expired, so it can't be paid")
-		return
-	}
-	if inv.BelowStripeMinimum() {
-		// Stripe's latest answer for this amount was that it is below its
-		// minimum charge, so a Checkout Session would most likely be refused
-		// too. The page hides Pay in this state; a direct POST gets the same
-		// answer the session create would. The operator's Collect payment
-		// asks Stripe again, and a different answer clears the stamp.
-		respond.FromError(w, r, domain.ErrBelowMinimumCharge, "invoice")
 		return
 	}
 	online, err := h.onlinePaymentReady(r.Context(), inv)
@@ -753,16 +738,14 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 
 // payUnavailableReason is set only when money is owed but can't be paid
 // online, so the page says why instead of nothing: a usage invoice is paid
-// from credit (fromCredit), a top-up is past its pay window (expired), the
-// amount is below Stripe's minimum charge, or onlinePaymentReady is false.
-func payUnavailableReason(owed, online, belowMinimum, fromCredit, expired bool) string {
+// from credit (fromCredit), a top-up is past its pay window (expired),
+// or onlinePaymentReady is false.
+func payUnavailableReason(owed, online, fromCredit, expired bool) string {
 	switch {
 	case fromCredit:
 		return PayUnavailablePaidFromCredit
 	case expired:
 		return PayUnavailableTopupTooOld
-	case owed && belowMinimum:
-		return PayUnavailableBelowMinimum
 	case owed && !online:
 		return PayUnavailableOnline
 	}

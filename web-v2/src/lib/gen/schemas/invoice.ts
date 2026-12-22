@@ -278,7 +278,7 @@ export interface Invoice {
      * can be absent after a charge was sent: for example when the
      * invoice was then paid without a card (by credits, with nothing
      * due, or outside Hardcount: `paid_out_of_band`), or when Stripe
-     * refused the last charge as below its minimum.
+     * refused the last charge itself.
      */
   stripe_payment_intent_id?: string;
   /**

@@ -15,9 +15,8 @@ const (
 	ChargeAttemptFailed    ChargeAttemptOutcome = "failed"
 	ChargeAttemptSucceeded ChargeAttemptOutcome = "succeeded"
 	// ChargeAttemptBelowMinimum: Stripe refused the charge because the amount
-	// is below its minimum charge (ErrBelowMinimumCharge). Nothing was
-	// charged and Stripe made no PaymentIntent, so it is not a failed
-	// payment, and no later report can name it to change it.
+	// is below its minimum charge. Only earlier releases wrote it; such a
+	// refusal is now 'failed'. The timeline still shows the old rows.
 	ChargeAttemptBelowMinimum ChargeAttemptOutcome = "below_minimum"
 )
 

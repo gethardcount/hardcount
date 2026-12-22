@@ -470,16 +470,6 @@ type Invoice struct {
 	// carries it, so "Save & send" can skip its own send when the collector
 	// already emailed the invoice.
 	InvoiceEmailedAt *time.Time `json:"invoice_emailed_at,omitempty"`
-	// BelowMinimumAt is when Stripe last refused to charge this invoice
-	// because its amount is below Stripe's minimum charge
-	// (ErrBelowMinimumCharge). The charge path stamps it, sets
-	// payment_status 'pending' and clears the auto-charge queue, in one
-	// write. It is Stripe's latest answer, not a permanent fact, because the
-	// minimum of a converted charge follows the account's settlement
-	// currency. The next charge outcome clears it. Readers check
-	// Invoice.BelowStripeMinimum. It stays internal, and the notice is the
-	// API's view of it.
-	BelowMinimumAt *time.Time `json:"-"`
 	// ChargeAttemptSeq seeds the Stripe charge idempotency key
 	// (payment.ChargeIdempotencyKey). Three kinds of write move it:
 	//   - every write of stripe_payment_intent_id, including one that sets it

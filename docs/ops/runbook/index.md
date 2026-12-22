@@ -31,7 +31,6 @@ Stripe troubleshooting is out of scope.
 | An upgrade stops with `waited 5s for a table lock` | [A database upgrade stopped: table lock](migration-failed-midway.md#it-waited-5s-for-a-table-lock) |
 | `hardcount_stripe_key_unusable_total` rising, or "Stripe refused this tenant's API key" in the logs: charges paused until the key is fixed in Settings → Payments | [Health checks, alerts and logs](monitoring.md) |
 | An invoice notice reads "Customer must confirm payment" | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |
-| An invoice notice reads "Below Stripe's minimum charge", or a customer's hosted page has no Pay button for a small amount | [An invoice is below Stripe's minimum charge](below-stripe-minimum.md) |
 | **Collect payment**, void or offline payment refused with "A charge on this invoice is being confirmed with Stripe" | [A charge's result is unclear: a charge hold](unclear-charge.md#a-charge-hold) |
 | An invoice says "after a lost dispute", a `payment.dispute_opened` or `payment.dispute_closed` webhook, or Stripe emails about a dispute | [Card disputes](card-disputes.md) |
 | `hardcount_creditnote_pending_tax_reversals` above zero for a day, or "The last try failed" under a credit note | [A credit note's tax reversal keeps failing](credit-note-tax-reversal-failing.md) |

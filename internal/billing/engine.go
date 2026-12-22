@@ -1912,8 +1912,8 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 // charger owns the hold. Until ChargeInvoice returns, ctx carries one instant
 // for every write about this invoice; after it, AtArrival re-dates what this
 // function writes. What each outcome returns:
-//   - below Stripe's minimum charge: no error; the charger left the invoice
-//     to the operator;
+//   - below Stripe's minimum charge: no error (ChargeInvoice stamped
+//     payment_status='failed'; no email is sent);
 //   - a card refusal, with a decline_code or without: no error (ChargeInvoice
 //     stamped payment_status='failed', sent payment.failed and emailed the
 //     customer); any other refusal by Stripe (a wrong parameter): the error;
@@ -1927,15 +1927,6 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 	cancel()
 	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
 	if err != nil {
-		// Below Stripe's minimum charge: not a decline and not an error of
-		// this sweep. The charger recorded it (the invoice stays pending,
-		// out of this queue, with the operator's notice); nothing else is
-		// owed here.
-		if errors.Is(err, domain.ErrBelowMinimumCharge) {
-			slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
-				"invoice_id", inv.ID)
-			return false, nil
-		}
 		// A definite failure (a decline, or Stripe refused the charge
 		// outright): ChargeInvoice recorded payment_status='failed':
 		//   - a decline through SettleFailed, which its
@@ -1956,12 +1947,19 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		//   - After a refused create the invoice is as it was. Left queued, the
 		//     next run would send the same refused charge again.
 		var pe *payment.PaymentError
-		if errors.As(err, &pe) && !pe.Unknown {
+		belowMinimum := errors.Is(err, domain.ErrBelowMinimumCharge)
+		if belowMinimum || (errors.As(err, &pe) && !pe.Unknown) {
 			if err := e.invoices.SetAutoChargePending(ctx, inv.TenantID, inv.ID, false); err != nil {
 				// Log and go on: a flag left set does no harm once the
 				// charger recorded 'failed', as the sweep lists and claims
 				// only invoices whose payment is pending.
 				slog.Warn("failed to clear auto_charge_pending", "invoice_id", inv.ID, "error", err)
+			}
+			// A normal outcome for a small invoice, not an error of this run.
+			if belowMinimum {
+				slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
+					"invoice_id", inv.ID)
+				return false, nil
 			}
 			// Log a refused card at INFO or WARN: it is the customer's to fix,
 			// and the operator sees it on the invoice. Return

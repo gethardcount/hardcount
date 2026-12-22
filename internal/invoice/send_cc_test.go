@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -24,7 +23,6 @@ type ccCapturingSender struct {
 	cc             []string
 	writtenOff     bool
 	paidFromCredit bool
-	belowMinimum   bool
 }
 
 func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, string, []string, string, domain.TopupPay, domain.TopupCredit, string, string) error {
@@ -32,13 +30,12 @@ func (c *ccCapturingSender) SendTopupOffer(context.Context, string, string, stri
 	return nil
 }
 
-func (c *ccCapturingSender) SendInvoice(_ context.Context, _, to string, cc []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit, belowMinimum bool) error {
+func (c *ccCapturingSender) SendInvoice(_ context.Context, _, to string, cc []string, _, _ string, _ int64, _ string, _ []byte, _ string, writtenOff, paidFromCredit bool) error {
 	c.called = true
 	c.to = to
 	c.cc = cc
 	c.writtenOff = writtenOff
 	c.paidFromCredit = paidFromCredit
-	c.belowMinimum = belowMinimum
 	return nil
 }
 
@@ -157,27 +154,21 @@ func TestSendEmail_CCTriState(t *testing.T) {
 // collector's email alike (both go through emailInvoice).
 func TestSendEmail_SaysWhyThePageHasNoPay(t *testing.T) {
 	for _, tc := range []struct {
-		name                      string
-		status                    domain.InvoiceStatus
-		reason                    domain.InvoiceBillingReason
-		writtenOff, credit, below bool
+		name               string
+		status             domain.InvoiceStatus
+		reason             domain.InvoiceBillingReason
+		writtenOff, credit bool
 	}{
-		{"written off", domain.InvoiceUncollectible, domain.BillingReasonManual, true, false, false},
-		{"made by hand", domain.InvoiceFinalized, domain.BillingReasonManual, false, false, false},
-		{"usage", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle, false, true, false},
-		{"below Stripe's minimum", domain.InvoiceFinalized, domain.BillingReasonManual, false, false, true},
+		{"written off", domain.InvoiceUncollectible, domain.BillingReasonManual, true, false},
+		{"made by hand", domain.InvoiceFinalized, domain.BillingReasonManual, false, false},
+		{"usage", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
-			var belowAt *time.Time
-			if tc.below {
-				at := time.Now()
-				belowAt = &at
-			}
 			inv, err := store.Create(context.Background(), "t1", domain.Invoice{
 				InvoiceNumber: "INV-WO-" + tc.name, Status: tc.status, BillingReason: tc.reason,
 				PaymentStatus: domain.PaymentPending, CustomerID: "cus_cc", Currency: "USD",
-				TotalAmountCents: 10000, AmountDueCents: 10000, BelowMinimumAt: belowAt,
+				TotalAmountCents: 10000, AmountDueCents: 10000,
 			})
 			if err != nil {
 				t.Fatalf("seed invoice: %v", err)
@@ -188,9 +179,9 @@ func TestSendEmail_SaysWhyThePageHasNoPay(t *testing.T) {
 			if rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`); rr.Code != http.StatusOK {
 				t.Fatalf("status %d; body=%s", rr.Code, rr.Body.String())
 			}
-			if !sender.called || sender.writtenOff != tc.writtenOff || sender.paidFromCredit != tc.credit || sender.belowMinimum != tc.below {
-				t.Errorf("sent %v, writtenOff %v, paidFromCredit %v, belowMinimum %v; want %v, %v, %v",
-					sender.called, sender.writtenOff, sender.paidFromCredit, sender.belowMinimum, tc.writtenOff, tc.credit, tc.below)
+			if !sender.called || sender.writtenOff != tc.writtenOff || sender.paidFromCredit != tc.credit {
+				t.Errorf("sent %v, writtenOff %v, paidFromCredit %v; want %v, %v",
+					sender.called, sender.writtenOff, sender.paidFromCredit, tc.writtenOff, tc.credit)
 			}
 		})
 	}

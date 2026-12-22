@@ -182,8 +182,7 @@ follows.
   shows the invoice and its PDF. While money is due, the invoice is not
   written off, no payment is in flight and Stripe is connected in the
   invoice's mode, it has a Pay button that opens Stripe Checkout. A usage
-  invoice gets no Pay button: its page says credit pays it. Nor does an
-  amount Stripe refused as below its minimum charge.
+  invoice gets no Pay button: its page says credit pays it.
   [More](concepts/invoices.md#pdf-and-the-hosted-invoice-page), and
   [the decision](adr/021-hosted-invoice-pay-flow-saves-pm.md)
 - **outbound webhook**: A message Hardcount sends to a URL in your app when

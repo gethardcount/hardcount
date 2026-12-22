@@ -505,17 +505,6 @@ type hostedInvoiceStripeAdapter struct {
 	// It is set at construction: a public money path reached with a
 	// customer's token must never run unaudited without a word.
 	audit *audit.Logger
-	// belowMinimum records Stripe refusing the session as below its minimum
-	// charge, as a charge's refusal is recorded (payment.Stripe). For a
-	// customer with no card, the Pay click is the only place Hardcount
-	// learns it.
-	belowMinimum checkoutBelowMinimumRecorder
-}
-
-// checkoutBelowMinimumRecorder is the one method of payment.Stripe the hosted
-// Pay flow needs.
-type checkoutBelowMinimumRecorder interface {
-	RecordCheckoutBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *payment.BelowMinimumError)
 }
 
 func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
@@ -775,18 +764,9 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 					"claim_id", claim.ID, "invoice_id", claim.InvoiceID, "holds_until", claim.CreatedAt.Add(domain.UnfilledClaimBlock), "error", rerr)
 			}
 		}
-		// Below the minimum, the customer cannot pay this amount online at
-		// all, and the page says so (409 amount_below_minimum). Record it
-		// the way a charge's refusal is recorded. The invoice is stamped, so
-		// the page drops its Pay button and the operator sees the notice.
-		// Unrecorded, a card-less invoice would keep its Pay button.
+		// Below Stripe's minimum charge: the page says so (409
+		// amount_below_minimum). Nothing is recorded, as no charge was made.
 		if bm := payment.BelowMinimumOf(err); bm != nil {
-			if a.belowMinimum == nil {
-				slog.ErrorContext(ctx, "checkout: Stripe refused the session as below its minimum, and no recorder is wired to record it",
-					"invoice_id", inv.ID)
-			} else {
-				a.belowMinimum.RecordCheckoutBelowMinimum(ctx, claim.TenantID, inv, bm)
-			}
 			return "", bm
 		}
 		return "", fmt.Errorf("checkout session: %w", err)

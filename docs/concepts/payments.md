@@ -69,9 +69,12 @@ With no card saved, step 3 cannot run. Once email is set up, the customer
 is emailed the invoice at once. Once they add a card, the next billing run
 charges it.
 
-An amount below Stripe's minimum charge, such as $0.50 in USD, is not
-charged. The invoice stays open
-([what to do](../ops/runbook/below-stripe-minimum.md)).
+Stripe refuses an amount below its
+[minimum charge](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts),
+such as $0.50 in USD. Nothing is charged, the payment is `failed`, and the
+customer gets no email. Void the invoice, record a payment made another way,
+or add the amount to the customer's next invoice by hand. On the hosted
+invoice page, Pay tells the customer to contact you; you get no notice.
 
 ## Payment statuses
 

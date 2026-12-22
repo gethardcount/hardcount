@@ -252,8 +252,8 @@ func TestChargeAttemptTriggers_MatchCheckConstraint(t *testing.T) {
 }
 
 // TestChargeAttemptOutcomes_MatchCheckConstraint is the same rule for
-// chargeAttemptOutcomes and the outcome CHECK: a below-minimum
-// refusal's attempt row would otherwise fail its insert and the timeline
+// chargeAttemptOutcomes and the outcome CHECK: an attempt row with
+// an outcome the CHECK does not list would fail its insert, and the timeline
 // would lose it without a word.
 func TestChargeAttemptOutcomes_MatchCheckConstraint(t *testing.T) {
 	testutil.SetupTestDB(t)

@@ -150,6 +150,23 @@ AND NOT (char_length(request_id) > 249 AND call_type IN
    'embedding', 'aembedding', 'text_completion', 'atext_completion'))
 ```
 
+### Invoices Stripe refused as below its minimum charge
+
+Such an invoice was `pending`, with a notice of its own. A refusal now leaves
+it `failed`, as any charge Stripe refuses. One refused before the upgrade
+stays `pending` and reads as an invoice nobody has charged yet. Nothing
+charges it on its own. Void an invoice, or withdraw a top-up (a `draft`), or
+record a payment. With a card on file, **Collect payment** asks Stripe again,
+and a refusal then marks it `failed`. To list them (in `psql`):
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, id, invoice_number, amount_due_cents, currency
+FROM invoices
+WHERE status IN ('finalized', 'draft') AND payment_status = 'pending'
+  AND below_minimum_at IS NOT NULL;
+```
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

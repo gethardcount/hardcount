@@ -32,7 +32,6 @@ export function InvoiceAttention({
   onChargeNow,
   onSendReminder,
   sendReminderOff,
-  onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
   acting,
@@ -47,9 +46,6 @@ export function InvoiceAttention({
   // The note under Email payment link when the server can't send email; the
   // button is then disabled.
   sendReminderOff?: string
-  // Opens the invoice's existing void confirmation. Surfaced only on an
-  // amount below Stripe's minimum charge, which Stripe will never charge.
-  onVoidInvoice?: () => void
   // The page's own copy-link and record-payment actions, the ones its menu
   // calls (offered on an unpaid top-up; copy-link also on a payment the
   // customer must confirm when the server can't send email).
@@ -111,7 +107,6 @@ export function InvoiceAttention({
               onChargeNow={onChargeNow}
               onSendReminder={onSendReminder}
               sendReminderOff={sendReminderOff}
-              onVoidInvoice={onVoidInvoice}
               onCopyPaymentLink={onCopyPaymentLink}
               onRecordPayment={onRecordPayment}
               charging={charging}
@@ -185,7 +180,6 @@ function ActionButton({
   onChargeNow,
   onSendReminder,
   sendReminderOff,
-  onVoidInvoice,
   onCopyPaymentLink,
   onRecordPayment,
   charging,
@@ -197,7 +191,6 @@ function ActionButton({
   onChargeNow?: () => void
   onSendReminder?: () => void
   sendReminderOff?: string
-  onVoidInvoice?: () => void
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
   charging?: boolean
@@ -206,21 +199,6 @@ function ActionButton({
   const display = label ?? defaultLabel(action)
 
   switch (action) {
-    case 'void_invoice':
-      // Destructive styling regardless of `primary`: void annuls an invoice,
-      // and it is never the primary CTA here (it is appended after whatever
-      // the cause banner already recommended). Rendering it in the same
-      // neutral outline as a link-out action would understate what it does.
-      return (
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={onVoidInvoice}
-          disabled={!onVoidInvoice}
-        >
-          {display}
-        </Button>
-      )
     case 'edit_billing_profile':
     case 'add_payment_method':
       return (
@@ -398,7 +376,6 @@ function defaultLabel(action: AttentionAction): string {
     add_payment_method: 'Add payment method',
     update_payment_method: 'Update payment method',
     connect_tax_provider: 'Connect Stripe',
-    void_invoice: 'Void invoice',
     // Drawn by the notice's own buttons (genericActions leaves it out).
     record_stripe_refund: 'Record as credit note',
     copy_payment_link: 'Copy payment link',

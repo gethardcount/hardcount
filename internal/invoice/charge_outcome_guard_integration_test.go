@@ -37,7 +37,7 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 		// live hold. Its effect on the invoice is written directly here.
 		execBypassStamp(t, db, `
 			UPDATE invoices SET payment_status = 'unknown', stripe_payment_intent_id = $2,
-			       last_payment_error = NULLIF($3, ''), below_minimum_at = NULL, updated_at = now(),
+			       last_payment_error = NULLIF($3, ''), updated_at = now(),
 			       charge_attempt_seq = charge_attempt_seq + 1
 			 WHERE id = $1`, id, pi, msg)
 		return

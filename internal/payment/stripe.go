@@ -254,11 +254,6 @@ type PaymentIntentResult struct {
 // InvoiceUpdater updates invoice payment status.
 type InvoiceUpdater interface {
 	StampChargeOutcome(ctx context.Context, tenantID, id string, attemptSeq int64, paymentStatus domain.InvoicePaymentStatus, stripePaymentIntentID, lastPaymentError string) (domain.Invoice, bool, error)
-	// StampBelowMinimum records Stripe's "below the minimum charge" refusal
-	// (domain.ErrBelowMinimumCharge): payment_status 'pending', the
-	// auto-charge queue cleared, below_minimum_at and Stripe's sentence, under
-	// the same seq CAS as StampChargeOutcome.
-	StampBelowMinimum(ctx context.Context, tenantID, id string, attemptSeq int64, lastPaymentError string) (domain.Invoice, bool, error)
 	// MarkPaidCardSettlementTransition marks the invoice paid by a card and
 	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
 	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
@@ -884,23 +879,26 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, tenantID string, inv do
 		s.reportUnusableKey(ctx, tenantID, live, inv.ID, ke)
 		return err
 	}
-	var bm *BelowMinimumError
-	if errors.As(err, &bm) {
-		return s.recordBelowMinimum(ctx, tenantID, inv, hold, bm, trigger, stripePaymentMethodID)
-	}
-	// Stripe refused the create itself (an invalid request): a definite
-	// failure with no PaymentIntent. Nothing for a webhook to match and
-	// nothing to tell the customer, so it is stamped.
+	// Stripe refused the create itself (an invalid request, or an amount below
+	// its minimum charge): a definite failure with no PaymentIntent. Nothing
+	// for a webhook to match and nothing to tell the customer, so it is
+	// stamped.
 	var pe *PaymentError
 	if !errors.As(err, &pe) {
 		pe = &PaymentError{Message: errs.Scrub(err.Error())}
+	}
+	refusal := fmt.Errorf("payment failed: %w", pe)
+	var bm *BelowMinimumError
+	if errors.As(err, &bm) {
+		// Returned as it is, so Collect answers 409 amount_below_minimum.
+		pe, refusal = &PaymentError{Message: bm.Message}, bm
 	}
 	recordChargeAttempt(ctx, s.invoices, tenantID, inv, "", trigger, domain.ChargeAttemptFailed, pe.Message,
 		chargedCard{paymentMethodID: stripePaymentMethodID, declineCode: pe.DeclineCode})
 	s.stampFailedWithoutPayment(ctx, tenantID, inv, pe.Message, sentKey)
 	recordPaymentCharge("failed")
 	s.releaseAfterAnswer(ctx, tenantID, inv.ID, hold)
-	return fmt.Errorf("payment failed: %w", pe)
+	return refusal
 }
 
 // afterConfirmError ends a charge whose confirm did not succeed. The invoice
@@ -994,101 +992,6 @@ func (s *Stripe) releaseAfterAnswer(ctx context.Context, tenantID, invoiceID str
 		slog.Warn("release charge hold after a definite answer failed — the hold ends on its own within 5 minutes",
 			"invoice_id", invoiceID, "error", rerr)
 	}
-}
-
-// recordBelowMinimum handles Stripe's "below the minimum charge" refusal
-// (domain.ErrBelowMinimumCharge), whichever charge got it: auto-charge or
-// Collect payment. Stripe made no PaymentIntent, so nothing was charged and
-// no webhook or reconciler will report anything. Unlike a decline it marks
-// nothing failed and sends no email:
-//   - the attempt row records the try and Stripe's sentence (ADR-102), with
-//     outcome below_minimum, which the timeline shows as a refusal, not a
-//     failed payment;
-//   - markBelowMinimum stamps the invoice, and then the charge hold is
-//     released: the answer is final.
-//
-// It returns the refusal for the caller (Collect answers 409
-// amount_below_minimum).
-func (s *Stripe) recordBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, bm *BelowMinimumError, trigger domain.ChargeAttemptTrigger, stripePaymentMethodID string) error {
-	recordChargeAttempt(ctx, s.invoices, tenantID, inv, "", trigger, domain.ChargeAttemptBelowMinimum, bm.Message,
-		chargedCard{paymentMethodID: stripePaymentMethodID})
-	// Stamped before the hold is released, so the sweep cannot claim the
-	// still-queued invoice in between and ask Stripe again.
-	s.markBelowMinimum(ctx, tenantID, inv, bm)
-	if rerr := s.invoices.ReleaseChargeHold(ctx, tenantID, inv.ID, hold); rerr != nil {
-		slog.WarnContext(ctx, "release charge hold after a below-minimum refusal failed — the hold ends on its own within 5 minutes",
-			"invoice_id", inv.ID, "error", rerr)
-	}
-	return bm
-}
-
-// RecordCheckoutBelowMinimum records Stripe refusing the hosted page's
-// Checkout Session because the amount is below its minimum charge. For a
-// customer with no card it is the first time Hardcount learns this, so it is
-// recorded as a charge's refusal is: the invoice is stamped (no Pay button,
-// the operator's notice, out of the auto-charge queue). No charge attempt row:
-// no charge was made. inv is the invoice as read for the Pay click; its
-// charge_attempt_seq is the CAS.
-func (s *Stripe) RecordCheckoutBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
-	s.markBelowMinimum(ctx, tenantID, inv, bm)
-}
-
-// markBelowMinimum is StampBelowMinimum at the time Stripe's refusal arrived.
-func (s *Stripe) markBelowMinimum(ctx context.Context, tenantID string, inv domain.Invoice, bm *BelowMinimumError) {
-	ctx = clock.AtArrival(ctx, s.clock) // Stripe's refusal is a result: see SettleFailed
-	current, applied, serr := stampBelowMinimumWithRetry(ctx, s.invoices, tenantID, inv, bm.Message)
-	switch {
-	case serr != nil:
-		// Nothing was charged, but the invoice does not say so. A queued
-		// invoice stays queued, and the auto-charge sweep's next charge gets
-		// the same answer and records it. An invoice out of the queue
-		// (Collect on a failed invoice, a card-less invoice's Pay click)
-		// keeps its earlier state until it is charged or paid for again;
-		// this line is the record.
-		slog.ErrorContext(ctx, "could not record that Stripe refused a charge as below its minimum; the invoice keeps its earlier payment state until it is charged again",
-			"invoice_id", inv.ID, "tenant_id", tenantID, "error", serr)
-		return
-	case !applied:
-		slog.InfoContext(ctx, "below-minimum refusal not recorded: another outcome was recorded on this invoice during the call, or it is no longer finalized",
-			"invoice_id", inv.ID, "payment_status", current.PaymentStatus, "status", current.Status)
-		return
-	}
-	slog.WarnContext(ctx, "Stripe refused to charge this invoice because the amount is below its minimum charge; it stays open and unpaid, with no customer email, until the operator voids it or records a payment",
-		"invoice_id", inv.ID, "tenant_id", tenantID, "invoice_number", inv.InvoiceNumber,
-		"amount_due_cents", inv.AmountDueCents, "currency", inv.Currency, "stripe_message", bm.Message)
-
-}
-
-// stampBelowMinimumWithRetry is StampBelowMinimum with the bounded retry of
-// persistChargeOutcomeWithRetry. A retry after a commit-ambiguous error is
-// refused by the first attempt's own seq bump; a refused retry whose row
-// carries this stamp at seq+1 is that first attempt, and counts as applied.
-// One case fools the check: an earlier refusal left below_minimum_at set, and
-// a claim that took this attempt's ended hold moved the seq. A retry that did
-// not apply then counts as applied; only the log line differs.
-func stampBelowMinimumWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (domain.Invoice, bool, error) {
-	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
-	var lastErr error
-	for i, d := range delays {
-		if d > 0 {
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-				return domain.Invoice{}, false, fmt.Errorf("ctx canceled recording a below-minimum refusal (attempt %d): %w", i+1, ctx.Err())
-			}
-		}
-		current, applied, err := invoices.StampBelowMinimum(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if !applied && i > 0 && current.ChargeAttemptSeq == inv.ChargeAttemptSeq+1 && current.BelowMinimumAt != nil &&
-			current.PaymentStatus == domain.PaymentPending {
-			applied = true
-		}
-		return current, applied, nil
-	}
-	return domain.Invoice{}, false, fmt.Errorf("record below-minimum refusal failed after %d attempts: %w", len(delays), lastErr)
 }
 
 // releaseUnsentHold frees the hold of a charge that cannot have taken any

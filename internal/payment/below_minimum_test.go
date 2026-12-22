@@ -52,10 +52,10 @@ func TestCreatePaymentIntent_BelowMinimumIsItsOwnOutcome(t *testing.T) {
 }
 
 // Whichever charge gets the refusal (the auto-charge sweep or finalize,
-// Collect payment), the invoice stays open and unpaid, out of the auto-charge
-// queue and marked for the operator; nothing emails the customer; and the
-// hold is released.
-func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
+// Collect payment), it is recorded as any charge Stripe refuses: the invoice
+// is failed with Stripe's sentence and no PaymentIntent; nothing emails the
+// customer; and the hold is released.
+func TestChargeInvoice_BelowMinimum_IsARefusedCharge(t *testing.T) {
 	type charge func(s *Stripe, ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
 	for _, tc := range []struct {
 		name    string
@@ -76,7 +76,6 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 			inv := pendingSnapshot()
 			inv.AmountDueCents = 30
 			inv.PaymentStatus = tc.from
-			inv.AutoChargePending = tc.from == domain.PaymentPending
 			inv.ChargeAttemptSeq = 4
 			invoices.invoices[inv.ID] = inv
 			emails := &recordingFailedEmail{}
@@ -88,9 +87,8 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 				t.Fatalf("err = %v, want ErrBelowMinimumCharge", err)
 			}
 			got := invoices.invoices[inv.ID]
-			if got.PaymentStatus != domain.PaymentPending || got.AutoChargePending || got.BelowMinimumAt == nil {
-				t.Errorf("invoice payment_status=%s queued=%v below_minimum_at=%v, want pending, not queued, stamped",
-					got.PaymentStatus, got.AutoChargePending, got.BelowMinimumAt)
+			if got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != "" {
+				t.Errorf("invoice payment_status=%s on %q, want failed with no PaymentIntent", got.PaymentStatus, got.StripePaymentIntentID)
 			}
 			if !strings.Contains(got.LastPaymentError, "at least $0.50") || got.ChargeAttemptSeq != 5 {
 				t.Errorf("last_payment_error %q seq %d, want Stripe's sentence and the seq moved to 5", got.LastPaymentError, got.ChargeAttemptSeq)
@@ -101,37 +99,11 @@ func TestChargeInvoice_BelowMinimum_NotADecline(t *testing.T) {
 			if len(invoices.holdReleases) != 1 {
 				t.Errorf("hold releases %d, want 1: the answer is final", len(invoices.holdReleases))
 			}
-			if n := len(invoices.chargeAttempts); n != 1 || invoices.chargeAttempts[0].Outcome != domain.ChargeAttemptBelowMinimum ||
+			if n := len(invoices.chargeAttempts); n != 1 || invoices.chargeAttempts[0].Outcome != domain.ChargeAttemptFailed ||
 				invoices.chargeAttempts[0].Trigger != tc.trigger || !strings.Contains(invoices.chargeAttempts[0].ProviderReason, "at least $0.50") {
-				t.Errorf("attempt rows %+v, want one below_minimum %s attempt with Stripe's sentence", invoices.chargeAttempts, tc.trigger)
+				t.Errorf("attempt rows %+v, want one failed %s attempt with Stripe's sentence", invoices.chargeAttempts, tc.trigger)
 			}
 		})
-	}
-}
-
-// The hosted page's Checkout Session refusal is recorded as a charge's is,
-// minus the parts that belong to a charge: the invoice is stamped, with no
-// attempt row (no charge was made) and no charge hold to release.
-func TestRecordCheckoutBelowMinimum_Stamps(t *testing.T) {
-	invoices := newMockInvoiceUpdater()
-	inv := pendingSnapshot()
-	inv.AmountDueCents = 30
-	inv.AutoChargePending = true
-	inv.ChargeAttemptSeq = 2
-	invoices.invoices[inv.ID] = inv
-	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
-
-	s.RecordCheckoutBelowMinimum(auth.WithTenantID(context.Background(), "t1"), "t1", inv,
-		&BelowMinimumError{Message: "The Checkout Session's total amount due must add up to at least $0.50 usd"})
-
-	got := invoices.invoices[inv.ID]
-	if got.BelowMinimumAt == nil || got.AutoChargePending || got.PaymentStatus != domain.PaymentPending ||
-		!strings.Contains(got.LastPaymentError, "at least $0.50") {
-		t.Errorf("invoice after the refusal: below_minimum_at=%v auto_charge_pending=%v payment_status=%s last_payment_error=%q, want stamped, out of the queue, pending, Stripe's sentence",
-			got.BelowMinimumAt, got.AutoChargePending, got.PaymentStatus, got.LastPaymentError)
-	}
-	if len(invoices.chargeAttempts) != 0 || len(invoices.holdReleases) != 0 {
-		t.Errorf("attempt rows %d, hold releases %d, want none: no charge was made", len(invoices.chargeAttempts), len(invoices.holdReleases))
 	}
 }
 
