@@ -38,6 +38,58 @@ A money rule always wins over these. Within the list, the earlier one wins.
 
 How the code itself is written is in the [code standard](dev/code-standard.md).
 
+## How a card is charged
+
+Hardcount charges a saved card for a top-up (an invoice that sells credit) and for an invoice you make by hand. A usage invoice is paid from credit, never by card. A PaymentIntent is Stripe's object for one payment.
+
+```mermaid
+sequenceDiagram
+    participant H as Hardcount
+    participant D as Postgres
+    participant S as Stripe
+    H->>D: Take the charge hold
+    Note over D: No other charge can start
+    H->>S: Create the PaymentIntent, unconfirmed
+    S-->>H: Its ID. No money has moved
+    H->>D: Write the ID on the invoice: payment unknown
+    Note over D: Refused if the hold has ended or<br/>is gone: then no confirm is sent
+    H->>S: Confirm the PaymentIntent
+    Note over S: Money moves here
+    alt Stripe answers
+        S-->>H: Paid or declined
+        H->>D: Record it
+    else No clear answer, or Hardcount crashed
+        Note over D: Payment stays unknown:<br/>no new charge can start
+        S-->>H: Webhook, or Hardcount reads the PaymentIntent
+        H->>D: Record paid or declined
+    end
+```
+
+The webhook and the read can both report the same payment, in any order. The first one records it, and the second changes nothing.
+
+- **When Hardcount reads the PaymentIntent:** on its first scheduled run after the charge hold ends, 5 minutes after the charge began. One that was never confirmed is canceled at Stripe, and only then can the invoice be charged again.
+- **After a crash before the ID is saved:** nothing was confirmed, so no money moved. The next charge can start once the hold ends.
+
+## The locks on the money paths
+
+Each lock is held until its transaction ends, except the charge hold, which is a time written on the invoice.
+
+| Lock | Taken by | Harm it prevents |
+|---|---|---|
+| Subscription row | Every write that ends a billing period and bills it | Two runs bill the same usage twice. The second one finds the period already moved and writes nothing. |
+| Plan row | A bill, and a price change on that plan | A bill misses a price change that took effect during its period, and charges the old price. |
+| Invoice row | A payment, a decline, a void, a refund record, the start of a charge, and the opening of a payment page | One payment is recorded twice, a late decline overwrites a payment, or a card charge and a payment page run at once. |
+| Charge hold (5 minutes) | A card charge, before it calls Stripe | Two charges of one invoice run at once, or an invoice is voided while its card is being charged. |
+| Customer's credit | Every write to the customer's credit ledger | Two invoices spend the same credit. |
+| Invoice's credit notes | Every new credit note on the invoice | Two refunds each fit the amount left, and together exceed it. |
+| Account's number row | Every new invoice and credit note number | Two documents get the same number. |
+
+**When the charge hold ends without an answer,** an invoice you made can be voided, or take a payment recorded by hand. If the card payment then succeeds, it is flagged for you to refund. A top-up waits for Stripe's answer. [The full rule](payments.md#cases)
+
+**The order:** the invoice row, the customer's credit, the number row. Every writer that takes more than one of these three was checked against it, so none waits for another in a circle. The reasons are on `payInvoice` in [`internal/invoice/postgres.go`](../internal/invoice/postgres.go).
+
+The [leader lease](dev/glossary.md) is not in the table. It keeps two servers from doing the same work, and the bill is still right if two run at once: [four at once were tested](benchmarks/failure-correctness.md#2-four-leaders-racing-at-once).
+
 ## Evidence
 
 Everything below backs up a rule above.
@@ -45,9 +97,9 @@ Everything below backs up a rule above.
 ### The money is right
 
 1. **Once, or not at all.** Each charge, invoice and ledger entry is guarded by a stored key, a conditional update or a unique index. Take a billing period: every close locks the subscription row and checks that its period has not moved ([ADR-115](adr/115-one-closer-for-the-billing-period.md)), and a unique index refuses a second invoice for the same period. Card charges also send Stripe a stable idempotency key, so a retried request cannot charge twice. Tested by killing the billing process at five points: [Correctness under failure](benchmarks/failure-correctness.md).
-2. **Saved with the change.** An event queued in a transaction that rolls back is not saved ([`outbox_integration_test.go`](../internal/webhook/outbox_integration_test.go)). CI fails if webhook code can queue an event outside the caller's transaction ([`webhook_emit_catalog_test.go`](../internal/arch/webhook_emit_catalog_test.go)). It also fails if an email is queued in a transaction of its own without being listed with its reason ([`email_outbox_standalone_test.go`](../internal/arch/email_outbox_standalone_test.go)). A webhook can arrive more than once, and each carries an ID so the receiver can ignore a repeat ([Webhooks](webhooks.md#three-rules-for-your-receiver)). Most emails are saved in the same transaction as their change. A few are sent after it, and retried until the invoice records that they went. One exception: a payment email that cannot be saved is logged as an error and skipped, and its change is still saved. [ADR-040](adr/040-outbox-always-on.md)
+2. **Saved with the change.** An event queued in a transaction that rolls back is not saved ([`outbox_integration_test.go`](../internal/webhook/outbox_integration_test.go)). CI fails if webhook code can queue an event outside the caller's transaction ([`webhook_emit_catalog_test.go`](../internal/arch/webhook_emit_catalog_test.go)), or if an email is queued in a transaction of its own without a listed reason ([`email_outbox_standalone_test.go`](../internal/arch/email_outbox_standalone_test.go)). One exception: a payment email that cannot be saved is logged as an error and skipped, and its change is still saved. [Webhooks](webhooks.md#three-rules-for-your-receiver), [emails](features.md#reliability)
 3. **The database enforces.** A rule that a constraint can express (CHECK, UNIQUE, a foreign key, a partial unique index) lives in the schema. The read-only checker (hardcount-doctor, 27 checks) covers what no constraint can, such as totals across tables and work that should have happened by now. CI runs it over demo data, and after each of three period closes from a mid-month end. [`cmd/hardcount-doctor`](../cmd/hardcount-doctor)
-4. **Stripe's answer decides.** A charge creates its PaymentIntent (Stripe's object for one payment) unconfirmed, puts it on the invoice, and only then confirms it, which is when money moves. Nothing charges the invoice again until a webhook or a read at Stripe settles it. A PaymentIntent that was never confirmed is canceled at Stripe, so it can never take money, and the next attempt creates a new one. An operator can also record a payment made outside Stripe, on an invoice they made or a top-up: never on a usage invoice, which only credit pays. It waits while a card charge is at Stripe. On a charge whose answer is unclear (`unknown`), it goes through once 5 minutes have passed since the charge began; on a top-up it waits for Stripe's answer. [Card payment failure handling](payments.md) lists each case and the known gaps. Tests: [`two_step_charge_integration_test.go`](../internal/payment/two_step_charge_integration_test.go), [`two_step_safety_integration_test.go`](../internal/payment/two_step_safety_integration_test.go), [`two_step_review3_integration_test.go`](../internal/payment/two_step_review3_integration_test.go). [ADR-137](adr/137-charge-stamps-invoice-before-confirming.md)
+4. **Stripe's answer decides.** Nothing charges an invoice again while its payment is `unknown` ([the diagram](#how-a-card-is-charged)). Tests: [`two_step_charge_integration_test.go`](../internal/payment/two_step_charge_integration_test.go), [`two_step_safety_integration_test.go`](../internal/payment/two_step_safety_integration_test.go), [`two_step_review3_integration_test.go`](../internal/payment/two_step_review3_integration_test.go). [Each case and the known gaps](payments.md), [ADR-137](adr/137-charge-stamps-invoice-before-confirming.md)
 5. **Exact math.** Rates are exact decimals. Billing dates are worked out in the tenant's time zone. The shared money helpers round half to even. [ADR-005](adr/005-integer-cents-for-money.md), [ADR-045](adr/045-decimal-per-unit-pricing-rates.md), [ADR-129](adr/129-credit-carries-its-own-currency.md), [ADR-058](adr/058-billing-date-math-tenant-timezone.md)
 6. **Issued documents.** An invoice is finalized only once its amounts are final: one still waiting on tax stays a draft. A finalized invoice or issued credit note keeps the buyer and seller details it was issued with. The credit ledger only appends entries, except two running counters on each grant (`consumed_cents`, `cn_retired_cents`). [ADR-109](adr/109-issued-document-snapshot.md), [ADR-041](adr/041-tax-fallback-manual-removed.md), [ADR-004](adr/004-event-sourced-credit-ledger.md)
 

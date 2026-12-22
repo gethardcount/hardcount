@@ -37,6 +37,9 @@ due, and the invoice stays open:
 - Once email is set up, the customer is emailed the invoice once, saying the
   amount due is taken from their next credit purchase.
 
+An invoice the credit pays in full is not emailed to the customer. To send it,
+use **Email invoice** on its page.
+
 Credit is the only thing that pays it. **Collect payment** applies the
 credit and answers `409` `paid_from_credit` when some is left, and so does
 recording a payment on it. For money the customer sent, sell them a top-up

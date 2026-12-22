@@ -23,7 +23,7 @@ The settings for each copy are in [Settings](../settings.md). Every copy uses th
 
 Each copy answers API requests. Background jobs are different: billing runs and sending webhooks and emails must run once, not once per copy. Two things make sure of that, so copies do not bill or send twice:
 
-- **One copy runs each job at a time.** Before each run of a job, a copy takes a short lease: a row in Postgres that says "this copy runs this job now" (see [leader lease](../glossary.md)). The other copies stand by. If the copy holding a lease dies, another one takes over within about 15 seconds.
+- **One copy runs each job at a time.** Before each run of a job, a copy takes a short lease: a row in Postgres that says "this copy runs this job now" (see [leader lease](../dev/glossary.md)). The other copies stand by. If the copy holding a lease dies, another one takes over within about 15 seconds.
 - **Queued rows are claimed once.** Webhooks and emails wait in queue tables (outboxes) until a background worker sends them. A worker skips any row another worker already holds, instead of waiting for it (Postgres `SKIP LOCKED`).
 
 ## Set up the load balancer
