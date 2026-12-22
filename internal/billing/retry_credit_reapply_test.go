@@ -57,7 +57,27 @@ type recordingCharger struct {
 func (c *recordingCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
 	c.got = append(c.got, inv)
 	c.store.stampPaymentStatus(inv.ID, domain.PaymentSucceeded)
+	inv.Status, inv.PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded
 	return inv, nil
+}
+
+// unfinishedCharger answers as the real charger does when Stripe took the
+// charge and has not finished it: the invoice, unknown, and no error.
+type unfinishedCharger struct{}
+
+func (unfinishedCharger) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
+	inv.PaymentStatus = domain.PaymentUnknown
+	return inv, nil
+}
+
+// A charge with no result yet counts as neither charged nor failed.
+func TestCollectQueuedInvoices_ChargeWithNoResultYetIsNotCounted(t *testing.T) {
+	_, _, engine := retryHarness(t, nil)
+	engine.charger = unfinishedCharger{}
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	if charged != 0 || len(errs) != 0 {
+		t.Errorf("charged/errs: got %d/%v, want 0/none", charged, errs)
+	}
 }
 
 func pendingInvoice() domain.Invoice {

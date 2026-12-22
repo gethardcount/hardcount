@@ -483,8 +483,7 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 			"cannot transition invoice to %s from %s", domain.InvoiceVoided, locked.Status))
 	}
 	// Close the invoice's open checkout claims in the same transaction: a
-	// voided invoice cannot be paid (ADR-068; payInvoice does
-	// the same).
+	// voided invoice cannot be paid (ADR-068; markPaidTx does the same).
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
 		WHERE invoice_id = $1 AND status = 'open'`, id); err != nil {
@@ -620,27 +619,20 @@ func errTopupFinalize() error {
 // MarkPaymentFailedReportingTransition, which its webhook and the reconciler
 // also report through.
 //
-// The write lands after a round trip to Stripe, and another outcome can be
-// recorded during it: an offline payment, a hosted Checkout payment, an
-// earlier charge's webhook. Writing over any of those would undo it (P13).
-// attemptSeq is the charge_attempt_seq the attempt read, the value its Stripe
-// idempotency key was built from. Every writer that records an outcome moves
-// the column in the same statement (TestChargeAttemptSeqBumpedByEveryPIStamp),
-// so an unchanged value means nothing was recorded since the attempt began.
-// Ending an attempt that took no payment moves it too (EndUnstampedAttempt,
-// EndAttemptWithoutPayment), so that attempt's own late write is refused.
+// It applies only while charge_attempt_seq is still attemptSeq, the value the
+// attempt's idempotency key was built from. Without that check it could
+// overwrite an outcome recorded during the call to Stripe: an offline
+// payment, a hosted Checkout payment, an earlier charge's webhook
+// (domain/charge_hold.go). The check is in the UPDATE's own WHERE, so it runs
+// again after waiting on a concurrent settle's lock.
 //
-// The same write clears the charge hold: Stripe has answered, so the attempt
-// is over. The hold it clears is the attempt's own. A claim that takes an
-// ended hold moves the counter, so a late write is refused and leaves the
-// next owner's hold alone. It also takes the invoice out of the automatic
-// charge's queue (auto_charge_pending), as every write of 'failed' does: only
-// the operator's Collect payment charges a failed invoice.
+// It clears the charge hold, which is the attempt's own, and takes the
+// invoice out of the automatic charge's queue (auto_charge_pending), as every
+// write of 'failed' does: only the operator's Collect payment charges a
+// failed invoice.
 //
-// The counter is checked in the UPDATE's own WHERE, so under READ COMMITTED it
-// is checked again after waiting on a concurrent settle's lock. A refused
-// write reads the row again in the same transaction and returns it with
-// applied=false and a nil error.
+// A refused write returns the invoice as it now stands, applied=false and a
+// nil error.
 func (s *PostgresStore) StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error) {
 	return s.updateOrReread(ctx, tenantID, id, `
 		UPDATE invoices SET payment_status = 'failed', stripe_payment_intent_id = NULL,
@@ -694,10 +686,9 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 // The invoice records one attempt at a time: the one it is waiting on. A
 // report moves the invoice's payment fields only when it is about that
 // attempt — domain.PaymentFailureReport.MovesInvoice, evaluated here under
-// the row lock. Before, a webhook for any PaymentIntent of the invoice moved
-// it: a late decline for an older attempt relinked the stale PaymentIntent,
-// hid an in-flight one from the reconciler, and bumped the seq out from
-// under a charge in flight.
+// the row lock. Otherwise a late decline for an older attempt would replace
+// the PaymentIntent of a charge in flight, hide it from the reconciler, and
+// move the counter that charge compares.
 //
 // Every report lands on its own attempt row (ADR-102), in this transaction,
 // so a failure that does not move the invoice still shows on the timeline.
@@ -787,11 +778,10 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 			postgres.NullableString(report.Message), pi, now, id,
 		).Scan(s.scanInvDest(&inv)...)
 	} else {
-		// A failure that ends the attempt the invoice was in flight on
-		// (unknown on this PaymentIntent) frees that attempt's
-		// hold: no claim admits an in-flight invoice, so the hold is its
-		// own. In any other state the hold may be a charger's that has
-		// claimed and not yet stamped, and stays. (See ADR-137.)
+		// Clear the hold only when the invoice was in flight on this
+		// PaymentIntent: the hold is then this attempt's own. In any other
+		// state it may belong to a charge that has claimed and not yet
+		// stamped, so it stays (domain/charge_hold.go).
 		//
 		// A failed invoice leaves the automatic charge's queue: only the
 		// operator's Collect payment charges it.
@@ -819,12 +809,10 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 		}
 		return domain.Invoice{}, domain.PaymentFailureResult{}, err
 	}
-	// payment.failed — enqueued in the SAME tx as the failed-stamp, so the event
-	// is crash-safe with the transition instead of fire-and-forget post-commit
-	// (the mirror of payment.succeeded in markPaidTx; ADR-040
-	// transactional outbox). Gated on firstNotice: a second report of the same
-	// PaymentIntent must not double-notify, while a NEW retry PaymentIntent is
-	// a genuinely distinct failure and fires again.
+	// Queue payment.failed in the same transaction as the failed stamp, so a
+	// crash cannot lose the event (ADR-040), as markPaidTx does for
+	// payment.succeeded. Only the first report of a PaymentIntent queues it; a
+	// later charge has its own PaymentIntent, and its failure is reported too.
 	if firstNotice && s.outbox != nil {
 		// The invoice row this transaction wrote holds the charge
 		// (stripe_payment_intent_id) and its failure (last_payment_error).
@@ -832,8 +820,8 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 			return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("enqueue payment.failed: %w", err)
 		}
 	}
-	// ADR-103: the attempt's outcome lands in THIS tx, so the timeline's
-	// single payment owner can never disagree with the invoice's state.
+	// Record the attempt's outcome in the same transaction, so the timeline
+	// cannot disagree with the invoice (ADR-103).
 	if err := upsertChargeAttemptTx(ctx, tx, tenantID, inv.ID, pi,
 		domain.ChargeAttemptFailed, report.Message, inv.AmountDueCents, report.DeclineCode, report.PaymentMethodID); err != nil {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, err
@@ -1366,13 +1354,6 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 	}
 	return paid, nil
 }
-
-// ApplyCredits and UpdateTotals were DELETED (2026-07-21 derived-data
-// audit): both were caller-free interface remnants that blind-set derived
-// money columns (totals not recomputed from line items; credits bumped
-// without a ledger entry), bypassing every in-tx recompute guard the live
-// paths use. Re-adding an unguarded totals/credits writer re-opens the
-// drift class — write through AddLineItemAtomicAudited / credit.ApplyToInvoiceAtomic.
 
 // nominalRateArg returns the driver value for the nullable
 // nominal_unit_amount_decimal column: the decimal (via its Valuer) when set,
@@ -2106,10 +2087,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 // PostgresStore.Finalize's UPDATE sets the flag by the same rule, and keeps
 // one already set. Setting the flag in the write that finalizes the invoice,
 // not after the commit, is what makes collection crash-safe: an invoice
-// can't be finalized and unpaid without the auto-charge sweep seeing it. Before
-// this, every finalize path committed with the flag off and set it only when
-// its inline charge failed, so a crash between the commit and the charge left
-// an owed invoice that no sweep or email ever saw.
+// can't be finalized and unpaid without the auto-charge sweep seeing it.
 //
 // The amount is deliberately not part of the rule. A $0 invoice is queued too,
 // and the collector settles it as paid with no charge.
@@ -2168,12 +2146,9 @@ var chargeHoldTTLSecs = domain.ChargeHoldTTL.Seconds()
 // ChargeHold when the claim was refused.
 //
 // When a hold is set, the claim can take it only if it has ended, and then
-// it also moves charge_attempt_seq (chargeClaimEndedHoldSQL). The attempt
-// that held it confirmed nothing: a stamp would have left the invoice
-// unknown, which the predicate refuses. The next charge needs a fresh
-// idempotency key, as Stripe may have saved an error under the old one. A
-// caller reads the invoice again after its claim, so the key it builds uses
-// the moved counter.
+// it also moves charge_attempt_seq (domain/charge_hold.go says why). A caller
+// reads the invoice again after its claim, so the key it builds uses the
+// moved counter.
 func (s *PostgresStore) claimChargeHold(ctx context.Context, tenantID, id, where string, args ...any) (domain.ChargeHold, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2338,25 +2313,19 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 }
 
 // ReleaseChargeHold clears the hold its owner took, and only that hold: the
-// UPDATE compares the value the owner's claim wrote (ADR-127). An owner that
-// stalled past its hold, while another owner took the ended hold, would
-// otherwise erase the second owner's live hold: void and offline payment
-// would go through while its charge may be confirming.
+// UPDATE compares the value the owner's claim wrote. An owner that stalled
+// past its hold would otherwise clear the hold of the charge that took the
+// invoice next. domain/charge_hold.go lists the other writes that clear a
+// hold.
 //
-// Owners call it on paths that can have taken no money (credit-apply
-// failure, no payment method, a settle that needed no charge, the charge's
-// re-check refusing, unreadable credentials, a 429 or a
-// refused key on the create). A recorded outcome needs no call: the write
-// that records a payment, a decline or a refusal clears the hold. An unclear outcome
-// of the confirm (timeout, unknown, 429) never releases: the confirm may be
-// running at Stripe, and the unknown sweep leaves the invoice alone until the
-// hold has ended. No updated_at write (see ClaimAutoCollect).
+// Owners call it on paths that can have taken no money: a failed credit
+// apply, no card, nothing owed, the charge's re-check refusing, unreadable
+// credentials, or a 429 or a refused key on the create. It does not write
+// updated_at (see ClaimAutoCollect).
 //
-// It runs to completion even when the caller's context has ended: Collect
-// releases on the request's context (an operator closing the tab) and the
-// auto-charge sweep on the tick's (a shutdown). A release lost that way
-// would leave an invoice whose charge was never sent refused by every
-// charge, void and offline payment until its hold ended.
+// It runs to completion even when the caller's context has ended (an operator
+// closing the tab, a shutdown). A lost release would leave the invoice
+// refused by every charge, void and offline payment until the hold ended.
 func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
 	if !hold.Held() {
 		return nil
@@ -2380,25 +2349,21 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 
 // EndUnstampedAttempt ends a charge attempt that put no PaymentIntent on the
 // invoice, so it confirmed nothing (ADR-137): its create got an unclear
-// answer, or StampPendingConfirm did not apply or failed.
+// answer, or StampPendingConfirm did not apply or failed. It clears the hold
+// and moves the charge counter (domain/charge_hold.go says why).
 //
-// One compare-and-set clears the caller's hold and moves the charge counter,
-// so the next charge sends a fresh idempotency key. Under the old key Stripe
-// could answer with a 500 it saved. The UPDATE applies only when both of
-// these hold:
-//   - The hold is still the caller's. Without this check, the write would
-//     clear a hold another charge has taken since.
+// The UPDATE applies only when both of these hold:
+//   - The hold is still the caller's. Without it, the write would clear a
+//     hold another charge has taken since.
 //   - charge_attempt_seq is still the one the caller's key was built from.
-//     Without this check, the counter would move again after another
-//     writer moved it.
+//     Without it, the counter would move again after another writer moved it.
 //
 // Both prevent the harm this write must avoid: ending an attempt that is not
 // the caller's.
 //
-// When the UPDATE applies to nothing or fails, the hold stays and ends on its
-// own, at most 5 minutes after its claim, and the next claim moves the
-// counter (claimChargeHold). Like ReleaseChargeHold, it runs to completion
-// after the caller's context has ended.
+// When it does not apply or fails, the hold ends by itself, at most 5 minutes
+// after its claim, and the next claim moves the counter. It runs to completion
+// after the caller's context has ended, as ReleaseChargeHold does.
 func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error {
 	if !hold.Held() {
 		return nil
@@ -2485,19 +2450,17 @@ func (s *PostgresStore) ChargesHeld(ctx context.Context, tenantID string, invoic
 
 // ConfirmChargeHold is the charge's re-check right before it sends
 // (ADR-127). The charge sends nothing on false. It is true only when all of
-// these hold:
-//   - The hold is still the one the owner wrote. Without it, a charger that
-//     stalled past its hold would send while another owner charges.
-//   - The hold has at least domain.ChargeSendMargin left. With the send
-//     budget (domain.ChargeSendBudget <= ChargeSendMargin), no request for an
-//     attempt can start after its hold ends.
+// these hold (domain/charge_hold.go):
+//   - The hold is still the one the owner wrote. Without it, a charge that
+//     stalled past its hold would send while another charges.
+//   - The hold has at least domain.ChargeSendMargin left. Without it, a
+//     request for this attempt could start after its hold ends.
 //   - charge_attempt_seq is still the one the idempotency key was built
 //     from. Without it, the charge would send on a read that a later write
 //     has changed.
 //
 // The invoice's status and payment status need no check, as in
-// StampPendingConfirm: a write that changes either on an invoice a card can
-// pay clears the hold or moves the counter in the same transaction.
+// StampPendingConfirm.
 func (s *PostgresStore) ConfirmChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error) {
 	if !hold.Held() {
 		return false, nil
@@ -2570,20 +2533,16 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 //     cancels the PaymentIntent. This call then ends the attempt, so the
 //     Reconciler stops reading the invoice.
 //
-// No payment-failed email: that is for a bank's answer. The charge hold
-// (auto_charge_claimed_until) and last_payment_error are cleared.
+// No payment-failed email: that is for a bank's answer. The charge hold and
+// last_payment_error are cleared, and the counter moves, so a charger that
+// stalled in its confirm cannot write its late failure over the next charge
+// (domain/charge_hold.go).
 //
-// The counter moves past the value the attempt's stamp returned. Its charger
-// may have stalled in its confirm and still hold that value: its late failure
-// (StampChargeRefused) is then refused, and cannot overwrite the next charge.
-//
-// A compare-and-set on the invoice still being unknown on this PaymentIntent:
-// a webhook or another sweep that settled it since makes this a no-op
-// (false). Its status needs no check: only StampPendingConfirm writes
-// unknown, under a hold a claim took on an invoice open for payment, and the
-// write that pays an invoice sets succeeded. In the same transaction the
-// attempt's row is recorded as failed with reason, so the timeline does not
-// show it open.
+// It applies only while the invoice is still unknown on this PaymentIntent.
+// Without that check it would undo a payment or a decline recorded since; it
+// then changes nothing and returns false. The attempt's row is recorded as
+// failed with reason in the same transaction, so the timeline does not show
+// it open.
 func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -2670,11 +2629,10 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id, tax
 }
 
 // ListAutoChargePending returns one page of invoices queued for the
-// auto-charge sweep, after the cursor `after`, oldest first — CRON path. The
-// engine pages through the whole queue every tick. A single oldest-first page
-// was the bug this replaced: card-less invoices stay queued (so a card added
-// later is charged on the next visit), and 50 of them filled the page for
-// good, so nothing newer was ever retried.
+// auto-charge sweep, after the cursor `after`, oldest first. The engine pages
+// through the whole queue every tick, because invoices with no card stay
+// queued (so a card added later is charged on the next visit): enough of them
+// fill one page for good, and nothing newer would be read.
 func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -3261,10 +3219,9 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 }
 
 // SetInvoiceEmailedAt stamps the send-once marker for the invoice email the
-// auto-charge collector sends when no card can pay the invoice. The
-// collector stamps it after the email
-// is queued and checks it, under the invoice's charge hold, so the invoice is
-// emailed once, not once per visit.
+// auto-charge collector sends when no card can pay the invoice. The collector
+// stamps it after the email is queued and checks it, under the invoice's
+// charge hold, so the invoice is emailed once, not once per visit.
 func (s *PostgresStore) SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -3724,20 +3681,19 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 }
 
 // StampPendingConfirm is the charge's write between creating its PaymentIntent
-// and confirming it (ADR-137): it puts the PaymentIntent on the invoice as an
-// unknown outcome and records the attempt, in one transaction, and the charge
-// confirms only if it applied. From then on the invoice itself says which
-// payment may be taking money, so every way the confirm can end without an
-// answer (a crash, a timeout, a 500, a refused key) leaves a state the unknown
-// sweep already resolves by reading that PaymentIntent, and no claim admits
-// the invoice meanwhile.
+// and confirming it (ADR-137). In one transaction it puts the PaymentIntent on
+// the invoice, sets payment_status 'unknown' and records the attempt. The
+// charge confirms only if it applied. So however the confirm ends (a crash, a
+// timeout, a 500), the invoice names the payment that may be taking money: the
+// reconciler reads that PaymentIntent, and no claim takes the invoice
+// meanwhile.
 //
-// One UPDATE, a compare-and-set that applies only when all of these hold:
-//   - The hold is the one the caller wrote. Without it, a charger whose hold
+// It applies only when all of these hold (domain/charge_hold.go):
+//   - The hold is the one the caller wrote. Without it, a charge whose hold
 //     another claim has taken would confirm beside the new owner.
-//   - The hold has not ended, read with clock_timestamp() so that a charger
+//   - The hold has not ended, read with clock_timestamp() so that a charge
 //     paused after BEGIN does not pass on an ended hold. Without it, a
-//     charger that stalled past its hold would confirm after it became free.
+//     charge that stalled past its hold would confirm after it became free.
 //   - charge_attempt_seq is the one the idempotency key was built from.
 //     Without it, the charge would confirm on a read that a later write has
 //     changed: a failure report about an earlier PaymentIntent moves the
@@ -3756,12 +3712,7 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 //     collect and in Collect payment). A later writer of the amount due must
 //     keep both.
 //
-// A stamp that applied first leaves the invoice unknown, which every claim
-// refuses.
-//
-// The counter moves, as on every write that puts a PaymentIntent on the
-// invoice (ADR-105). It returns the invoice as stamped; false when nothing was
-// written.
+// It returns the invoice as stamped; false when nothing was written.
 func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, attemptSeq int64) (domain.Invoice, bool, error) {
 	if !hold.Held() || a.StripePaymentIntentID == "" {
 		return domain.Invoice{}, false, nil

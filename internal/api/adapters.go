@@ -543,11 +543,10 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 	}
 
 	// ---- Claim protocol (ADR-068) ----
-	// Reuse an open claim when its session is still live and its amount
-	// still matches. Supersede it when it has expired or the amount changed.
-	// When two POSTs race, the loser gets the winner's session through the
-	// claim's idempotency key. To re-drive a claim is to send its Stripe
-	// create again with that key.
+	// Reuse an open claim while its session is live, and supersede it once it
+	// has expired. When two POSTs race, the loser gets the winner's session
+	// through the claim's idempotency key. To re-drive a claim is to send its
+	// Stripe create again with that key.
 	claim, err := a.sessions.GetOpenForInvoice(ctx, tenantID, inv.ID)
 	switch {
 	case err == nil:
@@ -556,8 +555,7 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			// A pending claim too old to re-drive: supersede and claim fresh.
 			expired = true
 		}
-		drifted := claim.AmountCents != inv.AmountDueCents
-		if !expired && !drifted && claim.URL != "" {
+		if !expired && claim.URL != "" {
 			// Plain reuse: both devices get the same session. Nothing
 			// changes, because the claim already exists and only its
 			// winner emitted a row. Tell the audit observer so. Otherwise
@@ -567,7 +565,7 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			audit.MarkSkip(ctx)
 			return claim.URL, nil
 		}
-		if !expired && !drifted && claim.URL == "" {
+		if !expired && claim.URL == "" {
 			// A pending claim: a crash between insert and create, or a
 			// racing winner still creating. Re-drive the create with the
 			// claim's own idempotency key, and Stripe returns the same
@@ -576,18 +574,16 @@ func (a *hostedInvoiceStripeAdapter) CreateInvoicePaymentSession(
 			audit.MarkSkip(ctx)
 			return a.mintForClaim(ctx, sc, claim, stripeCustomerID, inv, successURL, cancelURL)
 		}
-		if (drifted || expired) && claim.StripeSessionID != "" {
-			// The amount changed, or the claim is at the end of its life,
-			// and its session may still be live: the customer may be
-			// paying it right now. Ask Stripe for the session's real state
-			// before creating a second way to pay. Expiring a completed
-			// session fails, and creating a new one anyway would charge
-			// twice.
+		if expired && claim.StripeSessionID != "" {
+			// The claim is at the end of its life, and its session may
+			// still be live: the customer may be paying it right now. Ask
+			// Stripe for the session's real state before creating a second
+			// way to pay. Expiring a completed session fails, and creating a
+			// new one anyway would charge twice.
 			if perr := a.expireStripeSession(ctx, sc, claim.StripeSessionID); perr != nil {
 				if errors.Is(perr, payment.ErrSessionCompleted) {
-					// The customer already paid the old amount. The
-					// webhook settles it and escalates the amount
-					// mismatch. Never create a new session here.
+					// The customer already paid, and the webhook settles
+					// it. Never create a new session here.
 					return "", payment.ErrChargeInFlight
 				}
 				// Neither expired nor confirmed closed: the old page may
@@ -788,8 +784,8 @@ func (a *hostedInvoiceStripeAdapter) mintForClaim(
 		// The claim was closed while this create was in flight: by a settle
 		// or a void, or by another Pay press that found it stale. Handing
 		// out this URL would leave a page beside a newer one, or on an
-		// invoice that is no longer payable. Close this session. If this expire fails, the
-		// recorded id lets the sweeps finish the job.
+		// invoice that is no longer payable. Close this session. If this
+		// expire fails, the recorded id lets the sweeps finish the job.
 		if perr := a.expireStripeSession(ctx, sc, sess.ID); perr != nil {
 			slog.WarnContext(ctx, "checkout: expire of a replaced claim's session failed",
 				"claim_id", claim.ID, "error", perr)

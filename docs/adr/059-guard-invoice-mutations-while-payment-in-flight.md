@@ -1,7 +1,7 @@
 # ADR-059: Guard invoice mutations while a payment is in flight
 
 **Date:** 2026-06-22
-**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard); amended 2026-12-15: an ended charge hold refuses nothing; amended 2026-12-23: `unknown` is the one in-flight status)
+**Status:** Accepted (amended 2026-10-14, 2026-10-19 and 2026-11-29: no automatic clawback waits; amended 2026-12-07: no credit note issue to guard, see the [amendment](#amendment-2026-12-07-no-credit-note-issue-to-guard); amended 2026-12-15: an ended charge hold refuses nothing; amended 2026-12-22: `unknown` is the one in-flight status)
 
 ## Summary
 
@@ -192,7 +192,7 @@ an ended hold no longer refuses them (`PaymentBlocksActionHeld`;
 its own write. The stale-hold sweep is gone, so after an interrupted charge
 these refusals last until its hold ends: five minutes after its claim at most.
 
-## Amendment 2026-12-23: `unknown` is the one in-flight status
+## Amendment 2026-12-22: `unknown` is the one in-flight status
 
 `processing` is removed (ADR-049's amendment of the same day), so
 `IsInFlight()` is `payment_status = 'unknown'`. A payment Stripe is still

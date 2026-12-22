@@ -239,8 +239,7 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 
 	// Cross-mode cleanup: TxBypass DELETEs that are mode-agnostic by design
 	// (idempotency keys and sign-in throttle rows expire regardless of
-	// mode). Running these once saves DB round-trips
-	// per tick.
+	// mode). Running these once saves DB round-trips per tick.
 	s.runCrossModeCleanup(ctx, &panics)
 	panics.Repanic()
 }
@@ -276,9 +275,10 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 
 	// 0. Collect queued invoices: apply credit to a usage invoice, settle one
 	// that owes nothing, charge an operator's invoice to the card, or email the
-	// invoice once (a usage invoice credit leaves due, or no card). Visits every queued invoice, page by page, so the ones that stay
-	// queued never hold back the rest. The engine logs the sweep summary; it
-	// stamps liveness each time it reads a page of invoices, before working it.
+	// invoice once (a usage invoice credit leaves due, or no card). Visits
+	// every queued invoice, page by page, so the ones that stay queued never
+	// hold back the rest. The engine logs the sweep summary; it stamps
+	// liveness each time it reads a page of invoices, before working it.
 	func() {
 		defer panics.Guard("step", "auto_charge_retry", "mode", mode)
 		collected, collectErrs := s.engine.CollectQueuedInvoices(ctx, s.batch, s.onRun)

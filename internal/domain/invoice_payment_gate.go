@@ -54,13 +54,13 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 		}
 	}
 
-	// Such an invoice can be voided or paid offline: the exits for a customer who paid another way, and for a
-	// charge Stripe cannot be asked about (the key revoked, the PaymentIntent
-	// gone from the account). Neither moves money. A payment Stripe took
-	// after all is flagged for a refund, as payment.received_on_voided_invoice
-	// or payment.duplicate_charge, and does not settle the invoice. A charge
-	// request that may still reach Stripe is refused by
-	// PaymentBlocksActionHeld's live-hold rule.
+	// Such an invoice can be voided or paid offline: the exits for a customer
+	// who paid another way, and for a charge Stripe cannot be asked about (the
+	// key revoked, the PaymentIntent gone from the account). Neither moves
+	// money. A payment Stripe took after all is flagged for a refund, as
+	// payment.received_on_voided_invoice or payment.duplicate_charge, and does
+	// not settle the invoice. While a charge request may still reach Stripe,
+	// PaymentBlocksActionHeld refuses both by its live-hold rule.
 	if action == ActionVoid || action == ActionRecordOfflinePayment {
 		return PaymentBlock{}
 	}
@@ -73,14 +73,12 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 }
 
 // PaymentBlocksActionHeld is PaymentBlocksAction plus the charge hold, for
-// the two actions that settle what is owed: void and offline payment (#975,
-// ADR-127). The charge hold
-// (invoices.auto_charge_claimed_until) is the claim that a charge writes on
-// the invoice while it works. hold is the
-// invoice's hold, read in the same transaction as inv with the invoice row
-// locked (ChargeHeldTx). On any other copy it answers a question about the
-// past. The card settlement path must never call this, because the charge
-// that holds the hold must be able to record its own success.
+// the two actions that settle what is owed: void and offline payment
+// (ADR-127). A charge sets the hold on the invoice while it works
+// (charge_hold.go). hold is read in the same transaction as inv with the
+// invoice row locked (ChargeHeldTx). On any other copy it answers a question
+// about the past. The card settlement path must never call this, because the
+// charge that holds the hold must be able to record its own success.
 //
 // The hold counts as in flight because a charge claim writes only the hold.
 // payment_status stays 'pending' or 'failed' until the charge has created its
@@ -148,11 +146,11 @@ func RecoveryWarnsOnOfflinePayment(inv Invoice) *PaymentBlock {
 		return nil
 	}
 	// Warn only when the write-off reversed the invoice's tax, which a
-	// write-off did before v0.2.0 (ADR-111). The check keys on the reversal
-	// stamp (TaxReversedAt), not on the invoice merely having tax. An invoice whose tax was never
-	// committed (a commit orphan) gets no warning. That is a different defect
-	// with a different fix, and a warning about a reversal that never
-	// happened would be false.
+	// write-off did before v0.2.0 (ADR-111). The check reads the reversal
+	// stamp (TaxReversedAt), not whether the invoice has tax. An invoice whose
+	// tax was never committed at the provider gets no warning: that needs a
+	// different fix, and a warning about a reversal that never happened would
+	// be false.
 	if inv.TaxProvider == "stripe_tax" && inv.TaxAmountCents > 0 && inv.TaxReversedAt != nil {
 		return &PaymentBlock{
 			Code:    "tax_reversed_unrecoverable",
