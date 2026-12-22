@@ -54,11 +54,11 @@ func newAnomalyHarness(inv domain.Invoice) (*Stripe, *mockInvoiceUpdater, *recor
 	return s, invoices, anomalies
 }
 
-// TestSettleSucceeded_DuplicatePI_FastPath: a SECOND, different PI succeeding
-// against an already-paid invoice records payment.duplicate_charge (marker
-// and event); a same-PI redelivery stays a silent skip. Mutation seam: drop
-// the fast-path comparison → nothing recorded.
-func TestSettleSucceeded_DuplicatePI_FastPath(t *testing.T) {
+// A second PaymentIntent succeeding on a paid invoice records
+// payment.duplicate_charge. A repeat of the payment that paid it records
+// nothing, and neither does a success that names no PaymentIntent: there is
+// nothing to compare.
+func TestSettleSucceeded_AlreadyPaid(t *testing.T) {
 	paid := domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoicePaid,
 		PaymentStatus: domain.PaymentSucceeded, StripePaymentIntentID: "pi_A",
@@ -72,6 +72,14 @@ func TestSettleSucceeded_DuplicatePI_FastPath(t *testing.T) {
 	}
 	if anomalies.byType[domain.EventPaymentDuplicateCharge] != 0 {
 		t.Fatalf("same-PI redelivery recorded duplicate_charge — false alarm")
+	}
+
+	// No PaymentIntent named.
+	if err := s.SettleSucceeded(context.Background(), "t1", paid, "", 1000, SourceWebhook); err != nil {
+		t.Fatalf("no PI: %v", err)
+	}
+	if len(anomalies.kinds) != 0 {
+		t.Fatalf("a success naming no PaymentIntent recorded %v, want nothing", anomalies.kinds)
 	}
 
 	// Different PI: money captured twice.
@@ -132,12 +140,10 @@ func TestSettleSucceeded_DuplicateCharge_PayloadNamesTheOriginalPayment(t *testi
 	}
 }
 
-// TestSettleSucceeded_DuplicatePI_TransitionSkip: the transitioned=false skip
-// point compares against the row RETURNED by the FOR-UPDATE transition — a
-// checkout invoice records its PI only at settle, so the caller's stale
-// snapshot (empty recorded PI) must NOT be the comparand. Same-PI concurrent
-// loser = silence; different-PI = duplicate_charge.
-func TestSettleSucceeded_DuplicatePI_TransitionSkip(t *testing.T) {
+// The duplicate check reads the row the store read under its lock, not the
+// caller's copy. A copy read before the first payment names no PaymentIntent,
+// so comparing with it would report a repeat of that payment as a second one.
+func TestSettleSucceeded_AlreadyPaid_CallerCopyIsStale(t *testing.T) {
 	// Caller snapshot is PRE-settle (unknown, no recorded PI — checkout
 	// shape); the stored row is already paid by pi_A (the concurrent winner).
 	snapshot := domain.Invoice{
@@ -193,7 +199,7 @@ func TestSettleSucceeded_PaymentOnVoided(t *testing.T) {
 // anomaly write fails the settle call, so the webhook answers 5xx and
 // Stripe delivers the charge again (or the reconciler retries): the marker
 // and its event are saved together on that retry, never dropped. Each of the
-// three anomalies SettleSucceeded records after its transition.
+// two anomalies SettleSucceeded records itself.
 func TestSettleSucceeded_AnomalyWriteFails_ErrorReachesTheCaller(t *testing.T) {
 	errWrite := errors.New("connection reset")
 	paid := domain.Invoice{
@@ -209,8 +215,7 @@ func TestSettleSucceeded_AnomalyWriteFails_ErrorReachesTheCaller(t *testing.T) {
 		stored, snapshot domain.Invoice
 		markPaidErr      error
 	}{
-		{"duplicate on a paid invoice", paid, paid, nil},
-		{"duplicate that lost the settle race", paid, unpaid, nil},
+		{"second payment on a paid invoice", paid, paid, nil},
 		{"payment on a voided invoice", unpaid, unpaid, errs.InvalidState("voided")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -265,8 +270,7 @@ func TestSettleSucceeded_AmountMismatch(t *testing.T) {
 // only path a payment anomaly's marker and webhook event take, so an adapter
 // without one fails the call instead of dropping both. The webhook then
 // answers 5xx, Stripe delivers the charge again, and the error names the
-// missing wiring. Each of the three anomalies SettleSucceeded records after
-// its transition.
+// missing wiring. Each of the two anomalies SettleSucceeded records itself.
 func TestSettleSucceeded_NoAnomalyRecorder_FailsTheCall(t *testing.T) {
 	paid := domain.Invoice{
 		ID: "inv_1", TenantID: "t1", Status: domain.InvoicePaid,
@@ -281,8 +285,7 @@ func TestSettleSucceeded_NoAnomalyRecorder_FailsTheCall(t *testing.T) {
 		stored, snapshot domain.Invoice
 		markPaidErr      error
 	}{
-		{"duplicate on a paid invoice", paid, paid, nil},
-		{"duplicate that lost the settle race", paid, unpaid, nil},
+		{"second payment on a paid invoice", paid, paid, nil},
 		{"payment on a voided invoice", unpaid, unpaid, errs.InvalidState("voided")},
 	} {
 		t.Run(c.name, func(t *testing.T) {

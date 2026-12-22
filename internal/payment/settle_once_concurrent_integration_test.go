@@ -23,13 +23,10 @@ import (
 // #989: "a payment is recorded once" on a real database, with the sources
 // that learn of one PaymentIntent's success running at the same time.
 //
-// Every source ends in SettleSucceeded, whose fast-path guard reads the
-// CALLER's snapshot. Racers that read the invoice before anyone settled it
-// all pass that guard; what keeps the payment single is the store's
-// SELECT … FOR UPDATE and its already-paid early return
-// (invoice/postgres.go markPaidReportingTransition). The existing settlement
-// tests run two calls one after the other on an in-memory fake that
-// re-implements that gate, so removing the lock left them green.
+// Every source ends in SettleSucceeded. The store's row lock and the
+// already-paid check under it keep the payment single (payInvoice in
+// invoice/postgres.go). The other settlement tests run two calls one after
+// the other on an in-memory fake, so they stay green without the lock.
 //
 // Two reachable races, both on the real invoice store, the real webhook
 // outbox and the real email outbox, wired as router.go wires them:
@@ -116,17 +113,21 @@ func (r settleRaceEmails) GetCustomerEmail(ctx context.Context, tenantID, custom
 	return c.Email, c.DisplayName, c.AdditionalEmails, nil
 }
 
-// countingStore passes every call to the real store; it only counts how many
-// settles got past SettleSucceeded's snapshot guard and reached the locked
-// transition. A round where that is 1 was serialized by the guard alone and
-// proves nothing about the lock, so the test requires rounds where it is >1.
-type countingStore struct {
+// overlapStore passes every call to the real store, and notes when two
+// settles were in the paid write at once. A round without that ran them one
+// after the other and proves nothing about the row lock, so the test requires
+// rounds with it.
+type overlapStore struct {
 	payment.InvoiceUpdater
-	reached atomic.Int64
+	inside     atomic.Int64
+	overlapped atomic.Bool
 }
 
-func (c *countingStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
-	c.reached.Add(1)
+func (c *overlapStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+	if c.inside.Add(1) > 1 {
+		c.overlapped.Store(true)
+	}
+	defer c.inside.Add(-1)
 	return c.InvoiceUpdater.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, capturedCents, then)
 }
 
@@ -135,7 +136,7 @@ type settleRaceRig struct {
 	ctx       context.Context
 	invStore  *invoice.PostgresStore
 	customers *customer.PostgresStore
-	counting  *countingStore
+	settles   *overlapStore
 	stripe    *payment.Stripe
 	client    *settleRaceStripe
 	reconcile *payment.Reconciler
@@ -154,8 +155,8 @@ func newSettleRaceRig(t *testing.T) *settleRaceRig {
 	emails := settleRaceEmails{store: customers}
 
 	client := &settleRaceStripe{gets: map[string]int{}}
-	counting := &countingStore{InvoiceUpdater: invStore}
-	s := payment.NewStripe(client, counting, payment.NewPostgresWebhookStore(db), nil)
+	settles := &overlapStore{InvoiceUpdater: invStore}
+	s := payment.NewStripe(client, settles, payment.NewPostgresWebhookStore(db), nil)
 	s.SetCardFetcher(settleRaceCard{})
 	s.SetAnomalyRecorder(invStore)
 	s.SetEmailReceipt(sender, emails)
@@ -166,7 +167,7 @@ func newSettleRaceRig(t *testing.T) *settleRaceRig {
 	rec := payment.NewReconciler(client, invStore, s, time.Nanosecond)
 
 	return &settleRaceRig{db: db, ctx: ctx, invStore: invStore, customers: customers,
-		counting: counting, stripe: s, client: client, reconcile: rec}
+		settles: settles, stripe: s, client: client, reconcile: rec}
 }
 
 // seed creates a tenant, a customer with an email and a finalized,
@@ -313,7 +314,7 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 			r.client.mu.Lock()
 			r.client.createRes, r.client.createErr = payment.PaymentIntentResult{ID: piID, Status: "succeeded"}, nil
 			r.client.mu.Unlock()
-			r.counting.reached.Store(0)
+			r.settles.overlapped.Store(false)
 
 			webhookRacer := func() error {
 				return r.stripe.HandleWebhook(r.ctx, tenantID, succeededEvent(evtID, piID, inv.ID))
@@ -341,15 +342,15 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 					t.Fatalf("round %d: racer %d: %v", round, i, err)
 				}
 			}
-			if r.counting.reached.Load() > 1 {
+			if r.settles.overlapped.Load() {
 				contended++
 			}
 			r.assertRecordedOnce(t, round, tenantID, inv.ID, piID, evtID, inv.ChargeAttemptSeq, true)
 		}
 		if contended == 0 {
-			t.Fatalf("no round had two settles reach the locked transition — the snapshot guard serialized every round, so the row lock was never exercised")
+			t.Fatalf("no round had two settles in the paid write at once, so the row lock was never exercised")
 		}
-		t.Logf("%d/%d rounds had ≥2 settles reach the locked transition", contended, settleRaceRounds)
+		t.Logf("%d/%d rounds had two settles in the paid write at once", contended, settleRaceRounds)
 	})
 
 	t.Run("redelivered webhook vs overlapping reconciler sweeps", func(t *testing.T) {
@@ -383,7 +384,7 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 			// leaves an invoice alone while a charge still holds it.
 			release(t, r.db, r.ctx, tenantID, inv.ID)
 			time.Sleep(2 * time.Millisecond) // past the reconciler's 1ns cool-off on updated_at
-			r.counting.reached.Store(0)
+			r.settles.overlapped.Store(false)
 			getsBefore := r.client.getCount(piID)
 
 			webhookRacer := func() error {
@@ -404,17 +405,17 @@ func TestSettleSucceeded_ConcurrentSources_RecordsOnce(t *testing.T) {
 			if r.client.getCount(piID) > getsBefore {
 				reconTookPart++
 			}
-			if r.counting.reached.Load() > 1 {
+			if r.settles.overlapped.Load() {
 				contended++
 			}
 			r.assertRecordedOnce(t, round, tenantID, inv.ID, piID, evtID, stamped.ChargeAttemptSeq, false)
 		}
 		if contended == 0 {
-			t.Fatalf("no round had two settles reach the locked transition — the snapshot guard serialized every round, so the row lock was never exercised")
+			t.Fatalf("no round had two settles in the paid write at once, so the row lock was never exercised")
 		}
 		if reconTookPart == 0 {
 			t.Fatalf("no reconciler sweep asked Stripe about its PI in any round — the reconciler never took part")
 		}
-		t.Logf("%d/%d rounds had ≥2 settles reach the locked transition; the reconciler queried Stripe in %d", contended, settleRaceRounds, reconTookPart)
+		t.Logf("%d/%d rounds had two settles in the paid write at once; the reconciler queried Stripe in %d", contended, settleRaceRounds, reconTookPart)
 	})
 }

@@ -148,15 +148,20 @@ func (m *memStore) ChargesHeld(context.Context, string, []string) (map[string]bo
 // Like the real store, the paid flip sets paid_out_of_band and no PaymentIntent,
 // record runs on the paid row, and its error puts the invoice back.
 func (m *memStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
-	if inv, ok := m.invoices[id]; ok && inv.TenantID == tenantID && check != nil {
-		if err := check(nil, inv); err != nil {
-			return domain.Invoice{}, err
+	prev, ok := m.invoices[id]
+	if ok && prev.TenantID == tenantID {
+		if prev.Status == domain.InvoicePaid {
+			return domain.Invoice{}, errs.InvalidState("invoice is already paid")
+		}
+		if check != nil {
+			if err := check(nil, prev); err != nil {
+				return domain.Invoice{}, err
+			}
 		}
 	}
-	prev := m.invoices[id]
 	inv, err := m.MarkPaid(ctx, tenantID, id, paidAt)
-	if err != nil || prev.Status == domain.InvoicePaid {
-		return inv, err
+	if err != nil {
+		return domain.Invoice{}, err
 	}
 	inv.PaidOutOfBand = true
 	if record != nil {
@@ -247,7 +252,7 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id string, paidAt time.
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	// The paid flip's guard (markPaidReportingTransition): reject a draft
+	// The paid flip's guard (payRefusal): reject a draft
 	// (finalize first) and a voided invoice (terminal), and tax_status !=
 	// ok (authoritative amounts).
 	switch inv.Status {
@@ -259,7 +264,7 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id string, paidAt time.
 	if inv.TaxStatus != "" && inv.TaxStatus != domain.InvoiceTaxOK {
 		return domain.Invoice{}, errs.InvalidState("cannot mark invoice paid with tax_status=" + string(inv.TaxStatus))
 	}
-	inv.AutoChargePending = false // mirrors markPaidReportingTransition
+	inv.AutoChargePending = false // mirrors markPaidTx
 	inv.Status = domain.InvoicePaid
 	inv.PaymentStatus = domain.PaymentSucceeded
 	inv.StripePaymentIntentID = ""

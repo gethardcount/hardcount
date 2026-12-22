@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,15 +52,9 @@ func (staticCustomerEmail) GetCustomerEmail(_ context.Context, _, _ string) (str
 	return "buyer@example.com", "Buyer", nil, nil
 }
 
-// TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce locks the H7
-// fix: two at-least-once deliveries of the SAME payment_intent.succeeded that
-// race — both fetch the invoice while it's still `unknown`, so both carry a
-// stale snapshot that slips past the fast-path already-paid guard — must settle
-// the invoice once and fire the side-effects EXACTLY once: payment.succeeded is
-// now enqueued IN-TX by the card-settlement transition, the receipt email
-// post-commit — both gated on the transition winner. The card settle's SELECT …
-// FOR UPDATE serializes the two; only the transition-winner fires them. Pre-fix both
-// fired, double-emailing the customer and double-firing the outbound webhook.
+// Two deliveries of one payment_intent.succeeded, both holding a copy read
+// before the payment, settle the invoice once: one payment.succeeded and one
+// receipt.
 func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
 	invoices.invoices["inv_1"] = domain.Invoice{
@@ -73,10 +68,6 @@ func TestSettleSucceeded_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) 
 	s := NewStripe(&mockStripeClient{}, invoices, newMockWebhookStore(), nil)
 	s.SetEmailReceipt(email, staticCustomerEmail{})
 
-	// The stale snapshot both racing deliveries hold: invoice still
-	// `unknown`, so it passes SettleSucceeded's already-paid
-	// fast-path guard (the Status/PaymentStatus check at the top) each time. The
-	// transition gate (MarkPaidCardSettlementTransition) is what de-dupes them.
 	stale := invoices.invoices["inv_1"]
 	for i := 0; i < 2; i++ {
 		if err := s.SettleSucceeded(context.Background(), "t1", stale, "pi_abc", 0, SourceWebhook); err != nil {
@@ -515,4 +506,39 @@ func (r sequencedReceiptEmail) SendPaymentReceiptTx(ctx context.Context, _ *sql.
 
 func (r sequencedFailedEmail) SendPaymentFailedTx(ctx context.Context, _ *sql.Tx, tenantID, to string, cc []string, name, num, reason, tok string, ask domain.DeclineAsk) error {
 	return r.SendPaymentFailed(ctx, tenantID, to, cc, name, num, reason, tok, ask)
+}
+
+// lookupOrder records when the receipt's address is looked up and when the
+// store's settle starts.
+type lookupOrder struct {
+	*mockInvoiceUpdater
+	steps []string
+}
+
+func (o *lookupOrder) GetCustomerEmail(ctx context.Context, tenantID, customerID string) (string, string, []string, error) {
+	o.steps = append(o.steps, "address")
+	return staticCustomerEmail{}.GetCustomerEmail(ctx, tenantID, customerID)
+}
+
+func (o *lookupOrder) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+	o.steps = append(o.steps, "settle starts")
+	inv, paidNow, err := o.mockInvoiceUpdater.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, capturedCents, then)
+	o.steps = append(o.steps, "settle ends")
+	return inv, paidNow, err
+}
+
+// The settle holds the invoice row lock, so the receipt's address is looked up
+// before it starts and never inside it.
+func TestSettleSucceeded_LooksUpTheAddressBeforeTheSettle(t *testing.T) {
+	inv := domain.Invoice{ID: "inv_1", TenantID: "t1", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, AmountDueCents: 1000}
+	store := &lookupOrder{mockInvoiceUpdater: newMockInvoiceUpdater()}
+	store.invoices[inv.ID] = inv
+	s := NewStripe(&mockStripeClient{}, store, newMockWebhookStore(), nil)
+	s.SetEmailReceipt(&recordingReceiptEmail{}, store)
+	if err := s.SettleSucceeded(context.Background(), "t1", inv, "pi_1", 1000, SourceWebhook); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"address", "settle starts", "settle ends"}; !slices.Equal(store.steps, want) {
+		t.Errorf("steps %v, want %v", store.steps, want)
+	}
 }

@@ -95,6 +95,9 @@ func TestChargeInvoice_ConfirmRequestRefused_NoCustomerEmail(t *testing.T) {
 			if got.PaymentStatus != domain.PaymentFailed || got.StripePaymentIntentID != "" {
 				t.Errorf("invoice %s with PaymentIntent %q, want failed with no PaymentIntent (stampFailedWithoutPayment)", got.PaymentStatus, got.StripePaymentIntentID)
 			}
+			if n := len(invoices.chargeAttempts); n != 1 || invoices.chargeAttempts[0].Outcome != domain.ChargeAttemptFailed {
+				t.Errorf("attempt rows %+v, want one, failed", invoices.chargeAttempts)
+			}
 			// create + confirm + the cancel of the unconfirmed PaymentIntent.
 			if stub.calls < 3 {
 				t.Errorf("Stripe calls = %d, want 3 (create, confirm, cancel): the refused confirm's PaymentIntent was left uncanceled", stub.calls)

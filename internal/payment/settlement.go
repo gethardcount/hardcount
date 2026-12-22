@@ -35,24 +35,25 @@ const (
 // Checkout sessions and read the card.
 const settleBudget = 5 * time.Minute
 
-// SettleSucceeded transitions an invoice to PAID and fires the complete
-// success side-effect set, at the time its result arrived (clock.AtArrival):
-// MarkPaidCardSettlementTransition (zero amount_due, record PI + paid_at),
-// stamp the charged card for the activity timeline, fire payment.succeeded,
-// and enqueue the receipt email.
+// SettleSucceeded records a payment Stripe took: the invoice becomes paid, at
+// the time the result arrived (clock.AtArrival), and the payment's effects
+// follow. The webhook, the reconciler and the charge itself all report
+// through it, so the effects are the same whichever comes first (ADR-049).
 //
-// Idempotent and safe to call from any entry point (ADR-049 discover-then-
-// settle): MarkPaidCardSettlementTransition is a no-op on an already-paid invoice, an anomaly is
-// recorded once per kind and charge, and the card stamp is best-effort
-// (log-only), so a duplicate call — e.g. the webhook arriving after the
-// reconciler already settled — does not fail and sends nothing twice. A
-// failed anomaly write does fail the call: the marker and its event are
-// saved together or not at all, and the caller's retry (Stripe's redelivery,
-// the reconciler's next run) records both.
+// MarkPaidCardSettlementTransition writes the paid row, invoice.paid,
+// payment.succeeded and the receipt in one transaction. After it commits,
+// the invoice's open Checkout pages are expired and the card is stamped for
+// the activity timeline. Both are best-effort.
 //
-// This is the consolidated implementation of what handlePaymentSucceeded did
-// inline (ADR-049 Phase 1); the webhook handler now resolves the invoice and
-// delegates here.
+// Reporting a payment again is safe. The store decides under the row lock
+// whether the invoice is already paid, and an already-paid invoice gets no
+// second write, event or email:
+//   - paid by this PaymentIntent: nothing happens;
+//   - paid by another one, or outside Stripe: the customer paid twice, and
+//     payment.duplicate_charge is recorded, once for each charge.
+//
+// A failed anomaly write fails the call. The caller reports the payment again
+// (Stripe redelivers, the reconciler runs again), and that records it.
 //
 // capturedCents is the amount paid, as the caller knows it:
 //   - the webhook passes the PaymentIntent's amount;
@@ -61,11 +62,11 @@ const settleBudget = 5 * time.Minute
 //     Stripe's confirm reply carries no amount;
 //   - 0 means the caller does not know.
 //
-// The settle transaction compares it against the amount due it
-// books and records payment.amount_mismatch on drift (ADR-068), since silent
-// wrong books would corrupt the refund cap. Today the amount due of an
-// invoice a card or Checkout pays does not change while it can be paid. A
-// mismatch comes only through a hosted page a release before v0.13.0 opened:
+// The settle transaction compares it against the amount due it books and
+// records payment.amount_mismatch when they differ (ADR-068), since the
+// refund cap is read from the amount booked. The amount due of an invoice a
+// card or Checkout pays does not change while it can be paid. A mismatch
+// comes only through a hosted page a release before v0.13.0 opened:
 //   - that release lowered the amount due while the page was open, by credit
 //     or by a credit note whose expire at Stripe failed, and the customer
 //     paid in the hour the page lives;
@@ -73,107 +74,41 @@ const settleBudget = 5 * time.Minute
 //     when the page no longer holds off credit (domain.HostedCheckoutLiveSQL)
 //     and credit has lowered the amount due. Credit pays only a usage
 //     invoice, and since v0.13.0 no page is opened for one.
-//
-// The fast-path duplicate check compares against the CALLER's inv snapshot —
-// the webhook and reconciler both pass freshly-read rows (documented
-// contract); the post-transition check below uses the row RETURNED by the
-// FOR-UPDATE transition and needs no such trust.
 func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domain.Invoice, paymentIntentID string, capturedCents int64, source SettlementSource) error {
-	// Idempotency guard, symmetric with SettleFailed's out-of-order guard:
-	// skip if the invoice is already settled paid. The webhook path resolves a
-	// `unknown` invoice (guard passes), but a non-webhook source — the
-	// reconciler recovering a success the webhook already delivered — would
-	// otherwise re-fire the receipt email + payment.succeeded event.
-	// MarkPaidCardSettlementTransition itself is a no-op on a paid invoice;
-	// this guard additionally suppresses the duplicate side-effects.
-	if inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded {
-		if paymentIntentID != "" && inv.StripePaymentIntentID != paymentIntentID {
-			// A SECOND, different PaymentIntent succeeded against an
-			// already-paid invoice (two devices; a stale-but-live Checkout
-			// session): money was captured twice and exists only in Stripe.
-			// Escalate loudly — the operator IS the refund mechanism
-			// (auto-refund deferred, ADR-068). An empty recorded PI counts:
-			// the invoice settled via credits/offline and a card charge
-			// still landed.
-			return s.escalatePaymentAnomaly(ctx, tenantID, inv, domain.EventPaymentDuplicateCharge, paymentIntentID, capturedCents, nil,
+	// The payment is recorded even if the caller goes away: a webhook client
+	// that hangs up must not cancel the settle.
+	ctx, cancel := run.Detach(clock.AtArrival(ctx, s.clock), settleBudget)
+	defer cancel()
+
+	// The receipt's address is looked up here, before the settle's
+	// transaction, so no lookup runs while the invoice row is locked.
+	receipt := s.buildReceiptHook(ctx, tenantID, inv, capturedCents)
+	fresh, paidNow, err := s.invoices.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, paymentIntentID, clock.Now(ctx), capturedCents, receipt)
+	if errors.Is(err, errs.ErrInvalidState) {
+		// The invoice was voided and the customer paid anyway, through a page
+		// that could not be expired. No retry can record that payment, so it
+		// is reported and the webhook is acknowledged.
+		return s.escalatePaymentAnomaly(ctx, tenantID, inv, domain.EventPaymentReceivedOnVoidedInvoice, paymentIntentID, capturedCents, nil,
+			"payment succeeded against a non-payable invoice")
+	}
+	if err != nil {
+		return fmt.Errorf("mark invoice paid: %w", err)
+	}
+	if !paidNow {
+		// fresh is the row read under the lock. The caller's copy may be from
+		// before the first payment, and would report a repeat of that payment
+		// as a second one.
+		if paymentIntentID != "" && fresh.StripePaymentIntentID != paymentIntentID {
+			return s.escalatePaymentAnomaly(ctx, tenantID, fresh, domain.EventPaymentDuplicateCharge, paymentIntentID, capturedCents, nil,
 				"second successful charge on an already-paid invoice")
 		}
 		slog.Info("payment already settled; skipping duplicate success settlement",
-			"invoice_id", inv.ID,
-			"payment_intent_id", paymentIntentID,
-			"source", source,
-		)
-		return nil
-	}
-
-	// A charge's result is its own event (see the clock package): paid_at and
-	// every stamp taken from ctx read the server's clock once, now that the
-	// result is in hand, whatever instant the charge's action carries.
-	ctx = clock.AtArrival(ctx, s.clock)
-	now := clock.Now(ctx)
-
-	// Single atomic operation: mark paid, zero amount_due, record PI + paid_at,
-	// AND enqueue invoice.paid + payment.succeeded in the SAME tx (the card path).
-	// transitioned reports whether THIS call did the finalized→paid move.
-	// The already-paid check at the top is a fast path that catches the
-	// serial redelivery (re-read sees paid); a truly concurrent redelivery of
-	// the same charge slips past it because both readers saw `unknown`. The
-	// SELECT … FOR UPDATE serializes those two, and exactly one gets
-	// transitioned=true — the once-only gate for both the in-tx events and
-	// receipt, and the post-commit best-effort side-effects below (session
-	// expire, card stamp).
-	// Detach from the caller's cancellation BEFORE the settle tx, not after
-	// it. Since ADR-040's amendment the receipt rides that tx, so the unit
-	// that must survive a client disconnect now STARTS at the transition — a
-	// webhook client hanging up mid-settle would otherwise abort a
-	// transaction that carries a customer-visible effect. The detached ctx
-	// keeps the values (tenant binding, bound instant, livemode).
-	ctx, cancel := run.Detach(ctx, settleBudget)
-	defer cancel()
-	// Resolve the recipient BEFORE the settle transaction: the hook below runs
-	// inside it, and a customer lookup there would hold the invoice row lock
-	// across another query. A duplicate settle (transition lost) pays for one
-	// wasted read — the trade for never holding the money lock on a lookup.
-	receiptTx := s.buildReceiptHook(ctx, tenantID, inv, capturedCents)
-	fresh, transitioned, err := s.invoices.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, paymentIntentID, now, capturedCents, receiptTx)
-	if err != nil {
-		if errors.Is(err, errs.ErrInvalidState) {
-			// Non-payable target (voided; the void's session-expire leg
-			// failed and the customer paid inside the residual). Retrying the
-			// webhook forever is wrong — the transition will never succeed.
-			// Escalate the per-cause event (the money is owed BACK, distinct
-			// from duplicate_charge) and absorb: once the anomaly is
-			// recorded, the webhook is acknowledged.
-			return s.escalatePaymentAnomaly(ctx, tenantID, inv, domain.EventPaymentReceivedOnVoidedInvoice, paymentIntentID, capturedCents, nil,
-				"payment succeeded against a non-payable invoice")
-		}
-		return fmt.Errorf("mark invoice paid: %w", err)
-	}
-	if !transitioned {
-		// Compare against the row the FOR-UPDATE transition RETURNED — the
-		// post-race truth — never the caller's stale snapshot (a checkout
-		// invoice records its PI only at settle, so the stale comparison
-		// would false-alarm on every routine concurrent same-PI redelivery).
-		if paymentIntentID != "" && fresh.StripePaymentIntentID != paymentIntentID {
-			return s.escalatePaymentAnomaly(ctx, tenantID, fresh, domain.EventPaymentDuplicateCharge, paymentIntentID, capturedCents, nil,
-				"second successful charge lost the settle race to a different PaymentIntent")
-		}
-		slog.Info("payment already settled by a concurrent settler; skipping duplicate side-effects",
 			"invoice_id", inv.ID, "payment_intent_id", paymentIntentID, "source", source)
 		return nil
 	}
 
-	// invoice.paid, payment.succeeded, the receipt email (buildReceiptHook)
-	// and, for a charge of another amount than the one due, the anomaly
-	// marker and payment.amount_mismatch (ADR-068) are written in
-	// MarkPaidCardSettlementTransition's transaction, so they commit with the
-	// paid-flip (ADR-040). The steps below run after that commit and are
-	// best-effort: the checkout-session expire and the card stamp, Stripe
-	// network calls. A session expires within an hour, and the card stamp is
-	// only a timeline sub-line.
-
-	// The amount truth-check ran in the settle transaction; this line is its
-	// ops log, the same loud line as the other anomalies.
+	// The settle's transaction recorded a mismatch (MarkPaidCardSettlementTransition).
+	// This is its log line, as the other anomalies have.
 	if capturedCents > 0 && capturedCents != fresh.AmountPaidCents {
 		logPaymentAnomaly(ctx, tenantID, fresh, domain.EventPaymentAmountMismatch, paymentIntentID, capturedCents,
 			"captured amount differs from the amount booked at settle")
@@ -185,13 +120,10 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 		"source", source,
 	)
 
-	// Best-effort Stripe-side expire of any still-live checkout sessions for
-	// this invoice (ADR-068). The DB rows were already closed IN the settle
-	// tx (choke-point close in markPaidReportingTransition) so the reuse
-	// path cannot serve them; this network sweep shrinks the window in which
-	// a second device could pay a session that is dead in our books but live
-	// at Stripe. Gated on transitioned==true (once-only); each session's own
-	// ExpiresAt (<=1h) is the backstop when a call fails.
+	// Expire at Stripe any Checkout page still open for this invoice
+	// (ADR-068), so a second device cannot pay it. The settle's transaction
+	// already closed its row (invoice.markPaidTx). A page whose expire fails
+	// ends by itself within an hour.
 	s.expireCheckoutSessionsBestEffort(ctx, tenantID, fresh)
 
 	// Stamp the card actually charged onto the invoice so the activity
@@ -212,15 +144,6 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 			}
 		}
 	}
-
-	// payment.succeeded is enqueued IN-TX by MarkPaidCardSettlementTransition
-	// (above), so it commits atomically with the paid-flip. Do NOT also fire it
-	// here — that would double-fire it (one in-tx, one post-commit).
-
-	// The attempt's outcome is resolved INSIDE the settle tx by
-	// MarkPaidCardSettlementTransition (ADR-103) — atomic with the paid
-	// flip, so no post-commit write can leave the timeline's payment
-	// owner disagreeing with the invoice.
 
 	return nil
 }

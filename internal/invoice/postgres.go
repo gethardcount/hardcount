@@ -56,7 +56,7 @@ func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 // CommitFunder grants a prepaid-commit credit block, in the funding invoice's
 // currency (ADR-129), on the caller's tx, expiring at expiresAt (nil: never).
 // A top-up's payment calls it inside the settle transaction
-// (issueAndPayTopupLockedTx), so the grant commits or rolls back with the
+// (payInvoice), so the grant commits or rolls back with the
 // payment (ADR-078 D2). Satisfied by *credit.Service; declared consumer-side
 // so the invoice store needs no credit import. Unlike the outbox, this
 // dependency is NOT optional: paying a top-up fails loud with no funder wired.
@@ -483,7 +483,7 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 			"cannot transition invoice to %s from %s", domain.InvoiceVoided, locked.Status))
 	}
 	// Close the invoice's open checkout claims in the same transaction: a
-	// voided invoice cannot be paid (ADR-068; markPaidReportingTransition does
+	// voided invoice cannot be paid (ADR-068; payInvoice does
 	// the same).
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
@@ -536,7 +536,7 @@ type OperatorFinalize struct {
 // the dates billing built it with. An operator's draft passes op.
 //
 // An unpaid top-up is refused: only its payment issues it
-// (issueAndPayTopupLockedTx). The write names the one status a finalize may
+// (payInvoice). The write names the one status a finalize may
 // come from, draft, because the caller read the status earlier.
 func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -607,7 +607,7 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *O
 }
 
 // errTopupFinalize is the error Finalize gives for an unpaid top-up.
-// Only its payment issues it (issueAndPayTopupLockedTx), in the transaction that
+// Only its payment issues it (payInvoice), in the transaction that
 // numbers it and grants its credit. invoices_invoice_number_check refuses an
 // unnumbered finalized top-up too; this error names the reason.
 func errTopupFinalize() error {
@@ -709,7 +709,7 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 // FirstNotice is true for the first report that records a PaymentIntent the
 // marker does not hold. payment.failed is enqueued in this transaction on
 // FirstNotice; then (nil = none) runs on FirstNotice too, under a SAVEPOINT
-// (ADR-040 amendment — see the paid twin).
+// (queueSettleEmailTx).
 //
 // The seq moves only when a new outcome is recorded. Re-recording the
 // PaymentIntent the invoice already holds as failed touches only the marker:
@@ -821,7 +821,7 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 	}
 	// payment.failed — enqueued in the SAME tx as the failed-stamp, so the event
 	// is crash-safe with the transition instead of fire-and-forget post-commit
-	// (the mirror of payment.succeeded in markPaidReportingTransition; ADR-040
+	// (the mirror of payment.succeeded in markPaidTx; ADR-040
 	// transactional outbox). Gated on firstNotice: a second report of the same
 	// PaymentIntent must not double-notify, while a NEW retry PaymentIntent is
 	// a genuinely distinct failure and fires again.
@@ -838,22 +838,8 @@ func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context
 		domain.ChargeAttemptFailed, report.Message, inv.AmountDueCents, report.DeclineCode, report.PaymentMethodID); err != nil {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, err
 	}
-	// The money email rides THIS transaction (ADR-040 amendment): enqueued
-	// beside the events above, gated on the same transition, inside a
-	// SAVEPOINT so an email-side failure is logged and skipped while the
-	// settlement still commits. Never the reverse — a receipt must not be
-	// able to un-settle a payment.
-	if then != nil && firstNotice {
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT settle_email"); err != nil {
-			return domain.Invoice{}, domain.PaymentFailureResult{}, err
-		}
-		if herr := then(tx, inv); herr != nil {
-			if _, rerr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT settle_email"); rerr != nil {
-				return domain.Invoice{}, domain.PaymentFailureResult{}, rerr
-			}
-			slog.ErrorContext(ctx, "settlement email enqueue failed inside the settle transaction — settlement committed, email skipped",
-				"invoice_id", id, "tenant_id", tenantID, "error", herr)
-		} else if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT settle_email"); err != nil {
+	if firstNotice {
+		if err := queueSettleEmailTx(ctx, tx, tenantID, inv, then); err != nil {
 			return domain.Invoice{}, domain.PaymentFailureResult{}, err
 		}
 	}
@@ -898,252 +884,170 @@ func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, pi s
 	}
 }
 
-// MarkPaidOffline marks an invoice paid for an operator-recorded payment
-// (cheque, wire): the paid flip sets paid_out_of_band and leaves the invoice
-// with no PaymentIntent, since no charge was sent to Stripe (it takes none,
-// so this path cannot write one). It queues invoice.payment_recorded beside
-// invoice.paid, in the same transaction. check runs on the invoice as it is
-// under this transition's row lock, before anything is written, and its
-// error refuses the payment. It exists so the offline path can refuse while
-// a card charge is in progress (#975) — the service's own read comes before
-// the lock and can miss a charge that started after it. Only the offline
-// path gets a check: the card settlement must always be able to record a
-// payment Stripe took. record
-// runs on the paid row in the same transaction, only when this call made it
-// paid, and its error rolls the payment back.
-func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
-	inv, _, err := s.markPaidReportingTransition(ctx, tenantID, id, "", paidAt, settleOffline, 0, check, record, nil)
-	return inv, err
+// payment is one payment payInvoice records.
+type payment struct {
+	kind   settleKind
+	paidAt time.Time
+	// paymentIntentID is the card charge's PaymentIntent, "" for the others.
+	paymentIntentID string
+	// capturedCents is what Stripe captured, 0 when the caller does not know.
+	capturedCents int64
+
+	// check may refuse the payment. It runs on the locked row before
+	// anything is written. nil for none.
+	check func(tx *sql.Tx, locked domain.Invoice) error
+	// record writes the audit row on the paid row. Its error rolls the
+	// payment back (ADR-090). nil for none.
+	record func(tx *sql.Tx, paid domain.Invoice) error
+	// receipt queues the customer's email on the paid row. Its error is
+	// logged and the payment stands. nil for none.
+	receipt func(tx *sql.Tx, paid domain.Invoice) error
 }
 
-// MarkPaidCardSettlementTransition settles a card payment (SettleSucceeded):
-// in addition to invoice.paid it enqueues payment.succeeded in the same tx, so
-// that event — the only one carrying the Stripe payment_intent_id — is
-// crash-safe with the paid-flip. The other settlements (MarkPaidOffline,
-// SettleZeroDue) emit no payment.succeeded. ADR-040 transactional outbox;
-// see the durability-tiering note in payment/settlement.go.
-//
-// transitioned is true when this call moved the invoice to paid, false when
-// it was already paid (the no-op branch). The row lock serializes concurrent
-// callers, so of two deliveries of the same charge exactly one gets true, and
-// SettleSucceeded fires its post-paid effects (receipt email, card stamp)
-// once.
-//
-// then (nil = none) runs inside this transition's transaction, after the
-// paid-flip and its payment.succeeded enqueue, only when this call won the
-// transition — and under a SAVEPOINT, so an email-side failure is logged and
-// skipped while the money write still commits (ADR-040's amendment: the
-// receipt used to be enqueued after this tx committed, and a process death or
-// failover in that gap lost the receipt for good — the transition gate then
-// suppresses every later attempt). It receives the freshly-written row
-// because the receipt's amount is the amount actually booked here.
-//
-// capturedCents is the amount Stripe captured (0 = unknown). When it differs
-// from the amount due under the row lock, the transition also records the
-// anomaly (ADR-068) and queues payment.amount_mismatch, both in this
-// transaction: the books record amount_paid = amount_due, so the difference
-// must be reported, and nothing checks it again once the invoice is paid.
-// The anomaly marker is written before the paid flip, so invoice.paid and
-// payment.succeeded carry the row as it commits. A failed insert of that
-// event fails the transition, as one of invoice.paid does.
-func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
-	return s.markPaidReportingTransition(ctx, tenantID, id, stripePaymentIntentID, paidAt, settleCard, capturedCents, nil, nil, then)
-}
-
-// settleKind says which paid flip markPaidLockedTx writes: the effects that
-// ride it differ by how the money arrived.
+// settleKind is how the money arrived.
 type settleKind int
 
 const (
-	// settleOther: nothing is left due, so no money moves
-	// (settleZeroDueTx). No PaymentIntent; invoice.paid only.
+	// settleOther: nothing was left due, so no money moved (SettleZeroDue).
 	settleOther settleKind = iota
-	// settleCard: SettleSucceeded. Adds payment.succeeded in the same tx.
+	// settleCard: a card charge. Queues payment.succeeded.
 	settleCard
-	// settleOffline: RecordOfflinePayment. Sets paid_out_of_band; no
-	// PaymentIntent, no charge attempt.
+	// settleOffline: a payment an operator recorded. Sets paid_out_of_band
+	// and names no PaymentIntent.
 	settleOffline
 )
 
-// markPaidReportingTransition is the shared core. settleCard also enqueues
-// payment.succeeded on the SAME tx as the paid-flip (gated on the
-// transition, so exactly-once), and payment.amount_mismatch when the
-// captured amount differs from the amount due; settleOffline marks the
-// payment out of band. Every event enqueue lives inside this one tx, so
-// they are atomic with finalized/uncollectible→paid: tx rolls back → no events;
-// commits → the dispatcher delivers.
-// check (nil = none) is MarkPaidOffline's refusal, run under the row lock.
-// record (nil = none) writes MarkPaidOffline's audit row after the paid flip;
-// its error rolls the payment back (ADR-090).
-// capturedCents is the card settlement's captured amount (0 for the others
-// and when unknown); see MarkPaidCardSettlementTransition.
-func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, kind settleKind, capturedCents int64, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+// MarkPaidOffline records a payment an operator took outside Stripe (cheque,
+// wire). The invoice is marked paid_out_of_band with no PaymentIntent, and
+// invoice.payment_recorded is queued beside invoice.paid.
+//
+// check refuses the payment from the row as locked. The service's own read
+// comes before the lock and can miss a charge that started after it (#975).
+// An invoice already paid is refused before check runs. record writes the
+// audit row.
+func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
+	inv, paidNow, err := s.payInvoice(ctx, tenantID, id, payment{kind: settleOffline, paidAt: paidAt, check: check, record: record})
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	if !paidNow {
+		return domain.Invoice{}, errs.InvalidState("invoice is already paid")
+	}
+	return inv, nil
+}
+
+// MarkPaidCardSettlementTransition records a card payment Stripe took
+// (payment.SettleSucceeded) and queues invoice.paid and payment.succeeded.
+//
+// The bool is true when this call moved the invoice to paid. When it is
+// false the invoice was already paid, and the row returned is the one read
+// under the lock: it names the payment that paid it.
+//
+// then queues the receipt email, only when this call paid the invoice.
+//
+// There is no check argument: a payment Stripe took must always be recorded.
+//
+// The invoice books amount_paid = amount_due. When capturedCents is known
+// and differs, the same transaction records the anomaly and queues
+// payment.amount_mismatch (ADR-068).
+func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+	return s.payInvoice(ctx, tenantID, id, payment{
+		kind: settleCard, paidAt: paidAt,
+		paymentIntentID: stripePaymentIntentID, capturedCents: capturedCents, receipt: then,
+	})
+}
+
+// payInvoice records one payment of an invoice, in one transaction: the paid
+// row, its events, the audit row and the receipt commit together or not at
+// all. An unpaid top-up is also issued by its payment, and the credit it
+// sells is granted. The bool is true when this call paid the invoice.
+//
+// Locks are taken in this order: the invoice row, the customer's credit, the
+// tenant's number row, the ledger rows. Every other writer of these keeps it:
+//   - a credit note locks its invoice, then the customer (a commit refund),
+//     then the number row;
+//   - a cancel returns credit before it takes numbers;
+//   - the credit store takes the invoice row before the customer.
+//
+// Invoice and credit-note numbers share the tenant's number row, and a credit
+// note's insert takes FOR KEY SHARE on its invoice (its foreign-key check)
+// after that row. Every credit-note create therefore takes that FOR KEY SHARE
+// before it numbers the note, so the insert re-takes a lock it already holds.
+// A commit refund holds it only on a paid top-up, and issueTopupTx takes FOR
+// UPDATE only on an unpaid one.
+func (s *PostgresStore) payInvoice(ctx context.Context, tenantID, id string, p payment) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
 	defer postgres.Rollback(tx)
 
-	// Hard invariant: paying an invoice implies authoritative amounts.
-	// Authoritative amounts require status IN (finalized, uncollectible)
-	// — draft means tax may still be pending or the operator's still
-	// editing line items; voided means the invoice was annulled and
-	// must not transition to paid.
-	//
-	// Also reject when tax_status is pending: the total would lack the tax.
-	// A finalize refuses such an invoice too (requireTaxOK).
-	//
-	// Without these checks, a draft that credit covers in full could be
-	// marked paid before its tax was worked out. The customer would pay
-	// the subtotal alone. The tax could then never be worked out, since
-	// only a draft's tax can change.
-	//
-	// Re-paying an already-paid invoice is allowed (idempotent — the
-	// PaymentSucceeded webhook can fire twice on legitimate retries).
-	//
-	// An unpaid top-up is the one draft that may be paid: its line, tax and
-	// credit validity were decided when it was created, and this payment
-	// issues it (issueAndPayTopupLockedTx).
-	// FOR NO KEY UPDATE serializes with every other writer of the row.
-	var status, taxStatus string
-	var reason sql.NullString
-	var amountDue int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT status, tax_status, amount_due_cents, billing_reason FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, id,
-	).Scan(&status, &taxStatus, &amountDue, &reason); err != nil {
-		if err == sql.ErrNoRows {
-			return domain.Invoice{}, false, errs.ErrNotFound
-		}
-		return domain.Invoice{}, false, fmt.Errorf("load invoice for mark-paid: %w", err)
-	}
-	if check != nil {
-		// The row is locked above, so this read is the state the write acts on.
-		var locked domain.Invoice
-		if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
-			Scan(s.scanInvDest(&locked)...); err != nil {
-			return domain.Invoice{}, false, fmt.Errorf("read locked invoice for mark-paid check: %w", err)
-		}
-		if err := check(tx, locked); err != nil {
-			return domain.Invoice{}, false, err
-		}
-	}
-	topup := domain.Invoice{Status: domain.InvoiceStatus(status), BillingReason: domain.InvoiceBillingReason(reason.String)}.UnpaidTopup()
-	switch domain.InvoiceStatus(status) {
-	case domain.InvoiceFinalized, domain.InvoiceUncollectible:
-		// ok — transition to paid below.
-	case domain.InvoiceDraft:
-		if !topup {
-			return domain.Invoice{}, false, errs.InvalidState(fmt.Sprintf(
-				"cannot mark invoice paid from status %q — finalize the invoice first (tax-pending invoices stay draft until tax resolves; voided invoices are terminal)",
-				status,
-			))
-		}
-	case domain.InvoicePaid:
-		// Already paid: re-marking is a legitimate idempotent event. The
-		// payment_intent.succeeded webhook and the ambiguous-charge reconciler
-		// can resolve the SAME charge under different Stripe event ids (the
-		// reconciler never goes through event-id dedup), so
-		// MarkPaidCardSettlementTransition runs more than once on the
-		// unknown-charge recovery path. Return the
-		// existing row UNCHANGED rather than re-running the money UPDATE.
-		//
-		// The money UPDATE is NOT idempotent: `amount_paid_cents =
-		// amount_due_cents` reads the row's CURRENT amount_due_cents, which the
-		// first settle already zeroed — so a second call set
-		// amount_paid_cents = 0, corrupting the recorded paid amount and
-		// blocking card refunds (refunds size against amount_paid_cents).
-		var inv domain.Invoice
-		if err := tx.QueryRowContext(ctx,
-			`SELECT `+invCols+` FROM invoices WHERE id = $1`, id,
-		).Scan(s.scanInvDest(&inv)...); err != nil {
-			return domain.Invoice{}, false, fmt.Errorf("reload already-paid invoice: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return domain.Invoice{}, false, err
-		}
-		return inv, false, nil
-	default:
-		return domain.Invoice{}, false, errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid from status %q — finalize the invoice first (tax-pending invoices stay draft until tax resolves; voided invoices are terminal)",
-			status,
-		))
-	}
-	if domain.InvoiceTaxStatus(taxStatus) != domain.InvoiceTaxOK {
-		// Refuses an invoice whose tax was never calculated: its total lacks
-		// the tax, so it would be paid at $0 tax. Finalize refuses a draft
-		// whose tax is pending, so only a row changed by hand reaches this.
-		// (A tax-exempt customer or region is tax_status 'ok' with no tax,
-		// not a separate status.)
-		return domain.Invoice{}, false, errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid with tax_status=%q: its tax was never calculated",
-			taxStatus,
-		))
-	}
-
-	// Amount truth-check (ADR-068): the paid flip books amount_paid =
-	// amount_due, so a card charge that captured another amount (only through
-	// a hosted page a release before v0.13.0 opened; payment's SettleSucceeded
-	// lists the cases) is recorded as an anomaly in this transaction.
-	// Nothing checks it again: a redelivery of the charge finds the invoice
-	// paid. The marker goes first, so the paid flip's RETURNING row, which
-	// every event below carries, includes it.
-	mismatch := false
-	if kind == settleCard && capturedCents > 0 && capturedCents != amountDue {
-		stamped, err := recordPaymentAnomalyTx(ctx, tx, id, domain.EventPaymentAmountMismatch, stripePaymentIntentID, capturedCents)
-		if err != nil {
-			return domain.Invoice{}, false, err
-		}
-		mismatch = stamped
-	}
-	var inv domain.Invoice
-	if topup {
-		inv, err = s.issueAndPayTopupLockedTx(ctx, tx, tenantID, id, stripePaymentIntentID, paidAt, kind)
-	} else {
-		inv, err = s.markPaidLockedTx(ctx, tx, tenantID, id, stripePaymentIntentID, paidAt, kind)
-	}
+	locked, err := s.lockToPayTx(ctx, tx, id)
 	if err != nil {
 		return domain.Invoice{}, false, err
 	}
+	// Already paid: return the row unchanged. The webhook and the reconciler
+	// can both report one charge, and running the paid write again would copy
+	// amount_due, now 0, into amount_paid.
+	if locked.Status == domain.InvoicePaid || locked.PaymentStatus == domain.PaymentSucceeded {
+		return locked, false, nil
+	}
+	if p.check != nil {
+		if err := p.check(tx, locked); err != nil {
+			return domain.Invoice{}, false, err
+		}
+	}
+	if err := payRefusal(locked); err != nil {
+		return domain.Invoice{}, false, err
+	}
+
+	// The marker is written before the paid row, so every event below
+	// carries it.
+	mismatch := false
+	if p.kind == settleCard && p.capturedCents > 0 && p.capturedCents != locked.AmountDueCents {
+		if mismatch, err = recordPaymentAnomalyTx(ctx, tx, id, domain.EventPaymentAmountMismatch, p.paymentIntentID, p.capturedCents); err != nil {
+			return domain.Invoice{}, false, err
+		}
+	}
+
+	topup := locked.UnpaidTopup()
+	if topup {
+		if err := s.issueTopupTx(ctx, tx, tenantID, locked, p.paidAt); err != nil {
+			return domain.Invoice{}, false, topupPayError(id, err)
+		}
+	}
+	inv, err := s.markPaidTx(ctx, tx, tenantID, id, p)
+	if err != nil {
+		return domain.Invoice{}, false, err
+	}
+	if topup {
+		if err := s.grantTopupCreditTx(ctx, tx, tenantID, inv, p.paidAt); err != nil {
+			return domain.Invoice{}, false, topupPayError(id, err)
+		}
+	}
+
 	if mismatch {
 		if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventPaymentAmountMismatch, inv, map[string]any{
-			"incoming_payment_intent_id": stripePaymentIntentID,
-			"captured_cents":             capturedCents,
+			"incoming_payment_intent_id": p.paymentIntentID,
+			"captured_cents":             p.capturedCents,
 		}); err != nil {
 			return domain.Invoice{}, false, err
 		}
 	}
-	// An offline payment's event says which status the invoice was paid
-	// from, which the paid row no longer holds: the status read under the
-	// row lock above.
-	if kind == settleOffline {
+	if p.kind == settleOffline {
+		// The paid row no longer says which status it was paid from.
 		if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoicePaymentRecorded, inv,
-			map[string]any{"recovered_from": status}); err != nil {
+			map[string]any{"recovered_from": string(locked.Status)}); err != nil {
 			return domain.Invoice{}, false, err
 		}
 	}
-	if record != nil {
-		if err := record(tx, inv); err != nil {
+	if p.record != nil {
+		if err := p.record(tx, inv); err != nil {
 			return domain.Invoice{}, false, err
 		}
 	}
-	// The money email rides THIS transaction (ADR-040 amendment): enqueued
-	// beside the events above, gated on the same transition, inside a
-	// SAVEPOINT so an email-side failure is logged and skipped while the
-	// settlement still commits. Never the reverse — a receipt must not be
-	// able to un-settle a payment.
-	if then != nil {
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT settle_email"); err != nil {
-			return domain.Invoice{}, false, err
-		}
-		if herr := then(tx, inv); herr != nil {
-			if _, rerr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT settle_email"); rerr != nil {
-				return domain.Invoice{}, false, rerr
-			}
-			slog.ErrorContext(ctx, "settlement email enqueue failed inside the settle transaction — settlement committed, email skipped",
-				"invoice_id", id, "tenant_id", tenantID, "error", herr)
-		} else if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT settle_email"); err != nil {
-			return domain.Invoice{}, false, err
-		}
+	if err := queueSettleEmailTx(ctx, tx, tenantID, inv, p.receipt); err != nil {
+		return domain.Invoice{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Invoice{}, false, err
@@ -1151,43 +1055,53 @@ func (s *PostgresStore) markPaidReportingTransition(ctx context.Context, tenantI
 	return inv, true, nil
 }
 
-// issueAndPayTopupLockedTx issues an unpaid top-up and pays it on tx, the
-// settle's transaction, then grants the credit it sells. The caller holds the
-// invoice row lock and has read the row as an unpaid top-up. In order:
-//
-//  1. the full row lock, the customer's credit lock, then the tenant's number
-//     row (NextInvoiceNumberTx);
-//  2. the issue: the number, issued_at = paidAt, due_at left NULL (a top-up
-//     has no due date), the issued parties, and invoice.finalized;
-//  3. markPaidLockedTx, the paid flip every payment takes;
-//  4. the grant of the line's commit_granted_cents, expiring
-//     credit_valid_days after paidAt (never when NULL).
-//
-// A payment that arrives is always recorded: the line, its tax and its
-// validity were decided when the top-up was created. finalizedTx does not
-// refuse it: a top-up is created with tax ok, and Finalize, which writes
-// tax, refuses a top-up.
-//
-// Its errors are plain, never ErrInvalidState or ErrNotFound, so a failure
-// rolls the whole payment back and the payment is retried, not recorded as an
-// anomaly or acknowledged. The fund-once index
-// (idx_credit_ledger_commit_fund_dedup) aborts a second grant for the invoice.
-//
-// Lock order: invoice row → customer credit lock → number row → ledger rows.
-// Every other writer of these keeps it: a credit note locks its invoice, then
-// the customer (a commit refund), then the number row; a cancel returns
-// credit (the customer lock) before it takes numbers; the credit store
-// takes the invoice row before the customer lock. The grant takes the
-// customer lock again, which is free: it is a transaction-scoped advisory
-// lock, re-entrant within the transaction. Invoice and credit-note numbers
-// share the tenant's number row, and a credit note's insert takes FOR KEY
-// SHARE on its invoice (its foreign-key check) after that row. Every
-// credit-note create therefore takes that FOR KEY SHARE before it numbers the
-// note, so the insert re-takes a lock it already holds. A commit refund holds
-// it only on a paid top-up, and this takes FOR UPDATE only on an unpaid one.
-func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx, tenantID, id, stripePaymentIntentID string, paidAt time.Time, kind settleKind) (domain.Invoice, error) {
+// lockToPayTx locks the invoice row on tx and returns it as it is under the
+// lock. FOR NO KEY UPDATE waits for every other writer of the row and does not
+// block the foreign-key checks of rows that reference it.
+func (s *PostgresStore) lockToPayTx(ctx context.Context, tx *sql.Tx, id string) (domain.Invoice, error) {
+	var inv domain.Invoice
+	err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, id).
+		Scan(s.scanInvDest(&inv)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Invoice{}, errs.ErrNotFound
+	}
+	if err != nil {
+		return domain.Invoice{}, fmt.Errorf("lock invoice to pay it: %w", err)
+	}
+	return inv, nil
+}
+
+// payRefusal says why an unpaid invoice may not be marked paid, or nil. A
+// payment needs final amounts:
+//   - the invoice is finalized or uncollectible. An unpaid top-up is the one
+//     draft that may be paid: its amounts were decided when it was created,
+//     and its payment issues it. A voided invoice never is.
+//   - its tax is ok. With tax pending the total lacks the tax, and only a
+//     draft's tax can change, so it could never be added. Finalize refuses
+//     such a draft, so only a row changed by hand gets here.
+func payRefusal(inv domain.Invoice) error {
+	issued := inv.Status == domain.InvoiceFinalized || inv.Status == domain.InvoiceUncollectible
+	if !issued && !inv.UnpaidTopup() {
+		return errs.InvalidState(fmt.Sprintf(
+			"cannot mark invoice paid from status %q — finalize the invoice first (tax-pending invoices stay draft until tax resolves; voided invoices are terminal)",
+			inv.Status,
+		))
+	}
+	if inv.TaxStatus != domain.InvoiceTaxOK {
+		return errs.InvalidState(fmt.Sprintf(
+			"cannot mark invoice paid with tax_status=%q: its tax was never calculated",
+			inv.TaxStatus,
+		))
+	}
+	return nil
+}
+
+// issueTopupTx issues an unpaid top-up: its number, issued_at = paidAt, the
+// issued parties and invoice.finalized. due_at stays NULL: a top-up has no
+// due date. The caller holds the row lock and pays the top-up next.
+func (s *PostgresStore) issueTopupTx(ctx context.Context, tx *sql.Tx, tenantID string, topup domain.Invoice, paidAt time.Time) error {
 	if s.numberer == nil || s.commitFunder == nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: no invoice numberer or commit funder is wired", id)
+		return errors.New("no invoice numberer or commit funder is wired")
 	}
 	// Writing invoice_number, a unique-key column, needs the full row lock.
 	// Take it now, before the customer and number locks, so this transaction
@@ -1199,44 +1113,44 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	// invoice row first, which waits for the caller's lock, and a top-up's
 	// tax calculation is linked in the transaction that creates it. Email and
 	// audit rows reference no invoice.
-	var customerID string
-	if err := tx.QueryRowContext(ctx, `SELECT customer_id FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&customerID); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: lock the invoice: %v", id, err)
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, topup.ID); err != nil {
+		return fmt.Errorf("lock the invoice: %w", err)
 	}
-	if err := s.commitFunder.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: lock the customer's credit: %v", id, err)
+	if err := s.commitFunder.LockCustomerCreditTx(ctx, tx, tenantID, topup.CustomerID); err != nil {
+		return fmt.Errorf("lock the customer's credit: %w", err)
 	}
 	number, err := s.numberer.NextInvoiceNumberTx(ctx, tx, tenantID)
 	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: number it: %v", id, err)
+		return fmt.Errorf("number it: %w", err)
 	}
-	// The caller read the row as an unpaid top-up under its row lock.
 	var inv domain.Invoice
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE invoices SET status = 'finalized', invoice_number = $1, issued_at = $2, updated_at = $3
 		WHERE id = $4
 		RETURNING `+invCols,
-		number, paidAt, clock.Now(ctx), id,
+		number, paidAt, clock.Now(ctx), topup.ID,
 	).Scan(s.scanInvDest(&inv)...); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: issue it: %v", id, err)
+		return fmt.Errorf("issue it: %w", err)
 	}
 	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: %v", id, err)
+		return err
 	}
-	if _, err := s.finalizedTx(ctx, tx, tenantID, inv); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: %v", id, err)
-	}
-	paid, err := s.markPaidLockedTx(ctx, tx, tenantID, id, stripePaymentIntentID, paidAt, kind)
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: %v", id, err)
-	}
+	_, err = s.finalizedTx(ctx, tx, tenantID, inv)
+	return err
+}
+
+// grantTopupCreditTx grants the credit a top-up sold, expiring
+// credit_valid_days after paidAt, or never when that is NULL. A second grant
+// for the invoice aborts on idx_credit_ledger_commit_fund_dedup. The grant
+// takes the customer's credit lock again, which issueTopupTx already holds.
+func (s *PostgresStore) grantTopupCreditTx(ctx context.Context, tx *sql.Tx, tenantID string, paid domain.Invoice, paidAt time.Time) error {
 	var granted int64
 	var validDays sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT commit_granted_cents, credit_valid_days FROM invoice_line_items
 		WHERE invoice_id = $1 AND commit_granted_cents IS NOT NULL
-	`, id).Scan(&granted, &validDays); err != nil {
-		return domain.Invoice{}, fmt.Errorf("pay top-up %s: read its commit line: %v", id, err)
+	`, paid.ID).Scan(&granted, &validDays); err != nil {
+		return fmt.Errorf("read its commit line: %w", err)
 	}
 	var expiresAt *time.Time
 	if validDays.Valid {
@@ -1245,38 +1159,31 @@ func (s *PostgresStore) issueAndPayTopupLockedTx(ctx context.Context, tx *sql.Tx
 	}
 	if _, err := s.commitFunder.GrantCommitForInvoiceTx(ctx, tx, tenantID, paid.CustomerID, paid.ID,
 		paid.InvoiceNumber, paid.Currency, granted, expiresAt); err != nil {
-		return domain.Invoice{}, topupGrantError(id, err)
+		return fmt.Errorf("grant its credit: %w", err)
 	}
-	return paid, nil
+	return nil
 }
 
-// topupGrantError keeps a failed top-up grant's text and drops its identity,
-// so no sentinel inside it reaches the settle (see issueAndPayTopupLockedTx).
-func topupGrantError(invoiceID string, err error) error {
-	return fmt.Errorf("pay top-up %s: grant its credit: %v", invoiceID, err)
+// topupPayError keeps the text of a failed top-up issue or grant and drops
+// what it matches. The settle reads ErrInvalidState as a payment on a voided
+// invoice, and the webhook acknowledges ErrNotFound: either would keep the
+// money and drop the credit. A plain error rolls the payment back, and it is
+// retried.
+func topupPayError(invoiceID string, err error) error {
+	return fmt.Errorf("pay top-up %s: %v", invoiceID, err)
 }
 
-// markPaidLockedTx writes the finalized/uncollectible → paid transition on tx
-// and the effects that ride it: the open checkout claims close, invoice.paid
-// is enqueued, and so is payment.succeeded for a card settlement. An offline
-// settlement sets paid_out_of_band and names no PaymentIntent. The caller
-// holds the invoice row lock on tx and has decided the invoice may be paid.
-// Every paid flip goes through here (ADR-068 choke point), so the effects
-// cannot differ between settle paths.
-func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, kind settleKind) (domain.Invoice, error) {
-	now := clock.Now(ctx)
+// markPaidTx writes the paid row and what must commit with it: the open
+// checkout claims close, invoice.paid is queued, a card payment queues
+// payment.succeeded and its attempt row says succeeded. The caller holds the
+// row lock and has decided the invoice may be paid. Every payment goes
+// through here (ADR-068), so these effects run once for each paid invoice.
+func (s *PostgresStore) markPaidTx(ctx context.Context, tx *sql.Tx, tenantID, id string, p payment) (domain.Invoice, error) {
+	// amount_paid_cents is the amount due, not what Stripe captured. A charge
+	// asks for the amount due and is captured in full, so the two are equal,
+	// except in the cases payment.SettleSucceeded lists. payInvoice reports
+	// those.
 	var inv domain.Invoice
-	// amount_paid_cents records the CURRENT amount_due (what the PaymentIntent was
-	// created for), NOT Stripe's actual captured amount. Holds because the PI is
-	// created for exactly amount_due and capture is synchronous + full on the
-	// card-on-file path. No credit note lowers amount_due any more, so nothing
-	// can lower it between PI-create and this settle (ADR-059 closed the same
-	// edge for credit notes while they could).
-	// One case remains, but is NOT reachable today: recording amount_paid from the
-	// PI's amount_received (vs re-reading amount_due) is only load-bearing under
-	// PARTIAL capture, and Hardcount is PaymentIntent-only full-capture (no
-	// partial/manual-capture flow). Revisit if partial capture is added.
-	// (2026-06-15 proration audit; Parts A/B shipped #295 + ADR-059.)
 	err := tx.QueryRowContext(ctx, `
 		UPDATE invoices SET
 			status = 'paid',
@@ -1297,67 +1204,56 @@ func (s *PostgresStore) markPaidLockedTx(ctx context.Context, tx *sql.Tx, tenant
 			updated_at = $3
 		WHERE id = $4
 		RETURNING `+invCols,
-		postgres.NullableString(stripePaymentIntentID), paidAt, now, id, kind == settleOffline,
+		postgres.NullableString(p.paymentIntentID), p.paidAt, clock.Now(ctx), id, p.kind == settleOffline,
 	).Scan(s.scanInvDest(&inv)...)
-
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
 	if err != nil {
-		return domain.Invoice{}, err
+		return domain.Invoice{}, fmt.Errorf("mark invoice paid: %w", err)
 	}
-	// Close open checkout claims IN THIS TX (ADR-068): every MarkPaid variant
-	// converges here, so the DB-side close is a single choke point instead of
-	// 9+ hand-stitched post-commit hooks — and it atomically kills the "POST
-	// /checkout returns a stored open session for a just-settled invoice"
-	// race. Two settles can happen while the customer has a page open, and
-	// each expires the session at Stripe after its commit: SettleSucceeded
-	// and RecordOfflinePayment. (Before migration 00281 a credit note that
-	// left nothing due was a third.) The zero-due settle needs nothing: no
-	// page is opened for an invoice with nothing due, or, since v0.13.0, for
-	// a usage invoice, which only credit pays. Credit is applied only under a
-	// charge claim, which refuses while an older page may take payment
-	// (domain.HostedCheckoutLiveSQL). The session's own ExpiresAt is the
-	// backstop.
+	// Close the open checkout claims here, so POST /checkout cannot return a
+	// stored page for an invoice that was just paid (ADR-068). The callers
+	// that can find a page open, SettleSucceeded and RecordOfflinePayment,
+	// expire it at Stripe after the commit. The zero-due settle never finds
+	// one (see SettleZeroDue).
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
 		WHERE invoice_id = $1 AND status = 'open'
 	`, id); err != nil {
 		return domain.Invoice{}, fmt.Errorf("close checkout claims on settle: %w", err)
 	}
-	// invoice.paid — enqueued in the SAME tx as the finalized/uncollectible →
-	// paid transition. Callers reach here only for an invoice that is not paid
-	// yet (markPaidReportingTransition's already-paid branch returns first;
-	// settleZeroDueTx admits only an open invoice), so this fires EXACTLY ONCE,
-	// and it covers every settlement path (card via SettleSucceeded,
-	// offline record-payment, a top-up's payment, and a settle with nothing
-	// left due through settleZeroDueTx)
-	// without each needing its own dispatch. ADR-040 transactional outbox: if the tx rolls
-	// back, no event; if it commits, the dispatcher delivers.
-	if s.outbox != nil {
-		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventInvoicePaid, domain.InvoiceWebhookData(inv, nil)); err != nil {
-			return domain.Invoice{}, fmt.Errorf("enqueue invoice.paid: %w", err)
+	if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventInvoicePaid, inv, nil); err != nil {
+		return domain.Invoice{}, err
+	}
+	if p.kind == settleCard {
+		if err := s.enqueueInvoiceEventTx(ctx, tx, tenantID, domain.EventPaymentSucceeded, inv, nil); err != nil {
+			return domain.Invoice{}, err
 		}
 	}
-	// payment.succeeded — CARD settlement path only. Enqueued in the SAME tx as
-	// the paid-flip so the only event carrying the Stripe payment_intent_id is
-	// crash-safe rather than fire-and-forget post-commit (a post-commit window
-	// is as wide as whatever runs before the enqueue — see the durability-
-	// tiering block in payment/settlement.go). Reaches here only on the
-	// finalized/uncollectible→paid transition, so it fires exactly once, same
-	// as invoice.paid.
-	if kind == settleCard && s.outbox != nil {
-		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventPaymentSucceeded, domain.InvoiceWebhookData(inv, nil)); err != nil {
-			return domain.Invoice{}, fmt.Errorf("enqueue payment.succeeded: %w", err)
-		}
-	}
-	// ADR-103: same-tx outcome resolution (see upsertChargeAttemptTx).
-	// amount_paid_cents is what this PaymentIntent actually settled.
-	if err := upsertChargeAttemptTx(ctx, tx, tenantID, inv.ID, stripePaymentIntentID,
+	if err := upsertChargeAttemptTx(ctx, tx, tenantID, inv.ID, p.paymentIntentID,
 		domain.ChargeAttemptSucceeded, "", inv.AmountPaidCents, "", ""); err != nil {
 		return domain.Invoice{}, err
 	}
 	return inv, nil
+}
+
+// queueSettleEmailTx queues the customer's email about a payment (send, nil
+// for none) on the payment's transaction, so the two commit together
+// (ADR-040). send runs under a savepoint: when it fails, the email is logged
+// and skipped, and the payment still commits.
+func queueSettleEmailTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, send func(tx *sql.Tx, inv domain.Invoice) error) error {
+	if send == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT settle_email"); err != nil {
+		return err
+	}
+	if serr := send(tx, inv); serr != nil {
+		slog.ErrorContext(ctx, "settlement email enqueue failed inside the settle transaction — settlement committed, email skipped",
+			"invoice_id", inv.ID, "tenant_id", tenantID, "error", serr)
+		_, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT settle_email")
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT settle_email")
+	return err
 }
 
 // SetPaymentCard stamps the card brand + last4 used to settle an
@@ -1414,37 +1310,6 @@ func (s *PostgresStore) LockForCreditNoteTx(ctx context.Context, tx *sql.Tx, ten
 	return inv, nil
 }
 
-// settleZeroDueTx marks an open invoice with nothing left due as paid, on the
-// caller's transaction: the ADR-066 zero-due terminal, with invoice.paid in
-// the same transaction. The caller holds the invoice row lock on tx.
-//
-// It settles only a finalized invoice whose payment is pending or failed,
-// with exactly nothing due and tax ok. It reads no charge hold: no charge
-// can take money for an invoice with nothing due (ADR-136, amended
-// 2026-12-15). A card charge needs something due and sets the payment status
-// to unknown before it asks Stripe (ADR-137); a hosted page needs something
-// due, and only credit lowers it, on a usage invoice. No page is opened for
-// one since v0.13.0, and credit is applied only under a charge claim, which
-// refuses while an older page may take payment. The paid write clears any
-// hold.
-//
-// Otherwise it writes nothing and returns zeroDueRefusal's error, which says
-// why.
-func (s *PostgresStore) settleZeroDueTx(ctx context.Context, tx *sql.Tx, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	var inv domain.Invoice
-	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
-		Scan(s.scanInvDest(&inv)...); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.Invoice{}, errs.ErrNotFound
-		}
-		return domain.Invoice{}, fmt.Errorf("read invoice for the zero-due settle: %w", err)
-	}
-	if err := zeroDueRefusal(inv); err != nil {
-		return domain.Invoice{}, err
-	}
-	return s.markPaidLockedTx(ctx, tx, tenantID, id, "", paidAt, settleOther)
-}
-
 // zeroDueRefusal says why the zero-due settle does not pay inv, which must be
 // read under its row lock; nil when it may. The paid, not-payable and
 // in-flight cases return Collect's own 409s.
@@ -1464,8 +1329,20 @@ func zeroDueRefusal(inv domain.Invoice) error {
 	return nil
 }
 
-// SettleZeroDue is settleZeroDueTx in a transaction of its own, which locks
-// the invoice row first. It returns the paid row, or the refusal.
+// SettleZeroDue marks an open invoice with nothing left due as paid (ADR-066)
+// and queues invoice.paid in the same transaction.
+//
+// It settles only a finalized invoice whose payment is pending or failed,
+// with exactly nothing due and tax ok. Otherwise it writes nothing and
+// returns zeroDueRefusal's error, which says why.
+//
+// It reads no charge hold: no charge can take money for an invoice with
+// nothing due (ADR-136, amended 2026-12-15). A card charge needs something
+// due and sets the payment status to unknown before it asks Stripe (ADR-137).
+// A hosted page needs something due, and only credit lowers it, on a usage
+// invoice. No page is opened for one since v0.13.0, and credit is applied
+// only under a charge claim, which refuses while an older page may take
+// payment.
 func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -1473,14 +1350,14 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 	}
 	defer postgres.Rollback(tx)
 
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.Invoice{}, errs.ErrNotFound
-		}
-		return domain.Invoice{}, fmt.Errorf("lock invoice for the zero-due settle: %w", err)
+	inv, err := s.lockToPayTx(ctx, tx, id)
+	if err != nil {
+		return domain.Invoice{}, err
 	}
-	paid, err := s.settleZeroDueTx(ctx, tx, tenantID, id, paidAt)
+	if err := zeroDueRefusal(inv); err != nil {
+		return domain.Invoice{}, err
+	}
+	paid, err := s.markPaidTx(ctx, tx, tenantID, id, payment{kind: settleOther, paidAt: paidAt})
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -2241,7 +2118,7 @@ func collectionQueuedAtFinalize(status domain.InvoiceStatus, paymentStatus domai
 }
 
 // invoiceNumberArg is the invoice_number an INSERT writes: NULL for an unpaid
-// top-up, which takes its number when it is paid (issueAndPayTopupLockedTx).
+// top-up, which takes its number when it is paid (payInvoice).
 func invoiceNumberArg(inv domain.Invoice) any {
 	if inv.UnpaidTopup() {
 		return nil

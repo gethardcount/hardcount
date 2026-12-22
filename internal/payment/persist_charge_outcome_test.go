@@ -3,10 +3,12 @@ package payment
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // flakyUpdater embeds the full mock InvoiceUpdater and fails the first N
@@ -150,5 +152,39 @@ func TestStampRefused_LostCommitReplyCountsAsApplied(t *testing.T) {
 	}
 	if f.calls != 2 || got.PaymentStatus != domain.PaymentFailed || got.ChargeAttemptSeq != 3 {
 		t.Fatalf("calls=%d row=%s/seq %d, want 2 calls and failed/seq 3", f.calls, got.PaymentStatus, got.ChargeAttemptSeq)
+	}
+}
+
+// A decline must be recorded even when the caller has gone away, so the first
+// try runs on an ended context. settleFailed detaches from it.
+func TestRetryWrite_FirstTryRunsOnAnEndedContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tries := 0
+	err := retryWrite(ctx, func(int) error { tries++; return errors.New("db down") })
+	if tries != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("tries = %d, err = %v; want one try, then stopped by the context", tries, err)
+	}
+}
+
+// A create Stripe refused has no PaymentIntent, and the invoice may still name
+// the one an earlier charge declined. The refusal gets its own attempt row and
+// leaves the earlier one alone.
+func TestChargeInvoice_CreateRefusedLeavesTheEarlierAttempt(t *testing.T) {
+	inv := pendingSnapshot()
+	inv.PaymentStatus, inv.StripePaymentIntentID = domain.PaymentFailed, "pi_old"
+	invoices := newMockInvoiceUpdater()
+	invoices.invoices[inv.ID] = inv
+	old := domain.InvoiceChargeAttempt{InvoiceID: inv.ID, StripePaymentIntentID: "pi_old", Outcome: domain.ChargeAttemptFailed, ProviderReason: "declined before"}
+	invoices.chargeAttempts = []domain.InvoiceChargeAttempt{old}
+	withCannedStripe(t, http.StatusBadRequest, stripeBadParam)
+	s := NewStripe(NewLiveStripeClient(NewStripeClients(fixedCreds{})), invoices, newMockWebhookStore(), nil)
+
+	if _, err := s.ChargeInvoice(postgres.WithLivemode(context.Background(), true), "t1", inv, testHold, "cus_stripe", "pm_test"); err == nil {
+		t.Fatal("charge succeeded, want the refusal")
+	}
+	rows := invoices.chargeAttempts
+	if len(rows) != 2 || rows[0] != old || rows[1].StripePaymentIntentID != "" || rows[1].Outcome != domain.ChargeAttemptFailed {
+		t.Errorf("attempt rows %+v, want the earlier one unchanged and a new failed one with no PaymentIntent", rows)
 	}
 }

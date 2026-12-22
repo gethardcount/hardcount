@@ -587,7 +587,10 @@ func (m *mockInvoiceUpdaterHandler) markPaid(id string, piID string, paidAt time
 	if !ok {
 		return domain.Invoice{}, false, fmt.Errorf("not found")
 	}
-	alreadyPaid := inv.paymentStatus == "succeeded"
+	// Mirror the store: an already-paid invoice is returned unchanged.
+	if inv.paymentStatus == "succeeded" {
+		return domain.Invoice{ID: id, TenantID: inv.tenantID, Status: domain.InvoicePaid, StripePaymentIntentID: inv.stripePI}, false, nil
+	}
 	inv.paymentStatus = "succeeded"
 	inv.stripePI = piID
 	inv.paidAt = &paidAt
@@ -595,7 +598,7 @@ func (m *mockInvoiceUpdaterHandler) markPaid(id string, piID string, paidAt time
 	if piID != "" {
 		m.byPI[piID] = id
 	}
-	return domain.Invoice{ID: id, TenantID: inv.tenantID, Status: domain.InvoicePaid}, !alreadyPaid, nil
+	return domain.Invoice{ID: id, TenantID: inv.tenantID, Status: domain.InvoicePaid, StripePaymentIntentID: piID}, true, nil
 }
 
 // The hook is INVOKED when the transition is won, exactly as the real store

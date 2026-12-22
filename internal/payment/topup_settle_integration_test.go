@@ -23,7 +23,7 @@ import (
 
 // A top-up (billing_reason 'topup') is a draft until it is paid: each payment
 // path issues it, marks it paid and grants its credit in the settle's one
-// transaction (issueAndPayTopupLockedTx). These tests drive the payment paths
+// transaction (payInvoice). These tests drive the payment paths
 // on the real stores, wired as wire.go wires them.
 
 const (

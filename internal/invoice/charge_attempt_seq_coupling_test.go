@@ -20,7 +20,7 @@ import (
 // Why a source-scanning test and not a convention: no one function holds this
 // guard (playbook item 6) — the invariant is spread across FOUR writers today
 // (StampPendingConfirm, StampChargeRefused,
-// MarkPaymentFailedReportingTransition, markPaidReportingTransition), and a
+// MarkPaymentFailedReportingTransition, markPaidTx), and a
 // fifth added later would fail silently in the worst direction. Missing the
 // bump means a RECORDED decline reuses its key, Stripe hands back the declined
 // PaymentIntent forever, and the invoice can never be paid — a liveness sink
@@ -113,7 +113,7 @@ func TestChargeAttemptSeqBumpedByEveryPIStamp(t *testing.T) {
 	// the three known outcome writers must all be seen.
 	if stamps < 3 {
 		t.Errorf("expected at least 3 PI-stamping UPDATEs (StampChargeRefused, MarkPaymentFailedReportingTransition, "+
-			"markPaidReportingTransition), found %d — did the scanner stop matching?", stamps)
+			"markPaidTx), found %d — did the scanner stop matching?", stamps)
 	}
 	if clears != 2 {
 		t.Errorf("found %d UPDATEs that move the seq and clear the charge hold, want exactly 2: "+
