@@ -1094,7 +1094,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 // payment the bank took back in another currency, where Hardcount takes back
 // no credit: the lost notice, the open-chargeback notice and record-loss's
 // refusal say it.
-const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with its money as out_of_band_amount_cents, since the bank returned it."
+const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
 
 // resellAfterWin is what the operator does when Stripe records a lost
 // dispute as won later: the money came back to the account, and the loss's

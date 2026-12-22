@@ -1420,7 +1420,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		{"nothing left to record", lost(9000, "USD", ""), nil, room(0), domain.AttentionSeverityWarning,
 			[]string{"nothing left to record", twice(9000)}, nil, []string{"Earlier refunds"}, 0},
 		{"in another currency", lost(9000, "EUR", ""), nil, nil, domain.AttentionSeverityWarning,
-			[]string{"no credit", "EUR"}, []string{"refund its unused credit", "out_of_band_amount_cents", "the bank returned it"}, nil, 0},
+			[]string{"no credit", "EUR"}, []string{"refund its unused credit", "paid_out_of_band true", "the bank returned the money"}, nil, 0},
 		{"not recorded yet", lost(9000, "USD", ""), nil, room(9000), domain.AttentionSeverityCritical,
 			[]string{domain.FormatMoneyMinor(9000, "USD"), "not recorded", "\nNo credit note has taken back credit for this loss yet."},
 			[]string{"Hardcount could not work out the customer's unused credit when the loss arrived. Record the loss to write its credit note and take back the unused credit."},

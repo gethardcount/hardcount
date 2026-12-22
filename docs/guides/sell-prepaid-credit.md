@@ -402,11 +402,10 @@ and no usage reported):
   since that refund takes all the unused credit, so none outlives the money.
   With nothing left, it answers `409` "This payment has already been returned
   in full."
-- **Where the money goes:** to the card that paid. The card gets at most
-  what it paid less every refund of that payment, including refunds made in
-  the Stripe dashboard; put the rest in `out_of_band_amount_cents`. For a
-  top-up paid another way, the refund is `out_of_band_amount_cents`: you pay
-  the customer back, and Hardcount records it.
+- **Where the money goes:** all of it to the card that paid. To pay all of it
+  back outside Stripe instead, send `"paid_out_of_band": true`: you pay the
+  customer, and Hardcount records it. A top-up not paid by card always goes
+  that way.
 - **Refused** with `409` `payment_disputed` while the customer's bank
   disputes the payment (a chargeback, or your appeal of one). An inquiry,
   before any chargeback, does not stop a refund. Also refused with `409`
@@ -414,13 +413,13 @@ and no usage reported):
   in flight or flagged: it may be the same money. Record it or dismiss it
   first. Refused with `409` `stripe_not_connected` while Stripe is not
   connected for the mode and the refund goes to the card; connect Stripe
-  under Settings, or send the money as `out_of_band_amount_cents`.
+  under Settings, or pay it back yourself with `paid_out_of_band`.
 - **After the bank won a dispute,** Hardcount has already recorded the loss
   and taken back the credit that money paid for
   ([Card disputes](../ops/runbook/card-disputes.md)). A refund of what is
-  left cannot go to the card: it answers `422` and says to send the money
-  as `out_of_band_amount_cents` if you pay it back another way. Hardcount
-  does not choose that for you. While the loss's credit note is not
+  left cannot go to the card: it answers `422` and says to send
+  `paid_out_of_band` if you pay it back another way. Hardcount does not
+  choose that for you. While the loss's credit note is not
   written yet, the refund answers `409` `dispute_loss_unrecorded` and names
   `record-loss`, which writes it.
 - **A card refund that fails** leaves the credit note's `refund_status`

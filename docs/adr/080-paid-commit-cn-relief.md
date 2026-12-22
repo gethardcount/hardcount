@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`.
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`. Amended 2026-12-22: a refund goes to one place ([amendment](#amendment-2026-12-22-a-refund-goes-to-one-place)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -320,3 +320,19 @@ one loss needs a writer that skips the invoice lock. If one ever did, the
 condition makes its naming fail. Without it the second note would overwrite
 the only link between the loss and its note, and the first note would stop
 counting as returned by the bank.
+
+## Amendment 2026-12-22: a refund goes to one place
+
+A refund of unused credit goes all to the card or all another way. Its body
+takes one optional `paid_out_of_band` in place of the two amounts, and the
+preview proposes the same field. Left out or false, the cash goes to the card
+that paid, or another way for a top-up not paid by card.
+
+No refund needs a split. One payment pays a top-up in full. Every credit note
+counts whole against what the documents leave, but only its card refund counts
+against the card. So the card always has at least what the documents leave,
+except after a lost dispute, when it takes nothing. If it ever has less, the
+records are wrong: the refund fails with an internal error (`cardTakes`).
+
+After a lost dispute, a refund without `paid_out_of_band` is refused. Hardcount
+does not switch by itself, since that would record a payment nobody made.

@@ -32,10 +32,13 @@ export interface UnusedCreditRefundPreview {
   card_cents: number;
   /** True when a card paid the top-up. */
   paid_by_card: boolean;
-  /** The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused. */
-  refund_amount_cents: number;
-  /** The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused. */
-  out_of_band_amount_cents: number;
+  /**
+     * Where the refund's cash goes. False: to the card that paid. True:
+     * you pay it back outside Stripe, because the top-up was not paid by
+     * card or the customer's bank won a dispute on it. Send the same
+     * value to `POST /v1/invoices/{id}/unused-credit/refund`.
+     */
+  paid_out_of_band: boolean;
   /** What earlier credit notes, and refunds made in Stripe that no note holds, already returned on the payment. */
   already_returned_cents: number;
   /** Set when the refund would be refused, with the refusal's code and sentence. Absent otherwise. */

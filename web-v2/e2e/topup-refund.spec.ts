@@ -166,7 +166,7 @@ test('a lost dispute whose credit note is not written: Record the loss asks firs
 // The preview's figures, as GET /v1/invoices/{id}/unused-credit answers them.
 const preview = (over: Record<string, unknown> = {}) => ({
   currency: 'USD', unused_credit_cents: 10000, refund_cents: 9000, takes_all: false, room_cents: 9000, card_cents: 0,
-  paid_by_card: false, refund_amount_cents: 0, out_of_band_amount_cents: 9000, already_returned_cents: 0, ...over,
+  paid_by_card: false, paid_out_of_band: true, already_returned_cents: 0, ...over,
 })
 
 async function openRefund(page: Page, invoiceId: string) {
@@ -212,7 +212,7 @@ test('a failed read of the part’s figures says so, with Retry', async ({ page 
   await page.route(url => url.pathname === `/v1/invoices/${invoice.id}/unused-credit`, route => {
     const part = new URL(route.request().url()).searchParams.has('credit_cents')
     if (part && failPart) return route.fulfill({ status: 500, json: { error: { type: 'api_error', code: 'internal_error', message: 'an internal error occurred' } } })
-    return route.fulfill({ json: part ? preview({ refund_cents: 2700, out_of_band_amount_cents: 2700 }) : preview() })
+    return route.fulfill({ json: part ? preview({ refund_cents: 2700 }) : preview() })
   })
   const dialog = await openRefund(page, invoice.id)
   await dialog.getByRole('radio', { name: 'Part of it' }).check()

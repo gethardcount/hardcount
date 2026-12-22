@@ -142,8 +142,7 @@ func TestTopupNote_AfterAPartialLossTheLastNoteTakesOnlyItsShare(t *testing.T) {
 	d := r.dispute(t, "du_tax_partial", pi, domain.DisputeLost, 5000, "usd")
 	wantNote(t, r.note(t, inv.ID, d.CreditNoteID), 5000, 0, 5000)
 
-	refund, oob := int64(0), int64(7000)
-	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, RefundAmountCents: &refund, OutOfBandAmountCents: &oob})
+	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, PaidOutOfBand: true})
 	if err != nil {
 		t.Fatalf("refund of the rest: %v", err)
 	}

@@ -1,7 +1,7 @@
 // What the "Refund unused credit" dialog on a paid top-up says and sends.
 // Every figure comes from the server: the preview
 // (GET /v1/invoices/{id}/unused-credit) works out the unused credit, the
-// refund and its split with the refund's own steps, and the toast reads the
+// refund and where it goes with the refund's own steps, and the toast reads the
 // credit note the refund answers with. Nothing here computes money.
 import type { RefundInvoiceUnusedCreditBody } from './gen/schemas/refundInvoiceUnusedCreditBody'
 import type { UnusedCreditRefundPreview } from './gen/schemas/unusedCreditRefundPreview'
@@ -40,24 +40,21 @@ export function refundButtonLabel(p: UnusedCreditRefundPreview): string {
   return `Refund ${formatCents(p.refund_cents, p.currency)}`
 }
 
-// whereItGoes says where the refund goes, from the preview's split, and
-// what earlier documents already returned on the payment. The part returned
-// another way is recorded by the refund itself, so the operator is told to
-// pay it, not to record it.
+// whereItGoes says where the refund goes, all of it to the card or all of it
+// another way, and what earlier documents already returned on the payment. A
+// refund returned another way is recorded by the refund itself, so the
+// operator is told to pay it, not to record it.
 export function whereItGoes(p: UnusedCreditRefundPreview): string[] {
   const fmt = (cents: number) => formatCents(cents, p.currency)
-  const card = p.refund_amount_cents
-  const other = p.out_of_band_amount_cents
+  const cash = fmt(p.refund_cents)
   let where: string
   if (!p.paid_by_card) {
-    where = `This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records ${fmt(other)} as returned another way.`
-  } else if (other === 0) {
-    where = `To the customer's card: ${fmt(card)}.`
-  } else if (card === 0) {
+    where = `This top-up was paid outside Stripe, so pay the customer back yourself. Hardcount records ${cash} as returned another way.`
+  } else if (p.paid_out_of_band) {
     // After a lost dispute, nothing more can go back to the card.
-    where = `The card can't take any more, so pay the customer back yourself. Hardcount records ${fmt(other)} as returned another way.`
+    where = `The card can't take any more, so pay the customer back yourself. Hardcount records ${cash} as returned another way.`
   } else {
-    where = `To the customer's card: ${fmt(card)}. Pay the other ${fmt(other)} back yourself: Hardcount records it as returned another way.`
+    where = `To the customer's card: ${cash}.`
   }
   return p.already_returned_cents > 0 ? [where, `Already returned on this payment: ${fmt(p.already_returned_cents)}.`] : [where]
 }
@@ -118,14 +115,12 @@ export function previewRefusal(p: UnusedCreditRefundPreview, choice: RefundChoic
 }
 
 // unusedCreditRefundRequest is the refund as the preview worked it out: the
-// same credit and the preview's own split between the card and money
-// returned another way.
+// same credit, to the same place.
 // The top-up goes in the route's path, not the body.
 export function unusedCreditRefundRequest(choice: RefundChoice, partCents: number, p: UnusedCreditRefundPreview): RefundInvoiceUnusedCreditBody {
   return {
     ...(choice === 'all' ? { all_unused_credit: true } : { credit_cents: partCents }),
-    refund_amount_cents: p.refund_amount_cents,
-    out_of_band_amount_cents: p.out_of_band_amount_cents,
+    paid_out_of_band: p.paid_out_of_band,
   }
 }
 
@@ -140,7 +135,7 @@ interface UnusedCreditRefundNote {
 }
 
 // refundOutcome is the toast, read from the credit note the refund wrote: what
-// went to the card and how that refund stands, and what was recorded as
+// went to the card and how that refund stands, or what was recorded as
 // returned another way.
 export function refundOutcome(cn: UnusedCreditRefundNote): Outcome {
   const fmt = (cents: number) => formatCents(cents, cn.currency)
@@ -153,8 +148,7 @@ export function refundOutcome(cn: UnusedCreditRefundNote): Outcome {
     }
   }
   const { tone, title, line } = cardRefundWords(cn.refund_status, fmt(cn.refund_amount_cents))
-  const other = cn.out_of_band_amount_cents > 0 ? `${fmt(cn.out_of_band_amount_cents)} is recorded as returned another way.` : ''
-  return { tone, title, description: [taken, line, other].filter(Boolean).join(' ') }
+  return { tone, title, description: [taken, line].filter(Boolean).join(' ') }
 }
 
 export const REFUND_UNKNOWN = "We didn't hear back. Check the credit notes before trying again: the refund may have gone through."

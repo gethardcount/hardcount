@@ -8301,12 +8301,12 @@ export const getGetInvoiceUnusedCreditUrl = (id: string,
  * Says what refunding a paid top-up's unused credit
  * (`POST /v1/invoices/{id}/unused-credit/refund`) would do now: all of
  * it, or `credit_cents` of it. Hardcount works it out with the refund's
- * own steps and writes nothing. It states the split to send:
- * `refund_amount_cents` to the card and `out_of_band_amount_cents`
- * returned another way (outside Stripe). Send the refund those two
- * amounts, and `all_unused_credit` (or the same `credit_cents`). When
- * the refund would be refused, `refused` carries the refusal's code and
- * sentence, and the figures are what was worked out before the refusal.
+ * own steps and writes nothing. `paid_out_of_band` says whether the
+ * cash goes to the card or you pay it back outside Stripe. Send the
+ * refund that value, and `all_unused_credit` (or the same
+ * `credit_cents`). When the refund would be refused, `refused` carries
+ * the refusal's code and sentence, and the figures are what was worked
+ * out before the refusal.
  * The credit can change before the refund runs; the refund checks again.
  * @summary Preview refunding a top-up's unused credit
  */
@@ -8423,17 +8423,16 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
  * balance in its currency less the usage not invoiced yet. Hardcount
  * takes the credit back and works out the cash to give back at the price
  * the customer paid for it, so a discounted top-up is refunded at the
- * discounted rate, never at face value. Its cash goes to the card or out
- * of band, never to the credit balance; the card gets at most what it
- * paid less every refund of that payment, refunds made in Stripe
- * included. The refund is refused while the customer's bank holds a
- * chargeback on the payment (an appeal included). After the bank won it,
- * nothing more goes to the card: send the cash as
- * `out_of_band_amount_cents`, once the loss's own credit note is
- * written. An unpaid top-up granted no credit: void it to withdraw it.
+ * discounted rate, never at face value. All of the cash goes to the card
+ * that paid or, with `paid_out_of_band`, you pay all of it back outside
+ * Stripe. None goes to the credit balance. The refund is refused while
+ * the customer's bank holds a chargeback on the payment (an appeal
+ * included). After the bank won it, nothing more goes to the card: send
+ * `paid_out_of_band` as true if you pay the customer back another way,
+ * once the loss's own credit note is written. An unpaid top-up granted no credit: void it to withdraw it.
  *
  * `GET /v1/invoices/{id}/unused-credit` says what this would do, and
- * the split to send. Send an `Idempotency-Key`: without one, a retried
+ * the `paid_out_of_band` to send. Send an `Idempotency-Key`: without one, a retried
  * `credit_cents` takes back more credit and refunds it again. Nothing
  * is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
  * @summary Refund a top-up's unused credit

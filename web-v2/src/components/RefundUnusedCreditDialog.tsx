@@ -35,7 +35,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 // RefundUnusedCreditDialog refunds a paid top-up's unused credit. It shows
 // only what the server's preview says (lib/topupRefund), reads the preview
 // again for "Part of it" as the amount is typed, and sends the refund the
-// preview's own split. The page keeps the Idempotency-Key per invoice
+// preview's own destination. The page keeps the Idempotency-Key per invoice
 // (retryKeys): a try after a result unknown, also after the dialog was closed
 // and opened again, sends the same key and gets the first try's note back.
 export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onClose, onRefunded }: {

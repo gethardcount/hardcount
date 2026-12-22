@@ -142,14 +142,13 @@ The status tells you where the dispute is:
      client may send it again` with `resource` `dispute`.
    - **A dispute in another currency** writes no note, and the notice says
      so. To take back the credit the payment bought, refund the unused
-     credit (`POST /v1/invoices/{id}/unused-credit/refund`) with its money
-     as `out_of_band_amount_cents`, since the bank returned it.
+     credit (`POST /v1/invoices/{id}/unused-credit/refund`) with
+     `paid_out_of_band` true, since the bank returned the money.
    - **After a partial loss,** a refund of unused credit can still return
      what the credit notes leave, but nothing more can go back to the card:
-     a refund to the card answers `422` and says to send the money as
-     `out_of_band_amount_cents` if you pay it back another way. Hardcount
-     does not pick that for you, because it records no payment nobody
-     stated.
+     a refund to the card answers `422` and says to send
+     `paid_out_of_band` if you pay it back another way. Hardcount does not
+     pick that for you, because it records no payment nobody stated.
 
    **If the invoice also shows "Payment needs review"** (for example, a
    second payment), the notice names the payment the bank took back. Check

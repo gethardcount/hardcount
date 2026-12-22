@@ -2792,7 +2792,7 @@ components:
       description: |
         What refunding a paid top-up's unused credit would do now
         (`GET /v1/invoices/{id}/unused-credit`).
-      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, refund_amount_cents, out_of_band_amount_cents, already_returned_cents]
+      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, paid_out_of_band, already_returned_cents]
       properties:
         currency:
           type: string
@@ -2819,14 +2819,13 @@ components:
         paid_by_card:
           type: boolean
           description: True when a card paid the top-up.
-        refund_amount_cents:
-          type: integer
-          format: int64
-          description: The part of `refund_cents` to send to the card, the smaller of `refund_cents` and `card_cents`. Send it as `refund_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused.
-        out_of_band_amount_cents:
-          type: integer
-          format: int64
-          description: The rest of `refund_cents`, returned another way (outside Stripe). Send it as `out_of_band_amount_cents` to `POST /v1/invoices/{id}/unused-credit/refund`. 0 when the refund would be refused.
+        paid_out_of_band:
+          type: boolean
+          description: |
+            Where the refund's cash goes. False: to the card that paid. True:
+            you pay it back outside Stripe, because the top-up was not paid by
+            card or the customer's bank won a dispute on it. Send the same
+            value to `POST /v1/invoices/{id}/unused-credit/refund`.
         already_returned_cents:
           type: integer
           format: int64
@@ -17880,12 +17879,12 @@ paths:
         Says what refunding a paid top-up's unused credit
         (`POST /v1/invoices/{id}/unused-credit/refund`) would do now: all of
         it, or `credit_cents` of it. Hardcount works it out with the refund's
-        own steps and writes nothing. It states the split to send:
-        `refund_amount_cents` to the card and `out_of_band_amount_cents`
-        returned another way (outside Stripe). Send the refund those two
-        amounts, and `all_unused_credit` (or the same `credit_cents`). When
-        the refund would be refused, `refused` carries the refusal's code and
-        sentence, and the figures are what was worked out before the refusal.
+        own steps and writes nothing. `paid_out_of_band` says whether the
+        cash goes to the card or you pay it back outside Stripe. Send the
+        refund that value, and `all_unused_credit` (or the same
+        `credit_cents`). When the refund would be refused, `refused` carries
+        the refusal's code and sentence, and the figures are what was worked
+        out before the refusal.
         The credit can change before the refund runs; the refund checks again.
       parameters:
         - name: id
@@ -17920,8 +17919,7 @@ paths:
                 room_cents: 9000
                 card_cents: 9000
                 paid_by_card: true
-                refund_amount_cents: 5400
-                out_of_band_amount_cents: 0
+                paid_out_of_band: false
                 already_returned_cents: 0
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -17968,17 +17966,16 @@ paths:
         balance in its currency less the usage not invoiced yet. Hardcount
         takes the credit back and works out the cash to give back at the price
         the customer paid for it, so a discounted top-up is refunded at the
-        discounted rate, never at face value. Its cash goes to the card or out
-        of band, never to the credit balance; the card gets at most what it
-        paid less every refund of that payment, refunds made in Stripe
-        included. The refund is refused while the customer's bank holds a
-        chargeback on the payment (an appeal included). After the bank won it,
-        nothing more goes to the card: send the cash as
-        `out_of_band_amount_cents`, once the loss's own credit note is
-        written. An unpaid top-up granted no credit: void it to withdraw it.
+        discounted rate, never at face value. All of the cash goes to the card
+        that paid or, with `paid_out_of_band`, you pay all of it back outside
+        Stripe. None goes to the credit balance. The refund is refused while
+        the customer's bank holds a chargeback on the payment (an appeal
+        included). After the bank won it, nothing more goes to the card: send
+        `paid_out_of_band` as true if you pay the customer back another way,
+        once the loss's own credit note is written. An unpaid top-up granted no credit: void it to withdraw it.
 
         `GET /v1/invoices/{id}/unused-credit` says what this would do, and
-        the split to send. Send an `Idempotency-Key`: without one, a retried
+        the `paid_out_of_band` to send. Send an `Idempotency-Key`: without one, a retried
         `credit_cents` takes back more credit and refunds it again. Nothing
         is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
       parameters:
@@ -18012,16 +18009,17 @@ paths:
                 reason:
                   type: string
                   description: Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`.
-                refund_amount_cents:
-                  type: integer
-                  description: Optional. Part of the cash refunded to the card, in the currency's minor unit (cents for USD). With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band.
-                out_of_band_amount_cents:
-                  type: integer
-                  description: Optional. Part of the cash returned another way (outside Stripe), in the currency's minor unit (cents for USD).
+                paid_out_of_band:
+                  type: boolean
+                  default: false
+                  description: |
+                    True: you pay all of the cash back outside Stripe, and
+                    Hardcount records it. Left out or false: all of it goes
+                    to the card that paid. A top-up not paid by card is
+                    always paid back outside Stripe.
             example:
               all_unused_credit: true
-              refund_amount_cents: 0
-              out_of_band_amount_cents: 5400
+              paid_out_of_band: true
       responses:
         "201":
           description: The issued credit note.
@@ -18086,8 +18084,7 @@ paths:
             Code `payment_in_flight`: a charge on the invoice is unresolved.
             Code `stripe_not_connected`: cash for the card while Stripe is
             not connected for this mode; connect it under Settings, then
-            retry. A refund returned in full another way (all of it in
-            `out_of_band_amount_cents`) needs no Stripe.
+            retry. A refund with `paid_out_of_band` needs no Stripe.
           content:
             application/json:
               schema:
@@ -18107,10 +18104,9 @@ paths:
             `all_unused_credit` nor a `credit_cents` of 1 or more, or both; a
             `credit_cents` above the unused credit, or one that pays for more
             cash than the payment has left; one that returns the last of the
-            payment (send `all_unused_credit`); one that rounds to no cash; a split
-            that does not add up to the cash, or whose card refund is above
-            what the card has left or follows a lost dispute; or an unknown
-            field, `invoice_id` included, since the path names the invoice
+            payment (send `all_unused_credit`); one that rounds to no cash; a
+            refund to the card after a lost dispute (`param`
+            `paid_out_of_band`); or an unknown field, `invoice_id` included, since the path names the invoice
             (the body must use only the fields listed here).
           content:
             application/json:

@@ -29,8 +29,11 @@ export type RefundInvoiceUnusedCreditBody = {
   all_unused_credit?: boolean;
   /** Optional. Printed on the note. When empty, the note's reason is `Unused prepaid credit refunded`. */
   reason?: string;
-  /** Optional. Part of the cash refunded to the card, in the currency's minor unit (cents for USD). With `out_of_band_amount_cents` it must add up to the cash Hardcount works out. When both are left out, the cash goes to the card if the invoice was paid by card, otherwise out of band. */
-  refund_amount_cents?: number;
-  /** Optional. Part of the cash returned another way (outside Stripe), in the currency's minor unit (cents for USD). */
-  out_of_band_amount_cents?: number;
+  /**
+     * True: you pay all of the cash back outside Stripe, and
+     * Hardcount records it. Left out or false: all of it goes
+     * to the card that paid. A top-up not paid by card is
+     * always paid back outside Stripe.
+     */
+  paid_out_of_band?: boolean;
 };

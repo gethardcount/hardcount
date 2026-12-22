@@ -330,12 +330,11 @@ func TestUnusedCreditRefund_RefusedWhileStripeIsNotConnected(t *testing.T) {
 	}
 
 	// $90 paid for $100 of credit: $60 of it is worth $54.
-	oob := int64(5400)
 	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
-		InvoiceID: inv.ID, CreditCents: 6000, OutOfBandAmountCents: &oob,
+		InvoiceID: inv.ID, CreditCents: 6000, PaidOutOfBand: true,
 	})
-	if err != nil || cn.OutOfBandAmountCents != oob {
-		t.Fatalf("refund returned another way: out_of_band %d, err %v; want %d, nil", cn.OutOfBandAmountCents, err, oob)
+	if err != nil || cn.OutOfBandAmountCents != 5400 {
+		t.Fatalf("refund returned another way: out_of_band %d, err %v; want 5400, nil", cn.OutOfBandAmountCents, err)
 	}
 }
 
@@ -740,8 +739,8 @@ func TestUnusedCreditRefund_DisputeGuard(t *testing.T) {
 			}
 			switch {
 			case tc.status == domain.DisputeLost:
-				if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" {
-					t.Fatalf("refund to the card after a loss: card refund %d, err %v; want 422 on refund_amount_cents", cn.RefundAmountCents, err)
+				if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "paid_out_of_band" {
+					t.Fatalf("refund to the card after a loss: card refund %d, err %v; want 422 on paid_out_of_band", cn.RefundAmountCents, err)
 				}
 			case !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "payment_disputed":
 				t.Fatalf("refund with a %s dispute: card refund %d, err %v; want 409 payment_disputed", tc.status, cn.RefundAmountCents, err)

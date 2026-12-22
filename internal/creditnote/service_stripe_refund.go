@@ -405,7 +405,7 @@ func decideStripeRefund(inv domain.Invoice, snap domain.StripeRefundSnapshot, fi
 	// charge that succeeded after the void) is another payment.
 	own := snap.StripePaymentIntentID == inv.StripePaymentIntentID
 	otherPayment := inv.Status == domain.InvoiceVoided || !own && (paid || snap.StripePaymentIntentID == inv.PaymentAnomalyPaymentIntentID)
-	failed, _ := failedCardRefunds(existing)
+	failed := failedCardRefunds(existing)
 	switch {
 	case snap.Status.MovedNoMoney():
 		return stripeRefundDecision{outcome: domain.StripeRefundNotRefunded}, nil

@@ -17,7 +17,7 @@ import (
 
 // TestUnusedCreditRefundPreview_IsWhatTheRefundDoes: the refund's preview is
 // worked out by the refund's own steps, so the refund, sent the preview's own
-// split (refund_amount_cents, out_of_band_amount_cents), does what it said:
+// destination (paid_out_of_band), does what it said:
 // the same refusal with the same code and sentence, or a note of its
 // refund_cents taking the credit asked for, or all the unused credit when it
 // said takes_all. takes_all is said on a refusal too: the part that returns
@@ -134,7 +134,7 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 				t.Errorf("preview %+v, want takes_all %v", pv, tc.takesAll)
 			}
 			cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: id, AllUnusedCredit: tc.ask.AllUnusedCredit, CreditCents: tc.ask.CreditCents,
-				RefundAmountCents: &pv.RefundAmountCents, OutOfBandAmountCents: &pv.OutOfBandAmountCents})
+				PaidOutOfBand: pv.PaidOutOfBand})
 			if tc.code != "" {
 				var de *errs.DomainError
 				if pv.Refused == nil || pv.Refused.Code != tc.code || err == nil || !errors.As(err, &de) || de.Message != pv.Refused.Message {
@@ -154,8 +154,15 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			if tc.ask.AllUnusedCredit || pv.TakesAll {
 				taken = pv.UnusedCreditCents
 			}
-			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || pv.RefundAmountCents > pv.CardCents {
-				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, its card part within card_cents", cn, pv, taken)
+			card := pv.RefundCents
+			if pv.PaidOutOfBand {
+				card = 0
+			}
+			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || cn.RefundAmountCents != card || cn.OutOfBandAmountCents != pv.RefundCents-card || card > pv.CardCents {
+				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, all of it to the card within card_cents or all of it another way", cn, pv, taken)
+			}
+			if want := tc.name == "paid outside Stripe" || strings.Contains(tc.name, "lost"); pv.PaidOutOfBand != want {
+				t.Errorf("preview proposes paid_out_of_band %v, want %v", pv.PaidOutOfBand, want)
 			}
 			if pv.RoomCents+pv.AlreadyReturnedCents != 9000 {
 				t.Errorf("room %d + already returned %d, want the 90.00 paid", pv.RoomCents, pv.AlreadyReturnedCents)

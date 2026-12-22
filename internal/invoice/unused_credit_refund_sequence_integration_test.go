@@ -198,7 +198,6 @@ func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	unused := s.unusedAt(tp, at)
 	blocked := s.chargebackOpen(tp)
-	k := s.grant(tp).takenBackByNotes
 
 	in := creditnote.UnusedCreditRefundInput{InvoiceID: tp.inv.ID}
 	// One refund in four takes all it can, which reaches what the payment's
@@ -208,17 +207,8 @@ func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	} else {
 		in.CreditCents = 1 + s.rng.Int63n(5000)
 	}
-	r := in.CreditCents
-	if in.AllUnusedCredit {
-		r = unused
-	}
-	// Half the refunds name the split: a share to the card, the rest paid
-	// back outside Stripe.
-	if x := unusedCreditRefundCash(tp.price, tp.granted, k, r); s.rng.Intn(2) == 0 && x > 0 {
-		card := s.rng.Int63n(x + 1)
-		oob := x - card
-		in.RefundAmountCents, in.OutOfBandAmountCents = &card, &oob
-	}
+	// Half the refunds are paid back outside Stripe.
+	in.PaidOutOfBand = s.rng.Intn(2) == 0
 	// One card refund in five is refused by Stripe, as a chargeback opened
 	// meanwhile makes it.
 	if s.rng.Intn(5) == 0 {

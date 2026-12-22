@@ -396,7 +396,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // already refunded what the card had left, the refund made in Stripe cannot
 // be recorded beside that note, only put in its place.
 func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
-	numbers, _ := failedCardRefunds(notes)
+	numbers := failedCardRefunds(notes)
 	var refused *errs.DomainError
 	if len(numbers) == 0 || !errors.As(err, &refused) {
 		return err
@@ -616,13 +616,11 @@ type UnusedCreditRefundInput struct {
 	CreditCents     int64
 	AllUnusedCredit bool
 	Reason          string
-	// RefundAmountCents and OutOfBandAmountCents split the cash between the
-	// card and money paid back another way. With neither, all of it goes to
-	// the card that paid, or out of band for a top-up paid another way
-	// (unusedCreditRefundSplit). None goes to the credit balance: that would give
-	// back the credit the refund takes.
-	RefundAmountCents    *int64
-	OutOfBandAmountCents *int64
+	// PaidOutOfBand says the operator pays the cash back outside Stripe.
+	// Otherwise all of it goes to the card that paid, or out of band for a
+	// top-up not paid by card (refundGoesToTheCard). None goes to the credit
+	// balance: that would give back the credit the refund takes.
+	PaidOutOfBand bool
 }
 
 // topupNoteCash is the cash for r credit taken back, after earlier notes took
@@ -678,8 +676,8 @@ func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int6
 // for (creditToTakeBack). The usage not invoiced yet is read before the
 // transaction. The grant, the spendable balance and whether an issued
 // invoice is still to draw on the grant (TopupGrant.PendingDrawInvoice) are read
-// under the customer's credit lock. The card gets no more than it has left
-// (cardRoom).
+// under the customer's credit lock. The cash goes to one place, all of it to
+// the card or all of it another way (refundGoesToTheCard).
 //
 // An unused credit refund is refused while a chargeback is open, and while a
 // refund made in Stripe on the invoice is not settled
@@ -702,7 +700,8 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	// Refuse a refund to the card while Stripe is not connected, before
 	// anything changes. Otherwise the note is issued and takes the credit
 	// back, and then its refund fails.
-	if refundGoesToTheCard(input, inv) {
+	toCard := refundGoesToTheCard(input, inv)
+	if toCard {
 		if err := s.refunder.StripeConnected(ctx); err != nil {
 			return domain.CreditNote{}, err
 		}
@@ -733,16 +732,16 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	failedNotes, failedCents := failedCardRefunds(locked.notes)
-	refund, oob, err := unusedCreditRefundSplit(input, inv, plan.cash, plan.card, failedNotes, failedCents)
-	if err != nil {
-		return domain.CreditNote{}, err
+	if toCard {
+		if err := cardTakes(plan.cash, plan.card, inv); err != nil {
+			return domain.CreditNote{}, err
+		}
 	}
 	split, err := s.noteTaxTx(ctx, tx, inv, plan.cash, locked.notes)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	note, lines := unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.cash, refund, oob)
+	note, lines := unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.cash, toCard)
 	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, lines)
 	if err != nil {
 		return domain.CreditNote{}, err
@@ -866,13 +865,12 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 
 // PreviewUnusedCreditRefund works out what a refund of the top-up's unused
 // credit would do. It reads the invoice and the credit asked for from input,
-// not its split or reason. It runs the refund's own steps
-// (unusedCreditRefundPrecheck, planUnusedCreditRefundTx,
-// unusedCreditRefundSplit) on one read-only transaction that reads the grant
-// with no lock. It proposes a split, which
-// the dashboard sends with the request: the card gets the refund up to what
-// it can take, and the rest is returned another way. When the refund would
-// refuse, Refused holds its code and message, and the figures are those the
+// not its destination or reason. It runs the refund's own steps
+// (unusedCreditRefundPrecheck, planUnusedCreditRefundTx, cardTakes) on one
+// read-only transaction that reads the grant with no lock. It proposes the
+// destination, which the dashboard sends with the request: another way for a
+// top-up not paid by card or after a lost dispute, else the card. When the
+// refund would refuse, Refused holds its code and message, and the figures are those the
 // refund had worked out before it refused. errs.ErrNotFound when there is no
 // such invoice.
 func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string, input UnusedCreditRefundInput) (domain.UnusedCreditRefundPreview, error) {
@@ -908,25 +906,21 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 		UnusedCreditCents: plan.hold.unused,
 		RefundCents:       plan.cash,
 		CardCents:         plan.card.sendable(),
+		PaidOutOfBand:     !inv.HasCardPayment() || plan.card.lost,
 	}
 	if plan.haveRoom {
 		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
 		// cash is 0 when the refund refused before working out the cash.
 		p.TakesAll = plan.cash > 0 && usesUpRoom(plan.cash, plan.room)
 	}
-	if err == nil {
-		card := min(plan.cash, p.CardCents)
-		oob := plan.cash - card
-		split := input
-		split.RefundAmountCents, split.OutOfBandAmountCents = &card, &oob
-		failedNotes, failedCents := failedCardRefunds(existing)
-		p.RefundAmountCents, p.OutOfBandAmountCents, err = unusedCreditRefundSplit(split, inv, plan.cash, plan.card, failedNotes, failedCents)
+	if err == nil && !p.PaidOutOfBand {
+		err = cardTakes(plan.cash, plan.card, inv)
 	}
-	// A split that refunds the card is refused while Stripe is not
-	// connected, as the refund refuses it. Asked once the transaction has ended,
+	// A refund to the card is refused while Stripe is not connected, as the
+	// refund refuses it. Asked once the transaction has ended,
 	// so the read of the keys holds no second connection.
 	postgres.Rollback(tx)
-	if err == nil && p.RefundAmountCents > 0 {
+	if err == nil && !p.PaidOutOfBand {
 		err = s.refunder.StripeConnected(ctx)
 	}
 	return refusedPreview(p, err)
@@ -1038,92 +1032,48 @@ func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64,
 }
 
 // failedCardRefunds names the notes whose card refund failed and still
-// counts, since a retry may send it, with their sum.
-func failedCardRefunds(notes []domain.CreditNote) (numbers []string, cents int64) {
+// counts, since a retry may send it.
+func failedCardRefunds(notes []domain.CreditNote) (numbers []string) {
 	for _, cn := range notes {
 		if cn.Status != domain.CreditNoteVoided && cn.RefundStatus == domain.RefundFailed && cn.RefundAmountCents > 0 {
 			numbers = append(numbers, cn.CreditNoteNumber)
-			cents += cn.RefundAmountCents
 		}
 	}
-	return numbers, cents
+	return numbers
 }
 
-// refundGoesToTheCard reports whether an unused credit refund sends money to
-// the card, read from its request as unusedCreditRefundSplit splits it:
-//   - never on a top-up not paid by card (unusedCreditRefundSplit refuses
-//     refund_amount_cents there);
-//   - refund_amount_cents above zero, when it is sent;
-//   - otherwise all of it, unless out_of_band_amount_cents is sent.
+// refundGoesToTheCard reports whether an unused credit refund sends its cash
+// to the card: all of it, unless the top-up was not paid by card or the
+// operator says they pay it back another way.
 func refundGoesToTheCard(input UnusedCreditRefundInput, inv domain.Invoice) bool {
-	switch {
-	case !inv.HasCardPayment():
-		return false
-	case input.RefundAmountCents != nil:
-		return *input.RefundAmountCents > 0
-	default:
-		return input.OutOfBandAmountCents == nil
-	}
+	return inv.HasCardPayment() && !input.PaidOutOfBand
 }
 
-// unusedCreditRefundSplit allocates an unused credit refund's cash x over its
-// two channels, the card and money paid back another way: the credit balance
-// is never one, since paying the refund into it would give back the credit it
-// takes. With no split given, all of it goes to the card that paid, or out of
-// band for a top-up paid another way. The card gets no more than card has
-// left.
-func unusedCreditRefundSplit(input UnusedCreditRefundInput, inv domain.Invoice, x int64, card cardRoom, failedNotes []string, failedCents int64) (refund, oob int64, err error) {
-	amount := func(cents int64) string { return moneyText(cents, inv.Currency) }
-	if input.RefundAmountCents == nil && input.OutOfBandAmountCents == nil {
-		if inv.HasCardPayment() {
-			refund = x
-		} else {
-			oob = x // offline-paid: the note records the obligation; cash moves outside
-		}
-	} else {
-		if input.RefundAmountCents != nil {
-			refund = *input.RefundAmountCents
-		}
-		if input.OutOfBandAmountCents != nil {
-			oob = *input.OutOfBandAmountCents
-		}
-		if refund < 0 {
-			return 0, 0, errs.Invalid("refund_amount_cents", "refund_amount_cents is negative; send zero or more.")
-		}
-		if oob < 0 {
-			return 0, 0, errs.Invalid("out_of_band_amount_cents", "out_of_band_amount_cents is negative; send zero or more.")
-		}
-		if allocated, aerr := domain.SumCents(refund, oob); aerr != nil || allocated != x {
-			return 0, 0, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-				"refund_amount_cents and out_of_band_amount_cents don't add up to this refund's %s; change them so they do.", amount(x)))
-		}
+// cardTakes checks that the card can take all of an unused credit refund's
+// cash. After a lost dispute it takes nothing: Stripe refuses the refund
+// (charge_disputed), and the operator says how the money goes back, since
+// choosing for them would record a payment nobody made. Otherwise it always
+// can. One payment pays a top-up in full, and cash is within the documents'
+// room, where every note counts whole; the card's room counts only a note's
+// card refund. Less left on the card means the records are wrong, so that is
+// not the operator's error.
+func cardTakes(cash int64, card cardRoom, inv domain.Invoice) error {
+	if card.lost {
+		return errs.Invalid("paid_out_of_band", fmt.Sprintf(
+			"The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; if you pay the %s back another way, send paid_out_of_band as true.",
+			moneyText(cash, inv.Currency)))
 	}
-	if card.lost && refund > 0 {
-		return 0, 0, errNothingMoreToTheCard(fmt.Sprintf(
-			"if you pay the %s back another way, send it as out_of_band_amount_cents.", amount(refund)))
+	if cash > card.refundable {
+		return fmt.Errorf("unused credit refund of top-up %s: the card has %d left for a refund of %d, less than the credit notes leave", inv.ID, card.refundable, cash)
 	}
-	if refund <= card.refundable {
-		return refund, oob, nil
-	}
-	switch {
-	case !inv.HasCardPayment():
-		return 0, 0, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-			"This top-up was not paid by card, so send the %s to out_of_band_amount_cents instead of refund_amount_cents.", amount(refund)))
-	case len(failedNotes) > 0 && refund <= card.refundable+failedCents:
-		return 0, 0, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-			"The card has %s left to refund, because %s until retried or marked as returned another way; send the rest of the %s to out_of_band_amount_cents.",
-			amount(card.refundable), failedRefundsStillCount(failedNotes), amount(refund)))
-	}
-	return 0, 0, errs.Invalid("refund_amount_cents", fmt.Sprintf(
-		"The card has %s left to refund after earlier refunds, including refunds made in Stripe; send the rest of the %s to out_of_band_amount_cents.",
-		amount(card.refundable), amount(refund)))
+	return nil
 }
 
 // unusedCreditRefundNote is the note an unused credit refund writes, not
-// numbered yet: credit taken back for cash, refund of it to the card and
-// oob paid back another way. cash is net plus the top-up's tax on it (split,
-// from noteTaxTx), since the top-up's price per credit includes its tax.
-func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, credit, cash, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem) {
+// numbered yet: credit taken back for cash, all of it to the card or all of it
+// paid back another way. cash is net plus the top-up's tax on it (split, from
+// noteTaxTx), since the top-up's price per credit includes its tax.
+func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, credit, cash int64, toCard bool) (domain.CreditNote, []domain.CreditNoteLineItem) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = unusedCreditRefundReason
@@ -1137,11 +1087,14 @@ func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, cr
 		TaxAmountCents:       split.tax,
 		TaxLines:             split.lines,
 		TotalCents:           cash,
-		RefundAmountCents:    refund,
-		OutOfBandAmountCents: oob,
 		CreditTakenBackCents: credit,
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,
+	}
+	if toCard {
+		header.RefundAmountCents = cash
+	} else {
+		header.OutOfBandAmountCents = cash
 	}
 	line := domain.CreditNoteLineItem{
 		Description:     "Refund for " + activity.FormatMoney(activity.Money{Cents: credit, Currency: inv.Currency}) + " of unused prepaid credit",
@@ -1150,15 +1103,6 @@ func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, cr
 		AmountCents:     cash,
 	}
 	return header, []domain.CreditNoteLineItem{line}
-}
-
-// failedRefundsStillCount names the notes whose failed card refunds still
-// count in the card cap: "the failed card refund on CN-000003 still counts".
-func failedRefundsStillCount(notes []string) string {
-	if len(notes) == 1 {
-		return "the failed card refund on " + notes[0] + " still counts"
-	}
-	return "the failed card refunds on " + strings.Join(notes, ", ") + " still count"
 }
 
 // paymentDisputesTx reads the disputes of the invoice's payment

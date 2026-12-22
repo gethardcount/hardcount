@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
@@ -237,7 +236,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // refunds and the refunds made in Stripe that no note holds
 // (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
 // says the bank won a dispute on the payment. An unused credit refund then
-// sends nothing to the card (unusedCreditRefundSplit, sendable); a path that
+// sends nothing to the card (cardTakes, sendable); a path that
 // records a refund already made (RecordStripeRefund, the operator's create) still
 // records it.
 type cardRoom struct {
@@ -253,15 +252,6 @@ func (c cardRoom) sendable() int64 {
 		return 0
 	}
 	return c.refundable
-}
-
-// errNothingMoreToTheCard refuses a refund a path would send to the card
-// after the bank won a dispute on the payment: Stripe refuses it
-// (charge_disputed), and the customer already has the money. instead says
-// what the operator does with the amount.
-func errNothingMoreToTheCard(instead string) error {
-	return errs.Invalid("refund_amount_cents",
-		"The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; "+instead)
 }
 
 // cardRoomTx reads the invoice's cardRoom on tx, leaving out the refund made

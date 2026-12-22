@@ -471,11 +471,10 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 		inv, pi := r.topup(t, 9000, 10000, 0)
 		r.dispute(t, "du_cap_part", pi, domain.DisputeLost, 3600, "usd")
 		_, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
-		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "refund_amount_cents" || !strings.Contains(err.Error(), "dispute") {
-			t.Fatalf("refund to the card after a loss: %v, want 422 on refund_amount_cents naming the dispute", err)
+		if !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "paid_out_of_band" || !strings.Contains(err.Error(), "dispute") {
+			t.Fatalf("refund to the card after a loss: %v, want 422 on paid_out_of_band naming the dispute", err)
 		}
-		oob := int64(5400)
-		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, OutOfBandAmountCents: &oob})
+		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, PaidOutOfBand: true})
 		if err != nil || cn.TotalCents != 5400 || cn.OutOfBandAmountCents != 5400 || cn.CreditTakenBackCents != 6000 {
 			t.Errorf("refund out of band: %+v, %v; want 54.00 out of band for 60.00 of credit", cn, err)
 		}
@@ -890,8 +889,7 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 		// documents leave 10.00.
 		r := newOutsideRig(t, "Room Linked")
 		inv, pi := r.topup(t, 10000, 10000, 0)
-		oob := int64(3000)
-		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 3000, OutOfBandAmountCents: &oob}); err != nil {
+		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 3000, PaidOutOfBand: true}); err != nil {
 			t.Fatalf("refund: %v", err)
 		}
 		dismiss(r, t, inv.ID, r.lateRefund(t, inv.ID, pi, 6000))
@@ -910,8 +908,7 @@ func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 			// where the documents leave 10.00.
 			r := newOutsideRig(t, "Room Recorded "+earlier)
 			inv, pi := r.topup(t, 10000, 10000, 0)
-			oob := int64(5000)
-			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000, OutOfBandAmountCents: &oob}); err != nil {
+			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000, PaidOutOfBand: true}); err != nil {
 				t.Fatalf("refund: %v", err)
 			}
 			if earlier == "dismissed" {
@@ -941,8 +938,7 @@ func TestUnusedCreditRefund_WaitsForAnUnrecordedLoss(t *testing.T) {
 	if d.CreditNoteID != "" {
 		t.Fatalf("loss recorded with note %s, want none", d.CreditNoteID)
 	}
-	oob := int64(9000)
-	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, OutOfBandAmountCents: &oob})
+	cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true, PaidOutOfBand: true})
 	if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "record-loss") {
 		t.Errorf("refund while the loss has no note: %+v, %v; want 409 naming record-loss", cn, err)
 	}
@@ -1112,7 +1108,7 @@ func TestRecordDisputeLoss_Refusals(t *testing.T) {
 		{"in another currency", func(t *testing.T) (string, string) {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			return inv.ID, lost(t, pi, "du_ref_eur", 9000, "eur")
-		}, false, errs.ErrInvalidState, "unused-credit/refund) with its money as out_of_band_amount_cents"},
+		}, false, errs.ErrInvalidState, "unused-credit/refund) with paid_out_of_band true"},
 		{"nothing left to record", func(t *testing.T) (string, string) {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.refund(t, inv.ID, pi, 9000, domain.StripeRefundSucceeded)
