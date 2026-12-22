@@ -193,10 +193,9 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 // The window this change opens: charger A is still inside its confirm when
 // A's failure is settled by its webhook, which frees A's hold. Charger B then
 // claims and stamps its own PaymentIntent. When A's confirm returns, A runs
-// the tail of its charge: it reports its decline, or stamps "processing", and
-// releases its hold. Each of those writes is guarded by something A read (the
-// counter its stamp returned, the hold value its claim wrote), so none of
-// them may touch B's attempt: the invoice stays unknown on B's PaymentIntent,
+// the tail of its charge: it reports its decline, or stamps "processing" or a
+// refusal, which also clears a hold. Each of those writes is guarded by the
+// counter A's stamp returned, so none of them may touch B's attempt: the invoice stays unknown on B's PaymentIntent,
 // under B's hold, with the counter where B's stamp left it.
 func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -266,8 +265,8 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, seqA, domain.PaymentProcessing, "pi_A", ""); err != nil || applied {
 		t.Fatalf("A's processing stamp: applied=%v err=%v, want it refused", applied, err)
 	}
-	if err := store.ReleaseChargeHold(ctx, tenantID, inv.ID, h1); err != nil {
-		t.Fatalf("A's release: %v", err)
+	if _, applied, err := store.StampChargeOutcome(ctx, tenantID, inv.ID, seqA, domain.PaymentFailed, "", "refused"); err != nil || applied {
+		t.Fatalf("A's refusal stamp: applied=%v err=%v, want it refused", applied, err)
 	}
 
 	got, err := store.Get(ctx, tenantID, inv.ID)

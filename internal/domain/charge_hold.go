@@ -30,6 +30,9 @@ import (
 //   - marking it failed, only when it was in flight (unknown or processing)
 //     on that PaymentIntent: no claim admits an in-flight invoice, so that
 //     hold is the attempt's own;
+//   - marking it failed because Stripe refused the charge itself, under the
+//     charge counter the attempt read: a claim that takes an ended hold moves
+//     the counter;
 //   - ending an unknown attempt whose PaymentIntent took nothing
 //     (EndAttemptWithoutPayment), which also moves the charge counter;
 //   - a void, which is refused while a hold is live.

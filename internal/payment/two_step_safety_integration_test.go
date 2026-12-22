@@ -284,11 +284,47 @@ func TestTwoStep_CreateKeyRefused_HoldReleased(t *testing.T) {
 	}
 }
 
+// Once Stripe has answered no, the charge is over and the write that records
+// the answer frees its hold: the operator can void the invoice at once. A
+// refusal is recorded even when the caller's deadline ended as Stripe
+// answered.
+func TestTwoStep_StripeAnsweredNo_VoidGoesThroughAtOnce(t *testing.T) {
+	t.Run("the create is refused as the caller's deadline ends", func(t *testing.T) {
+		r := newChargeRig(t, "TS Refused Then Void")
+		ctx, cancel := context.WithCancel(r.ctx)
+		defer cancel()
+		r.rewire(&createFailer{fakeStripe: r.fake, onFail: cancel, err: &PaymentError{Message: "No such customer"}})
+		inv := r.seed("INV-TS-REFUSED")
+		if _, err := r.chargeAs(ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
+			t.Fatal("want the refusal")
+		}
+		if got := r.get(inv.ID); got.PaymentStatus != domain.PaymentFailed || got.LastPaymentError != "No such customer" {
+			t.Fatalf("invoice %s (%q), want failed with Stripe's reason", got.PaymentStatus, got.LastPaymentError)
+		}
+		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+			t.Fatalf("void: %v", err)
+		}
+	})
+	t.Run("the card is declined", func(t *testing.T) {
+		r := newChargeRig(t, "TS Declined Then Void")
+		inv := r.seed("INV-TS-DECLINED")
+		r.fake.queueConfirm(fakeMode{kind: fakeDecline})
+		if _, err := r.chargeAs(r.ctx, autoCharge, inv.ID, "pm_card_1"); err == nil {
+			t.Fatal("want the decline")
+		}
+		if _, err := r.invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
+			t.Fatalf("void: %v", err)
+		}
+	})
+}
+
 // createFailer is the rig's fake Stripe with a create that fails once.
+// onFail, when set, runs as it fails.
 type createFailer struct {
 	*fakeStripe
-	mu  sync.Mutex
-	err error
+	mu     sync.Mutex
+	err    error
+	onFail func()
 }
 
 func (c *createFailer) CreateUnconfirmedPaymentIntent(ctx context.Context, p PaymentIntentParams) (PaymentIntentResult, error) {
@@ -297,6 +333,9 @@ func (c *createFailer) CreateUnconfirmedPaymentIntent(ctx context.Context, p Pay
 	c.err = nil
 	c.mu.Unlock()
 	if err != nil {
+		if c.onFail != nil {
+			c.onFail()
+		}
 		return PaymentIntentResult{}, err
 	}
 	return c.fakeStripe.CreateUnconfirmedPaymentIntent(ctx, p)

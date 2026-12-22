@@ -638,6 +638,11 @@ func errTopupFinalize() error {
 // too (EndUnstampedAttempt, EndAttemptWithoutPayment), so that attempt's own
 // late stamp is refused.
 //
+// A refusal's stamp also clears the charge hold, in the same write: Stripe has
+// answered, so the attempt is over. The hold it clears is the attempt's own.
+// A claim that takes an ended hold moves the seq, so a late stamp is refused
+// and leaves the next owner's hold alone.
+//
 // Writes that do not record an outcome leave the seq alone and so do not
 // block the stamp: a void that lands mid-charge still gets it, and on that
 // row it is the reconciler's only handle on a PaymentIntent that may have
@@ -671,7 +676,8 @@ func (s *PostgresStore) StampChargeOutcome(ctx context.Context, tenantID, id str
 	return s.updateOrReread(ctx, tenantID, id, `
 		UPDATE invoices SET payment_status = $1, stripe_payment_intent_id = $2,
 			last_payment_error = $3, updated_at = $4,
-			charge_attempt_seq = charge_attempt_seq + 1
+			charge_attempt_seq = charge_attempt_seq + 1,
+			auto_charge_claimed_until = CASE WHEN $1 = 'failed' THEN NULL ELSE auto_charge_claimed_until END
 		WHERE id = $5 AND charge_attempt_seq = $6
 		RETURNING `+invCols,
 		paymentStatus, postgres.NullableString(stripePaymentIntentID),
@@ -2492,8 +2498,8 @@ func (s *PostgresStore) ChargeClaimStateOf(ctx context.Context, tenantID, id str
 // Owners call it on paths that can have taken no money (credit-apply
 // failure, no payment method, a settle that needed no charge, the charge's
 // re-check refusing, unreadable credentials, a 429 or a
-// refused key on the create), and after a decline. A settled charge needs no
-// call: its paid write (markPaidLockedTx) clears the hold. An unclear outcome
+// refused key on the create). A recorded outcome needs no call: the write
+// that records a payment, a decline or a refusal clears the hold. An unclear outcome
 // of the confirm (timeout, unknown, 429) never releases: the confirm may be
 // running at Stripe, and the unknown sweep leaves the invoice alone until the
 // hold has ended. No updated_at write (see ClaimAutoCollect).
@@ -2541,14 +2547,10 @@ func (s *PostgresStore) ReleaseChargeHold(ctx context.Context, tenantID, id stri
 // Both prevent the harm this write must avoid: ending an attempt that is not
 // the caller's.
 //
-// When the UPDATE applies to nothing, only the caller's own hold is cleared,
-// if it is still the caller's (ReleaseChargeHold). When a write fails, the
-// error is returned and the hold stays, unless the failure hid a commit that
-// applied. The hold then ends on its own, and the next claim moves the
-// counter (claimChargeHold). A failed write does not fall back to
-// ReleaseChargeHold: the counter would stay, and the next charge would send
-// the old key at once. Like ReleaseChargeHold, it runs to completion after
-// the caller's context has ended.
+// When the UPDATE applies to nothing or fails, the hold stays and ends on its
+// own, at most 5 minutes after its claim, and the next claim moves the
+// counter (claimChargeHold). Like ReleaseChargeHold, it runs to completion
+// after the caller's context has ended.
 func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error {
 	if !hold.Held() {
 		return nil
@@ -2560,25 +2562,14 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 		return err
 	}
 	defer postgres.Rollback(tx)
-	res, err := tx.ExecContext(clearCtx, `
+	if _, err := tx.ExecContext(clearCtx, `
 		UPDATE invoices
 		SET auto_charge_claimed_until = NULL, charge_attempt_seq = charge_attempt_seq + 1
 		WHERE id = $1 AND auto_charge_claimed_until = $2 AND charge_attempt_seq = $3
-	`, id, hold.Until, attemptSeq)
-	if err != nil {
-		return err // the hold stays and ends on its own
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	`, id, hold.Until, attemptSeq); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if n == 1 {
-		return nil
-	}
-	return s.ReleaseChargeHold(ctx, tenantID, id, hold)
+	return tx.Commit()
 }
 
 // ChargeHeldTx reports whether the invoice's hold is live (ADR-127). The

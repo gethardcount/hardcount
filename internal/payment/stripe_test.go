@@ -123,8 +123,9 @@ type mockInvoiceUpdater struct {
 	// chargeAttempts records every ADR-102 attempt-fact write (chokepoint
 	// insert + settle-path upserts), in call order.
 	chargeAttempts []domain.InvoiceChargeAttempt
-	// holdReleases records each invoice whose hold the charge freed
-	// (ReleaseChargeHold or EndUnstampedAttempt).
+	// holdReleases records each invoice whose hold the charge freed, by
+	// ReleaseChargeHold, by EndUnstampedAttempt or in the write that recorded
+	// a decline or a refusal.
 	holdReleases []string
 	// confirms counts the charge's re-checks; confirmRefused makes them
 	// answer "no longer yours" (ADR-127).
@@ -193,6 +194,9 @@ func (m *mockInvoiceUpdater) StampChargeOutcome(ctx context.Context, tenantID, i
 	inv.ChargeAttemptSeq++
 	inv.UpdatedAt = clock.Now(ctx)
 	m.invoices[id] = inv
+	if ps == domain.PaymentFailed {
+		m.holdReleases = append(m.holdReleases, id) // the store clears the hold in this write
+	}
 	if piID != "" {
 		m.byPI[piID] = id
 	}
@@ -429,6 +433,9 @@ func (m *mockInvoiceUpdater) MarkPaymentFailedReportingTransition(_ context.Cont
 	alreadyRecorded := inv.PaymentStatus == domain.PaymentFailed && inv.StripePaymentIntentID == piID
 	if !alreadyRecorded {
 		inv.ChargeAttemptSeq++
+	}
+	if (inv.PaymentStatus == domain.PaymentUnknown || inv.PaymentStatus == domain.PaymentProcessing) && inv.StripePaymentIntentID == piID {
+		m.holdReleases = append(m.holdReleases, id) // the store clears the hold in this write
 	}
 	inv.PaymentStatus = domain.PaymentFailed
 	inv.StripePaymentIntentID = piID

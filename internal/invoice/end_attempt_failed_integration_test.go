@@ -62,13 +62,10 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 				t.Fatalf("decline: recorded=%v err=%v", res.Recorded, err)
 			}
 		}},
-		{"Stripe refused the charge outright", "INV-EAF-REFUSED", func(t *testing.T, id string, hold domain.ChargeHold) {
-			// As the engine does: stamp the refusal, free its hold, and
-			// take the invoice out of the queue.
+		{"Stripe refused the charge outright", "INV-EAF-REFUSED", func(t *testing.T, id string, _ domain.ChargeHold) {
+			// As the engine does: stamp the refusal, which frees its hold,
+			// and take the invoice out of the queue.
 			stamp(t, id, domain.PaymentFailed, "", "No such customer")
-			if err := store.ReleaseChargeHold(ctx, tenantID, id, hold); err != nil {
-				t.Fatalf("release the hold: %v", err)
-			}
 			if err := store.SetAutoChargePending(ctx, tenantID, id, false); err != nil {
 				t.Fatalf("leave the queue: %v", err)
 			}
