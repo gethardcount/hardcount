@@ -78,7 +78,7 @@ func postSpend(t *testing.T, h *Handler, payloads ...StandardLoggingPayload) (in
 
 func postSpendWithCtx(t *testing.T, h *Handler, ctx context.Context, tenantID string, payloads ...StandardLoggingPayload) (int, string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"events": payloads})
+	body, _ := json.Marshal(payloads)
 	req := httptest.NewRequest(http.MethodPost, "/spend", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(auth.WithTenantID(ctx, tenantID))
@@ -99,7 +99,7 @@ var errInfra = errors.New("dial tcp 127.0.0.1:5432: connect: connection refused"
 func TestSpend_StoreUnavailableIs503(t *testing.T) {
 	ing := &fakeIngester{errs: []error{errInfra, nil}}
 	h := New(fakeCustomers{}, fakeMeters{}, ing)
-	payload, _ := json.Marshal(map[string]any{"events": []StandardLoggingPayload{spendPayload("a"), spendPayload("b")}})
+	payload, _ := json.Marshal([]StandardLoggingPayload{spendPayload("a"), spendPayload("b")})
 	req := httptest.NewRequest(http.MethodPost, "/spend", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

@@ -71,7 +71,7 @@ alerting tier: what should page someone, and what is only informational.
 | `hardcount_auth_login_total{outcome="throttled"}` | rate > 0 for 15m | Someone keeps guessing dashboard passwords, or `TRUST_PROXY` is wrong. See [Sign-in throttled](sign-in-throttled.md) |
 | `hardcount_auth_login_total{outcome="error"}` | any increase | Sign-in failed on the server side, usually the database. Everyone is refused while it lasts |
 | `increase(hardcount_usage_unpriced_quantity_total{mode="live"}[1d])` | > 0 | Some usage matched no price, and an invoice was built without it. The WARN `usage matched no price of its plan — not billed` names the meter's id and event name. That usage is not billed unless you bill it. See [Usage with no price](usage-with-no-price.md) |
-| `increase(hardcount_usage_unbilled_total{reason="after_close"}[1d])` by `origin` | > 0 | Usage arrived after its period's invoice was built: stored, billed on no invoice unless you bill it. A WARN line names each event. See [Invoice timing and late usage](invoice-timing-late-usage.md) |
+| `increase(hardcount_usage_unbilled_total{reason="after_close"}[1d])` | > 0 | Usage arrived after its period's invoice was built: stored, billed on no invoice unless you bill it. A WARN line names each event. See [Invoice timing and late usage](invoice-timing-late-usage.md) |
 | `increase(hardcount_usage_unbilled_total{reason=~"no_price\|not_on_plan\|outside_subscription"}[1d])` by `reason` | > 0 | Usage was stored, and when it arrived Hardcount found a reason it is not billed: no price takes it (`no_price`), its meter is not on the plan (`not_on_plan`), or no subscription covered it (`outside_subscription`). The answer that wrote each event says which. See [Usage with no price](usage-with-no-price.md) |
 
 Notes on three rows:
@@ -116,13 +116,6 @@ Notes on three rows:
   falling), or a tick stuck but still renewing.
   Follow Check in [A background job is stuck](background-job-stuck.md#check)
   before restarting anything
-- `hardcount_usage_late_event_total{origin}`: usage events, other than
-  backfills, whose time was more than 24 hours before the current time when
-  they arrived (`origin` is always `api`). An API event is counted
-  when it is checked, before the write; a LiteLLM event after its call is
-  written. Either way a resend counts again. It does not say an
-  event was left off an invoice:
-  `hardcount_usage_unbilled_total{reason="after_close"}` does
 - `hardcount_usage_events_ingested_total`: usage ingest rate
 - `hardcount_billing_cycle_duration_seconds`: cycle latency
 - `hardcount_credit_operations_total`: credit ledger activity

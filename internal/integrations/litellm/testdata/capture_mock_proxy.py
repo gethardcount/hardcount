@@ -208,7 +208,7 @@ class Capture(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("content-length", 0))
         data = json.loads(self.rfile.read(n))
-        records = data if isinstance(data, list) else data.get("events", [data])
+        records = data if isinstance(data, list) else [data]
         first = not batches
         batches.append({"answer": 503 if first else 200, "records": records})
         self.send_response(503 if first else 200)

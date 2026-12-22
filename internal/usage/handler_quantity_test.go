@@ -37,7 +37,7 @@ func quantityBody(raw, key string) string {
 		`"idempotency_key":"` + key + `","timestamp":"2026-01-02T03:04:05Z"}`
 }
 
-// quantityDoors are the three public ingest doors. A batch wraps the event
+// quantityDoors are the two public ingest doors. A batch wraps the event
 // in an array.
 func quantityDoors(t *testing.T, h *Handler) map[string]func(body string) (int, string) {
 	return map[string]func(string) (int, string){
@@ -47,10 +47,6 @@ func quantityDoors(t *testing.T, h *Handler) map[string]func(body string) (int, 
 		},
 		"batch": func(b string) (int, string) {
 			rr := usageReq(t, h.batchIngest, "["+b+"]")
-			return rr.Code, rr.Body.String()
-		},
-		"backfill": func(b string) (int, string) {
-			rr := usageReq(t, h.Backfill, b)
 			return rr.Code, rr.Body.String()
 		},
 	}
@@ -123,7 +119,7 @@ func TestUsageIngest_QuantityAcceptedAsTheSpecSays(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: bad fixture: %v", name, err)
 		}
-		for _, door := range []string{"single", "backfill"} {
+		for _, door := range []string{"single"} {
 			t.Run(door+"/"+name, func(t *testing.T) {
 				store := newMemStore()
 				h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})
@@ -209,7 +205,7 @@ func TestUsageIngest_EmptyPropertiesIsAccepted(t *testing.T) {
 		`"properties": { } `,
 		`"properties":{},"dimensions":{"model":"gpt-4o"}`,
 	} {
-		for _, door := range []string{"single", "backfill", "batch"} {
+		for _, door := range []string{"single", "batch"} {
 			t.Run(door+"/"+extra, func(t *testing.T) {
 				store := newMemStore()
 				h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})
@@ -258,7 +254,7 @@ func TestUsageIngest_DimensionsStored(t *testing.T) {
 // case here goes red.
 func TestUsageIngest_ZeroIsStoredAsPlainZero(t *testing.T) {
 	for _, raw := range []string{`0e9999999`, `"0e9999999"`, `-0e9999999`, `"0e-9999999"`, `0.000`} {
-		for _, door := range []string{"single", "batch", "backfill"} {
+		for _, door := range []string{"single", "batch"} {
 			t.Run(door+"/"+raw, func(t *testing.T) {
 				store := newMemStore()
 				h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})

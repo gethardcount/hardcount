@@ -61,8 +61,8 @@ func TestBatchIngest_KeepsTheBoundInstantForEveryEvent(t *testing.T) {
 
 // Every entry checks the event before it binds its time: an invalid event is
 // refused as invalid, with no clock read. Besides a missing meter, the rows a
-// real caller can reach (its handler resolves the meter first): a backfill
-// with bad dimensions or a quantity of 13 decimal places.
+// real caller can reach (its handler resolves the meter first): a single
+// event with bad dimensions or a quantity of 13 decimal places.
 func TestUsage_AnInvalidEventIsRefusedBeforeItsClockIsRead(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Hour)
 	for _, c := range []struct {
@@ -80,21 +80,17 @@ func TestUsage_AnInvalidEventIsRefusedBeforeItsClockIsRead(t *testing.T) {
 			}
 			return batchErrs[0]
 		}},
-		{"backfill", func(s *Service) error {
-			_, err := s.Backfill(testMode(), "t1", IngestInput{CustomerID: "cus_1", Quantity: dec(1), Timestamp: &past})
-			return err
-		}},
 		{"a LiteLLM call", func(s *Service) error {
 			_, err := s.IngestCall(testMode(), "t1", CallInput{CustomerID: "cus_1", Events: []CallEvent{{Quantity: dec(1), IdempotencyKey: "c:input"}}})
 			return err
 		}},
-		{"backfill, bad dimensions", func(s *Service) error {
-			_, err := s.Backfill(testMode(), "t1", IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &past,
+		{"single, bad dimensions", func(s *Service) error {
+			_, err := s.Ingest(testMode(), "t1", IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1), Timestamp: &past,
 				Dimensions: map[string]any{"model": map[string]any{"nested": "object"}}})
 			return err
 		}},
-		{"backfill, a quantity of 13 decimal places", func(s *Service) error {
-			_, err := s.Backfill(testMode(), "t1", IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: decimal.RequireFromString("1.0000000000001"), Timestamp: &past})
+		{"single, a quantity of 13 decimal places", func(s *Service) error {
+			_, err := s.Ingest(testMode(), "t1", IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: decimal.RequireFromString("1.0000000000001"), Timestamp: &past})
 			return err
 		}},
 	} {

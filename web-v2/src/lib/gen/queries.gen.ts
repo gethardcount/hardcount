@@ -44,7 +44,6 @@ import type {
   AttachStripeRefundToCreditNoteBody,
   AuditLogFilters,
   AuthenticationUnavailableResponse,
-  BackfillUsageEventBody,
   BodyNotAllowedResponse,
   BootstrapBody,
   BootstrapResult,
@@ -109,7 +108,6 @@ import type {
   GetWhoami200,
   GrantCreditsBody,
   HostedInvoice,
-  IngestLitellmSpendBody,
   InstantiateRecipeBody,
   InvalidBodyResponse,
   InvalidPageResponse,
@@ -170,6 +168,7 @@ import type {
   ListWebhookEventDeliveries200,
   ListWebhookEvents200,
   ListWebhookEventsParams,
+  LitellmSpendLog,
   LitellmSpendResult,
   Login200,
   LoginBody,
@@ -6303,8 +6302,8 @@ export const getListUsageEventsUrl = (params?: ListUsageEventsParams,) => {
 /**
  * Lists the usage events of this account and mode, newest first by
  * `timestamp`. The filters combine; `total` counts every matching
- * event. The rows carry no `origin` and no `billing_status`. Needs a
- * secret key; a usage-only key cannot call it.
+ * event. The rows carry no `billing_status`. Needs a secret key; a
+ * usage-only key cannot call it.
  * @summary List usage events
  */
 export const listUsageEvents = async (params?: ListUsageEventsParams, options?: RequestInit): Promise<ListUsageEvents200> => {
@@ -6483,97 +6482,6 @@ export const useCreateUsageEventBatch = <TError = Error | UnauthorizedResponse |
         TContext
       > => {
       return useMutation(getCreateUsageEventBatchMutationOptions(options), queryClient);
-    }
-
-export const getBackfillUsageEventUrl = () => {
-
-
-
-
-  return `/v1/usage-events/backfill`
-}
-
-/**
- * Records one usage event with a past timestamp. Same body as
- * `POST /v1/usage-events`, but `timestamp` is required and must not be
- * in the future. The event is marked `origin: backfill` and an
- * audit log entry is written.
- *
- * The event counts toward the billing period its timestamp falls in
- * only if that period's invoice has not been built yet. An event for
- * an already-invoiced period is stored, but that invoice does not
- * bill it; to charge for it, take it from the customer's credit (`POST /v1/credits/adjust`) or put it on an invoice you make. Its 201 carries
- * the `billing_status` Hardcount found (see the `billing_status`
- * field): `after_close` while the subscription that invoiced the
- * period is active, and `outside_subscription` once it has ended. If
- * the customer's active subscription has a billing period that holds
- * the event's time and is not invoiced yet, that period decides the
- * status instead.
- *
- * Uses the same idempotency keys as `POST /v1/usage-events` and the
- * batch route: a repeated `idempotency_key` returns 200 with the
- * original event and an `Idempotent-Replayed: true` header, and writes
- * nothing. Needs a secret key: a usage-only key cannot backfill.
- * @summary Backfill a past usage event
- */
-export const backfillUsageEvent = async (backfillUsageEventBody: BackfillUsageEventBody, options?: RequestInit): Promise<UsageEvent> => {
-
-  return orvalClient<UsageEvent>(getBackfillUsageEventUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(backfillUsageEventBody)
-  }
-);}
-
-
-
-
-
-export const getBackfillUsageEventMutationOptions = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof backfillUsageEvent>>, TError,{data: BackfillUsageEventBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof backfillUsageEvent>>, TError,{data: BackfillUsageEventBody}, TContext> => {
-
-const mutationKey = ['backfillUsageEvent'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof backfillUsageEvent>>, {data: BackfillUsageEventBody}> = (props) => {
-          const {data} = props ?? {};
-
-          return  backfillUsageEvent(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type BackfillUsageEventMutationResult = NonNullable<Awaited<ReturnType<typeof backfillUsageEvent>>>
-    export type BackfillUsageEventMutationBody = BackfillUsageEventBody
-    export type BackfillUsageEventMutationError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Backfill a past usage event
- */
-export const useBackfillUsageEvent = <TError = Error | UnauthorizedResponse | ForbiddenResponse | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof backfillUsageEvent>>, TError,{data: BackfillUsageEventBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof backfillUsageEvent>>,
-        TError,
-        {data: BackfillUsageEventBody},
-        TContext
-      > => {
-      return useMutation(getBackfillUsageEventMutationOptions(options), queryClient);
     }
 
 export const getAggregateUsageEventsUrl = (params?: AggregateUsageEventsParams,) => {
@@ -12382,7 +12290,7 @@ export const getExportUsageEventsCsvUrl = (params: ExportUsageEventsCsvParams,) 
  * up to two hours more when the window holds clock changes.
  * `customer_id`, `meter_id` and `dimensions` narrow it like the event
  * list. Columns: id, customer_id, meter_id, quantity, timestamp,
- * idempotency_key, origin, dimensions_json, provider_cost_cents
+ * idempotency_key, dimensions_json, provider_cost_cents
  * (what the event cost you at your provider, in US cents as a
  * decimal; empty when unknown), provider_cost_source.
  *
@@ -12966,8 +12874,8 @@ export const getIngestLitellmSpendUrl = () => {
  * each of LiteLLM's log formats: a JSON array of records
  * (`log_format: json_array`, the default), records one a line
  * (`log_format: ndjson`, any number of them), or one record
- * (`log_format: single`). It also takes `{"events": [...]}`. LiteLLM
- * sends every format with `Content-Type: application/json`; the route
+ * (`log_format: single`). Records wrapped in `{"events": [...]}` are
+ * refused with 400. LiteLLM sends every format with `Content-Type: application/json`; the route
  * reads the body the same way whatever the `Content-Type`. The body is
  * read one record at a time, up to 32 MB. Each record with token
  * counts becomes usage events on the `tokens` meter, one per
@@ -13006,14 +12914,14 @@ export const getIngestLitellmSpendUrl = () => {
  * else. A secret key works too.
  * @summary Receive LiteLLM spend logs
  */
-export const ingestLitellmSpend = async (ingestLitellmSpendBody: IngestLitellmSpendBody, options?: RequestInit): Promise<LitellmSpendResult> => {
+export const ingestLitellmSpend = async (litellmSpendLogLitellmSpendLog: LitellmSpendLog | LitellmSpendLog[], options?: RequestInit): Promise<LitellmSpendResult> => {
 
   return orvalClient<LitellmSpendResult>(getIngestLitellmSpendUrl(),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(ingestLitellmSpendBody)
+    body: JSON.stringify(litellmSpendLogLitellmSpendLog)
   }
 );}
 
@@ -13022,8 +12930,8 @@ export const ingestLitellmSpend = async (ingestLitellmSpendBody: IngestLitellmSp
 
 
 export const getIngestLitellmSpendMutationOptions = <TError = Error | UnauthorizedResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: IngestLitellmSpendBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: IngestLitellmSpendBody}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: LitellmSpendLog | LitellmSpendLog[]}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: LitellmSpendLog | LitellmSpendLog[]}, TContext> => {
 
 const mutationKey = ['ingestLitellmSpend'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -13035,7 +12943,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ingestLitellmSpend>>, {data: IngestLitellmSpendBody}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ingestLitellmSpend>>, {data: LitellmSpendLog | LitellmSpendLog[]}> = (props) => {
           const {data} = props ?? {};
 
           return  ingestLitellmSpend(data,requestOptions)
@@ -13049,18 +12957,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type IngestLitellmSpendMutationResult = NonNullable<Awaited<ReturnType<typeof ingestLitellmSpend>>>
-    export type IngestLitellmSpendMutationBody = IngestLitellmSpendBody
+    export type IngestLitellmSpendMutationBody = LitellmSpendLog | LitellmSpendLog[]
     export type IngestLitellmSpendMutationError = Error | UnauthorizedResponse | RateLimitedResponse
 
     /**
  * @summary Receive LiteLLM spend logs
  */
 export const useIngestLitellmSpend = <TError = Error | UnauthorizedResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: IngestLitellmSpendBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ingestLitellmSpend>>, TError,{data: LitellmSpendLog | LitellmSpendLog[]}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof ingestLitellmSpend>>,
         TError,
-        {data: IngestLitellmSpendBody},
+        {data: LitellmSpendLog | LitellmSpendLog[]},
         TContext
       > => {
       return useMutation(getIngestLitellmSpendMutationOptions(options), queryClient);

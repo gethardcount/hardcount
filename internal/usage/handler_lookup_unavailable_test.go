@@ -49,9 +49,8 @@ func ingestDoors(h *Handler) map[string]struct {
 		fn   func(http.ResponseWriter, *http.Request)
 		body string
 	}{
-		"single":   {h.ingest, lookupEvent},
-		"batch":    {h.batchIngest, "[" + lookupEvent + "]"},
-		"backfill": {h.Backfill, lookupEvent},
+		"single": {h.ingest, lookupEvent},
+		"batch":  {h.batchIngest, "[" + lookupEvent + "]"},
 	}
 }
 

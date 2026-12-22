@@ -57,8 +57,8 @@ switches it.
 | Secret | `secret` | Every route of one account, in the key's mode, except the few only a dashboard session can call (below) |
 | Usage only | `ingest` | `POST /v1/usage-events`, `POST /v1/usage-events/batch`, `POST /v1/integrations/litellm/spend`, `GET /v1/gate`, `GET /v1/credits/balance/{customer_id}/live` and `GET /v1/whoami` |
 
-A usage-only key cannot backfill past usage, read usage,
-read customers, read the credit balance other than the live one
+A usage-only key cannot read usage, read customers, read the credit balance
+other than the live one
 ([Stop usage when credit runs out](../stop-usage-when-credit-runs-out.md)),
 or send a negative `quantity` (a correction). Do those with a secret key.
 

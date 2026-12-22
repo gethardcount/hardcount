@@ -29,9 +29,9 @@ Watch `WriteIOPS` return to baseline.
 ## Fix
 
 This happens after a load of tens of millions of past events at once, which
-means a direct load into the database. The backfill API,
-`POST /v1/usage-events/backfill`, takes one event per request. If you then need p99 under 10 ms right away, wait for
-`WriteIOPS` to return to baseline first.
+means a direct load into the database. The API takes at most 1000 events per
+request (`POST /v1/usage-events/batch`). If you then need p99 under 10 ms
+right away, wait for `WriteIOPS` to return to baseline first.
 Or schedule large backfills off-peak.
 
 ## Verify

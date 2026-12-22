@@ -230,8 +230,8 @@ func (s *Server) routes() chi.Router {
 	// serves with its 404 or 405 (noRoute), so a group's steps and handlers run
 	// only for a listed route the caller may call. chi matches a static path
 	// segment before a parameter, whatever the order of the mounts below, so
-	// /usage-events/backfill, /invoices/create_preview
-	// and /settings/stripe each win over their sibling.
+	// /invoices/create_preview and /settings/stripe each win over their
+	// sibling.
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(mw.CSRFGuard(allowedOrigins))
 		r.Use(session.RequireCaller(s.sessionSvc, s.authSvc))
@@ -256,7 +256,6 @@ func (s *Server) routes() chi.Router {
 			r.Use(refuseUnknownQuery)
 			r.Use(mw.Timeout(requestTimeout))
 			r.Use(requestTime)
-			r.Post("/usage-events/backfill", s.usageH.Backfill)
 			r.Mount("/usage-events", s.usageH.Routes())
 			r.Mount("/integrations/litellm", litellm.New(s.customerStore, s.pricingSvc, s.usageSvc).Routes())
 		})

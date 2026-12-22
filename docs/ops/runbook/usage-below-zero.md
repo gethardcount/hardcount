@@ -111,8 +111,8 @@ The event copies a correction's customer, meter, labels and time, so it
 falls in the same period and the same price. For a credit, copy the
 price's newest correction: the first one the Check's event list shows for
 it. Its idempotency key comes from that correction's `id`, so a second
-send stores nothing new. The backfill call takes an event for a period
-already invoiced.
+send stores nothing new. Hardcount takes an event for a period already
+invoiced.
 
 ```bash
 EXTERNAL_ID=<the customer's external_id>; EVENT_NAME=<the meter's event_name>
@@ -121,7 +121,7 @@ QUANTITY=<the quantity, without a minus>
 jq -n --arg c "$EXTERNAL_ID" --arg e "$EVENT_NAME" --arg t "$TIMESTAMP" --arg k "below-zero-$ID" \
   --argjson q "$QUANTITY" --argjson d "$DIMENSIONS" \
   '{external_customer_id: $c, event_name: $e, quantity: $q, timestamp: $t, dimensions: $d, idempotency_key: $k}' \
-  | curl -sS -X POST "$API/v1/usage-events/backfill" -H "Authorization: Bearer $KEY" \
+  | curl -sS -X POST "$API/v1/usage-events" -H "Authorization: Bearer $KEY" \
     -H "Content-Type: application/json" -d @- | jq '{id, quantity, timestamp}'
 ```
 

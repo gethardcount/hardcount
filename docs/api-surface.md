@@ -93,9 +93,8 @@ header with the seconds to wait. Every limit and header:
 
 | Method | Path | What it does |
 |---|---|---|
-| `POST` | `/v1/usage-events` | Send one usage event, with dimensions (labels) and a decimal value |
+| `POST` | `/v1/usage-events` | Send one usage event, with dimensions (labels) and a decimal value. Its `timestamp` can be any past time |
 | `POST` | `/v1/usage-events/batch` | Send up to 1000 events in one call |
-| `POST` | `/v1/usage-events/backfill` | Send one past event (`timestamp` required) |
 | `GET` | `/v1/usage/unpriced` | Usage of the last 30 days that no price bills, one line per plan, meter and labels |
 | `GET` | `/v1/customers/{id}/usage` | A customer's usage for the period, grouped by dimension |
 
@@ -298,14 +297,14 @@ so the last two cases can cover every event of the request they fit.
 
 Where it is sent:
 
-- The single and backfill 201 carry it. `POST /v1/usage-events/batch`
+- The 201 of `POST /v1/usage-events` carries it. `POST /v1/usage-events/batch`
   returns `results[i]` for each event, in the order sent: `status`
   (`ingested` or `deduplicated`) and `billing_status`, plus a count of
   each status.
 - The LiteLLM answer counts each status, by the same rules as
   `billing_status`.
-- A replay of the single or backfill call answers the `billing_status`
-  stored when the event was first written. An event stored by a release
+- A replay of one event answers the `billing_status` stored when the event
+  was first written. An event stored by a release
   before this one has none. A deduplicated batch row and a read never
   carry it.
 
@@ -320,11 +319,9 @@ An event counts toward the billing period its `timestamp` falls in.
   An event that arrives before the invoice is built is on it.
 - After that, the invoice does not change. A later event for that period is
   stored, but it is not added to that invoice or to any later one. The
-  answer says so: `billing_status: "after_close"` on the event's 201
-  (single and backfill), and an `after_close` count on a batch or a
-  LiteLLM delivery. A replay of the single or backfill call carries it too.
-  What no `billing_status`
-  means is [above](#what-hardcount-found-when-the-event-arrived).
+  answer says so: `billing_status: "after_close"` on the event's 201,
+  and an `after_close` count on a batch or a LiteLLM delivery. A replay of one
+  event carries it too. What no `billing_status` means is [above](#what-hardcount-found-when-the-event-arrived).
 - To charge for it, take it from the customer's credit:
   `POST /v1/credits/adjust` with a negative `amount_cents`, which appears
   on no invoice. Or make an invoice: `POST /v1/invoices` with a line, then
@@ -337,16 +334,13 @@ An event counts toward the billing period its `timestamp` falls in.
   - a move or end of a customer's plan, and an archive;
   - `retry-billing`.
 
-The metric `hardcount_usage_unbilled_total{reason, origin}` counts the events
+The metric `hardcount_usage_unbilled_total{reason}` counts the events
 answered with each `billing_status` (`reason="after_close"` for late usage).
 Usage on a canceled subscription is answered `outside_subscription`, not
 `after_close`, or `not_on_plan` when another subscription's open period
 holds that time without pricing the meter. An event before a
 subscription's current period is `after_close` whatever plan it is on now:
-adding a price to a plan never bills it. `hardcount_usage_late_event_total`
-counts events, not sent through the backfill route, whose `timestamp` is
-more than 24 hours older than their arrival. It does not say whether an
-event missed an invoice.
+adding a price to a plan never bills it.
 
 ## Errors
 

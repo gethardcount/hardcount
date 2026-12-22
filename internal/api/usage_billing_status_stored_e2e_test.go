@@ -64,11 +64,11 @@ func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 	at := lagP0.AddDate(0, 0, 4)
 	a, b := map[string]any{"model": "a"}, map[string]any{"model": "b"}
 
-	// The single and backfill doors.
+	// The single door.
 	wantStatus(t, "single, no price", r.postLabelled("calls", "s-no-price", at, at, 1, b), "no_price")
 	wantStatus(t, "single, priced", r.postLabelled("calls", "s-priced", at, at, 1, a), "")
-	out := r.postEvent("/v1/usage-events/backfill", "tokens", "bf-not-on-plan", at, at.Add(time.Hour), 1, http.StatusCreated)
-	wantStatus(t, "backfill, meter not on the plan", out, "not_on_plan")
+	out := r.postEvent("/v1/usage-events", "tokens", "s-not-on-plan", at, at.Add(time.Hour), 1, http.StatusCreated)
+	wantStatus(t, "single, meter not on the plan", out, "not_on_plan")
 
 	// The batch door.
 	noSub := r.labelled("calls", "b-outside", at, 1, a)
@@ -91,12 +91,12 @@ func TestBillingStatus_StoredWithTheRow(t *testing.T) {
 	wantStatus(t, "single, after April's invoice", out, "after_close")
 
 	want := map[string]storedFlag{
-		"s-no-price":     {"no_price", plan},
-		"s-priced":       {"", ""},
-		"bf-not-on-plan": {"not_on_plan", plan},
-		"b-no-price":     {"no_price", plan},
-		"b-outside":      {"outside_subscription", ""},
-		"s-after-close":  {"after_close", ""},
+		"s-no-price":    {"no_price", plan},
+		"s-priced":      {"", ""},
+		"s-not-on-plan": {"not_on_plan", plan},
+		"b-no-price":    {"no_price", plan},
+		"b-outside":     {"outside_subscription", ""},
+		"s-after-close": {"after_close", ""},
 	}
 	got := r.storedFlags()
 	llm := 0

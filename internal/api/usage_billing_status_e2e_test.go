@@ -22,8 +22,8 @@ import (
 
 const unbilledMetric = "hardcount_usage_unbilled_total"
 
-// unbilledCount reads hardcount_usage_unbilled_total{reason, origin}.
-func unbilledCount(t *testing.T, reason, origin string) float64 {
+// unbilledCount reads hardcount_usage_unbilled_total{reason}.
+func unbilledCount(t *testing.T, reason string) float64 {
 	t.Helper()
 	mfs, err := prometheus.DefaultGatherer.Gather()
 	if err != nil {
@@ -34,11 +34,7 @@ func unbilledCount(t *testing.T, reason, origin string) float64 {
 			continue
 		}
 		for _, m := range mf.GetMetric() {
-			labels := map[string]string{}
-			for _, lp := range m.GetLabel() {
-				labels[lp.GetName()] = lp.GetValue()
-			}
-			if labels["reason"] == reason && labels["origin"] == origin {
+			if l := m.GetLabel(); len(l) == 1 && l[0].GetName() == "reason" && l[0].GetValue() == reason {
 				return m.GetCounter().GetValue()
 			}
 		}
@@ -95,7 +91,7 @@ func (r *lagRig) planPricing(code string, prices ...map[string]any) string {
 // Mutation check: answer no status for Outside → the first two are absent.
 func TestBillingStatus_OutsideSubscription(t *testing.T) {
 	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
-	n0 := unbilledCount(t, "outside_subscription", "api")
+	n0 := unbilledCount(t, "outside_subscription")
 
 	out := r.postLabelled("calls", "no-sub", lagP0.AddDate(0, 0, 2), lagP0.AddDate(0, 0, 2), 5, nil)
 	wantStatus(t, "event of a customer with no subscription", out, "outside_subscription")
@@ -107,8 +103,8 @@ func TestBillingStatus_OutsideSubscription(t *testing.T) {
 	out = r.postLabelled("calls", "open", lagP0.AddDate(0, 0, 5), lagP0.AddDate(0, 0, 5), 11, nil)
 	wantStatus(t, "event in the open period", out, "")
 
-	if got := unbilledCount(t, "outside_subscription", "api") - n0; got != 2 {
-		t.Errorf("%s{reason=outside_subscription,origin=api} moved by %v, want 2", unbilledMetric, got)
+	if got := unbilledCount(t, "outside_subscription") - n0; got != 2 {
+		t.Errorf("%s{reason=outside_subscription} moved by %v, want 2", unbilledMetric, got)
 	}
 
 	end := *r.sub().CurrentBillingPeriodEnd
@@ -128,7 +124,7 @@ func TestBillingStatus_OutsideSubscription(t *testing.T) {
 func TestBillingStatus_NotOnPlan(t *testing.T) {
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
 	r.newMeter("seats")
-	n0 := unbilledCount(t, "not_on_plan", "api")
+	n0 := unbilledCount(t, "not_on_plan")
 
 	out := r.postLabelled("seats", "seats-open", lagP0.AddDate(0, 0, 3), lagP0.AddDate(0, 0, 3), 9, nil)
 	wantStatus(t, "unpriced meter in the open period", out, "not_on_plan")
@@ -141,8 +137,8 @@ func TestBillingStatus_NotOnPlan(t *testing.T) {
 	out = r.postLabelled("calls", "calls-late", lagP0.AddDate(0, 0, 20), lagB.Add(3*time.Hour), 6, nil)
 	wantStatus(t, "priced meter in the invoiced period", out, "after_close")
 
-	if got := unbilledCount(t, "not_on_plan", "api") - n0; got != 1 {
-		t.Errorf("%s{reason=not_on_plan,origin=api} moved by %v, want 1", unbilledMetric, got)
+	if got := unbilledCount(t, "not_on_plan") - n0; got != 1 {
+		t.Errorf("%s{reason=not_on_plan} moved by %v, want 1", unbilledMetric, got)
 	}
 	r.run(lagP2.Add(2 * time.Hour))
 	if got := usageBilled(r.invoices()); got != 4 {
@@ -168,7 +164,7 @@ func TestBillingStatus_NoPrice(t *testing.T) {
 		map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "1"}},
 	)
 	r.newSub(plan, lagP0)
-	n0 := unbilledCount(t, "no_price", "api")
+	n0 := unbilledCount(t, "no_price")
 	at := lagP0.AddDate(0, 0, 4)
 
 	cases := []struct {
@@ -189,8 +185,8 @@ func TestBillingStatus_NoPrice(t *testing.T) {
 		out := r.postLabelled("tokens", c.key, at, at, c.qty, c.dims)
 		wantStatus(t, c.key, out, c.want)
 	}
-	if got := unbilledCount(t, "no_price", "api") - n0; got != 4 {
-		t.Errorf("%s{reason=no_price,origin=api} moved by %v, want 4", unbilledMetric, got)
+	if got := unbilledCount(t, "no_price") - n0; got != 4 {
+		t.Errorf("%s{reason=no_price} moved by %v, want 4", unbilledMetric, got)
 	}
 
 	r.run(lagB.Add(2 * time.Hour))

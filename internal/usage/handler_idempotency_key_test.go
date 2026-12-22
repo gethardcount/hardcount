@@ -29,36 +29,30 @@ func TestUsageIngest_MissingIdempotencyKeyIs422(t *testing.T) {
 		"whitespace": `{"external_customer_id":"acme","event_name":"api_call","quantity":1,"idempotency_key":"  \t "}`,
 	}
 	for name, body := range bodies {
-		for _, door := range []string{"single", "backfill"} {
-			t.Run(door+"/"+name, func(t *testing.T) {
-				store := newMemStore()
-				cust := &stubCustomers{}
-				h := NewHandler(NewService(store), cust, &stubMeters{})
-				fn := h.ingest
-				if door == "backfill" {
-					fn = h.Backfill
-				}
-				rr := usageReq(t, fn, body)
-				if rr.Code != http.StatusUnprocessableEntity {
-					t.Fatalf("status %d, want 422; body %s", rr.Code, rr.Body.String())
-				}
-				var resp struct {
-					Error struct {
-						Param string `json:"param"`
-					} `json:"error"`
-				}
-				_ = json.Unmarshal(rr.Body.Bytes(), &resp)
-				if resp.Error.Param != "idempotency_key" {
-					t.Errorf("param = %q, want idempotency_key; body %s", resp.Error.Param, rr.Body.String())
-				}
-				if len(store.events) != 0 {
-					t.Errorf("%d events stored, want 0", len(store.events))
-				}
-				if cust.calls != 0 {
-					t.Errorf("customer lookups = %d, want 0 (the key is checked before any lookup)", cust.calls)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			cust := &stubCustomers{}
+			h := NewHandler(NewService(store), cust, &stubMeters{})
+			rr := usageReq(t, h.ingest, body)
+			if rr.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status %d, want 422; body %s", rr.Code, rr.Body.String())
+			}
+			var resp struct {
+				Error struct {
+					Param string `json:"param"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+			if resp.Error.Param != "idempotency_key" {
+				t.Errorf("param = %q, want idempotency_key; body %s", resp.Error.Param, rr.Body.String())
+			}
+			if len(store.events) != 0 {
+				t.Errorf("%d events stored, want 0", len(store.events))
+			}
+			if cust.calls != 0 {
+				t.Errorf("customer lookups = %d, want 0 (the key is checked before any lookup)", cust.calls)
+			}
+		})
 	}
 }
 
@@ -110,9 +104,8 @@ func TestUsageIngest_KeylessIs422EvenWhenLookupStoreIsDown(t *testing.T) {
 		fn   func(http.ResponseWriter, *http.Request)
 		body string
 	}{
-		"single":   {h.ingest, keyless},
-		"batch":    {h.batchIngest, "[" + keyless + "]"},
-		"backfill": {h.Backfill, keyless},
+		"single": {h.ingest, keyless},
+		"batch":  {h.batchIngest, "[" + keyless + "]"},
 	}
 	for door, d := range doors {
 		t.Run(door, func(t *testing.T) {

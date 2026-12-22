@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -268,9 +267,9 @@ type orderStore struct {
 	log *stepLog
 }
 
-func (s orderStore) IngestAudited(ctx context.Context, tenantID string, e domain.UsageEvent, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error) {
+func (s orderStore) Ingest(ctx context.Context, tenantID string, e domain.UsageEvent) (domain.UsageEvent, error) {
 	s.log.steps = append(s.log.steps, "write")
-	return s.memStore.IngestAudited(ctx, tenantID, e, emit)
+	return s.memStore.Ingest(ctx, tenantID, e)
 }
 
 func (s orderStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error) {
@@ -324,7 +323,7 @@ func TestIngest_AfterCloseCountsWrittenRowsOnly(t *testing.T) {
 	svc.SetOpenPeriodReader(&orderReader{log: log})
 	ts := opApr.AddDate(0, 0, 20)
 	in := IngestInput{CustomerID: "cus_1", MeterID: "mtr_1", Quantity: dec(1), IdempotencyKey: "k-count", Timestamp: &ts}
-	c := unbilledEvents.WithLabelValues(BillingStatusAfterClose, string(domain.UsageOriginAPI))
+	c := unbilledEvents.WithLabelValues(BillingStatusAfterClose)
 	before := testutil.ToFloat64(c)
 	if ev, err := svc.Ingest(context.Background(), "t1", in); err != nil || ev.BillingStatus != BillingStatusAfterClose {
 		t.Fatalf("ingest: %+v %v", ev, err)
@@ -350,7 +349,6 @@ func TestIngest_OpenPeriodReadFailureIs503(t *testing.T) {
 		"batch": func(h *Handler) (func(http.ResponseWriter, *http.Request), string) {
 			return h.batchIngest, "[" + event + "]"
 		},
-		"backfill": func(h *Handler) (func(http.ResponseWriter, *http.Request), string) { return h.Backfill, event },
 	}
 	for door, pick := range doors {
 		t.Run(door, func(t *testing.T) {
@@ -384,7 +382,7 @@ func TestIngestCall_AfterCloseCountsWrittenRowsOnly(t *testing.T) {
 		return CallEvent{Quantity: dec(q), IdempotencyKey: key, Timestamp: &ts}
 	}
 	split := []CallEvent{ev("c:input", 1000), ev("c:cache_write_5m", 40000), ev("c:cache_write_1h", 60000), ev("c:output", 500)}
-	c := unbilledEvents.WithLabelValues(BillingStatusAfterClose, string(domain.UsageOriginAPI))
+	c := unbilledEvents.WithLabelValues(BillingStatusAfterClose)
 	svc := NewService(newMemStore())
 	svc.SetOpenPeriodReader(&orderReader{log: &stepLog{}})
 	for _, tc := range []struct {
@@ -463,10 +461,6 @@ func TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 			}
 			return res.Unbilled.AfterClose, nil
 		},
-		"backfill": func(svc *Service) (int, error) {
-			ev, err := svc.Backfill(context.Background(), "t1", in("k-backfill"))
-			return boolInt(ev.BillingStatus == BillingStatusAfterClose), err
-		},
 		"litellm call": func(svc *Service) (int, error) {
 			res, err := svc.IngestCall(context.Background(), "t1", CallInput{CustomerID: "cus_1", MeterID: "mtr_1", Events: []CallEvent{
 				{Quantity: dec(1), IdempotencyKey: "c:input", Timestamp: &ts}, {Quantity: dec(1), IdempotencyKey: "c:output", Timestamp: &ts},
@@ -474,7 +468,7 @@ func TestIngest_EveryDoorReadsOpenPeriodsBeforeTheWrite(t *testing.T) {
 			return res.Unbilled.AfterClose, err
 		},
 	}
-	want := map[string]int{"single": 1, "batch": 2, "backfill": 1, "litellm call": 2}
+	want := map[string]int{"single": 1, "batch": 2, "litellm call": 2}
 	for name, run := range doors {
 		t.Run(name, func(t *testing.T) {
 			log := &stepLog{}

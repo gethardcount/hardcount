@@ -105,11 +105,6 @@ func TestUsageIngest_IdempotencyKeyRequired_E2E(t *testing.T) {
 		t.Errorf("batch errors = %v, want only event[1] naming idempotency_key", out["errors"])
 	}
 
-	backfill := event(nil)
-	backfill["timestamp"] = "2026-03-01T00:00:00Z"
-	code, _, out = post("/v1/usage-events/backfill", "hdr-only-3", backfill)
-	refused("backfill, header only", code, out)
-
 	if n := rows(); n != 0 {
 		t.Fatalf("usage_events rows after refused posts = %d, want 0", n)
 	}
@@ -135,12 +130,12 @@ func TestUsageIngest_IdempotencyKeyRequired_E2E(t *testing.T) {
 
 	// The LiteLLM door builds its own keys and is not affected.
 	mustCreate("/v1/meters", map[string]any{"event_name": litellm.EventNameTokens, "name": "Tokens", "unit": "tokens"})
-	spend := map[string]any{"events": []litellm.StandardLoggingPayload{{
+	spend := []litellm.StandardLoggingPayload{{
 		ID: "chatcmpl-key-1", CallType: "completion", Model: "claude-3-5-sonnet-20241022",
 		CustomLLMProvider: "anthropic", User: "cus_key",
 		Usage:     &litellm.Usage{PromptTokens: 100, CompletionTokens: 20, TotalTokens: 120},
 		StartTime: float64(now.Unix()), EndTime: float64(now.Unix()) + 1,
-	}}}
+	}}
 	if code, _, out = post("/v1/integrations/litellm/spend", "", spend); code != http.StatusOK {
 		t.Fatalf("litellm spend: status %d body %v", code, out)
 	}

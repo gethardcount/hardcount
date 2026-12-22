@@ -25,7 +25,7 @@ func TestUsageIngest_QuantityLengthLimit(t *testing.T) {
 		{`"` + over + `"`, http.StatusUnprocessableEntity},
 		{`"` + strings.Repeat("0", 101) + `"`, http.StatusUnprocessableEntity},
 	} {
-		for _, door := range []string{"single", "batch", "backfill"} {
+		for _, door := range []string{"single", "batch"} {
 			t.Run(door+"/"+tc.raw[:8], func(t *testing.T) {
 				store := newMemStore()
 				h := NewHandler(NewService(store), &stubCustomers{}, &stubMeters{})

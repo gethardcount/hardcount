@@ -32,14 +32,14 @@ func TestBillingStatus_FirstDayBeforeTheStartInTheInvoicedFirstPeriod(t *testing
 		t.Fatalf("first invoice usage = %dc, want 2c: from the start instant", got)
 	}
 
-	n0 := unbilledCount(t, "after_close", "api")
+	n0 := unbilledCount(t, "after_close")
 	arrive := r.sub().CurrentBillingPeriodStart.Add(3 * time.Hour)
 	out = r.postLabelled("calls", "late-0930", dayAt(9, 30), arrive, 4, nil)
 	wantStatus(t, "late event before the start instant, first period invoiced", out, "outside_subscription")
 	out = r.postLabelled("calls", "late-1230", dayAt(12, 30), arrive, 4, nil)
 	wantStatus(t, "late event after the start instant, first period invoiced", out, "after_close")
-	if got := unbilledCount(t, "after_close", "api") - n0; got != 1 {
-		t.Errorf("%s{reason=after_close,origin=api} moved by %v, want 1", unbilledMetric, got)
+	if got := unbilledCount(t, "after_close") - n0; got != 1 {
+		t.Errorf("%s{reason=after_close} moved by %v, want 1", unbilledMetric, got)
 	}
 }
 

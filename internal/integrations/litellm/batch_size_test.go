@@ -2,6 +2,7 @@ package litellm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,13 +159,10 @@ func TestDecodeBody_Shapes(t *testing.T) {
 		{"bare array after whitespace", " \n\t[{\"id\":\"a\"}]", "a"},
 		{"empty array", `[]`, ""},
 		{"single record", `{"id":"a","model":"m"}`, "a"},
-		{"events wrapper", `{"events":[{"id":"a"},{"id":"b"}]}`, "a,b"},
-		{"empty events is a single record", `{"id":"a","events":[]}`, "a"},
 		{"NDJSON (LiteLLM's ndjson)", "{\"id\":\"a\"}\n{\"id\":\"b\"}\n{\"id\":\"c\"}", "a,b,c"},
 		{"NDJSON with CRLF, a blank line and a final newline", "{\"id\":\"a\"}\r\n\r\n{\"id\":\"b\"}\r\n", "a,b"},
 		{"objects back to back", `{"id":"a"}{"id":"b"}`, "a,b"},
 		{"a record over two lines", "{\"id\":\n\"a\"}\n{\"id\":\"b\"}", "a,b"},
-		{"an events wrapper, then a record", `{"events":[{"id":"a"},{"id":"b"}]} {"id":"c"}`, "a,b,c"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := decode(c.body)
@@ -199,5 +197,19 @@ func TestDecodeBody_Shapes(t *testing.T) {
 
 	if _, err := decode(``); !errors.Is(err, errEmptyBody) {
 		t.Fatalf("empty body: err %v, want errEmptyBody", err)
+	}
+}
+
+// Records wrapped in "events" are refused by name, alone or after a record.
+// Read as one record they would answer 200, skipped, and lose the calls.
+func TestSpend_EventsWrapperIsRefused(t *testing.T) {
+	for _, body := range []string{`{"events":[{"id":"a"}]}`, `{"events":[]}`, `{"id":"a"} {"events":[{"id":"b"}]}`} {
+		ing := &fakeIngester{}
+		req := httptest.NewRequest(http.MethodPost, "/spend", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		New(fakeCustomers{}, fakeMeters{}, ing).Routes().ServeHTTP(rec, req.WithContext(auth.WithTenantID(context.Background(), "hc_ten_test")))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `\"events\"`) {
+			t.Errorf("%s: %d %s, want 400 naming events", body, rec.Code, rec.Body.String())
+		}
 	}
 }

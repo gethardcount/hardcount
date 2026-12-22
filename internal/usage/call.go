@@ -60,7 +60,7 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 		if err != nil {
 			return CallResult{}, err
 		}
-		ev, err := s.prepare(ctx, tenantID, input, domain.UsageOriginAPI)
+		ev, err := s.prepare(ctx, input)
 		if err != nil {
 			return CallResult{}, err
 		}

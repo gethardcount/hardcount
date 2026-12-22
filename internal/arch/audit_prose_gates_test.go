@@ -70,7 +70,6 @@ var markSkipCallers = map[string]markSkipCaller{
 	"internal/recipe/apply.go":                   {1, "a plan's update from its price list with nothing to change"},
 	"internal/subscription/plan_change.go":       {2, "a move to the plan the customer has, and the end of a plan for a customer with none: both change nothing"},
 	"internal/tenant/settings.go":                {1, "settings save that changed no field"},
-	"internal/usage/handler.go":                  {1, "duplicate usage ingest — idempotency key already exists, no event row written"},
 	"internal/user/service.go":                   {1, "a mode switch to the mode the session is already in"},
 	"internal/user/handler.go":                   {3, "logout with NO cookie; logout with a stale cookie (both revoke nothing); a password reset that issued no token — unknown address OR an account over its send cap, which share ONE fixed-200 path (that fixedness is the enumeration defence)"},
 	"internal/api/adapters.go":                   {2, "hosted-invoice payment-session reuse — a second Pay click returns the same Stripe session, no new claim row"},

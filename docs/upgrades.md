@@ -219,6 +219,20 @@ from LiteLLM's spend log.
 - **v0.15.0 does not run on the upgraded database.** Stop every copy of it
   before the first new one starts. To go back, restore the backup.
 
+### The backfill route and an event's `origin` are removed
+
+- **Send past usage to `POST /v1/usage-events`.** It takes the same body and any
+  past `timestamp`, and a usage-only key can send it. It writes no audit row.
+  `POST /v1/usage-events/backfill` answers `404`.
+- **`origin` is gone** from the event answer and from the usage CSV export, which
+  loses that column. Code that reads the CSV by position must move by one after
+  `idempotency_key`. Migration 00323 drops the stored value.
+- **`hardcount_usage_unbilled_total` loses its `origin` label,** and
+  `hardcount_usage_late_event_total` is gone. For usage that missed its invoice,
+  watch `hardcount_usage_unbilled_total{reason="after_close"}`.
+- **A LiteLLM body `{"events": [...]}` is refused** with `400`. No LiteLLM log
+  format sends it. If something of yours does, send the records as a JSON array.
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

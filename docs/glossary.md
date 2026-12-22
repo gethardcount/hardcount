@@ -94,7 +94,7 @@ follows.
   status means Hardcount found no problem then; it does not promise that the
   event will be billed. The invoice is the final answer. The answer to the
   request that stored the event carries the status, and so does a replay of
-  a single or backfill call with its idempotency key.
+  one event with its idempotency key.
   [More](concepts/usage-events.md#which-period-an-event-counts-in)
 - **invoice grace period**: How long Hardcount waits after a billing period
   ends before it makes the period's invoice, so usage that arrives a little
@@ -107,12 +107,10 @@ follows.
   `billing_status: "after_close"`, and bills it on no invoice. Take it from
   the customer's credit with an adjustment, or bill it on an invoice you
   make. [More](concepts/usage-events.md#late-usage)
-- **backfill**: Sending usage that happened in the past, with
-  `POST /v1/usage-events/backfill`, for example from an old billing system.
-  The `timestamp` is required and may not be in the future. A backfilled
-  event counts toward its period only while that period's invoice is not
-  made yet, like any late usage. Each backfill is recorded in the audit log.
-  [More](concepts/usage-events.md#late-usage)
+- **backfill**: Sending usage that happened in the past, for example from an
+  old billing system. Send it as any other usage, with its past `timestamp`.
+  It counts toward its period only while that period's invoice is not made
+  yet, like any late usage. [More](concepts/usage-events.md#late-usage)
 - **plan**: A price package you sell: a currency and its usage prices,
   billed each month. Its meters
   are the meters it has a price for. A subscription has one plan.

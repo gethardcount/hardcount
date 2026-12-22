@@ -13,13 +13,11 @@
  */
 import type { UsageBillingStatus } from './usageBillingStatus';
 import type { UsageEventDimensions } from './usageEventDimensions';
-import type { UsageEventOrigin } from './usageEventOrigin';
 import type { UsageEventProviderCostSource } from './usageEventProviderCostSource';
 
 /**
  * One usage event: a quantity of one meter's usage, for one customer,
- * at one time. Returned by `POST /v1/usage-events` and
- * `POST /v1/usage-events/backfill`, and listed by
+ * at one time. Returned by `POST /v1/usage-events` and listed by
  * `GET /v1/usage-events`. An event counts toward the billing period
  * its `timestamp` falls in.
  */
@@ -53,20 +51,12 @@ export interface UsageEvent {
   /**
      * When the usage happened. It decides which billing period the
      * event counts toward. An event sent without `timestamp` is
-     * stamped with the time Hardcount received it. An event that is
-     * not a backfill may be at most 5 minutes ahead of that time. There is no limit on how far
-     * back it goes, but an event in a period whose invoice is already
-     * built is stored and not billed (see `billing_status`).
+     * stamped with the time Hardcount received it. It may be at most
+     * 5 minutes ahead of that time. There is no limit on how far back
+     * it goes, but an event in a period whose invoice is already built
+     * is stored and not billed (see `billing_status`).
      */
   timestamp: string;
-  /**
-     * How the event arrived. `api`: `POST /v1/usage-events`, the batch
-     * route or the LiteLLM integration. `backfill`:
-     * `POST /v1/usage-events/backfill`.
-     * Absent on the rows of `GET /v1/usage-events`, which does not
-     * return it.
-     */
-  origin?: UsageEventOrigin;
   /**
      * What serving this event cost you at your provider, in US cents as
      * a decimal string (e.g. "0.45"), set when the event arrived: from

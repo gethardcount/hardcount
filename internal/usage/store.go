@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -12,11 +11,6 @@ import (
 
 type Store interface {
 	Ingest(ctx context.Context, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error)
-	// IngestAudited runs emit, when not nil, on the ingest's own transaction
-	// after the insert, only when the row was written; an emit error rolls
-	// the write back. A BACKFILL writes its audit row there (ADR-090; see
-	// PostgresStore.IngestAudited).
-	IngestAudited(ctx context.Context, tenantID string, event domain.UsageEvent, emit func(tx *sql.Tx, out domain.UsageEvent) error) (domain.UsageEvent, error)
 	// IngestBatch writes every event in ONE transaction — all-or-nothing,
 	// so a client retry after a mid-batch abort never re-ingests a
 	// committed prefix. Idempotency replays are counted in deduped, not
