@@ -27,7 +27,7 @@ func (c *countingCharger) ChargeInvoice(_ context.Context, _ string, inv domain.
 		c.calls = map[string]int{}
 	}
 	c.calls[inv.ID]++
-	inv.PaymentStatus = domain.PaymentSucceeded
+	inv.Status, inv.PaymentStatus = domain.InvoicePaid, domain.PaymentSucceeded
 	return inv, nil
 }
 

@@ -1709,8 +1709,9 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 // at is the instant credits are applied at, and the paid_at of an invoice
 // that then owes nothing; nil means the instant on ctx (the sweep).
 //
-// It reports whether it settled or charged the invoice; the error, if any,
-// is what stopped it. The sweep counts every error except a refused claim
+// It returns true only when the invoice came back paid; the error, if any, is
+// what stopped it. A charge Stripe has not finished returns false and no
+// error: its webhook or the reconciler records the result later. The sweep counts every error except a refused claim
 // and work left for the next run (domain.ErrLeftForNextRun).
 func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Time) (bool, error) {
 	// Fix one instant on ctx for every write about this invoice: the one the
@@ -1919,10 +1920,12 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 //   - a transient answer: left for the next run (domain.ErrLeftForNextRun);
 //   - Unknown (5xx, network drop, timeout) and non-Stripe errors (config,
 //     infrastructure): the error. After Unknown, the reconciler follows up
-//     on the PaymentIntent.
+//     on the PaymentIntent;
+//   - charged: true when the invoice came back paid, false while Stripe has
+//     not finished the charge.
 func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCusID, stripePMID string) (bool, error) {
 	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
-	_, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
+	charged, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
 	cancel()
 	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
 	if err != nil {
@@ -1974,7 +1977,11 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		return false, fmt.Errorf("charge invoice %s: %w", inv.ID, err)
 	}
 
-	slog.Info("auto-charge retry succeeded", "invoice_id", inv.ID)
+	if charged.Status != domain.InvoicePaid {
+		slog.Info("auto-charge: sent to Stripe, no result yet", "invoice_id", inv.ID)
+		return false, nil
+	}
+	slog.Info("auto-charge: charged", "invoice_id", inv.ID)
 	return true, nil
 }
 
