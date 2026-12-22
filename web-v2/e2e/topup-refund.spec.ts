@@ -121,7 +121,7 @@ test('a failed card refund can be marked as returned another way, asking first',
 
 // The preview's figures, as GET /v1/invoices/{id}/unused-credit answers them.
 const preview = (over: Record<string, unknown> = {}) => ({
-  currency: 'USD', unused_credit_cents: 10000, refund_cents: 9000, takes_all: false, room_cents: 9000, card_cents: 0,
+  currency: 'USD', unused_credit_cents: 10000, refund_cents: 9000, takes_all: false,
   paid_by_card: false, paid_out_of_band: true, already_returned_cents: 0, ...over,
 })
 

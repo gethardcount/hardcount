@@ -232,39 +232,18 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // cardRoom is what the card that paid an invoice has left to refund, read
 // under its credit-note lock: the card payment less the credit notes' card
 // refunds and the refunds made in Stripe that no note holds
-// (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
-// says the bank won a dispute on the payment. An unused credit refund then
-// sends nothing to the card (cardTakes, sendable); a path that
-// records a refund already made (RecordStripeRefund, the operator's create) still
-// records it.
+// (domain.CardRefundsSQL). A refund made in Stripe that a note records must
+// fit it (decideStripeRefund, linkedRefundFits), after a lost dispute too: that
+// refund is already made. An unused credit refund always fits it
+// (unusedCreditRefundPlan).
 type cardRoom struct {
 	CardRefunds
-	lost       bool
 	refundable int64
-}
-
-// sendable is what a refund may still send to the card: nothing after a lost
-// dispute, otherwise what the card has left.
-func (c cardRoom) sendable() int64 {
-	if c.lost {
-		return 0
-	}
-	return c.refundable
 }
 
 // cardRoomTx reads the invoice's cardRoom on tx, leaving out the refund made
 // in Stripe exceptRefundID, the one a caller is recording.
 func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string) (cardRoom, error) {
-	_, lost, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
-	if err != nil {
-		return cardRoom{}, err
-	}
-	return s.cardRoomGivenLossTx(ctx, tx, inv, exceptRefundID, lost)
-}
-
-// cardRoomGivenLossTx is cardRoomTx for a caller that has read the payment's
-// disputes: lost says the bank won one.
-func (s *Service) cardRoomGivenLossTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string, lost bool) (cardRoom, error) {
 	refunds, err := s.store.CardRefundsTx(ctx, tx, inv.ID, exceptRefundID)
 	if err != nil {
 		return cardRoom{}, err
@@ -273,7 +252,7 @@ func (s *Service) cardRoomGivenLossTx(ctx context.Context, tx *sql.Tx, inv domai
 	if err != nil {
 		return cardRoom{}, fmt.Errorf("card refunds of invoice %s: %w", inv.ID, err)
 	}
-	return cardRoom{CardRefunds: refunds, lost: lost, refundable: inv.CardRefundableCents(committed)}, nil
+	return cardRoom{CardRefunds: refunds, refundable: inv.CardRefundableCents(committed)}, nil
 }
 
 // disputeLossReason is the reason of the note that records a lost dispute.

@@ -333,8 +333,10 @@ that paid, or another way for a top-up not paid by card.
 No refund needs a split. One payment pays a top-up in full. Every credit note
 counts whole against what the documents leave, but only its card refund counts
 against the card. So the card always has at least what the documents leave,
-except after a lost dispute, when it takes nothing. If it ever has less, the
-records are wrong: the refund fails with an internal error (`cardTakes`).
+except after a lost dispute, when it takes nothing. So the refund does not
+compare its cash with what the card has left. If the records were ever wrong,
+Stripe refuses more than the payment has left, and the note shows a failed
+refund.
 
 After a lost dispute, a refund without `paid_out_of_band` is refused. Hardcount
 does not switch by itself, since that would record a payment nobody made.

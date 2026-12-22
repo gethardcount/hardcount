@@ -36,7 +36,6 @@ func TestDecideStripeRefund(t *testing.T) {
 		name      string
 		inv       func(*domain.Invoice)
 		snap      func(*domain.StripeRefundSnapshot)
-		lost      bool // the bank won a dispute on the payment
 		unread    bool // the usage not invoiced yet could not be read
 		existing  []domain.CreditNote
 		firstSeen func(domain.StripeRefundSnapshot) time.Time
@@ -94,9 +93,6 @@ func TestDecideStripeRefund(t *testing.T) {
 			want: stripeRefundDecision{outcome: domain.StripeRefundNeedsReview, reviewReason: domain.StripeRefundReviewCurrencyMismatch}},
 		{name: "a top-up is recorded as any invoice is",
 			inv:  func(i *domain.Invoice) { i.BillingReason = domain.BillingReasonTopup },
-			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
-		{name: "after a lost dispute a refund made before it still records", lost: true,
-			snap: func(s *domain.StripeRefundSnapshot) { s.AmountCents = 100 },
 			want: stripeRefundDecision{outcome: domain.StripeRefundRecordedAsCreditNote}},
 		{name: "first seen more than a day after it was made",
 			snap: func(s *domain.StripeRefundSnapshot) { s.EventAt = s.CreatedAt.Add(48 * time.Hour) },
@@ -156,7 +152,7 @@ func TestDecideStripeRefund(t *testing.T) {
 					notes += cn.RefundAmountCents
 				}
 			}
-			card := cardRoom{CardRefunds: CardRefunds{NotesCents: notes}, lost: tc.lost, refundable: inv.CardRefundableCents(notes)}
+			card := cardRoom{CardRefunds: CardRefunds{NotesCents: notes}, refundable: inv.CardRefundableCents(notes)}
 			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, card, tc.unread)
 			if err != nil {
 				t.Fatalf("decide: %v", err)

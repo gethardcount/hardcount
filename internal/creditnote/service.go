@@ -732,10 +732,13 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	if toCard {
-		if err := cardTakes(plan.cash, plan.card, inv); err != nil {
-			return domain.CreditNote{}, err
-		}
+	if toCard && plan.lost {
+		// Stripe refuses the refund (charge_disputed). The operator says how
+		// the money goes back: choosing for them would record a payment nobody
+		// made.
+		return domain.CreditNote{}, errs.Invalid("paid_out_of_band", fmt.Sprintf(
+			"The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; if you pay the %s back another way, send paid_out_of_band as true.",
+			moneyText(plan.cash, inv.Currency)))
 	}
 	split, err := s.noteTaxTx(ctx, tx, inv, plan.cash, locked.notes)
 	if err != nil {
@@ -811,30 +814,32 @@ func (s *Service) unusedCreditRefundPrecheck(ctx context.Context, tenantID strin
 }
 
 // unusedCreditRefundPlan is what an unused credit refund would do, as far as
-// planUnusedCreditRefundTx got: the grant and the card it read, the room the
-// payment's documents leave, and the credit it takes back (taken) for its
-// cash. haveRoom says room was worked out: before that, room 0 would read
-// as a payment returned in full.
+// planUnusedCreditRefundTx got: the grant it read, whether the bank won a
+// dispute on the payment (lost), the room the payment's documents leave, and
+// the credit it takes back (taken) for its cash. cash always fits the card,
+// unless lost: a top-up is paid in full by one payment, and no note refunds
+// the card more than its total, so the card has at least room left. haveRoom
+// says room was worked out: before that, room 0 would read as a payment
+// returned in full.
 type unusedCreditRefundPlan struct {
 	hold        topupHold
-	card        cardRoom
+	lost        bool
 	room        int64
 	taken, cash int64
 	haveRoom    bool
 }
 
 // planUnusedCreditRefundTx runs an unused credit refund's steps on tx: the
-// dispute and unsettled-refund guards, the card, the pending draw, the
-// documents' room, and the credit and cash. hold is the
-// top-up's grant, which the refund reads under its locks and the preview with
-// none. The refund takes that hold (the customer's credit lock) before these
-// reads, not after the card: no new lock and fresher reads, but a refusal for
+// dispute and unsettled-refund guards, the pending draw, the documents' room,
+// and the credit and cash. hold is the top-up's grant, which the refund reads
+// under its locks and the preview with none. The refund takes that hold (the customer's credit lock) before these
+// reads, not after them: no new lock and fresher reads, but a refusal for
 // an open dispute waits for the customer's lock. It returns the plan as far
 // as it got and the first refusal.
 func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input UnusedCreditRefundInput, existing []domain.CreditNote, hold topupHold) (unusedCreditRefundPlan, error) {
 	plan := unusedCreditRefundPlan{hold: hold}
 	// The payment's disputes are read once, so the open-dispute refusal and
-	// the card's lost flag see one state of them.
+	// the plan's lost flag see one state of them.
 	open, lost, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
 	if err != nil {
 		return plan, err
@@ -842,14 +847,14 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 	if err := s.unusedCreditRefundMayRunTx(ctx, tx, tenantID, inv, open); err != nil {
 		return plan, err
 	}
-	card, err := s.cardRoomGivenLossTx(ctx, tx, inv, "", lost)
-	if err != nil {
-		return plan, err
-	}
-	plan.card = card
+	plan.lost = lost
 	if number := plan.hold.PendingDrawInvoice; number != "" {
 		return plan, errs.InvalidState(fmt.Sprintf(
 			"Invoice %s draws this credit at the next collection pass; try again once that pass has run.", number))
+	}
+	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	if err != nil {
+		return plan, err
 	}
 	if plan.room, err = documentsRoom(inv, existing, card); err != nil {
 		return plan, err
@@ -900,11 +905,10 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 		PaidByCard:        inv.HasCardPayment(),
 		UnusedCreditCents: plan.hold.unused,
 		RefundCents:       plan.cash,
-		CardCents:         plan.card.sendable(),
-		PaidOutOfBand:     !inv.HasCardPayment() || plan.card.lost,
+		PaidOutOfBand:     !inv.HasCardPayment() || plan.lost,
 	}
 	if plan.haveRoom {
-		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
+		p.AlreadyReturnedCents = inv.TotalAmountCents - plan.room
 		// cash is 0 when the refund refused before working out the cash.
 		p.TakesAll = plan.cash > 0 && usesUpRoom(plan.cash, plan.room)
 	}
@@ -948,7 +952,8 @@ func refusedPreview(p domain.UnusedCreditRefundPreview, err error) (domain.Unuse
 // customer's bank holds a chargeback on the payment (disputeOpen), and
 // while a refund made in Stripe on the invoice is not settled: that refund
 // may be this money (ADR-134, no path refunds a customer twice). A lost
-// dispute does not stop it: the note's room and the card's say what is left.
+// dispute does not stop it: the documents' room says what is left, and none of
+// it goes to the card.
 func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, disputeOpen bool) error {
 	if disputeOpen {
 		return errs.InvalidState("The customer's bank is disputing this payment, so it can't be refunded while the dispute is open; answer the dispute in Stripe, and refund the unused credit if you win.").WithCode("payment_disputed")
@@ -1020,26 +1025,6 @@ func failedCardRefunds(notes []domain.CreditNote) (numbers []string) {
 // operator says they pay it back another way.
 func refundGoesToTheCard(input UnusedCreditRefundInput, inv domain.Invoice) bool {
 	return inv.HasCardPayment() && !input.PaidOutOfBand
-}
-
-// cardTakes checks that the card can take all of an unused credit refund's
-// cash. After a lost dispute it takes nothing: Stripe refuses the refund
-// (charge_disputed), and the operator says how the money goes back, since
-// choosing for them would record a payment nobody made. Otherwise it always
-// can. One payment pays a top-up in full, and cash is within the documents'
-// room, where every note counts whole; the card's room counts only a note's
-// card refund. Less left on the card means the records are wrong, so that is
-// not the operator's error.
-func cardTakes(cash int64, card cardRoom, inv domain.Invoice) error {
-	if card.lost {
-		return errs.Invalid("paid_out_of_band", fmt.Sprintf(
-			"The customer's bank reversed this payment in a dispute, so nothing more can go back to the card; if you pay the %s back another way, send paid_out_of_band as true.",
-			moneyText(cash, inv.Currency)))
-	}
-	if cash > card.refundable {
-		return fmt.Errorf("unused credit refund of top-up %s: the card has %d left for a refund of %d, less than the credit notes leave", inv.ID, card.refundable, cash)
-	}
-	return nil
 }
 
 // unusedCreditRefundNote is the note an unused credit refund writes, not

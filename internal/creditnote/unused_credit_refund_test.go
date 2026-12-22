@@ -2,7 +2,6 @@ package creditnote
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/auth"
-	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // refundUnusedCredit posts body to the refund of a top-up's unused credit,
@@ -75,23 +72,5 @@ func TestRefundUnusedCredit_AmountAndAllRefused(t *testing.T) {
 	rr := refundUnusedCredit(t, `{"credit_cents":3000,"all_unused_credit":true}`)
 	if got := errorParam(t, rr); got != "credit_cents" || !strings.Contains(rr.Body.String(), "not both") {
 		t.Errorf("param %q, body %s; want a 422 on credit_cents saying not both", got, rr.Body.String())
-	}
-}
-
-// TestCardTakes: an unused credit refund to the card needs a card that can
-// take all of its cash. After a lost dispute the refusal names
-// paid_out_of_band. A card with less left than the credit notes leave means
-// wrong records, so it is an internal error, never a refusal the operator
-// could act on.
-func TestCardTakes(t *testing.T) {
-	inv := domain.Invoice{ID: "hc_inv_1", Currency: "USD", StripePaymentIntentID: "pi_1"}
-	if err := cardTakes(5400, cardRoom{refundable: 5400}, inv); err != nil {
-		t.Errorf("the card has just enough: %v, want nil", err)
-	}
-	if err := cardTakes(5400, cardRoom{refundable: 9000, lost: true}, inv); errs.Field(err) != "paid_out_of_band" || !strings.Contains(err.Error(), "$54.00") {
-		t.Errorf("after a lost dispute: %v, want a 422 on paid_out_of_band naming the $54.00", err)
-	}
-	if err := cardTakes(5400, cardRoom{refundable: 5399}, inv); err == nil || errors.Is(err, errs.ErrValidation) || errors.Is(err, errs.ErrInvalidState) {
-		t.Errorf("less left on the card: %v, want an internal error", err)
 	}
 }

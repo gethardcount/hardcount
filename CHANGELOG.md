@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **Breaking for API callers: `GET /v1/invoices/{id}/unused-credit` no longer returns `room_cents` and `card_cents`.** The dashboard used neither. `refund_cents` is what the refund would return, and `paid_out_of_band` says where it goes. No refund changes. ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **The email of a top-up's payment link is refused once the top-up is more than 60 days old,** with `409` `topup_too_old`. Before, it was sent, though the page took no payment. The notice on such a top-up has the new code `topup.offer_expired`: withdraw the top-up and create another. ([#2198](https://github.com/gethardcount/hardcount/pull/2198))
 - **Breaking for API callers: the notice code `topup.payment_link_missing` is now `topup.payment_page_off`.** An unpaid top-up whose payment link can't be built has one notice, whether the server has no page address or the top-up has no link. `topup.stripe_not_connected` has one text for no Stripe key and a refused one. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))
 - **`hardcount_auto_charge_retries_total{result="succeeded"}` counts only invoices that came back paid.** A charge with no result yet counted as succeeded; now it counts as neither `succeeded` nor `failed`. ([#2197](https://github.com/gethardcount/hardcount/pull/2197))

@@ -2766,7 +2766,7 @@ components:
       description: |
         What refunding a paid top-up's unused credit would do now
         (`GET /v1/invoices/{id}/unused-credit`).
-      required: [currency, unused_credit_cents, refund_cents, takes_all, room_cents, card_cents, paid_by_card, paid_out_of_band, already_returned_cents]
+      required: [currency, unused_credit_cents, refund_cents, takes_all, paid_by_card, paid_out_of_band, already_returned_cents]
       properties:
         currency:
           type: string
@@ -2782,14 +2782,6 @@ components:
         takes_all:
           type: boolean
           description: True when that refund returns the last of the payment, so it takes all of the unused credit.
-        room_cents:
-          type: integer
-          format: int64
-          description: What the payment's credit notes and refunds still leave to return.
-        card_cents:
-          type: integer
-          format: int64
-          description: What the card that paid can still take; 0 when the top-up was paid outside Stripe or the customer's bank won a dispute on it.
         paid_by_card:
           type: boolean
           description: True when a card paid the top-up.
@@ -17895,8 +17887,6 @@ paths:
                 unused_credit_cents: 6000
                 refund_cents: 5400
                 takes_all: false
-                room_cents: 9000
-                card_cents: 9000
                 paid_by_card: true
                 paid_out_of_band: false
                 already_returned_cents: 0

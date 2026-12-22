@@ -272,13 +272,8 @@ type UnusedCreditRefundPreview struct {
 	RefundCents int64 `json:"refund_cents"`
 	// TakesAll is true when that refund returns the last of the payment, so
 	// it takes all the unused credit.
-	TakesAll bool `json:"takes_all"`
-	// RoomCents is what the payment's documents still allow to return.
-	RoomCents int64 `json:"room_cents"`
-	// CardCents is what the card can still take; 0 without a card payment
-	// or after a lost dispute.
-	CardCents  int64 `json:"card_cents"`
-	PaidByCard bool  `json:"paid_by_card"`
+	TakesAll   bool `json:"takes_all"`
+	PaidByCard bool `json:"paid_by_card"`
 	// PaidOutOfBand is the destination the preview proposes, which the
 	// dashboard sends with the request: true when the card cannot take the
 	// refund, so the operator pays it back outside Stripe.
