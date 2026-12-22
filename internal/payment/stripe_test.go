@@ -77,7 +77,7 @@ func (m *mockStripeClient) CreateUnconfirmedPaymentIntent(_ context.Context, par
 	if id == "" {
 		id = "pi_mock"
 	}
-	return PaymentIntentResult{ID: id, Status: "requires_confirmation", ClientSecret: "pi_secret_test"}, nil
+	return PaymentIntentResult{ID: id, Status: "requires_confirmation"}, nil
 }
 
 func (m *mockStripeClient) ConfirmPaymentIntent(_ context.Context, id string, _ PaymentIntentParams) (PaymentIntentResult, error) {
@@ -102,7 +102,7 @@ func (m *mockStripeClient) ConfirmPaymentIntent(_ context.Context, id string, _ 
 	if status == "" {
 		status = "requires_capture"
 	}
-	return PaymentIntentResult{ID: id, Status: status, ClientSecret: "pi_secret_test"}, nil
+	return PaymentIntentResult{ID: id, Status: status}, nil
 }
 
 func (m *mockStripeClient) CancelPaymentIntent(_ context.Context, _ string) error {

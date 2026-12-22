@@ -570,7 +570,7 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 	if err != nil {
 		return PaymentIntentResult{}, classifyPaymentIntentWriteError(err)
 	}
-	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status), ClientSecret: pi.ClientSecret}, nil
+	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
 // ConfirmPaymentIntent confirms a PaymentIntent that CreateUnconfirmedPaymentIntent
@@ -627,7 +627,7 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 		}
 		return PaymentIntentResult{}, werr
 	}
-	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status), ClientSecret: pi.ClientSecret}, nil
+	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
 // classifyPaymentIntentWriteError maps a create or confirm error: a 429 is transient, a refused key is a key error,
@@ -760,8 +760,6 @@ func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 	res := PaymentIntentResult{
 		ID:                  pi.ID,
 		Status:              string(pi.Status),
-		ClientSecret:        pi.ClientSecret,
-		CreatedAt:           pi.Created,
 		Purpose:             pi.Metadata["hardcount_purpose"],
 		InvoiceID:           pi.Metadata["hardcount_invoice_id"],
 		TenantID:            pi.Metadata["hardcount_tenant_id"],

@@ -212,12 +212,8 @@ type PaymentIntentParams struct {
 }
 
 type PaymentIntentResult struct {
-	ID           string
-	Status       string
-	ClientSecret string
-	// CreatedAt is the PI's Stripe-side creation instant (unix seconds).
-	// Populated by the read. Zero when unset.
-	CreatedAt int64
+	ID     string
+	Status string
 	// Purpose is the hardcount_purpose PI metadata (e.g. "topup",
 	// "hosted_invoice_pay"). Populated by GetPaymentIntent so the reconciler
 	// routes a recovered failure as the webhook does: a hosted Checkout

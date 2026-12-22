@@ -19,7 +19,7 @@ import (
 
 // seedPayable inserts a customer + a finalized, payable invoice (the
 // precondition both audited emission sites share: the token flow needs an
-// invoice to point at, ClaimOpen re-checks payability under FOR SHARE).
+// invoice to point at, ClaimOpenAudited re-checks payability under FOR SHARE).
 // Same shape as token_consume_integration_test.go / checkout_claim_integration_test.go.
 func seedPayable(t *testing.T, db *postgres.DB, ctx context.Context, tenantID string) (custID, invID string) {
 	t.Helper()

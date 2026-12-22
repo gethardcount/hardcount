@@ -2326,7 +2326,7 @@ var openForPaymentSQL = domain.OpenForPaymentSQL("invoices")
 
 // lockInvoiceForChargeClaim takes the invoice row lock before a charge
 // claim's UPDATE. Without it the UPDATE could miss a hosted session created
-// concurrently: the hosted claim (payment.CheckoutSessionStore.ClaimOpen)
+// concurrently: the hosted claim (payment.CheckoutSessionStore.ClaimOpenAudited)
 // holds FOR SHARE on this row while it inserts the session, but never changes
 // the row, so an UPDATE whose snapshot predates that commit waits for the
 // lock and then proceeds on its old snapshot, blind to the new session.
@@ -4024,7 +4024,7 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	defer postgres.Rollback(tx)
 
 	// Lock the row before the UPDATE reads the clock. A hosted page's claim
-	// (ClaimOpen) holds a share lock while it reads whether the hold has
+	// (ClaimOpenAudited) holds a share lock while it reads whether the hold has
 	// ended. Waiting here first means that claim has committed before
 	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
 	// ended too and refuses. The UPDATE alone would not do: it reads the

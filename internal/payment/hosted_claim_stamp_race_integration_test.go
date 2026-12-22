@@ -16,11 +16,11 @@ import (
 //  1. Connection 1 takes a share lock on the invoice row (FOR SHARE).
 //  2. Connection 2, the charge, runs StampPendingConfirm under hold H. It
 //     waits for connection 1's lock.
-//  3. Once H has ended on the database clock, connection 3 runs ClaimOpen,
+//  3. Once H has ended on the database clock, connection 3 runs ClaimOpenAudited,
 //     the hosted page's claim, which commits or refuses.
 //  4. Connection 1 rolls back, and the stamp finishes.
 //
-// ClaimOpen admits an ended hold. So the stamp must read the clock only once
+// ClaimOpenAudited admits an ended hold. So the stamp must read the clock only once
 // it holds the row lock: a stamp that read the clock before it waited would
 // apply after H had ended, beside the page's claim.
 //
@@ -75,14 +75,14 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	}
 	claimed := make(chan claimResult, 1)
 	go func() {
-		_, opened, err := r.checkout.ClaimOpen(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false)
+		_, opened, err := r.checkout.ClaimOpenAudited(r.ctx, r.tenantID, inv.ID, rigDue, "USD", false, nil)
 		claimed <- claimResult{opened, err}
 	}()
 	var claim claimResult
 	select {
 	case claim = <-claimed:
 	case <-time.After(10 * time.Second):
-		t.Fatal("ClaimOpen waited behind the stamp: the race this test needs did not happen")
+		t.Fatal("ClaimOpenAudited waited behind the stamp: the race this test needs did not happen")
 	}
 
 	if err := conn1.Rollback(); err != nil {
@@ -92,12 +92,12 @@ func TestStampAndHostedClaim_NeverBoth(t *testing.T) {
 	if stamp.err != nil {
 		t.Fatalf("stamp: %v", stamp.err)
 	}
-	t.Logf("stamp applied: %v; ClaimOpen opened a claim: %v (err %v)", stamp.applied, claim.opened, claim.err)
+	t.Logf("stamp applied: %v; ClaimOpenAudited opened a claim: %v (err %v)", stamp.applied, claim.opened, claim.err)
 	if stamp.applied && claim.opened {
 		t.Fatal("the stamp applied and the hosted page's claim opened: the card can be charged twice")
 	}
 	if claim.err != nil || !claim.opened {
-		t.Fatalf("ClaimOpen: opened %v, err %v; want it opened, as the hold had ended", claim.opened, claim.err)
+		t.Fatalf("ClaimOpenAudited: opened %v, err %v; want it opened, as the hold had ended", claim.opened, claim.err)
 	}
 	if stamp.applied {
 		t.Fatal("the stamp applied though the hold had ended when it read the clock")
