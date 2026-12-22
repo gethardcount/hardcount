@@ -1094,10 +1094,17 @@ type unusedCreditRefundPlan struct {
 // as it got and the first refusal.
 func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, input UnusedCreditRefundInput, existing []domain.CreditNote, hold topupHold) (unusedCreditRefundPlan, error) {
 	plan := unusedCreditRefundPlan{hold: hold}
-	if err := s.unusedCreditRefundMayRunTx(ctx, tx, tenantID, inv); err != nil {
+	// The payment's disputes are read once, so the open-dispute refusal, the
+	// card's lost flag and the unrecorded-loss refusal see one state of them.
+	disputes, err := s.paymentDisputesTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
+	if err != nil {
 		return plan, err
 	}
-	card, err := s.cardRoomTx(ctx, tx, inv, "")
+	open, lost := disputeState(disputes)
+	if err := s.unusedCreditRefundMayRunTx(ctx, tx, tenantID, inv, open); err != nil {
+		return plan, err
+	}
+	card, err := s.cardRoomGivenLossTx(ctx, tx, inv, "", lost)
 	if err != nil {
 		return plan, err
 	}
@@ -1109,7 +1116,7 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 		return plan, err
 	}
 	plan.haveRoom = true
-	if err := s.lossRecordedFirstTx(ctx, tx, inv, plan.room); err != nil {
+	if err := lossRecordedFirst(inv, disputes, plan.room); err != nil {
 		return plan, err
 	}
 	plan.taken, plan.x, err = creditToTakeBack(input, plan.hold, plan.room, inv.Currency)
@@ -1213,36 +1220,25 @@ func refusedPreview(p domain.UnusedCreditRefundPreview, err error) (domain.Unuse
 }
 
 // unusedCreditRefundMayRunTx refuses an unused credit refund while the
-// customer's bank holds a chargeback on the payment (an appeal included), and
+// customer's bank holds a chargeback on the payment (disputeOpen), and
 // while a refund made in Stripe on the invoice is not settled: that refund
 // may be this money (ADR-134, no path refunds a customer twice). A lost
 // dispute does not stop it: the note's room and the card's say what is left.
-// The dispute read is a plain read: FOR SHARE here, under the credit-note
-// lock, would cycle with the dispute recorder, which writes its row before
-// that lock.
-func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
-	open, _, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
-	if err != nil {
-		return err
-	}
-	if open {
+func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, disputeOpen bool) error {
+	if disputeOpen {
 		return errs.InvalidState("The customer's bank is disputing this payment, so it can't be refunded while the dispute is open; answer the dispute in Stripe, and refund the unused credit if you win.").WithCode("payment_disputed")
 	}
 	return s.refundBlockedByStripeRefund(ctx, tx, tenantID, inv.ID, blockUnusedCreditRefund)
 }
 
-// lossRecordedFirstTx refuses an unused credit refund while a dispute the
+// lossRecordedFirst refuses an unused credit refund while a dispute the
 // bank won on the payment has no credit note and record-loss can still write
 // one (the loss takes credit back, and the documents have room): a refund
 // paid out of band would record a payment nobody made, and record-loss could
 // then write a second note for the same money.
-func (s *Service) lossRecordedFirstTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, room int64) error {
-	if room <= 0 || inv.StripePaymentIntentID == "" {
+func lossRecordedFirst(inv domain.Invoice, disputes []domain.InvoiceDispute, room int64) error {
+	if room <= 0 {
 		return nil
-	}
-	disputes, err := s.invoices.DisputesTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
-	if err != nil {
-		return err
 	}
 	for _, d := range disputes {
 		if d.Status == domain.DisputeLost && d.CreditNoteID == "" && d.LossTakesCredit(inv) {
@@ -1441,23 +1437,33 @@ func failedRefundsStillCount(notes []string) string {
 	return "the failed card refunds on " + strings.Join(notes, ", ") + " still count"
 }
 
-// disputeStateTx reads the disputes of the invoice's payment paymentIntentID
-// on tx: open is a chargeback the bank holds (an appeal included), lost one
-// it won. An inquiry is neither. A dispute on another payment of the invoice
-// (a second charge) is not this payment's.
-func (s *Service) disputeStateTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) (open, lost bool, err error) {
+// paymentDisputesTx reads the disputes of the invoice's payment
+// paymentIntentID on tx, none when it has no PaymentIntent. A dispute on
+// another payment of the invoice (a second charge) is not this payment's. It
+// is a plain read: FOR SHARE under the credit-note lock would deadlock with
+// the dispute recorder, which writes its row before it takes that lock.
+func (s *Service) paymentDisputesTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) ([]domain.InvoiceDispute, error) {
 	if paymentIntentID == "" {
-		return false, false, nil
+		return nil, nil
 	}
-	disputes, err := s.invoices.DisputesTx(ctx, tx, invoiceID, paymentIntentID)
-	if err != nil {
-		return false, false, err
-	}
+	return s.invoices.DisputesTx(ctx, tx, invoiceID, paymentIntentID)
+}
+
+// disputeStateTx is disputeState of the disputes paymentDisputesTx reads.
+func (s *Service) disputeStateTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) (open, lost bool, err error) {
+	disputes, err := s.paymentDisputesTx(ctx, tx, invoiceID, paymentIntentID)
+	open, lost = disputeState(disputes)
+	return open, lost, err
+}
+
+// disputeState sums up a payment's disputes: open is a chargeback the bank
+// holds (an appeal included), lost one it won. An inquiry is neither.
+func disputeState(disputes []domain.InvoiceDispute) (open, lost bool) {
 	for _, d := range disputes {
 		open = open || (!d.Status.Inquiry() && !d.Status.Closed())
 		lost = lost || d.Status == domain.DisputeLost
 	}
-	return open, lost, nil
+	return open, lost
 }
 
 // paymentLost reports whether the bank won a dispute on the invoice's own

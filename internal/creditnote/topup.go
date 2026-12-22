@@ -259,11 +259,17 @@ func errNothingMoreToTheCard(instead string) error {
 // cardRoomTx reads the invoice's cardRoom on tx, leaving out the refund made
 // in Stripe exceptRefundID, the one a caller is recording.
 func (s *Service) cardRoomTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string) (cardRoom, error) {
-	refunds, err := s.store.CardRefundsTx(ctx, tx, inv.ID, exceptRefundID)
+	_, lost, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
 	if err != nil {
 		return cardRoom{}, err
 	}
-	_, lost, err := s.disputeStateTx(ctx, tx, inv.ID, inv.StripePaymentIntentID)
+	return s.cardRoomGivenLossTx(ctx, tx, inv, exceptRefundID, lost)
+}
+
+// cardRoomGivenLossTx is cardRoomTx for a caller that has read the payment's
+// disputes: lost says the bank won one.
+func (s *Service) cardRoomGivenLossTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice, exceptRefundID string, lost bool) (cardRoom, error) {
+	refunds, err := s.store.CardRefundsTx(ctx, tx, inv.ID, exceptRefundID)
 	if err != nil {
 		return cardRoom{}, err
 	}
