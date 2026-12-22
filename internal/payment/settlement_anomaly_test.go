@@ -253,7 +253,7 @@ func TestSettleSucceeded_AmountMismatch(t *testing.T) {
 		PaymentStatus: domain.PaymentUnknown, AmountDueCents: 600,
 	}
 	s2, invoices2, anomalies2 := newAnomalyHarness(inv2)
-	// The drifted-session shape: Stripe captured 1000, the invoice books 600.
+	// Stripe captured 1000, and the invoice asks for 600.
 	if err := s2.SettleSucceeded(context.Background(), "t1", inv2, "pi_drift", 1000, SourceWebhook); err != nil {
 		t.Fatalf("drift settle: %v", err)
 	}

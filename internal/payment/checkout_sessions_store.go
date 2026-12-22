@@ -47,10 +47,10 @@ var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state"
 // hosted page.
 var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be paid").WithCode(domain.TopupTooOldCode)
 
-// ErrChargeInFlight is the in-flight guard: a PaymentIntent is in flight
-// (the auto-charge sweep or Collect racing the customer's Pay click), or a
-// drifted session the customer just completed is settling. Parity with the
-// void and offline-payment guards.
+// ErrChargeInFlight refuses a new payment page while a payment may already be
+// on its way: a charge (the auto-charge sweep or Collect) is running, or the
+// customer has just paid on an earlier page and that payment is not recorded
+// yet.
 var ErrChargeInFlight = errs.InvalidState("a payment for this invoice is already in progress").WithCode("payment_in_progress")
 
 // CheckoutSessionStore persists checkout-session claims. All methods are
@@ -260,8 +260,8 @@ func (s *CheckoutSessionStore) FillSession(ctx context.Context, tenantID, claimI
 
 // Supersede flips an open claim to superseded with a compare-and-set, and
 // reports whether this call flipped it. The Pay path supersedes a stale
-// claim (expired, its amount changed, or pending too long to re-drive) and
-// then claims fresh; the one-open-claim index lets one new claim win.
+// claim (expired, or pending too long to re-drive) and then claims fresh; the
+// one-open-claim index lets one new claim win.
 func (s *CheckoutSessionStore) Supersede(ctx context.Context, tenantID, claimID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -382,8 +382,7 @@ func (s *CheckoutSessionStore) ReleaseRefused(ctx context.Context, tenantID, cla
 
 // ErrSessionCompleted: a Stripe expire attempt found the session COMPLETED —
 // the customer already paid it. The caller must NOT mint a replacement (a
-// second payable vehicle = the double charge); the webhook settle is in
-// flight and the amount-mismatch escalation owns any drift consequence.
+// second payable vehicle = the double charge); the webhook settles it.
 var ErrSessionCompleted = errors.New("checkout session already completed")
 
 // ListHostedToReconcile is the hosted sweep's input (reconciler_hosted.go):
