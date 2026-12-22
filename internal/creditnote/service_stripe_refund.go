@@ -488,7 +488,6 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 	}
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
-		"credit_amount_cents": cn.CreditAmountCents,
 		"origin":              refund.origin,
 		"stripe_refund_id":    refund.id,
 		"refund_status":       string(cn.RefundStatus),

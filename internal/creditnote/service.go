@@ -752,7 +752,6 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	// taken back and its grant.
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
-		"credit_amount_cents": cn.CreditAmountCents,
 		"grant_id":            hold.GrantID,
 	}); err != nil {
 		return domain.CreditNote{}, err
