@@ -204,12 +204,25 @@ credit. The card cap of decision 4 is gone, with its review reason
 `exceeds_card_refundable`. Migration 00321 turns that reason into
 `exceeds_creditable`.
 
-The card cap could not refuse anything the other cap allowed. One payment by
-card pays an invoice's whole total, and a note's card refund is within the
-note's total, so the card always has at least as much left. The refund has also
-happened already: Stripe held it to what was paid.
+On an invoice today's releases create, the card cap could not refuse anything
+the other cap allowed. One payment by card pays the whole total, and a note's
+card refund is within the note's total, so the card always has at least as much
+left.
 
-One case changes. A release before v0.13.0 could pay an invoice partly with
-credit and the rest by card. On it, a refund can be more than the records leave
-on the card and still fit the invoice, when a credit note's own card refund is
-not settled. It is now recorded, where it was flagged: the money went back.
+An invoice that a release before v0.13.0 paid partly with credit and the rest by
+card is the exception. On it, a refund made in Stripe can fit the invoice and
+still be more than Hardcount's records leave on the card. Hardcount no longer
+flags that refund. It writes a credit note for it in two cases:
+
+- **Stripe took more than Hardcount booked.** The customer paid on a hosted
+  page opened before credit lowered the amount due. Example: a total of 100, 40
+  of it paid with credit, 60 booked and 100 captured. A refund of 100 gets a
+  credit note of 100, which reverses all the tax.
+- **The refund replaces a credit note's own card refund that is not settled**
+  (`unknown`, `none` or `pending`). It gets a second credit note. **Retry
+  refund** on the first note can still send that note's refund, if the card has
+  room.
+
+Hardcount has no guard for these, since no invoice made from v0.13.0 on can
+reach them. [Upgrade notes](../upgrades.md#refunds-on-invoices-paid-partly-with-credit)
+say what to check.

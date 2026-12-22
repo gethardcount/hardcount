@@ -1631,7 +1631,7 @@ components:
           credit note: the invoice was not paid yet, the currency differs,
           Hardcount first saw the refund more than a day after it was made, a
           credit note on the invoice has a failed card refund this refund may
-          replace, the refund is more than the invoice had left to refund or
+          replace, the refund is more than the invoice had left to
           credit, or the credit it paid for on a top-up could not be worked
           out (critical, since that credit can still be spent). `code` is
           `payment.refunded_in_stripe.` followed by that review reason.
@@ -11837,8 +11837,7 @@ paths:
                     and calls nothing else there for it. The refund must be
                     of the payment that paid this invoice, not made by
                     Hardcount, and succeeded, and it must fit what the
-                    invoice has left to credit and what the card payment has
-                    left to refund. A refund Hardcount flagged on the invoice
+                    invoice has left to credit. A refund Hardcount flagged on the invoice
                     (`refunded_in_stripe`) is then marked recorded. It may
                     be a refund made before the customer's bank won a
                     dispute on the payment. On a top-up the note also takes
@@ -11931,8 +11930,7 @@ paths:
             Code `validation_error`, with `param` naming the field: no
             `stripe_refund_id` (the message says what to do instead); an
             invoice that is not paid; a `stripe_refund_id` that does not
-            qualify; a refund above what the invoice has left to credit, or
-            above what its card payment has left to refund, after its credit
+            qualify; a refund above what the invoice has left to credit after its credit
             notes and the refunds made in Stripe that no note holds; or an
             unknown field (the body must use only the fields listed here).
           content:

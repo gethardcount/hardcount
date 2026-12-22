@@ -202,8 +202,9 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // Nothing is compared with what the card has left, since that is never less: a
 // card pays an invoice's whole total in one payment, and a note's card refund is
 // within the note's total. An invoice an earlier release paid partly with credit
-// is the exception. There a refund can be within this room and over the card's,
-// and Stripe is what stops it.
+// is the exception. There a refund made in Stripe can be within this room and
+// over what the records leave on the card, and it gets a note (ADR-134's
+// 2026-12-23 amendment names the cases).
 //
 // Example: a top-up of 100.00 paid by card, a note of 50.00 all out of band,
 // and a refund of 40.00 made in Stripe that was dismissed, so no note holds

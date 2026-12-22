@@ -97,7 +97,7 @@
  *   credit note: the invoice was not paid yet, the currency differs,
  *   Hardcount first saw the refund more than a day after it was made, a
  *   credit note on the invoice has a failed card refund this refund may
- *   replace, the refund is more than the invoice had left to refund or
+ *   replace, the refund is more than the invoice had left to
  *   credit, or the credit it paid for on a top-up could not be worked
  *   out (critical, since that credit can still be spent). `code` is
  *   `payment.refunded_in_stripe.` followed by that review reason.

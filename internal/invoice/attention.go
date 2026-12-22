@@ -839,7 +839,7 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 		// whose entire job is comparing two amounts.
 		msg = fmt.Sprintf("Stripe captured %s but this invoice recorded %s as paid, so reconcile the difference.",
 			domain.FormatMoneyMinor(inv.PaymentAnomalyCapturedCents, inv.Currency), domain.FormatMoneyMinor(inv.AmountPaidCents, inv.Currency))
-		detail = "Payment: " + pi + ". The recorded paid amount sets how much can be refunded."
+		detail = "Payment: " + pi + "."
 	case domain.EventPaymentReceivedOnVoidedInvoice:
 		msg = "A payment succeeded on this voided invoice, so the customer paid money they don't owe; refund it in Stripe."
 		detail = "Payment: " + pi + "."
