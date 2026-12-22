@@ -800,11 +800,8 @@ func (s *Service) unusedCreditRefundPrecheck(ctx context.Context, tenantID strin
 	switch {
 	case inv.Status == domain.InvoiceVoided:
 		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up was withdrawn before it was paid, so it granted no credit to refund.")
-	case domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Blocked:
-		return ctx, domain.Invoice{}, 0, errs.InvalidState(domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Message).
-			WithCode(domain.PaymentBlocksAction(inv, domain.ActionIssueCreditNote).Code)
 	case !inv.PaidAndSucceeded():
-		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up is not paid, so it granted no credit to refund; withdraw it if it is no longer wanted.")
+		return ctx, domain.Invoice{}, 0, errs.InvalidState("This top-up is not paid, so it granted no credit to refund.")
 	}
 	unbilled, err := s.UnbilledUsageCents(ctx, tenantID, inv)
 	if err != nil {

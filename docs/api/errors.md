@@ -186,7 +186,7 @@ first:
 
 | `code` | When | What to do |
 |---|---|---|
-| `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, refund of unused credit, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
+| `payment_in_flight` | A card charge for the invoice is running, or its result is not known yet. Every charge takes a second or so. A void, offline payment, collection or email would run at the same time as that charge. | Wait a few minutes, then retry. After an unclear answer from Stripe, Hardcount can take about an hour to settle the charge. On an unclear charge (`unknown`), a void or an offline payment goes through once 5 minutes have passed since the charge began. |
 | `payment_in_progress` | A payment for this invoice is already in progress, on the hosted page for example | Wait, then read the invoice |
 | `not_payable` | The invoice cannot be paid now, for example it is voided. Collect answers it for a draft that is not a top-up, a voided invoice and a written-off one; the hosted page answers it for a paid one too. | Do not retry. For a written-off debt, record an offline payment or issue a new invoice. |
 | `customer_topup_off` | A customer's purchase from their credit page, when the account has no smallest purchase set (`customer_topup_min_cents`), or the customer is archived | Set the smallest purchase in **Settings** to let customers buy. An archived customer cannot buy. |

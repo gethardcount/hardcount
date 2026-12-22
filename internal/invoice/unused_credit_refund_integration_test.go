@@ -260,12 +260,15 @@ func TestUnusedCreditRefund_Gates(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Gates")
 	cnSvc := newUnusedCreditRefundCNService(h)
 
-	// Unpaid top-up → 409, it granted nothing.
+	// Unpaid top-up → 409, it granted nothing, with its charge in flight too.
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
-	if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
-		InvoiceID: inv.ID, AllUnusedCredit: true,
-	}); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "withdraw it") {
-		t.Fatalf("unpaid refund: err = %v, want 409 naming the withdrawal", err)
+	for _, payment := range []string{"unknown", "pending"} {
+		execBypassStamp(t, h.db, `UPDATE invoices SET payment_status = $2 WHERE id = $1`, inv.ID, payment)
+		if _, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{
+			InvoiceID: inv.ID, AllUnusedCredit: true,
+		}); !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "" || !strings.Contains(err.Error(), "not paid") {
+			t.Fatalf("refund with the payment %s: err = %v, want 409 saying it is not paid", payment, err)
+		}
 	}
 
 	// Explicit r beyond what is unused → 422 with the live figure; no CN row.

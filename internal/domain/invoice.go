@@ -98,7 +98,7 @@ func (s InvoicePaymentStatus) IsInFlight() bool {
 // PaymentInFlight reports whether a payment may be open on this invoice: one
 // that may still take money, so its outcome is not known yet. Every action
 // that must refuse or wait while that is true asks here. These are void,
-// offline payment, credit notes, Collect, invoice emails and the hosted Pay
+// offline payment, Collect, invoice emails and the hosted Pay
 // button.
 //
 // The answer is the payment status alone (IsInFlight). It does not read the

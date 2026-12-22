@@ -19,7 +19,7 @@ func TestPaymentBlocksAction_Matrix(t *testing.T) {
 
 	every := []InvoiceAction{
 		ActionVoid, ActionRecordOfflinePayment,
-		ActionIssueCreditNote, ActionCollectPayment, ActionEmailInvoice,
+		ActionCollectPayment, ActionEmailInvoice,
 	}
 
 	t.Run("a settled payment blocks nothing", func(t *testing.T) {

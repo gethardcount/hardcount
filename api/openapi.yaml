@@ -18058,7 +18058,6 @@ paths:
             `stripe_refund_unresolved`: a refund made in Stripe on the top-up
             is in flight or flagged. Code `payment_disputed`: the customer's
             bank disputes the payment (a chargeback, an appeal included).
-            Code `payment_in_flight`: a charge on the invoice is unresolved.
             Code `stripe_not_connected`: cash for the card while Stripe is
             not connected for this mode; connect it under Settings, then
             retry. A refund with `paid_out_of_band` needs no Stripe.
