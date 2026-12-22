@@ -403,8 +403,8 @@ func (f *fakeCreditGranter) LockTopupGrantAndBalanceTx(context.Context, *sql.Tx,
 	return TopupGrant{}, 0, false, nil
 }
 
-func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) (int64, error) {
-	return 0, errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
+func (f *fakeCreditGranter) TakeBackForTopupNoteTx(context.Context, *sql.Tx, string, string, string, string, int64, int64, int64, bool) error {
+	return errors.New("fakeCreditGranter: unused credit refund is proven on real Postgres")
 }
 
 // An invoice Stripe Tax recorded with no tax still has a tax transaction: it

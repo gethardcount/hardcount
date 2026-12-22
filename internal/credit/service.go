@@ -246,25 +246,13 @@ func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// TakeBackResult is the post-take-back grant state a credit note on the
-// top-up needs for its event payload and response (ADR-080).
-type TakeBackResult struct {
-	GrantID               string
-	RemainingAfterCents   int64
-	TakenBackByNotesCents int64
-}
-
 // TakeBackForTopupNoteTx takes back `slice` credits from the commit
 // grant funded by invoiceID on the caller's credit-note tx (ADR-080). Loud on
 // a missing grant; bumps the telescoping anchor K. The ledger entry names the
 // credit note by its number, and a lost dispute's note as taking the credit
 // back (lostDispute).
-func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (TakeBackResult, error) {
-	g, err := s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
-	if err != nil {
-		return TakeBackResult{}, err
-	}
-	return TakeBackResult{GrantID: g.GrantID, RemainingAfterCents: g.Remaining(), TakenBackByNotesCents: g.TakenBackByNotesCents}, nil
+func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
+	return s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
 }
 
 // TopupGrant is a top-up's grant as a note on the top-up reads it, at the

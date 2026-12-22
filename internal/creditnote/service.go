@@ -236,7 +236,7 @@ type CreditGranter interface {
 	// on the top-up, bumps K, names the note in the ledger entry, and queues
 	// credit.commit_retired, in the same tx.
 	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)
-	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (remainingAfter int64, err error)
+	TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error
 	// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with
 	// no lock, for display (UnusedCredit) and the refund's preview.
 	TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g TopupGrant, spendableCents int64, found bool, err error)

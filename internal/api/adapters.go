@@ -232,12 +232,8 @@ func (a *creditGrantAdapter) TopupGrantAndBalanceTx(ctx context.Context, tx *sql
 	return creditnote.TopupGrant(g), spendable, found, err
 }
 
-func (a *creditGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (int64, error) {
-	res, err := a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
-	if err != nil {
-		return 0, err
-	}
-	return res.RemainingAfterCents, nil
+func (a *creditGrantAdapter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
+	return a.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, creditNoteID, creditNoteNumber, slice, refundedGrossCents, grossPaidCents, lostDispute)
 }
 
 // unbilledUsageAdapter implements creditnote.UnbilledUsageReader over the

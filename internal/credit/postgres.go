@@ -1163,22 +1163,21 @@ func (s *PostgresStore) takeBackCommitSliceTx(ctx context.Context, tx *sql.Tx, t
 // is corruption), and cn_retired_cents is bumped (the telescoping anchor K
 // advances with every note). The ledger entry names the credit note by its
 // number, and says the credit was taken back rather than refunded when the
-// note records a lost dispute (lostDispute). Returns the post-take-back state
-// so the caller can surface remaining/K without a re-read.
+// note records a lost dispute (lostDispute).
 //
 // It takes the customer's credit lock itself (LockCommitGrantTx), so the
 // take-back never depends on its caller for the lock. The take is free when
 // the caller took the lock already.
-func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) (commitGrantState, error) {
+func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, creditNoteID, creditNoteNumber string, slice, refundedGrossCents, grossPaidCents int64, lostDispute bool) error {
 	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, clock.Now(ctx))
 	if err != nil {
-		return commitGrantState{}, err
+		return err
 	}
 	if !found {
-		return commitGrantState{}, fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", invoiceID)
+		return fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", invoiceID)
 	}
 	if slice > g.Remaining() {
-		return commitGrantState{}, fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, slice, g.Remaining())
+		return fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, slice, g.Remaining())
 	}
 	description := fmt.Sprintf("Refunded by credit note %s — %s of bought credit", creditNoteNumber, activity.FormatMoney(activity.Money{Cents: slice, Currency: g.Currency}))
 	if lostDispute {
@@ -1195,10 +1194,9 @@ func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, 
 			"granted_cents":        g.AmountCents,
 		},
 	); err != nil {
-		return commitGrantState{}, err
+		return err
 	}
 	g.ConsumedCents += slice
-	g.TakenBackByNotesCents += slice
 
 	// credit.commit_retired rides the SAME tx (ADR-040 outbox) — the
 	// entitlement consumer that tracks commit burndown must see every
@@ -1215,13 +1213,13 @@ func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, 
 			"remaining_after_cents": g.Remaining(),
 		})
 		if err != nil {
-			return commitGrantState{}, err
+			return err
 		}
 		if _, err := s.outbox.Enqueue(ctx, tx, tenantID, domain.EventCreditCommitRetired, data); err != nil {
-			return commitGrantState{}, fmt.Errorf("enqueue credit.commit_retired: %w", err)
+			return fmt.Errorf("enqueue credit.commit_retired: %w", err)
 		}
 	}
-	return g, nil
+	return nil
 }
 
 // ErrCommitInsufficientRemaining is returned when a credit note on the top-up

@@ -41,9 +41,8 @@ func (g ledgerGranter) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.T
 	grant, spendable, found, err := g.svc.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	return creditnote.TopupGrant(grant), spendable, found, err
 }
-func (g ledgerGranter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) (int64, error) {
-	res, err := g.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
-	return res.RemainingAfterCents, err
+func (g ledgerGranter) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, cnID, cnNumber string, slice, refundedGross, grossPaid int64, lostDispute bool) error {
+	return g.svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, invoiceID, cnID, cnNumber, slice, refundedGross, grossPaid, lostDispute)
 }
 
 // TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent: a
