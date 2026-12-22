@@ -191,3 +191,7 @@ without asking, so every refund of a charge made outside Hardcount failed its
 first delivery. The PaymentIntent already says whose payment it is, whatever
 the refund's age. A refund of the invoice's own payment before the invoice is
 marked paid still waits those 15 minutes.
+
+A refund with no PaymentIntent and no `hardcount_cn_id` is acknowledged at once
+too, when no credit note holds its id. Hardcount charges only through
+PaymentIntents, so it is not a refund of a Hardcount payment.

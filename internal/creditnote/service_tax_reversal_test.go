@@ -15,8 +15,8 @@ import (
 )
 
 // issueRecordedRefund issues on inv a note recording a refund made in Stripe
-// of cents (0: the whole invoice), as RecordStripeRefund and a linked create
-// do, with its share of the invoice's tax, and returns it after the legs that
+// of cents (0: the whole invoice), as RecordStripeRefund and the operator's
+// create do, with its share of the invoice's tax, and returns it after the legs that
 // follow the issue: no card refund, and the tax reversal.
 func issueRecordedRefund(t *testing.T, svc *Service, inv domain.Invoice, cents int64) domain.CreditNote {
 	t.Helper()

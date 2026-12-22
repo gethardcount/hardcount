@@ -471,8 +471,8 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 //
 // domain.CreditDrawOwedSQL never counts the invoice the credit is returned
 // for. invoice.PostgresStore.Void sets that invoice voided and clears its
-// auto_charge_pending before it returns the credit. CreditDrawOwedSQL counts
-// an invoice only while it is a draft or has auto_charge_pending set.
+// auto_charge_pending before it returns the credit, and CreditDrawOwedSQL
+// counts an invoice only while auto_charge_pending is set.
 func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
 	if len(ids) == 0 {

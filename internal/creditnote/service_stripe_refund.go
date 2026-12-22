@@ -30,8 +30,8 @@ import (
 // Dismiss: the write runs after the refund's invoice row is locked FOR NO
 // KEY UPDATE, on the same transaction, and every value it compares or sets
 // from the refund's row comes from a read made after that lock. Those
-// writers are RecordStripeRefund, AttachStripeRefund and the operator's link
-// at create (createAndIssueLinked). The lookup before the lock only finds the
+// writers are RecordStripeRefund, AttachStripeRefund and the operator's
+// create (createAndIssueLinked). The lookup before the lock only finds the
 // invoice: a refund's row names its invoice, and invoice_id is never
 // rewritten. The same writers take the invoice's credit-note lock next, as
 // every writer of its credit notes does; the double-refund guard reads refund
@@ -57,9 +57,9 @@ type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
 
-// RefundReader reads one refund from Stripe, for the operator's link of a
-// refund to a credit note at create: the link is made only for a refund
-// Stripe says exists, on this invoice's payment, and not made by Hardcount.
+// RefundReader reads one refund from Stripe, for the operator's create: it
+// makes a note only for a refund Stripe says exists, on this invoice's
+// payment, and not made by Hardcount.
 type RefundReader interface {
 	ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error)
 }
@@ -71,7 +71,7 @@ func (s *Service) SetStripeRefundRecording(invoices PaymentIntentInvoiceFinder, 
 	s.piInvoices, s.outbox = invoices, outbox
 }
 
-// SetRefundReader wires the Stripe read the link at create makes. Without it
+// SetRefundReader wires the Stripe read the operator's create makes. Without it
 // a create that names stripe_refund_id is refused.
 func (s *Service) SetRefundReader(r RefundReader) { s.refundReader = r }
 
@@ -158,7 +158,7 @@ func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap 
 		return domain.StripeRefundRecordResult{}, err
 	}
 
-	// Re-read under the locks: a concurrent delivery, or the operator's link,
+	// Re-read under the locks: a concurrent delivery, or the operator's create,
 	// may have recorded this refund since the lookup above.
 	held, noteHolds, err := s.store.CreditNoteByStripeRefundTx(ctx, tx, snap.StripeRefundID)
 	if err != nil {
@@ -291,7 +291,7 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 	}
 	if d.reviewReason == domain.StripeRefundReviewCreditNoteNotWritten {
 		// The refund is recorded whatever the credit says; its note waits for
-		// the operator's linked create.
+		// the operator's create.
 		slog.ErrorContext(ctx, "refund made in Stripe on a top-up recorded without its credit note: the usage not invoiced yet could not be read, so the credit the refund paid for could not be worked out; record it with a credit note linked to the refund",
 			"invoice_id", inv.ID, "stripe_refund_id", snap.StripeRefundID, "error", unbilledErr)
 	}
@@ -488,7 +488,6 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 	}
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
-		"credit_amount_cents": cn.CreditAmountCents,
 		"origin":              refund.origin,
 		"stripe_refund_id":    refund.id,
 		"refund_status":       string(cn.RefundStatus),
@@ -692,7 +691,7 @@ type linkedStripeRefund struct {
 	facts domain.StripeRefundFacts
 }
 
-// checkLinkedStripeRefund reads the refund an operator's create names from
+// checkLinkedStripeRefund reads the refund the operator's create names from
 // Stripe and checks it can be a note's card refund (checkStripeRefundFacts).
 // The checks that read Hardcount's own records (no note holds it yet, its row
 // allows it, it fits what the invoice has left) run under the credit-note
@@ -806,12 +805,13 @@ func linkedRefundFits(inv domain.Invoice, amount int64, notes []domain.CreditNot
 	return withFailedCardRefundWay(err, notes)
 }
 
-// createAndIssueLinked records, in one transaction, the refund made in Stripe
-// an operator names (POST /v1/credit-notes): the note is written as
-// Hardcount's own recording writes it (recordRefundCreditNoteTx), and the
-// refund's flagged row, if there is one, is marked recorded by it. A draft
-// holding a refund id could not be voided, and a failed issue would leave the
-// row saying recorded, so all of it commits together or not at all.
+// createAndIssueLinked is the operator's create. It records, in one
+// transaction, the refund made in Stripe they name (POST /v1/credit-notes):
+// the note is written as Hardcount's own recording writes it
+// (recordRefundCreditNoteTx), and the refund's flagged row, if there is one,
+// is marked recorded by it. A draft holding a refund id could not be voided,
+// and a failed issue would leave the row saying recorded, so all of it commits
+// together or not at all.
 //
 // Locks: the invoice row FOR NO KEY UPDATE, then the credit-note lock, as
 // RecordStripeRefund takes them; the refund's row is read after them. After

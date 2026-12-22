@@ -629,7 +629,7 @@ func TestTopupLostDispute_WonLater(t *testing.T) {
 
 // TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund: every refund made
 // in Stripe flagged on a top-up has the way out it has on any invoice, the
-// linked create, which writes the note for its amount and takes back the
+// operator's create, which writes the note for its amount and takes back the
 // credit it paid for.
 func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 	for _, tc := range []struct {
@@ -796,7 +796,7 @@ func (r *outsideRig) lateRefund(t *testing.T, invoiceID, pi string, cents int64)
 	return row
 }
 
-// link records a flagged refund made in Stripe with the operator's linked
+// link records a flagged refund made in Stripe with the operator's
 // create.
 func (r *outsideRig) link(invoiceID, pi string, row domain.InvoiceStripeRefund) (domain.CreditNote, error) {
 	r.svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: row.StripeRefundID, PaymentIntentID: pi, AmountCents: row.AmountCents, Currency: "usd", Status: domain.StripeRefundSucceeded}})
@@ -807,7 +807,7 @@ func (r *outsideRig) link(invoiceID, pi string, row domain.InvoiceStripeRefund) 
 
 // TestTopupLostDispute_ARefundMadeBeforeStillRecords: a lost dispute stops
 // Hardcount sending anything more to the card, but a refund made in Stripe
-// before it moved its money already, so the operator's linked create still
+// before it moved its money already, so the operator's create still
 // records it, on a top-up and on an ordinary invoice. The sequence: 27.00
 // refunded in Stripe is flagged, the other 63.00 is disputed and lost, then
 // the 27.00 is recorded; the whole payment is back, and no credit is left.
@@ -874,7 +874,7 @@ func TestTopupOutsideNote_DocumentsRoomCountsRefundsNoNoteHolds(t *testing.T) {
 // made in Stripe fits what the payment's documents leave: the invoice's
 // total, less its notes, less the other refunds made in Stripe that no note
 // holds, dismissed or still in flight. In each row the note fits the card and
-// the notes alone. The linked create refuses it, naming those refunds; a
+// the notes alone. The operator's create refuses it, naming those refunds; a
 // refund Hardcount records itself is flagged exceeds_creditable.
 func TestStripeRefund_FitsWhatTheDocumentsLeave(t *testing.T) {
 	dismiss := func(r *outsideRig, t *testing.T, invoiceID string, row domain.InvoiceStripeRefund) {
@@ -951,7 +951,7 @@ func TestUnusedCreditRefund_WaitsForAnUnrecordedLoss(t *testing.T) {
 // TestTopupStripeRefund_AFailedReadIsNotZero: when the invoice cannot be read
 // before the recorder's transaction, the usage not invoiced yet is unknown,
 // not zero: the refund on a top-up is flagged credit_note_not_written, as
-// when the usage read itself fails. The linked create whose usage read
+// when the usage read itself fails. The operator's create whose usage read
 // fails returns the error and writes nothing.
 func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 	t.Run("the recorder", func(t *testing.T) {

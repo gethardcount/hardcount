@@ -1650,9 +1650,10 @@ const disputeWebhookRaceWindow = refundWebhookRaceWindow
 //     Hardcount refund from before the metadata, or one this recorded). When
 //     no invoice holds the PaymentIntent, Stripe is asked whose payment it
 //     is, whatever the refund's age (unmatchedRefund);
-//   - no metadata and no PaymentIntent: as the first case, by refund id
-//     only. Hardcount charges only through PaymentIntents (ADR-001), so such
-//     a refund is not of a Hardcount payment.
+//   - no metadata and no PaymentIntent: the status moves on a note that holds
+//     the refund's id. When none does, it is acknowledged, whatever its age:
+//     Hardcount charges only through PaymentIntents (ADR-001), so such a
+//     refund is not of a Hardcount payment.
 //
 // Wall clock against Stripe's clock decides young (refundWebhookRaceWindow):
 // the refund's age is real time. An unknown age counts as young. Without the
@@ -1722,22 +1723,23 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	status := domain.StripeRefundStatus(rf.Status).CreditNoteRefundStatus()
 	err := s.refundUpdater.ApplyRefundWebhook(ctx, tenantID, rf.ID, status, rf.FailureReason)
 	if recordAbsent(err) {
-		// No credit note carries this refund id. For Hardcount's own refund
-		// (hardcount_cn_id) the note's id has not been saved yet: a young
-		// refund gets a bounded redelivery so it can land, and an old one is
-		// acknowledged, because Retry refund adopts it by its metadata. Fail
-		// toward redelivery when the age is unknown (Created==0, a
-		// malformed or partial payload).
+		// No credit note carries this refund id. With no hardcount_cn_id it is
+		// a refund with no PaymentIntent, so not of a Hardcount payment:
+		// acknowledged, whatever its age.
+		if ownCN == "" {
+			slog.InfoContext(ctx, "refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
+				"refund_id", rf.ID, "stripe_status", rf.Status, "type", event.EventType)
+			return nil
+		}
+		// Hardcount's own refund, whose id the note has not saved yet. A young
+		// one is redelivered so the id can land. An old one is acknowledged,
+		// because Retry refund adopts it by its metadata. An unknown age
+		// (Created==0, a malformed or partial payload) counts as young.
 		if young {
 			return fmt.Errorf("refund %s: no matching credit note yet (recent — retry)", rf.ID)
 		}
-		if ownCN != "" {
-			slog.WarnContext(ctx, "refund webhook for a Hardcount refund whose credit note never saved its id — acknowledged; Retry refund on the credit note adopts it",
-				"refund_id", rf.ID, "credit_note_id", ownCN, "stripe_status", rf.Status, "type", event.EventType)
-			return nil
-		}
-		slog.InfoContext(ctx, "refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
-			"refund_id", rf.ID, "stripe_status", rf.Status, "type", event.EventType)
+		slog.WarnContext(ctx, "refund webhook for a Hardcount refund whose credit note never saved its id — acknowledged; Retry refund on the credit note adopts it",
+			"refund_id", rf.ID, "credit_note_id", ownCN, "stripe_status", rf.Status, "type", event.EventType)
 		return nil
 	}
 	if err != nil {

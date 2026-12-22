@@ -169,16 +169,16 @@ func TestExpireCredits_HoldsAGrantWhileAFailedCloseIsOwed(t *testing.T) {
 }
 
 // TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected: the close
-// ran (the due instant is in the next period) but Stripe Tax was down, so the
-// period's invoice is a draft (#653). The grant expired after the period
-// ended. While the draft waits for tax, and then while the finalized invoice
-// waits in the collection queue, the grant is held: that invoice still draws
-// on it. Once the invoice is settled the grant is retired. A cancel's final
-// invoice issued before the expiry holds its grant the same way. A manual
-// draft holds nothing: credit does not pay it.
+// ran (the due instant is in the next period), and the grant expired after the
+// period ended. While the period's invoice waits in the collection queue, the
+// grant is held: that invoice still draws on it. Once the invoice is settled
+// the grant is retired. A cancel's final invoice issued before the expiry
+// holds its grant the same way. A manual invoice holds nothing: credit does
+// not pay it. Nor does a usage draft, which only a release before v0.13.0
+// made; finalized, it is queued, and holds the grant like any other.
 //
-// Fails before the fix. Mutations: drop `status = 'draft'` (the first sweep
-// retires it) or drop `auto_charge_pending` (the second does).
+// Mutations: drop `auto_charge_pending` (every sweep keeps the draft's
+// grant), or the billing reasons (the manual invoice holds its grant).
 func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T) {
 	db, ctx, tenantID, cust, _, svc, invoiceStore := expirySetup(t, "expiry_hold_period_invoice")
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -188,12 +188,26 @@ func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T)
 	sub := seedSub(t, db, ctx, tenantID, cust.ID, "active", issued.AddDate(0, 1, 0))
 	grant := seedExpiredGrant(t, db, ctx, svc, tenantID, cust.ID, 4000, expires)
 	draft := seedPeriodInvoice(t, ctx, invoiceStore, tenantID, cust.ID, sub,
-		domain.BillingReasonSubscriptionCycle, domain.InvoiceDraft, domain.InvoiceTaxPending, issued)
+		domain.BillingReasonSubscriptionCycle, domain.InvoiceDraft, domain.InvoiceTaxOK, issued)
+	fin, err := invoiceStore.Finalize(ctx, tenantID, draft.ID, nil, nil)
+	if err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	if !fin.AutoChargePending {
+		t.Fatal("setup: finalize must queue the invoice for collection")
+	}
+
+	draftCust := holdCustomer(t, ctx, db, tenantID, "hold_draft")
+	draftGrant := seedExpiredGrant(t, db, ctx, svc, tenantID, draftCust, 2000, expires)
+	seedPeriodInvoice(t, ctx, invoiceStore, tenantID, draftCust, "",
+		domain.BillingReasonSubscriptionCycle, domain.InvoiceDraft, domain.InvoiceTaxOK, issued)
 
 	manualCust := holdCustomer(t, ctx, db, tenantID, "hold_manual")
 	manualGrant := seedExpiredGrant(t, db, ctx, svc, tenantID, manualCust, 1000, expires)
-	seedPeriodInvoice(t, ctx, invoiceStore, tenantID, manualCust, "",
-		domain.BillingReasonManual, domain.InvoiceDraft, domain.InvoiceTaxOK, issued)
+	if inv := seedPeriodInvoice(t, ctx, invoiceStore, tenantID, manualCust, "",
+		domain.BillingReasonManual, domain.InvoiceFinalized, domain.InvoiceTaxOK, issued); !inv.AutoChargePending {
+		t.Fatal("setup: a finalized unpaid manual invoice must be queued for collection")
+	}
 
 	cancelCust := holdCustomer(t, ctx, db, tenantID, "hold_cancel_final")
 	cancelGrant := seedExpiredGrant(t, db, ctx, svc, tenantID, cancelCust, 1500, expires)
@@ -205,28 +219,16 @@ func TestExpireCredits_HoldsAGrantWhileAPeriodInvoiceIsUncollected(t *testing.T)
 
 	expireAll(t, ctx, svc)
 	if got := grantConsumed(t, db, ctx, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the period's draft waits for tax, want 0 (held)", got)
+		t.Fatalf("grant consumed=%d while the finalized invoice is queued for collection, want 0 (held)", got)
+	}
+	if got := grantConsumed(t, db, ctx, draftGrant); got != 2000 {
+		t.Fatalf("usage draft's customer: grant consumed=%d, want 2000 retired (a draft holds nothing)", got)
 	}
 	if got := grantConsumed(t, db, ctx, manualGrant); got != 1000 {
-		t.Fatalf("manual draft's customer: grant consumed=%d, want 1000 retired (a manual invoice holds nothing)", got)
+		t.Fatalf("manual invoice's customer: grant consumed=%d, want 1000 retired (a manual invoice holds nothing)", got)
 	}
 	if got := grantConsumed(t, db, ctx, cancelGrant); got != 0 {
 		t.Fatalf("cancel invoice's customer: grant consumed=%d, want 0 (held: the final invoice draws as of its issue)", got)
-	}
-
-	// Tax resolves and the draft is finalized: it is now queued for
-	// collection, and still holds the grant.
-	bypassExec(t, db, ctx, `UPDATE invoices SET tax_status = 'ok', tax_error_code = NULL, tax_pending_reason = '' WHERE id = $1`, draft.ID)
-	fin, err := invoiceStore.Finalize(ctx, tenantID, draft.ID, nil, nil)
-	if err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
-	if !fin.AutoChargePending {
-		t.Fatal("setup: finalize must queue the invoice for collection")
-	}
-	expireAll(t, ctx, svc)
-	if got := grantConsumed(t, db, ctx, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the finalized invoice is queued for collection, want 0 (held)", got)
 	}
 
 	// Settled: nothing owed draws on the grant any more.
@@ -344,9 +346,9 @@ func TestExpireCredits_HoldsAGrantExpiringAtTheDueInstant(t *testing.T) {
 }
 
 // TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue: the close ran
-// at the grant's expires_at, but its invoice is a tax-pending draft. The
-// draft, and then the queued finalized invoice, still draw on the grant, so
-// the sweep holds it until the invoice is settled.
+// at the grant's expires_at, and its invoice is queued for collection. That
+// invoice still draws on the grant, so the sweep holds it until the invoice is
+// settled.
 //
 // Fails before the fix: arm (ii) of the hold was `issued_at < expires_at`.
 // Mutation: put `<` back in arm (ii) of domain.CreditDrawOwedSQL.
@@ -357,25 +359,15 @@ func TestExpireCredits_HoldsAGrantExpiringAtAPeriodInvoiceIssue(t *testing.T) {
 
 	sub := seedSub(t, db, ctx, tenantID, cust.ID, "active", issued.AddDate(0, 1, 0))
 	grant := seedExpiredGrant(t, db, ctx, svc, tenantID, cust.ID, 4000, issued)
-	draft := seedPeriodInvoice(t, ctx, invoiceStore, tenantID, cust.ID, sub,
-		domain.BillingReasonSubscriptionCycle, domain.InvoiceDraft, domain.InvoiceTaxPending, issued)
+	inv := seedPeriodInvoice(t, ctx, invoiceStore, tenantID, cust.ID, sub,
+		domain.BillingReasonSubscriptionCycle, domain.InvoiceFinalized, domain.InvoiceTaxOK, issued)
 
 	expireAll(t, ctx, svc)
 	if got := grantConsumed(t, db, ctx, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the draft issued at its expires_at waits for tax, want 0 (held)", got)
+		t.Fatalf("grant consumed=%d while the invoice issued at its expires_at is queued, want 0 (held)", got)
 	}
 
-	bypassExec(t, db, ctx, `UPDATE invoices SET tax_status = 'ok', tax_error_code = NULL, tax_pending_reason = '' WHERE id = $1`, draft.ID)
-	fin, err := invoiceStore.Finalize(ctx, tenantID, draft.ID, nil, nil)
-	if err != nil || !fin.AutoChargePending {
-		t.Fatalf("finalize: queued=%v err=%v, want queued", fin.AutoChargePending, err)
-	}
-	expireAll(t, ctx, svc)
-	if got := grantConsumed(t, db, ctx, grant); got != 0 {
-		t.Fatalf("grant consumed=%d while the finalized invoice is queued, want 0 (held)", got)
-	}
-
-	if _, err := invoiceStore.MarkPaidOffline(ctx, tenantID, draft.ID, now, nil, nil); err != nil {
+	if _, err := invoiceStore.MarkPaidOffline(ctx, tenantID, inv.ID, now, nil, nil); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	expireAll(t, ctx, svc)

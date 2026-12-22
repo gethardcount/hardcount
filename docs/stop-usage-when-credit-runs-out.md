@@ -231,7 +231,7 @@ No entry in the customer's currency means no credit in it.
 |---|---|
 | `currency` | The currency of the entry. |
 | `balance_cents` | The credit the customer can spend now in this currency: the ledger balance, which moves when an invoice draws on it. A grant that is past its expiry date is not counted. |
-| `waiting_for_credit_cents` | What the customer's usage invoices, draft or issued, still have to draw. The billing run draws it from the balance, or from credit added later when the balance does not cover it. |
+| `waiting_for_credit_cents` | What the customer's issued usage invoices still have to draw. The billing run draws it from the balance, or from credit added later when the balance does not cover it. |
 | `unbilled_usage_cents` | What the usage of the current period will cost when it is invoiced in this currency. |
 | `estimated_remaining_cents` | The balance minus the two above it, never below zero. Gate on this. It is the gate's figure. |
 | `past_zero_cents` | How far past zero the customer has gone: `waiting_for_credit_cents` plus `unbilled_usage_cents` less `balance_cents`, when that is above zero. Their next credit purchase pays it first. |

@@ -20,8 +20,8 @@ func (f *fakeRefundReader) ReadRefund(_ context.Context, _ string) (domain.Strip
 	return f.facts, f.err
 }
 
-// TestCheckLinkedStripeRefund: the operator's link of a refund made in
-// Stripe to the credit note they create (ADR-134) is checked against Stripe:
+// TestCheckLinkedStripeRefund: the refund made in Stripe that the operator's
+// create names (ADR-134) is checked against Stripe:
 // the refund must be of this invoice's own payment, not made by Hardcount,
 // moved money, and in the invoice's currency.
 func TestCheckLinkedStripeRefund(t *testing.T) {

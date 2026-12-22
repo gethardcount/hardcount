@@ -25,7 +25,7 @@ import (
 // drawdown, the expiry sweep, a top-up's payment and another unused credit
 // refund share their locks. Each writer is held inside its locks while a note
 // is written, and the note's writer is held at its last lock (the number row)
-// while each runs; so are record-loss and the linked create, which write such
+// while each runs; so are record-loss and the operator's create, which write such
 // notes too. Nothing may deadlock or time out, and a writer that shares no
 // lock with the refund must not wait for it.
 
@@ -238,7 +238,7 @@ func (r *lockRig) unrecordedLoss(t *testing.T, inv domain.Invoice, pi string) st
 }
 
 // flaggedRefund records a refund made in Stripe of 1.00 of the payment that
-// Hardcount hears of two days late, so it is flagged for the linked create.
+// Hardcount hears of two days late, so it is flagged for the operator's create.
 func (r *lockRig) flaggedRefund(t *testing.T, pi string) string {
 	t.Helper()
 	r.n++
@@ -253,7 +253,7 @@ func (r *lockRig) flaggedRefund(t *testing.T, pi string) string {
 	return re
 }
 
-// linked records the flagged refund re with the operator's linked create
+// linked records the flagged refund re with the operator's create
 // through svc.
 func (r *lockRig) linked(svc *creditnote.Service, inv domain.Invoice, pi, re string) func(context.Context) error {
 	svc.SetRefundReader(fixedRefund{domain.StripeRefundFacts{ID: re, PaymentIntentID: pi, AmountCents: 100, Currency: "usd", Status: domain.StripeRefundSucceeded}})
@@ -495,7 +495,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 		})
 	}
 
-	// The two recorders, record-loss and the linked create writing a note
+	// The two recorders, record-loss and the operator's create writing a note
 	// on a top-up, against the writers that share its locks: each writer
 	// held while one runs, then it held at its number row while each writer
 	// runs. Each takes the customer's credit lock before the number row, as
@@ -505,7 +505,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 	recorders := []struct {
 		name string
 		// prepare readies the top-up before any writer is held: the loss
-		// record-loss writes, the refund the linked create records.
+		// record-loss writes, the refund the operator's create records.
 		prepare func(t *testing.T, inv domain.Invoice, pi string) string
 		// note writes the note on the top-up paid by pi; held, it holds
 		// after its number row.

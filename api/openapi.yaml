@@ -3169,10 +3169,10 @@ components:
           type: integer
           format: int64
           description: >
-            What the customer's usage invoices, draft or issued, still have to
-            draw from their credit, in the currency's minor unit. The billing
-            run draws it from `balance_cents`, or from credit added later when
-            the balance does not cover it.
+            What the customer's issued usage invoices still have to draw from
+            their credit, in the currency's minor unit. The billing run draws
+            it from `balance_cents`, or from credit added later when the
+            balance does not cover it.
         unbilled_usage_cents:
           type: integer
           format: int64

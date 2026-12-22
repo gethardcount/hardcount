@@ -1460,7 +1460,7 @@ func (s *PostgresStore) SetPaymentCard(ctx context.Context, tenantID, id, brand,
 
 // LockForCreditNoteTx locks the invoice row on the caller's tx and returns it
 // as it is under the lock. The three writers of a refund made in Stripe take
-// it as their first lock: creditnote's RecordStripeRefund, the linked create
+// it as their first lock: creditnote's RecordStripeRefund, the operator's create
 // (createAndIssueLinked) and AttachStripeRefund. The first two decide from
 // this row, because the payment state can move between an earlier read and
 // their transaction (a settle, a void). FOR NO KEY UPDATE serializes with

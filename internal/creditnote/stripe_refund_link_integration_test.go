@@ -50,7 +50,7 @@ func (r oneRefundReader) ReadRefund(context.Context, string) (domain.StripeRefun
 }
 
 // TestLinkAtCreate_IssueFailureLeavesNoHiddenDraft (2026-10-30 review, F1):
-// the operator's link of a refund made in Stripe creates and issues its note
+// the operator's create makes and issues the note of a refund made in Stripe
 // in one transaction. When the issue fails, nothing is left behind: no
 // draft holding the refund id (which Void could never remove), and the
 // flagged row still needs review, so the notice stays and a retry can link

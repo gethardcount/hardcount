@@ -657,7 +657,7 @@ const unusedCreditRefundReason = "Unused prepaid credit refunded"
 // credit already. It leaves out tax and amounts due on unpaid invoices:
 // neither is credit already used. An invoice already issued that has not
 // drawn its credit yet would make the figure high, so the refund refuses
-// while one is pending (TopupGrant.PendingDraw) instead of subtracting it.
+// while one is pending (TopupGrant.PendingDrawInvoice) instead of subtracting it.
 func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int64 {
 	return min(g.LiveRemainingCents, max(spendableCents-unbilledCents, 0))
 }
@@ -677,7 +677,7 @@ func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int6
 // It takes back the unused credit, but no more than the payment's room pays
 // for (creditToTakeBack). The usage not invoiced yet is read before the
 // transaction. The grant, the spendable balance and whether an issued
-// invoice is still to draw on the grant (TopupGrant.PendingDraw) are read
+// invoice is still to draw on the grant (TopupGrant.PendingDrawInvoice) are read
 // under the customer's credit lock. The card gets no more than it has left
 // (cardRoom).
 //
@@ -752,7 +752,6 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	// taken back and its grant.
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
-		"credit_amount_cents": cn.CreditAmountCents,
 		"grant_id":            hold.GrantID,
 	}); err != nil {
 		return domain.CreditNote{}, err
@@ -850,8 +849,9 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 		return plan, err
 	}
 	plan.card = card
-	if plan.hold.PendingDraw != nil {
-		return plan, pendingDrawRefusal(*plan.hold.PendingDraw)
+	if number := plan.hold.PendingDrawInvoice; number != "" {
+		return plan, errs.InvalidState(fmt.Sprintf(
+			"Invoice %s draws this credit at the next collection pass; try again once that pass has run.", number))
 	}
 	if plan.room, err = documentsRoom(inv, existing, card); err != nil {
 		return plan, err
@@ -1152,21 +1152,6 @@ func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, cr
 	return header, []domain.CreditNoteLineItem{line}
 }
 
-// pendingDrawRefusal refuses an unused credit refund while invoice d is still
-// to draw on the credit, with the one way out its state leaves the operator:
-// finalize or void a draft, or wait for the collection pass that draws a
-// queued invoice. A period's invoice is numbered when it is made, drafts
-// included; only a top-up's draft has no number.
-func pendingDrawRefusal(d domain.PendingCreditDraw) error {
-	if d.Status == domain.InvoiceDraft {
-		period := domain.FormatInclusivePeriod(d.PeriodStart, d.PeriodEnd, domain.LoadLocationOrUTC(d.Timezone))
-		return errs.InvalidState(fmt.Sprintf(
-			"Draft invoice %s for %s is waiting to use this credit; finalize or void it, then try again.", d.InvoiceNumber, period))
-	}
-	return errs.InvalidState(fmt.Sprintf(
-		"Invoice %s draws this credit at the next collection pass; try again once that pass has run.", d.InvoiceNumber))
-}
-
 // failedRefundsStillCount names the notes whose failed card refunds still
 // count in the card cap: "the failed card refund on CN-000003 still counts".
 func failedRefundsStillCount(notes []string) string {
@@ -1281,7 +1266,7 @@ func (s *Service) IssuedCreditedCents(ctx context.Context, tenantID, invoiceID s
 
 // auditIssuedTx writes the credit_note.issued audit row on tx, the one
 // writer of it: the figures every issue states, and the keys the issuing
-// path adds (facts), so each path's row keeps the keys it always had.
+// path adds (facts).
 func (s *Service) auditIssuedTx(ctx context.Context, tx *sql.Tx, cn domain.CreditNote, facts map[string]any) error {
 	if err := s.auditNoteTx(ctx, tx, "credit_note.issued", cn, issuedMetadata(cn, facts)); err != nil {
 		return fmt.Errorf("audit emission: %w", err)

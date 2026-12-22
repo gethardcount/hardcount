@@ -246,9 +246,11 @@ func (cn CreditNote) MarshalJSON() ([]byte, error) {
 
 // CreditNoteLineItem is one line of a credit note.
 type CreditNoteLineItem struct {
-	ID                string    `json:"id"`
-	CreditNoteID      string    `json:"credit_note_id"`
-	TenantID          string    `json:"tenant_id,omitempty"`
+	ID           string `json:"id"`
+	CreditNoteID string `json:"credit_note_id"`
+	TenantID     string `json:"tenant_id,omitempty"`
+	// InvoiceLineItemID is the invoice line a line of an older note credits.
+	// Nothing writes it now.
 	InvoiceLineItemID string    `json:"invoice_line_item_id,omitempty"`
 	Description       string    `json:"description"`
 	Quantity          int64     `json:"quantity"`

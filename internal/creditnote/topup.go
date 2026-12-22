@@ -41,7 +41,7 @@ type topupHold struct {
 // holdTopupGrantTx takes the customer's credit lock and the top-up's grant
 // on tx, with the unused credit at the note's instant. It does not refuse
 // when an issued invoice is still to draw on the grant
-// (TopupGrant.PendingDraw); only an unused credit refund refuses then. Money
+// (TopupGrant.PendingDrawInvoice); only an unused credit refund refuses then. Money
 // returned outside Hardcount has already gone back, so the waiting invoice is
 // charged to the card instead.
 func (s *Service) holdTopupGrantTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (topupHold, error) {
@@ -195,7 +195,7 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // return. It is the invoice's total, less the totals of its notes not voided,
 // less the refunds made in Stripe of its payment that no note holds
 // (card.StripeCents), in flight ones too, since they returned or may return
-// money. An unused credit refund, decide, the linked create, a recorded
+// money. An unused credit refund, decide, the operator's create, a recorded
 // note's take-back on a top-up and a lost dispute's note read it, from notes
 // and card read under the credit-note lock; DocumentsRoom reads it for the
 // lost notice. The invoice list's outside_return_unrecorded filter writes the
@@ -238,7 +238,7 @@ func (s *Service) DocumentsRoom(ctx context.Context, tenantID string, inv domain
 // (domain.CardRefundsSQL). Every card refund a note records must fit it. lost
 // says the bank won a dispute on the payment. An unused credit refund then
 // sends nothing to the card (unusedCreditRefundSplit, sendable); a path that
-// records a refund already made (RecordStripeRefund, the linked create) still
+// records a refund already made (RecordStripeRefund, the operator's create) still
 // records it.
 type cardRoom struct {
 	CardRefunds

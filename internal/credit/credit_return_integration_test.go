@@ -558,10 +558,10 @@ func TestCreditReturn_PastExpiryExpiresAtOnce(t *testing.T) {
 		r.apply(cust, inv, 3000)
 		expiredAt := time.Now().UTC().Add(-time.Hour)
 		r.backdate(g, expiredAt)
-		// A period invoice issued before the grant expired, still a draft:
-		// its collection may draw on the grant, so the sweep holds it.
+		// A period invoice issued before the grant expired, still queued: its
+		// collection may draw on the grant, so the sweep holds it.
 		seedPeriodInvoice(t, r.ctx, r.invoices, r.tenantID, cust, "", domain.BillingReasonSubscriptionCycle,
-			domain.InvoiceDraft, domain.InvoiceTaxOK, expiredAt.Add(-time.Hour))
+			domain.InvoiceFinalized, domain.InvoiceTaxOK, expiredAt.Add(-time.Hour))
 
 		res := r.void(r.ctx, cust, inv)
 
