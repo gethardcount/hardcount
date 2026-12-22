@@ -170,8 +170,7 @@ func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A body with an amount and all_unused_credit is refused before the
-	// service runs, because it can be read two ways. The commit_relief block
-	// that came before took all of it and ignored the amount.
+	// service runs, because it can be read two ways.
 	if body.AllUnusedCredit && body.CreditCents != 0 {
 		respond.ValidationField(w, r, "credit_cents", "Send credit_cents or all_unused_credit, not both.")
 		return

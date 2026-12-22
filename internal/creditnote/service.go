@@ -993,15 +993,15 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 		return domain.CreditNote{}, err
 	}
 	failedNotes, failedCents := failedCardRefunds(locked.notes)
-	refund, oob, err := unusedCreditRefundSplit(input, inv, plan.x, plan.card, failedNotes, failedCents)
+	refund, oob, err := unusedCreditRefundSplit(input, inv, plan.cash, plan.card, failedNotes, failedCents)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	split, err := s.noteTaxTx(ctx, tx, inv, plan.x, locked.notes)
+	split, err := s.noteTaxTx(ctx, tx, inv, plan.cash, locked.notes)
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	note, lines := unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.x, refund, oob)
+	note, lines := unusedCreditRefundNote(inv, split, input.Reason, plan.taken, plan.cash, refund, oob)
 	cn, err := s.issueNoteTx(ctx, tx, tenantID, inv, locked, note, lines)
 	if err != nil {
 		return domain.CreditNote{}, err
@@ -1074,14 +1074,14 @@ func (s *Service) unusedCreditRefundPrecheck(ctx context.Context, tenantID strin
 // unusedCreditRefundPlan is what an unused credit refund would do, as far as
 // planUnusedCreditRefundTx got: the grant and the card it read, the room the
 // payment's documents leave, and the credit it takes back (taken) for its
-// cash (x). haveRoom says room was worked out: before that, room 0 would read
+// cash. haveRoom says room was worked out: before that, room 0 would read
 // as a payment returned in full.
 type unusedCreditRefundPlan struct {
-	hold     topupHold
-	card     cardRoom
-	room     int64
-	taken, x int64
-	haveRoom bool
+	hold        topupHold
+	card        cardRoom
+	room        int64
+	taken, cash int64
+	haveRoom    bool
 }
 
 // planUnusedCreditRefundTx runs an unused credit refund's steps on tx: the
@@ -1119,7 +1119,7 @@ func (s *Service) planUnusedCreditRefundTx(ctx context.Context, tx *sql.Tx, tena
 	if err := lossRecordedFirst(inv, disputes, plan.room); err != nil {
 		return plan, err
 	}
-	plan.taken, plan.x, err = creditToTakeBack(input, plan.hold, plan.room, inv.Currency)
+	plan.taken, plan.cash, err = creditToTakeBack(input, plan.hold, plan.room, inv.Currency)
 	return plan, err
 }
 
@@ -1167,21 +1167,21 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID, invoi
 		Currency:          inv.Currency,
 		PaidByCard:        inv.HasCardPayment(),
 		UnusedCreditCents: plan.hold.unused,
-		RefundCents:       plan.x,
+		RefundCents:       plan.cash,
 		CardCents:         plan.card.sendable(),
 	}
 	if plan.haveRoom {
 		p.RoomCents, p.AlreadyReturnedCents = plan.room, inv.TotalAmountCents-plan.room
-		// x is 0 when the refund refused before working out the cash.
-		p.TakesAll = plan.x > 0 && usesUpRoom(plan.x, plan.room)
+		// cash is 0 when the refund refused before working out the cash.
+		p.TakesAll = plan.cash > 0 && usesUpRoom(plan.cash, plan.room)
 	}
 	if err == nil {
-		card := min(plan.x, p.CardCents)
-		oob := plan.x - card
+		card := min(plan.cash, p.CardCents)
+		oob := plan.cash - card
 		split := input
 		split.RefundAmountCents, split.OutOfBandAmountCents = &card, &oob
 		failedNotes, failedCents := failedCardRefunds(existing)
-		p.RefundAmountCents, p.OutOfBandAmountCents, err = unusedCreditRefundSplit(split, inv, plan.x, plan.card, failedNotes, failedCents)
+		p.RefundAmountCents, p.OutOfBandAmountCents, err = unusedCreditRefundSplit(split, inv, plan.cash, plan.card, failedNotes, failedCents)
 	}
 	// A split that refunds the card is refused while Stripe is not
 	// connected, as the refund refuses it. Asked once the transaction has ended,
@@ -1257,7 +1257,7 @@ func lossRecordedFirst(inv domain.Invoice, disputes []domain.InvoiceDispute, roo
 // (documentsRoom). A note that returns the last of room takes all the unused
 // credit (topupHold.takes), so a credit_cents that would take more than it
 // asked for is refused, and the operator sends all_unused_credit instead.
-func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64, currency string) (r, x int64, err error) {
+func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64, currency string) (credit, cash int64, err error) {
 	amount := func(cents int64) string { return moneyText(cents, currency) }
 	if room <= 0 {
 		return 0, 0, errs.InvalidState("This payment has already been returned in full.")
@@ -1266,36 +1266,36 @@ func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64,
 		return 0, 0, errs.InvalidState("This top-up has no unused credit: it is used, expired or already refunded.")
 	}
 	most := min(hold.unused, hold.creditFor(room))
-	r = input.CreditCents
+	credit = input.CreditCents
 	if input.AllUnusedCredit {
-		r = most
+		credit = most
 	}
 	switch {
-	case r > hold.unused:
+	case credit > hold.unused:
 		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
 			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less.",
-			amount(hold.unused), amount(r), amount(hold.cashFor(most))))
-	case r > most:
+			amount(hold.unused), amount(credit), amount(hold.cashFor(most))))
+	case credit > most:
 		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
 			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less.",
 			amount(hold.cashFor(most)), amount(most)))
 	}
-	x = hold.cashFor(r)
-	if x == 0 {
+	cash = hold.cashFor(credit)
+	if cash == 0 {
 		// Refuse credit worth less than a cent at the price paid: a note with
 		// a zero total would take the credit for nothing. Asking for more
 		// loses nothing, since successive refunds add up exactly
 		// (topupNoteCash).
 		return 0, 0, errs.Invalid("credit_cents", "That much credit refunds less than one cent at the price paid; refund more credit at once.")
 	}
-	taken := hold.takes(r, x, room)
-	if !input.AllUnusedCredit && taken > r {
+	taken := hold.takes(credit, cash, room)
+	if !input.AllUnusedCredit && taken > credit {
 		// The figures go with the refusal, so the preview can answer
 		// takes_all and the cash (refund_cents) all_unused_credit would refund.
-		return taken, x, errs.Invalid("credit_cents", fmt.Sprintf(
+		return taken, cash, errs.Invalid("credit_cents", fmt.Sprintf(
 			"This refund returns the last of the payment, so it takes all %s of unused credit; send all_unused_credit.", amount(taken)))
 	}
-	return taken, x, nil
+	return taken, cash, nil
 }
 
 // failedCardRefunds names the notes whose card refund failed and still
@@ -1381,10 +1381,10 @@ func unusedCreditRefundSplit(input UnusedCreditRefundInput, inv domain.Invoice, 
 }
 
 // unusedCreditRefundNote is the note an unused credit refund writes, not
-// numbered yet: r credit taken back for x cash, refund of it to the card and
-// oob paid back another way. x is net plus the top-up's tax on it (split,
+// numbered yet: credit taken back for cash, refund of it to the card and
+// oob paid back another way. cash is net plus the top-up's tax on it (split,
 // from noteTaxTx), since the top-up's price per credit includes its tax.
-func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r, x, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem) {
+func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, credit, cash, refund, oob int64) (domain.CreditNote, []domain.CreditNoteLineItem) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = unusedCreditRefundReason
@@ -1397,18 +1397,18 @@ func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, r,
 		SubtotalCents:        split.net,
 		TaxAmountCents:       split.tax,
 		TaxLines:             split.lines,
-		TotalCents:           x,
+		TotalCents:           cash,
 		RefundAmountCents:    refund,
 		OutOfBandAmountCents: oob,
-		CreditTakenBackCents: r,
+		CreditTakenBackCents: credit,
 		Currency:             inv.Currency,
 		RefundStatus:         domain.RefundNone,
 	}
 	line := domain.CreditNoteLineItem{
-		Description:     "Refund for " + activity.FormatMoney(activity.Money{Cents: r, Currency: inv.Currency}) + " of unused prepaid credit",
+		Description:     "Refund for " + activity.FormatMoney(activity.Money{Cents: credit, Currency: inv.Currency}) + " of unused prepaid credit",
 		Quantity:        1,
-		UnitAmountCents: x,
-		AmountCents:     x,
+		UnitAmountCents: cash,
+		AmountCents:     cash,
 	}
 	return header, []domain.CreditNoteLineItem{line}
 }
