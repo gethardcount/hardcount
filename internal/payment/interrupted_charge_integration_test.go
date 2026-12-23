@@ -111,7 +111,7 @@ func (r *chargeRig) seed(num string) domain.Invoice {
 		r.t.Fatalf("set stripe customer: %v", err)
 	}
 	now := time.Now().UTC()
-	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, r.invoices, r.tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: num, Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending, Currency: "USD", SubtotalCents: rigDue,
 		TotalAmountCents: rigDue, AmountDueCents: rigDue,

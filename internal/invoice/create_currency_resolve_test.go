@@ -72,14 +72,14 @@ func TestCreate_CurrencyIsTheCustomers(t *testing.T) {
 		currency string // want this currency, or
 		conflict string // want a 409 naming this fact
 	}{
-		{"no currency: the billing profile's", currencyFactsFake{profile: "GBP"}, `{"customer_id":"cus_1"}`, "GBP", ""},
-		{"no currency: the subscription plan's", currencyFactsFake{plan: "cad"}, `{"customer_id":"cus_1"}`, "CAD", ""},
-		{"no currency, no facts: the workspace default", currencyFactsFake{}, `{"customer_id":"cus_1"}`, "EUR", ""},
-		{"explicit, agreeing with both facts", currencyFactsFake{profile: "CAD", plan: "CAD"}, `{"customer_id":"cus_1","currency":"cad"}`, "CAD", ""},
-		{"explicit, no facts: any allowed currency", currencyFactsFake{}, `{"customer_id":"cus_1","currency":"chf"}`, "CHF", ""},
-		{"explicit against the billing profile", currencyFactsFake{profile: "USD"}, `{"customer_id":"cus_1","currency":"EUR"}`, "", "USD (billing profile)"},
-		{"explicit against the subscription plan", currencyFactsFake{plan: "USD"}, `{"customer_id":"cus_1","currency":"EUR"}`, "", "USD (subscription plan)"},
-		{"no currency, profile against the plan", currencyFactsFake{profile: "EUR", plan: "USD"}, `{"customer_id":"cus_1"}`, "", "USD (subscription plan)"},
+		{"no currency: the billing profile's", currencyFactsFake{profile: "GBP"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1"}`, "GBP", ""},
+		{"no currency: the subscription plan's", currencyFactsFake{plan: "cad"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1"}`, "CAD", ""},
+		{"no currency, no facts: the workspace default", currencyFactsFake{}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1"}`, "EUR", ""},
+		{"explicit, agreeing with both facts", currencyFactsFake{profile: "CAD", plan: "CAD"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1","currency":"cad"}`, "CAD", ""},
+		{"explicit, no facts: any allowed currency", currencyFactsFake{}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1","currency":"chf"}`, "CHF", ""},
+		{"explicit against the billing profile", currencyFactsFake{profile: "USD"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1","currency":"EUR"}`, "", "USD (billing profile)"},
+		{"explicit against the subscription plan", currencyFactsFake{plan: "USD"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1","currency":"EUR"}`, "", "USD (subscription plan)"},
+		{"no currency, profile against the plan", currencyFactsFake{profile: "EUR", plan: "USD"}, `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1"}`, "", "USD (subscription plan)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			store := newMemStore()
@@ -127,7 +127,7 @@ func TestCreate_CurrencyReadErrorRefuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newMemStore()
-			rr := postCreate(t, currencyHandler(store, c.facts, c.settings), `{"customer_id":"cus_1"}`)
+			rr := postCreate(t, currencyHandler(store, c.facts, c.settings), `{"line_items":[{"description":"Setup","quantity":1,"unit_amount_cents":100}],"customer_id":"cus_1"}`)
 			if rr.Code != c.status || !strings.Contains(rr.Body.String(), `"currency_unavailable"`) {
 				t.Fatalf("status = %d (%s), want %d currency_unavailable", rr.Code, rr.Body.String(), c.status)
 			}

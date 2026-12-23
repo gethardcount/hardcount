@@ -394,7 +394,7 @@ func (r *catchUpRig) seedInvoice(t *testing.T, tenantID string, live bool, name 
 	if status != domain.InvoiceDraft {
 		inv.IssuedAt = &now
 	}
-	inv, err = r.invoices.CreateWithLineItems(ctx, tenantID, inv, nil)
+	inv, err = testutil.CreateInvoice(ctx, r.invoices, tenantID, inv, nil)
 	if err != nil {
 		t.Fatalf("create invoice: %v", err)
 	}
@@ -703,7 +703,7 @@ func TestCatchUp_AppliesThePaymentOfAnUnpaidTopup(t *testing.T) {
 	topups.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID, Currency: "USD",
-		LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: catchUpDue, CommitGrantedCents: &grant}},
+		LineItems: []invoice.LineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: catchUpDue, CommitGrantedCents: &grant}},
 	})
 	if err != nil {
 		t.Fatalf("create top-up: %v", err)

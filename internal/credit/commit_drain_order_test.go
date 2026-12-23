@@ -36,7 +36,7 @@ func seedCustomer(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, 
 // instant it is applied and holds no grant from expiry.
 func seedPayableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, customerID string, dueCents int64, number string) string {
 	t.Helper()
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		BillingReason: domain.BillingReasonSubscriptionCancel,
 		CustomerID:    customerID,
 		InvoiceNumber: number,
@@ -214,7 +214,7 @@ func TestApplyToInvoice_RefusesAnInvoicePaidInMoney(t *testing.T) {
 			lines = []domain.InvoiceLineItem{{LineType: domain.LineTypeAddOn, Description: "Prepaid credit", Currency: "USD",
 				Quantity: 1, UnitAmountCents: 10000, AmountCents: 10000, TotalAmountCents: 10000, CommitGrantedCents: &granted}}
 		}
-		inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 			BillingReason: reason, CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-MONEY-%d", i),
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 			TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},

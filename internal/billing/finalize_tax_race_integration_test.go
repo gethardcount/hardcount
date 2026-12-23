@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
@@ -37,7 +39,7 @@ func (r *secondRequestComputer) ComputeTaxForInvoice(ctx context.Context, tenant
 
 func (r *oneTxRig) manualDraft(num string) domain.Invoice {
 	r.t.Helper()
-	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, domain.Invoice{
 		CustomerID: r.custID, InvoiceNumber: num, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		BillingReason: domain.BillingReasonManual, Currency: "USD", BillingTimezone: "UTC",
 		SubtotalCents: 10000, TotalAmountCents: 10000, AmountDueCents: 10000,

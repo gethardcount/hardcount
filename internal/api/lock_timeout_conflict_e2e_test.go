@@ -126,23 +126,6 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 			name: "invoice_create", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
 			hold:   holdNumberRow,
 			method: http.MethodPost, path: func(*lagRig) string { return "/v1/invoices" },
-			body: func(r *lagRig) any { return map[string]any{"customer_id": r.custID, "currency": "USD"} },
-			at:   midAt, want: http.StatusCreated,
-			unchanged: func(t *testing.T, r *lagRig) {
-				if n := manualInvoices(t, r); n != 0 {
-					t.Fatalf("manual invoices %d, want 0", n)
-				}
-			},
-			once: func(t *testing.T, r *lagRig) {
-				if n := manualInvoices(t, r); n != 1 {
-					t.Fatalf("manual invoices %d, want 1", n)
-				}
-			},
-		},
-		{
-			name: "invoice_create_with_lines", rig: func(t *testing.T) *lagRig { return newLagRigBare(t, 0) },
-			hold:   holdNumberRow,
-			method: http.MethodPost, path: func(*lagRig) string { return "/v1/invoices" },
 			body: func(r *lagRig) any {
 				return map[string]any{
 					"customer_id": r.custID, "currency": "USD",

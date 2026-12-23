@@ -57,7 +57,7 @@ func TestReverseForInvoiceTx_SecondReversalRefused(t *testing.T) {
 	now := time.Now().UTC()
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
 		InvoiceNumber:      fmt.Sprintf("REVERSE-%d", invoiceSeq.Add(1)),

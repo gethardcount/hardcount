@@ -12,14 +12,12 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { InvoiceLineItemDimensionMatch } from './invoiceLineItemDimensionMatch';
-import type { InvoiceLineItemMetadata } from './invoiceLineItemMetadata';
 import type { InvoiceLineType } from './invoiceLineType';
 
 /**
  * One line on an invoice: a usage charge, a base fee or another
  * charge. Amounts are whole numbers in the currency's minor unit
- * (cents for USD). `GET /v1/invoices/{id}` returns the lines, and
- * `POST /v1/invoices/{id}/line-items` returns the line it added.
+ * (cents for USD). `GET /v1/invoices/{id}` returns the lines.
  */
 export interface InvoiceLineItem {
   /** Unique identifier of the line, starting `hc_ili_`. */
@@ -80,12 +78,10 @@ export interface InvoiceLineItem {
   price_id?: string;
   /** On a usage line, the labels its price takes. Absent for a price that takes every event, and on other lines. */
   dimension_match?: InvoiceLineItemDimensionMatch;
-  /** Start of the time the line bills for (included). Absent on lines with no period of their own, such as lines you add to a draft. */
+  /** Start of the time the line bills for (included). Absent on lines with no period of their own, such as those of an invoice you create. */
   billing_period_start?: string;
   /** End of the time the line bills for (not included). Absent on lines with no period of their own. */
   billing_period_end?: string;
-  /** Extra key-value data stored with the line. No API request sets it; it is absent when empty. */
-  metadata?: InvoiceLineItemMetadata;
   /** When the line was written. */
   created_at: string;
   /**

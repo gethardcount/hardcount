@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 )
@@ -18,22 +20,21 @@ func TestFinalize_WaitingForATaxWrite_SeesItsPendingTax(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		waitsOn  string // the finalize's statement that waits, as a LIKE pattern
-		finalize func(r *snapRig, id string, lines []string) error
+		finalize func(r *snapRig, id string) error
 	}{
-		{"OpNil", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, _ []string) error {
+		{"OpNil", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string) error {
 			_, err := r.store.Finalize(r.ctx, r.tenantID, id, nil, nil)
 			return err
 		}},
-		{"WithOp", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string, lines []string) error {
+		{"WithOp", "SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE", func(r *snapRig, id string) error {
 			now := time.Now().UTC()
-			_, err := r.store.Finalize(r.ctx, r.tenantID, id, &OperatorFinalize{IssuedAt: now, DueAt: now, TaxedLineIDs: lines}, nil)
+			_, err := r.store.Finalize(r.ctx, r.tenantID, id, &OperatorFinalize{IssuedAt: now, DueAt: now}, nil)
 			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSnapRig(t, "Finalize Tax Lock "+tc.name)
-			d := r.manualDraft(t, "TAX-LOCK-"+tc.name, raceLine("Setup", 5000))
-			items, err := r.store.ListLineItems(r.ctx, r.tenantID, d.ID)
+			d, err := r.svc.Create(r.ctx, r.tenantID, CreateInput{CustomerID: r.custID, LineItems: oneLine})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,7 +45,7 @@ func TestFinalize_WaitingForATaxWrite_SeesItsPendingTax(t *testing.T) {
 				if _, err := tx.ExecContext(r.ctx, `UPDATE invoices SET tax_status = 'pending', tax_error_code = 'provider_outage' WHERE id = $1`, d.ID); err != nil {
 					return err
 				}
-				go func() { done <- tc.finalize(r, d.ID, []string{items[0].ID}) }()
+				go func() { done <- tc.finalize(r, d.ID) }()
 				return r.waitForLockWaiter(tc.waitsOn)
 			})
 			if err != nil {
@@ -95,7 +96,7 @@ func TestCreateInvoice_PastDraft_NeedsTaxOK(t *testing.T) {
 	} {
 		p := r.protoInvoice("INS-TAX-"+string(tc.status), tc.status, domain.BillingReasonSubscriptionCycle)
 		p.TaxStatus = domain.InvoiceTaxPending
-		_, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, nil)
+		_, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, p, nil)
 		if refused := errors.Is(err, errs.ErrInvalidState); refused != tc.refused || (err != nil && !refused) {
 			t.Errorf("insert %s with tax pending: %v, want refused %v", tc.status, err, tc.refused)
 		}

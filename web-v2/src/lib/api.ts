@@ -270,23 +270,18 @@ export const api = {
     apiRequest<{ data: Invoice[]; total: number }>('GET', `/invoices${params ? '?' + params : ''}`),
   getInvoice: (id: string) =>
     apiRequest<{ invoice: Invoice; line_items: LineItem[] }>('GET', `/invoices/${id}`),
-  // Creates a draft invoice. Cycle invoices originate from the billing engine
-  // and pass subscription_id; one-off invoices issued from the customer-page
-  // composer omit it (backend allows null after migration 0060). Default
-  // billing window is "now" when omitted; omitted terms are the account's.
+  // Creates a one-off draft invoice with its lines, which don't change after.
+  // The billing window is now when omitted; omitted terms are the account's.
   // The key is required, as for createCreditNote: a retry sent with the same
   // key gets the first invoice back instead of a second one.
   createInvoice: (data: {
     customer_id: string
-    subscription_id?: string
     currency?: string
     billing_period_start?: string
     billing_period_end?: string
     net_payment_term_days?: number
     memo?: string
-    // line_items, when present, are created atomically with the invoice
-    // header in a single request (no follow-up addInvoiceLineItem calls).
-    line_items?: { description: string; line_type: string; quantity: number; unit_amount_cents: number }[]
+    line_items: { description: string; quantity: number; unit_amount_cents: number }[]
   }, idempotencyKey: string) => apiRequest<Invoice>('POST', '/invoices', data, { idempotencyKey }),
   finalizeInvoice: (id: string) =>
     apiRequest<Invoice>('POST', `/invoices/${id}/finalize`),
@@ -492,11 +487,6 @@ export const api = {
       `/webhook_events/${id}/deliveries`,
     ),
 
-  // The key is required, as for createCreditNote: a draft's lines cannot be
-  // removed, so a retry without it would leave a second line on the invoice.
-  addInvoiceLineItem: (invoiceId: string, data: { description: string; line_type: string; quantity: number; unit_amount_cents: number }, idempotencyKey: string) =>
-    apiRequest<LineItem>('POST', `/invoices/${invoiceId}/line-items`, data, { idempotencyKey }),
-
   // Analytics
   getAnalyticsOverview: (period?: string) =>
     apiRequest<AnalyticsOverview>('GET', `/analytics/overview${period ? `?period=${period}` : ''}`),
@@ -626,7 +616,6 @@ export interface InvoiceAttention {
   // Open dotted code (e.g. "tax.customer_data_invalid"). Stable but
   // extensible — new codes ship without contract bump.
   code?: string
-  doc_url?: string
   // Dotted-path pointer at the field needing edit (Stripe parity).
   // E.g. "customer.address.postal_code" for tax_location_required.
   param?: string

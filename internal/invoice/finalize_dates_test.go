@@ -23,7 +23,7 @@ func TestFinalize_ManualInvoice_AnchorsIssuedAndDueToFinalize(t *testing.T) {
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID:         "cus_1",
 		NetPaymentTermDays: intPtr(14),
-		LineItems:          []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:          []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -60,7 +60,7 @@ func TestFinalize_ManualInvoice_DueOnReceiptDueEqualsIssued(t *testing.T) {
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID:         "cus_1",
 		NetPaymentTermDays: intPtr(0), // Due on receipt
-		LineItems:          []AddLineItemInput{{Description: "One-off", Quantity: 1, UnitAmountCents: 5000}},
+		LineItems:          []LineItemInput{{Description: "One-off", Quantity: 1, UnitAmountCents: 5000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)

@@ -13,20 +13,11 @@ import (
 // Service calls; other packages reach the PostgresStore methods they need
 // through their own interfaces.
 type Store interface {
-	// CreateNumberedAudited / AddLineItemAtomicAudited run the
-	// caller-supplied audit emission on the SAME transaction as the write
-	// (ADR-090 in-tx emission): the invoice mutation and its audit row commit
-	// or roll back together. The service builds the emission closure (it owns
-	// audit-row content — the manual-create / line-item-added intent); the
-	// store owns the transaction and exposes it to the closure. emit receives
-	// the PERSISTED row(s) so the audit row can reference the store-assigned
-	// id, invoice number, and recomputed totals. nil emit = unaudited write.
-	// A bare-header create passes no items.
-	//
-	// CreateNumberedAudited also takes the invoice number on that
-	// transaction: number runs before the insert and its result is the
-	// invoice number. A create that fails gives the number back, so the
-	// tenant's numbers keep no gap.
+	// CreateNumberedAudited inserts an invoice with its lines on one
+	// transaction. number runs first and returns the invoice number, so a
+	// create that fails gives the number back and leaves no gap. emit runs
+	// last, with the stored invoice, and writes the audit row; its error rolls
+	// the invoice back (ADR-090). nil emit writes no audit row.
 	CreateNumberedAudited(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error)
 	// LinkTaxCalculationTx links the tax_calculations row recordID, written
 	// before the invoice existed, to invoiceID on tx. A no-op when recordID
@@ -40,7 +31,7 @@ type Store interface {
 	Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
 	// Finalize issues a draft on one transaction, with onFinalized (the
 	// finalize audit row) before the commit; an error rolls it back. For an
-	// operator's draft, op carries the new dates and the taxed lines; a usage
+	// operator's draft, op carries the new dates; a usage
 	// draft passes nil and keeps its dates. An unpaid top-up is refused.
 	Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// MarkPaidOffline marks an invoice paid for Record Offline Payment: it
@@ -86,22 +77,6 @@ type Store interface {
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
 
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-
-	// AddLineItemAtomicAudited inserts a line item and recomputes the invoice
-	// totals in one transaction. It locks the invoice row FOR UPDATE, verifies
-	// draft status and that the operator made the invoice (a subscription's
-	// draft is refused with invoice_not_manual), inserts the line item
-	// (filling InvoiceID, TenantID, and Currency from the locked invoice),
-	// recomputes the subtotal from all line items, and rewrites
-	// subtotal/total/amount_due. The lock prevents lost updates when two
-	// clients append lines concurrently. Returns the inserted line item and
-	// the updated invoice.
-	//
-	// emit is the in-tx audit emission (see CreateNumberedAudited). It
-	// receives the persisted line item and the rewritten invoice — the invoice
-	// number it labels the row with is therefore read INSIDE the tx, under the
-	// same row lock as the mutation.
-	AddLineItemAtomicAudited(ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error)
 
 	// ListPendingTaxCommit finds finalized/paid/voided/uncollectible
 	// stripe_tax invoices with a successful calculation (tax_status=ok,

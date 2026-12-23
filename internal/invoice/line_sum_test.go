@@ -18,7 +18,7 @@ func TestCreate_LinesPastInt64Refused(t *testing.T) {
 	svc := NewService(store, nil, newMemNumberer())
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems: []AddLineItemInput{
+		LineItems: []LineItemInput{
 			{Description: "First", Quantity: 1, UnitAmountCents: 5_000_000_000_000_000_000},
 			{Description: "Second", Quantity: 1, UnitAmountCents: 5_000_000_000_000_000_000},
 		},
@@ -33,7 +33,7 @@ func TestCreate_LinesPastInt64Refused(t *testing.T) {
 	// Lines that sum to MaxInt64 are taken.
 	inv, err := svc.Create(context.Background(), "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems: []AddLineItemInput{
+		LineItems: []LineItemInput{
 			{Description: "First", Quantity: 1, UnitAmountCents: 5_000_000_000_000_000_000},
 			{Description: "Second", Quantity: 1, UnitAmountCents: 4_223_372_036_854_775_807},
 		},

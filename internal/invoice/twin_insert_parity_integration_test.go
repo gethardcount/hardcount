@@ -67,7 +67,7 @@ func TestCreateInvoice_TxAndNonTxPersistIdenticalColumns(t *testing.T) {
 		}}
 	}
 
-	nonTx, err := store.CreateWithLineItems(ctx, tenantID, proto("TWIN-NONTX-1"), line())
+	nonTx, err := testutil.CreateInvoice(ctx, store, tenantID, proto("TWIN-NONTX-1"), line())
 	if err != nil {
 		t.Fatalf("non-tx create: %v", err)
 	}

@@ -107,7 +107,7 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
     setSubmitting(true)
     try {
       const lineItems = [{
-        description: 'Prepaid credit', line_type: 'add_on', quantity: 1,
+        description: 'Prepaid credit', quantity: 1,
         unit_amount_cents: amounts.payCents, commit_granted_cents: amounts.creditCents,
       }]
       const topup = await api.createInvoice({ customer_id: cid, currency, line_items: lineItems }, idemKey)

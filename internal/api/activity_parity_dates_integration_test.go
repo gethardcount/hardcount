@@ -31,12 +31,7 @@ type datesRig struct {
 	useSeq   int
 }
 
-func newDatesRig(t *testing.T, name string) *datesRig {
-	t.Helper()
-	return newDatesRigOn(t, name, clock.Real())
-}
-
-// newDatesRigOn is newDatesRig with the server built on clk.
+// newDatesRigOn builds the rig with the server's clock clk.
 func newDatesRigOn(t *testing.T, name string, clk clock.Clock) *datesRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)

@@ -16,8 +16,8 @@ import (
 type attentionContext struct {
 	// HasPaymentMethod is true when the customer has a PaymentSetup
 	// row in `ready` state with a stripe_customer_id. Distinguishes
-	// the operator-actionable no_payment_method state from the generic
-	// awaiting_payment race window.
+	// no_payment_method, which the operator can act on, from
+	// payment_scheduled.
 	HasPaymentMethod bool
 
 	// CustomerHasEmail is true ONLY when the customer confirmably has an
@@ -159,15 +159,6 @@ type attentionContext struct {
 	StripeRefundsFlagged int
 }
 
-// docURL returns the operator-facing documentation link for an attention
-// reason. No such pages are published yet, so it returns "" and doc_url is
-// omitted from the response; a link nobody can open is worse than none.
-// Call sites keep their slug so the pages can be wired in one place later.
-func docURL(slug string) string {
-	_ = slug
-	return ""
-}
-
 // classifyInvoiceAttention returns the one notice an invoice shows its
 // operator, or nil when it needs none: the CAUSE of the invoice's trouble,
 // one reason, highest urgency first. Its first matching branch wins, in this
@@ -183,22 +174,14 @@ func docURL(slug string) string {
 //  4. a lost dispute's Warning;
 //  5. a chargeback open on a top-up's payment;
 //  6. a flagged refund made in Stripe on any other invoice;
-//  7. a bad-debt recovery charge in flight;
-//  8. nothing more on a paid, voided or written-off invoice; on the others,
+//  7. nothing more on a paid, voided or written-off invoice; on the others,
 //     the payment and tax states in the switch at the end.
 //
-// Steps 1 to 7 pierce the paid-invoice early return: anomalies, disputes and
+// Steps 1 to 6 pierce the paid-invoice early return: anomalies, disputes and
 // refunds land on paid invoices.
 //
 // It reads only its arguments and does no I/O.
 func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	// Terminal-ish statuses produce no attention surface. Uncollectible
-	// is technically forward-transitionable (operator can still record
-	// an offline payment or void it) but Stripe-parity treats it as a
-	// settled state — the operator has
-	// already acknowledged "we're not collecting this." Surfacing a
-	// payment_failed attention banner on top of that contradicts the
-	// operator's decision.
 	// Payment anomalies pierce the terminal early-return below (ADR-068):
 	// the double-charge / amount-mismatch / paid-a-voided-invoice marker
 	// fires almost exclusively on invoices that are ALREADY paid or voided —
@@ -276,9 +259,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyNoPaymentMethod(inv, atc)
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && inv.AutoChargePending:
 		return classifyPaymentScheduled(inv, atc)
-	// Not queued: nothing charges it on its own, with a card or without.
-	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
-		return classifyAwaitingPayment(inv)
 	}
 	return nil
 }
@@ -330,34 +310,29 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 		att.Reason = domain.AttentionReasonTaxLocationRequired
 		att.Message = "Tax can't be calculated because the customer's address or tax ID is missing or invalid, so fix it, then finalize."
 		att.Param = "customer.address.postal_code"
-		att.DocURL = docURL("tax-location-required")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionEditBillingProfile, Label: "Edit billing profile"},
 		}
 	case tax.ErrCodeJurisdictionUnsupported:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider can't calculate tax for this customer's region, so register for tax there with the provider, then finalize."
-		att.DocURL = docURL("tax-jurisdiction-unsupported")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionReviewRegistration, Label: "Review tax registration"},
 		}
 	case tax.ErrCodeProviderOutage:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider couldn't be reached, so finalize again once it's back."
-		att.DocURL = docURL("tax-provider-outage")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionWaitProvider, Label: "Check provider status"},
 		}
 	case tax.ErrCodeProviderAuth:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "The tax provider rejected the API key, so update the key in Settings, then finalize."
-		att.DocURL = docURL("tax-provider-auth")
 		att.Actions = []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRotateAPIKey, Label: "Rotate API key"},
 		}
 	case tax.ErrCodeProviderNotConfigured:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.DocURL = docURL("tax-provider-not-configured")
 		// Pick the message by whether Stripe is connected now: the code
 		// stays until the tax is calculated again, after Stripe is connected.
 		if atc.StripeConnected {
@@ -371,7 +346,6 @@ func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Atte
 	default:
 		att.Reason = domain.AttentionReasonTaxCalculationFailed
 		att.Message = "Tax calculation failed for an unknown reason, so finalize again to calculate it."
-		att.DocURL = docURL("tax-calculation-failed")
 	}
 	return att
 }
@@ -418,7 +392,6 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 		Reason:   domain.AttentionReasonPaymentFailed,
 		Code:     "payment.declined",
 		Message:  headline,
-		DocURL:   docURL("payment-failed"),
 		Actions: []domain.AttentionActionItem{
 			{Code: domain.AttentionActionUpdatePaymentMethod, Label: "Update payment method"},
 			{Code: domain.AttentionActionRetryPayment, Label: "Retry payment"},
@@ -440,7 +413,6 @@ func classifyRefusedCharge(inv domain.Invoice, since time.Time) *domain.Attentio
 		Reason:   domain.AttentionReasonPaymentFailed,
 		Code:     "payment.refused",
 		Message:  "Stripe refused this charge, so nothing was charged; Stripe's reply says why.",
-		DocURL:   docURL("payment-failed"),
 		Actions: []domain.AttentionActionItem{
 			{Code: domain.AttentionActionRetryPayment, Label: "Retry payment"},
 			{Code: domain.AttentionActionUpdatePaymentMethod, Label: "Update payment method"},
@@ -479,7 +451,6 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, hostedPayOff bo
 		Code:     "payment.card_refused",
 		Message:  message,
 		Detail:   strings.TrimSpace(detail),
-		DocURL:   docURL("payment-failed"),
 		Actions: []domain.AttentionActionItem{
 			{Code: domain.AttentionActionUpdatePaymentMethod, Label: "Update payment method"},
 		},
@@ -534,7 +505,6 @@ func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since t
 		Code:             "payment.authentication_required",
 		Message:          message,
 		Detail:           detail,
-		DocURL:           docURL("payment-failed"),
 		Actions:          actions,
 		ProviderResponse: inv.LastPaymentError,
 		Since:            &since,
@@ -554,7 +524,6 @@ func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 		Code:     "payment.unconfirmed",
 		Message:  "Stripe hasn't confirmed this charge yet; Hardcount asks Stripe again at each billing run, and records the payment or ends the attempt.",
 		Detail:   "If it stays here for hours, check the Stripe connection in Settings, under Payments.",
-		DocURL:   docURL("payment-unconfirmed"),
 		Since:    &since,
 	}
 }
@@ -572,7 +541,6 @@ func classifyPaymentPageOpen() *domain.Attention {
 		Reason:   domain.AttentionReasonPaymentProcessing,
 		Code:     "payment.page_open",
 		Message:  "The customer has the payment page open or just paid on it, so Hardcount holds charges until that finishes, usually within an hour.",
-		DocURL:   docURL("payment-processing"),
 	}
 }
 
@@ -588,7 +556,6 @@ func classifyChargeHeld() *domain.Attention {
 		Code:     "payment.charge_held",
 		Message:  "A charge on this invoice is being confirmed with Stripe, so it can't be retried, voided or paid another way until that finishes.",
 		Detail:   "Most charges finish within seconds. A charge that was interrupted holds the invoice for at most 5 minutes.",
-		DocURL:   docURL("payment-processing"),
 	}
 }
 
@@ -607,9 +574,8 @@ func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 		Message:  "The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase.",
 		Detail: "No card is charged for a usage invoice. Each billing run applies the customer's credit to it, and it is marked paid once credit covers it. " +
 			"Until then, the amount due counts against their credit. If they sent money for it, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there: its credit pays this invoice.",
-		DocURL: docURL(domain.PaidFromCreditCode),
-		Since:  &since,
-		DueBy:  inv.DueAt,
+		Since: &since,
+		DueBy: inv.DueAt,
 	}
 }
 
@@ -637,7 +603,6 @@ func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.
 		Code:     "payment.scheduled",
 		Message:  "The card on file is charged automatically, usually within an hour; use Charge now to collect it right away.",
 		Detail:   "Automatic charges run on a schedule, hourly by default.",
-		DocURL:   docURL("payment-scheduled"),
 		Actions: []domain.AttentionActionItem{
 			{Code: domain.AttentionActionChargeNow, Label: "Charge now"},
 		},
@@ -660,34 +625,6 @@ func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.
 		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"}}
 	}
 	return att
-}
-
-// classifyAwaitingPayment surfaces a finalized, unpaid invoice with a
-// card on file that nothing has queued for collection. Operators get
-// two paths: trigger the charge themselves, or send the customer a
-// reminder email.
-//
-// This is NOT a steady state Hardcount has a collection mode for — every
-// finalize write queues the invoice (auto_charge_pending, ADR-116),
-// which routes to payment_scheduled instead. Reaching here means an invoice
-// taken out of the queue (see domain.AttentionReasonAwaitingPayment). It is
-// operator-recoverable via Charge now, which is why the actions matter more
-// than the copy here.
-func classifyAwaitingPayment(inv domain.Invoice) *domain.Attention {
-	since := inv.UpdatedAt
-	return &domain.Attention{
-		Severity: domain.AttentionSeverityInfo,
-		Reason:   domain.AttentionReasonAwaitingPayment,
-		Code:     "payment.awaiting",
-		Message:  "This invoice hasn't been charged yet; use Charge now, or email the customer a payment link.",
-		DocURL:   docURL("awaiting-payment"),
-		Actions: []domain.AttentionActionItem{
-			{Code: domain.AttentionActionChargeNow, Label: "Charge now"},
-			{Code: domain.AttentionActionSendReminder, Label: "Email payment link"},
-		},
-		Since: &since,
-		DueBy: inv.DueAt,
-	}
 }
 
 // classifyTopupOfferExpired is the notice on a top-up nobody paid within its
@@ -807,7 +744,6 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		Code:     "payment.no_payment_method",
 		Message:  lead + "\n" + emailLine,
 		Detail:   detail,
-		DocURL:   docURL("no-payment-method"),
 		Actions:  actions,
 		Since:    &since,
 		DueBy:    inv.DueAt,
@@ -892,7 +828,6 @@ func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attent
 		Message: "The customer's bank took back " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) +
 			" after a lost dispute, so record the loss in your own books.",
 		Detail: detail + " Hardcount leaves the invoice paid and moves no money.",
-		DocURL: docURL("dispute-lost"),
 		Since:  &since,
 	}
 }
@@ -943,7 +878,6 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 		Severity: domain.AttentionSeverityWarning,
 		Reason:   domain.AttentionReasonDisputeLost,
 		Code:     "payment.dispute_lost",
-		DocURL:   docURL("dispute-lost"),
 		Since:    &since,
 	}
 	switch {
@@ -1025,9 +959,8 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 		Message:  msg,
 		Detail: "Stripe dispute " + d.StripeDisputeID + " on payment " + d.StripePaymentIntentID + ". Answer it in Stripe. " +
 			"While it is open, pause the customer's key at your gateway to stop the spending. " + ifWon,
-		DocURL: docURL("dispute-open"),
-		Since:  &opened,
-		DueBy:  d.EvidenceDueBy,
+		Since: &opened,
+		DueBy: d.EvidenceDueBy,
 	}
 }
 
@@ -1120,7 +1053,6 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 		Message:  opening + why + ". " + record,
 		Detail:   detail,
 		Actions:  actions,
-		DocURL:   docURL("refunded-in-stripe"),
 		Since:    &since,
 	}
 }

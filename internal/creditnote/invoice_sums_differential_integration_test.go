@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -36,7 +38,7 @@ func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
 	n := 0
 	for i := range 8 {
 		now := time.Now().UTC()
-		inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(r.ctx, r.invoices, r.tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: fmt.Sprintf("INV-SUMS-%d", i),
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 			SubtotalCents: 1_000_000, TotalAmountCents: 1_000_000, AmountDueCents: 1_000_000,

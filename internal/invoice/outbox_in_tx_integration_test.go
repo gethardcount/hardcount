@@ -43,7 +43,7 @@ func eventsWired(db *postgres.DB) (*invoice.PostgresStore, *invoice.Service) {
 	return store, svc
 }
 
-// seedInvoice creates a customer and an invoice for it through a store with
+// seedInvoice creates a customer and an invoice of one line for it through a store with
 // no outbox, so seeding queues no event.
 func seedInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID string, inv domain.Invoice) domain.Invoice {
 	t.Helper()
@@ -60,7 +60,9 @@ func seedInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenantID st
 	inv.Currency = "USD"
 	inv.BillingPeriodStart = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	inv.BillingPeriodEnd = time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	out, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, inv, nil)
+	out, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, inv, []domain.InvoiceLineItem{{
+		LineType: domain.LineTypeAddOn, Description: "Setup", Quantity: 1, UnitAmountCents: inv.SubtotalCents, AmountCents: inv.SubtotalCents, TotalAmountCents: inv.SubtotalCents,
+	}})
 	if err != nil {
 		t.Fatalf("seed invoice %s: %v", inv.InvoiceNumber, err)
 	}

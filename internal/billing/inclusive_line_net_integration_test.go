@@ -140,9 +140,9 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 // "Service 1" and so on.
 func (r composedRig) create(t *testing.T, prices []int64) domain.Invoice {
 	t.Helper()
-	var lines []invoice.AddLineItemInput
+	var lines []invoice.LineItemInput
 	for i, p := range prices {
-		lines = append(lines, invoice.AddLineItemInput{Description: fmt.Sprintf("Service %d", i), Quantity: 1, UnitAmountCents: p})
+		lines = append(lines, invoice.LineItemInput{Description: fmt.Sprintf("Service %d", i), Quantity: 1, UnitAmountCents: p})
 	}
 	inv, err := r.svc.Create(r.ctx, r.tenantID, invoice.CreateInput{CustomerID: r.custID, Currency: "USD", LineItems: lines})
 	if err != nil {

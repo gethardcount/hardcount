@@ -12,13 +12,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// TestUpdateTaxAtomic_RejectsNonDraft is the symmetric counterpart to
-// TestAddLineItemAtomicAudited_RejectsNonDraft: the draft-only invariant is
-// re-asserted inside the locking tx (the SELECT ... FOR UPDATE in
-// UpdateTaxAtomic), so a caller cannot stamp tax onto a finalized invoice —
-// even if it raced a concurrent Finalize. Tax is mutable while a draft and
-// frozen once finalized; this pins that the store guards it, not just the
-// engine layer.
+// UpdateTaxAtomic refuses an invoice that is not a draft. It checks under the
+// row lock, so tax cannot change on an invoice a concurrent Finalize issued.
 func TestUpdateTaxAtomic_RejectsNonDraft(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

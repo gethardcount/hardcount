@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -303,7 +305,7 @@ func TestUsageAfterClose_GraceIsNotFlagged(t *testing.T) {
 func (r *lagRig) storedThresholdInvoice(from, to time.Time, usageCents int64) string {
 	r.t.Helper()
 	issued := to
-	inv, err := invoice.NewPostgresStore(r.db).CreateWithLineItems(postgres.WithLivemode(context.Background(), true), r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(postgres.WithLivemode(context.Background(), true), invoice.NewPostgresStore(r.db), r.tenantID, domain.Invoice{
 		CustomerID: r.custID, SubscriptionID: r.subID, InvoiceNumber: "THR-EARLIER-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: usageCents, TotalAmountCents: usageCents, AmountDueCents: usageCents,

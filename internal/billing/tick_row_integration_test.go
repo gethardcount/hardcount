@@ -48,11 +48,15 @@ func TestRunCycle_LockedPeriod_IsCountedAndTheNextIsBilled(t *testing.T) {
 }
 
 // A queued invoice whose row stays locked ends at its limit, and the sweep works
-// the next one, here an invoice that owes nothing and is marked paid. The next
-// sweep charges the first.
+// the next one: a usage invoice that owes nothing, which it marks paid without
+// a charge, since a charge needs more time than this limit. The next sweep
+// charges the first.
 func TestCollectQueuedInvoices_LockedInvoice_TheNextIsWorked(t *testing.T) {
 	h := newCollectHarness(t)
-	stuck, next := h.seed(t, "INV-TICK-1"), h.seedOwing(t, "INV-TICK-2", 0)
+	stuck, next := h.seed(t, "INV-TICK-1"), h.seed(t, "INV-TICK-2")
+	if _, err := testutil.AdminPool(t).Exec(`UPDATE invoices SET billing_reason = 'subscription_cycle', subtotal_cents = 0, total_amount_cents = 0, amount_due_cents = 0 WHERE id = $1`, next.ID); err != nil {
+		t.Fatal(err)
+	}
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 	release := testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM invoices WHERE id = $1 FOR UPDATE`, stuck.ID)

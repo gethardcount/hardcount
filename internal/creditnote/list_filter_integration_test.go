@@ -31,7 +31,7 @@ func TestList_CustomerIDFilter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create customer %s: %v", ext, err)
 		}
-		inv, err := invStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, invStore, tenantID, domain.Invoice{
 			CustomerID:         cust.ID,
 			InvoiceNumber:      invNum,
 			Status:             domain.InvoiceFinalized,

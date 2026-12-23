@@ -1,6 +1,6 @@
 # ADR-113: Nothing charges a written-off invoice
 
-**Status:** Accepted (2026-08-06; amended 2026-12-07: no new write-offs)
+**Status:** Accepted (2026-08-06; amended 2026-12-07: no new write-offs; amended 2026-12-23: `RecoveryWarnsOnOfflinePayment` and `recovery_warning` are removed, and the [upgrade notes](../upgrades.md#invoices-you-create) list the invoices they warned about)
 **Supersedes:** the 2026-08-05 amendment of
 [ADR-110](110-written-off-invoices-close-self-service-payment.md) ("the
 limitation is closed, by charging in place") — charge-in-place recovery is

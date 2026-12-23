@@ -32,7 +32,7 @@ func seedPayable(t *testing.T, db *postgres.DB, ctx context.Context, tenantID st
 	}
 	now := time.Now().UTC()
 	issued := now
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-" + suffix[len(suffix)-8:],
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 10000, TotalAmountCents: 10000, AmountDueCents: 10000,

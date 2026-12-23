@@ -182,7 +182,7 @@ charge the saved card for it
   ```bash
   TOPUP_ID=$(jq -n --arg cus "$CUSTOMER_ID" \
       '{customer_id: $cus, line_items: [{description: "Prepaid credit",
-        line_type: "add_on", quantity: 1, unit_amount_cents: 5000,
+        quantity: 1, unit_amount_cents: 5000,
         commit_granted_cents: 5000}]}' \
     | curl -s -X POST "$HARDCOUNT/v1/invoices" \
       -H "Authorization: Bearer $HARDCOUNT_KEY" \

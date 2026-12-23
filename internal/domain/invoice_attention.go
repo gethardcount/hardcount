@@ -86,16 +86,6 @@ const (
 	// Its code names a missing or refused key, which charges nothing now.
 	AttentionReasonPaymentScheduled AttentionReason = "payment_scheduled"
 
-	// AttentionReasonAwaitingPayment: invoice is finalized and unpaid but
-	// not queued for collection (auto_charge_pending=false), so the
-	// auto-charge sweep, its claim and the charge when a card is added all
-	// skip it. Every finalize queues the invoice in the same write
-	// (ADR-116), so only an invoice taken out of the queue reaches this:
-	// one written before that change, or one migration 00257 took out
-	// because collection was paused on its subscription. The operator
-	// triggers the charge (Charge now) or sends a reminder.
-	AttentionReasonAwaitingPayment AttentionReason = "awaiting_payment"
-
 	// AttentionReasonTopupAwaitingPayment: a top-up nobody has paid yet,
 	// with nothing charged (payment_status pending). Nothing collects it on
 	// its own: the customer pays on its payment page, or the operator charges
@@ -109,8 +99,7 @@ const (
 	// (auto_charge_pending): the sweep re-resolves the payment setup every
 	// tick and collects the moment a card attaches. Automation cannot add
 	// the card, so the operator (or the customer, through a setup link from
-	// the customer page) is the one who unblocks it. It is distinct from
-	// awaiting_payment because the action is concrete: "Add payment method".
+	// the customer page) is the one who unblocks it.
 	// Mirrors Stripe's `customer.invoice.requires_payment_method` flow.
 	AttentionReasonNoPaymentMethod AttentionReason = "no_payment_method"
 
@@ -227,7 +216,7 @@ type AttentionActionItem struct {
 // of truth.
 //
 // Wire shape mirrors Stripe's last_finalization_error /
-// last_payment_error envelope (`code`, `message`, `doc_url`, `param`)
+// last_payment_error envelope (`code`, `message`, `param`)
 // for parity with what design partners already integrate against, plus
 // three Hardcount additions:
 //
@@ -256,10 +245,6 @@ type Attention struct {
 	// tax.customer_data_invalid, tax.provider_outage, payment.declined.
 	// Stripe parity (their `code` field is also open).
 	Code string `json:"code,omitempty"`
-
-	// DocURL deep-links to the operator-facing documentation page for
-	// this reason. Stripe parity. Empty when no doc page exists yet.
-	DocURL string `json:"doc_url,omitempty"`
 
 	// Param points at the entity field the operator must edit to
 	// resolve the issue, in dotted-path form (e.g.

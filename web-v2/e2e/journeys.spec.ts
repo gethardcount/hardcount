@@ -69,7 +69,7 @@ test.describe('signed out', () => {
     const topup = await api<Invoice>('POST', '/invoices', {
       customer_id: customer.id,
       currency: 'USD',
-      line_items: [{ description: 'Prepaid credit', line_type: 'add_on', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
+      line_items: [{ description: 'Prepaid credit', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
     })
     await page.route(`**/v1/public/invoices/${topup.public_token}`, async route => {
       const answer = await route.fetch()
@@ -273,7 +273,7 @@ test('a draft invoice reads as a draft and shows its memo', async ({ page }) => 
     currency: 'USD',
     net_payment_term_days: 30,
     memo,
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 1000 }],
+    line_items: [{ description: 'E2E setup fee', quantity: 1, unit_amount_cents: 1000 }],
   })
   expect(invoice.status).toBe('draft')
 
@@ -292,7 +292,7 @@ test('the DRAFT mark fits inside the invoice at phone width', async ({ page }) =
   const invoice = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 1000 }],
+    line_items: [{ description: 'E2E setup fee', quantity: 1, unit_amount_cents: 1000 }],
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`/invoices/${invoice.id}`)

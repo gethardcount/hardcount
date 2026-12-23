@@ -274,7 +274,7 @@ func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 		t.Helper()
 		inv, err := svc.Create(ctx, tenantID, invoice.CreateInput{
 			CustomerID: cust.ID, Currency: "USD",
-			LineItems: []invoice.AddLineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 5000}},
+			LineItems: []invoice.LineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 5000}},
 		})
 		if err != nil {
 			t.Fatalf("%s: create: %v", name, err)

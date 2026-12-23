@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 // fakeCharger records whether the auto-charge was attempted.
@@ -64,10 +65,10 @@ func (c *recordingCollector) CollectInvoice(ctx context.Context, tenantID, invoi
 func TestFinalize_QueuesThenCollectsThroughTheOneCollector(t *testing.T) {
 	t.Parallel()
 	store := newMemStore()
-	inv, err := store.Create(context.Background(), "t1", domain.Invoice{
+	inv, err := testutil.CreateInvoice(context.Background(), store, "t1", domain.Invoice{
 		CustomerID: "cus_1", Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		AmountDueCents: 5000, Currency: "USD", BillingReason: domain.BillingReasonManual,
-	})
+	}, []domain.InvoiceLineItem{{Description: "Setup", AmountCents: 5000}})
 	if err != nil {
 		t.Fatalf("seed invoice: %v", err)
 	}

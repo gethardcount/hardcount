@@ -480,7 +480,7 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	issued := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	draft, err := h.invStore.CreateWithLineItems(ctx, h.tenantID, domain.Invoice{
+	draft, err := testutil.CreateInvoice(ctx, h.invStore, h.tenantID, domain.Invoice{
 		CustomerID: h.custID, InvoiceNumber: "HC-OLD-DRAFT-1", BillingReason: domain.BillingReasonSubscriptionCycle,
 		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,

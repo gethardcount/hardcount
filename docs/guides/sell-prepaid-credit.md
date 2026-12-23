@@ -72,7 +72,7 @@ $100 of credit: a $10 discount.
 ```bash
 TOPUP=$(jq -n --arg cus "$CUSTOMER_ID" \
     '{customer_id: $cus, line_items: [{description: "Prepaid credit",
-      line_type: "add_on", quantity: 1, unit_amount_cents: 9000,
+      quantity: 1, unit_amount_cents: 9000,
       commit_granted_cents: 10000}]}' \
   | curl -s -X POST "$HARDCOUNT/v1/invoices" \
     -H "Authorization: Bearer $HARDCOUNT_KEY" \
@@ -641,7 +641,7 @@ def on_webhook(raw: bytes, signature: str) -> int:
             drafts = api("GET", f"/invoices?customer_id={cus}&status=draft")[1]["data"]
             topup = next((i for i in drafts if i["billing_reason"] == "topup" and i["currency"] == cur), None)
             if topup is None:
-                line = {"description": "Prepaid credit", "line_type": "add_on", "quantity": 1, **SELL}
+                line = {"description": "Prepaid credit", "quantity": 1, **SELL}
                 status, topup = api("POST", "/invoices", {"customer_id": cus, "currency": cur, "line_items": [line]},
                                     key=f"topup-create-{event['id']}")
                 if status != 201:

@@ -341,30 +341,6 @@ func TestCollect_UsageInvoiceEmailedOnceUnderTheHold(t *testing.T) {
 	}
 }
 
-// TestCollect_ZeroDueSettles: an invoice owing nothing — born $0, or
-// brought to $0 by credits — is settled paid by the collector with no
-// charge. Pre-fix every collection path required amount_due > 0, so these sat
-// finalized and "awaiting payment" forever.
-func TestCollect_ZeroDueSettles(t *testing.T) {
-	ctx := postgres.WithLivemode(context.Background(), false)
-	e, invoices, notifier, inv := collectFixture()
-	invoices.invoices[0].AmountDueCents = 0 // e.g. credits covered it
-	e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}
-	charger := &recordingCharger{}
-	e.charger = charger
-
-	if settled, err := e.collectOne(ctx, inv, nil); !settled || err != nil {
-		t.Fatalf("settled=%v err=%v, want settled", settled, err)
-	}
-	got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
-	if got.Status != domain.InvoicePaid {
-		t.Errorf("status = %s, want paid", got.Status)
-	}
-	if len(charger.got) != 0 || len(notifier.sent) != 0 {
-		t.Errorf("a $0 invoice is neither charged nor emailed (charges=%d emails=%d)", len(charger.got), len(notifier.sent))
-	}
-}
-
 // ctxProbeCharger records ctx liveness + deadline at charge time.
 type ctxProbeCharger struct {
 	called       bool

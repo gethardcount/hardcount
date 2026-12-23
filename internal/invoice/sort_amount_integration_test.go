@@ -33,7 +33,7 @@ func TestList_SortByAmountOrdersByTheFigureShown(t *testing.T) {
 	now := time.Now().UTC()
 	mk := func(number string, status domain.InvoiceStatus, total, due, paid, credits int64) {
 		t.Helper()
-		if _, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		if _, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: number, Status: status, PaymentStatus: domain.PaymentPending,
 			Currency: "USD", SubtotalCents: total, TotalAmountCents: total, AmountDueCents: due,
 			AmountPaidCents: paid, CreditsAppliedCents: credits,

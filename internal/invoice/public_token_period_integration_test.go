@@ -45,7 +45,7 @@ func TestGetByPublicToken_PeriodInTheTenantsZone(t *testing.T) {
 	start := time.Date(2026, 5, 1, 18, 30, 0, 0, time.UTC) // May 2 00:00 IST
 	end := time.Date(2026, 5, 31, 18, 30, 0, 0, time.UTC)  // Jun 1 00:00 IST
 	issued := end
-	inv, err := store.CreateWithLineItems(clock.WithEffectiveNow(ctx, end), tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(clock.WithEffectiveNow(ctx, end), store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-PERIOD-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 100, TotalAmountCents: 100, AmountDueCents: 100,

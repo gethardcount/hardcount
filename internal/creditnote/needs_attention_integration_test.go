@@ -30,7 +30,7 @@ func TestNeedsAttention_UnrecordedRefundOutcome(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	mk := func(num string, refund int64, age time.Duration) string {
-		inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: "INV-" + num,
 			Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, Currency: "USD",
 			SubtotalCents: 5000, TotalAmountCents: 5000, AmountPaidCents: 5000,

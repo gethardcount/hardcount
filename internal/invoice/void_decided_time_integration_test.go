@@ -28,7 +28,7 @@ func TestVoid_StampsTheDecidedTime(t *testing.T) {
 	}
 	invStore := invoice.NewPostgresStore(db)
 	svc := invoice.NewService(invStore, clock.Real(), tenant.NewSettingsStore(db))
-	inv, err := invStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invStore, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-VOID-DECIDED",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,

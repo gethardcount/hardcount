@@ -63,7 +63,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	setParties("Before GmbH", "Alte Strasse 1", "DE", "DE111111111", "Seller Before Ltd", "1 Old Road", "IE1234567T")
 
 	now := time.Now().UTC()
-	inv, err := invoices.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoices, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "CN-SNAP-INV-1", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending, Currency: "EUR",
 		SubtotalCents: 9000, TotalAmountCents: 9000, AmountDueCents: 9000,

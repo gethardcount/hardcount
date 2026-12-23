@@ -80,7 +80,7 @@ func makePaidInvoice(t *testing.T, ctx context.Context, store *invoice.PostgresS
 	t.Helper()
 	now := time.Now().UTC()
 	issued := now
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID:         custID,
 		InvoiceNumber:      fmt.Sprintf("INV-%s-%d", currency, total),
 		Status:             domain.InvoicePaid,

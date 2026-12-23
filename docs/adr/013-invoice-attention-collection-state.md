@@ -1,7 +1,7 @@
 # ADR-013: Invoice Attention — Honest Collection-State Surface
 
 **Date:** 2026-05-01
-**Status:** Accepted (amended 2026-12-07: a usage invoice's notice, see the [amendment](#amendment-2026-12-07-a-usage-invoices-notice))
+**Status:** Accepted (amended 2026-12-07: a usage invoice's notice, see the [amendment](#amendment-2026-12-07-a-usage-invoices-notice); amended 2026-12-23: the `awaiting_payment` notice is removed, because every unpaid finalized invoice is now queued, failed or waiting for an answer)
 
 ## Status
 Accepted

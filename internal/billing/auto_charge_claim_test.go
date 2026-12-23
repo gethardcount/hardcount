@@ -2,7 +2,6 @@ package billing
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -160,44 +159,4 @@ func TestCollectOne_HoldTokenAndNoChargeReleases(t *testing.T) {
 			t.Fatalf("charge got holds %v, want exactly the token the claim took (%v)", charger.got, inv.claimed["inv_tok"])
 		}
 	})
-
-	t.Run("nothing owed: settled and released", func(t *testing.T) {
-		inv := &mockInvoices{invoices: []domain.Invoice{{
-			ID: "inv_zero", TenantID: "t1", CustomerID: "cus_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-			AutoChargePending: true, AmountDueCents: 0,
-		}}}
-		charger := &countingCharger{}
-		engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, inv, nil, &mockSettings{}, &fakePaymentSetups{ready: true, stripeCustomerID: "cus_s"}, charger, billingTestClock()))
-		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
-		settled, errs := collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
-		if settled != 1 || len(errs) != 0 || charger.calls["inv_zero"] != 0 {
-			t.Fatalf("settled %d, errors %v, charges %d; want 1, none, 0", settled, errs, charger.calls["inv_zero"])
-		}
-		if inv.holdSet("inv_zero") {
-			t.Fatal("the hold is still set after a settle that sent no charge")
-		}
-	})
-
-	t.Run("nothing owed, the settle fails: the error returned, released, still queued", func(t *testing.T) {
-		blip := errors.New("db blip")
-		inv := &mockInvoices{settleErr: blip, invoices: []domain.Invoice{{
-			ID: "inv_zero", TenantID: "t1", CustomerID: "cus_1",
-			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-			AutoChargePending: true, AmountDueCents: 0,
-		}}}
-		engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, inv, nil, &mockSettings{}, &fakePaymentSetups{ready: true, stripeCustomerID: "cus_s"}, &countingCharger{}, billingTestClock()))
-		pending, _ := inv.ListAutoChargePending(context.Background(), walk.Key{}, 50)
-		settled, errs := collectEach(engine, postgres.WithLivemode(context.Background(), false), pending, nil)
-		if settled != 0 || len(errs) != 1 || !errors.Is(errs[0], blip) {
-			t.Fatalf("settled %d, errors %v; want 0 and the settle's error", settled, errs)
-		}
-		if inv.holdSet("inv_zero") {
-			t.Fatal("the hold is still set after a settle that failed")
-		}
-		if !inv.invoices[0].AutoChargePending {
-			t.Fatal("the invoice left the queue; a later run must settle it")
-		}
-	})
-
 }

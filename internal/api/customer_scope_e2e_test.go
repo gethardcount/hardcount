@@ -416,10 +416,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 			return map[string]any{"plan_id": f.plan2}
 		}, 422, "", 200},
 
-		// --- subscription ids ---
-		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
-			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
-		}, 404, "subscription not found", 201},
 		{"customer plan end [path customer]", "DELETE", at("/v1/customers/%s/plan", cus), none, 404, "", 200},
 
 		// --- invoice and credit note ids ---
@@ -433,7 +429,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"credit note create [invoice_id]", "POST", fixed("/v1/credit-notes"), func(_, f scopeRefs) any {
 			return map[string]any{"invoice_id": f.finalInv, "stripe_refund_id": "re_scope"}
 		}, 404, "", 422},
-		{"invoice add line item [path invoice]", "POST", at("/v1/invoices/%s/line-items", inv), func(_, _ scopeRefs) any { return line[0] }, 404, "", 201},
 		{"invoice send [path invoice]", "POST", at("/v1/invoices/%s/send", inv), func(_, _ scopeRefs) any {
 			return map[string]any{"email": "billing@example.com"}
 		}, 404, "", 0},

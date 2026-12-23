@@ -27,7 +27,7 @@ func at(d time.Duration) *time.Time {
 // The fixed resources every golden is rendered from. They match what the
 // code queues: a usage invoice that credit pays at a period close, and a
 // top-up with its tax, paid by card or another way. Some set fields the API
-// works out at read time (an invoice's attention, recovery_warning and
+// works out at read time (an invoice's attention and
 // billing_period_display, a subscription's current_billing_period_display)
 // so the goldens show those are left out.
 
@@ -59,7 +59,6 @@ func goldenUsageInvoice() Invoice {
 		BillToSnapshot:       &DocumentBillTo{DisplayName: "ACME Corp", Email: "billing@acme.com"},
 		PublicToken:          "hc_pinv_golden",
 		Attention:            &Attention{Severity: "warning", Reason: "overdue", Message: "read-time only"},
-		RecoveryWarning:      &PaymentBlock{Code: "read_time_only"},
 		CreatedAt:            goldenAt,
 		UpdatedAt:            goldenAt,
 	}
@@ -329,7 +328,7 @@ func TestWebhookPayloadGolden_NoStrayGoldens(t *testing.T) {
 // fields the API works out per read describe the read, not the event.
 func TestWebhookData_LeavesOutReadTimeFields(t *testing.T) {
 	inv := InvoiceWebhookData(goldenUsageInvoicePaid(), nil)["invoice"].(map[string]any)
-	for _, k := range []string{"attention", "recovery_warning", "billing_period_display"} {
+	for _, k := range []string{"attention", "billing_period_display"} {
 		if _, ok := inv[k]; ok {
 			t.Errorf("invoice resource carries read-time field %q", k)
 		}

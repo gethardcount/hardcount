@@ -27,7 +27,7 @@ func seedClaimableInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 		t.Fatalf("create customer: %v", err)
 	}
 	store := invoice.NewPostgresStore(db)
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID:         cust.ID,
 		InvoiceNumber:      num,
 		Status:             domain.InvoiceFinalized,
@@ -73,7 +73,7 @@ func seedQueuedSubInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 		t.Fatalf("create subscription: %v", err)
 	}
 	store := invoice.NewPostgresStore(db)
-	inv, err = store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err = testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, SubscriptionID: sub.ID, InvoiceNumber: num,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD",

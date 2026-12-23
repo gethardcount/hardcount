@@ -40,7 +40,7 @@ func TestPublicToken_HashLookupAndNoPlaintextAtRest(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	issued := now
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-PT-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 100, TotalAmountCents: 100, AmountDueCents: 100,

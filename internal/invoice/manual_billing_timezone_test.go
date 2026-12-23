@@ -30,7 +30,7 @@ func TestManualInvoice_StampsTenantBillingTimezone(t *testing.T) {
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID:         "cus_1",
 		NetPaymentTermDays: intPtr(7),
-		LineItems:          []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:          []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -57,7 +57,7 @@ func TestManualInvoice_StampsTenantBillingTimezone(t *testing.T) {
 // With no timezone configured the stamp is "UTC", matching the engine.
 func TestManualInvoice_NoTenantTimezoneStampsUTC(t *testing.T) {
 	svc := NewService(newMemStore(), nil, newMemNumberer().withSettings(tzTermsSettings{}))
-	inv, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1"})
+	inv, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestManualInvoice_NoTenantTimezoneStampsUTC(t *testing.T) {
 func TestManualInvoice_UnreadableSettingsFailsCreateWithExplicitTerms(t *testing.T) {
 	numberer := newMemNumberer()
 	svc := NewService(newMemStore(), nil, numberer.withSettings(fakeSettingsReader{err: errors.New("settings read: connection reset")}))
-	if _, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", NetPaymentTermDays: intPtr(14)}); err == nil {
+	if _, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", NetPaymentTermDays: intPtr(14), LineItems: oneLine}); err == nil {
 		t.Fatal("create succeeded with unreadable tenant settings; want an error")
 	}
 	if numberer.next != 0 {

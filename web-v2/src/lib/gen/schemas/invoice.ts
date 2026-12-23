@@ -19,7 +19,6 @@ import type { InvoicePaymentStatus } from './invoicePaymentStatus';
 import type { InvoiceStatus } from './invoiceStatus';
 import type { InvoiceTaxErrorCode } from './invoiceTaxErrorCode';
 import type { InvoiceTaxStatus } from './invoiceTaxStatus';
-import type { RecoveryWarning } from './recoveryWarning';
 
 /**
  * A bill for one customer, in one currency. The billing engine creates
@@ -46,8 +45,8 @@ export interface Invoice {
   customer_id: string;
   /**
      * The subscription the invoice bills. An empty string when the
-     * invoice bills no subscription. An invoice you create with
-     * `POST /v1/invoices` carries the `subscription_id` you sent.
+     * invoice bills no subscription, as on every invoice you create
+     * with `POST /v1/invoices`.
      */
   subscription_id: string;
   /**
@@ -181,14 +180,6 @@ export interface Invoice {
   /** Last four digits of the saved card that paid the invoice. Absent when the card is unknown. */
   payment_card_last4?: string;
   attention?: Attention;
-  /**
-     * What you should know before you record an offline payment on a
-     * written-off invoice: a consequence that will not reconcile on
-     * its own, never a refusal. Sent only on `uncollectible` invoices,
-     * by the same responses that carry `attention`. Absent when there
-     * is nothing to say.
-     */
-  recovery_warning?: RecoveryWarning;
   /**
      * The invoice total: `subtotal_cents` minus `discount_cents` plus
      * `tax_amount_cents`, in the currency's minor unit (cents for USD).

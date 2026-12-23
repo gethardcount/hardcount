@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -88,7 +87,7 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 			now := time.Now().UTC()
 			in.AmountDueCents, in.AmountPaidCents, in.PaidAt = 0, 5000, &now
 		}
-		inv, err := seedInv.CreateWithLineItems(ctx, tenantID, in, nil)
+		inv, err := testutil.CreateInvoice(ctx, seedInv, tenantID, in, nil)
 		if err != nil {
 			t.Fatalf("create invoice %s: %v", key, err)
 		}
@@ -120,7 +119,6 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 		pms:       paymentmethods.NewService(paymentmethods.NewPostgresStore(traced), nil, nil),
 	})
 	svc.SetCustomerReader(custStore)
-	svc.SetSubscriptionReader(subscription.NewPostgresStore(traced))
 	svc.SetPaymentPageReader(invStore)
 	svc.SetStripeChecker(stripeConnectedForTest{connected: true})
 

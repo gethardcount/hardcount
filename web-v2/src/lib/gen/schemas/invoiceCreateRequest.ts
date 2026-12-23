@@ -19,8 +19,6 @@ import type { InvoiceLineItemInput } from './invoiceLineItemInput';
 export interface InvoiceCreateRequest {
   /** The customer to bill. Must exist in this account and mode. */
   customer_id: string;
-  /** Optional. Must belong to `customer_id`. Leave out for a one-off invoice. The subscription's own cycle invoices are still billed, also for the same period. */
-  subscription_id?: string;
   /**
      * Uppercase or lowercase ISO 4217 code; it is stored uppercase. It
      * must be the customer's currency (see the 409). Defaults to the
@@ -39,6 +37,9 @@ export interface InvoiceCreateRequest {
   net_payment_term_days?: number;
   /** A note printed on the invoice. Leading and trailing spaces are removed. */
   memo?: string;
-  /** Lines created in the same transaction as the invoice. Leave out to create an invoice with no lines and add them later. */
-  line_items?: InvoiceLineItemInput[];
+  /**
+     * The invoice's lines, at least one, saved with it. They do not change after; to change one, void the draft and create another.
+     * @minItems 1
+     */
+  line_items: InvoiceLineItemInput[];
 }

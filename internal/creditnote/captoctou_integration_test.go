@@ -39,7 +39,7 @@ func TestLockNotesTx_SerializesCap(t *testing.T) {
 
 	now := time.Now().UTC()
 	issued := now
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID:         cust.ID,
 		InvoiceNumber:      "INV-CAP-1",
 		Status:             domain.InvoiceFinalized,

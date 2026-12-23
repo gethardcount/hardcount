@@ -11,18 +11,14 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { InvoiceLineItemInputLineType } from './invoiceLineItemInputLineType';
 
 /**
- * A line to add to a draft invoice, with `POST /v1/invoices` or
- * `POST /v1/invoices/{id}/line-items`. Its amount is `quantity` ×
- * `unit_amount_cents`.
+ * A line of an invoice you create with `POST /v1/invoices`. Its amount
+ * is `quantity` × `unit_amount_cents`, and its `line_type` is `add_on`.
  */
 export interface InvoiceLineItemInput {
   /** The text printed on the line. Must not be blank. */
   description: string;
-  /** What the line charges for. Defaults to `add_on`. */
-  line_type?: InvoiceLineItemInputLineType;
   /**
      * How many units, a whole number of 1 or more.
      * @minimum 1
@@ -42,9 +38,8 @@ export interface InvoiceLineItemInput {
      * draft with no number and no due date, frozen, with its hosted
      * page link. When it is paid, the customer gets this many cents of
      * credit, valid for the account's `topup_credit_valid_days` as set
-     * at create (never expiring when unset). Only on an `add_on` line,
-     * alone on its invoice, and only when creating it: a draft takes no
-     * commit line later. At most 100,000,000 ($1,000,000).
+     * at create (never expiring when unset). It must be the only line
+     * of its invoice. At most 100,000,000 ($1,000,000).
      * @minimum 1
      * @maximum 100000000
      */

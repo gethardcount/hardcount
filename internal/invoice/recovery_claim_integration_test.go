@@ -32,7 +32,7 @@ func seedWrittenOff(t *testing.T, db *postgres.DB, ctx context.Context, tenantID
 		t.Fatalf("create customer: %v", err)
 	}
 	store := invoice.NewPostgresStore(db)
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: num,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentFailed,
 		Currency: "USD", SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,

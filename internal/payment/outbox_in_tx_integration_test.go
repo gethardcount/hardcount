@@ -151,7 +151,7 @@ func newPEVRig(t *testing.T, db *postgres.DB, name string) *pevRig {
 func (r *pevRig) newInvoice(t *testing.T, number string) domain.Invoice {
 	t.Helper()
 	now := time.Now().UTC()
-	inv, err := invoice.NewPostgresStore(r.db).CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, invoice.NewPostgresStore(r.db), r.tenantID, domain.Invoice{
 		CustomerID: r.customerID, InvoiceNumber: number, Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending, Currency: "USD", SubtotalCents: pevDue,
 		TotalAmountCents: pevDue, AmountDueCents: pevDue,

@@ -50,11 +50,6 @@ export interface Attention {
      */
   code?: string;
   /**
-     * A link to documentation about this reason. No such pages are
-     * published yet, so this release always leaves it out.
-     */
-  doc_url?: string;
-  /**
      * Dotted path to the field to edit to fix the cause. Today only
      * `tax_location_required` sets it, always to
      * `customer.address.postal_code`, even when the tax ID is what is

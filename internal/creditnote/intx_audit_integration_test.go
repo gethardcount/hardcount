@@ -45,7 +45,7 @@ func seedRefundableCNIn(t *testing.T, db *postgres.DB, ctx context.Context, tena
 
 	now := time.Now().UTC()
 	issued := now
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID:         cust.ID,
 		InvoiceNumber:      "INV-REFUNDAUDIT-" + suffix,
 		Status:             domain.InvoicePaid,

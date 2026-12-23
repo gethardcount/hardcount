@@ -100,12 +100,12 @@ type invoiceStoreAdapter struct {
 	store *invoice.PostgresStore
 }
 
-func (a *invoiceStoreAdapter) GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	return a.store.Get(ctx, tenantID, id)
-}
-
 func (a *invoiceStoreAdapter) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	return a.store.SettleZeroDue(ctx, tenantID, id, paidAt)
+}
+
+func (a *invoiceStoreAdapter) GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
+	return a.store.Get(ctx, tenantID, id)
 }
 
 // creditCollector is the invoice service over store that collects from

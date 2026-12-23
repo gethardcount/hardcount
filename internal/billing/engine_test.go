@@ -231,7 +231,9 @@ func (c noCredit) CollectFromCredit(ctx context.Context, tenantID, id string, at
 	if err != nil || inv.AmountDueCents > 0 {
 		return inv, err
 	}
-	return c.invoices.SettleZeroDue(ctx, tenantID, id, at)
+	return c.invoices.(interface {
+		SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
+	}).SettleZeroDue(ctx, tenantID, id, at)
 }
 
 // noProfile is a customer with no billing profile.

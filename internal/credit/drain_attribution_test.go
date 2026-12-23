@@ -90,7 +90,7 @@ func TestDrainAttribution_PersistedInMetadata(t *testing.T) {
 	// (1) Invoice apply spanning both blocks: $70 = all of g1 ($40) +
 	// $30 of g2.
 	invoiceStore := invoice.NewPostgresStore(db)
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason: domain.BillingReasonSubscriptionCancel,
 		CustomerID:    cust.ID, Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		AmountDueCents: 7000, TotalAmountCents: 7000, SubtotalCents: 7000, Currency: "USD",

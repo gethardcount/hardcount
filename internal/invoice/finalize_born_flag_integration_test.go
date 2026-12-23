@@ -18,7 +18,8 @@ func TestFinalizeAuditRow_ServiceFinalizeIsNotBornFinalized(t *testing.T) {
 	r := newSnapRig(t, "Born Finalized Negative Corp")
 	r.svc.SetAuditLogger(audit.NewLogger(r.db))
 
-	draft, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, r.protoInvoice("P1-DRAFT", domain.InvoiceDraft, domain.BillingReasonManual), nil)
+	draft, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("P1-DRAFT", domain.InvoiceDraft, domain.BillingReasonManual),
+		[]domain.InvoiceLineItem{{LineType: domain.LineTypeAddOn, Description: "Setup", Quantity: 1, UnitAmountCents: 100, AmountCents: 100, TotalAmountCents: 100}})
 	if err != nil {
 		t.Fatalf("create draft: %v", err)
 	}

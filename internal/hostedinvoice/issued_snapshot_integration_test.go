@@ -63,7 +63,7 @@ func TestHostedView_IssuedInvoiceKeepsIssueTimeParties(t *testing.T) {
 	setParties("Before GmbH", "Alte Strasse 1", "DE", "Seller Before Ltd", "1 Old Road", "#111111")
 
 	now := time.Now().UTC()
-	inv, err := invoices.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoices, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "HOST-SNAP-1", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending, Currency: "EUR",
 		SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,

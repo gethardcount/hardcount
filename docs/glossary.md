@@ -158,9 +158,8 @@ follows.
   [upgrade note](upgrades.md#migration-00312-a-subscription-is-billed-on-its-one-plan)
   says. [The decision](adr/012-day-grade-calendar-billing.md)
 - **invoice states (draft, finalized, paid, void, uncollectible)**: Where
-  an invoice is in its life. Draft: not issued yet. You can add lines to
-  a one-off draft that is not a top-up; a subscription's draft keeps the lines billing gave it.
-  Finalized: issued and owed. Paid. Void: canceled, as if the debt never
+  an invoice is in its life. Draft: not issued yet. Its lines
+  do not change. Finalized: issued and owed. Paid. Void: canceled, as if the debt never
   existed (the API calls it `voided`). Uncollectible: written off as bad
   debt on v0.12.0 or earlier, but kept for the records.
   [More](concepts/invoices.md#statuses)

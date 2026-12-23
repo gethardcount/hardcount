@@ -64,7 +64,7 @@ func TestVoid_CreditReversalAtomic(t *testing.T) {
 		rev := &fakeCreditReverser{}
 		svc.SetCreditReverser(rev)
 		inv, err := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if err != nil {
@@ -171,7 +171,7 @@ func TestVoid_CreditReversalAtomic(t *testing.T) {
 		svc := NewService(store, nil, newMemNumberer())
 		// No SetCreditReverser: a tenant that never applies customer credit.
 		inv, err := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if err != nil {

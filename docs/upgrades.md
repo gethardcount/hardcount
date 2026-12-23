@@ -174,6 +174,58 @@ notes. This release no longer flags a refund larger than its records leave on
 the card, so the refund can get a credit note beside one you already issued for
 the same money.
 
+### Invoices you create
+
+These matter only if your code calls the API. The dashboard already does all
+of it.
+
+- **`POST /v1/invoices` needs `line_items`,** at least one, and an invoice's
+  lines no longer change after it is made.
+  `POST /v1/invoices/{id}/line-items` answers `404`. To correct a draft, void
+  it and create another.
+- **`line_type` on a line and `subscription_id` are unknown fields** (`422`).
+  Leave them out. Every line of an invoice you create is an `add_on` line. One
+  sent as `usage` counted as usage in the overview's figures; lines already
+  stored keep their type.
+- **These response fields are gone:** `recovery_warning` on an invoice,
+  `doc_url` in `attention`, and `metadata` on a line. The last two were always
+  absent.
+
+A draft made with no lines can no longer be finalized. Void it. This lists
+them, as the database owner:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, id, invoice_number FROM invoices i
+WHERE status = 'draft'
+  AND NOT EXISTS (SELECT 1 FROM invoice_line_items l WHERE l.invoice_id = i.id);
+```
+
+Two notices on an invoice are gone, and both need rows an old release wrote.
+Run these the same way. No rows means there is nothing to do.
+
+An open invoice the automatic charge does not take. Use **Collect payment** on
+it, or record its payment. The list also names a finalized invoice for $0,
+which **Collect payment** marks paid:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, id, invoice_number, amount_due_cents FROM invoices
+WHERE status = 'finalized' AND payment_status = 'pending'
+  AND COALESCE(billing_reason, 'manual') = 'manual'
+  AND (NOT auto_charge_pending OR amount_due_cents = 0);
+```
+
+An invoice written off before v0.2.0, whose tax was reversed in Stripe then.
+Recording a payment on it does not report that tax again: correct it in Stripe.
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT tenant_id, livemode, id, invoice_number, tax_amount_cents FROM invoices
+WHERE status = 'uncollectible' AND tax_provider = 'stripe_tax'
+  AND tax_amount_cents > 0 AND tax_reversed_at IS NOT NULL;
+```
+
 ### Usage drafts from before v0.13.0
 
 Finalize or void each usage invoice that is still a draft before you upgrade.

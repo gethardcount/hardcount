@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
@@ -16,7 +18,7 @@ func TestFinalize_HookFailureRollsTheFlipBack(t *testing.T) {
 	r := newSnapRig(t, "Finalize Hook Corp")
 	p := r.protoInvoice("HOOK-1", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle)
 	p.IssuedAt = nil
-	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, nil)
+	d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, p, nil)
 	if err != nil {
 		t.Fatalf("create draft: %v", err)
 	}

@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
-import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, getCurrencySymbol, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
+import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
 import { taxReversalText } from '@/lib/creditNoteTax'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
@@ -19,7 +19,7 @@ import { adjustmentNotes, channelDescription, returnedAnotherWayBadge } from '@/
 import { canRefundUnusedCredit, refundOutcome } from '@/lib/topupRefund'
 import { newRetryKeys } from '@/lib/retryKeys'
 import { pollIntervalForInvoice } from '@/lib/invoicePolling'
-import { amountInputError, dollarsToWholeCents, wholeUnits } from '@/lib/priceInput'
+import { taxRowsByPlaceAndRate } from '@/lib/taxRows'
 import { collectOutcome, invoicePageOutcome } from '@/lib/actionOutcomes'
 import { emailActionState } from '@/lib/emailOffNotices'
 import { showOutcome } from '@/lib/outcomeToast'
@@ -68,9 +68,6 @@ import {
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select'
 
 import { Loader2, Mail, Link2, RotateCw, RotateCcw, MoreHorizontal, Download, Eye, XCircle, Receipt, History, ArrowRight, FileX, ChevronRight } from 'lucide-react'
 import {
@@ -116,6 +113,12 @@ function TaxReversedLine({ cn, currency, invoiceTaxed }: { cn: CreditNote; curre
   )
 }
 
+// What worked out the invoice's tax, for the footer.
+const TAX_SOURCE_LABELS: Record<string, string> = {
+  manual: 'Your tax rate',
+  stripe_tax: 'Stripe Tax',
+}
+
 const LINE_TYPE_LABELS: Record<string, string> = {
   base_fee: 'Base fee',
   usage: 'Usage',
@@ -124,28 +127,6 @@ const LINE_TYPE_LABELS: Record<string, string> = {
 
 function formatLineType(raw: string): string {
   return LINE_TYPE_LABELS[raw] || raw.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-}
-
-// aggregateTaxByJurisdiction rolls up per-line-item tax amounts into a single
-// row per jurisdiction, preserving insertion order so the UI is deterministic
-// when two jurisdictions have identical contributions. Mirrors the PDF
-// breakdown so invoice totals match between web view and PDF.
-function aggregateTaxByJurisdiction(items: LineItem[]): { label: string; amount: number }[] {
-  const order: string[] = []
-  const totals = new Map<string, number>()
-  for (const item of items) {
-    const amount = item.tax_amount_cents || 0
-    // Skip only zero-tax lines; INCLUDE negative-tax lines (the credit line of
-    // a two-line plan-change invoice an earlier release wrote reverses tax on
-    // the unused old slice — ADR-048 Phase C). Mirrors the PDF's `== 0` skip so the per-jurisdiction rows sum
-    // to invoice.tax_amount_cents on both surfaces.
-    if (amount === 0) continue
-    const label = item.tax_jurisdiction || ''
-    if (!label) continue
-    if (!totals.has(label)) order.push(label)
-    totals.set(label, (totals.get(label) || 0) + amount)
-  }
-  return order.map(label => ({ label, amount: totals.get(label) || 0 }))
 }
 
 const emailSchema = z.object({
@@ -184,7 +165,6 @@ export default function InvoiceDetailPage() {
   // try after a result unknown, from the dialog opened again, sends the same
   // key.
   const [refundCreditKeys] = useState(newRetryKeys)
-  const [showAddLineItem, setShowAddLineItem] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
 
   useEffect(() => {
@@ -622,28 +602,13 @@ export default function InvoiceDetailPage() {
         {/* Action surface — Stripe / Linear / Vercel dashboard pattern.
             One primary CTA per state + an overflow menu ⋯ for everything
             else. Replaces the prior 8-10 buttons flowing across the
-            header which crowded the page and obscured the next action.
-
-            Draft is the exception: Add line item is an inline EDIT
-            action (mutating the line items table just below); keeping
-            it as a flat header button preserves the "you're editing
-            this draft" affordance. Everything else sits in the
-            overflow. */}
+            header which crowded the page and obscured the next action. */}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm"
             onClick={() => navigate(`/audit-log?resource_type=invoice&resource_id=${invoice.id}`)}>
             <History size={14} className="mr-1.5" />
             Audit log
           </Button>
-          {/* Only a draft you created takes lines. A subscription's draft
-              keeps billing's lines and tax, and the server refuses a line
-              on it (409 invoice_not_manual). */}
-          {invoice.status === 'draft' && (!invoice.billing_reason || invoice.billing_reason === 'manual') && (
-            <Button variant="outline" size="sm" onClick={() => setShowAddLineItem(true)} disabled={acting}>
-              Add line item
-            </Button>
-          )}
-
           {/* Primary CTA — the state-specific "next step." Operators
               should see one obvious green action. Other actions
               (including secondary destructive ones like Void) live
@@ -1246,7 +1211,7 @@ export default function InvoiceDetailPage() {
                     <span className="font-mono tabular-nums">{formatCents(invoice.tax_amount_cents, invoice.currency)}</span>
                   </div>
                   {(() => {
-                    const jurisdictionRows = aggregateTaxByJurisdiction(lineItems)
+                    const jurisdictionRows = taxRowsByPlaceAndRate(lineItems)
                     if (jurisdictionRows.length < 2) return null
                     return (
                       <div className="pl-4 space-y-0.5">
@@ -1418,9 +1383,7 @@ export default function InvoiceDetailPage() {
           <div className="mt-8 pt-4 border-t border-dashed border-border flex items-center justify-end">
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {invoice.tax_provider && invoice.tax_provider !== 'none' && (
-                <span className="uppercase">
-                  Tax: {invoice.tax_provider === 'stripe_tax' ? 'Stripe Tax' : invoice.tax_provider}
-                </span>
+                <span>Tax: {TAX_SOURCE_LABELS[invoice.tax_provider] ?? invoice.tax_provider}</span>
               )}
               <span className="uppercase">{invoice.currency}</span>
             </div>
@@ -1621,22 +1584,6 @@ export default function InvoiceDetailPage() {
                     recorded as paid.</>}
               </p>
               <UnclearChargeWarning invoice={invoice} />
-              {/* The unreconciled consequence, stated BEFORE the operator
-                  commits. Deliberately not a block — the money already
-                  arrived, and refusing to record it would only make the books
-                  wrong too. But nothing downstream will ever flag this:
-                  recording the payment flips the invoice to paid, which drops
-                  it out of the tax-reversal sweep's own predicate, so the
-                  discrepancy becomes invisible at the moment it is created.
-                  Server-computed, from the same source that BLOCKS the card
-                  path. */}
-              {invoice.recovery_warning?.message && (
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-500/20 dark:bg-amber-500/10">
-                  <p className="text-xs text-amber-800 dark:text-amber-400">
-                    <strong>Check before recording.</strong> {invoice.recovery_warning.message}
-                  </p>
-                </div>
-              )}
               <div className="space-y-1.5">
                 <Label htmlFor="record-payment-note">Reference (optional)</Label>
                 <Input
@@ -1681,18 +1628,6 @@ export default function InvoiceDetailPage() {
           retryKeys={refundCreditKeys}
           onClose={() => setShowRefundCredit(false)}
           onRefunded={(cn) => { setShowRefundCredit(false); invalidateAll(); showOutcome(refundOutcome(cn)) }}
-        />
-      )}
-
-      {/* Add line item Modal */}
-      {showAddLineItem && (
-        <AddLineItemDialog
-          invoiceId={invoice.id}
-          currency={invoice.currency}
-          taxInclusive={invoice.tax_inclusive}
-          onClose={() => setShowAddLineItem(false)}
-          onAdded={() => { setShowAddLineItem(false); toast.success('Line item added'); invalidateAll() }}
-          onFailed={invalidateAll}
         />
       )}
 
@@ -1772,125 +1707,6 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
         </CardContent>
       </details>
     </Card>
-  )
-}
-
-function AddLineItemDialog({ invoiceId, currency, taxInclusive, onClose, onAdded, onFailed }: {
-  invoiceId: string; currency: string; taxInclusive: boolean; onClose: () => void; onAdded: () => void
-  // Reads the invoice again: a try that failed may still have added the line.
-  onFailed: () => void
-}) {
-  // One Idempotency-Key per dialog open, sent with every submit from it. A
-  // draft's lines cannot be removed, so a click after a lost answer must get
-  // the first line back, not add a second one. The dialog unmounts on close,
-  // so the next open makes a new key. That is why it cannot close while a
-  // try is out: the line may land after the page reloads, and a new opening
-  // would add it again.
-  const [idemKey] = useState(() => crypto.randomUUID())
-  const [description, setDescription] = useState('')
-  const [lineType, setLineType] = useState('add_on')
-  const [quantity, setQuantity] = useState('1')
-  const [unitAmount, setUnitAmount] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [descriptionError, setDescriptionError] = useState('')
-  const [quantityError, setQuantityError] = useState('')
-  const [amountError, setAmountError] = useState('')
-  // Read exactly or refused under the box: parseInt cut "2.7" to 2 and read
-  // a blank quantity as 1, and the price was rounded to cents.
-  const qty = wholeUnits(quantity)
-  const unitCents = dollarsToWholeCents(unitAmount)
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const descErr = description.trim() ? '' : 'Description is required'
-    const qtyErr = qty === null ? 'Enter a whole number, 1 or more.' : ''
-    const amtErr = unitCents === null
-      ? amountInputError(unitAmount, '10.00', true)
-      : unitCents === 0 ? 'Unit amount must be greater than 0' : ''
-    setDescriptionError(descErr)
-    setQuantityError(qtyErr)
-    setAmountError(amtErr)
-    if (descErr || qtyErr || amtErr || qty === null || unitCents === null) return
-    setSaving(true)
-    try {
-      await api.addInvoiceLineItem(invoiceId, {
-        description: description.trim(),
-        line_type: lineType,
-        quantity: qty,
-        unit_amount_cents: unitCents,
-      }, idemKey)
-      onAdded()
-    } catch (err) {
-      onFailed()
-      showApiError(err, 'Failed to add line item')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Add line item</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="description">Description</Label>
-            <Input id="description" value={description} onChange={e => { setDescription(e.target.value); setDescriptionError('') }} placeholder="e.g. Setup fee, Consulting hours" maxLength={500} />
-            {descriptionError && <p className="text-xs text-destructive">{descriptionError}</p>}
-          </div>
-          <div className="space-y-2">
-            <Label>Type</Label>
-            {/* items maps value→label so <SelectValue> renders the label,
-                not the raw code (Base UI). Reuses the existing
-                LINE_TYPE_LABELS record as the single source of truth. */}
-            <Select items={LINE_TYPE_LABELS} value={lineType} onValueChange={(v) => setLineType(v ?? '')}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="add_on">{LINE_TYPE_LABELS.add_on}</SelectItem>
-                <SelectItem value="base_fee">{LINE_TYPE_LABELS.base_fee}</SelectItem>
-                <SelectItem value="usage">{LINE_TYPE_LABELS.usage}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="quantity">Quantity</Label>
-              <Input id="quantity" type="number" min={1} step={1} value={quantity}
-                aria-invalid={quantityError ? true : undefined}
-                onChange={e => { setQuantity(e.target.value); setQuantityError('') }} />
-              {quantityError && <p className="text-xs text-destructive">{quantityError}</p>}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="unitAmount">Unit price ({getCurrencySymbol(currency)})</Label>
-              <Input id="unitAmount" type="text" inputMode="decimal" value={unitAmount}
-                aria-invalid={amountError ? true : undefined}
-                onChange={e => { setUnitAmount(e.target.value); setAmountError('') }} placeholder="10.00" />
-              {amountError && <p className="text-xs text-destructive">{amountError}</p>}
-            </div>
-          </div>
-          {qty !== null && unitCents !== null && (
-            <p className="text-sm text-muted-foreground">
-              {/* The same integer cents the submit sends, so the preview never
-                  drifts from the line the invoice gets. */}
-              Total: {formatCents(qty * unitCents, currency)}
-            </p>
-          )}
-          {/* The draft's terms were fixed when it was created; a price typed
-              here is read in them, whatever the account's setting is now. */}
-          <p className="text-xs text-muted-foreground">{taxTerms(taxInclusive)}</p>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? <><Loader2 size={14} className="animate-spin mr-2" />Adding...</> : 'Add line item'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }
 

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -178,7 +180,7 @@ func TestTopupStripeRefund_TakesBackTheCreditItPaidFor(t *testing.T) {
 			r := newOutsideRig(t, "Outside Refund "+tc.name)
 			if tc.pendingDraw {
 				now := time.Now().UTC()
-				if _, err := r.h.invStore.CreateWithLineItems(r.ctx, r.h.tenantID, domain.Invoice{
+				if _, err := testutil.CreateInvoice(r.ctx, r.h.invStore, r.h.tenantID, domain.Invoice{
 					CustomerID: r.h.custID, InvoiceNumber: "HC-QUEUED-OUT", BillingReason: domain.BillingReasonSubscriptionCycle,
 					Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, IssuedAt: &now,
 					Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,

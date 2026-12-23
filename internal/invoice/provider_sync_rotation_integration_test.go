@@ -43,7 +43,7 @@ func TestUnknownSweepRotatesInsteadOfJamming(t *testing.T) {
 	issued := now
 
 	mkUnknown := func(num string, piID string, ageHours int) string {
-		inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num, Status: domain.InvoiceFinalized,
 			PaymentStatus: domain.PaymentUnknown, Currency: "USD",
 			SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
@@ -148,7 +148,7 @@ func TestRecordProviderSyncTouchesOnlyTheObservation(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	now := time.Now().UTC()
 	issued := now
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-NARROW", Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentUnknown, Currency: "USD",
 		SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
@@ -216,7 +216,7 @@ func TestInflightSweeps_ListOnlyRowsPastTheCoolOff(t *testing.T) {
 	// unknownAt makes an unknown invoice whose last write is at the
 	// database's now() minus age.
 	unknownAt := func(num string, age time.Duration) string {
-		inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num, Status: domain.InvoiceFinalized,
 			PaymentStatus: domain.PaymentUnknown, Currency: "USD",
 			SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,

@@ -31,7 +31,7 @@ func TestCreditNote_RecordedAt_DualStamp(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	now := time.Now().UTC()
-	inv, err := invStore.CreateWithLineItems(base, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(base, invStore, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "HC-REC-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,

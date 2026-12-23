@@ -168,8 +168,8 @@ test('the generic action row leaves out record_stripe_refund', () => {
 // draws no second "Due by" line.
 test('the due-by line is left out where the message names the date', () => {
   assert.equal(dueByShown({ reason: 'dispute_open', due_by: '2026-12-01T00:00:00Z' }), false)
-  assert.equal(dueByShown({ reason: 'awaiting_payment', due_by: '2026-12-01T00:00:00Z' }), true)
-  assert.equal(dueByShown({ reason: 'awaiting_payment' }), false)
+  assert.equal(dueByShown({ reason: 'payment_scheduled', due_by: '2026-12-01T00:00:00Z' }), true)
+  assert.equal(dueByShown({ reason: 'payment_scheduled' }), false)
 })
 
 test('Save & send promises an email only when one can be sent, and says why not once', () => {

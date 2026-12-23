@@ -48,13 +48,6 @@
  *   Stripe key is set in this mode, so nothing is charged, and
  *   `payment.stripe_key_refused` when Stripe refused the key: each run
  *   tries again, and charges the card once Stripe takes the key.
- * - `awaiting_payment`: the invoice is unpaid and not queued for an
- *   automatic charge, so the automatic charge skips it. Collect it
- *   with Charge now (`POST /v1/invoices/{id}/collect`), or email the
- *   customer a payment link. Every invoice is queued when it is finalized, so
- *   only an invoice taken out of the queue reaches this state: one an
- *   older release wrote, or one held by paused collection when the
- *   upgrade that removed it ran.
  * - `topup_awaiting_payment`: a top-up nobody has paid yet, with
  *   nothing charged. Nothing collects it on its own. The actions are
  *   what can work on this server and mode: `copy_payment_link` and
@@ -125,7 +118,6 @@ export const AttentionReason = {
   payment_anomaly: 'payment_anomaly',
   payment_processing: 'payment_processing',
   payment_scheduled: 'payment_scheduled',
-  awaiting_payment: 'awaiting_payment',
   topup_awaiting_payment: 'topup_awaiting_payment',
   no_payment_method: 'no_payment_method',
   dispute_lost: 'dispute_lost',

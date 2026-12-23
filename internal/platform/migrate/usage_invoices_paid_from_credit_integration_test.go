@@ -196,7 +196,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	grant := int64(5000)
 	topup, err := srv.InvoiceSvc.Create(ctx, "ten_u", invoice.CreateInput{
 		CustomerID: "cus_b", Currency: "USD",
-		LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 5000, CommitGrantedCents: &grant}},
+		LineItems: []invoice.LineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 5000, CommitGrantedCents: &grant}},
 	})
 	if err != nil {
 		t.Fatalf("create Bolt's top-up: %v", err)

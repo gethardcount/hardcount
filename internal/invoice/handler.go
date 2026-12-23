@@ -276,7 +276,6 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/{id}/pdf", h.downloadPDF)
 	r.Post("/{id}/finalize", h.finalize)
 	r.Post("/{id}/void", h.void)
-	r.Post("/{id}/line-items", h.addLineItem)
 	r.Post("/{id}/send", h.sendEmail)
 	r.Post("/{id}/collect", h.collectPayment)
 	r.Post("/{id}/rotate-public-token", h.rotatePublicToken)
@@ -332,24 +331,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respond.JSON(w, r, http.StatusCreated, inv)
-}
-
-func (h *Handler) addLineItem(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var input AddLineItemInput
-	if !respond.DecodeStrict(w, r, &input) {
-		return
-	}
-
-	item, err := h.svc.AddLineItem(r.Context(), tenantID, id, input)
-	if err != nil {
-		respond.FromError(w, r, err, "invoice")
-		return
-	}
-
-	respond.JSON(w, r, http.StatusCreated, item)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {

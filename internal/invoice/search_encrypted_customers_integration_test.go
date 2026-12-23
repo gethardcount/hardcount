@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
@@ -45,7 +47,7 @@ func TestListInvoices_SearchByCustomerWithEncryption(t *testing.T) {
 			}
 			p := r.protoInvoice("SRCH-ZEPHYR-1", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle)
 			p.CustomerID = other.ID
-			zephyr, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, nil)
+			zephyr, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, p, nil)
 			if err != nil {
 				t.Fatalf("create other invoice: %v", err)
 			}

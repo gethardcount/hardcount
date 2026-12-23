@@ -49,14 +49,14 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 	}
 
 	t.Run("CreateWithLineItems finalized → queued; draft → not", func(t *testing.T) {
-		fin, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceFinalized), nil)
+		fin, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceFinalized), nil)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
 		if !queued(t, fin.ID) {
 			t.Error("CreateWithLineItems(finalized) must queue collection in the INSERT")
 		}
-		draft, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceDraft), nil)
+		draft, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
@@ -66,7 +66,7 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 	})
 
 	t.Run("Finalize, op nil → queued; Void → retired", func(t *testing.T) {
-		draft, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceDraft), nil)
+		draft, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
@@ -85,12 +85,12 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 	})
 
 	t.Run("Finalize with op → queued", func(t *testing.T) {
-		draft, err := store.CreateWithLineItems(ctx, tenantID, base(domain.InvoiceDraft), nil)
+		draft, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
 		now := time.Now().UTC()
-		if _, err := store.Finalize(ctx, tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now.AddDate(0, 0, 30), TaxedLineIDs: []string{}}, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now.AddDate(0, 0, 30)}, nil); err != nil {
 			t.Fatalf("finalize: %v", err)
 		}
 		if !queued(t, draft.ID) {

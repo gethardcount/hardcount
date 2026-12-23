@@ -49,9 +49,8 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 	grant := amountCents
 	inv, err := s.Create(ctx, tenantID, CreateInput{
 		CustomerID: customerID,
-		LineItems: []AddLineItemInput{{
+		LineItems: []LineItemInput{{
 			Description:        "Prepaid credit",
-			LineType:           string(domain.LineTypeAddOn),
 			Quantity:           1,
 			UnitAmountCents:    amountCents,
 			CommitGrantedCents: &grant,

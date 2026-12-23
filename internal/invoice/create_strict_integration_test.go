@@ -21,7 +21,7 @@ import (
 
 // TestCreateInvoice_UnknownFieldRefused: `amount_cents` on a composer line
 // (the line's total, not its unit price) was dropped by the decoder. POST
-// /v1/invoices and POST /v1/invoices/{id}/line-items now refuse an unknown
+// /v1/invoices refuses an unknown
 // key, at any depth, with a 422 naming it, before an invoice number is spent.
 func TestCreateInvoice_UnknownFieldRefused(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -74,7 +74,7 @@ func TestCreateInvoice_UnknownFieldRefused(t *testing.T) {
 	_, _, seqBefore := state()
 
 	head := `"customer_id":"` + cust.ID + `","currency":"USD"`
-	rr := post("/", `{`+head+`,"line_items":[{"description":"setup","line_type":"add_on","quantity":1,"amount_cents":5000}]}`)
+	rr := post("/", `{`+head+`,"line_items":[{"description":"setup","quantity":1,"amount_cents":5000}]}`)
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("line_items[0].amount_cents: status %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
@@ -86,24 +86,11 @@ func TestCreateInvoice_UnknownFieldRefused(t *testing.T) {
 	}
 
 	// Control: the known body is created.
-	rr = post("/", `{`+head+`,"line_items":[{"description":"setup","line_type":"add_on","quantity":1,"unit_amount_cents":5000}]}`)
+	rr = post("/", `{`+head+`,"line_items":[{"description":"setup","quantity":1,"unit_amount_cents":5000}]}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("known body: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
-	var inv domain.Invoice
-	if err := json.Unmarshal(rr.Body.Bytes(), &inv); err != nil {
-		t.Fatalf("decode invoice: %v", err)
-	}
-
-	// The add-line route on the same draft refuses an unknown key too.
-	rr = post("/"+inv.ID+"/line-items", `{"description":"extra","line_type":"add_on","quantity":1,"unit_amount_cents":100,"amount":100}`)
-	if rr.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("line-items with amount: status %d, want 422; body %s", rr.Code, rr.Body.String())
-	}
-	if p := param(rr); p != "amount" {
-		t.Errorf("line-items param: got %q, want amount", p)
-	}
 	if n, lines, _ := state(); n != 1 || lines != 1 {
-		t.Fatalf("after the refused add-line invoices=%d lines=%d, want 1 and 1", n, lines)
+		t.Fatalf("after the known body invoices=%d lines=%d, want 1 and 1", n, lines)
 	}
 }

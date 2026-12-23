@@ -182,7 +182,7 @@ func (r *settleRaceRig) seed(t *testing.T, name string) (string, domain.Invoice)
 		t.Fatalf("create customer: %v", err)
 	}
 	now := time.Now().UTC()
-	inv, err := r.invStore.CreateWithLineItems(r.ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, r.invStore, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-" + name, Status: domain.InvoiceFinalized,
 		PaymentStatus: domain.PaymentPending, Currency: "USD", SubtotalCents: settleDue,
 		TotalAmountCents: settleDue, AmountDueCents: settleDue,

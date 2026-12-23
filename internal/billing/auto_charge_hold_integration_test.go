@@ -82,7 +82,7 @@ func TestAutoCharge_ChargeHold_LiveSkipped_EndedTaken(t *testing.T) {
 func TestCollect_ZeroDue_SettledAndHoldReleased(t *testing.T) {
 	h := newCollectHarness(t)
 	inv := h.seed(t, "INV-ZERO-HOLD")
-	h.execBypass(t, `UPDATE invoices SET amount_due_cents = 0, credits_applied_cents = total_amount_cents WHERE id = $1`, inv.ID)
+	h.execBypass(t, `UPDATE invoices SET amount_due_cents = 0, credits_applied_cents = total_amount_cents, billing_reason = 'subscription_cycle' WHERE id = $1`, inv.ID)
 
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(testPaymentSetupsReady{}, charger)

@@ -307,10 +307,6 @@ type InvoiceWriter interface {
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	// SettleZeroDue marks paid at paidAt an invoice with exactly nothing due,
-	// under its row lock, or refuses with an error that says why
-	// (invoice.PostgresStore.SettleZeroDue).
-	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
 	// the collector sends when no card can pay the invoice, so it goes once,
 	// not on every sweep.
@@ -1622,20 +1618,19 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, asOf *time.
 	}
 	inv = fresh
 
-	// settleAt is the instant the credit draw stamps on the invoice and a
-	// zero-due invoice is paid at: the caller's asOf when it passed one, else
-	// the instant fixed on ctx at the top. The credit ledger's entry is dated
-	// when it is written.
-	settleAt := e.clock.Now(ctx)
-	if asOf != nil {
-		settleAt = *asOf
-	}
 	// Collect the invoice by its kind, read from this row. The kind never
 	// changes after the invoice is created.
 	if inv.PaidFromCreditOnly() {
+		// settleAt is the instant the credit draw stamps on the invoice: the
+		// caller's asOf when it passed one, else the instant fixed on ctx at
+		// the top. The credit ledger's entry is dated when it is written.
+		settleAt := e.clock.Now(ctx)
+		if asOf != nil {
+			settleAt = *asOf
+		}
 		return e.collectFromCredit(ctx, inv, release, settleAt)
 	}
-	return e.collectInMoney(ctx, inv, hold, release, settleAt)
+	return e.collectInMoney(ctx, inv, hold, release)
 }
 
 // collectFromCredit collects a usage invoice. Only credit pays it (ADR-088's
@@ -1676,29 +1671,10 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 	return false, nil
 }
 
-// settleZeroDue marks a $0-due invoice paid at settleAt, with no charge: an
-// operator's invoice born at $0. Stripe does the same with a zero-amount
-// invoice. It releases the hold either way. An invoice another writer paid
-// first is not collected, and is no error.
-func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
-	_, err := e.invoices.SettleZeroDue(ctx, inv.TenantID, inv.ID, settleAt)
-	release()
-	switch {
-	case errs.Code(err) == domain.InvoiceAlreadyPaidCode:
-		slog.InfoContext(ctx, "auto-charge: not collected, another writer paid the invoice first", "invoice_id", inv.ID)
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("settle zero-due invoice %s: %w", inv.ID, err)
-	}
-	slog.Info("auto-charge: nothing owed, marked paid", "invoice_id", inv.ID)
-	return true, nil
-}
-
 // collectInMoney collects an invoice paid in money, not credit: one the
 // operator made (domain.Invoice.OperatorComposed). A top-up is paid in money
 // too, but never gets here: ClaimAutoCollect takes only a finalized invoice,
 // and a top-up stays a draft until it is paid. In order:
-//   - nothing owed: settleZeroDue marks it paid;
 //   - the card or the Stripe connection cannot be read: the error, and no
 //     email;
 //   - no card, or no Stripe connected for the invoice's mode: the customer is
@@ -1706,10 +1682,7 @@ func (e *Engine) settleZeroDue(ctx context.Context, inv domain.Invoice, release 
 //   - too little time left in the run to charge and save the result: left for
 //     the next run (domain.ErrLeftForNextRun);
 //   - otherwise: chargeCard charges the card.
-func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func(), settleAt time.Time) (bool, error) {
-	if inv.AmountDueCents <= 0 {
-		return e.settleZeroDue(ctx, inv, release, settleAt)
-	}
+func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func()) (bool, error) {
 	stripeCusID, stripePMID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
 	if err != nil {
 		// A failed read (a database error, or a missing

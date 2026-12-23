@@ -57,13 +57,12 @@ the screen, and that the main things an operator does work end to end.
   the API. The customer's page must wait for the account settings, and New
   invoice must then start at their payment terms: the browser holds the
   settings read, then answers it with Net 15.
-  When the browser loses the answer to a Save draft or Add line item, a
-  second click must make one invoice or line. Both clicks must send the
+  When the browser loses the answer to a Save draft, a
+  second click must make one invoice. Both clicks must send the
   same Idempotency-Key, and the page must show what landed before the
   second click. New invoice must
-  say the result is unknown, and Add line item must not close while its
-  request is out. The next opening of either dialog must send a new key and
-  make a second invoice or line.
+  say the result is unknown, and its next opening must send a new key and
+  make a second invoice.
   It also opens the notice for a refund made in Stripe (Record as
   credit note, Attach to a note whose refund failed, Dismiss), the "Recorded
   from Stripe" tag, and Retry refund's refusal while such a refund is not
