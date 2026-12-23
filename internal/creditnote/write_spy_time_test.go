@@ -40,10 +40,10 @@ type instantSender struct {
 	at []time.Time
 }
 
-func (s *instantSender) SendCreditNote(ctx context.Context, tenantID, to string, cc []string, name, number, invoiceNumber string, amount, takenBack int64, byBank bool, currency string, pdf []byte) error {
+func (s *instantSender) SendCreditNote(ctx context.Context, tenantID, to string, cc []string, name, number, invoiceNumber string, amount, revoked int64, byBank bool, currency string, pdf []byte) error {
 	at, _ := clock.EffectiveNow(ctx)
 	s.at = append(s.at, at)
-	return s.cnCapturingSender.SendCreditNote(ctx, tenantID, to, cc, name, number, invoiceNumber, amount, takenBack, byBank, currency, pdf)
+	return s.cnCapturingSender.SendCreditNote(ctx, tenantID, to, cc, name, number, invoiceNumber, amount, revoked, byBank, currency, pdf)
 }
 
 // spiedWrite is a credit-note entry point whose action's time is seen
@@ -85,7 +85,7 @@ func spiedWrites() []spiedWrite {
 			svc := cnService(store, inv, nil)
 			rev := &instantReverser{}
 			svc.SetTaxReverser(rev)
-			if _, err := svc.runPostIssueExternalLegs(ctx, "t1", store.notes["hc_cn_recorded"], inv); err != nil {
+			if _, err := svc.callStripeAfterIssue(ctx, "t1", store.notes["hc_cn_recorded"], inv); err != nil {
 				t.Fatalf("legs after the issue: %v", err)
 			}
 			return rev.at

@@ -112,15 +112,15 @@ func TestLedgerWriters_WaitForTheCreditLockFirst(t *testing.T) {
 		{"take back", true, func(r *returnRig, cust string) ledgerWrite {
 			topup := r.topupGrant(cust)
 			return ledgerWrite{balance: 600, held: r.takeBack100(topup), write: r.txWriter(func(tx *sql.Tx) error {
-				if err := r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupTakeBack{
+				if err := r.svc.RevokeForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupRevocation{
 					InvoiceID: topup, CreditNoteID: "hc_cn_lock", CreditNoteNumber: "CN-LOCK",
 					CreditCents: 300, RefundedGrossCents: 270, GrossPaidCents: 900,
 				}); err != nil {
 					return err
 				}
 				g, _, found, err := r.svc.TopupGrantAndBalanceTx(r.ctx, tx, r.tenantID, topup, time.Now())
-				if err == nil && (!found || g.LiveRemainingCents != 600 || g.TakenBackByNotesCents != 400) {
-					err = fmt.Errorf("found %v, remaining %d, taken back %d; want 600 and 400, counting the 100 taken while the lock was held", found, g.LiveRemainingCents, g.TakenBackByNotesCents)
+				if err == nil && (!found || g.LiveRemainingCents != 600 || g.RevokedByNotesCents != 400) {
+					err = fmt.Errorf("found %v, remaining %d, taken back %d; want 600 and 400, counting the 100 taken while the lock was held", found, g.LiveRemainingCents, g.RevokedByNotesCents)
 				}
 				return err
 			})}
@@ -203,7 +203,7 @@ func (r *returnRig) holdCreditLock(key string, held func(tx *sql.Tx) error) (rel
 // transaction, as a note on the top-up does.
 func (r *returnRig) takeBack100(topup string) func(tx *sql.Tx) error {
 	return func(tx *sql.Tx) error {
-		return r.svc.TakeBackForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupTakeBack{
+		return r.svc.RevokeForTopupNoteTx(r.ctx, tx, r.tenantID, domain.TopupRevocation{
 			InvoiceID: topup, CreditNoteID: "hc_cn_held", CreditNoteNumber: "CN-HELD",
 			CreditCents: 100, RefundedGrossCents: 90, GrossPaidCents: 900,
 		})

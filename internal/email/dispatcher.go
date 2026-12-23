@@ -40,7 +40,7 @@ type EmailDeliverer interface {
 	SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error
 	SendPaymentReceipt(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error
 	SendPaymentFailed(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
-	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, creditTakenBackCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
+	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 	SendMemberInvite(ctx context.Context, tenantID, to, inviterEmail, tenantName, acceptURL string, hasAccount bool) error
@@ -214,7 +214,7 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		return d.sender.SendMemberInvite(ctx, row.TenantID, msg.To, msg.InviterEmail, msg.TenantName, msg.InviteURL, msg.InviteeHasAccount)
 	case TypeCreditNote:
 		return d.sender.SendCreditNote(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName,
-			msg.CreditNoteNumber, msg.InvoiceNumber, msg.AmountCents, msg.CreditTakenBackCents, msg.ReturnedByBank, msg.Currency, msg.PDF)
+			msg.CreditNoteNumber, msg.InvoiceNumber, msg.AmountCents, msg.RevokedCreditCents, msg.ReturnedByBank, msg.Currency, msg.PDF)
 	default:
 		// Retryable, not permanent: see ErrUnknownEmailType.
 		slog.WarnContext(ctx, "email outbox: unknown email_type in this binary — retrying so a newer replica can claim it (rolling-deploy skew?)",

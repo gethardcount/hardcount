@@ -121,12 +121,12 @@ type attentionContext struct {
 
 	// TopupNotes are the issued credit notes on a top-up whose lost dispute
 	// names its note: the lost notice reads that note's figures (what it
-	// records, the credit taken back). LossRoomCents is what the payment's
-	// documents still leave to return (creditnote.DocumentsRoom), read for a
-	// top-up whose lost dispute has no note. The invoice service reads each
-	// only for its case; a read error leaves it empty.
-	TopupNotes    []domain.CreditNote
-	LossRoomCents *int64
+	// records, the credit taken back). LeftToReturnCents is what the payment's
+	// documents still leave to return (creditnote.ReadAmountLeftToReturn), read
+	// for a top-up whose lost dispute has no note. The invoice service reads
+	// each only for its case; a read error leaves it empty.
+	TopupNotes        []domain.CreditNote
+	LeftToReturnCents *int64
 
 	// OpenChargeback is the newest chargeback still open on one of the
 	// invoice's payments (an appeal included, an inquiry not); nil when none
@@ -760,18 +760,18 @@ func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID st
 	return " The note has no tax, so the " + domain.FormatMoneyMinor(left, inv.Currency) + " " + name + " on that payment was not reversed."
 }
 
-// classifyTopupDisputeLost is the lost notice on a top-up's own payment,
-// whose loss Hardcount records as a credit note that takes the credit back
+// classifyTopupDisputeLost is the lost notice on a top-up's own payment, whose
+// loss Hardcount records as a credit note that takes the credit back
 // (domain.InvoiceDispute.LossTakesCredit). A Warning, whose figures come from
 // the note the dispute names (CreditNoteID). A loss is saved with no note only
 // when the payment was already returned in full. It is Critical when the
-// payment's documents have room now (LossRoomCents): a refund that had counted
-// as returned failed later, or a release up to v0.15.0 saved the loss without
-// its note. Then no credit note records the loss, and the operator takes the
-// credit back by hand. When the bank returned more than the documents had
-// left, an earlier refund already returned the
-// rest, and the notice says in money what the customer has back twice. A
-// dispute in another currency writes no note, and the notice says why.
+// payment's documents have room now (LeftToReturnCents): a refund that had
+// counted as returned failed later, or a release up to v0.15.0 saved the loss
+// without its note. Then no credit note records the loss, and the operator
+// takes the credit back by hand. When the bank returned more than the documents
+// had left, an earlier refund already returned the rest, and the notice says in
+// money what the customer has back twice. A dispute in another currency writes
+// no note, and the notice says why.
 func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext, detail string, since time.Time) *domain.Attention {
 	money := func(cents int64) string { return domain.FormatMoneyMinor(cents, inv.Currency) }
 	took := "The customer's bank took back " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) + " after a lost dispute"
@@ -791,7 +791,7 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 	case !d.LossTakesCredit(inv):
 		att.Message = took + ".\nHardcount took back no credit, because the dispute is in " + strings.ToUpper(d.Currency) +
 			" and the top-up in " + strings.ToUpper(inv.Currency) + "."
-		att.Detail = detail + " " + takeBackAnotherCurrency
+		att.Detail = detail + " " + revokeAnotherCurrency
 	case d.CreditNoteID != "":
 		var loss *domain.CreditNote
 		for i := range atc.TopupNotes {
@@ -804,31 +804,31 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 			att.Detail = detail + " " + lateDisputeWin
 			break
 		}
-		taken := "Hardcount took back " + money(loss.CreditTakenBackCents) + " of the credit it paid for."
-		if loss.CreditTakenBackCents == 0 {
+		taken := "Hardcount took back " + money(loss.RevokedCreditCents) + " of the credit it paid for."
+		if loss.RevokedCreditCents == 0 {
 			taken = "Hardcount took back no credit, because none of it was left unused."
 		}
 		att.Message = took + ".\n" + taken + twice(d.AmountCents-loss.TotalCents)
 		att.Detail = detail + " Credit note " + loss.CreditNoteNumber + " records " + money(loss.TotalCents) +
 			" as returned by the customer's bank." + lossTaxNotReversed(inv, atc.TopupNotes, loss.ID) + " " + lateDisputeWin
-	case atc.LossRoomCents != nil && *atc.LossRoomCents <= 0:
+	case atc.LeftToReturnCents != nil && *atc.LeftToReturnCents <= 0:
 		att.Message = took + ".\nThe payment had nothing left to record." + twice(d.AmountCents)
 		att.Detail = detail + " The payment's credit notes and refunds already returned all of it, so Hardcount wrote no note for the loss."
 	default:
 		att.Severity = domain.AttentionSeverityCritical
 		att.Message = took + ", and no credit note records this loss.\nThe customer may still be able to spend the credit it paid for."
-		if atc.LossRoomCents != nil {
-			att.Message += twice(d.AmountCents - *atc.LossRoomCents)
+		if atc.LeftToReturnCents != nil {
+			att.Message += twice(d.AmountCents - *atc.LeftToReturnCents)
 		}
 		att.Detail = detail + " Take the unused credit back by hand (POST /v1/credits/adjust), as the Card disputes runbook says, and record the loss in your own books."
 	}
 	return att
 }
 
-// takeBackAnotherCurrency is what the operator does about a top-up whose
+// revokeAnotherCurrency is what the operator does about a top-up whose
 // payment the bank took back in another currency, where Hardcount takes back
 // no credit: the lost notice and the open-chargeback notice say it.
-const takeBackAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
+const revokeAnotherCurrency = "To take back the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
 
 // lateDisputeWin is what the operator does if Stripe records a lost dispute
 // as won later: the money comes back to the account, and the loss's credit
@@ -856,7 +856,7 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 	ifWon := "If the bank wins, Hardcount takes back the unused credit the disputed amount paid for."
 	if !d.LossTakesCredit(inv) {
 		ifWon = "If the bank wins, Hardcount takes back no credit, because the dispute is in " + strings.ToUpper(d.Currency) +
-			" and the top-up in " + strings.ToUpper(inv.Currency) + ". " + takeBackAnotherCurrency
+			" and the top-up in " + strings.ToUpper(inv.Currency) + ". " + revokeAnotherCurrency
 	}
 	opened := d.OpenedAt
 	return &domain.Attention{

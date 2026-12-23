@@ -90,14 +90,14 @@ func (r *stripeRefunds) CreateRefund(_ context.Context, _ string, amount int64, 
 
 // GetRefund answers a refund this fake made as it made it, and any other as
 // failed.
-func (r *stripeRefunds) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
+func (r *stripeRefunds) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, error) {
 	if strings.HasPrefix(refundID, "re_unused_credit_refund_") {
 		if r.status != "" {
-			return r.status, "", nil
+			return r.status, nil
 		}
-		return domain.RefundSucceeded, "", nil
+		return domain.RefundSucceeded, nil
 	}
-	return domain.RefundFailed, "charge_disputed", nil
+	return domain.RefundFailed, nil
 }
 
 func (r *stripeRefunds) FindRefundForCreditNote(context.Context, string, string) (string, domain.RefundStatus, error) {
@@ -184,8 +184,8 @@ func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
 	if cn.Status != domain.CreditNoteIssued {
 		t.Fatalf("status: got %s, want issued (single-tx create-and-issue)", cn.Status)
 	}
-	if cn.CreditTakenBackCents != 6000 {
-		t.Fatalf("credit_taken_back_cents: got %d, want 6000", cn.CreditTakenBackCents)
+	if cn.RevokedCreditCents != 6000 {
+		t.Fatalf("credit_taken_back_cents: got %d, want 6000", cn.RevokedCreditCents)
 	}
 	if cn.CreditAmountCents != 0 {
 		t.Fatalf("credit channel must be zero on refund (got %d)", cn.CreditAmountCents)
@@ -381,9 +381,9 @@ func TestUnusedCreditRefund_ConcurrentDrawdown(t *testing.T) {
 	// Whichever order won, the refund cash must equal the f-slice of the
 	// credits it took back: refund-first → f(10000)=9000; drain-first →
 	// f(6000)... but K=0 either way, so total = 9000×r/10000, rounded half to even.
-	wantCash := refundCN.CreditTakenBackCents * 9000 / 10000 // exact for these round numbers
+	wantCash := refundCN.RevokedCreditCents * 9000 / 10000 // exact for these round numbers
 	if refundCN.TotalCents != wantCash {
-		t.Fatalf("refund cash %d does not match taken back slice %d (want %d)", refundCN.TotalCents, refundCN.CreditTakenBackCents, wantCash)
+		t.Fatalf("refund cash %d does not match taken back slice %d (want %d)", refundCN.TotalCents, refundCN.RevokedCreditCents, wantCash)
 	}
 	if grant.ConsumedCents != grant.AmountCents {
 		t.Fatalf("all_unused_credit must leave the grant exhausted; consumed=%d amount=%d", grant.ConsumedCents, grant.AmountCents)
@@ -424,13 +424,13 @@ func TestUnusedCreditRefund_ExpiredGrant(t *testing.T) {
 			at := clock.WithEffectiveNow(ctx, expires.Add(tc.after))
 			cn, err := cnSvc.RefundUnusedCredit(at, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 			if tc.wantCash > 0 {
-				if err != nil || cn.TotalCents != tc.wantCash || cn.CreditTakenBackCents != 6000 {
-					t.Fatalf("refund: cash %d for %d credit, err %v; want %d for 6000", cn.TotalCents, cn.CreditTakenBackCents, err, tc.wantCash)
+				if err != nil || cn.TotalCents != tc.wantCash || cn.RevokedCreditCents != 6000 {
+					t.Fatalf("refund: cash %d for %d credit, err %v; want %d for 6000", cn.TotalCents, cn.RevokedCreditCents, err, tc.wantCash)
 				}
 				return
 			}
 			if !errors.Is(err, errs.ErrInvalidState) {
-				t.Fatalf("refund of expired credit: cash %d for %d credit, err %v; want 409", cn.TotalCents, cn.CreditTakenBackCents, err)
+				t.Fatalf("refund of expired credit: cash %d for %d credit, err %v; want 409", cn.TotalCents, cn.RevokedCreditCents, err)
 			}
 			if n := len(unusedCreditRefundNotes(t, ctx, cnSvc, h.tenantID, inv.ID)); n != 0 {
 				t.Errorf("%d credit notes after a refused refund, want none", n)
@@ -454,8 +454,8 @@ func TestUnusedCreditRefund_UnusedAgainstLiveBalance(t *testing.T) {
 		t.Fatalf("take back 50.00 with 30.00 unused: err = %v, want 422 naming the 30.00 unused", err)
 	}
 	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
-	if err != nil || cn.CreditTakenBackCents != 3000 || cn.TotalCents != 2700 {
-		t.Fatalf("all_unused_credit: %d credit for %d cash, err %v; want 3000 for 2700", cn.CreditTakenBackCents, cn.TotalCents, err)
+	if err != nil || cn.RevokedCreditCents != 3000 || cn.TotalCents != 2700 {
+		t.Fatalf("all_unused_credit: %d credit for %d cash, err %v; want 3000 for 2700", cn.RevokedCreditCents, cn.TotalCents, err)
 	}
 
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{"USD": 8000})

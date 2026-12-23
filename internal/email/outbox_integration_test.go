@@ -344,13 +344,13 @@ func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 
 	fake := &fakeDeliverer{}
 	seen := map[string][]string{}
-	takenBack := map[string]int64{}
+	revoked := map[string]int64{}
 	byBank := map[string]bool{}
 	n, err := store.ProcessBatch(ctx, 10, func(c context.Context, row email.OutboxRow) error {
 		if err := callDeliverer(c, fake, row); err != nil {
 			return err
 		}
-		seen[fake.lastTo], takenBack[fake.lastTo], byBank[fake.lastTo] = fake.lastCc, fake.lastTakenBack, fake.lastByBank
+		seen[fake.lastTo], revoked[fake.lastTo], byBank[fake.lastTo] = fake.lastCc, fake.lastRevoked, fake.lastByBank
 		return nil
 	})
 	if err != nil {
@@ -368,8 +368,8 @@ func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 	if cc := seen["old@example.com"]; cc != nil {
 		t.Errorf("legacy row without cc key must dispatch with nil cc, got %v", cc)
 	}
-	if takenBack["ada@example.com"] != 6_000 || takenBack["old@example.com"] != 0 {
-		t.Errorf("credit taken back round trip: got %v, want 6000 on the refund note and 0 on the other", takenBack)
+	if revoked["ada@example.com"] != 6_000 || revoked["old@example.com"] != 0 {
+		t.Errorf("credit taken back round trip: got %v, want 6000 on the refund note and 0 on the other", revoked)
 	}
 	if !byBank["ada@example.com"] || byBank["old@example.com"] {
 		t.Errorf("returned by the bank round trip: got %v, want true on the first note only", byBank)
@@ -420,7 +420,7 @@ type fakeDeliverer struct {
 	lastName        string
 	lastInvoice     string
 	lastAmount      int64
-	lastTakenBack   int64
+	lastRevoked     int64
 	lastByBank      bool
 	lastCurrency    string
 	lastReason      string
@@ -482,9 +482,9 @@ func (f *fakeDeliverer) SendMemberInvite(_ context.Context, tenantID, to, invite
 	f.lastUpdateURL = url
 	return nil
 }
-func (f *fakeDeliverer) SendCreditNote(_ context.Context, tenantID, to string, cc []string, name, cnNumber, inv string, amount, takenBack int64, byBank bool, cur string, pdf []byte) error {
+func (f *fakeDeliverer) SendCreditNote(_ context.Context, tenantID, to string, cc []string, name, cnNumber, inv string, amount, revoked int64, byBank bool, cur string, pdf []byte) error {
 	f.calls++
-	f.lastCc, f.lastTakenBack, f.lastByBank = cc, takenBack, byBank
+	f.lastCc, f.lastRevoked, f.lastByBank = cc, revoked, byBank
 	f.lastType, f.lastTenant, f.lastTo, f.lastName, f.lastInvoice = email.TypeCreditNote, tenantID, to, name, inv
 	f.lastAmount, f.lastCurrency, f.lastPDF = amount, cur, pdf
 	return nil
@@ -500,15 +500,15 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		return err
 	}
 	var m struct {
-		To                   string   `json:"to"`
-		Cc                   []string `json:"cc"`
-		CreditNoteNumber     string   `json:"credit_note_number"`
-		CustomerName         string   `json:"customer_name"`
-		InvoiceNumber        string   `json:"invoice_number"`
-		AmountCents          int64    `json:"amount_cents"`
-		CreditTakenBackCents int64    `json:"credit_taken_back_cents"`
-		ReturnedByBank       bool     `json:"returned_by_bank"`
-		Currency             string   `json:"currency"`
+		To                 string   `json:"to"`
+		Cc                 []string `json:"cc"`
+		CreditNoteNumber   string   `json:"credit_note_number"`
+		CustomerName       string   `json:"customer_name"`
+		InvoiceNumber      string   `json:"invoice_number"`
+		AmountCents        int64    `json:"amount_cents"`
+		RevokedCreditCents int64    `json:"credit_taken_back_cents"`
+		ReturnedByBank     bool     `json:"returned_by_bank"`
+		Currency           string   `json:"currency"`
 		// This struct is a hand-maintained twin of the production payload
 		// (outboxMessage), so a field added there and not here decodes to
 		// zero and the assertion silently passes against nothing.
@@ -530,7 +530,7 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 	case email.TypePaymentFailed:
 		return d.SendPaymentFailed(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.InvoiceNumber, m.Reason, m.PublicToken, m.DeclineAsk)
 	case email.TypeCreditNote:
-		return d.SendCreditNote(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.CreditNoteNumber, m.InvoiceNumber, m.AmountCents, m.CreditTakenBackCents, m.ReturnedByBank, m.Currency, m.PDF)
+		return d.SendCreditNote(ctx, row.TenantID, m.To, m.Cc, m.CustomerName, m.CreditNoteNumber, m.InvoiceNumber, m.AmountCents, m.RevokedCreditCents, m.ReturnedByBank, m.Currency, m.PDF)
 	default:
 		return fmt.Errorf("unknown email_type %q", row.EmailType)
 	}

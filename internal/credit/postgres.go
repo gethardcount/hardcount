@@ -972,7 +972,7 @@ type commitGrantState struct {
 	ConsumedCents int64  // C
 	// K: credit taken back by credit notes so far. Its column, cn_retired_cents,
 	// says "retired" for taken back.
-	TakenBackByNotesCents int64
+	RevokedByNotesCents int64
 	// Live is whether the grant can still be spent at the instant the
 	// caller passed: drainPositiveBlocks' predicate, so credit is live at
 	// its expires_at and expired a moment later, swept or not.
@@ -1014,7 +1014,7 @@ func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 		SELECT id, customer_id, currency, amount_cents, consumed_cents, cn_retired_cents
 		FROM customer_credit_ledger
 		WHERE tenant_id = $1 AND source_invoice_id = $2 AND grant_kind = 'commit'
-	`, tenantID, invoiceID).Scan(&g.GrantID, &g.CustomerID, &g.Currency, &g.AmountCents, &g.ConsumedCents, &g.TakenBackByNotesCents)
+	`, tenantID, invoiceID).Scan(&g.GrantID, &g.CustomerID, &g.Currency, &g.AmountCents, &g.ConsumedCents, &g.RevokedByNotesCents)
 	if err == sql.ErrNoRows {
 		return commitGrantState{}, false, nil
 	}
@@ -1036,7 +1036,7 @@ var commitGrantStateSQL = `
 // readCommitGrantStateTx runs commitGrantStateSQL for grant g, filling its
 // figures, Live and PendingDrawInvoice.
 func readCommitGrantStateTx(ctx context.Context, tx *sql.Tx, tenantID string, at time.Time, g *commitGrantState) error {
-	if err := tx.QueryRowContext(ctx, commitGrantStateSQL, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.TakenBackByNotesCents, &g.Live,
+	if err := tx.QueryRowContext(ctx, commitGrantStateSQL, tenantID, g.GrantID, at).Scan(&g.AmountCents, &g.ConsumedCents, &g.RevokedByNotesCents, &g.Live,
 		&g.PendingDrawInvoice); err != nil {
 		return fmt.Errorf("read commit grant %s: %w", g.GrantID, err)
 	}
@@ -1095,7 +1095,7 @@ func (s *PostgresStore) TopupGrant(ctx context.Context, tenantID, invoiceID stri
 	return amountCents, expiresAt, true, nil
 }
 
-// takeBackCommitSliceTx takes back exactly `slice` credits from grant g
+// revokeCommitSliceTx takes back exactly `slice` credits from grant g
 // for a credit note (ADR-080), the one commit-unwind writer: a
 // bump of consumed_cents and of cn_retired_cents (the refund anchor K), and
 // ONE negative adjustment ledger entry. The caller holds the customer's
@@ -1107,7 +1107,7 @@ func (s *PostgresStore) TopupGrant(ctx context.Context, tenantID, invoiceID stri
 // taken_back_cents, and the balance totals (balanceWriteOffColumns) tell a
 // take-back from an operator deduction by that reason — the caller must keep
 // setting both keys.
-func (s *PostgresStore) takeBackCommitSliceTx(ctx context.Context, tx *sql.Tx, tenantID string, g commitGrantState, slice int64, description string, meta map[string]any) error {
+func (s *PostgresStore) revokeCommitSliceTx(ctx context.Context, tx *sql.Tx, tenantID string, g commitGrantState, slice int64, description string, meta map[string]any) error {
 	if slice <= 0 || slice > g.Remaining() {
 		return fmt.Errorf("take back slice %d out of range (remaining %d) on grant %s", slice, g.Remaining(), g.GrantID)
 	}
@@ -1138,47 +1138,47 @@ func (s *PostgresStore) takeBackCommitSliceTx(ctx context.Context, tx *sql.Tx, t
 	return nil
 }
 
-// TakeBackForTopupNoteTx takes back exactly back.CreditCents from the
+// RevokeForTopupNoteTx takes back exactly revocation.CreditCents from the
 // commit grant the top-up funded for a credit note on the top-up (ADR-080).
 // A missing grant is a LOUD error (cash is about to move against a grant
 // that must exist — the top-up's payment funds it in the same tx, so absence
 // is corruption), and cn_retired_cents is bumped (the telescoping anchor K
 // advances with every note). The ledger entry names the credit note by its
 // number, and says the credit was taken back rather than refunded when the
-// note records a lost dispute (back.LostDispute).
+// note records a lost dispute (revocation.LostDispute).
 //
 // It takes the customer's credit lock itself (LockCommitGrantTx), so the
 // take-back never depends on its caller for the lock. The take is free when
 // the caller took the lock already.
-func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, back domain.TopupTakeBack) error {
-	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, back.InvoiceID, clock.Now(ctx))
+func (s *PostgresStore) RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, revocation domain.TopupRevocation) error {
+	g, found, err := s.LockCommitGrantTx(ctx, tx, tenantID, revocation.InvoiceID, clock.Now(ctx))
 	if err != nil {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", back.InvoiceID)
+		return fmt.Errorf("invoice %s has a commit line but no funded grant — its payment funds the grant in the same tx, so this is corrupted state; refusing to move cash", revocation.InvoiceID)
 	}
-	if back.CreditCents > g.Remaining() {
-		return fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, back.CreditCents, g.Remaining())
+	if revocation.CreditCents > g.Remaining() {
+		return fmt.Errorf("%w: %d requested, %d remaining", ErrCommitInsufficientRemaining, revocation.CreditCents, g.Remaining())
 	}
-	description := fmt.Sprintf("Refunded by credit note %s — %s of bought credit", back.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: back.CreditCents, Currency: g.Currency}))
-	if back.LostDispute {
-		description = fmt.Sprintf("Taken back by credit note %s after a lost dispute — %s of bought credit", back.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: back.CreditCents, Currency: g.Currency}))
+	description := fmt.Sprintf("Refunded by credit note %s — %s of bought credit", revocation.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: revocation.CreditCents, Currency: g.Currency}))
+	if revocation.LostDispute {
+		description = fmt.Sprintf("Taken back by credit note %s after a lost dispute — %s of bought credit", revocation.CreditNoteNumber, activity.FormatMoney(activity.Money{Cents: revocation.CreditCents, Currency: g.Currency}))
 	}
-	if err := s.takeBackCommitSliceTx(ctx, tx, tenantID, g, back.CreditCents, description,
+	if err := s.revokeCommitSliceTx(ctx, tx, tenantID, g, revocation.CreditCents, description,
 		map[string]any{
 			"reason":               "commit_refund_retire",
 			"grant_id":             g.GrantID,
-			"funding_invoice_id":   back.InvoiceID,
-			"credit_note_id":       back.CreditNoteID,
-			"refunded_gross_cents": back.RefundedGrossCents,
-			"gross_paid_cents":     back.GrossPaidCents,
+			"funding_invoice_id":   revocation.InvoiceID,
+			"credit_note_id":       revocation.CreditNoteID,
+			"refunded_gross_cents": revocation.RefundedGrossCents,
+			"gross_paid_cents":     revocation.GrossPaidCents,
 			"granted_cents":        g.AmountCents,
 		},
 	); err != nil {
 		return err
 	}
-	g.ConsumedCents += back.CreditCents
+	g.ConsumedCents += revocation.CreditCents
 
 	// credit.commit_retired rides the SAME tx (ADR-040 outbox) — the
 	// entitlement consumer that tracks commit burndown must see every
@@ -1188,10 +1188,10 @@ func (s *PostgresStore) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, 
 		// take-back's own figures beside it (ADR-131).
 		data, err := balanceEventDataTx(ctx, tx, tenantID, g.CustomerID, g.Currency, map[string]any{
 			"grant_id":              g.GrantID,
-			"funding_invoice_id":    back.InvoiceID,
-			"credit_note_id":        back.CreditNoteID,
-			"retired_cents":         back.CreditCents,
-			"refunded_gross_cents":  back.RefundedGrossCents,
+			"funding_invoice_id":    revocation.InvoiceID,
+			"credit_note_id":        revocation.CreditNoteID,
+			"retired_cents":         revocation.CreditCents,
+			"refunded_gross_cents":  revocation.RefundedGrossCents,
 			"remaining_after_cents": g.Remaining(),
 		})
 		if err != nil {
@@ -1216,7 +1216,7 @@ var ErrCommitInsufficientRemaining = errors.New("commit grant has insufficient r
 // (usage, expiry, adjustment — take-back or deduction), so
 // total_granted = total_used + total_expired + total_taken_back +
 // total_deducted + balance. Take-backs are adjustments recognised by the
-// reason takeBackCommitSliceTx writes; every other negative adjustment is a
+// reason revokeCommitSliceTx writes; every other negative adjustment is a
 // deduction (AdjustAtomicAudited is the only other writer of one). That
 // reason, commit_refund_retire, is stored in ledger rows and read here and by
 // the grants summary; its "retire" means take back.
@@ -1276,7 +1276,7 @@ func balancesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency 
 	out := []domain.CreditBalance{}
 	for rows.Next() {
 		b := domain.CreditBalance{CustomerID: customerID}
-		if err := rows.Scan(&b.Currency, &b.BalanceCents, &b.TotalGranted, &b.TotalUsed, &b.TotalExpired, &b.TotalTakenBack, &b.TotalDeducted); err != nil {
+		if err := rows.Scan(&b.Currency, &b.BalanceCents, &b.TotalGranted, &b.TotalUsed, &b.TotalExpired, &b.TotalRevoked, &b.TotalDeducted); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -1308,7 +1308,7 @@ func balanceEventDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, c
 func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error) {
 	// rank is the reason's place in reasons, 0 when there is none.
 	// commit_refund_retire marks a credit note's take-back
-	// (takeBackCommitSliceTx). A grant past its expires_at with credit left is
+	// (revokeCommitSliceTx). A grant past its expires_at with credit left is
 	// an expiry the sweep has not written yet, which the figure already
 	// leaves out (spendableSQL).
 	reasons := []domain.CreditBalanceReason{domain.CreditBalanceUsage, domain.CreditBalanceRefund, domain.CreditBalanceUsage, domain.CreditBalanceExpiry, domain.CreditBalanceAdjustment}
@@ -1462,7 +1462,7 @@ func (s *PostgresStore) ListBalances(ctx context.Context, tenantID string, filte
 	var balances []domain.CreditBalance
 	for rows.Next() {
 		var b domain.CreditBalance
-		if err := rows.Scan(&b.CustomerID, &b.Currency, &b.BalanceCents, &b.TotalGranted, &b.TotalUsed, &b.TotalExpired, &b.TotalTakenBack, &b.TotalDeducted); err != nil {
+		if err := rows.Scan(&b.CustomerID, &b.Currency, &b.BalanceCents, &b.TotalGranted, &b.TotalUsed, &b.TotalExpired, &b.TotalRevoked, &b.TotalDeducted); err != nil {
 			return nil, 0, err
 		}
 		balances = append(balances, b)
@@ -1727,8 +1727,8 @@ func creditEntryOrderBy(sort, dir string) (string, error) {
 // that also bump it, so each is reported on its own:
 //   - ExpiredCents: what the expiry sweep (ExpireGrantAtomic) wrote off —
 //     it sets consumed = amount.
-//   - TakenBackCents: the slices credit notes took back from a commit
-//     (takeBackCommitSliceTx, ADR-080).
+//   - RevokedCents: the slices credit notes took back from a commit
+//     (revokeCommitSliceTx, ADR-080).
 //   - DeductedCents: what an operator deduction (a negative adjustment,
 //     AdjustAtomicAudited) drew from this block.
 //
@@ -1747,7 +1747,7 @@ type GrantSummary struct {
 	ConsumedCents   int64      `json:"consumed_cents"`
 	RemainingCents  int64      `json:"remaining_cents"`
 	ExpiredCents    int64      `json:"expired_cents"`
-	TakenBackCents  int64      `json:"taken_back_cents"`
+	RevokedCents    int64      `json:"taken_back_cents"`
 	DeductedCents   int64      `json:"deducted_cents"`
 	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 	SourceInvoiceID string     `json:"source_invoice_id,omitempty"`
@@ -1787,7 +1787,7 @@ func (s *PostgresStore) ListGrantSummaries(ctx context.Context, tenantID, custom
 	//     ('Expired grant ' || grant id), the same pairing hardcount-doctor and
 	//     migration 0127 use. ExpireGrantAtomic is the only writer of expiry
 	//     entries, so the pairing is exact.
-	//   - commit take-back entries by metadata grant_id. takeBackCommitSliceTx is
+	//   - commit take-back entries by metadata grant_id. revokeCommitSliceTx is
 	//     their only writer and writes grant_id and reason on every one.
 	//   - operator deductions (AdjustAtomicAudited's negative adjustments)
 	//     by the drained_blocks metadata drainPositiveBlocks records, one
@@ -1842,7 +1842,7 @@ func (s *PostgresStore) ListGrantSummaries(ctx context.Context, tenantID, custom
 	for rows.Next() {
 		var g GrantSummary
 		if err := rows.Scan(&g.ID, &g.EntryType, &g.Currency, &g.GrantKind, &g.Description,
-			&g.AmountCents, &g.ConsumedCents, &g.ExpiredCents, &g.TakenBackCents, &g.DeductedCents, &g.ExpiresAt, &g.SourceInvoiceID, &g.CreatedAt); err != nil {
+			&g.AmountCents, &g.ConsumedCents, &g.ExpiredCents, &g.RevokedCents, &g.DeductedCents, &g.ExpiresAt, &g.SourceInvoiceID, &g.CreatedAt); err != nil {
 			return nil, err
 		}
 		g.RemainingCents = g.AmountCents - g.ConsumedCents

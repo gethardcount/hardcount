@@ -93,8 +93,8 @@ type stripeRefundMade struct {
 // seqGrant is a top-up's grant as the ledger holds it; live is what is left
 // of it while it has not expired.
 type seqGrant struct {
-	id                                       string
-	amount, consumed, takenBackByNotes, live int64
+	id                                     string
+	amount, consumed, revokedByNotes, live int64
 }
 
 func newUnusedCreditRefundSequence(t *testing.T, seed int64) *unusedCreditRefundSequence {
@@ -227,11 +227,11 @@ func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	if blocked {
 		s.t.Errorf("invariant 4: %s was issued while a chargeback is open", did)
 	}
-	if cn.CreditTakenBackCents > unused {
-		s.t.Errorf("invariant 5: %s took %d credit, more than the %d unused at its read", did, cn.CreditTakenBackCents, unused)
+	if cn.RevokedCreditCents > unused {
+		s.t.Errorf("invariant 5: %s took %d credit, more than the %d unused at its read", did, cn.RevokedCreditCents, unused)
 	}
 	s.done["refund"]++
-	return fmt.Sprintf("%s: took %d for %d cash, card refund %s", did, cn.CreditTakenBackCents, cn.TotalCents, cn.RefundStatus)
+	return fmt.Sprintf("%s: took %d for %d cash, card refund %s", did, cn.RevokedCreditCents, cn.TotalCents, cn.RefundStatus)
 }
 
 // returnedAnotherWay marks a failed card refund of an unused credit refund as
@@ -612,7 +612,7 @@ func (s *unusedCreditRefundSequence) grant(tp *seqTopup) seqGrant {
 			SELECT id, amount_cents, consumed_cents, cn_retired_cents,
 			       CASE WHEN expires_at IS NULL OR expires_at >= now() THEN amount_cents - consumed_cents ELSE 0 END
 			FROM customer_credit_ledger
-			WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, tp.inv.ID).Scan(&g.id, &g.amount, &g.consumed, &g.takenBackByNotes, &g.live)
+			WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, tp.inv.ID).Scan(&g.id, &g.amount, &g.consumed, &g.revokedByNotes, &g.live)
 	})
 	return g
 }
@@ -623,8 +623,8 @@ func (s *unusedCreditRefundSequence) checkInvariants(did string) {
 			s.t.Errorf("invariant 1: after %s, %d went back for %s by every channel, which paid %d", did, cash, tp.inv.ID, tp.price)
 		}
 		g := s.grant(tp)
-		if g.consumed > g.amount || g.takenBackByNotes > g.consumed {
-			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, taken back by notes %d", did, g.id, g.consumed, g.amount, g.takenBackByNotes)
+		if g.consumed > g.amount || g.revokedByNotes > g.consumed {
+			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, taken back by notes %d", did, g.id, g.consumed, g.amount, g.revokedByNotes)
 		}
 		// Notes' totals stay within what was paid. While every note is a refund of
 		// unused credit and no refund made in Stripe went back without one, they add
@@ -644,10 +644,10 @@ func (s *unusedCreditRefundSequence) checkInvariants(did string) {
 			}
 			refundCents += cn.TotalCents
 		}
-		anchor := unusedCreditRefundCash(tp.price, tp.granted, 0, g.takenBackByNotes)
+		anchor := unusedCreditRefundCash(tp.price, tp.granted, 0, g.revokedByNotes)
 		if total > tp.price || refundCents > anchor || (onlyRefunds && total != anchor) {
 			s.t.Errorf("invariant 3: after %s, notes of %s add up to %d (refunds %d) for %d credit taken back, anchor %d, paid %d",
-				did, tp.inv.ID, total, refundCents, g.takenBackByNotes, anchor, tp.price)
+				did, tp.inv.ID, total, refundCents, g.revokedByNotes, anchor, tp.price)
 		}
 		// Once the notes return the whole payment, the top-up has no unused
 		// credit: what is left of its grant is the usage not invoiced yet,

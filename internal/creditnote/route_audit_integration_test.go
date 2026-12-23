@@ -60,14 +60,14 @@ func (r *stubRefunder) CreateRefund(_ context.Context, _ string, _ int64, _, _ s
 	return r.refundID, r.status, nil
 }
 
-func (r *stubRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
+func (r *stubRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, error) {
 	if refundID == r.refundID && r.refundID != "" {
-		return r.status, "", nil // the refund this stub made, read back
+		return r.status, nil // the refund this stub made, read back
 	}
 	if r.getStatus == "" {
-		return domain.RefundFailed, "expired_or_canceled_card", nil
+		return domain.RefundFailed, nil
 	}
-	return r.getStatus, "", nil
+	return r.getStatus, nil
 }
 
 func (r *stubRefunder) FindRefundForCreditNote(_ context.Context, _, _ string) (string, domain.RefundStatus, error) {

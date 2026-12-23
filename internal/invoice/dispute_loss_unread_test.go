@@ -9,14 +9,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// takeBackCounter counts the credit notes a lost dispute asks for.
-type takeBackCounter struct{ calls int }
+// revokeCounter counts the credit notes a lost dispute asks for.
+type revokeCounter struct{ calls int }
 
-func (c *takeBackCounter) UnbilledUsageCents(context.Context, string, domain.Invoice) (int64, error) {
+func (c *revokeCounter) UnbilledUsageCents(context.Context, string, domain.Invoice) (int64, error) {
 	return 0, nil
 }
 
-func (c *takeBackCounter) TakeBackForLostDisputeTx(context.Context, *sql.Tx, string, domain.Invoice, domain.InvoiceDispute, int64) (string, error) {
+func (c *revokeCounter) RevokeForLostDisputeTx(context.Context, *sql.Tx, string, domain.Invoice, domain.InvoiceDispute, int64) (string, error) {
 	c.calls++
 	return "", nil
 }
@@ -48,7 +48,7 @@ func TestRecordLossTx_FailsUntilTheNoteCanBeWritten(t *testing.T) {
 		{"not a top-up", domain.Invoice{ID: "inv_one_off", BillingReason: domain.BillingReasonManual, Status: domain.InvoiceFinalized, StripePaymentIntentID: "pi_topup", Currency: "USD"}, "usd", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notes := &takeBackCounter{}
+			notes := &revokeCounter{}
 			s := &PostgresStore{}
 			s.SetDisputeLossRecorder(notes)
 			d := domain.InvoiceDispute{StripeDisputeID: "du_topup", StripePaymentIntentID: "pi_topup", Currency: tc.currency, Status: domain.DisputeLost}

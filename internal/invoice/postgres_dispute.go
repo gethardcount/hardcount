@@ -249,7 +249,7 @@ func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID s
 	if unread != nil {
 		return d, fmt.Errorf("the usage not invoiced yet was not read: %w", unread)
 	}
-	noteID, err := s.disputeLoss.TakeBackForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
+	noteID, err := s.disputeLoss.RevokeForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
 	if err != nil || noteID == "" {
 		return d, err
 	}

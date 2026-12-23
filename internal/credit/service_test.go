@@ -75,18 +75,18 @@ func (m *memStore) ReadTopupGrantAndBalanceTx(ctx context.Context, _ *sql.Tx, te
 	return g, g.Remaining(), found, err
 }
 
-func (m *memStore) TakeBackForTopupNoteTx(_ context.Context, _ *sql.Tx, tenantID string, back domain.TopupTakeBack) error {
+func (m *memStore) RevokeForTopupNoteTx(_ context.Context, _ *sql.Tx, tenantID string, revocation domain.TopupRevocation) error {
 	for id, e := range m.entries {
-		if e.TenantID == tenantID && e.SourceInvoiceID == back.InvoiceID && e.GrantKind == domain.GrantKindCommit {
-			if e.ConsumedCents+back.CreditCents > e.AmountCents {
+		if e.TenantID == tenantID && e.SourceInvoiceID == revocation.InvoiceID && e.GrantKind == domain.GrantKindCommit {
+			if e.ConsumedCents+revocation.CreditCents > e.AmountCents {
 				return ErrCommitInsufficientRemaining
 			}
-			e.ConsumedCents += back.CreditCents
+			e.ConsumedCents += revocation.CreditCents
 			m.entries[id] = e
 			return nil
 		}
 	}
-	return fmt.Errorf("no commit grant for invoice %s", back.InvoiceID)
+	return fmt.Errorf("no commit grant for invoice %s", revocation.InvoiceID)
 }
 
 // Audited variants: the memStore has no real tx, so the emission runs with a

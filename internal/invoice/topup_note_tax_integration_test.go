@@ -86,8 +86,8 @@ func TestTopupNote_UnusedCreditRefundCarriesTheTopupsTax(t *testing.T) {
 		t.Fatalf("refund: %v", err)
 	}
 	wantNote(t, cn, 4000, 800, 4800)
-	if cn.CreditTakenBackCents != 4000 {
-		t.Errorf("credit taken back %d, want 4000", cn.CreditTakenBackCents)
+	if cn.RevokedCreditCents != 4000 {
+		t.Errorf("credit taken back %d, want 4000", cn.RevokedCreditCents)
 	}
 	wantReversals(t, reversals.sent(), 4800)
 }
@@ -110,8 +110,8 @@ func TestTopupNote_RefundMadeInStripeCarriesTheTopupsTax(t *testing.T) {
 func TestTopupNote_LostDisputeReversesNoTax(t *testing.T) {
 	r := newOutsideRig(t, "Topup Note Tax Lost Dispute")
 	for _, tc := range []struct {
-		name           string
-		used, takeBack int64
+		name         string
+		used, revoke int64
 	}{
 		{"part of the credit used", 6000, 4000},
 		{"all of it used", 10000, 0},
@@ -122,8 +122,8 @@ func TestTopupNote_LostDisputeReversesNoTax(t *testing.T) {
 			d := r.dispute(t, fmt.Sprintf("du_tax_%d", r.n), pi, domain.DisputeLost, 12000, "usd")
 			cn := r.note(t, inv.ID, d.CreditNoteID)
 			wantNote(t, cn, 12000, 0, 12000)
-			if cn.CreditTakenBackCents != tc.takeBack || cn.TaxReversalPending {
-				t.Errorf("credit taken back %d, marked for a tax reversal %v; want %d, not marked", cn.CreditTakenBackCents, cn.TaxReversalPending, tc.takeBack)
+			if cn.RevokedCreditCents != tc.revoke || cn.TaxReversalPending {
+				t.Errorf("credit taken back %d, marked for a tax reversal %v; want %d, not marked", cn.RevokedCreditCents, cn.TaxReversalPending, tc.revoke)
 			}
 			wantReversals(t, reversals.sent())
 		})

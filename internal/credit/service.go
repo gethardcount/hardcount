@@ -246,13 +246,13 @@ func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// TakeBackForTopupNoteTx takes back back.CreditCents from the commit
+// RevokeForTopupNoteTx takes back revocation.CreditCents from the commit
 // grant the top-up funded on the caller's credit-note tx (ADR-080). Loud on
 // a missing grant; bumps the telescoping anchor K. The ledger entry names the
 // credit note by its number, and a lost dispute's note as taking the credit
-// back (back.LostDispute).
-func (s *Service) TakeBackForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, back domain.TopupTakeBack) error {
-	return s.store.TakeBackForTopupNoteTx(ctx, tx, tenantID, back)
+// back (revocation.LostDispute).
+func (s *Service) RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, revocation domain.TopupRevocation) error {
+	return s.store.RevokeForTopupNoteTx(ctx, tx, tenantID, revocation)
 }
 
 // LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the top-up
@@ -285,7 +285,7 @@ func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenant
 
 // topupGrant is the grant's state as a note on its top-up reads it.
 func topupGrant(st commitGrantState) domain.TopupGrant {
-	g := domain.TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, TakenBackByNotesCents: st.TakenBackByNotesCents, PendingDrawInvoice: st.PendingDrawInvoice}
+	g := domain.TopupGrant{GrantID: st.GrantID, GrantedCents: st.AmountCents, RevokedByNotesCents: st.RevokedByNotesCents, PendingDrawInvoice: st.PendingDrawInvoice}
 	if st.Live {
 		g.LiveRemainingCents = st.Remaining()
 	}

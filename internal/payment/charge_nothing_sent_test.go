@@ -3,10 +3,11 @@ package payment
 import (
 	"context"
 	"errors"
-	"github.com/gethardcount/hardcount/internal/domain"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"

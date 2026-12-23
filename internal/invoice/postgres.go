@@ -85,13 +85,13 @@ func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 // (RecordStripeDispute): money returned by the customer's bank, taking back
 // the unused credit it paid for. UnbilledUsageCents reads the customer's usage
 // not invoiced yet, before the transaction.
-// TakeBackForLostDisputeTx returns the note's id, or "" when the payment's
+// RevokeForLostDisputeTx returns the note's id, or "" when the payment's
 // credit notes already return all of it. Satisfied by *creditnote.Service;
 // declared consumer-side so the invoice store needs no creditnote import.
 // Unwired, a loss on a top-up is refused, and boot refuses the server.
 type DisputeLossRecorder interface {
 	UnbilledUsageCents(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
-	TakeBackForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (creditNoteID string, err error)
+	RevokeForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (creditNoteID string, err error)
 }
 
 // SetDisputeLossRecorder wires the credit note of a lost dispute on a

@@ -40,7 +40,7 @@ func (s *spyTopupCredit) ListIssuedForInvoice(context.Context, string, string) (
 	return nil, nil
 }
 
-func (s *spyTopupCredit) DocumentsRoom(context.Context, string, domain.Invoice) (int64, error) {
+func (s *spyTopupCredit) ReadAmountLeftToReturn(context.Context, string, domain.Invoice) (int64, error) {
 	s.roomReads++
 	return 9000, nil
 }

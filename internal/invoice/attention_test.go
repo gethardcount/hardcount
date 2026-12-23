@@ -961,11 +961,11 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		d.AmountCents, d.Currency, d.CreditNoteID = cents, currency, noteID
 		return d
 	}
-	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, CreditTakenBackCents: 5555}
+	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, RevokedCreditCents: 5555}
 	lossNote := func(total, taken int64) domain.CreditNote {
-		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CreditTakenBackCents: taken}
+		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, RevokedCreditCents: taken}
 	}
-	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CreditTakenBackCents: 2500}
+	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, RevokedCreditCents: 2500}
 	room := func(c int64) *int64 { return &c }
 	twice := func(c int64) string { return "paid " + domain.FormatMoneyMinor(c, "USD") + " twice" }
 	for _, tc := range []struct {
@@ -1002,7 +1002,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 			if tc.taxCents > 0 {
 				inv.TaxAmountCents, inv.TaxName = tc.taxCents, "VAT"
 			}
-			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LossRoomCents: tc.room})
+			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LeftToReturnCents: tc.room})
 			severity := domain.AttentionSeverityWarning
 			if tc.room != nil && *tc.room > 0 {
 				severity = domain.AttentionSeverityCritical
@@ -1130,7 +1130,7 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 	}{
 		{"before a lost dispute's Warning", attentionContext{LostDispute: recorded, StripeRefundReview: flagged}, domain.AttentionReasonRefundedInStripe},
 		{"before an open chargeback", attentionContext{OpenChargeback: open, UnusedCreditCents: &unused, StripeRefundReview: flagged, Location: time.UTC}, domain.AttentionReasonRefundedInStripe},
-		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LossRoomCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
+		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LeftToReturnCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
 	} {
 		if att := classifyInvoiceAttention(topup, tc.atc); att == nil || att.Reason != tc.want || att.Severity != domain.AttentionSeverityCritical {
 			t.Errorf("%s: attention %+v, want a Critical %s", tc.name, att, tc.want)

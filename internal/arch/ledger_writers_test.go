@@ -30,8 +30,8 @@ var ledgerWriters = map[string][]string{
 		"internal/credit/postgres.go ExpireGrantAtomic", "internal/credit/return.go ReturnCreditTx"},
 	"internal/credit/postgres.go drainPositiveBlocks": {
 		"internal/credit/postgres.go AdjustAtomicAudited", "internal/credit/postgres.go ApplyToInvoiceAtomic"},
-	"internal/credit/postgres.go takeBackCommitSliceTx": {
-		"internal/credit/postgres.go TakeBackForTopupNoteTx"},
+	"internal/credit/postgres.go revokeCommitSliceTx": {
+		"internal/credit/postgres.go RevokeForTopupNoteTx"},
 }
 
 var ledgerWrite = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|TRUNCATE)\s+(ONLY\s+)?(public\.)?customer_credit_ledger\b`)

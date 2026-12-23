@@ -162,7 +162,7 @@ func goldenPaymentMethod() PaymentMethodView {
 func goldenCreditBalance() CreditBalance {
 	return CreditBalance{
 		CustomerID: "hc_cus_golden", Currency: "USD", BalanceCents: 900,
-		TotalGranted: 10000, TotalUsed: 8000, TotalExpired: 100, TotalTakenBack: 500, TotalDeducted: 500,
+		TotalGranted: 10000, TotalUsed: 8000, TotalExpired: 100, TotalRevoked: 500, TotalDeducted: 500,
 	}
 }
 

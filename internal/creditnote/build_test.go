@@ -61,7 +61,7 @@ func TestLinkedRefundFits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := domain.Invoice{TotalAmountCents: 10000, AmountPaidCents: 10000, Currency: "USD"}
-			room, err := documentsRoom(inv, tc.notes, tc.stripe)
+			room, err := amountLeftToReturn(inv, tc.notes, tc.stripe)
 			if err != nil {
 				t.Fatal(err)
 			}
