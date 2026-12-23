@@ -93,10 +93,4 @@ func TestFinalizeAuditEmission(t *testing.T) {
 			t.Fatal("emitFinalizeAuditTx swallowed the audit error — the finalized invoice would commit with no record of it")
 		}
 	})
-
-	t.Run("nil logger → no panic, no error (engine runs unaudited)", func(t *testing.T) {
-		if err := (&Engine{}).emitFinalizeAuditTx(context.Background(), nil, inv); err != nil {
-			t.Fatalf("nil-logger emit returned %v, want nil", err)
-		}
-	})
 }

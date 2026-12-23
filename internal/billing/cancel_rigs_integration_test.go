@@ -20,7 +20,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -176,8 +175,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 		creditCollector(db, invStore, creditSvc), settings, payments, charger, clock.NewFake(rigPeriodStart.Add(time.Hour)),
 	)
 	e.SetCoverageReader(subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
+	e.WireTestDefaults()
 	e.SetInvoiceEmailer(emailer)
 
 	lastStart, periodStart := rigLastPeriodStart, rigPeriodStart
@@ -207,9 +205,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	}
 	ingest(o.usageUnits, periodStart.AddDate(0, 0, 2))
 
-	subSvc := subscription.NewService(subStore, clock.NewFake(rigCancelAt))
-	subSvc.SetBiller(e)
-	subSvc.SetCustomerReader(customer.NewPostgresStore(db))
+	subSvc := newSubService(db, subStore, clock.NewFake(rigCancelAt), e)
 	invSvc := invoice.NewService(invStore, clock.Real(), settings)
 	invSvc.SetTaxComputer(e)
 	return &usageCancelRig{
@@ -341,9 +337,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 		creditCollector(db, r.invStore, creditSvc), settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(periodStart.Add(time.Minute)),
 	)
 	e.SetCoverageReader(r.subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
 		Code: "sub-unpaid", DisplayName: "Unpaid", CustomerID: cust.ID,
@@ -371,10 +365,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 		t.Fatalf("the subscription's period starts %v, want %v: the close moved it on", r.sub.CurrentBillingPeriodStart, periodStart)
 	}
 
-	r.subSvc = subscription.NewService(r.subStore, clock.Real())
-	r.subSvc.SetBiller(e)
-	r.subSvc.SetPlanReader(pricingStore)
-	r.subSvc.SetCustomerReader(customer.NewPostgresStore(db))
+	r.subSvc = newSubService(db, r.subStore, clock.Real(), e)
 	return r
 }
 

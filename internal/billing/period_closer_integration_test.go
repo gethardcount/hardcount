@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -54,9 +53,7 @@ func newPeriodWriter(f *meteredFixture) *periodWriter {
 		nil, f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
 	engine.SetCoverageReader(f.subStore)
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
 	return &periodWriter{engine: engine, subs: subs, invs: invs}
 }
 

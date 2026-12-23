@@ -34,7 +34,7 @@ type pricedEnd struct {
 	customerID string
 	at         time.Time
 	sub        domain.Subscription // the active record prepareEnd read; zero when none
-	bill       pricedCancel
+	bill       BillWriter
 	ended      domain.Subscription // set by endTx
 	writes     cancelWrites
 }
@@ -68,7 +68,7 @@ func (s *Service) prepareEnd(ctx context.Context, tenantID, customerID, keep str
 		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
 		return nil, ErrPeriodMoved
 	}
-	if e.bill, err = s.priceCancel(ctx, sub, e.at); err != nil {
+	if e.bill, err = s.biller.PriceCancelBill(ctx, sub, e.at); err != nil {
 		return nil, err
 	}
 	e.sub = sub
@@ -130,9 +130,6 @@ func (e *pricedEnd) afterCommit(ctx context.Context, s *Service) {
 // (cancelAttempts); a second move answers ErrPeriodMoved.
 // An ended period that prepareEnd billed first stays billed.
 func (s *Service) changePlan(ctx context.Context, tenantID, customerID, keep string, fn func(tx *sql.Tx, status domain.CustomerStatus, e *pricedEnd) error) (PlanChange, error) {
-	if s.customers == nil {
-		return PlanChange{}, errors.New("plan change: no customer reader wired")
-	}
 	var err error
 	for attempt := 1; attempt <= cancelAttempts; attempt++ {
 		var e *pricedEnd
@@ -192,9 +189,6 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 	planID = strings.TrimSpace(planID)
 	if planID == "" {
 		return PlanChange{}, errs.Required("plan_id")
-	}
-	if s.plans == nil {
-		return PlanChange{}, errors.New("plan move: no plan reader wired")
 	}
 	plan, err := s.plans.GetPlan(ctx, tenantID, planID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -269,9 +263,6 @@ func (s *Service) PrepareEndPlan(ctx context.Context, tenantID, customerID strin
 // auditCreatedTx writes the audit row of a record a customer create or a
 // move made, on their transaction.
 func (s *Service) auditCreatedTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
-	if s.audit == nil {
-		return nil
-	}
 	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCreate,
 		ResourceType:  "subscription",

@@ -141,13 +141,8 @@ func finalizeAuditEntry(inv domain.Invoice) audit.Entry {
 // emitFinalizeAuditTx writes the finalize audit row on tx (ADR-090 shared
 // fate), so the row commits with the invoice or not at all. A separate write
 // after the commit could fail and leave a finalized invoice with no record of
-// what created it. Returns nil when no audit logger is wired: boot refuses a
-// nil logger (MustValidate, audit.MustWired), so only a test's partial engine
-// has none.
+// what created it.
 func (e *Engine) emitFinalizeAuditTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice) error {
-	if e.auditLogger == nil {
-		return nil
-	}
 	return e.auditLogger.LogInTx(ctx, tx, finalizeAuditEntry(inv))
 }
 
@@ -623,9 +618,6 @@ func (e *Engine) untaxedUsage(ctx context.Context, tenantID string, lineItems []
 	if err := checkLineAmountsFit(lineItems); err != nil {
 		return err
 	}
-	if e.settings == nil {
-		return fmt.Errorf("settings store not wired")
-	}
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("load tenant settings: %w", err)
@@ -1012,14 +1004,12 @@ func usageLineDescription(meter domain.Meter, price domain.PlanPrice) string {
 // plan; a read error fails, because guessing could label the invoice in the
 // wrong currency.
 func (e *Engine) invoiceCurrency(ctx context.Context, sub domain.Subscription, planCurrency string) (string, error) {
-	if e.profiles != nil {
-		bp, err := e.profiles.GetBillingProfile(ctx, sub.TenantID, sub.CustomerID)
-		switch {
-		case err == nil && bp.Currency != "":
-			return bp.Currency, nil
-		case err != nil && !errors.Is(err, errs.ErrNotFound):
-			return "", fmt.Errorf("read billing profile for invoice currency: %w", err)
-		}
+	bp, err := e.profiles.GetBillingProfile(ctx, sub.TenantID, sub.CustomerID)
+	switch {
+	case err == nil && bp.Currency != "":
+		return bp.Currency, nil
+	case err != nil && !errors.Is(err, errs.ErrNotFound):
+		return "", fmt.Errorf("read billing profile for invoice currency: %w", err)
 	}
 	return planCurrency, nil
 }
@@ -1181,13 +1171,6 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, nil
 	}
 
-	// Require the settings reader, and read the tenant's net payment terms.
-	// writeUsageInvoiceTx numbers the invoice from the reader, with no
-	// fallback: a failed attempt is retried, while a duplicate invoice number
-	// corrupts the accounts.
-	if e.settings == nil {
-		return false, fmt.Errorf("billing engine: settings reader is required for invoice numbering")
-	}
 	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
 	if err != nil {
 		return false, err
@@ -1479,9 +1462,6 @@ func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, onPage
 	if err != nil {
 		return 0, []error{err}
 	}
-	if e.charger == nil || e.paymentSetups == nil {
-		return 0, nil
-	}
 	if pageSize <= 0 {
 		pageSize = 50
 	}
@@ -1678,18 +1658,8 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, at *time.Ti
 //   - any other error, a refused settle included: returned, so the run
 //     counts it.
 //
-// It releases the hold on every path. With no e.credits (tests), it applies
-// no credit: it settles an invoice with nothing due, and emails one with
-// money due.
+// It releases the hold on every path.
 func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, release func(), settleAt time.Time) (bool, error) {
-	if e.credits == nil {
-		if inv.AmountDueCents <= 0 {
-			return e.settleZeroDue(ctx, inv, release, settleAt)
-		}
-		e.emailInvoiceOnce(ctx, inv)
-		release()
-		return false, nil
-	}
 	collected, err := e.credits.CollectFromCredit(ctx, inv.TenantID, inv.ID, settleAt)
 	// The email goes out before the release: while this run holds the
 	// invoice, no other run can send it too.
@@ -1881,9 +1851,6 @@ func (e *Engine) TenantLocation(ctx context.Context, tenantID string) (*time.Loc
 // fails instead, and a failed period close is retried (ADR-119). A negative
 // value is refused.
 func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, error) {
-	if e.settings == nil {
-		return 30, nil // test seam; production always wires settings
-	}
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
 		return 0, fmt.Errorf("read tenant net payment terms: %w", err)
@@ -1908,9 +1875,6 @@ func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, 
 //
 // An unknown zone name is refused.
 func (e *Engine) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
-	if e.settings == nil {
-		return time.UTC, nil // test seam; production always wires settings
-	}
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("read tenant timezone: %w", err)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/auth"
-	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -25,8 +24,6 @@ func TestUsageBelowZero_BillsZero(t *testing.T) {
 	f := newMeteredFixture(t, "Usage Below Zero")
 	// A secret key's caller: only it may send corrections.
 	ctx := auth.WithCaller(postgres.WithLivemode(context.Background(), false), auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret})
-	f.subSvc.SetBiller(f.engine)
-	f.subSvc.SetCustomerReader(customer.NewPostgresStore(f.db))
 	tokens := tokensMeter(t, ctx, f, "tokens")
 	modelB := modelA(tokens.ID)
 	modelB.DimensionMatch = map[string]string{"model": "b"}

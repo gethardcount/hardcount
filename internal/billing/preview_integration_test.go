@@ -34,7 +34,6 @@ type previewFixture struct {
 	customerSvc *customer.Service
 	pricingSvc  *pricing.Service
 	subStore    *subscription.PostgresStore
-	subSvc      *subscription.Service
 	usageSvc    *usage.Service
 	preview     *billing.PreviewService
 	engine      *billing.Engine
@@ -50,7 +49,6 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 	pricingStore := pricing.NewPostgresStore(db)
 	pricingSvc := pricing.NewService(pricingStore)
 	subStore := subscription.NewPostgresStore(db)
-	subSvc := subscription.NewService(subStore, nil)
 	usageStore := usage.NewPostgresStore(db)
 	usageSvc := usage.NewService(usageStore)
 	invoiceStore := invoice.NewPostgresStore(db)
@@ -64,6 +62,7 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
 	engine.SetCoverageReader(subStore)
+	engine.WireTestDefaults()
 
 	preview := billing.NewPreviewService(engine, customerStore, subStore)
 
@@ -73,7 +72,6 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 		customerSvc: customerSvc,
 		pricingSvc:  pricingSvc,
 		subStore:    subStore,
-		subSvc:      subSvc,
 		usageSvc:    usageSvc,
 		preview:     preview,
 		engine:      engine,

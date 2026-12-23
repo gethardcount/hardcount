@@ -36,7 +36,7 @@ func TestEndPlan_OneWinnerUnderContention(t *testing.T) {
 
 	store := subscription.NewPostgresStore(db)
 	logger := audit.NewLogger(db)
-	svc := subscription.NewService(store, nil)
+	svc := subscription.NewTestService(store, nil)
 	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	svc.SetAuditLogger(logger)
 	tenantID := testutil.CreateTestTenant(t, db, "Sub Cancel Race")
@@ -83,7 +83,7 @@ func TestEndPlan_UnknownCustomerIsNotFound(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
-	svc := subscription.NewService(subscription.NewPostgresStore(db), nil)
+	svc := subscription.NewTestService(subscription.NewPostgresStore(db), nil)
 	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	tenantID := testutil.CreateTestTenant(t, db, "Sub Transitions")
 

@@ -4,26 +4,23 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/billing"
+	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // newRealEngine is the engine most integration tests use: the real Postgres
 // stores for subscriptions, usage, pricing, invoices and tenant settings, no
-// credit applier, and the defaults every such engine needs:
-//   - the subscription store as coverage reader (billing_intervals);
-//   - the no-tax resolver (the engine fails without one, as production always
-//     wires one);
-//   - the collect fakes below: no payment method on file, a charger that
-//     fails if reached, a recording no-PM notifier.
+// payment method on file, a charger that fails if reached, and stand-ins for
+// the rest (WireTestDefaults).
 //
 // A test adds what its flow needs with the engine's setters. One that wraps a
 // store or wants other fakes calls billing.NewEngine itself. A nil clk means
@@ -36,10 +33,23 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 		nil, tenant.NewSettingsStore(db), testPaymentSetupsNoPM{}, testChargerSentinel{}, clk,
 	)
 	e.SetCoverageReader(subs)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 	return e
+}
+
+// newSubService is the subscription service over store as wire.go builds it:
+// e bills its cancels, and the other readers and the audit log are on db.
+func newSubService(db *postgres.DB, store *subscription.PostgresStore, clk clock.Clock, e *billing.Engine) *subscription.Service {
+	customers := customer.NewPostgresStore(db)
+	svc := subscription.NewService(store, clk)
+	svc.SetBiller(e)
+	svc.SetDueBiller(e)
+	svc.SetSettingsReader(tenant.NewSettingsStore(db))
+	svc.SetCustomerReader(customers)
+	svc.SetProfileReader(customers)
+	svc.SetPlanReader(pricing.NewPostgresStore(db))
+	svc.SetAuditLogger(audit.NewLogger(db))
+	return svc
 }
 
 // Collect-pipeline collaborators for integration engines. REQUIRED post-#442
@@ -62,11 +72,6 @@ type testChargerSentinel struct{}
 func (testChargerSentinel) ChargeInvoice(_ context.Context, _ string, inv domain.Invoice, _ domain.ChargeHold, _, _ string) (domain.Invoice, error) {
 	return inv, errors.New("testChargerSentinel: flow reached ChargeInvoice without a real charger fake")
 }
-
-// testStripeConnected reports Stripe connected, so a saved card is charged.
-type testStripeConnected struct{}
-
-func (testStripeConnected) HasFor(context.Context, string, bool) (bool, error) { return true, nil }
 
 // testInvoiceEmailer records the invoice emails the collector sends when no
 // card can pay.

@@ -40,7 +40,7 @@ func TestCurrencyPin(t *testing.T) {
 	usdA := newPlan("pin-usd-a", "USD", "mtr_pin_a")
 	eurC := newPlan("pin-eur-c", "EUR", "mtr_pin_c")
 
-	svc := NewService(NewPostgresStore(db), nil)
+	svc := NewTestService(NewPostgresStore(db), nil)
 	svc.SetPlanReader(pricingStore)
 	svc.SetProfileReader(custStore)
 	svc.SetCustomerReader(custStore)

@@ -24,7 +24,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -161,9 +160,7 @@ func newFailoverEngine(db *postgres.DB, now time.Time) *billing.Engine {
 		clock.NewFake(now),
 	)
 	e.SetCoverageReader(subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 	return e
 }
 

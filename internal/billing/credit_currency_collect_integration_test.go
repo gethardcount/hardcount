@@ -15,7 +15,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -106,9 +105,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 		clock.NewFake(periodEnd.Add(time.Hour)),
 	)
 	e.SetCoverageReader(subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 
 	if n, err := e.BillDueNow(clock.WithEffectiveNow(ctx, periodEnd.Add(time.Hour)), tenantID, sub.ID); err != nil || n != 1 {
 		t.Fatalf("close the period: %d invoices, %v; want 1", n, err)

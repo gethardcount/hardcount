@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -26,7 +25,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -113,11 +111,7 @@ func (p *probeErrs) check(t *testing.T) {
 func evidenced(r *usageCancelRig) {
 	store := subscription.NewPostgresStore(r.db)
 	store.SetOutboxEnqueuer(webhook.NewOutboxStore(r.db))
-	svc := subscription.NewService(store, clock.NewFake(r.cancelAt))
-	svc.SetBiller(r.engine)
-	svc.SetAuditLogger(audit.NewLogger(r.db))
-	svc.SetCustomerReader(customer.NewPostgresStore(r.db))
-	r.subSvc = svc
+	r.subSvc = newSubService(r.db, store, clock.NewFake(r.cancelAt), r.engine)
 }
 
 // countTenantRows counts rows of query (one $1 parameter) under the tenant's
@@ -345,9 +339,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(rigCancelAt),
 	)
 	e.SetCoverageReader(subStore)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 
 	r := &manySubsCancelRig{ctx: ctx, db: db, tenantID: tenantID, invStore: invStore, engine: e, pricing: prices}
 	periodStart, periodEnd := rigPeriodStart, rigPeriodEnd
@@ -378,9 +370,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 		r.subIDs = append(r.subIDs, sub.ID)
 		r.custIDs = append(r.custIDs, cust.ID)
 	}
-	r.subSvc = subscription.NewService(subStore, clock.NewFake(rigCancelAt))
-	r.subSvc.SetBiller(e)
-	r.subSvc.SetCustomerReader(custStore)
+	r.subSvc = newSubService(db, subStore, clock.NewFake(rigCancelAt), e)
 	return r
 }
 

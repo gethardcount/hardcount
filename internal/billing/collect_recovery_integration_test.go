@@ -20,7 +20,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -104,9 +103,7 @@ func newCollectHarness(t *testing.T) collectHarness {
 			&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
 			nil, tenant.NewSettingsStore(db), ps, ch, clk,
 		)
-		e.SetTaxProviderResolver(tax.NewResolver(nil))
-		e.SetStripeReadiness(testStripeConnected{})
-		e.SetInvoiceEmailer(&testInvoiceEmailer{})
+		e.WireTestDefaults()
 		return e
 	}
 	// seed writes a finalized, unpaid invoice through the real store: the
