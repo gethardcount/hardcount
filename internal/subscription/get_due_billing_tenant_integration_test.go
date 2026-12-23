@@ -67,7 +67,7 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 	subB := seedDue(t, tenantB, "b")
 
 	// Tenant A's manual run sees ONLY A's due sub.
-	dueA, err := store.GetDueBillingForTenant(ctx, tenantA, now, now, nil, 50)
+	dueA, err := store.GetDueBillingForTenant(ctx, tenantA, now, nil, 50)
 	if err != nil {
 		t.Fatalf("GetDueBillingForTenant(A): %v", err)
 	}
@@ -86,7 +86,7 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 	}
 
 	// Symmetric: B sees only B.
-	dueB, err := store.GetDueBillingForTenant(ctx, tenantB, now, now, nil, 50)
+	dueB, err := store.GetDueBillingForTenant(ctx, tenantB, now, nil, 50)
 	if err != nil {
 		t.Fatalf("GetDueBillingForTenant(B): %v", err)
 	}
@@ -138,7 +138,7 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 	dueSub := mk("sub-due", past)
 	notDue := mk("sub-notdue", future)
 
-	due, err := store.GetDueBillingForTenant(ctx, tenantID, now, now, nil, 50)
+	due, err := store.GetDueBillingForTenant(ctx, tenantID, now, nil, 50)
 	if err != nil {
 		t.Fatalf("GetDueBillingForTenant: %v", err)
 	}

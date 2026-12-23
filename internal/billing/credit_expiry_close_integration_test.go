@@ -25,8 +25,8 @@ import (
 // ADR-071 §2 (amended 2026-10-19), end to end: a period's invoice draws on the
 // credit grants that were live when the period ended, however late it is
 // built or collected, and the expiry sweep does not retire such a grant
-// first. The real trigger is a close that fails on billing day and waits on
-// the ADR-119 retry ladder (#653).
+// first. The real trigger is a close that fails on billing day and is billed
+// later (#653).
 
 // perInvoiceCharger records the amount of every charge, per invoice, and
 // reports success. A charge is what the card pays after credit.
@@ -210,9 +210,9 @@ func (x *expiryEnv) leftDue(t *testing.T, label string, inv domain.Invoice, want
 // TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd: billing day,
 // and the close fails (a counted failure; or a panic, which G1's drain saves
 // as a failure while the tick still goes on to its expiry step). The
-// customer's $30.00 commit expires six hours into the retry ladder, and the
-// hourly expiry sweep runs. Then the cause is fixed and the operator retries
-// billing. The $49.00 period invoice draws the whole grant, $19.00 is left
+// customer's $30.00 commit expires six hours after the period end, and the
+// hourly expiry sweep runs. Then the cause is fixed and the next run bills
+// it. The $49.00 period invoice draws the whole grant, $19.00 is left
 // due, and nothing is left to expire.
 //
 // A grant that expires exactly at the period end (a dashboard grant valid
@@ -245,8 +245,8 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 				}()
 				x.eng.RunCycle(x.ctx, 50, nil)
 			}()
-			if bf := x.get(t, sub.ID).BillingFailure; bf == nil || bf.NextAttemptAt == nil {
-				t.Fatalf("setup: billing failure = %+v, want a saved failure waiting on the ladder", bf)
+			if bf := x.get(t, sub.ID).BillingFailure; bf == nil {
+				t.Fatal("setup: no saved billing failure")
 			}
 
 			x.expire(t)
@@ -256,11 +256,8 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 
 			x.pricing.fail = nil
 			x.pricing.failing.Store(false)
-			svc := subscription.NewService(x.subs, x.clock)
-			svc.SetDueBiller(x.eng)
-			res, err := svc.RetryBilling(x.ctx, x.tenantID, sub.ID)
-			if err != nil || res.InvoicesGenerated != 1 {
-				t.Fatalf("retry billing: generated=%d err=%v, want 1 invoice", res.InvoicesGenerated, err)
+			if n, errs := x.eng.RunCycle(x.ctx, 50, nil); n != 1 || len(errs) != 0 {
+				t.Fatalf("the next run: generated=%d errors=%v, want 1 invoice", n, errs)
 			}
 
 			inv := x.periodInvoice(t, sub.ID)

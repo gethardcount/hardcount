@@ -65,16 +65,17 @@ func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRi
 		invoices: invoice.NewPostgresStore(db), clk: clk, engine: newRealEngine(db, clk)}
 }
 
-// period returns the subscription's period start and its billing failure count.
-func (r *cycleRig) period(t *testing.T) (time.Time, int) {
+// period returns the subscription's period start and whether a billing failure
+// is saved on it.
+func (r *cycleRig) period(t *testing.T) (time.Time, bool) {
 	t.Helper()
 	var start time.Time
-	var failures int
+	var failed bool
 	if err := testutil.AdminPool(t).QueryRowContext(r.ctx,
-		`SELECT current_billing_period_start, billing_failure_count FROM subscriptions WHERE id = $1`, r.subID).Scan(&start, &failures); err != nil {
+		`SELECT current_billing_period_start, billing_failed_for IS NOT NULL FROM subscriptions WHERE id = $1`, r.subID).Scan(&start, &failed); err != nil {
 		t.Fatalf("read subscription: %v", err)
 	}
-	return start, failures
+	return start, failed
 }
 
 func (r *cycleRig) cycleInvoices(t *testing.T) int {
@@ -134,8 +135,8 @@ func TestCycleClose_InvoiceNumberCollision_FailsBillKeepsPeriod(t *testing.T) {
 	if count != 0 || len(runErrs) != 1 || errs.Code(runErrs[0]) != "invoice_number_taken" {
 		t.Fatalf("run = %d invoices, errors %v; want 0 and one with code invoice_number_taken", count, runErrs)
 	}
-	if start, failures := r.period(t); !start.Equal(periodStart) || failures != 1 {
-		t.Errorf("period start = %v, billing failures = %d; want %v (unchanged) and 1", start, failures, periodStart)
+	if start, failed := r.period(t); !start.Equal(periodStart) || !failed {
+		t.Errorf("period start = %v, billing failure saved = %v; want %v (unchanged) and true", start, failed, periodStart)
 	}
 	if n := r.cycleInvoices(t); n != 0 {
 		t.Errorf("cycle invoices = %d, want 0", n)
@@ -176,8 +177,8 @@ func TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod(t *testing.T) {
 	if count != 0 || len(runErrs) != 1 || errs.Code(runErrs[0]) != errs.CodeInvoiceBillingPeriodTaken {
 		t.Fatalf("run 2 = %d invoices, errors %v; want 0 and one with code %s", count, runErrs, errs.CodeInvoiceBillingPeriodTaken)
 	}
-	if start, failures := r.period(t); !start.Equal(periodStart) || failures != 1 {
-		t.Errorf("period start = %v, billing failures = %d; want %v (unchanged) and 1", start, failures, periodStart)
+	if start, failed := r.period(t); !start.Equal(periodStart) || !failed {
+		t.Errorf("period start = %v, billing failure saved = %v; want %v (unchanged) and true", start, failed, periodStart)
 	}
 	if n := r.cycleInvoices(t); n != 1 {
 		t.Errorf("cycle invoices = %d, want 1", n)

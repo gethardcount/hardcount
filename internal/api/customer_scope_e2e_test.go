@@ -345,7 +345,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 	fixed := func(p string) func(o, f scopeRefs) string { return func(_, _ scopeRefs) string { return p } }
 	none := func(_, _ scopeRefs) any { return nil }
 	cus := func(f scopeRefs) string { return f.cus }
-	sub := func(f scopeRefs) string { return f.sub }
 	inv := func(f scopeRefs) string { return f.draftInv }
 	finalInv := func(f scopeRefs) string { return f.finalInv }
 	note := func(f scopeRefs) string { return f.creditNote }
@@ -421,7 +420,6 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 		{"fixed: invoice create [subscription_id]", "POST", fixed("/v1/invoices"), func(o, f scopeRefs) any {
 			return map[string]any{"customer_id": o.cus, "subscription_id": f.sub, "line_items": line}
 		}, 404, "subscription not found", 201},
-		{"subscription retry billing [path subscription]", "POST", at("/v1/subscriptions/%s/retry-billing", sub), none, 404, "", 0},
 		{"customer plan end [path customer]", "DELETE", at("/v1/customers/%s/plan", cus), none, 404, "", 200},
 
 		// --- invoice and credit note ids ---

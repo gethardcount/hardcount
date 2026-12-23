@@ -95,7 +95,7 @@ test('customers with no plan open the customer list filtered to them, singular a
 })
 
 // Failing billing leaves an ended period uninvoiced; the customer page
-// shows the failure with Retry billing.
+// shows the failure.
 test('customers whose billing is failing open the customer list filtered to them', () => {
   const [line] = homeAttentionLines({ billingFailing: 2 })
   assert.deepEqual([line.text, line.severity, line.to], [

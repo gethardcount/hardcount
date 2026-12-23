@@ -94,10 +94,6 @@ tables without account data (`leader_leases`, `leader_status`,
   it, so only one charge runs at a time.
 - **Reconciler**: the check that asks Stripe what happened to a payment
   Hardcount has no answer for. It runs with every scheduled billing run.
-- **Parked**: set aside until something changes. A subscription parks after
-  eight failed billing attempts ([Billing failing](billing-failing.md)).
-- **Wait ladder**: the growing waits between billing retries
-  ([Billing failing](billing-failing.md#why)).
 - **PI**: a Stripe PaymentIntent, the Stripe object for one card charge.
 
 ## Reference

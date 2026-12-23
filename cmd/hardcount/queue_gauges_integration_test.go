@@ -109,7 +109,7 @@ func gaugeValue(t *testing.T, name string, labels map[string]string) float64 {
 // TestBillingGauges_DueAndFailingPartition: every owed subscription is in
 // exactly one of two gauges (ADR-119). "Due" counts the ones billing is not
 // failing on, including one whose failures are never saved; "failing" counts
-// the saved ones by state. Rows that only look like failures (a record for
+// the saved ones. Rows that only look like failures (a record for
 // another due instant, a record on a canceled row) count as what they really
 // are.
 //
@@ -139,58 +139,50 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	mustExec(`INSERT INTO tenants (id, name, status) VALUES ($1, 'BillingGauges', 'active')`, tenantID)
 	mustExec(`INSERT INTO plans (id, tenant_id, code, name, livemode) VALUES ('pln_bfgauge', $1, 'g', 'BillingGauges', false)`, tenantID)
 	// Each subscription has its own customer: a customer has one plan.
-	seed := func(id, status string, periodEnd time.Time, failedFor, nextAttempt *time.Time) {
+	seed := func(id, status string, periodEnd time.Time, failedFor *time.Time) {
 		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, now)
 		mustExec(`INSERT INTO subscriptions (
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
-			livemode, billing_failed_for, billing_failure_count, billing_next_attempt_at,
+			livemode, billing_failed_for,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, false, $6, $7, $8, $4, $4)`,
+		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, false, $6, $4, $4)`,
 			id, tenantID, status, periodEnd.Add(-30*24*time.Hour), periodEnd,
-			postgres.NullableTime(failedFor), map[bool]int{true: 3, false: 0}[failedFor != nil], postgres.NullableTime(nextAttempt))
+			postgres.NullableTime(failedFor))
 	}
-	later, stale, notDue := now.Add(time.Hour), due.Add(-30*24*time.Hour), now.Add(72*time.Hour)
-	seed("sub_g_healthy", "active", due, nil, nil)
+	stale, notDue := due.Add(-30*24*time.Hour), now.Add(72*time.Hour)
+	seed("sub_g_healthy", "active", due, nil)
 	// Failing on every run with an error that is never saved (a lost
 	// connection, an interrupted run): it has no record, so it is "due".
-	seed("sub_g_unrecorded", "active", due.Add(time.Hour), nil, nil)
-	seed("sub_g_retrying", "active", due, &due, &later)
-	seed("sub_g_parked", "active", due, &due, nil)
+	seed("sub_g_unrecorded", "active", due.Add(time.Hour), nil)
+	seed("sub_g_failing", "active", due, &due)
 	// Decoys.
-	seed("sub_g_stale", "active", due, &stale, nil)    // record for another due instant: due, not failing
-	seed("sub_g_canceled", "canceled", due, &due, nil) // evidence on a canceled row: neither
-	seed("sub_g_notdue", "active", notDue, nil, nil)
+	seed("sub_g_stale", "active", due, &stale)    // record for another due instant: due, not failing
+	seed("sub_g_canceled", "canceled", due, &due) // evidence on a canceled row: neither
+	seed("sub_g_notdue", "active", notDue, nil)
 	// Inside the invoice grace (ADR-120; the gauges are registered with 1h):
 	// the billing runs do not close it yet, so it is not due.
-	seed("sub_g_ingrace", "active", now.Add(-30*time.Minute), nil, nil)
+	seed("sub_g_ingrace", "active", now.Add(-30*time.Minute), nil)
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 
-	test := func(extra ...string) map[string]string {
-		l := map[string]string{"mode": "test"}
-		for i := 0; i+1 < len(extra); i += 2 {
-			l[extra[i]] = extra[i+1]
-		}
-		return l
-	}
-	if got := gaugeValue(t, "hardcount_billing_due_subscriptions", test()); got != 3 {
+	test := map[string]string{"mode": "test"}
+	if got := gaugeValue(t, "hardcount_billing_due_subscriptions", test); got != 3 {
 		t.Errorf("due = %v, want 3 (healthy, unrecorded, and the row with a stale record; the row inside its grace is not due)", got)
 	}
-	retrying := gaugeValue(t, "hardcount_billing_failing_subscriptions", test("state", "retrying"))
-	parked := gaugeValue(t, "hardcount_billing_failing_subscriptions", test("state", "parked"))
-	if retrying != 1 || parked != 1 {
-		t.Errorf("failing: retrying=%v parked=%v, want 1 and 1 (one of each keyed to the period end)", retrying, parked)
+	failing := gaugeValue(t, "hardcount_billing_failing_subscriptions", test)
+	if failing != 1 {
+		t.Errorf("failing = %v, want 1 (the record keyed to the period end)", failing)
 	}
-	if got := gaugeValue(t, "hardcount_billing_failing_subscriptions", map[string]string{"mode": "live", "state": "parked"}); got != 0 {
-		t.Errorf("live-mode parked = %v, want 0: the test-mode rows leaked across the livemode partition", got)
+	if got := gaugeValue(t, "hardcount_billing_failing_subscriptions", map[string]string{"mode": "live"}); got != 0 {
+		t.Errorf("live-mode failing = %v, want 0: the test-mode rows leaked across the livemode partition", got)
 	}
 	// The oldest due age is the healthy/stale row's, counted from when it
 	// became due for the billing run: 48h after its due instant less the 1h
 	// grace is 47h.
-	if age := gaugeValue(t, "hardcount_billing_oldest_due_age_seconds", test()); age < 47*3600-300 || age > 47*3600+300 {
+	if age := gaugeValue(t, "hardcount_billing_oldest_due_age_seconds", test); age < 47*3600-300 || age > 47*3600+300 {
 		t.Errorf("oldest due age = %vs, want about 47h (48h since the due instant, less the 1h grace)", age)
 	}
 
@@ -200,8 +192,8 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 		`SELECT COUNT(*) FROM subscriptions s WHERE `+domain.SubscriptionBillingFailingSQL("s")+` AND s.livemode = false`).Scan(&byDomain); err != nil {
 		t.Fatalf("count by domain predicate: %v", err)
 	}
-	if byDomain != retrying+parked {
-		t.Errorf("gauge predicate counts %v failing, domain.SubscriptionBillingFailingSQL counts %v: the hand copy in queue_gauges.go has drifted", retrying+parked, byDomain)
+	if byDomain != failing {
+		t.Errorf("gauge predicate counts %v failing, domain.SubscriptionBillingFailingSQL counts %v: the hand copy in queue_gauges.go has drifted", failing, byDomain)
 	}
 }
 

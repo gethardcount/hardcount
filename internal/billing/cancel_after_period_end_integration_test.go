@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
@@ -148,16 +147,6 @@ func invoiceFor(t *testing.T, invs []domain.Invoice, start, end time.Time) domai
 		t.Fatalf("%d live invoices headed [%v, %v), want exactly 1 (of %d live)", len(found), start, end, len(invs))
 	}
 	return found[0]
-}
-
-func wantUnbilledPeriod(t *testing.T, err error) {
-	t.Helper()
-	if err == nil {
-		t.Fatal("cancel succeeded with an ended period still unbilled; want it refused with unbilled_period")
-	}
-	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "unbilled_period" {
-		t.Fatalf("cancel error = %v (code %q), want an invalid-state error with code unbilled_period", err, errs.Code(err))
-	}
 }
 
 func (r *cancelRig) at(t time.Time) context.Context { return clock.WithEffectiveNow(r.base, t) }
@@ -347,100 +336,58 @@ func (r *cancelRig) endPlanHTTP(t *testing.T, at time.Time) (int, string) {
 	return rec.Code, rec.Body.String()
 }
 
-// TestImmediateCancel_BillingWaitingOrParked_Refused: the ended period could
-// not be billed and the subscription carries a billing-failure record
-// (ADR-119), waiting for its next attempt or parked. The pre-step attempts
-// nothing for it, so the refusal is all that stands between the cancel and a
-// lost period: 409 unbilled_period, the subscription stays active, the record
-// stays. Once billing is fixed, retry-billing then cancel loses nothing.
+// TestImmediateCancel_BillingFails_RefusedUntilTheCauseIsFixed: the ended
+// period fails to bill. The cancel tries it again, fails too and is refused
+// with 409 unbilled_period: the subscription stays active and nothing is lost.
+// Once the cause is fixed the cancel works at once, with no billing run in
+// between, and bills the period once.
 //
 // Mutation seam: turn the refusal in priceFinalOnCancel back into
 // a silent return → the cancel succeeds with no invoice.
-func TestImmediateCancel_BillingWaitingOrParked_Refused(t *testing.T) {
-	for _, parked := range []bool{false, true} {
-		name := "waiting"
-		if parked {
-			name = "parked"
-		}
-		t.Run(name, func(t *testing.T) {
-			r := newCancelRig(t, "991 cancel while billing "+name)
-			p0, p1 := r.f.cycleStart, r.f.cycleEnd
-			r.f.invAdapter.createTxErr = errors.New("invoice insert refused (test)")
-			now := p1.Add(time.Minute)
-			attempts := 1
-			if parked {
-				attempts = domain.MaxBillingAttempts
-			}
-			for n := 1; n <= attempts; n++ {
-				if gen, failures := r.f.engine.RunCycleForTenant(r.at(now), r.f.tenantID, 50); gen != 0 || len(failures) != 1 {
-					t.Fatalf("setup: failing run %d: generated=%d failures=%v, want 0 and 1", n, gen, failures)
-				}
-				if n < attempts {
-					now = now.Add(billLadder[n-1])
-				}
-			}
-			bf := r.sub(t).BillingFailure
-			if bf == nil || bf.Attempts != attempts || bf.Parked != parked {
-				t.Fatalf("setup: billing failure = %+v, want attempts %d parked %v", bf, attempts, parked)
-			}
-
-			// Inside the wait (or parked): refused, over HTTP and from the service.
-			now = now.Add(time.Minute)
-			code, body := r.endPlanHTTP(t, now)
-			if code != http.StatusConflict || !strings.Contains(body, `"unbilled_period"`) ||
-				!strings.Contains(body, "retry billing for this subscription, then try again") {
-				t.Fatalf("DELETE plan: %d %s, want 409 unbilled_period telling the operator to retry billing", code, body)
-			}
-			_, err := r.endPlan(t, r.at(now))
-			wantUnbilledPeriod(t, err)
-			after := r.sub(t)
-			if after.Status != domain.SubscriptionActive || after.CanceledAt != nil ||
-				!after.CurrentBillingPeriodStart.Equal(p0) || !after.CurrentBillingPeriodEnd.Equal(p1) {
-				t.Fatalf("after the refusal: status=%s canceled_at=%v period=[%v, %v), want active and unchanged",
-					after.Status, after.CanceledAt, after.CurrentBillingPeriodStart, after.CurrentBillingPeriodEnd)
-			}
-			if after.BillingFailure == nil || after.BillingFailure.Attempts != attempts || after.BillingFailure.Parked != parked {
-				t.Fatalf("after the refusal: billing failure = %+v, want it unchanged at attempts %d parked %v", after.BillingFailure, attempts, parked)
-			}
-			if n := len(r.f.listInvoices(t, r.base)); n != 0 {
-				t.Fatalf("%d invoices after a refused cancel, want 0", n)
-			}
-
-			if !parked {
-				// The wait is over and billing still fails: the pre-step is a real,
-				// counted attempt, and the cancel is still refused.
-				now = now.Add(billLadder[0])
-				_, err := r.endPlan(t, r.at(now))
-				wantUnbilledPeriod(t, err)
-				if bf := r.sub(t).BillingFailure; bf == nil || bf.Attempts != 2 || r.sub(t).Status != domain.SubscriptionActive {
-					t.Fatalf("after a cancel whose own bill failed: billing failure = %+v status=%s, want attempts 2 and active", bf, r.sub(t).Status)
-				}
-			}
-
-			// Billing is fixed. Retry billing, then cancel: the period is billed once.
-			r.f.invAdapter.createTxErr = nil
-			now = now.Add(time.Minute)
-			res, err := r.f.subSvc.RetryBilling(r.at(now), r.f.tenantID, r.f.subID)
-			if err != nil || res.InvoicesGenerated != 1 {
-				t.Fatalf("retry billing: %v, generated=%d, want 1", err, res.InvoicesGenerated)
-			}
-			canceled, err := r.endPlan(t, r.at(now))
-			if err != nil || canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(now) {
-				t.Fatalf("cancel after the retry: %v status=%s canceled_at=%v, want canceled at %v", err, canceled.Status, canceled.CanceledAt, now)
-			}
-			r.runWritesNothing(t, now.Add(time.Hour))
-
-			invs, lines := r.liveInvoices(t)
-			ended := invoiceFor(t, invs, p0, p1)
-			requireUsageOnly(t, "ended period", ended, lines[ended.ID], 1000)
-			// What ran of the next period before the cancel had no usage, so
-			// the cancel wrote no invoice of its own.
-			if len(invs) != 1 {
-				t.Errorf("live invoices = %d, want 1", len(invs))
-			}
-			assertUsageBilledOnce(t, r.base)
-		})
+func TestImmediateCancel_BillingFails_RefusedUntilTheCauseIsFixed(t *testing.T) {
+	r := newCancelRig(t, "991 cancel while billing fails")
+	p0, p1 := r.f.cycleStart, r.f.cycleEnd
+	r.f.invAdapter.createTxErr = errors.New("invoice insert refused (test)")
+	now := p1.Add(time.Minute)
+	if gen, failures := r.f.engine.RunCycleForTenant(r.at(now), r.f.tenantID, 50); gen != 0 || len(failures) != 1 {
+		t.Fatalf("setup: generated=%d failures=%v, want 0 and 1", gen, failures)
 	}
+
+	now = now.Add(time.Minute)
+	code, body := r.endPlanHTTP(t, now)
+	if code != http.StatusConflict || !strings.Contains(body, `"unbilled_period"`) || !strings.Contains(body, "billing_failure") {
+		t.Fatalf("DELETE plan: %d %s, want 409 unbilled_period pointing at billing_failure", code, body)
+	}
+	after := r.sub(t)
+	if after.Status != domain.SubscriptionActive || after.CanceledAt != nil ||
+		!after.CurrentBillingPeriodStart.Equal(p0) || !after.CurrentBillingPeriodEnd.Equal(p1) {
+		t.Fatalf("after the refusal: status=%s canceled_at=%v period=[%v, %v), want active and unchanged",
+			after.Status, after.CanceledAt, after.CurrentBillingPeriodStart, after.CurrentBillingPeriodEnd)
+	}
+	if bf := after.BillingFailure; bf == nil || !bf.FailedAt.Equal(now) {
+		t.Fatalf("after the refusal: billing failure = %+v, want the cancel's own attempt saved at %v", bf, now)
+	}
+	if n := len(r.f.listInvoices(t, r.base)); n != 0 {
+		t.Fatalf("%d invoices after a refused cancel, want 0", n)
+	}
+
+	r.f.invAdapter.createTxErr = nil
+	now = now.Add(time.Minute)
+	canceled, err := r.endPlan(t, r.at(now))
+	if err != nil || canceled.Status != domain.SubscriptionCanceled || !canceled.CanceledAt.Equal(now) {
+		t.Fatalf("cancel after the fix: %v status=%s canceled_at=%v, want canceled at %v", err, canceled.Status, canceled.CanceledAt, now)
+	}
+	r.runWritesNothing(t, now.Add(time.Hour))
+
+	invs, lines := r.liveInvoices(t)
+	ended := invoiceFor(t, invs, p0, p1)
+	requireUsageOnly(t, "ended period", ended, lines[ended.ID], 1000)
+	// What ran of the next period before the cancel had no usage, so the
+	// cancel wrote no invoice of its own.
+	if len(invs) != 1 {
+		t.Errorf("live invoices = %d, want 1", len(invs))
+	}
+	assertUsageBilledOnce(t, r.base)
 }
 
 // TestImmediateCancel_ExactlyAtPeriodEnd: canceled_at == period_end is an

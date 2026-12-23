@@ -8,25 +8,25 @@ import (
 	"testing"
 )
 
-// The five billing-failure columns on subscriptions (migration 0176, ADR-119)
+// The three billing-failure columns on subscriptions (migration 0176, ADR-119)
 // are never cleared when a subscription's due instant moves; they go stale and
 // stay on the row. A record counts only while billing_failed_for equals the
 // row's due instant, and that rule lives in one predicate
 // (domain.SubscriptionBillingFailingSQL) and its Go twin in the row scan.
 //
-// A reader written as `billing_failure_count > 0` anywhere else would treat
-// stale columns as a live failure: a healthy subscription shown as parked, or
-// skipped by a new scan. So the column names may appear only in the files that
+// A reader written as `billing_failed_at IS NOT NULL` anywhere else would treat
+// stale columns as a live failure, and show a healthy subscription as failing.
+// So the column names may appear only in the files that
 // own the rule.
 var billingFailureColumnOwners = map[string]bool{
 	"internal/domain/subscription_billing_failure.go": true, // the predicate
-	"internal/subscription/postgres.go":               true, // the scan, the two writers, the gates
+	"internal/subscription/postgres.go":               true, // the scan and the writer
 	"cmd/hardcount/queue_gauges.go":                   true, // the gauges' hand copy, pinned by TestBillingGauges_DueAndFailingPartition
 }
 
 func TestBillingFailureColumns_ReadOnlyThroughThePredicate(t *testing.T) {
 	root := repoRoot(t)
-	column := regexp.MustCompile(`\bbilling_(failed_for|failure_count|failed_at|next_attempt_at|last_error)\b`)
+	column := regexp.MustCompile(`\bbilling_(failed_for|failed_at|last_error)\b`)
 	seenOwners := map[string]bool{}
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d os.DirEntry, err error) error {

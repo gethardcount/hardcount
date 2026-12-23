@@ -41,31 +41,21 @@ test('the customer page counts the past plans it did not load, and says when a r
   await expect(main.getByRole('link', { name: plan.name })).toBeVisible()
 })
 
-// A billing failure shows on the customer page with its retry, where the
-// subscription page used to show it.
-test('a failing plan shows its billing failure and Retry billing on the customer page', async ({ page }) => {
+// A billing failure shows on the customer page with its reason.
+test('a failing plan shows its billing failure on the customer page', async ({ page }) => {
   const customer = await createCustomer()
-  const sub = await putOnPlan(customer.id, (await createPlan()).id)
+  await putOnPlan(customer.id, (await createPlan()).id)
   await page.route(url => url.pathname === '/v1/subscriptions' && url.searchParams.get('customer_id') === customer.id && url.searchParams.get('status') === 'active', async route => {
     const response = await route.fetch()
     const body = await response.json() as { data: Record<string, unknown>[] }
-    body.data[0].billing_failure = {
-      attempts: 2, max_attempts: 8, parked: false, last_error: 'The tax provider did not answer.',
-      failed_at: new Date().toISOString(),
-    }
+    body.data[0].billing_failure = { last_error: 'The tax provider did not answer.', failed_at: new Date().toISOString() }
     return route.fulfill({ response, json: body })
   })
-  let retried = ''
-  await page.route(url => url.pathname.endsWith('/retry-billing'), async route => {
-    retried = new URL(route.request().url()).pathname
-    return route.fulfill({ status: 409, json: { error: { type: 'invalid_request_error', code: 'billing_not_failing', message: 'nothing to retry' } } })
-  })
   await page.goto(`/customers/${customer.id}`)
-  const failure = page.getByRole('main').getByText('Billing failed (attempt 2 of 8)')
-  await expect(failure).toBeVisible()
-  await expect(page.getByRole('main').getByText('The tax provider did not answer.')).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Retry billing' }).click()
-  await expect.poll(() => retried).toBe(`/v1/subscriptions/${sub.id}/retry-billing`)
+  const main = page.getByRole('main')
+  await expect(main.getByText('Billing failed', { exact: true })).toBeVisible()
+  await expect(main.getByText('The tax provider did not answer.')).toBeVisible()
+  await expect(main.getByText('Hardcount tries again every hour.')).toBeVisible()
 })
 
 // The plan page lists the customers on it, and the customer page ends the

@@ -16,10 +16,8 @@ invoice ([how long that takes](../../api/timing-and-limits.md#when-invoices-are-
 
 - The same wait applies to `POST /v1/billing/run`, a billing run you start
   by hand.
-- These build the invoice at once, with no grace: a move or end of the
-  customer's plan, an archive, and
-  `POST /v1/subscriptions/{id}/retry-billing` on a subscription whose
-  billing is failing. Usage still on its way then misses it.
+- A move or end of the customer's plan, and an archive, build the invoice at
+  once, with no grace. Usage still on its way then misses it.
 - The invoice is still dated at the period end. Its webhook and its use of
   prepaid credit come when it is built.
 
@@ -45,8 +43,7 @@ The subscription is due once `current_billing_period_end` is at least
   [A subscription is due but not billed](background-job-stuck.md#a-subscription-is-due-but-not-billed).
 - **A test needs a period closed right after it ends:** run a test server
   with `INVOICE_GRACE_PERIOD=0`. The setting applies to every
-  subscription. `retry-billing` refuses a subscription whose billing is not
-  failing, so it cannot close a healthy one early.
+  subscription.
 
 **Verify:** the check above shows `current_billing_period_end` has moved on
 one period, and the invoice exists, dated at the end of the period it bills.

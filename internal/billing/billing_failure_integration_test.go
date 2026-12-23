@@ -185,42 +185,17 @@ func (a *hookedInvoices) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *s
 	return a.invoiceStoreAdapter.CreateInvoiceWithLineItemsTx(ctx, tx, tenantID, inv, items)
 }
 
-// observedSubs wraps the real store adapter to watch, fail, or interleave
-// with the engine's calls: the concurrent-resolver seam of these tests.
+// observedSubs wraps the real store adapter to watch or fail the engine's
+// failure writes.
 type observedSubs struct {
 	*subStoreAdapter
 	// recordErr, if set, fails RecordBillingFailure without touching the row.
 	recordErr error
-	// afterFetch, if set, runs once after GetDueBilling has returned a
-	// non-empty page and released its row locks, before the engine sees it.
-	afterFetch func()
-	fetched    sync.Once
-	// beforeFetch, if set, runs before each GetDueBilling with its 1-based
-	// call number.
-	beforeFetch func(call int)
-	fetches     atomic.Int32
 
 	mu      sync.Mutex
-	scanned []string // every id GetDueBilling returned, in order
-	results []bool   // what each RecordBillingFailure call reported
+	results []bool // what each RecordBillingFailure call reported
 	// writes counts every RecordBillingFailure call, including failed ones.
 	writes atomic.Int32
-}
-
-func (a *observedSubs) GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
-	if n := int(a.fetches.Add(1)); a.beforeFetch != nil {
-		a.beforeFetch(n)
-	}
-	subs, err := a.subStoreAdapter.GetDueBilling(ctx, now, dueBy, exclude, limit)
-	a.mu.Lock()
-	for _, sub := range subs {
-		a.scanned = append(a.scanned, sub.ID)
-	}
-	a.mu.Unlock()
-	if err == nil && len(subs) > 0 && a.afterFetch != nil {
-		a.fetched.Do(a.afterFetch)
-	}
-	return subs, err
 }
 
 func (a *observedSubs) RecordBillingFailure(ctx context.Context, tenantID, id string, f subscription.BillingFailureWrite) (bool, error) {
@@ -248,7 +223,7 @@ func (a *observedSubs) recorded() (landed, refused int) {
 	return landed, refused
 }
 
-const blankBillingColumns = "-|0|-|-|-"
+const blankBillingColumns = "-|-|-"
 
 // captureLogs points the default logger at a buffer for the rest of the test
 // and restores it afterwards. Restoring takes three steps, not one: installing
@@ -293,16 +268,15 @@ func (env *billFailureEnv) invoiceCount(t *testing.T, subID string) int {
 	return total
 }
 
-// billingColumns reads the five saved columns as text, straight from the row,
+// billingColumns reads the three saved columns as text, straight from the row,
 // so a test can prove a run left them byte-identical. The timestamps are
 // rendered in UTC with no offset, whatever the session's TimeZone is.
 func (env *billFailureEnv) billingColumns(t *testing.T, subID string) string {
 	t.Helper()
 	var out string
 	err := env.admin.QueryRowContext(env.ctx, `
-		SELECT concat_ws('|', COALESCE((billing_failed_for AT TIME ZONE 'UTC')::text,'-'), billing_failure_count::text,
-		       COALESCE((billing_failed_at AT TIME ZONE 'UTC')::text,'-'),
-		       COALESCE((billing_next_attempt_at AT TIME ZONE 'UTC')::text,'-'), COALESCE(billing_last_error,'-'))
+		SELECT concat_ws('|', COALESCE((billing_failed_for AT TIME ZONE 'UTC')::text,'-'),
+		       COALESCE((billing_failed_at AT TIME ZONE 'UTC')::text,'-'), COALESCE(billing_last_error,'-'))
 		  FROM subscriptions WHERE id = $1`, subID).Scan(&out)
 	if err != nil {
 		t.Fatalf("read billing columns of %s: %v", subID, err)
@@ -322,154 +296,48 @@ func onlyFailure(t *testing.T, errs []error, subID string) {
 	}
 }
 
-// TestBillingFailure_FailingSubIsSavedWaitsAndIsSkipped is the headline test
-// of issue #960. Subscription A fails to bill on every attempt and sits at the
-// head of the oldest-first due queue; B is healthy and due just after it.
-//
-//  1. The first run saves A's failure (attempt 1, next attempt in 15 minutes,
-//     a generic error text) and still bills B.
-//  2. A second run at the same instant does not attempt A at all.
-//  3. Once the wait has passed A is attempted again and the count and wait grow.
-//  4. Once the cause is fixed A bills, and the record is gone in the same read.
-//
-// Mutation checks: drop the gate clause from GetDueBilling → step 2 fails
-// (the scan returns A).
-func TestBillingFailure_FailingSubIsSavedWaitsAndIsSkipped(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Saved")
-	a := env.dueSub(t, "sub-a-failing", env.planBad, env.periodEnd)
-	b := env.dueSub(t, "sub-b-healthy", env.planOK, env.periodEnd.Add(time.Second))
-	t0 := env.clock.Now(env.ctx)
-
-	// Run 1.
-	_, errs := env.engine.RunCycle(env.ctx, 50, nil)
-	onlyFailure(t, errs, a.ID)
-	if n := env.invoiceCount(t, b.ID); n != 1 {
-		t.Fatalf("healthy subscription behind the failing one has %d invoices after run 1, want 1", n)
-	}
-	bf := env.get(t, a.ID).BillingFailure
-	if bf == nil {
-		t.Fatal("run 1 saved no billing failure on the failing subscription: Get().BillingFailure is nil")
-	}
-	if bf.Attempts != 1 || bf.MaxAttempts != domain.MaxBillingAttempts || bf.Parked {
-		t.Fatalf("after run 1: attempts=%d max=%d parked=%v, want 1/%d/false", bf.Attempts, bf.MaxAttempts, bf.Parked, domain.MaxBillingAttempts)
-	}
-	if !bf.FailedAt.Equal(t0) {
-		t.Fatalf("failed_at = %s, want the run's clock instant %s", bf.FailedAt, t0)
-	}
-	if bf.NextAttemptAt == nil || !bf.NextAttemptAt.Equal(t0.Add(15*time.Minute)) {
-		t.Fatalf("next_attempt_at = %v, want exactly %s (first rung, 15 minutes)", bf.NextAttemptAt, t0.Add(15*time.Minute))
-	}
-	if !strings.Contains(bf.LastError, a.ID) || strings.Contains(bf.LastError, "plan lookup refused") {
-		t.Fatalf("last_error = %q, want the generic reference naming %s and no raw error text", bf.LastError, a.ID)
-	}
-
-	// Run 2, same instant: A is waiting, so it is not attempted. The scan
-	// itself must leave it out: the attempt-time re-check would also stop the
-	// attempt, but a waiting subscription that the scan still returns keeps
-	// filling the head of every oldest-first page.
-	watched := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
-	callsBefore, colsBefore := env.pricing.calls.Load(), env.billingColumns(t, a.ID)
-	gen, errs := env.newEngine(watched, env.pricing).RunCycle(env.ctx, 50, nil)
-	if len(errs) != 0 || gen != 0 {
-		t.Fatalf("run 2 at the same instant: generated=%d errors=%v, want 0 and none (A is waiting, B is billed)", gen, errs)
-	}
-	if len(watched.scanned) != 0 {
-		t.Fatalf("run 2's due scan returned %v: a waiting subscription must be skipped by the scan", watched.scanned)
-	}
-	if got := env.pricing.calls.Load(); got != callsBefore {
-		t.Fatalf("run 2 attempted the waiting subscription: plan reads went %d → %d", callsBefore, got)
-	}
-	if got := env.billingColumns(t, a.ID); got != colsBefore {
-		t.Fatalf("run 2 changed the saved record:\n before %s\n after  %s", colsBefore, got)
-	}
-
-	// Run 3, the wait has passed: attempted again, attempt 2, one-hour wait.
-	env.clock.Advance(15 * time.Minute)
-	t1 := env.clock.Now(env.ctx)
-	_, errs = env.engine.RunCycle(env.ctx, 50, nil)
-	onlyFailure(t, errs, a.ID)
-	bf = env.get(t, a.ID).BillingFailure
-	if bf == nil || bf.Attempts != 2 || bf.NextAttemptAt == nil || !bf.NextAttemptAt.Equal(t1.Add(time.Hour)) {
-		t.Fatalf("after run 3: %+v, want attempts 2 and next attempt at %s", bf, t1.Add(time.Hour))
-	}
-
-	// Run 4, the cause is fixed and the wait has passed: A bills, record gone.
-	env.pricing.failing.Store(false)
-	env.clock.Advance(time.Hour)
-	_, errs = env.engine.RunCycle(env.ctx, 50, nil)
-	if len(errs) != 0 {
-		t.Fatalf("run 4 after the fix: %v", errs)
-	}
-	if n := env.invoiceCount(t, a.ID); n != 1 {
-		t.Fatalf("fixed subscription has %d invoices, want exactly 1", n)
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf != nil {
-		t.Fatalf("a clean bill left the failure record readable: %+v", bf)
-	}
-}
-
-// billLadder is the wait after each counted failure, written out here so the
-// test names the rungs independently of the engine's table.
-var billLadder = []time.Duration{15 * time.Minute, time.Hour, 4 * time.Hour, 12 * time.Hour, 24 * time.Hour, 24 * time.Hour, 24 * time.Hour}
-
-// TestBillingFailure_ParksAtTheEighthFailure steps the clock through the whole
-// ladder. Each wait equals its rung exactly; the eighth counted failure writes
-// no next attempt, and from then on neither the scheduler's run nor the
-// operator's POST /v1/billing/run attempts the subscription. The park is
-// logged once.
-func TestBillingFailure_ParksAtTheEighthFailure(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Parks")
+// TestBillingFailure_EveryRunTriesAgain: subscription A fails to bill and sits
+// at the head of the oldest-first due queue; B is healthy and due just after
+// it. The first run saves why A failed and still bills B. The next run tries A
+// again, whichever run it is: the scheduler's or the operator's. Once the
+// cause is fixed, the run after bills A, and the record is gone in the same
+// read.
+func TestBillingFailure_EveryRunTriesAgain(t *testing.T) {
+	env := newBillFailureEnv(t, "Billing Failure Every Run")
 	a := env.dueSub(t, "sub-a-failing", env.planBad, env.periodEnd)
 	b := env.dueSub(t, "sub-b-healthy", env.planOK, env.periodEnd.Add(time.Second))
 
-	logs := captureLogs(t)
-
-	first := env.clock.Now(env.ctx)
-	for n := 1; n <= domain.MaxBillingAttempts; n++ {
-		now := env.clock.Now(env.ctx)
-		env.mustFail(t, a.ID)
+	saved := func(run string) {
+		t.Helper()
 		bf := env.get(t, a.ID).BillingFailure
-		if bf == nil || bf.Attempts != n || !bf.FailedAt.Equal(now) {
-			t.Fatalf("after failure %d: %+v", n, bf)
+		if bf == nil || !bf.FailedAt.Equal(env.clock.Now(env.ctx)) {
+			t.Fatalf("%s: billing failure = %+v, want one saved at the run's instant", run, bf)
 		}
-		if n == domain.MaxBillingAttempts {
-			if !bf.Parked || bf.NextAttemptAt != nil {
-				t.Fatalf("after failure %d: %+v, want parked with no next attempt", n, bf)
-			}
-			break
+		if !strings.Contains(bf.LastError, a.ID) || strings.Contains(bf.LastError, "plan lookup refused") {
+			t.Fatalf("%s: last_error = %q, want the generic reference naming %s and no raw error text", run, bf.LastError, a.ID)
 		}
-		if bf.Parked || bf.NextAttemptAt == nil || bf.NextAttemptAt.Sub(now) != billLadder[n-1] {
-			t.Fatalf("after failure %d: next attempt %v, want exactly now + %s", n, bf.NextAttemptAt, billLadder[n-1])
-		}
-		// One nanosecond short of the wait: still skipped.
-		env.clock.Advance(billLadder[n-1] - time.Nanosecond)
-		calls := env.pricing.calls.Load()
-		if _, errs := env.engine.RunCycle(env.ctx, 50, nil); len(errs) != 0 || env.pricing.calls.Load() != calls {
-			t.Fatalf("a run before rung %d elapsed attempted the subscription (errors %v)", n, errs)
-		}
-		env.clock.Advance(time.Nanosecond)
 	}
-	if got, want := env.clock.Now(env.ctx).Sub(first), 3*24*time.Hour+17*time.Hour+15*time.Minute; got != want {
-		t.Fatalf("time from the first failure to the park = %s, want %s", got, want)
-	}
+	env.mustFail(t, a.ID)
+	saved("first run")
 	if n := env.invoiceCount(t, b.ID); n != 1 {
-		t.Fatalf("the healthy subscription has %d invoices, want 1", n)
+		t.Fatalf("the healthy subscription behind the failing one has %d invoices, want 1", n)
 	}
 
-	// Parked: no run attempts it, however long it waits.
-	env.clock.Advance(48 * time.Hour)
-	calls, cols := env.pricing.calls.Load(), env.billingColumns(t, a.ID)
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 0 || len(errs) != 0 {
-		t.Fatalf("scheduler run on a parked subscription: generated=%d errors=%v", gen, errs)
+	env.clock.Advance(time.Second)
+	env.mustFail(t, a.ID)
+	saved("next scheduled run")
+	env.clock.Advance(time.Second)
+	if _, failures := env.engine.RunCycleForTenant(env.ctx, env.tenantID, 50); len(failures) != 1 || failures[0].SubscriptionID != a.ID {
+		t.Fatalf("operator's run: failures = %v, want the one for %s", failures, a.ID)
 	}
-	if gen, failures := env.engine.RunCycleForTenant(env.ctx, env.tenantID, 50); gen != 0 || len(failures) != 0 {
-		t.Fatalf("manual run on a parked subscription: generated=%d failures=%v", gen, failures)
+	saved("operator's run")
+
+	env.pricing.failing.Store(false)
+	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+		t.Fatalf("run after the fix: generated=%d errors=%v, want 1 and none", gen, errs)
 	}
-	if env.pricing.calls.Load() != calls || env.billingColumns(t, a.ID) != cols {
-		t.Fatal("a run attempted or rewrote a parked subscription")
-	}
-	if n := strings.Count(logs.String(), "subscription billing parked"); n != 1 {
-		t.Fatalf("the park was logged %d times, want once", n)
+	if n, bf := env.invoiceCount(t, a.ID), env.get(t, a.ID).BillingFailure; n != 1 || bf != nil {
+		t.Fatalf("after the fix: %d invoices and failure %+v, want 1 and none", n, bf)
 	}
 }
 
@@ -479,18 +347,11 @@ func TestBillingFailure_ParksAtTheEighthFailure(t *testing.T) {
 func TestBillingFailure_CleanBillVoidsWithTheClose(t *testing.T) {
 	env := newBillFailureEnv(t, "Billing Failure Voids")
 	a := env.dueSub(t, "sub-a-failing", env.planBad, env.periodEnd)
-	for n := 1; n <= 3; n++ {
-		env.mustFail(t, a.ID)
-		env.clock.Advance(billLadder[n-1])
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 3 {
-		t.Fatalf("setup: %+v, want attempts 3", bf)
-	}
+	env.mustFail(t, a.ID)
 
 	// Shared fate: the plan read is fixed, but the invoice insert fails inside
 	// the closer transaction, after the period CAS. The advance rolls back, so
-	// the due instant did not move and the record is still live. This attempt
-	// failed too, so it counts: 4, not a restart at 1.
+	// the due instant did not move and the record is still live.
 	env.pricing.failing.Store(false)
 	env.invs.onCreateTx = func(domain.Invoice) error { return errors.New("injected: invoice insert failed inside the closer tx") }
 	env.mustFail(t, a.ID)
@@ -498,8 +359,8 @@ func TestBillingFailure_CleanBillVoidsWithTheClose(t *testing.T) {
 	if sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.Equal(env.periodEnd) {
 		t.Fatalf("the period moved on a rolled-back close: period end %v", sub.CurrentBillingPeriodEnd)
 	}
-	if sub.BillingFailure == nil || sub.BillingFailure.Attempts != 4 {
-		t.Fatalf("after a rolled-back close: %+v, want the record live at attempts 4", sub.BillingFailure)
+	if sub.BillingFailure == nil {
+		t.Fatal("after a rolled-back close: no billing failure, want the record live")
 	}
 	if n := env.invoiceCount(t, a.ID); n != 0 {
 		t.Fatalf("%d invoices survived the rolled-back close", n)
@@ -507,7 +368,6 @@ func TestBillingFailure_CleanBillVoidsWithTheClose(t *testing.T) {
 
 	// The clean bill: one invoice, and the record is gone in the same read.
 	env.invs.onCreateTx = nil
-	env.clock.Advance(billLadder[3])
 	if _, errs := env.engine.RunCycle(env.ctx, 50, nil); len(errs) != 0 {
 		t.Fatalf("clean run: %v", errs)
 	}
@@ -543,18 +403,14 @@ func TestBillingFailure_MultiPeriodCatchupRecordsTheFailingPeriod(t *testing.T) 
 		t.Fatalf("%d invoices, want the first period's 1", n)
 	}
 	sub := env.get(t, a.ID)
-	if sub.BillingFailure == nil || sub.BillingFailure.Attempts != 1 {
-		t.Fatalf("failure = %+v, want attempts 1", sub.BillingFailure)
-	}
 	if sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.Equal(mar) {
 		t.Fatalf("period end = %v, want the second period's close %s", sub.CurrentBillingPeriodEnd, mar)
 	}
-	if cols := env.billingColumns(t, a.ID); !strings.HasPrefix(cols, "2026-03-01 00:00:00|1|") {
+	if cols := env.billingColumns(t, a.ID); !strings.HasPrefix(cols, "2026-03-01 00:00:00|") {
 		t.Fatalf("record = %s, want it keyed to the second period's due instant 2026-03-01", cols)
 	}
 
 	// Fixed: the next attempt bills the two periods still owed.
-	env.clock.Advance(billLadder[0])
 	if _, errs := env.engine.RunCycle(env.ctx, 50, nil); len(errs) != 0 {
 		t.Fatalf("catch-up run: %v", errs)
 	}
@@ -565,8 +421,7 @@ func TestBillingFailure_MultiPeriodCatchupRecordsTheFailingPeriod(t *testing.T) 
 
 // TestBillingFailure_UncountedFailuresSaveNothing: an interrupted run and a
 // database error that took the connection or the transaction away say nothing
-// about the subscription. Nothing is saved, no wait starts, and the very next
-// run attempts it. A statement timeout on a live run does count.
+// about the subscription. Nothing is saved, and the next run attempts it. A statement timeout on a live run does count.
 //
 // "Saves nothing" is asserted as "the failure write is not even attempted". A
 // write on a cancelled ctx would fail anyway, so the row alone cannot tell a
@@ -587,7 +442,7 @@ func TestBillingFailure_UncountedFailuresSaveNothing(t *testing.T) {
 		before := env.pricing.calls.Load()
 		run()
 		if got := env.pricing.calls.Load(); got != before+1 {
-			t.Fatalf("plan reads went %d → %d, want exactly one attempt (no wait from the previous leg)", before, got)
+			t.Fatalf("plan reads went %d → %d, want exactly one attempt", before, got)
 		}
 	}
 	saveNothing := func(t *testing.T) {
@@ -638,8 +493,8 @@ func TestBillingFailure_UncountedFailuresSaveNothing(t *testing.T) {
 			return fmt.Errorf("get plan: %w", &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"})
 		}
 		attempted(t, func() { env.mustFail(t, a.ID) })
-		if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 1 {
-			t.Fatalf("a statement timeout was not counted: %+v", bf)
+		if bf := env.get(t, a.ID).BillingFailure; bf == nil {
+			t.Fatal("a statement timeout was not saved")
 		}
 		if n := watched.writes.Load(); n != 1 {
 			t.Fatalf("%d failure writes for one counted failure, want 1", n)
@@ -653,7 +508,7 @@ func TestBillingFailure_UncountedFailuresSaveNothing(t *testing.T) {
 // its error. The failure must not be saved: the work it failed on is done, and
 // a record written now would sit on the NEXT period, which never failed.
 //
-// Mutation seam: drop `<due> IS NOT DISTINCT FROM $2` from RecordBillingFailure
+// Mutation seam: drop `<due> = $2` from RecordBillingFailure
 // → the write lands and the subscription reads as failing.
 func TestBillingFailure_LateFailureCannotLandOnABilledPeriod(t *testing.T) {
 	env := newBillFailureEnv(t, "Billing Failure Late")
@@ -684,129 +539,6 @@ func TestBillingFailure_LateFailureCannotLandOnABilledPeriod(t *testing.T) {
 	}
 	if bf := env.get(t, a.ID).BillingFailure; bf != nil {
 		t.Fatalf("the next period reads as failing though it never failed: %+v", bf)
-	}
-}
-
-// TestBillingFailure_TwoRunsFailTogether_CountOnce: the scheduler's run and a
-// manual run fail the same attempt of the same subscription. Both read
-// attempts 0 before either writes. One write lands; the other is refused by
-// the observed-count guard, so one attempt is one count.
-//
-// Mutation seam: drop the observed-count CASE from RecordBillingFailure → both
-// writes land.
-func TestBillingFailure_TwoRunsFailTogether_CountOnce(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Together")
-	a := env.dueSub(t, "sub-a", env.planBad, env.periodEnd)
-
-	watched := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
-	one, two := env.newEngine(watched, env.pricing), env.newEngine(watched, env.pricing)
-
-	// Barrier at the failing dependency: neither attempt returns its error
-	// until both have read the row. The second run starts only once the first
-	// is parked at the barrier, so the first's fetch has released its lock.
-	var arrivals atomic.Int32
-	firstIn, both := make(chan struct{}), make(chan struct{})
-	env.pricing.onBad = func() {
-		switch arrivals.Add(1) {
-		case 1:
-			close(firstIn)
-		case 2:
-			close(both)
-		}
-		select {
-		case <-both:
-		case <-time.After(20 * time.Second):
-			t.Error("the two attempts never met at the barrier")
-		}
-	}
-	// Results are checked on the test goroutine: t.Fatalf must not run on
-	// another one.
-	var wg sync.WaitGroup
-	var oneErrs []error
-	wg.Go(func() { _, oneErrs = one.RunCycle(env.ctx, 50, nil) })
-	<-firstIn
-	wg.Go(func() {
-		if _, failures := two.RunCycleForTenant(env.ctx, env.tenantID, 50); len(failures) != 1 {
-			t.Errorf("manual run failures = %v, want 1", failures)
-		}
-	})
-	wg.Wait()
-	onlyFailure(t, oneErrs, a.ID)
-
-	if landed, refused := watched.recorded(); landed != 1 || refused != 1 {
-		t.Fatalf("failure writes: %d landed, %d refused; want exactly one to land", landed, refused)
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 1 {
-		t.Fatalf("two runs failing one attempt: %+v, want attempts 1", bf)
-	}
-}
-
-// TestBillingFailure_AttemptFromAStalePageIsNotMade: a run fetches its page,
-// then another run fails the subscription and saves the wait. The first run
-// still holds the row from before. The re-check after billSubscription's own
-// read stops it, so the attempt is not made and the count stays 1.
-//
-// Mutation seam: remove the BillingFailure check at the top of
-// billSubscription's loop → the stale run attempts and the count becomes 2.
-func TestBillingFailure_AttemptFromAStalePageIsNotMade(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Stale Page")
-	a := env.dueSub(t, "sub-a", env.planBad, env.periodEnd)
-
-	other := env.newEngine(&subStoreAdapter{env.subs}, env.pricing)
-	stale := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
-	stale.afterFetch = func() {
-		if _, failures := other.RunCycleForTenant(env.ctx, env.tenantID, 50); len(failures) != 1 {
-			t.Errorf("the other run: failures=%v, want the one failure", failures)
-		}
-	}
-	gen, errs := env.newEngine(stale, env.pricing).RunCycle(env.ctx, 50, nil)
-	if gen != 0 || len(errs) != 0 {
-		t.Fatalf("the run holding the stale page: generated=%d errors=%v, want nothing attempted", gen, errs)
-	}
-	if got := env.pricing.calls.Load(); got != 1 {
-		t.Fatalf("plan was read %d times, want 1 (only the other run's attempt)", got)
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 1 {
-		t.Fatalf("failure = %+v, want attempts 1", bf)
-	}
-}
-
-// TestBillingFailure_AttemptFromAStalePageOfAParkedSubIsNotMade is the parked
-// arm of the same re-check. The page is fetched at count 7, another run
-// records the eighth failure and parks, and the stale run then reaches the
-// subscription. A parked record has no next attempt at all, so the gate must
-// test for that before it compares instants.
-//
-// Mutation seam: drop the `NextAttemptAt == nil` arm of the check → a nil
-// pointer dereference here.
-func TestBillingFailure_AttemptFromAStalePageOfAParkedSubIsNotMade(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Stale Parked")
-	a := env.dueSub(t, "sub-a", env.planBad, env.periodEnd)
-	for n := 1; n < domain.MaxBillingAttempts; n++ {
-		env.mustFail(t, a.ID)
-		env.clock.Advance(billLadder[n-1])
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 7 || bf.Parked {
-		t.Fatalf("setup: %+v, want seven failures and due again", bf)
-	}
-	calls := env.pricing.calls.Load()
-
-	other := env.newEngine(&subStoreAdapter{env.subs}, env.pricing)
-	stale := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
-	stale.afterFetch = func() {
-		if _, failures := other.RunCycleForTenant(env.ctx, env.tenantID, 50); len(failures) != 1 {
-			t.Errorf("the other run: failures=%v, want the one failure", failures)
-		}
-	}
-	gen, errs := env.newEngine(stale, env.pricing).RunCycle(env.ctx, 50, nil)
-	if gen != 0 || len(errs) != 0 {
-		t.Fatalf("the run holding the stale page: generated=%d errors=%v, want nothing attempted", gen, errs)
-	}
-	if got := env.pricing.calls.Load(); got != calls+1 {
-		t.Fatalf("plan reads went %d → %d, want exactly the other run's one attempt", calls, got)
-	}
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 8 || !bf.Parked || bf.NextAttemptAt != nil {
-		t.Fatalf("failure = %+v, want parked at 8", bf)
 	}
 }
 
@@ -842,65 +574,69 @@ func TestBillingFailure_PanicAfterAnInvoiceLogsTheRealCount(t *testing.T) {
 	if !strings.Contains(logs.String(), "invoices_before_error=1") {
 		t.Fatalf("the failure line does not report the invoice committed before the panic:\n%s", logs.String())
 	}
-	if cols := env.billingColumns(t, a.ID); !strings.HasPrefix(cols, "2026-03-01 00:00:00|1|") {
+	if cols := env.billingColumns(t, a.ID); !strings.HasPrefix(cols, "2026-03-01 00:00:00|") {
 		t.Fatalf("record = %s, want it keyed to the second period's due instant", cols)
 	}
 }
 
-// TestBillingFailure_GateDeclinedSubIsNotCountedAsNoProgress: a run that the
-// attempt-time gate stopped has not attempted the subscription. If the record
-// is then cleared while that run is still draining (an operator retry whose
-// own attempt did not complete), the subscription comes back on the run's next
-// page. It must not be saved as "made no progress": the run never tried it.
-// The run leaves it for the next run, as it does an uncounted failure.
-func TestBillingFailure_GateDeclinedSubIsNotCountedAsNoProgress(t *testing.T) {
-	env := newBillFailureEnv(t, "Billing Failure Gate Declined")
-	a := env.dueSub(t, "sub-a", env.planBad, env.periodEnd)
-
-	other := env.newEngine(&subStoreAdapter{env.subs}, env.pricing)
-	stale := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}}
-	stale.afterFetch = func() {
-		if _, failures := other.RunCycleForTenant(env.ctx, env.tenantID, 50); len(failures) != 1 {
-			t.Errorf("the other run: failures=%v, want the one failure", failures)
-		}
-	}
-	stale.beforeFetch = func(call int) {
-		if call != 2 {
-			return
-		}
-		// Between the stale run's pages the record is cleared and nothing
-		// re-records it: the subscription is due again with no record.
-		if _, err := env.subs.ClearBillingFailure(env.ctx, env.tenantID, a.ID, nil); err != nil {
-			t.Errorf("clear between pages: %v", err)
-		}
-	}
-	gen, errs := env.newEngine(stale, env.pricing).RunCycle(env.ctx, 50, nil)
-	if gen != 0 || len(errs) != 0 {
-		t.Fatalf("the run that never attempted the subscription: generated=%d errors=%v, want nothing reported", gen, errs)
-	}
-	if got := env.pricing.calls.Load(); got != 1 {
-		t.Fatalf("plan was read %d times, want 1 (only the other run's attempt)", got)
-	}
-	if cols := env.billingColumns(t, a.ID); cols != blankBillingColumns {
-		t.Fatalf("a failure was saved for a subscription this run never attempted: %s", cols)
-	}
-}
-
 // TestBillingFailure_StillDueAfterACleanAttemptIsCounted: a subscription whose
-// attempt returns cleanly but leaves it due used to be logged on every run and
-// nothing else. It is now a counted failure with its own sentence, so a
-// subscription that never makes progress parks. Here every close loses the
-// period CAS, which billSubscription absorbs and returns cleanly from.
+// attempt returns cleanly but leaves it due is saved as a failure with its own
+// sentence, so an operator sees it. The billing run finds it on a later page,
+// and BillDueNow, the attempt before a plan's end or move, by reading the row
+// again. Here every close loses the period CAS, which billSubscription absorbs
+// and returns cleanly from.
 func TestBillingFailure_StillDueAfterACleanAttemptIsCounted(t *testing.T) {
 	env := newBillFailureEnv(t, "Billing Failure No Progress")
 	a := env.dueSub(t, "sub-a", env.planOK, env.periodEnd)
 	stuck := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{env.subs}, closePeriodTxErr: subscription.ErrPeriodMoved}
-	_, errs := env.newEngine(stuck, env.pricing).RunCycle(env.ctx, 50, nil)
-	onlyFailure(t, errs, a.ID)
-	bf := env.get(t, a.ID).BillingFailure
-	if bf == nil || bf.Attempts != 1 || !strings.HasPrefix(bf.LastError, "Billing didn't finish") {
-		t.Fatalf("failure = %+v, want attempts 1 with the no-progress text", bf)
+	engine := env.newEngine(stuck, env.pricing)
+	saved := func(by string) {
+		t.Helper()
+		bf := env.get(t, a.ID).BillingFailure
+		if bf == nil || !bf.FailedAt.Equal(env.clock.Now(env.ctx)) || !strings.HasPrefix(bf.LastError, "Billing didn't finish") {
+			t.Fatalf("%s: failure = %+v, want the no-progress text, saved now", by, bf)
+		}
 	}
+	_, errs := engine.RunCycle(env.ctx, 50, nil)
+	onlyFailure(t, errs, a.ID)
+	saved("the billing run")
+	env.clock.Advance(time.Minute)
+	if n, err := engine.BillDueNow(env.ctx, env.tenantID, a.ID); n != 0 || err == nil {
+		t.Fatalf("BillDueNow: generated=%d err=%v, want 0 and an error", n, err)
+	}
+	saved("BillDueNow")
+}
+
+// TestBillDueNow_RacesTheBillingRun_OneInvoice: a plan's end or move bills the
+// ended period while a billing run closes it. The run here goes from inside
+// BillDueNow's own attempt, before its close. One invoice is made.
+func TestBillDueNow_RacesTheBillingRun_OneInvoice(t *testing.T) {
+	env := newBillFailureEnv(t, "Bill Due Now Races Run")
+	a := env.dueSub(t, "sub-a", env.planOK, env.periodEnd)
+	other := env.newEngine(&subStoreAdapter{env.subs}, env.pricing)
+	racing := &pausedPricing{faultyPricing: env.pricing, before: func() {
+		if n, failures := other.RunCycleForTenant(env.ctx, env.tenantID, 50); n != 1 || len(failures) != 0 {
+			t.Errorf("the run: generated=%d failures=%v, want 1 and none", n, failures)
+		}
+	}}
+	if n, err := env.newEngine(&subStoreAdapter{env.subs}, racing).BillDueNow(env.ctx, env.tenantID, a.ID); n != 0 || err != nil {
+		t.Fatalf("BillDueNow: generated=%d err=%v, want 0 and none: the run closed the period", n, err)
+	}
+	if n, bf := env.invoiceCount(t, a.ID), env.get(t, a.ID).BillingFailure; n != 1 || bf != nil {
+		t.Fatalf("%d invoices and failure %+v, want 1 and none", n, bf)
+	}
+}
+
+// pausedPricing runs before, once, at the first plan read.
+type pausedPricing struct {
+	*faultyPricing
+	once   sync.Once
+	before func()
+}
+
+func (p *pausedPricing) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error) {
+	p.once.Do(p.before)
+	return p.faultyPricing.GetPlan(ctx, tenantID, id)
 }
 
 // TestBillingFailure_PanicIsRecordedThenRepanics: a panic while billing one
@@ -924,23 +660,14 @@ func TestBillingFailure_PanicIsRecordedThenRepanics(t *testing.T) {
 		t.Fatalf("recovered %v, want the original panic raised again so the scheduler reports it", recovered)
 	}
 	bf := env.get(t, a.ID).BillingFailure
-	if bf == nil || bf.Attempts != 1 {
-		t.Fatalf("failure = %+v, want the panic recorded with attempts 1", bf)
+	if bf == nil {
+		t.Fatal("the panic was not saved")
 	}
 	if !strings.Contains(bf.LastError, a.ID) || strings.Contains(bf.LastError, "boom") || strings.Contains(bf.LastError, "idx_secret") {
 		t.Fatalf("last_error = %q, want the generic reference and no panic text", bf.LastError)
 	}
 	if n := env.invoiceCount(t, b.ID); n != 1 {
 		t.Fatalf("the healthy subscription has %d invoices after the panicking run, want 1", n)
-	}
-
-	// The next run skips the subscription that panicked until its wait ends.
-	calls := env.pricing.calls.Load()
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 0 || len(errs) != 0 {
-		t.Fatalf("the next run: generated=%d errors=%v, want nothing left to bill", gen, errs)
-	}
-	if env.pricing.calls.Load() != calls {
-		t.Fatal("the next run attempted the subscription that panicked")
 	}
 }
 
@@ -970,8 +697,8 @@ func TestBillingFailure_RecordWriteFails_RunEnds_NextLeaderRecords(t *testing.T)
 	next := leadertest.Token(t, env.admin, postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 	_, errs = env.newEngine(&subStoreAdapter{env.subs}, env.pricing).RunCycle(next, 50, nil)
 	onlyFailure(t, errs, a.ID)
-	if bf := env.get(t, a.ID).BillingFailure; bf == nil || bf.Attempts != 1 {
-		t.Fatalf("the successor did not record: %+v", bf)
+	if bf := env.get(t, a.ID).BillingFailure; bf == nil {
+		t.Fatal("the successor did not record")
 	}
 }
 
@@ -1013,7 +740,7 @@ func TestBillingFailure_SavedTextIsCuratedOrGeneric(t *testing.T) {
 			t.Fatalf("settings update: %v", err)
 		}
 		env.mustFail(t, a.ID)
-		want := "The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing."
+		want := "The billing timezone in settings cannot be loaded. Set a valid timezone."
 		if got := env.get(t, a.ID).BillingFailure.LastError; got != want {
 			t.Fatalf("last_error = %q, want %q", got, want)
 		}

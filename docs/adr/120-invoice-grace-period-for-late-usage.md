@@ -682,3 +682,8 @@ whatever the plan prices.
 from a usage-only key too, so the route's stronger key and its audit row
 protected nothing. Usage that arrives after its period's invoice is flagged
 as before, and `hardcount_usage_unbilled_total` has one label, `reason`.
+
+`retry-billing` is removed too, with the billing-failure wait
+([ADR-119](119-billing-failure-record-keyed-to-the-due-instant.md#amendment-2026-12-23-every-run-tries-again)).
+What closes a period without the grace is a move or end of a customer's plan,
+and an archive.

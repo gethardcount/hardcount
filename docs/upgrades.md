@@ -295,6 +295,26 @@ from LiteLLM's spend log.
 - **A LiteLLM body `{"events": [...]}` is refused** with `400`. No LiteLLM log
   format sends it. If something of yours does, send the records as a JSON array.
 
+### Failed billing is retried on every run
+
+**Breaking for API callers: `POST /v1/subscriptions/{id}/retry-billing` is
+removed.** It answers `404`. Fix the cause and wait for the next hourly run,
+or call `POST /v1/billing/run`.
+
+- **The first run after the upgrade tries every failing subscription.** v0.15.0
+  made them wait, and stopped trying (`parked`) after eight failures. One
+  whose cause is fixed is billed for every period it missed, one invoice per
+  period. To see them before you upgrade, read
+  `GET /v1/subscriptions?billing=failing`.
+- **`billing_failure` keeps `last_error` and `failed_at`.** `attempts`,
+  `max_attempts`, `next_attempt_at` and `parked` are gone, and so is the
+  error code `billing_not_failing`.
+- **`hardcount_billing_failing_subscriptions` has no `state` label.** Alert
+  on `{mode="live"}` above 0 for 2 hours in place of `state="parked"`.
+- **Stop every old copy before you upgrade.** Migration 00325 drops the
+  columns `billing_failure_count` and `billing_next_attempt_at`, which
+  v0.15.0 reads with every subscription.
+
 ## Upgrade to v0.15.0
 
 v0.15.0 has ten migrations, 00308 to 00317, and no setting change. Three of

@@ -10,9 +10,9 @@ import (
 
 // INVOICE_GRACE_PERIOD (ADR-120) on the engine's own runs, on real Postgres.
 // The two billing runs close a period only once the grace has passed after
-// its end; the operator's one-subscription close (BillDueNow, behind
-// retry-billing and every subscription write's pre-close) does not wait. The HTTP-level cases (late usage billed,
-// POST /v1/billing/run, immediate cancel) are in
+// its end; the close before a plan's end or move (BillDueNow) does not wait.
+// The HTTP-level cases (late usage billed, POST /v1/billing/run, a plan's end
+// and move) are in
 // internal/api/invoice_grace_e2e_test.go.
 
 const testGrace = time.Hour
@@ -113,8 +113,8 @@ func TestInvoiceGrace_CatchUpBillsOlderPeriodsAtOnceAndTheNewestAfterItsGrace(t 
 	}
 }
 
-// TestInvoiceGrace_OperatorCloseDoesNotWait: BillDueNow (retry-billing, and
-// the pre-close every subscription write runs) closes the ended period inside
+// TestInvoiceGrace_OperatorCloseDoesNotWait: BillDueNow (the close
+// before a plan's end or move) closes the ended period inside
 // its grace. The operator is acting on this subscription now.
 //
 // Mutation check: pass the engine's grace from BillDueNow → no invoice, and

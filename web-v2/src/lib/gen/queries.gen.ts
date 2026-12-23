@@ -188,7 +188,6 @@ import type {
   RemovePlanPriceParams,
   RequestPasswordReset200,
   RequestPasswordResetBody,
-  RetrySubscriptionBilling200,
   RotateApiKeyBody,
   RotateCustomerCostDashboardToken200,
   RunBilling200,
@@ -5990,104 +5989,6 @@ export function useListSubscriptions<TData = Awaited<ReturnType<typeof listSubsc
 
 
 
-export const getRetrySubscriptionBillingUrl = (id: string,) => {
-
-
-
-
-  return `/v1/subscriptions/${id}/retry-billing`
-}
-
-/**
- * Clears the subscription's `billing_failure` and bills it now, with
- * the same attempt the billing run makes. Use it after fixing the
- * cause of a failure, to skip the wait, or to restart a parked
- * subscription (one set aside after eight failed billing attempts,
- * until someone retries it). An audit log entry records the retry. Takes no body.
- *
- * Once the failure is cleared, the outcome of the attempt is never
- * an HTTP error. A 200 has three outcomes:
- *
- * - **Billed.** No `billing_failure`, and `still_due` is false. A
- *   subscription that was overdue for several periods is billed for
- *   each of them, one invoice per period.
- * - **Failed again.** The subscription carries a new
- *   `billing_failure` with `attempts: 1`, and the billing run then
- *   retries on its own schedule. This includes an attempt that
- *   finished without an error but left the subscription due.
- * - **Not completed.** No `billing_failure`, and `still_due` is
- *   true. The attempt was cut short by a lost database connection
- *   or a deadlock, and nothing was saved. The subscription is still
- *   unbilled, and the next billing run attempts it. Calling this
- *   endpoint again answers 409, because the failure is already
- *   cleared.
- *
- * The call bills inline. If it times out part-way through a long
- * catch-up (billing many overdue periods), the response is an error, the invoices already created
- * stay, and the next billing run finishes the rest. The failure may
- * already be cleared at that point, so a repeat call can answer 409.
- * @summary Retry a subscription's failed billing
- */
-export const retrySubscriptionBilling = async (id: string, options?: RequestInit): Promise<RetrySubscriptionBilling200> => {
-
-  return orvalClient<RetrySubscriptionBilling200>(getRetrySubscriptionBillingUrl(id),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getRetrySubscriptionBillingMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retrySubscriptionBilling>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof retrySubscriptionBilling>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['retrySubscriptionBilling'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof retrySubscriptionBilling>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  retrySubscriptionBilling(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RetrySubscriptionBillingMutationResult = NonNullable<Awaited<ReturnType<typeof retrySubscriptionBilling>>>
-
-    export type RetrySubscriptionBillingMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Retry a subscription's failed billing
- */
-export const useRetrySubscriptionBilling = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof retrySubscriptionBilling>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof retrySubscriptionBilling>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getRetrySubscriptionBillingMutationOptions(options), queryClient);
-    }
-
 export const getGetSubscriptionUrl = (id: string,) => {
 
 
@@ -10427,11 +10328,8 @@ export const getRunBillingUrl = () => {
  * late still makes its invoice. A subscription overdue for several
  * periods gets one invoice per period.
  *
- * A subscription whose billing is failing is skipped, both
- * while it waits for its next attempt and while it is parked (set
- * aside after eight failed billing attempts, until someone retries
- * it). To retry one, use `POST /v1/subscriptions/{id}/retry-billing`. An audit log entry
- * records the run. Takes no body.
+ * A subscription whose last billing attempt failed is tried again. An
+ * audit log entry records the run. Takes no body.
  * @summary Run billing now
  */
 export const runBilling = async ( options?: RequestInit): Promise<RunBilling200 | RunBilling206> => {

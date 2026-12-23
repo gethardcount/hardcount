@@ -179,7 +179,6 @@ set, move and end it.
 | `POST` | `/v1/customers/{id}/plan` | Move a customer to the plan `plan_id` names now, or give one to a customer with none |
 | `DELETE` | `/v1/customers/{id}/plan` | End a customer's plan now |
 | `GET` | `/v1/subscriptions/{id}` | Read a subscription, with its plan |
-| `POST` | `/v1/subscriptions/{id}/retry-billing` | Clear a billing failure (an ended period that could not be invoiced) and bill now |
 | `GET` | `/v1/subscriptions?billing=failing` | List subscriptions whose billing is failing |
 
 A move or end of a customer's plan, and archiving a customer, first bill any period that has already ended, then bill the usage so far
@@ -203,11 +202,9 @@ with code `unbilled_period`. None changes an invoice that already exists.
 
 `/v1/billing/run` bills what the hourly run would: periods whose grace
 period has passed. The grace period (`INVOICE_GRACE_PERIOD`, 1 hour by
-default) is the wait after a period ends. The run skips subscriptions
-waiting after a failed billing attempt. It also skips parked ones: a parked
-subscription is set aside after eight failed billing attempts, until someone
-retries it with `retry-billing`. It answers 206 when some subscriptions
-could not be billed.
+default) is the wait after a period ends. It tries again the
+subscriptions whose last billing attempt failed, and answers 206 when some
+subscriptions could not be billed.
 
 ### Credits and refunds
 
@@ -330,9 +327,8 @@ An event counts toward the billing period its `timestamp` falls in.
   ([which to use](concepts/usage-events.md#late-usage)).
 - These actions build the invoice of an ended period at once, with no grace
   period, whether they come through the API or the dashboard (**End plan**,
-  **Move**, **Retry billing** on the customer's page):
-  - a move or end of a customer's plan, and an archive;
-  - `retry-billing`.
+  **Move** on the customer's page): a move or end of a customer's plan, and
+  an archive.
 
 The metric `hardcount_usage_unbilled_total{reason}` counts the events
 answered with each `billing_status` (`reason="after_close"` for late usage).

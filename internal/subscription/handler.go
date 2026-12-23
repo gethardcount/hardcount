@@ -85,7 +85,6 @@ func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.list)
 	r.Get("/{id}", h.get)
-	r.Post("/{id}/retry-billing", h.retryBilling)
 
 	return r
 }
@@ -219,39 +218,4 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.respondSub(w, r, http.StatusOK, sub)
-}
-
-// retryBilling bills now a subscription whose billing is failing or parked
-// (parked: the billing run has stopped retrying it) (ADR-119). The service
-// clears the saved failure and writes its audit row in one transaction, then
-// bills. The handler writes no audit row.
-//
-// A 200 carries the subscription, invoices_generated and still_due. The
-// outcome is one of:
-//   - billed, or nothing was left to bill: no billing_failure, still_due is
-//     false;
-//   - failed again, and the failure was saved: billing_failure is set;
-//   - the attempt did not complete and nothing was saved: no
-//     billing_failure, still_due is true, and the next billing run attempts
-//     it.
-//
-// A 409 billing_not_failing means there is nothing to retry.
-func (h *Handler) retryBilling(w http.ResponseWriter, r *http.Request) {
-	if !respond.NoBody(w, r) {
-		return
-	}
-	tenantID := auth.TenantID(r.Context())
-	id := chi.URLParam(r, "id")
-
-	res, err := h.svc.RetryBilling(r.Context(), tenantID, id)
-	if err != nil {
-		respond.FromError(w, r, err, "subscription")
-		return
-	}
-	h.stampPeriodDisplay(r.Context(), &res.Subscription)
-	respond.JSON(w, r, http.StatusOK, map[string]any{
-		"subscription":       res.Subscription,
-		"invoices_generated": res.InvoicesGenerated,
-		"still_due":          res.StillDue,
-	})
 }

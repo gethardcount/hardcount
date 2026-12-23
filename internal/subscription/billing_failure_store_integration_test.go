@@ -2,14 +2,10 @@ package subscription_test
 
 import (
 	"database/sql"
-	"errors"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/customer"
-	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 )
@@ -24,128 +20,63 @@ func (s *bfSeed) record(id string, w subscription.BillingFailureWrite) bool {
 }
 
 // TestRecordBillingFailure_Guards locks each guard in the failure write's
-// WHERE on real Postgres (ADR-119). A failure may land only on the work the
-// failing attempt read, and only once per attempt.
+// WHERE on real Postgres (ADR-119): a failure lands only on the work the
+// failing attempt read.
 //
 // Mutation seams, each turning one subtest red:
-//   - drop `<due> IS NOT DISTINCT FROM $2` → "due instant moved";
-//   - drop the observed-count CASE         → "two writers, same attempt";
-//   - drop `s.status = 'active'`          → "canceled".
+//   - drop `<due> = $2`          → "due instant moved";
+//   - drop `s.status = 'active'` → "canceled".
 func TestRecordBillingFailure_Guards(t *testing.T) {
 	s := newBFSeed(t, "rec")
 	due := s.now.Add(-48 * time.Hour)
-	next := s.now.Add(15 * time.Minute)
-	write := func(dueSeen time.Time, observed int) subscription.BillingFailureWrite {
-		return subscription.BillingFailureWrite{
-			DueSeen: dueSeen, ObservedAttempts: observed, Attempts: observed + 1,
-			FailedAt: s.now, NextAttemptAt: &next, LastError: "recorded by the test",
-		}
+	write := func(dueSeen time.Time) subscription.BillingFailureWrite {
+		return subscription.BillingFailureWrite{DueSeen: dueSeen, FailedAt: s.now, LastError: "recorded by the test"}
 	}
 
-	t.Run("first failure is saved and read back", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_first", periodEnd: due})
-		if !s.record(id, write(due, 0)) {
-			t.Fatal("a first failure on due work was not written")
-		}
-		sub := s.get(id)
-		bf := sub.BillingFailure
-		if bf == nil || bf.Attempts != 1 || bf.Parked || bf.NextAttemptAt == nil || !bf.NextAttemptAt.Equal(next) ||
-			!bf.FailedAt.Equal(s.now) || bf.LastError != "recorded by the test" || bf.MaxAttempts != domain.MaxBillingAttempts {
-			t.Fatalf("read back %+v", bf)
-		}
-		// The write touches only the five columns: updated_at is the seed's.
-		if !sub.UpdatedAt.Equal(due.Add(-30 * 24 * time.Hour)) {
-			t.Fatalf("updated_at moved to %s: the failure write must not touch it", sub.UpdatedAt)
-		}
-	})
+	// The seed saved "seeded failure" an hour before now. The write replaces a
+	// live record and one an earlier period left.
+	for name, failedFor := range map[string]*time.Time{
+		"first": nil, "again": &due, "over a stale record": ptr(due.Add(-30 * 24 * time.Hour)),
+	} {
+		t.Run("saved: "+name, func(t *testing.T) {
+			id := s.sub(bfRow{id: "sub_rec_" + name, periodEnd: due, failedFor: failedFor})
+			if !s.record(id, write(due)) {
+				t.Fatal("a failure on due work was not written")
+			}
+			sub := s.get(id)
+			if bf := sub.BillingFailure; bf == nil || !bf.FailedAt.Equal(s.now) || bf.LastError != "recorded by the test" {
+				t.Fatalf("read back %+v", bf)
+			}
+			// The write touches only the three columns: updated_at is the seed's.
+			if !sub.UpdatedAt.Equal(due.Add(-30 * 24 * time.Hour)) {
+				t.Fatalf("updated_at moved to %s: the failure write must not touch it", sub.UpdatedAt)
+			}
+		})
+	}
 
 	t.Run("due instant moved", func(t *testing.T) {
 		id := s.sub(bfRow{id: "sub_rec_moved", periodEnd: due})
 		before := s.rawRecord(id)
 		// The attempt read the previous close; another writer has billed it.
-		if s.record(id, write(due.Add(-30*24*time.Hour), 0)) {
-			t.Fatal("a failure for a due instant the row no longer has was written — it would gate work that never failed")
+		if s.record(id, write(due.Add(-30*24*time.Hour))) {
+			t.Fatal("a failure for a due instant the row no longer has was written")
 		}
 		if got := s.rawRecord(id); got != before {
 			t.Fatalf("columns changed on a refused write: %s → %s", before, got)
 		}
 	})
 
-	t.Run("two writers, same attempt", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_race", periodEnd: due})
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		wrote := make([]bool, 2)
-		for i := range wrote {
-			wg.Go(func() {
-				<-start
-				ok, err := s.store.RecordBillingFailure(s.ctx, s.tenantID, id, write(due, 0))
-				if err != nil {
-					t.Errorf("writer %d: %v", i, err)
-				}
-				wrote[i] = ok
-			})
-		}
-		close(start)
-		wg.Wait()
-		if wrote[0] == wrote[1] {
-			t.Fatalf("writers reported %v, want exactly one to land", wrote)
-		}
-		if bf := s.get(id).BillingFailure; bf == nil || bf.Attempts != 1 {
-			t.Fatalf("after two writers of one attempt: %+v, want attempts 1", bf)
-		}
-	})
-
-	t.Run("observed count must match", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_count", periodEnd: due, failedFor: &due, count: 3, nextAttempt: &next})
-		if s.record(id, write(due, 2)) {
-			t.Fatal("a write that observed 2 landed on a row holding 3")
-		}
-		if !s.record(id, write(due, 3)) {
-			t.Fatal("a write that observed the row's count was refused")
-		}
-		if bf := s.get(id).BillingFailure; bf == nil || bf.Attempts != 4 {
-			t.Fatalf("got %+v, want attempts 4", bf)
-		}
-	})
-
 	t.Run("canceled", func(t *testing.T) {
 		id := s.sub(bfRow{id: "sub_rec_canceled", status: "canceled", periodEnd: due})
-		if s.record(id, write(due, 0)) {
+		if s.record(id, write(due)) {
 			t.Fatal("a failure was written on a canceled subscription")
-		}
-	})
-
-	t.Run("stale columns under a new due instant restart at 1", func(t *testing.T) {
-		stale := due.Add(-30 * 24 * time.Hour)
-		id := s.sub(bfRow{id: "sub_rec_stale", periodEnd: due, failedFor: &stale, count: 5})
-		if s.get(id).BillingFailure != nil {
-			t.Fatal("seed: the stale record reads as live")
-		}
-		if !s.record(id, write(due, 0)) {
-			t.Fatal("a first failure on new work was refused because of stale columns")
-		}
-		if bf := s.get(id).BillingFailure; bf == nil || bf.Attempts != 1 {
-			t.Fatalf("got %+v, want attempts 1", bf)
-		}
-	})
-
-	t.Run("no next attempt parks", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_rec_park", periodEnd: due, failedFor: &due, count: 7, nextAttempt: &next})
-		w := write(due, 7)
-		w.NextAttemptAt = nil
-		if !s.record(id, w) {
-			t.Fatal("the eighth failure was refused")
-		}
-		if bf := s.get(id).BillingFailure; bf == nil || !bf.Parked || bf.NextAttemptAt != nil || bf.Attempts != 8 {
-			t.Fatalf("got %+v, want parked at 8", bf)
 		}
 	})
 }
 
 // TestDueInstantWriters_VoidOrKeepTheRecord is the site-set table of ADR-119:
 // every UPDATE of a subscriptions row, and what it does to a live
-// billing-failure record. No writer touches the five columns. A writer that
+// billing-failure record. No writer touches the three columns. A writer that
 // makes the failing work stop being due voids the record by moving the due
 // instant (or the status); every other writer leaves it live.
 //
@@ -155,10 +86,6 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	s := newBFSeed(t, "wr")
 	day := 24 * time.Hour
 	due := s.now.Add(-2 * day) // a close that is overdue
-	parked := func(r bfRow, key time.Time) bfRow {
-		r.failedFor, r.count = &key, 8
-		return r
-	}
 	closeTo := func(id string, start, end time.Time) error {
 		sub := s.get(id)
 		return s.store.WithTenantTx(s.ctx, s.tenantID, func(tx *sql.Tx) error {
@@ -173,17 +100,17 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 		wantLive bool
 	}{
 		// --- void: the due instant moves ---
-		{"ClosePeriodTx advancing the period", parked(bfRow{periodEnd: due}, due), func(id string) error {
+		{"ClosePeriodTx advancing the period", bfRow{periodEnd: due, failedFor: &due}, func(id string) error {
 			return closeTo(id, due, due.Add(30*day))
 		}, false},
 		// --- void: the row leaves active; the columns stay as evidence ---
-		{"CancelTx", parked(bfRow{periodEnd: due}, due), func(id string) error {
+		{"CancelTx", bfRow{periodEnd: due, failedFor: &due}, func(id string) error {
 			_, err := subscriptiontest.Cancel(s.ctx, s.store, s.tenantID, id)
 			return err
 		}, false},
 
 		// --- keep: the same work is still due ---
-		{"ClosePeriodTx re-stamping the same period", parked(bfRow{periodEnd: due}, due), func(id string) error {
+		{"ClosePeriodTx re-stamping the same period", bfRow{periodEnd: due, failedFor: &due}, func(id string) error {
 			return closeTo(id, due.Add(-30*day), due)
 		}, true},
 	}
@@ -208,99 +135,20 @@ func TestDueInstantWriters_VoidOrKeepTheRecord(t *testing.T) {
 	}
 }
 
-// TestClearBillingFailure covers the operator retry's write: it clears only a
-// live record, hands the cleared record to the in-transaction hook, and shares
-// fate with that hook.
-func TestClearBillingFailure(t *testing.T) {
-	s := newBFSeed(t, "clr")
-	due := s.now.Add(-48 * time.Hour)
-	const blank = "-|0|-|-|-"
-
-	t.Run("live parked record: cleared, hook sees it", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_clr_live", periodEnd: due, failedFor: &due, count: 8})
-		var seen domain.BillingFailure
-		cleared, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, id, func(tx *sql.Tx, c domain.BillingFailure) error {
-			seen = c
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("clear: %v", err)
-		}
-		if cleared.Attempts != 8 || !cleared.Parked || cleared.LastError != "seeded failure" || seen != cleared {
-			t.Fatalf("cleared=%+v hook saw %+v", cleared, seen)
-		}
-		if got := s.rawRecord(id); got != blank {
-			t.Fatalf("columns after clear: %s", got)
-		}
-		if s.get(id).BillingFailure != nil {
-			t.Fatal("record still live after clear")
-		}
-		// A second click finds nothing to retry.
-		_, err = s.store.ClearBillingFailure(s.ctx, s.tenantID, id, nil)
-		if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "billing_not_failing" {
-			t.Fatalf("second clear: %v (code %q), want InvalidState billing_not_failing", err, errs.Code(err))
-		}
-	})
-
-	t.Run("hook fails: the record is not cleared", func(t *testing.T) {
-		id := s.sub(bfRow{id: "sub_clr_hook", periodEnd: due, failedFor: &due, count: 8})
-		before := s.rawRecord(id)
-		boom := errors.New("audit insert failed (test)")
-		_, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, id, func(*sql.Tx, domain.BillingFailure) error { return boom })
-		if !errors.Is(err, boom) {
-			t.Fatalf("err = %v, want the hook's error", err)
-		}
-		if got := s.rawRecord(id); got != before {
-			t.Fatalf("the clear survived a failed hook: %s → %s", before, got)
-		}
-	})
-
-	notFailing := []bfRow{
-		{id: "sub_clr_healthy", periodEnd: due},
-		{id: "sub_clr_stale", periodEnd: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8},
-		{id: "sub_clr_canceled", status: "canceled", periodEnd: due, failedFor: &due, count: 8},
-	}
-	for _, r := range notFailing {
-		t.Run("no live record: "+r.id, func(t *testing.T) {
-			id := s.sub(r)
-			before := s.rawRecord(id)
-			called := false
-			_, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, id, func(*sql.Tx, domain.BillingFailure) error { called = true; return nil })
-			if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "billing_not_failing" {
-				t.Fatalf("err = %v (code %q), want InvalidState billing_not_failing", err, errs.Code(err))
-			}
-			if called {
-				t.Fatal("the hook ran with nothing cleared — an audit row would be written for a no-op")
-			}
-			if got := s.rawRecord(id); got != before {
-				t.Fatalf("columns changed: %s → %s", before, got)
-			}
-		})
-	}
-
-	t.Run("missing subscription", func(t *testing.T) {
-		_, err := s.store.ClearBillingFailure(s.ctx, s.tenantID, "sub_clr_nope", nil)
-		if !errors.Is(err, errs.ErrNotFound) {
-			t.Fatalf("err = %v, want ErrNotFound", err)
-		}
-	})
-}
-
 // TestList_BillingFailingFilter: GET /v1/subscriptions?billing=failing returns
-// exactly the subscriptions with a live record, retrying and parked, and its
-// total counts the same set. Rows that only look like failures are left out: a
+// exactly the subscriptions with a live record, and its total
+// counts the same set. Rows that only look like failures are left out: a
 // record for a due instant the row no longer has, and the columns a canceled
 // subscription keeps as evidence. GET /v1/customers?billing=failing, the list
 // Home's count opens, returns those subscriptions' customers.
 func TestList_BillingFailingFilter(t *testing.T) {
 	s := newBFSeed(t, "list")
 	due := s.now.Add(-48 * time.Hour)
-	next := s.now.Add(time.Hour)
 	s.sub(bfRow{id: "sub_ls_healthy", periodEnd: due})
-	s.sub(bfRow{id: "sub_ls_retrying", periodEnd: due, failedFor: &due, count: 2, nextAttempt: &next})
-	s.sub(bfRow{id: "sub_ls_parked", periodEnd: due, failedFor: &due, count: 8})
-	s.sub(bfRow{id: "sub_ls_stale", periodEnd: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour)), count: 8})
-	s.sub(bfRow{id: "sub_ls_canceled", status: "canceled", periodEnd: due, failedFor: &due, count: 8})
+	s.sub(bfRow{id: "sub_ls_failing_2", periodEnd: due, failedFor: &due})
+	s.sub(bfRow{id: "sub_ls_failing_1", periodEnd: due, failedFor: &due})
+	s.sub(bfRow{id: "sub_ls_stale", periodEnd: due, failedFor: ptr(due.Add(-30 * 24 * time.Hour))})
+	s.sub(bfRow{id: "sub_ls_canceled", status: "canceled", periodEnd: due, failedFor: &due})
 
 	subs, total, err := s.store.List(s.ctx, subscription.ListFilter{
 		TenantID: s.tenantID, Billing: subscription.ListBillingFailing, Sort: "display_name", SortDir: "asc",
@@ -308,8 +156,8 @@ func TestList_BillingFailingFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if got := ids(subs); total != 2 || len(got) != 2 || got[0] != "sub_ls_parked" || got[1] != "sub_ls_retrying" {
-		t.Fatalf("billing=failing returned %v (total %d), want [sub_ls_parked sub_ls_retrying] and 2", got, total)
+	if got := ids(subs); total != 2 || len(got) != 2 || got[0] != "sub_ls_failing_1" || got[1] != "sub_ls_failing_2" {
+		t.Fatalf("billing=failing returned %v (total %d), want [sub_ls_failing_1 sub_ls_failing_2] and 2", got, total)
 	}
 	for _, sub := range subs {
 		if sub.BillingFailure == nil {
@@ -331,7 +179,7 @@ func TestList_BillingFailingFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("customer list: %v", err)
 	}
-	if total != 2 || len(custs) != 2 || custs[0].ID != "cus_sub_ls_parked" || custs[1].ID != "cus_sub_ls_retrying" {
-		t.Fatalf("customers billing=failing returned %v (total %d), want cus_sub_ls_parked and cus_sub_ls_retrying", custs, total)
+	if total != 2 || len(custs) != 2 || custs[0].ID != "cus_sub_ls_failing_1" || custs[1].ID != "cus_sub_ls_failing_2" {
+		t.Fatalf("customers billing=failing returned %v (total %d), want cus_sub_ls_failing_1 and cus_sub_ls_failing_2", custs, total)
 	}
 }

@@ -235,25 +235,21 @@ type SubscriptionReader interface {
 	// tenant in ctx's livemode, for the scheduled run (the scheduler calls it
 	// once per livemode). Only the billing leader's tick can call it: it
 	// needs the billing leader's lease (leader.Fence). exclude is the ids the
-	// run (drainDue) already tried. It takes two instants:
-	//   - now: a subscription with a saved billing failure is skipped while
-	//     it is parked (out of attempts) or its next attempt is after now
-	//     (ADR-119);
-	//   - dueBy: now less the invoice grace (INVOICE_GRACE_PERIOD, ADR-120);
-	//     a subscription is due once its period end is at or before dueBy,
-	//     the same instant billSubscription checks.
-	GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
+	// run (drainDue) already tried. dueBy is the run's start less the invoice
+	// grace (INVOICE_GRACE_PERIOD, ADR-120): a subscription is due once its
+	// period end is at or before dueBy, the same instant billSubscription
+	// checks.
+	GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
 	// GetDueBillingForTenant is GetDueBilling for one tenant, for the
 	// operator's run (POST /v1/billing/run). It runs under the tenant's RLS
-	// scope, so it never returns another tenant's subscriptions. now and
-	// dueBy are as for GetDueBilling: now is what a saved billing failure's
-	// next attempt is compared with, and dueBy is now less the invoice grace.
-	GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
+	// scope, so it never returns another tenant's subscriptions. dueBy is as
+	// for GetDueBilling.
+	GetDueBillingForTenant(ctx context.Context, tenantID string, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
 	// RecordBillingFailure saves one counted billing failure on a
 	// subscription (ADR-119) and reports whether a row was written. Zero rows
-	// is normal: the due instant moved, or another run counted this attempt.
-	// It writes only the five billing_* columns.
+	// is normal: the due instant moved. It writes only the three billing_*
+	// columns.
 	RecordBillingFailure(ctx context.Context, tenantID, id string, f subscription.BillingFailureWrite) (bool, error)
 	// WithTenantTx runs fn in one tenant-scoped transaction, committed when
 	// fn returns nil: the period close's transaction (ADR-115). The
@@ -450,7 +446,7 @@ func (e *Engine) SetInvoiceEmailer(m InvoiceEmailer) {
 // as soon as it is due.
 //
 // Other period closes do not wait. An operator acting on one subscription
-// (a cancel, or retry billing) closes the ended period now.
+// (a plan's end or move) closes the ended period now.
 func (e *Engine) SetInvoiceGrace(d time.Duration) {
 	e.invoiceGrace = d
 }
@@ -661,12 +657,9 @@ func (e *Engine) untaxedUsage(ctx context.Context, tenantID string, lineItems []
 // (a period close or a cancel) committed its period first, or a from_now
 // price write on its plan committed.
 //
-// The drain does not bill a sub twice in one run, so it reports the sub. It is
-// saved as a failure that counts toward the sub's attempts (ADR-119), so the
-// retry comes after the first wait in billRetryWaits, not on the next run. A
-// real race costs that one 15 minute wait, and the next clean bill voids the
-// record. A sub that makes no progress on any attempt is parked: no run
-// attempts it again until an operator retries it or its due work changes.
+// The drain does not bill a sub twice in one run, so it reports the sub and
+// saves the failure (ADR-119). The next run tries it again, and a clean bill
+// then voids the record.
 var errStillDue = refuse(refusalNoProgress, errors.New("still due after a clean billing attempt: the subscription changed concurrently or made no progress"))
 
 // dueFetch returns up to limit due subscriptions, oldest first, leaving out
@@ -682,12 +675,9 @@ type dueFetch func(ctx context.Context, exclude []string, limit int) ([]domain.S
 // it. Otherwise a sub that keeps failing stays first in the oldest-first
 // order and comes back on every page, and the subs behind it wait.
 //
-// A failed attempt is also saved on the subscription (attemptSub, ADR-119).
-// fetch's due query (GetDueBilling, GetDueBillingForTenant) then skips it
-// until its next attempt is due, or, once it is parked (out of attempts),
-// until an operator retries it or its due work changes. The exclude list
-// still covers the failures that are not saved: an interrupted run, a
-// transient database error, a failed save.
+// A failed attempt is also saved on the subscription (attemptSub, ADR-119),
+// for the operator to read. The next run tries it again. One that waits on a
+// lock can use its 5 minutes (rowBudget) in every scheduled run.
 //
 // The loop ends because every sub on a page is either attempted for the
 // first time or put in exclude. A new branch must do one of the two, or the
@@ -763,14 +753,6 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 				n, err = e.attemptSub(rowCtx, sub, e.invoiceGrace, limit, logArgs...)
 			}()
 			generated += n
-			if errors.Is(err, errBillingGated) {
-				// Leave the sub out of the rest of the run, without a failure:
-				// its saved billing failure is still waiting or parked (out of
-				// attempts), so nothing was attempted. If that record is cleared while this
-				// run is still draining, the next run attempts it.
-				exclude = append(exclude, sub.ID)
-				continue
-			}
 			if err != nil {
 				exclude = append(exclude, sub.ID)
 				failures = append(failures, SubBillError{SubscriptionID: sub.ID, Err: err})
@@ -818,10 +800,8 @@ func (e SubBillError) Unwrap() error { return e.Err }
 // tenant, is for the scheduler's tick only: its due query (GetDueBilling)
 // needs the billing leader's lease.
 //
-// A failing sub is handled as in the scheduler's run (ADR-119): a sub waiting
-// for its next attempt, or parked (out of attempts), is skipped, and a failed
-// attempt is saved and counted. So a scripted run cannot use up a sub's
-// attempts. To retry one sub, use POST /v1/subscriptions/{id}/retry-billing.
+// A failed attempt is saved as in the scheduler's run (ADR-119), and either
+// run tries the sub again.
 //
 // It also waits for the invoice grace, as the scheduler's run does
 // (ADR-120). Without the wait, one call would close every period still
@@ -837,10 +817,9 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 
 	// Anchor the whole run at one instant so a sub billed early can't re-qualify
 	// under a later "now" within the same call.
-	now := e.clock.Now(ctx)
-	dueBy := now.Add(-e.invoiceGrace)
+	dueBy := e.clock.Now(ctx).Add(-e.invoiceGrace)
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
-		return e.subs.GetDueBillingForTenant(ctx, tenantID, now, dueBy, exclude, limit)
+		return e.subs.GetDueBillingForTenant(ctx, tenantID, dueBy, exclude, limit)
 	}
 	generated, failures := e.drainDue(ctx, batchSize, fetch, nil, rowBudget, "run", "manual")
 
@@ -853,14 +832,9 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 // after page of batchSize subs in one tick; one page per tick would leave a
 // busy billing day's subs waiting days for their invoices.
 //
-// "Due" leaves out a sub whose billing is failing and is either waiting for
-// its next attempt or parked (out of attempts; ADR-119). Those are counted by
-// hardcount_billing_failing_subscriptions, not attempted here.
-//
-// "Due" also waits for the invoice grace (ADR-120): a period is closed once
-// INVOICE_GRACE_PERIOD has passed after its end, so usage that arrives in
-// that time is on its invoice. A failing sub's next attempt is still
-// compared with now, not with now less the grace.
+// "Due" includes a sub whose last attempt failed (ADR-119). A period is due
+// once INVOICE_GRACE_PERIOD has passed after its end, so usage that arrives in
+// that time is on its invoice (ADR-120).
 //
 // onPage runs after each page; the scheduler passes its liveness stamp.
 // Returns the invoices generated and the per-sub errors.
@@ -878,10 +852,9 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), lim
 	// Read now once for the whole run, as RunCycleForTenant does, and give it
 	// to every due query: a sub that falls due a few minutes into a long
 	// drain waits for the next tick instead of extending this one.
-	now := e.clock.Now(ctx)
-	dueBy := now.Add(-e.invoiceGrace)
+	dueBy := e.clock.Now(ctx).Add(-e.invoiceGrace)
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
-		return e.subs.GetDueBilling(ctx, now, dueBy, exclude, limit)
+		return e.subs.GetDueBilling(ctx, dueBy, exclude, limit)
 	}
 	generated, failures := e.drainDue(ctx, batchSize, fetch, onPage, limit, "run", "scheduled")
 
@@ -1000,15 +973,6 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 	// instead of looping until the per-sub cap.
 	if closed != nil && (sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.After(*closed)) {
 		return periodPass{done: true}, nil
-	}
-
-	// Decline the attempt (errBillingGated) when the row's saved billing
-	// failure is waiting for its next attempt or parked, with no attempts left
-	// (ADR-119). The due queries already skip such a sub, but its page may have
-	// been fetched before another run saved the failure; without this check that
-	// stale page would attempt it before the wait ends.
-	if bf := sub.BillingFailure; bf != nil && (bf.NextAttemptAt == nil || bf.NextAttemptAt.After(e.clock.Now(ctx))) {
-		return pass, errBillingGated
 	}
 
 	// Stop when sub is caught up: its period end is unset, or later than the
@@ -1259,8 +1223,8 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// it was bought (untaxedUsage).
 	if err := e.untaxedUsage(ctx, sub.TenantID, lineItems); err != nil {
 		// Return the error before anything is written: no invoice, and the
-		// period does not advance. The run saves the failure and retries
-		// after a wait (ADR-119).
+		// period does not advance. The run saves the failure, and the
+		// next run tries again (ADR-119).
 		return false, fmt.Errorf("price usage invoice: %w", err)
 	}
 
@@ -1502,7 +1466,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// when it writes.
 	if !canceledAt.Before(periodEnd) {
 		return finalOnCancel{}, errs.InvalidState(
-			"this subscription has a billing period that ended and is not invoiced yet; retry billing for this subscription, then try again").
+			"this subscription has a billing period that ended and is not invoiced yet; if the subscription has a billing_failure, fix what it says, then try again").
 			WithCode("unbilled_period")
 	}
 

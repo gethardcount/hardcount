@@ -1,24 +1,21 @@
 # ADR-119: A billing failure is saved on the subscription, keyed to the due instant
 
 **Date:** 2026-10-12
-**Status:** Accepted (amended 2026-11-25: the due instant is `next_billing_at`, see the [amendment](#amendment-2026-11-25-the-due-instant-is-next_billing_at); amended 2026-12-01: a period's close has five minutes, see the [amendment](#amendment-2026-12-01-a-periods-close-has-five-minutes); amended 2026-12-13: the due instant is the period end, see the [amendment](#amendment-2026-12-13-the-due-instant-is-the-period-end))
+**Status:** Accepted (amended 2026-11-25: the due instant is `next_billing_at`, see the [amendment](#amendment-2026-11-25-the-due-instant-is-next_billing_at); amended 2026-12-01: a period's close has five minutes, see the [amendment](#amendment-2026-12-01-a-periods-close-has-five-minutes); amended 2026-12-13: the due instant is the period end, see the [amendment](#amendment-2026-12-13-the-due-instant-is-the-period-end); amended 2026-12-23: every run tries again, see the [amendment](#amendment-2026-12-23-every-run-tries-again))
 
 ## Summary
 
-When the billing run fails to bill a subscription, the failure is now saved on
-the subscription row. The next attempts wait on a fixed ladder, and after eight
-failed attempts the subscription is parked until an operator retries it.
+When the billing run fails to bill a subscription, why and when are saved on
+the subscription row. Every billing run tries it again (Amendment 2026-12-23;
+before that, attempts waited on a ladder and stopped after eight).
 
 The saved record is tied to the piece of work that failed: it stores the
 instant that work became due, and it counts only while the subscription is
 still due at that same instant. When the work is done or goes away, the due
 instant changes and the record stops counting. Nothing has to clear it.
 
-An interrupted run or a lost database connection is not counted and saves
-nothing. A period that runs out of its 5 minutes is counted (Amendment
-2026-12-01). `POST /v1/subscriptions/{id}/retry-billing` clears the record, writes
-an audit row, and bills at once. Its 200 response says which of three things
-happened: billed, failed again, or not completed and still due.
+An interrupted run or a lost database connection saves nothing. A period that
+runs out of its 5 minutes is saved (Amendment 2026-12-01).
 
 ## Context
 
@@ -353,3 +350,31 @@ on with the next subscription.
 `domain.SubscriptionDueInstantSQL`, both due scans, the gauges and the
 `billing_failed_for` column comment. On an active row the two always held
 the same instant, so a record saved before the upgrade still matches.
+
+## Amendment 2026-12-23: every run tries again
+
+**The waits, the parking and `retry-billing` are removed.** Every billing run
+tries a failing subscription again, the scheduler's and the operator's. The
+record keeps three columns: `billing_failed_for`, `billing_failed_at` and
+`billing_last_error`. Migration 00325 drops the attempt count and the next
+attempt.
+
+**Why.** The waits kept a failing subscription from being tried after its
+cause was fixed, so they needed a way around them: the route, its button, its
+three answers and a loop in the runbook. A move or end of the plan was refused
+until someone retried. The reason on the customer page and on Home, and the
+metric, are what let an operator act, and they stay.
+
+**What it costs.**
+
+- A subscription whose bill waits on a lock can take 5 minutes in every run,
+  where it took them eight times in four days.
+- A subscription whose billing panics ends every tick as panicked, once the
+  tick has billed the others.
+- Two runs that fail the same work at once both save it. The later reason
+  stands.
+
+**What stays.** The key on the due instant and the predicate; what is saved
+and what is not; one bad subscription never stops the others; `BillDueNow`,
+the attempt behind a plan's move or end, which now runs whether or not the
+last one failed.

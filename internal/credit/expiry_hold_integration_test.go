@@ -18,9 +18,8 @@ import (
 // while a draw that can still use it is owed. A grant applies to a period's
 // invoice when the period ends before the grant expires (Stripe: "The
 // invoice's period_end occurs before the credit grant's expires_at time").
-// The real trigger is a close that fails on billing day and waits on the
-// ADR-119 retry ladder while the grant passes expires_at; retiring the grant
-// then leaves the customer owing usage the grant should have paid.
+// The real trigger is a close that fails on billing day and is billed after
+// the grant passes expires_at (ADR-119); retiring the grant then leaves the customer owing usage the grant should have paid.
 
 // bypassExec runs one statement as the table owner in the test-mode
 // partition: the fixture writes production has no single writer for.
@@ -76,14 +75,11 @@ func setPeriodEnd(t *testing.T, db *postgres.DB, ctx context.Context, subID stri
 	bypassExec(t, db, ctx, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, end, subID)
 }
 
-// recordFailure saves a counted billing failure on the close due at due, with
-// the next attempt 15 minutes out: the first rung of the ADR-119 ladder.
+// recordFailure saves a billing failure on the close due at due.
 func recordFailure(t *testing.T, db *postgres.DB, ctx context.Context, tenantID, subID string, due, now time.Time) {
 	t.Helper()
-	next := now.Add(15 * time.Minute)
 	ok, err := subscription.NewPostgresStore(db).RecordBillingFailure(ctx, tenantID, subID, subscription.BillingFailureWrite{
-		DueSeen: due, ObservedAttempts: 0, Attempts: 1, FailedAt: now,
-		NextAttemptAt: &next, LastError: "plan lookup refused (test)",
+		DueSeen: due, FailedAt: now, LastError: "plan lookup refused (test)",
 	})
 	if err != nil || !ok {
 		t.Fatalf("record billing failure on %s: recorded=%v err=%v", subID, ok, err)
@@ -128,7 +124,7 @@ func seedPeriodInvoice(t *testing.T, ctx context.Context, store *invoice.Postgre
 }
 
 // TestExpireCredits_HoldsAGrantWhileAFailedCloseIsOwed: billing day was 30
-// hours ago, the close failed and waits on the retry ladder, and the
+// hours ago, the close failed and is still owed, and the
 // customer's grant expired two hours after the period ended. The sweep must
 // not retire it: the close, when it succeeds, draws on credit that was live
 // at the period end. A canceled subscription owes nothing. Once the close has

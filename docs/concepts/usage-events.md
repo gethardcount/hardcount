@@ -127,12 +127,9 @@ To charge for it, pick one of two ways:
 The same two ways charge usage answered `outside_subscription`, such as
 usage from before the customer's plan started.
 
-A few actions close an ended period at once, without waiting for the grace
-period. To close a period is to make its invoice. These actions are:
-
-- a move or end of the customer's plan, and an archive;
-- a call to `POST /v1/subscriptions/{id}/retry-billing`, which retries a
-  subscription whose billing failed.
+A move or end of the customer's plan, and an archive, close an ended period
+at once, without waiting for the grace period. To close a period is to make
+its invoice.
 
 More: [Invoice timing and late usage](../ops/runbook/invoice-timing-late-usage.md).
 
