@@ -773,7 +773,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // the top-up on the create's transaction, so the top-up's own calculation
 // can be found later.
 //
-// Payment terms do not apply: nothing is owed until it is paid, so it is stored with none.
+// Payment terms do not apply: nothing is owed until it is paid, so it is
+// stored with none.
 func (s *Service) createTopup(ctx context.Context, tenantID string, input CreateInput, ts domain.TenantSettings, billingLoc *time.Location, periodStart, periodEnd time.Time, line domain.InvoiceLineItem) (domain.Invoice, error) {
 	line.CreditValidDays = ts.TopupCreditValidDays
 	if s.topupTaxer == nil {

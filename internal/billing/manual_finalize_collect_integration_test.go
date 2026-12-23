@@ -40,9 +40,9 @@ func (c *amountCharger) ChargeInvoice(_ context.Context, _ string, inv domain.In
 // TestManualFinalize_CollectsThroughTheEngine_E2E drives the operator's
 // POST /invoices/{id}/finalize end to end against Postgres, with the real
 // billing engine wired as the handler's collector the way the router wires it.
-// It proves the request collects through the one collector: a $0 invoice comes
-// back paid, and a credit-holding customer's card is charged the whole amount
-// with their credit left alone, as credit pays only a usage invoice (ADR-088's
+// It proves the request collects through the one collector:
+// a credit-holding customer's card is charged the whole amount with their
+// credit left alone, as credit pays only a usage invoice (ADR-088's
 // 2026-12-09 amendment).
 //
 // Mutation: send every invoice to collectFromCredit in collectOne;

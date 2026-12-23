@@ -112,8 +112,8 @@ func (i Invoice) PaymentInFlight() bool {
 // OperatorComposed reports whether an operator made the invoice (POST
 // /v1/invoices), not billing for a subscription. BillingReasonManual is the
 // stamp Create writes; an empty reason is a draft written before the stamp
-// existed, and counts as an operator's too. An operator's draft takes lines
-// and computes its tax at finalize, and its lines keep the amounts entered.
+// existed, and counts as an operator's too. An operator's draft
+// computes its tax at finalize, and its lines keep the amounts entered.
 func (i Invoice) OperatorComposed() bool {
 	return i.BillingReason == "" || i.BillingReason == BillingReasonManual
 }
@@ -368,9 +368,9 @@ type Invoice struct {
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
 	// TaxInclusive is whether the invoice's prices include tax. A subscription
 	// invoice records the setting its lines were priced under; a manual
-	// invoice records the setting at create. The one INSERT writes it and nothing updates it after. Finalize
-	// computes the invoice's tax in these terms. Read-only on
-	// the API, and in the invoice and payment webhooks.
+	// invoice records the setting at create. Nothing updates it after.
+	// Finalize computes the invoice's tax in these terms. Read-only on the
+	// API, and in the invoice and payment webhooks.
 	TaxInclusive bool `json:"tax_inclusive"`
 
 	// The PaymentAnomaly* fields are the durable marker of an anomaly on the

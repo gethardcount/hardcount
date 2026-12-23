@@ -86,7 +86,7 @@ function taxTerms(taxInclusive: boolean): string {
   return taxInclusive ? 'Prices include tax' : 'Prices exclude tax'
 }
 
-// showTaxTerms: on a draft, where lines are still added, and on any invoice
+// showTaxTerms: on a draft, whose tax is not worked out yet, and on any invoice
 // whose summary shows a tax row (tax charged, reverse charge, or exempt): the
 // same conditions as those rows. An invoice that charges no tax, such as one
 // of an account on the default manual 0%, leaves it out.

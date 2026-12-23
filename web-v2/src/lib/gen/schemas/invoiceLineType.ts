@@ -14,10 +14,10 @@
 
 /**
  * What an invoice line charges for. `base_fee`: a flat fee for the
- * period, on an invoice an earlier release made, or a line you add.
+ * period, on an invoice an earlier release made.
  * `usage`: metered usage, priced by a plan price.
- * `add_on`: any other charge, such as a line of an invoice you create (the
- * default for those).
+ * `add_on`: any other charge, such as every line of an invoice
+ * you create.
  */
 export type InvoiceLineType = typeof InvoiceLineType[keyof typeof InvoiceLineType];
 

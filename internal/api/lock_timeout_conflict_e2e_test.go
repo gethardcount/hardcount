@@ -25,8 +25,8 @@ import (
 //
 // These routes are the request-path takers of the customer-rules lock:
 // customer update, billing profile and the customer plan move and end. A
-// second session holds that lock. Manual invoice create (a bare header, and
-// with lines) waits for the account's invoice-number row, which it takes in
+// second session holds that lock. Manual invoice create
+// waits for the account's invoice-number row, which it takes in
 // its one transaction.
 //
 // The server runs on a pool whose role has lock_timeout = 300ms, as an

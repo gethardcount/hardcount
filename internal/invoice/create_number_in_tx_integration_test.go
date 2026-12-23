@@ -161,9 +161,9 @@ func TestCreate_TwoAtOnceTakeConsecutiveNumbers(t *testing.T) {
 }
 
 // createTwoAtOnce runs two manual creates that overlap and returns both.
-// Create A, a bare header, pauses inside its transaction after it has taken
+// Create A pauses inside its transaction after it has taken
 // its number (its in-transaction audit emission blocks), so it holds the
-// tenant's number row. Create B, with a line, then starts, and the test waits
+// tenant's number row. Create B then starts, and the test waits
 // until pg_stat_activity shows B's number statement blocked by A's backend:
 // the two really overlap. Released, A commits and B goes on. Either create
 // failing fails the test, so a deadlock loser (SQLSTATE 40P01) fails it.

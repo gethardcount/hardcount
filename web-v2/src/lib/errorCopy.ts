@@ -201,7 +201,7 @@ export function errorToast(err: unknown, title?: string): ErrorToast {
     }
     return { show, tone: 'warning', title: NO_ANSWER_TITLE, description: NO_ANSWER_MESSAGE, copyId }
   }
-  // A caller title like "Failed to add line item" would say it failed.
+  // A caller title like "Failed to finalize" would say it failed.
   if (firstTryUnanswered(err)) return { show, tone: 'warning', title: UNANSWERED_TITLE, description: body, copyId }
   if (!title) return { show, tone: 'error', title: body, copyId }
   return { show, tone: 'error', title, description: body, copyId }

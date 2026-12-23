@@ -32,7 +32,7 @@ func TestPostgresLineItem_TaxabilityReasonRoundTrip(t *testing.T) {
 	// prove the column doesn't collapse them onto a single value, and to
 	// cover the cases that drive different PDF legends (customer_exempt
 	// triggers the exemption legend; standard_rated and not_collecting
-	// don't, which the dashboard relies on). CreateWithLineItems writes them,
+	// don't, which the dashboard relies on). The create writes them,
 	// as billing writes taxed lines.
 	want := []string{"customer_exempt", "standard_rated", "not_collecting"}
 	var lines []domain.InvoiceLineItem
@@ -82,7 +82,7 @@ func TestPostgresLineItem_QuantityDecimalRoundTrip(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	tenantID := testutil.CreateTestTenant(t, db, "QtyDecimal RoundTrip")
 
-	// CreateWithLineItems writes the line, as billing writes usage lines.
+	// The create writes the line, as billing writes usage lines.
 	qty := decimal.RequireFromString("1.5")
 	inv := seedDraftInvoiceWithLines(t, db, tenantID, []domain.InvoiceLineItem{{
 		LineType:         domain.LineTypeUsage,

@@ -33,9 +33,8 @@ async function creditBalance(customerId: string): Promise<number> {
 // its way back to the browser, as when a slow request outlasts the browser's
 // wait. serverStatus is what the server answered. keys
 // is the Idempotency-Key of each POST to the path from then on, the dropped
-// one first. With `hold`, the dropped request waits for it before it goes to
-// the server, so the test can act while the request is still out.
-async function dropNextAnswer(page: Page, pathname: string, hold?: Promise<void>) {
+// one first.
+async function dropNextAnswer(page: Page, pathname: string) {
   let settle!: (status: number) => void
   const serverStatus = new Promise<number>(resolve => { settle = resolve })
   const keys: (string | undefined)[] = []
@@ -45,7 +44,6 @@ async function dropNextAnswer(page: Page, pathname: string, hold?: Promise<void>
     keys.push(route.request().headers()['idempotency-key'])
     if (dropped) return route.fallback()
     dropped = true
-    await hold
     // route.fetch sends the request from outside the page, without the
     // Sec-Fetch-Site header Chrome adds. The server's CSRF check would then
     // look up the Origin in its allowed list, empty on the test server, and
@@ -94,7 +92,7 @@ async function invoicePaidPartlyByCredit(creditCents: number) {
   return { customer: billed.customer, invoice }
 }
 
-test('a one-off invoice: save a draft from the customer page, add a line, finalize; Save & send finalizes even without email', async ({ page }) => {
+test('a one-off invoice: save a draft from the customer page, finalize; Save & send finalizes even without email', async ({ page }) => {
   const customer = await createCustomer()
   const id = uniq()
   await page.goto(`/customers/${customer.id}`)

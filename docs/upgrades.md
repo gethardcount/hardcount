@@ -176,8 +176,8 @@ the same money.
 
 ### Invoices you create
 
-These matter only if your code calls the API. The dashboard already does all
-of it.
+The three points below matter only if your code calls the API: the dashboard
+already does all of it. Run the queries after them in either case.
 
 - **`POST /v1/invoices` needs `line_items`,** at least one, and an invoice's
   lines no longer change after it is made.
@@ -189,7 +189,8 @@ of it.
   stored keep their type.
 - **These response fields are gone:** `recovery_warning` on an invoice,
   `doc_url` in `attention`, and `metadata` on a line. The last two were always
-  absent.
+  absent. The error codes `invoice_lines_changed` and `invoice_not_manual`,
+  which only the removed route and its race gave, are gone too.
 
 A draft made with no lines can no longer be finalized. Void it. This lists
 them, as the database owner:
@@ -205,8 +206,10 @@ Two notices on an invoice are gone, and both need rows an old release wrote.
 Run these the same way. No rows means there is nothing to do.
 
 An open invoice the automatic charge does not take. Use **Collect payment** on
-it, or record its payment. The list also names a finalized invoice for $0,
-which **Collect payment** marks paid:
+it, or record its payment. The list also names a finalized invoice for $0.
+Send `POST /v1/invoices/{id}/collect` for it, which marks it paid: the
+dashboard has no button for that, and until you do, each billing run logs an
+error for it or its customer is emailed an invoice for nothing.
 
 ```sql
 SET app.bypass_rls = 'on';

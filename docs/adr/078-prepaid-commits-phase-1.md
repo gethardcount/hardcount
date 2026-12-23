@@ -1,6 +1,6 @@
 # ADR-078: Prepaid commits + drawdown, phase 1
 
-**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23, 2026-11-24, 2026-12-09, 2026-12-10 and 2026-12-16; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
+**Status:** Accepted (2026-07-05; amended 2026-08-04, 2026-10-19, 2026-11-23, 2026-11-24, 2026-12-09, 2026-12-10, 2026-12-16 and 2026-12-23: an invoice's lines are sent when it is created, and `POST /v1/invoices/{id}/line-items` is removed; supplemented by [ADR-080](080-paid-commit-cn-relief.md) on 2026-07-06)
 **Context:** `docs/dev/design/prepaid-commits.md` (the locked design — peer-swept
 across Metronome/Lago/Stripe/AI-infra with adversarial quote-verification,
 then a 6-lens adversarial design panel; this ADR records the decisions, the
