@@ -56,10 +56,10 @@ func TestList_SearchMatchesTheCustomer(t *testing.T) {
 	seedInv := func(id, tenant, custID string) {
 		mustExec(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number,
 			status, payment_status, currency,
-			subtotal_cents, total_amount_cents, amount_due_cents, tax_status,
+			subtotal_cents, total_amount_cents, amount_due_cents,
 			billing_period_start, billing_period_end, created_at, updated_at)
 		VALUES ($1, $2, $3, $1, 'finalized', 'pending', 'USD',
-			2500, 2500, 2500, 'ok', now(), now(), now(), now())`, id, tenant, custID)
+			2500, 2500, 2500, now(), now(), now(), now())`, id, tenant, custID)
 	}
 	seedInv("SRCH-0001", tenantID, "cus_srch_acme")
 	seedInv("SRCH-0002", tenantID, "cus_srch_acme")

@@ -39,8 +39,7 @@ const collectBudget = 5 * time.Minute
 // they are collected; any other invoice tests it at asOf
 // (domain.DrawsCreditAsOfIssue).
 //
-// A draft (an operator's, or a usage draft an earlier release left) is not
-// collected: the call returns at once for an invoice that is not finalized,
+// A draft is not collected: the call returns at once for an invoice that is not finalized,
 // and taking the charge hold (ClaimAutoCollect) requires status=finalized
 // too.
 //

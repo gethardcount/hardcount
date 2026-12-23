@@ -178,15 +178,11 @@ func (m *memStore) MarkPaidOffline(ctx context.Context, tenantID, id string, pai
 	return inv, nil
 }
 
-// SettleZeroDue refuses what the real store refuses (zeroDueRefusal), with
-// a tax status of "" read as ok, as the fixtures leave it.
+// SettleZeroDue refuses what the real store refuses (zeroDueRefusal).
 func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
-	}
-	if inv.TaxStatus == "" {
-		inv.TaxStatus = domain.InvoiceTaxOK
 	}
 	if err := zeroDueRefusal(inv); err != nil {
 		return domain.Invoice{}, err
@@ -194,22 +190,16 @@ func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidA
 	return m.MarkPaid(ctx, tenantID, id, paidAt)
 }
 
-// Finalize makes the Postgres store's refusals except the status check,
-// which the service runs: an unpaid top-up, and a tax that is not ok.
-func (m *memStore) Finalize(_ context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+// Finalize refuses an invoice that is not a draft, as the Postgres store does.
+func (m *memStore) Finalize(_ context.Context, tenantID, id string, in FinalizeInput, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
-	if inv.UnpaidTopup() {
-		return domain.Invoice{}, errTopupFinalize()
+	if inv.Status != domain.InvoiceDraft {
+		return domain.Invoice{}, errNotADraft(inv.Status)
 	}
-	if op != nil {
-		inv.IssuedAt, inv.DueAt = &op.IssuedAt, &op.DueAt
-	}
-	if err := memTaxOK(inv); err != nil {
-		return domain.Invoice{}, err
-	}
+	inv.IssuedAt, inv.DueAt = &in.IssuedAt, &in.DueAt
 	inv.Status = domain.InvoiceFinalized
 	inv.AutoChargePending = inv.AutoChargePending || inv.PaymentStatus == domain.PaymentPending
 	inv.UpdatedAt = time.Now().UTC()
@@ -220,14 +210,6 @@ func (m *memStore) Finalize(_ context.Context, tenantID, id string, op *Operator
 		}
 	}
 	return m.mintToken(id), nil
-}
-
-// memTaxOK is requireTaxOK for a fixture, where "" is ok.
-func memTaxOK(inv domain.Invoice) error {
-	if inv.TaxStatus == "" {
-		return nil
-	}
-	return requireTaxOK(inv)
 }
 
 // mintToken gives a finalized invoice its hosted-page token when it has
@@ -248,16 +230,12 @@ func (m *memStore) MarkPaid(_ context.Context, tenantID, id string, paidAt time.
 		return domain.Invoice{}, errs.ErrNotFound
 	}
 	// The paid flip's guard (payRefusal): reject a draft
-	// (finalize first) and a voided invoice (terminal), and tax_status !=
-	// ok (authoritative amounts).
+	// (finalize first) and a voided invoice (terminal).
 	switch inv.Status {
 	case domain.InvoiceFinalized, domain.InvoiceUncollectible, domain.InvoicePaid:
 		// ok
 	default:
 		return domain.Invoice{}, errs.InvalidState("cannot mark invoice paid from status " + string(inv.Status))
-	}
-	if inv.TaxStatus != "" && inv.TaxStatus != domain.InvoiceTaxOK {
-		return domain.Invoice{}, errs.InvalidState("cannot mark invoice paid with tax_status=" + string(inv.TaxStatus))
 	}
 	inv.AutoChargePending = false // mirrors markPaidTx
 	inv.Status = domain.InvoicePaid
@@ -297,7 +275,7 @@ func (m *memStore) ListPendingTaxCommit(_ context.Context, batch int, _ bool) ([
 	}
 	var out []domain.Invoice
 	for _, inv := range m.invoices {
-		if inv.Status != domain.InvoiceFinalized || inv.TaxStatus != domain.InvoiceTaxOK || taxWorkDeferred(inv) {
+		if inv.Status != domain.InvoiceFinalized || taxWorkDeferred(inv) {
 			continue
 		}
 		if inv.TaxProvider != "stripe_tax" || inv.TaxCalculationID == "" || inv.TaxTransactionID != "" {
@@ -1135,7 +1113,7 @@ func TestRetryPendingTaxCommit(t *testing.T) {
 	store.invoices["orphan"] = domain.Invoice{
 		ID: "orphan", TenantID: "t1", Status: domain.InvoiceFinalized,
 		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax",
+			TaxProvider:      "stripe_tax",
 			TaxCalculationID: "taxcalc_1",
 		},
 		TaxTransactionID: "",
@@ -1144,7 +1122,7 @@ func TestRetryPendingTaxCommit(t *testing.T) {
 	store.invoices["committed"] = domain.Invoice{
 		ID: "committed", TenantID: "t1", Status: domain.InvoiceFinalized,
 		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax",
+			TaxProvider:      "stripe_tax",
 			TaxCalculationID: "taxcalc_2",
 		},
 		TaxTransactionID: "tx_2",
@@ -1153,7 +1131,7 @@ func TestRetryPendingTaxCommit(t *testing.T) {
 	store.invoices["manual"] = domain.Invoice{
 		ID: "manual", TenantID: "t1", Status: domain.InvoiceFinalized,
 		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK, TaxProvider: "manual",
+			TaxProvider: "manual",
 		},
 	}
 
@@ -1179,7 +1157,7 @@ func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	svc.SetTaxCommitter(committer)
 	for _, id := range []string{"orphan_1", "orphan_2"} {
 		store.invoices[id] = domain.Invoice{ID: id, TenantID: "t1", Status: domain.InvoiceFinalized,
-			TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id}}
+			TaxFacts: domain.TaxFacts{TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id}}
 	}
 	if _, errs := svc.RetryPendingTaxCommit(postgres.WithLivemode(context.Background(), true), 50); len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)

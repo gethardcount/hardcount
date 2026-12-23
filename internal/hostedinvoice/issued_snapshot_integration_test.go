@@ -68,7 +68,6 @@ func TestHostedView_IssuedInvoiceKeepsIssueTimeParties(t *testing.T) {
 		PaymentStatus: domain.PaymentPending, Currency: "EUR",
 		SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
 		BillingPeriodStart: now.Add(-24 * time.Hour), BillingPeriodEnd: now, IssuedAt: &now,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		BillingReason: domain.BillingReasonSubscriptionCycle,
 	}, nil)
 	if err != nil {

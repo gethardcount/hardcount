@@ -94,40 +94,12 @@ func TestTopup_CreateFailsWhenItsCalculationCannotBeLinked(t *testing.T) {
 	}
 }
 
-// A top-up's tax is always ok: the database refuses any other.
-func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
-	h := newTopupHarness(t, "Topup Tax Ok")
-	draft := h.topup(t)
-	tx, err := h.db.BeginTx(h.ctx, postgres.TxBypass, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer postgres.Rollback(tx)
-	_, err = tx.ExecContext(h.ctx, `UPDATE invoices SET tax_status = 'pending' WHERE id = $1`, draft.ID)
-	if err == nil || !strings.Contains(err.Error(), "invoices_topup_tax_ok") {
-		t.Fatalf("top-up set to tax pending: %v, want invoices_topup_tax_ok to refuse it", err)
-	}
-}
-
-// Only a top-up's payment issues it. The store's Finalize refuses it, with
-// op or without.
+// Only a top-up's payment issues it: the operator's Finalize refuses it.
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)
-	now := time.Now()
-	for name, finalize := range map[string]func() error{
-		"op nil": func() error {
-			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, nil, nil)
-			return err
-		},
-		"with op": func() error {
-			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now}, nil)
-			return err
-		},
-	} {
-		if err := finalize(); err == nil || !strings.Contains(err.Error(), "A top-up is issued when it is paid") {
-			t.Errorf("%s on an unpaid top-up: %v, want the top-up refusal", name, err)
-		}
+	if _, err := h.invSvc.Finalize(h.ctx, h.tenantID, draft.ID); err == nil || !strings.Contains(err.Error(), "A top-up is issued when it is paid") {
+		t.Errorf("finalize of an unpaid top-up: %v, want the top-up refusal", err)
 	}
 	got, err := h.store.Get(h.ctx, h.tenantID, draft.ID)
 	if err != nil {

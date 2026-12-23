@@ -153,9 +153,8 @@ test('payment predicates: collect, awaiting payment, in flight', () => {
   for (const status of ['voided', 'uncollectible', 'paid', 'draft']) {
     assert.equal(invoiceCanCollect({ ...open, status }), false, status)
   }
-  // An unpaid top-up whose tax is ok is the one draft a payment is taken for.
-  assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'topup', tax_status: 'ok' }), true)
-  assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'topup', tax_status: 'pending' }), false)
+  // An unpaid top-up is the one draft a payment is taken for.
+  assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'topup' }), true)
   assert.equal(invoiceCanCollect({ ...open, status: 'draft', billing_reason: 'manual' }), false)
 
   // Awaiting payment: open, nothing succeeded. An unclear charge

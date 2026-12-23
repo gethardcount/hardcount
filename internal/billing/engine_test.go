@@ -661,9 +661,9 @@ func (m *mockInvoices) SettleZeroDue(_ context.Context, _, id string, paidAt tim
 		switch {
 		case inv.Status == domain.InvoicePaid:
 			return domain.Invoice{}, errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
-		case inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 || (inv.TaxStatus != "" && inv.TaxStatus != domain.InvoiceTaxOK) ||
+		case inv.Status != domain.InvoiceFinalized || inv.AmountDueCents != 0 ||
 			(inv.PaymentStatus != domain.PaymentPending && inv.PaymentStatus != domain.PaymentFailed):
-			return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("not settled: %s, %s, %dc due, tax %s", inv.Status, inv.PaymentStatus, inv.AmountDueCents, inv.TaxStatus))
+			return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("not settled: %s, %s, %dc due", inv.Status, inv.PaymentStatus, inv.AmountDueCents))
 		}
 		m.invoices[i].Status = domain.InvoicePaid
 		m.invoices[i].PaymentStatus = domain.PaymentSucceeded
@@ -843,77 +843,6 @@ func (m *mockInvoices) SetTaxTransaction(_ context.Context, _, id, taxTransactio
 		}
 	}
 	return fmt.Errorf("not found")
-}
-
-func (m *mockInvoices) ListLineItems(_ context.Context, _, invoiceID string) ([]domain.InvoiceLineItem, error) {
-	var out []domain.InvoiceLineItem
-	for _, li := range m.lineItems {
-		if li.InvoiceID == invoiceID {
-			out = append(out, li)
-		}
-	}
-	return out, nil
-}
-
-func (m *mockInvoices) UpdateTaxAtomic(_ context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error) {
-	idx := -1
-	for i, inv := range m.invoices {
-		if inv.ID == invoiceID && inv.TenantID == tenantID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	inv := m.invoices[idx]
-	// Mirrors invoice.PostgresStore.UpdateTaxAtomic: draft is the only gate
-	// (the pending/failed rule is the engine's retry policy, and the operator
-	// finalize computes over an 'ok' draft), and it writes the same columns.
-	if inv.Status != domain.InvoiceDraft {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("invoice must be draft (current: %s)", inv.Status))
-	}
-	byID := make(map[string]domain.InvoiceLineItem, len(lineItems))
-	for _, li := range lineItems {
-		byID[li.ID] = li
-	}
-	for i, existing := range m.lineItems {
-		if existing.InvoiceID != invoiceID {
-			continue
-		}
-		if updated, ok := byID[existing.ID]; ok {
-			m.lineItems[i].AmountCents = updated.AmountCents
-			m.lineItems[i].TaxRate = updated.TaxRate
-			m.lineItems[i].TaxAmountCents = updated.TaxAmountCents
-			m.lineItems[i].TotalAmountCents = updated.TotalAmountCents
-			m.lineItems[i].TaxJurisdiction = updated.TaxJurisdiction
-			m.lineItems[i].TaxCode = updated.TaxCode
-			m.lineItems[i].TaxabilityReason = updated.TaxabilityReason
-		}
-	}
-	inv.TaxAmountCents = update.TaxAmountCents
-	inv.TaxRate = update.TaxRate
-	inv.TaxName = update.TaxName
-	inv.TaxCountry = update.TaxCountry
-	inv.TaxID = update.TaxID
-	inv.TaxProvider = update.TaxProvider
-	inv.TaxCalculationID = update.TaxCalculationID
-	inv.TaxReverseCharge = update.TaxReverseCharge
-	inv.TaxExemptReason = update.TaxExemptReason
-	inv.TaxStatus = update.TaxStatus
-	inv.TaxDeferredAt = update.TaxDeferredAt
-	inv.TaxPendingReason = update.TaxPendingReason
-	inv.TaxErrorCode = update.TaxErrorCode
-	inv.SubtotalCents = update.SubtotalCents
-	inv.DiscountCents = update.DiscountCents
-	inv.TotalAmountCents = update.TotalAmountCents
-	due := inv.TotalAmountCents - inv.AmountPaidCents - inv.CreditsAppliedCents
-	if due < 0 {
-		due = 0
-	}
-	inv.AmountDueCents = due
-	m.invoices[idx] = inv
-	return inv, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1374,8 +1303,8 @@ func TestRunCycle_UsageInvoiceCarriesNoTax(t *testing.T) {
 		t.Fatalf("invoices: got %d, want 1", len(invoices.invoices))
 	}
 	inv := invoices.invoices[0]
-	if inv.Status != domain.InvoiceFinalized || inv.TaxStatus != domain.InvoiceTaxOK || inv.TaxAmountCents != 0 || inv.TotalAmountCents != inv.SubtotalCents {
-		t.Errorf("status/tax status/tax/total = %s/%s/%d/%d, want finalized/ok/0/%d", inv.Status, inv.TaxStatus, inv.TaxAmountCents, inv.TotalAmountCents, inv.SubtotalCents)
+	if inv.Status != domain.InvoiceFinalized || inv.TaxAmountCents != 0 || inv.TotalAmountCents != inv.SubtotalCents {
+		t.Errorf("status/tax/total = %s/%d/%d, want finalized/0/%d", inv.Status, inv.TaxAmountCents, inv.TotalAmountCents, inv.SubtotalCents)
 	}
 	for _, li := range invoices.lineItems {
 		if li.TaxAmountCents != 0 || li.TotalAmountCents != li.AmountCents || li.TaxabilityReason != domain.TaxReasonPaidFromCredit {

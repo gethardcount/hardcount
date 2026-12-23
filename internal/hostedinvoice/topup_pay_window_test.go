@@ -27,7 +27,7 @@ func TestHostedTopup_PastItsPayWindow_HasNoPay(t *testing.T) {
 			fi, fc, fs := newFakeInvoices(), newFakeCustomers(), newFakeSettings()
 			inv := seedFinalized(t, fi, fc, fs, "hc_pinv_topup")
 			inv.Status, inv.BillingReason, inv.InvoiceNumber = domain.InvoiceDraft, domain.BillingReasonTopup, ""
-			inv.TaxStatus, inv.CreatedAt = domain.InvoiceTaxOK, time.Now().Add(-tc.age)
+			inv.CreatedAt = time.Now().Add(-tc.age)
 			fi.byToken["hc_pinv_topup"] = inv
 			stripe := &fakeCheckout{url: "https://checkout.stripe.com/c/cs_test_topup"}
 			r := mountRouter(newTestHandler(fi, fc, fs, stripe))

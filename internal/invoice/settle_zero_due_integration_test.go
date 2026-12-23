@@ -28,7 +28,6 @@ func TestSettleZeroDue_EachRefusalSaysWhy(t *testing.T) {
 		{"voided", "status = 'voided'", "not_payable"},
 		{"payment unknown", "payment_status = 'unknown'", "payment_in_flight"},
 		{"something due", "amount_due_cents = 100", ""},
-		{"tax not calculated", "tax_status = 'pending'", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOpenAtZeroRig(t, db, "Settle Refuses "+tc.name, domain.PaymentPending, nil)
@@ -47,8 +46,7 @@ func TestSettleZeroDue_EachRefusalSaysWhy(t *testing.T) {
 }
 
 // setInvoiceState sets the invoice's columns directly (set is SQL SET
-// clauses), to reach each refused state in one step; a finalized invoice
-// with tax pending is a state no writer reaches.
+// clauses), to reach each refused state in one step.
 func setInvoiceState(t *testing.T, db *postgres.DB, invoiceID, set string) {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), postgres.TxBypass, "")

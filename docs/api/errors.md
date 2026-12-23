@@ -197,12 +197,6 @@ first:
 | `paid_from_credit` | Collect on a usage invoice that credit does not cover, or a payment recorded on one. Credit is the only thing that pays it: the credit applied stays applied, and what is left is taken from the customer's next credit purchase | Wait for that purchase, or void it. For money the customer sent, sell them a top-up whose credit is the amount due, priced so its total with tax is what they sent, and record the payment there |
 | `card_refused` | The bank refused the saved card for good | Ask the customer for a new card |
 | `invoice_not_sendable` | You asked to email a voided invoice, or a draft that is not a top-up | Finalize the draft first, or do not send it |
-| `tax_provider_outage` | `POST /v1/invoices/{id}/finalize`: the tax provider did not answer. The invoice stays a draft, with the failure saved. | Finalize again later, with your own backoff: it goes through once the provider answers |
-| `tax_unknown` | `POST /v1/invoices/{id}/finalize`: the tax provider failed for a reason Hardcount could not tell. The invoice stays a draft, with the failure saved. | Finalize again once, later. If it answers the same, act on the message, or check the tax setup in **Settings** |
-| `tax_provider_auth` | `POST /v1/invoices/{id}/finalize`: the tax provider refused the account's key. The invoice stays a draft, with the failure saved. | Fix the Stripe key under **Settings**, then finalize again. Finalizing again alone answers the same |
-| `tax_provider_not_configured` | `POST /v1/invoices/{id}/finalize`: the tax provider in **Settings** is not set up for this mode. The invoice stays a draft, with the failure saved. | Connect Stripe for this mode, or choose another tax provider, which changes both live and test; then finalize again. Finalizing again alone answers the same |
-| `tax_customer_data_invalid` | `POST /v1/invoices/{id}/finalize`: the tax provider refused the customer's billing details. The invoice stays a draft, with the failure saved. | Fix the customer's billing details, then finalize again |
-| `tax_jurisdiction_unsupported` | `POST /v1/invoices/{id}/finalize`: the tax provider cannot tax the customer's location. The invoice stays a draft, with the failure saved. | Add a tax registration for that place in Stripe, or fix the customer's address, then finalize again |
 | `customer_currency_conflict` | A one-off invoice's currency is not the customer's billing currency | Use the customer's currency |
 | `stripe_refund_unresolved` | Retrying a credit note's refund, refunding a top-up's unused credit, or marking a refund as returned another way, while a refund made in Stripe for this invoice is not recorded yet, or is still in progress at Stripe | If it is not recorded: record it, attach it or dismiss it on the invoice. If it is in progress: wait for Stripe to settle it. Then send the request again. |
 | `payment_disputed` | Refunding a top-up's unused credit, or marking a credit note's refund returned another way, while the customer's bank disputes the payment | Answer the dispute in Stripe and wait for its outcome. For unused credit: refund it if you win. For a credit note's refund: retry it if you win, or mark it returned another way if you lose. |
@@ -246,8 +240,8 @@ the credit ledger, and report it if the state looks wrong:
 | `missing_email` | You asked to email a payment-method link to a customer with no email | Add an email |
 | `note_too_long` | That email's note is over 2,000 characters | Shorten it |
 | `invalid_state` | You asked to rotate the public link of a draft invoice | Finalize the invoice first |
-| `tax_customer_data_invalid` | A top-up, or a customer's purchase from their credit page: the tax provider refused the customer's billing details. Nothing was made. | Fix the customer's billing details, then retry. The same request unchanged answers the same. |
-| `tax_jurisdiction_unsupported` | A top-up, or a purchase from a credit page: the tax provider cannot tax the customer's location. Nothing was made. | Add a tax registration for that place in Stripe, or fix the customer's address, then retry. The same request unchanged answers the same. |
+| `tax_customer_data_invalid` | A finalize, a top-up, or a customer's purchase from their credit page: the tax provider refused the customer's billing details. Nothing was made or issued: a draft you finalize stays a draft. | Fix the customer's billing details, then retry. The same request unchanged answers the same. |
+| `tax_jurisdiction_unsupported` | A finalize, a top-up, or a purchase from a credit page: the tax provider cannot tax the customer's location. Nothing was made or issued: a draft you finalize stays a draft. | Add a tax registration for that place in Stripe, or fix the customer's address, then retry. The same request unchanged answers the same. |
 | `invalid_or_expired` | The dashboard's check of a password-reset link (`GET /v1/auth/password-reset/check`) found it unknown, expired or used. Setting the password, or accepting an invite, with a bad token answers `validation_error` with `param: token` instead. | Ask for a new link |
 
 ### 429 Too Many Requests
@@ -288,11 +282,11 @@ Each sends a `Retry-After` header with the seconds to wait.
 | `gate_unavailable` | `GET /v1/gate` holds no answer younger than 5 minutes for the customer, and the read failed or took over 2 seconds | Use the last answer you kept, and ask again after `Retry-After` (1 second) |
 | `currency_unavailable` | `POST /v1/invoices`, or a purchase from a credit page, could not read the customer's currency. No invoice was made. | Retry the same request, with the same `Idempotency-Key` if you sent one |
 | `settings_unavailable` | `POST /v1/invoices/{id}/finalize` could not read the account's time zone, which sets the due date of a draft created before invoices carried their own zone. The invoice was not finalized. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
-| `tax_provider_outage` | A top-up, or a purchase from a credit page: the tax provider did not answer. Nothing was made. | Retry the same request: it goes through once the provider answers |
-| `tax_provider_auth` | A top-up, or a purchase from a credit page: the tax provider refused the account's key. Nothing was made. | Fix the Stripe key under **Settings**, then retry. A retry alone answers the same. |
-| `tax_provider_not_configured` | A top-up, or a purchase from a credit page: the tax provider in **Settings** is not set up for this mode. Nothing was made. | Connect Stripe for this mode, or choose another tax provider, which changes both live and test; then retry. A retry alone answers the same. |
-| `tax_unknown` | A top-up, or a purchase from a credit page: the tax provider failed for a reason Hardcount could not tell. On `POST /v1/invoices`, the message has the provider's words. Nothing was made. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
-| `tax_unavailable` | A top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made. | Retry the same request |
+| `tax_provider_outage` | A finalize, a top-up, or a purchase from a credit page: the tax provider did not answer. Nothing was made or issued: a draft you finalize stays a draft. | Retry the same request: it goes through once the provider answers |
+| `tax_provider_auth` | A finalize, a top-up, or a purchase from a credit page: the tax provider refused the account's key. Nothing was made or issued: a draft you finalize stays a draft. | Fix the Stripe key under **Settings**, then retry. A retry alone answers the same. |
+| `tax_provider_not_configured` | A finalize, a top-up, or a purchase from a credit page: the tax provider in **Settings** is not set up for this mode. Nothing was made or issued: a draft you finalize stays a draft. | Connect Stripe for this mode, or choose another tax provider, which changes both live and test; then retry. A retry alone answers the same. |
+| `tax_unknown` | A finalize, a top-up, or a purchase from a credit page: the tax provider failed for a reason Hardcount could not tell. To you, the message has the provider's words; to a customer it does not. Nothing was made or issued: a draft you finalize stays a draft. | Retry once. If it answers the same, act on the message, or check the tax setup in **Settings**. |
+| `tax_unavailable` | A finalize or a top-up: Hardcount could not read the account's tax settings, or could not work out the tax. Nothing was made or issued. | Retry the same request |
 | `unbilled_usage_unavailable` | A credit note with `stripe_refund_id` on a top-up could not read the customer's usage not invoiced yet, which the note counts as credit already used. Nothing was written. | Retry the same request after `Retry-After` (1 second), with the same `Idempotency-Key` if you sent one |
 
 ### 504 Gateway Timeout
@@ -325,7 +319,7 @@ Each sends a `Retry-After` header with the seconds to wait.
   `unbilled_usage_unavailable`:** the change was not made, and a `503` is never
   stored. Send the same request with the same key.
 - **`503` `tax_provider_outage`, `tax_unknown` and `tax_unavailable`:** no
-  top-up was made. Send the same request. For `tax_provider_auth` and
+  top-up was made and no invoice was issued. Send the same request. For `tax_provider_auth` and
   `tax_provider_not_configured`, fix the tax setup first: a retry alone gets
   the same answer.
 - **`500`, `502` and `504` on a usage route:** send the same events with

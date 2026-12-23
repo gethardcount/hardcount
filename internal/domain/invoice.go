@@ -181,8 +181,8 @@ func (i Invoice) VoidedBeforeIssue() bool {
 }
 
 // OpenForPayment reports whether a payment may be taken for the invoice:
-// a finalized one, or an unpaid top-up. A top-up's tax is always ok: the
-// constraint invoices_topup_tax_ok holds it.
+// a finalized one, or an unpaid top-up, whose tax was worked out before it
+// was stored (Service.createTopup).
 func (i Invoice) OpenForPayment() bool {
 	return i.Status == InvoiceFinalized || i.UnpaidTopup()
 }
@@ -322,22 +322,6 @@ const (
 	ProviderPICanceled              = "canceled"
 )
 
-// InvoiceTaxStatus says whether an invoice's tax calculation failed and must
-// run again. ok is the normal case: a draft starts ok, and stays ok when
-// finalize's calculation succeeds, whatever the provider (none, manual or
-// stripe_tax), a $0 exempt or reverse-charge result included. pending means
-// the calculation failed; tax_error_code says why. Finalize calculates it
-// again and is refused while it still fails.
-//
-// Sending a wrong tax amount creates audit and compliance exposure, so the
-// invoice stays a draft and never silently falls back to an incorrect rate.
-type InvoiceTaxStatus string
-
-const (
-	InvoiceTaxOK      InvoiceTaxStatus = "ok"
-	InvoiceTaxPending InvoiceTaxStatus = "pending"
-)
-
 // Invoice is one bill to a customer: its totals, its status, the state of
 // its payment and its tax.
 type Invoice struct {
@@ -351,7 +335,7 @@ type Invoice struct {
 	Currency       string               `json:"currency"`
 	SubtotalCents  int64                `json:"subtotal_cents"`
 	DiscountCents  int64                `json:"discount_cents"`
-	// TaxFacts is the 13-field tax-calculation bundle. It is embedded
+	// TaxFacts is the tax-calculation bundle. It is embedded
 	// untagged, so its JSON keys sit flat on the invoice, byte for byte as
 	// the flat fields it replaced (TestInvoiceTaxFactsWireCompat pins this).
 	// tax_facts.go says why this is one shared type and not hand-copied
@@ -407,8 +391,8 @@ type Invoice struct {
 	PaymentCardLast4 string `json:"payment_card_last4,omitempty"`
 	// Attention is the one "needs operator attention" field, computed on
 	// read by classifyInvoiceAttention in internal/invoice. It is never stored. It is always
-	// derived from the durable fields above (tax_status, tax_error_code,
-	// payment_status, last_payment_error) plus due_at. It is nil when the
+	// derived from the durable fields above (payment_status,
+	// last_payment_error) plus due_at. It is nil when the
 	// invoice is healthy (terminal, or no failure mode active).
 	// docs/adr/009-invoice-attention.md has the wire-shape contract.
 	Attention           *Attention `json:"attention,omitempty"`
@@ -538,25 +522,19 @@ const (
 	LineTypeAddOn   InvoiceLineItemType = "add_on"
 )
 
-// InvoiceTaxUpdate is what UpdateTaxAtomic writes to a draft when Finalize
-// works its tax out: the new tax decision and the headline totals. Each
-// line's amount and tax stamps travel in the lineItems argument.
-//
-// An empty TaxCalculationID with TaxStatus=pending means the calculation
-// failed. The draft stays a draft, the finalize is refused, and the notice
-// shows the new error code.
-type InvoiceTaxUpdate struct {
-	// SubtotalCents and DiscountCents carry the net values read off the tax
-	// application. In tax-inclusive mode the provider carves tax out of the
-	// gross, so these are smaller than the gross the operator entered.
-	// Storing them keeps subtotal − discount + tax == gross. In exclusive
-	// mode they equal the stored header values, and the write changes
-	// nothing.
-	SubtotalCents int64
-	DiscountCents int64
-	// TaxFacts is the shared 13-field calculation bundle (see tax_facts.go).
+// InvoiceTax is the tax worked out for an operator's draft. Finalize writes it
+// in the transaction that issues the invoice.
+type InvoiceTax struct {
 	TaxFacts
-	TotalAmountCents int64
+	// SubtotalCents - DiscountCents + TaxAmountCents is TotalAmountCents. When
+	// the prices include tax, the subtotal is the prices with the tax taken out.
+	SubtotalCents, DiscountCents, TotalAmountCents int64
+	// Lines are the invoice's lines with their tax. Each keeps the amount the
+	// operator entered.
+	Lines []InvoiceLineItem
+	// Buyer is the billing profile the tax was worked out from, empty when the
+	// customer has none. The invoice prints its address and tax ID.
+	Buyer CustomerBillingProfile
 }
 
 // InvoiceLineItem is one line of an invoice: what it bills, its quantity

@@ -5,8 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/stripe/stripe-go/v82"
+
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 type nilClients struct{}

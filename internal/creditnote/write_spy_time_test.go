@@ -81,7 +81,6 @@ func spiedWrites() []spiedWrite {
 				RefundStatus: domain.RefundSucceeded, StripeRefundID: "re_made_in_stripe", RecordedFromStripe: true,
 			}
 			inv := cardInvoice()
-			inv.TaxStatus = domain.InvoiceTaxOK
 			inv.TaxTransactionID = "tax_inv_card"
 			svc := cnService(store, inv, nil)
 			rev := &instantReverser{}

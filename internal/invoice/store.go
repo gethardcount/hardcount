@@ -29,11 +29,10 @@ type Store interface {
 	// row before the flip, fn after it (such as the credit reversal), and an
 	// error from either rolls the void back. Either may be nil.
 	Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
-	// Finalize issues a draft on one transaction, with onFinalized (the
-	// finalize audit row) before the commit; an error rolls it back. For an
-	// operator's draft, op carries the new dates; a usage
-	// draft passes nil and keeps its dates. An unpaid top-up is refused.
-	Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
+	// Finalize issues an operator's draft on one transaction: in's dates and
+	// tax, and onFinalized (the finalize audit row) before the commit. An error
+	// rolls it back.
+	Finalize(ctx context.Context, tenantID, id string, in FinalizeInput, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// MarkPaidOffline marks an invoice paid for Record Offline Payment: it
 	// sets paid_out_of_band and writes no PaymentIntent, and check runs on the
 	// row under the lock and can refuse. record runs after the paid flip, in
@@ -79,9 +78,8 @@ type Store interface {
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 
 	// ListPendingTaxCommit finds finalized/paid/voided/uncollectible
-	// stripe_tax invoices with a successful calculation (tax_status=ok,
-	// tax_calculation_id set) but no persisted tax_transaction_id — the orphan
-	// state from a commit that succeeded at Stripe but failed to persist
+	// stripe_tax invoices with a calculation (tax_calculation_id set) but no
+	// persisted tax_transaction_id — the orphan state from a commit that succeeded at Stripe but failed to persist
 	// locally (incl. the case where finalize+auto-charge flipped the invoice
 	// to 'paid' before the reconciler's first scan), or from a commit that
 	// never reached Stripe. Listed until the Stripe Tax calculation expires

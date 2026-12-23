@@ -1,7 +1,7 @@
 # ADR-109: Snapshot the bill-to and supplier blocks onto issued documents
 
 **Date:** 2026-08-05
-**Status:** Accepted (amended 2026-08-05, 2026-10-14, 2026-10-22)
+**Status:** Accepted (amended 2026-08-05, 2026-10-14, 2026-10-22, 2026-12-23)
 
 ## Summary
 
@@ -469,3 +469,11 @@ issued with.
 - **Still live.** Logo, brand color and the support URL stay branding, read
   at render time. The support URL now also prints at the foot of the invoice
   and credit-note PDFs (C6).
+
+## Amendment 2026-12-23: the bill-to is the profile the tax used
+
+For an invoice an operator makes, finalize reads the billing profile once, to
+work the tax out, and copies the address, tax ID and tax ID type it read into
+`bill_to_snapshot`. So an edit to the profile while the provider answers does
+not reach that invoice: it prints the details it was taxed on. The rest of the
+snapshot is read as the invoice is issued, as before.

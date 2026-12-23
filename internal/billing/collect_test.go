@@ -29,7 +29,6 @@ func collectFixture() (*Engine, *mockInvoices, *fakeInvoiceEmailer, domain.Invoi
 	inv := domain.Invoice{
 		ID: "inv_c1", TenantID: "t1", CustomerID: "cus_1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
 		AutoChargePending: true,
 	}
@@ -177,7 +176,6 @@ func TestCollectInvoice(t *testing.T) {
 		// A usage draft, so the credit check below could fail.
 		e, invoices, notifier, inv := usageCollectFixture()
 		invoices.invoices[0].Status = domain.InvoiceDraft
-		invoices.invoices[0].TaxStatus = domain.InvoiceTaxPending
 		charger := &recordingCharger{}
 		e.charger = charger
 		e.paymentSetups = &fakePaymentSetups{ready: true, stripeCustomerID: "cus_stripe"}

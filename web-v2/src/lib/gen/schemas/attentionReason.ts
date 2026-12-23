@@ -15,14 +15,11 @@
 /**
  * Why an invoice needs your attention, as a closed code. A code is never
  * reused for another meaning; a retired code stays reserved
- * (`dunning_exhausted`, retired with automatic payment retries, and
- * `amount_below_minimum`, now `payment_failed`).
+ * (`dunning_exhausted`, retired with automatic payment retries,
+ * `amount_below_minimum`, now `payment_failed`, and
+ * `tax_calculation_failed` and `tax_location_required`, now the answer
+ * of the finalize that failed).
  * `Attention.code` carries the open, provider-specific sub-code.
- * - `tax_calculation_failed`: the tax provider could not calculate
- *   tax. The cause is in `code`.
- * - `tax_location_required`: the customer's billing address or tax ID
- *   is missing or not valid for the tax provider. Edit the billing
- *   profile.
  * - `payment_failed`: the last charge failed. `code` is
  *   `payment.declined` for a decline, `payment.card_refused` when the
  *   bank refused the card for good, `payment.authentication_required`
@@ -111,8 +108,6 @@ export type AttentionReason = typeof AttentionReason[keyof typeof AttentionReaso
 
 
 export const AttentionReason = {
-  tax_calculation_failed: 'tax_calculation_failed',
-  tax_location_required: 'tax_location_required',
   payment_failed: 'payment_failed',
   payment_unconfirmed: 'payment_unconfirmed',
   payment_anomaly: 'payment_anomaly',

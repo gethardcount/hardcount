@@ -114,13 +114,13 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE invoices SET subtotal_cents = 1000, total_amount_cents = 1000,
-		    amount_due_cents = 1000, tax_status = 'ok' WHERE id = $1`, invID); err != nil {
+		    amount_due_cents = 1000 WHERE id = $1`, invID); err != nil {
 		t.Fatalf("seed amounts: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit seed tx: %v", err)
 	}
-	if _, err := store.Finalize(ctx, tenantID, invID, nil, nil); err != nil {
+	if _, err := store.Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 
@@ -286,13 +286,13 @@ func seedFinalizedInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 		t.Fatalf("begin seed tx: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE invoices SET subtotal_cents=1000, total_amount_cents=1000, amount_due_cents=1000, tax_status='ok' WHERE id=$1`, invID); err != nil {
+		`UPDATE invoices SET subtotal_cents=1000, total_amount_cents=1000, amount_due_cents=1000 WHERE id=$1`, invID); err != nil {
 		t.Fatalf("seed amounts: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit seed tx: %v", err)
 	}
-	if _, err := invoice.NewPostgresStore(db).Finalize(ctx, tenantID, invID, nil, nil); err != nil {
+	if _, err := invoice.NewPostgresStore(db).Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 	return invID
@@ -454,7 +454,7 @@ func TestListPendingTaxCommit_FiltersToOrphans(t *testing.T) {
 	}
 
 	// The orphan: finalized stripe_tax, calc id set, transaction id NULL.
-	exec(`UPDATE invoices SET status='finalized', tax_status='ok', tax_provider='stripe_tax',
+	exec(`UPDATE invoices SET status='finalized', tax_provider='stripe_tax',
 	         tax_calculation_id='taxcalc_orphan', tax_transaction_id=NULL, updated_at=now() WHERE id=$1`, invID)
 	got, err := store.ListPendingTaxCommit(ctx, 50, false)
 	if err != nil {

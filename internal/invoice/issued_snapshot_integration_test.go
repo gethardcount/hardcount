@@ -126,7 +126,6 @@ func (r *snapRig) protoInvoice(num string, status domain.InvoiceStatus, reason d
 		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
 		BillingPeriodStart: now.Add(-30 * 24 * time.Hour), BillingPeriodEnd: now,
 		IssuedAt: &issued, NetPaymentTermDays: 30,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		BillingReason: reason,
 	}
 }
@@ -191,7 +190,7 @@ func assertPrints(t *testing.T, label string, inv domain.Invoice, bt BillToInfo,
 func TestIssuedInvoice_PDFKeepsIssueTimeParties(t *testing.T) {
 	r := newSnapRig(t, "Snapshot PDF Corp")
 	issued := r.createFinalized(t, "SNAP-PDF-1")
-	draft, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle), nil)
+	draft, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("", domain.InvoiceDraft, domain.BillingReasonManual), nil)
 	if err != nil {
 		t.Fatalf("create draft: %v", err)
 	}
@@ -211,7 +210,7 @@ func TestIssuedInvoice_PDFKeepsIssueTimeParties(t *testing.T) {
 // that does not move it.
 func TestIssuedInvoice_FinalizedAfterEditTakesNewParties(t *testing.T) {
 	r := newSnapRig(t, "Snapshot Late Finalize Corp")
-	draft, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("SNAP-LATE-1", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle), nil)
+	draft, err := r.svc.Create(r.ctx, r.tenantID, CreateInput{CustomerID: r.custID, LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("create draft: %v", err)
 	}
@@ -277,8 +276,7 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 // Go path → SQL site:
 //   - cycle close, operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
 //   - final-on-cancel: CreateWithLineItemsTx → createWithLineItemsInTx
-//   - usage draft (left from a release before v0.13.0): Service.Finalize → Finalize, op nil
-//   - operator-composed finalize: Service.Finalize → Finalize (op set)
+//   - an operator's draft: Service.Finalize → Finalize
 //
 // The billing engine's own entry points are covered end-to-end in
 // internal/billing/issued_snapshot_integration_test.go.
@@ -308,17 +306,7 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 			}
 			return id
 		}},
-		{"usage draft: Service.Finalize → Finalize", func(t *testing.T, r *snapRig) string {
-			d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("SNAP-W-5", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle), nil)
-			if err != nil {
-				t.Fatalf("create draft: %v", err)
-			}
-			if _, err := r.svc.Finalize(r.ctx, r.tenantID, d.ID); err != nil {
-				t.Fatalf("finalize: %v", err)
-			}
-			return d.ID
-		}},
-		{"operator draft: Service.Finalize → Finalize with op", func(t *testing.T, r *snapRig) string {
+		{"operator draft: Service.Finalize → Finalize", func(t *testing.T, r *snapRig) string {
 			d, err := r.svc.Create(r.ctx, r.tenantID, CreateInput{CustomerID: r.custID, LineItems: oneLine})
 			if err != nil {
 				t.Fatalf("create manual draft: %v", err)
@@ -359,7 +347,7 @@ func TestIssuedInvoice_ReturnedRowCarriesSnapshot(t *testing.T) {
 	if born.BillToSnapshot == nil || born.BillToSnapshot.LegalName != eraBefore.legalName {
 		t.Errorf("CreateWithLineItems returned bill-to copy %+v, want legal name %q", born.BillToSnapshot, eraBefore.legalName)
 	}
-	d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, r.protoInvoice("SNAP-RET-2", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle), nil)
+	d, err := r.svc.Create(r.ctx, r.tenantID, CreateInput{CustomerID: r.custID, LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("create draft: %v", err)
 	}

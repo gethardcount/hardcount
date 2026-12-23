@@ -467,9 +467,7 @@ func TestUnusedCreditRefund_UnusedAgainstLiveBalance(t *testing.T) {
 // TestUnusedCreditRefund_PendingDrawSaysTheWayOut: while an invoice of the
 // customer waits in the collection queue, its usage is no longer unbilled but
 // the credit it will draw is still in the balance. The refund refuses and says
-// when to try again, and the live balance and the gate count the draw. A usage
-// draft, which only a release before v0.13.0 made, counts nowhere until
-// Finalize queues it. The customer has a 90.00 top-up of 100.00 credit, and the
+// when to try again, and the live balance and the gate count the draw. The customer has a 90.00 top-up of 100.00 credit, and the
 // invoice is 10.00.
 func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Pending Draw")
@@ -480,9 +478,9 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	issued := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-	draft, err := testutil.CreateInvoice(ctx, h.invStore, h.tenantID, domain.Invoice{
-		CustomerID: h.custID, InvoiceNumber: "HC-OLD-DRAFT-1", BillingReason: domain.BillingReasonSubscriptionCycle,
-		Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
+	usage, err := testutil.CreateInvoice(ctx, h.invStore, h.tenantID, domain.Invoice{
+		CustomerID: h.custID, InvoiceNumber: "HC-USAGE-1", BillingReason: domain.BillingReasonSubscriptionCycle,
+		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,
 		BillingPeriodStart: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), BillingPeriodEnd: issued, IssuedAt: &issued,
 	}, nil)
@@ -501,15 +499,9 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 			t.Errorf("%s: gate marks %+v, %v; want draws %q", when, m, err, draws)
 		}
 	}
-	counted("a usage draft", 0, "")
-
-	fin, err := h.invStore.Finalize(ctx, h.tenantID, draft.ID, nil, nil)
-	if err != nil || !fin.AutoChargePending {
-		t.Fatalf("finalize: queued=%v err=%v, want queued", fin.AutoChargePending, err)
-	}
-	counted("finalized", 1000, draft.ID+" 1000")
+	counted("finalized", 1000, usage.ID+" 1000")
 	_, err = newUnusedCreditRefundCNService(h).RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: topup.ID, AllUnusedCredit: true})
-	want := "Invoice HC-OLD-DRAFT-1 draws this credit at the next collection pass; try again once that pass has run."
+	want := "Invoice HC-USAGE-1 draws this credit at the next collection pass; try again once that pass has run."
 	if !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("refund while a queued invoice waits to draw the credit: err = %v\nwant 409: %s", err, want)
 	}

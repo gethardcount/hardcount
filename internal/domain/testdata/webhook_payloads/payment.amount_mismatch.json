@@ -38,7 +38,6 @@
     "tax_name": "Sales tax",
     "tax_provider": "manual",
     "tax_rate": 8.25,
-    "tax_status": "ok",
     "tenant_id": "hc_ten_golden",
     "total_amount_cents": 5412,
     "updated_at": "2026-10-01T12:01:00Z"

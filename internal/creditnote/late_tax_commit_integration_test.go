@@ -38,7 +38,7 @@ func TestCreditNoteOnAnInvoiceCommittedLate_ItsReversalIsMade(t *testing.T) {
 	f := newReversalFixture(t, "CN Late Commit")
 	inv := f.invoice("INV-LATE-COMMIT", "stripe_tax", 1000, "")
 	execBypassCN(t, f.db, `
-		UPDATE invoices SET tax_status = 'ok', tax_calculation_id = 'taxcalc_late',
+		UPDATE invoices SET tax_calculation_id = 'taxcalc_late',
 		       issued_at = now() - interval '3 days', updated_at = now() - interval '3 days'
 		 WHERE id = $1`, inv.ID)
 	execBypassCN(t, f.db, `

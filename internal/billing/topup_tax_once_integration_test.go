@@ -92,9 +92,9 @@ func TestCommitTax_PurchaseTaxed_UsageUntaxed_E2E(t *testing.T) {
 
 	// 1. The purchase carries the tax, on the price paid.
 	purchase := buyTopup(t, ctx, invSvc, lf.tenantID, lf.customerID, 9000, 10000)
-	if purchase.TaxStatus != domain.InvoiceTaxOK || purchase.SubtotalCents != 9000 || purchase.TaxAmountCents != 900 || purchase.TotalAmountCents != 9900 || purchase.AmountPaidCents != 9900 {
-		t.Fatalf("top-up status/subtotal/tax/total/paid = %s/%d/%d/%d/%d, want ok/9000/900/9900/9900",
-			purchase.TaxStatus, purchase.SubtotalCents, purchase.TaxAmountCents, purchase.TotalAmountCents, purchase.AmountPaidCents)
+	if purchase.SubtotalCents != 9000 || purchase.TaxAmountCents != 900 || purchase.TotalAmountCents != 9900 || purchase.AmountPaidCents != 9900 {
+		t.Fatalf("top-up subtotal/tax/total/paid = %d/%d/%d/%d, want 9000/900/9900/9900",
+			purchase.SubtotalCents, purchase.TaxAmountCents, purchase.TotalAmountCents, purchase.AmountPaidCents)
 	}
 	lines, err := lf.invStore.ListLineItems(ctx, lf.tenantID, purchase.ID)
 	if err != nil || len(lines) != 1 {

@@ -65,12 +65,12 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 		}
 	})
 
-	t.Run("Finalize, op nil → queued; Void → retired", func(t *testing.T) {
+	t.Run("Finalize → queued; Void → retired", func(t *testing.T) {
 		draft, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceDraft), nil)
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
-		if _, err := store.Finalize(ctx, tenantID, draft.ID, nil, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, draft.ID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
 			t.Fatalf("finalize: %v", err)
 		}
 		if !queued(t, draft.ID) {
@@ -81,20 +81,6 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 		}
 		if queued(t, draft.ID) {
 			t.Error("void must retire the queue flag")
-		}
-	})
-
-	t.Run("Finalize with op → queued", func(t *testing.T) {
-		draft, err := testutil.CreateInvoice(ctx, store, tenantID, base(domain.InvoiceDraft), nil)
-		if err != nil {
-			t.Fatalf("create draft: %v", err)
-		}
-		now := time.Now().UTC()
-		if _, err := store.Finalize(ctx, tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now.AddDate(0, 0, 30)}, nil); err != nil {
-			t.Fatalf("finalize: %v", err)
-		}
-		if !queued(t, draft.ID) {
-			t.Error("Finalize must queue collection in the same UPDATE")
 		}
 	})
 }

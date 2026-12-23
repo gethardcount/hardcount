@@ -17,8 +17,6 @@ import type { DocumentSupplier } from './documentSupplier';
 import type { InvoiceBillingReason } from './invoiceBillingReason';
 import type { InvoicePaymentStatus } from './invoicePaymentStatus';
 import type { InvoiceStatus } from './invoiceStatus';
-import type { InvoiceTaxErrorCode } from './invoiceTaxErrorCode';
-import type { InvoiceTaxStatus } from './invoiceTaxStatus';
 
 /**
  * A bill for one customer, in one currency. The billing engine creates
@@ -101,9 +99,9 @@ export interface Invoice {
   tax_id?: string;
   /**
      * The tax engine that calculated the tax: `stripe_tax`, `manual` (a
-     * flat rate from the account settings) or `none`. On a draft you
-     * made, each finalize calculates the tax again; once the invoice is
-     * finalized it no longer changes. Absent until tax is calculated.
+     * flat rate from the account settings) or `none`. Absent on a
+     * draft you made, whose tax finalize calculates. Once the invoice is
+     * finalized it no longer changes.
      */
   tax_provider?: string;
   /**
@@ -130,26 +128,6 @@ export interface Invoice {
   tax_reverse_charge?: boolean;
   /** Why the customer is exempt from tax, as recorded on the customer. Absent when they are not exempt. */
   tax_exempt_reason?: string;
-  tax_status?: InvoiceTaxStatus;
-  /**
-     * When the tax calculation last failed and the invoice was held as
-     * a draft. A later successful calculation clears it. Absent unless
-     * tax is deferred.
-     */
-  tax_deferred_at?: string;
-  /**
-     * Why tax could not be calculated, while `tax_status` is `pending`:
-     * the provider's error, or Hardcount's own text when the provider
-     * was never called (`tax_error_code` `provider_not_configured`).
-     * Cut to 500 bytes. Absent otherwise.
-     */
-  tax_pending_reason?: string;
-  /**
-     * Why tax could not be calculated, as a code. Set while
-     * `tax_status` is `pending`; `tax_pending_reason` has the
-     * detail.
-     */
-  tax_error_code?: InvoiceTaxErrorCode;
   /**
      * The earliest time Hardcount retries a tax commit or tax reversal
      * that failed, on an invoice past draft. Absent when none is

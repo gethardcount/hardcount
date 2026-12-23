@@ -5,8 +5,6 @@
 // an unmapped reason falls back to a generic label.
 
 const REASON_LABELS: Record<string, string> = {
-  tax_calculation_failed: 'Tax calculation failed',
-  tax_location_required: 'Customer address required',
   payment_failed: 'Payment failed',
   payment_unconfirmed: 'Confirming payment',
   payment_processing: 'Payment processing',

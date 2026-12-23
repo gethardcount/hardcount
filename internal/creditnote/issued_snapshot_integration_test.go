@@ -68,7 +68,6 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 		PaymentStatus: domain.PaymentPending, Currency: "EUR",
 		SubtotalCents: 9000, TotalAmountCents: 9000, AmountDueCents: 9000,
 		BillingPeriodStart: now.Add(-24 * time.Hour), BillingPeriodEnd: now, IssuedAt: &now,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		BillingReason: domain.BillingReasonSubscriptionCycle,
 	}, nil)
 	if err != nil {

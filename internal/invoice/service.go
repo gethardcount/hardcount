@@ -67,13 +67,13 @@ type CreditNoteTotaler interface {
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
-// TaxComputer works out and saves a draft's tax at finalize. Satisfied by
-// billing.Engine in production.
+// TaxComputer works out the tax of an operator's draft at finalize. Satisfied
+// by billing.Engine.
 type TaxComputer interface {
-	// ComputeTaxForInvoice computes tax for a draft invoice regardless of
-	// tax_status. Finalize calls this for manual / operator-composed
-	// invoices, which have no tax until then, as at Stripe.
-	ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
+	// TaxInvoice returns the tax of inv and its lines and changes nothing on
+	// the invoice. Its error is the answer to the operator: 422 for the
+	// customer's details, 503 otherwise.
+	TaxInvoice(ctx context.Context, tenantID string, inv domain.Invoice, lines []domain.InvoiceLineItem) (domain.InvoiceTax, error)
 }
 
 // TopupTaxer works out a top-up's tax at its create. Satisfied by
@@ -714,7 +714,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	}
 
 	// An operator's draft gets an issue and a due date now; Finalize replaces
-	// both at issue (OperatorFinalize). So on a voided invoice issued_at does
+	// both at issue (FinalizeInput). So on a voided invoice issued_at does
 	// not say it was ever issued: bill_to_snapshot does (VoidedBeforeIssue).
 	issuedAt := now
 	// Net N runs on the tenant's civil calendar, so the due date stays the
@@ -751,7 +751,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return s.settings.NextInvoiceNumberTx(ctx, tx, tenantID)
 	}
 
-	// Tax is worked out at finalize (ComputeTaxForInvoice), so until then the
+	// Tax is worked out at finalize (TaxInvoice), so until then the
 	// totals equal the subtotal.
 	inv.SubtotalCents = subtotal
 	inv.TotalAmountCents = subtotal
@@ -1341,69 +1341,51 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 	return s.attachAttentionAll(ctx, invs), total, nil
 }
 
-// Finalize issues a draft (POST /v1/invoices/{id}/finalize): an operator's
-// draft, dated now, or a usage draft left from a release before v0.13.0,
-// which keeps its dates. It refuses an unpaid top-up, which is a draft too:
-// only its payment issues it.
+// Finalize issues an operator's draft (POST /v1/invoices/{id}/finalize), dated
+// now. It works the tax out first, as Stripe does at finalize, then issues the
+// invoice with its tax in one transaction (the store's Finalize). When the tax
+// cannot be worked out, it answers with the reason and the draft is unchanged.
+//
+// It refuses an unpaid top-up, which is a draft too: only its payment issues
+// it.
 func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	// The store refuses an unpaid top-up, which is a draft too.
+	if inv.UnpaidTopup() {
+		return domain.Invoice{}, errTopupFinalize()
+	}
 	if inv.Status != domain.InvoiceDraft {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", inv.Status))
+		return domain.Invoice{}, errNotADraft(inv.Status)
 	}
-	// Compute tax for operator-composed (manual) invoices at finalize.
-	// Usage invoices carry no tax (ADR-078, 2026-12-09 amendment).
-	// This mirrors Stripe, which calculates tax when an invoice is finalized
-	// rather than at draft-create. The tenant's provider decides:
-	//
-	//   - 'none': tax 0;
-	//   - 'manual': a flat rate, worked out here;
-	//   - 'stripe_tax': a Stripe Tax calculation. If it fails, the tax is
-	//     saved as pending and the store refuses the finalize (requireTaxOK).
-	//
-	// Skipped when no tax computer is wired (isolated unit-test fixtures).
-	var dueLoc *time.Location
-	if inv.OperatorComposed() {
-		// The due date is worked out in the invoice's zone, resolved before
-		// anything is written: an unzoned draft whose tenant zone cannot be
-		// read is refused, and can be finalized again, instead of being due
-		// on a UTC calendar.
-		if dueLoc, err = s.invoiceZone(ctx, inv); err != nil {
-			return domain.Invoice{}, errs.Unavailable("settings_unavailable",
-				"could not read the account's time zone to set the due date, so the invoice was not finalized — please retry", err)
-		}
-		// A draft from an earlier release can have no lines. Issued, it would
-		// be an invoice for nothing that no one can pay.
-		lines, lerr := s.store.ListLineItems(ctx, tenantID, id)
-		if lerr != nil {
-			return domain.Invoice{}, fmt.Errorf("read lines at finalize: %w", lerr)
-		}
-		if len(lines) == 0 {
-			return domain.Invoice{}, errs.InvalidState("This draft has no lines, so there is nothing to bill. Void it, and create a new invoice with its lines.")
-		}
+	// The due date is worked out in the invoice's zone. A draft with no zone
+	// whose tenant's zone cannot be read is refused, and can be finalized
+	// again, instead of being due on a UTC calendar.
+	dueLoc, err := s.invoiceZone(ctx, inv)
+	if err != nil {
+		return domain.Invoice{}, errs.Unavailable("settings_unavailable",
+			"could not read the account's time zone to set the due date, so the invoice was not finalized — please retry", err)
 	}
-	if s.taxComputer != nil && inv.OperatorComposed() {
-		taxed, terr := s.taxComputer.ComputeTaxForInvoice(ctx, tenantID, id)
-		if terr != nil {
-			return domain.Invoice{}, fmt.Errorf("compute tax at finalize: %w", terr)
-		}
-		inv = taxed
+	// A draft from an earlier release can have no lines. Issued, it would be an
+	// invoice for nothing that no one can pay.
+	lines, err := s.store.ListLineItems(ctx, tenantID, id)
+	if err != nil {
+		return domain.Invoice{}, fmt.Errorf("read lines at finalize: %w", err)
 	}
-	// Date an operator's draft from now, as Stripe's finalized_at does: issued
-	// at the finalize's instant (bound on ctx), due its Net terms later. A
-	// usage draft passes op nil and keeps its dates.
-	var op *OperatorFinalize
-	if inv.OperatorComposed() {
-		issuedAt := s.clock.Now(ctx)
-		op = &OperatorFinalize{
-			IssuedAt: issuedAt,
-			DueAt:    domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc),
-		}
+	if len(lines) == 0 {
+		return domain.Invoice{}, errs.InvalidState("This draft has no lines, so there is nothing to bill. Void it, and create a new invoice with its lines.")
 	}
-	finalized, err := s.store.Finalize(ctx, tenantID, id, op, s.finalizeHook(ctx, tenantID))
+	issuedAt := s.clock.Now(ctx)
+	in := FinalizeInput{IssuedAt: issuedAt, DueAt: domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc)}
+	if s.taxComputer != nil {
+		t, err := s.taxComputer.TaxInvoice(ctx, tenantID, inv, lines)
+		if err != nil {
+			return domain.Invoice{}, err
+		}
+		in.Tax = &t
+	}
+	finalized, err := s.store.Finalize(ctx, tenantID, id, in, s.finalizeHook(ctx, tenantID))
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -2016,7 +1998,7 @@ func buildLineItem(input LineItemInput, currency string) (domain.InvoiceLineItem
 // RetryPendingTaxCommit recovers the orphan state where CommitTax created the
 // Stripe tax_transaction at finalize but the local tax_transaction_id write
 // failed (or the process crashed between the two). Those invoices are
-// finalized + tax_status=ok with a calculation id but no transaction id — tax
+// finalized with a calculation id but no transaction id — tax
 // was charged and reported upstream, but Hardcount can't reverse it on a later void
 // (the reversal guard keys on tax_transaction_id). Re-committing is safe:
 // while Stripe holds CommitTax's idempotency key (24 hours) it returns the

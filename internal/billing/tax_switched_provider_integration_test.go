@@ -87,7 +87,7 @@ func switchedTenant(t *testing.T, name, now string) (f *meteredFixture, ctx cont
 		CustomerID: f.customerID, InvoiceNumber: "INV-SWITCHED-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents:    10000,
-		TaxFacts:         domain.TaxFacts{TaxAmountCents: 1000, TaxProvider: "stripe_tax", TaxStatus: domain.InvoiceTaxOK},
+		TaxFacts:         domain.TaxFacts{TaxAmountCents: 1000, TaxProvider: "stripe_tax"},
 		TotalAmountCents: 11000, AmountDueCents: 11000,
 		BillingPeriodStart: issued.Add(-30 * 24 * time.Hour), BillingPeriodEnd: issued,
 		IssuedAt: &issued,

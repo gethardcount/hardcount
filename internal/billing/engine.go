@@ -13,6 +13,10 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -24,9 +28,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // SettingsReader reads tenant settings for invoice configuration.
@@ -306,7 +307,6 @@ type InvoiceWriter interface {
 	// (emitFinalizeAuditTx), so the invoice and its row commit together.
 	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
 	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
-	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
 	// the collector sends when no card can pay the invoice, so it goes once,
 	// not on every sweep.
@@ -333,11 +333,6 @@ type InvoiceWriter interface {
 	// transaction's lines (nil when they could not be read). Required for
 	// later reversal when a credit note is issued against the invoice.
 	SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error
-	// UpdateTaxAtomic re-stamps a draft's tax decision. Used by
-	// computeAndPersistInvoiceTax (Finalize's tax) to persist
-	// the recomputed line amounts, per-line and invoice-level tax fields
-	// atomically.
-	UpdateTaxAtomic(ctx context.Context, tenantID, invoiceID string, update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem) (domain.Invoice, error)
 }
 
 // MustValidate panics unless every collaborator field on the Engine is
@@ -539,7 +534,6 @@ func usageInvoiceRow(sub domain.Subscription, reason domain.InvoiceBillingReason
 		PaymentStatus:      domain.PaymentPending,
 		Currency:           currency,
 		SubtotalCents:      subtotal,
-		TaxFacts:           domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		TotalAmountCents:   subtotal,
 		AmountDueCents:     subtotal,
 		BillingPeriodStart: start,

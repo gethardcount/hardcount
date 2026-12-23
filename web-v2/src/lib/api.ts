@@ -613,21 +613,16 @@ export interface InvoiceAttention {
   // a fact that must show up front, such as the invoice email.
   message: string
   actions?: AttentionActionItem[]
-  // Open dotted code (e.g. "tax.customer_data_invalid"). Stable but
+  // Open dotted code (e.g. "payment.declined"). Stable but
   // extensible — new codes ship without contract bump.
   code?: string
-  // Dotted-path pointer at the field needing edit (Stripe parity).
-  // E.g. "customer.address.postal_code" for tax_location_required.
-  param?: string
   // Hardcount's own classification context — operator-safe, our framing.
   // Disclosed under "Detail" when present. Empty when the headline +
   // typed code + actions cover everything an operator needs.
   detail?: string
-  // Raw upstream payload from a third-party provider (Stripe Tax JSON
-  // envelope, Stripe last_payment_error body). Disclosed under
-  // "Provider response". Populated ONLY when we actually called the
-  // provider and received a response — pre-flight classification
-  // errors (e.g. tax.provider_not_configured) leave this empty.
+  // Raw upstream payload from a third-party provider (Stripe's
+  // last_payment_error). Disclosed under "Provider response". Populated
+  // ONLY when we actually called the provider and received a response.
   // ADR-025.
   provider_response?: string
   // ISO timestamp marking when the condition started; operators triage
@@ -659,18 +654,8 @@ export interface Invoice {
   tax_transaction_id?: string
   tax_reverse_charge?: boolean
   tax_exempt_reason?: string
-  // Tax state: 'ok' once calculated; 'pending' when the last calculation
-  // failed. The invoice's notice says why; Finalize calculates it again.
-  tax_status?: 'ok' | 'pending'
-  tax_pending_reason?: string
-  tax_deferred_at?: string
-  // tax_error_code is the typed taxonomy of tax_pending_reason —
-  // populated for invoices deferred after migration 0067. The
-  // attention surface picks it up; raw consumers can read it directly.
-  tax_error_code?: string
   // attention is the unified "needs operator attention" surface,
-  // computed server-side from tax_status / tax_error_code /
-  // payment_status / due_at. Omitted entirely when
+  // computed server-side from payment_status / due_at. Omitted entirely when
   // the invoice is healthy. See ADR-009.
   attention?: InvoiceAttention
   total_amount_cents: number

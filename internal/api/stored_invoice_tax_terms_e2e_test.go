@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
-
-	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // A stored invoice's tax is worked out in the terms it was priced in, not the
@@ -25,26 +23,6 @@ func wantTerms(t *testing.T, r *lagRig, id string, inclusive bool) {
 	}
 	if got := [3]int{int(sub), int(taxAmt), int(total)}; got != want {
 		t.Errorf("subtotal, tax, total = %v, want %v: the terms the invoice was priced in (tax included: %v)", got, want, inclusive)
-	}
-}
-
-// An invoice whose tax was left pending is finalized again after the tenant
-// switched the setting. The finalize works out its tax in the terms it was
-// priced in.
-func TestFinalizeAgain_KeepsTheTermsTheInvoiceWasPricedIn(t *testing.T) {
-	for _, inclusive := range []bool{true, false} {
-		t.Run(fmt.Sprintf("priced with tax included=%v", inclusive), func(t *testing.T) {
-			r := newTaxFlagRig(t, inclusive)
-			id, resolver := r.pendingManualInvoice()
-
-			r.setTaxInclusive(!inclusive)
-			resolver.refuse = false
-			r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
-			if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
-				t.Fatalf("tax_status still pending after the finalize")
-			}
-			wantTerms(t, r, id, inclusive)
-		})
 	}
 }
 

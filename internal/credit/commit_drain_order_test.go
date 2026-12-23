@@ -217,7 +217,6 @@ func TestApplyToInvoice_RefusesAnInvoicePaidInMoney(t *testing.T) {
 		inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 			BillingReason: reason, CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-MONEY-%d", i),
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
-			TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 			SubtotalCents: 10000, TotalAmountCents: 10000, AmountDueCents: 10000,
 		}, lines)
 		if err != nil {

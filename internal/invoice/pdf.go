@@ -536,12 +536,8 @@ func sellerName(company ...CompanyInfo) string {
 
 // issueDateRows are the date rows under "Number" in the details block. A
 // draft has not been issued, so it prints "Draft — not issued" in place of
-// an issue date. Its due row follows what finalize will do, the same rule
-// the invoice page uses: an operator-composed draft gets its due date at
-// finalize (Net N from then), so it prints the terms; an engine draft (a
-// cycle invoice held as a draft) keeps the due date it was built with, so
-// that date is printed. An engine draft with no due date prints the terms,
-// as the page does (lib/invoiceDocument issueDates), rather than no due row.
+// an issue date, and its payment terms for the due date, which finalize sets,
+// as the page does (lib/invoiceDocument issueDates).
 // An invoice voided before it was issued prints "Never issued" in place of
 // any dates it had as a draft (an operator's draft has them from creation).
 func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
@@ -549,11 +545,7 @@ func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 		return [][2]string{{"Status", "Never issued"}}
 	}
 	if inv.Status == domain.InvoiceDraft {
-		rows := [][2]string{{"Status", "Draft — not issued"}}
-		if inv.OperatorComposed() || inv.DueAt == nil {
-			return append(rows, [2]string{"Due", draftDueTerms(inv.NetPaymentTermDays)})
-		}
-		return append(rows, [2]string{"Due Date", inv.DueAt.In(loc).Format("January 2, 2006")})
+		return [][2]string{{"Status", "Draft — not issued"}, {"Due", draftDueTerms(inv.NetPaymentTermDays)}}
 	}
 	var rows [][2]string
 	if inv.IssuedAt != nil {
@@ -565,7 +557,7 @@ func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 	return rows
 }
 
-// draftDueTerms is the due row of a composed draft, worded as the invoice
+// draftDueTerms is the due row of a draft, worded as the invoice
 // page words it.
 func draftDueTerms(netDays int) string {
 	if netDays == 0 {

@@ -59,20 +59,15 @@ export function stripePaymentUrl(paymentIntentId: string, livemode: boolean): st
 }
 
 // What finalizing a draft does, for the confirmation before it (#1109). It
-// follows the server: invoice.Service.Finalize issues the invoice (a manual
-// one gets its tax worked out first), and the finalize route then collects it
-// at once through billing.CollectInvoice: the card on file, or with no card
-// the invoice by email. A usage invoice is paid from the customer's credit
-// instead (domain.Invoice.PaidFromCreditOnly).
+// follows the server: invoice.Service.Finalize works its tax out
+// and issues it, and the finalize route then collects it at once through
+// billing.CollectInvoice: the card on file, or with no card the invoice by
+// email.
 //   - hasCard: whether the customer has a default card; undefined while the
 //     page has not loaded it.
 //   - hasEmail: whether the customer has an email address.
 //   - canSendEmail: whoami.smtp_configured. Without SMTP the no-card
 //     invoice email is not sent, so only true promises one.
-//   - taxAtFinalize: a manual invoice, whose tax is worked out at finalize.
-//   - paidFromCredit: a usage invoice, which no card is charged for: what
-//     credit does not cover is taken from the customer's next credit
-//     purchase, and they are emailed the invoice once.
 //   - stripeConnected: whether Stripe is connected in this mode (GET
 //     /settings/stripe has a row for it, the same test as the server's
 //     StripeClients.HasFor); undefined while not known. Without it no card
@@ -83,17 +78,12 @@ export function finalizeConfirmLines(o: {
   hasCard: boolean | undefined
   hasEmail: boolean
   canSendEmail: boolean | undefined
-  taxAtFinalize: boolean
-  paidFromCredit?: boolean
 }): string[] {
-  const lines = ["The invoice is issued. You can't edit it afterwards, and the only way to cancel it is to void it."]
-  if (o.taxAtFinalize) lines.push('Tax is worked out now, so the total may change.')
+  const lines = [
+    "The invoice is issued. You can't edit it afterwards, and the only way to cancel it is to void it.",
+    'Tax is worked out now, so the total may change.',
+  ]
   const canEmail = o.canSendEmail === true
-  if (o.paidFromCredit) {
-    const email = o.hasEmail && canEmail ? ', and Hardcount emails them the invoice' : ''
-    lines.push(`Hardcount then applies the customer's credit balance right away. No card is charged for a usage invoice: if anything is left to pay, it is taken from their next credit purchase${email}.`)
-    return lines
-  }
   const collect = 'Hardcount then collects payment right away.'
   if (o.stripeConnected === false) {
     lines.push(`${collect} Stripe isn't connected in this mode, so no card can be charged or added online. Connect Stripe under Settings to collect by card.`)
@@ -128,7 +118,7 @@ export function sendConfirm(o: {
   hasCard: boolean | undefined
 }): { button: string; title: string; action: string; lines: string[] } {
   const lines = finalizeConfirmLines({
-    stripeConnected: o.stripeConnected, hasCard: o.hasCard, hasEmail: !!o.email, canSendEmail: o.canSendEmail, taxAtFinalize: true,
+    stripeConnected: o.stripeConnected, hasCard: o.hasCard, hasEmail: !!o.email, canSendEmail: o.canSendEmail,
   })
   const finalizeOnly = (emailLine: string | null) => ({
     button: 'Save & finalize', title: 'Finalize this invoice without emailing it?', action: 'Finalize',

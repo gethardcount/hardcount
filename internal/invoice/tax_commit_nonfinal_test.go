@@ -42,7 +42,7 @@ func TestListPendingTaxCommit_IncludesNonFinalizedOrphans(t *testing.T) {
 	// of the post-finalize terminal statuses, not just 'finalized'. It was
 	// issued, so it has bill_to_snapshot.
 	for _, status := range []string{"paid", "voided", "uncollectible"} {
-		exec(`UPDATE invoices SET status=$2, tax_status='ok', tax_provider='stripe_tax', bill_to_snapshot='{}',
+		exec(`UPDATE invoices SET status=$2, tax_provider='stripe_tax', bill_to_snapshot='{}',
 		         tax_calculation_id='taxcalc_orphan', tax_transaction_id=NULL, updated_at=now() WHERE id=$1`, invID, status)
 		got, err := store.ListPendingTaxCommit(ctx, 50, false)
 		if err != nil {

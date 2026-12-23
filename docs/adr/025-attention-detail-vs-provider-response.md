@@ -5,6 +5,8 @@
 
 ## Summary
 
+**Since 2026-12-23** an invoice has no tax notice and no `tax_error_code` ([ADR-041](041-tax-fallback-manual-removed.md#amendment-2026-12-23-a-failed-calculation-refuses-the-finalize)). The split below stays for payment notices.
+
 An attention banner keeps two kinds of detail apart. `detail` is Hardcount's own explanation, and `provider_response` is text a provider such as Stripe actually returned. A check that fails before any provider call, such as `provider_not_configured`, leaves both empty, so the operator never mistakes Hardcount's text for a Stripe reply. The split is made from the typed `tax_error_code` when the response is built, and storage is unchanged. Status: active.
 
 ## Context

@@ -10,38 +10,19 @@ import (
 )
 
 // A draft is a preview: the PDF prints "Draft — not issued" in place of the
-// issue date. The due row agrees with the invoice page (and with what
-// finalize does): a composed draft (billing_reason manual, or none) prints
-// its terms, because finalize sets its due date; an engine draft keeps the
-// due date it was built with, so that date is printed.
+// issue date, and its terms, because finalize sets its due date.
 func TestIssueDateRows_DraftIsNotIssued(t *testing.T) {
 	issued := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	due := issued.AddDate(0, 0, 30)
 
-	for _, reason := range []domain.InvoiceBillingReason{domain.BillingReasonManual, ""} {
-		draft := domain.Invoice{Status: domain.InvoiceDraft, BillingReason: reason, IssuedAt: &issued, DueAt: &due, NetPaymentTermDays: 30}
-		want := [][2]string{{"Status", "Draft — not issued"}, {"Due", "Net 30 from finalizing"}}
-		if rows := issueDateRows(draft, time.UTC); !equalRows(rows, want) {
-			t.Fatalf("composed draft (reason %q) rows = %v, want %v", reason, rows, want)
-		}
+	draft := domain.Invoice{Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual, IssuedAt: &issued, DueAt: &due, NetPaymentTermDays: 30}
+	want := [][2]string{{"Status", "Draft — not issued"}, {"Due", "Net 30 from finalizing"}}
+	if rows := issueDateRows(draft, time.UTC); !equalRows(rows, want) {
+		t.Fatalf("draft rows = %v, want %v", rows, want)
 	}
 	onReceipt := domain.Invoice{Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual, DueAt: &due}
 	if rows := issueDateRows(onReceipt, time.UTC); rows[1][1] != "Due on receipt once finalized" {
 		t.Fatalf("net 0 draft rows = %v", rows)
-	}
-
-	cycle := domain.Invoice{Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonSubscriptionCycle, IssuedAt: &issued, DueAt: &due, NetPaymentTermDays: 30}
-	want := [][2]string{{"Status", "Draft — not issued"}, {"Due Date", "November 15, 2026"}}
-	if rows := issueDateRows(cycle, time.UTC); !equalRows(rows, want) {
-		t.Fatalf("cycle draft rows = %v, want %v", rows, want)
-	}
-
-	// A cycle draft without a due date prints the terms, as the page does,
-	// not a draft with no due row at all.
-	cycleNoDue := domain.Invoice{Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonSubscriptionCycle, NetPaymentTermDays: 14}
-	want = [][2]string{{"Status", "Draft — not issued"}, {"Due", "Net 14 from finalizing"}}
-	if rows := issueDateRows(cycleNoDue, time.UTC); !equalRows(rows, want) {
-		t.Fatalf("cycle draft without due date rows = %v, want %v", rows, want)
 	}
 
 	open := domain.Invoice{Status: domain.InvoiceFinalized, IssuedAt: &issued, DueAt: &due}

@@ -16,9 +16,6 @@ func draft() domain.Invoice {
 		ID:            "hc_inv_test",
 		Status:        domain.InvoiceDraft,
 		PaymentStatus: domain.PaymentPending,
-		TaxFacts: domain.TaxFacts{
-			TaxStatus: domain.InvoiceTaxOK,
-		},
 	}
 }
 
@@ -34,146 +31,12 @@ func TestClassifyInvoiceAttention_TerminalStatesReturnNil(t *testing.T) {
 			inv := draft()
 			inv.Status = status
 			// Even with active failure modes, terminal status must suppress.
-			inv.TaxStatus = domain.InvoiceTaxPending
-			inv.TaxErrorCode = "customer_data_invalid"
 			inv.PaymentStatus = domain.PaymentFailed
 			if got := classifyInvoiceAttention(inv, attentionContext{}); got != nil {
 				t.Fatalf("terminal status %s should suppress attention, got %+v", status, got)
 			}
 		})
 	}
-}
-
-// Each code on a pending invoice reads critical, with its own reason and
-// action.
-func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
-	cases := []struct {
-		errorCode   string
-		wantReason  domain.AttentionReason
-		wantParam   string
-		wantPrimAct domain.AttentionAction
-	}{
-		{"customer_data_invalid", domain.AttentionReasonTaxLocationRequired, "customer.address.postal_code", domain.AttentionActionEditBillingProfile},
-		{"jurisdiction_unsupported", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionReviewRegistration},
-		{"provider_outage", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionWaitProvider},
-		{"provider_auth", domain.AttentionReasonTaxCalculationFailed, "", domain.AttentionActionRotateAPIKey},
-		{"unknown", domain.AttentionReasonTaxCalculationFailed, "", ""},
-		{"", domain.AttentionReasonTaxCalculationFailed, "", ""}, // empty falls through to unknown branch
-	}
-	for _, tc := range cases {
-		t.Run(tc.errorCode, func(t *testing.T) {
-			inv := draft()
-			inv.TaxStatus = domain.InvoiceTaxPending
-			inv.TaxErrorCode = tc.errorCode
-			inv.TaxPendingReason = "raw provider response"
-			now := time.Now()
-			inv.TaxDeferredAt = &now
-
-			att := classifyInvoiceAttention(inv, attentionContext{})
-			if att == nil {
-				t.Fatalf("expected attention, got nil")
-			}
-			if att.Severity != domain.AttentionSeverityCritical {
-				t.Errorf("severity = %s, want critical", att.Severity)
-			}
-			if att.Reason != tc.wantReason {
-				t.Errorf("reason = %s, want %s", att.Reason, tc.wantReason)
-			}
-			if att.Param != tc.wantParam {
-				t.Errorf("param = %q, want %q", att.Param, tc.wantParam)
-			}
-			// An unknown error has nothing to fix first: Finalize is the step.
-			var primary domain.AttentionAction
-			if len(att.Actions) > 0 {
-				primary = att.Actions[0].Code
-			}
-			if primary != tc.wantPrimAct {
-				t.Errorf("primary action = %q, want %q", primary, tc.wantPrimAct)
-			}
-			// ADR-025: upstream provider responses go in ProviderResponse,
-			// not Detail. Every code in this test fixture except
-			// provider_not_configured (not exercised here) is post-flight
-			// — the raw string came back from the provider.
-			if att.ProviderResponse != "raw provider response" {
-				t.Errorf("expected ProviderResponse to carry raw provider response, got %q", att.ProviderResponse)
-			}
-			if att.Detail != "" {
-				t.Errorf("Detail should be empty for tax codes — Hardcount-internal slot is reserved for our own framing, got %q", att.Detail)
-			}
-			if att.Since == nil {
-				t.Errorf("expected Since to be set from TaxDeferredAt")
-			}
-			if want := "tax." + tc.errorCode; tc.errorCode != "" && att.Code != want {
-				t.Errorf("code = %q, want %q", att.Code, want)
-			}
-		})
-	}
-}
-
-// TestClassifyInvoiceAttention_ProviderNotConfiguredEmptyResponse asserts
-// the ADR-025 contract for the only pre-flight tax code: provider_not_
-// configured fired before any HTTP call to Stripe, so neither slot
-// should carry the Hardcount-internal string ("no client configured for
-// livemode=…"). The headline + Connect Stripe action carry the whole
-// UI; surfacing the internal string under "Provider response" would
-// mislead operators into thinking a 4xx came back from Stripe.
-func TestClassifyInvoiceAttention_ProviderNotConfiguredEmptyResponse(t *testing.T) {
-	inv := draft()
-	inv.TaxStatus = domain.InvoiceTaxPending
-	inv.TaxErrorCode = "provider_not_configured"
-	inv.TaxPendingReason = "no client configured for livemode=false" // Hardcount-internal, NOT a provider response
-	now := time.Now()
-	inv.TaxDeferredAt = &now
-
-	att := classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil {
-		t.Fatalf("expected attention, got nil")
-	}
-	if att.ProviderResponse != "" {
-		t.Errorf("ProviderResponse should be empty for pre-flight code (we never called the provider), got %q", att.ProviderResponse)
-	}
-	if att.Detail != "" {
-		t.Errorf("Detail should be empty — headline + Connect Stripe action are the whole UI, got %q", att.Detail)
-	}
-}
-
-// TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy:
-// a draft whose tax failed because Stripe was not connected keeps that code
-// until its tax is calculated again. Once the account has connected Stripe,
-// the notice no longer says to connect it: it says to finalize.
-func TestClassifyInvoiceAttention_ProviderNotConfigured_StripeConnectedSwapsCopy(t *testing.T) {
-	inv := draft()
-	inv.TaxStatus = domain.InvoiceTaxPending
-	inv.TaxErrorCode = "provider_not_configured"
-
-	t.Run("not connected → connect-stripe action", func(t *testing.T) {
-		att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: false})
-		if att == nil {
-			t.Fatalf("expected attention, got nil")
-		}
-		if !strings.Contains(att.Message, "Stripe isn't connected") || !strings.Contains(att.Message, "or choose another tax provider in Settings, which changes both live and test") {
-			t.Errorf("message %q must say Stripe isn't connected, and that another tax provider, for both modes, is the other way", att.Message)
-		}
-		if len(att.Actions) == 0 || att.Actions[0].Code != domain.AttentionActionConnectTaxProvider {
-			t.Errorf("expected primary action = connect_tax_provider, got: %+v", att.Actions)
-		}
-	})
-
-	t.Run("connected → finalize", func(t *testing.T) {
-		att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: true})
-		if att == nil {
-			t.Fatalf("expected attention, got nil")
-		}
-		if strings.Contains(att.Message, "Stripe isn't connected") {
-			t.Errorf("must NOT say 'Stripe isn't connected' when Stripe IS connected, got: %q", att.Message)
-		}
-		if !strings.Contains(att.Message, "finalize") {
-			t.Errorf("message %q does not say to finalize", att.Message)
-		}
-		if len(att.Actions) != 0 {
-			t.Errorf("connected branch offers %+v, want no action: Finalize is the step", att.Actions)
-		}
-	})
 }
 
 func TestClassifyInvoiceAttention_PaymentFailed(t *testing.T) {
@@ -235,34 +98,6 @@ func TestClassifyInvoiceAttention_PaymentUnknownIsInfo(t *testing.T) {
 	}
 	if att.Reason != domain.AttentionReasonPaymentUnconfirmed {
 		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonPaymentUnconfirmed)
-	}
-}
-
-func TestClassifyInvoiceAttention_PriorityOrder(t *testing.T) {
-	// payment_failed beats tax pending, which beats payment_unknown.
-	inv := draft()
-	inv.TaxStatus = domain.InvoiceTaxPending
-	inv.TaxErrorCode = "customer_data_invalid"
-	inv.PaymentStatus = domain.PaymentFailed // also bad
-
-	att := classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil || att.Reason != domain.AttentionReasonPaymentFailed {
-		t.Errorf("priority broken: payment_failed should win, got %+v", att)
-	}
-
-	// payment_unknown instead of failed — tax pending now wins.
-	inv.PaymentStatus = domain.PaymentUnknown
-	att = classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil || att.Reason != domain.AttentionReasonTaxLocationRequired {
-		t.Errorf("priority broken: tax pending should beat payment_unknown, got %+v", att)
-	}
-
-	// Drop tax — payment_unknown remains.
-	inv.TaxStatus = domain.InvoiceTaxOK
-	inv.TaxErrorCode = ""
-	att = classifyInvoiceAttention(inv, attentionContext{})
-	if att == nil || att.Reason != domain.AttentionReasonPaymentUnconfirmed {
-		t.Errorf("priority broken: payment_unknown should remain, got %+v", att)
 	}
 }
 
@@ -352,7 +187,7 @@ func TestClassifyInvoiceAttention_EmptyPaymentErrorFallsBackToGeneric(t *testing
 func TestClassify_PaymentUnconfirmed_NoDeadAction(t *testing.T) {
 	inv := domain.Invoice{
 		ID: "hc_inv_test", Status: domain.InvoiceFinalized,
-		PaymentStatus: domain.PaymentUnknown, TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
+		PaymentStatus: domain.PaymentUnknown,
 		// The resolving case — see the note in
 		// TestClassifyInvoiceAttention_PaymentUnknownIsInfo.
 		StripePaymentIntentID: "pi_resolving",
@@ -521,7 +356,6 @@ func noPMInvoice() domain.Invoice {
 	return domain.Invoice{
 		ID: "hc_inv_copy", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		AutoChargePending: true, UpdatedAt: time.Now(),
-		TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 	}
 }
 
@@ -649,27 +483,6 @@ func TestPaymentAnomalyCopy_EveryKind(t *testing.T) {
 				t.Errorf("anomaly without a payment id offers %v, want no action", actionCodes(att))
 			}
 		})
-	}
-}
-
-// TestTaxCopy_Shape: nothing calculates a waiting draft's tax again by
-// itself, so every tax notice is critical and says to finalize, in the
-// one-sentence shape.
-func TestTaxCopy_Shape(t *testing.T) {
-	for _, code := range []string{"customer_data_invalid", "jurisdiction_unsupported", "provider_outage", "provider_auth", "provider_not_configured", "unknown"} {
-		for _, connected := range []bool{false, true} {
-			inv := draft()
-			inv.TaxStatus = domain.InvoiceTaxPending
-			inv.TaxErrorCode = code
-			att := classifyInvoiceAttention(inv, attentionContext{StripeConnected: connected})
-			if att == nil {
-				t.Fatalf("%s: no attention", code)
-			}
-			checkShape(t, att.Message)
-			if att.Severity != domain.AttentionSeverityCritical || !strings.Contains(att.Message, "finalize") {
-				t.Errorf("%s (Stripe connected %v): %s, %q; want critical, saying to finalize", code, connected, att.Severity, att.Message)
-			}
-		}
 	}
 }
 

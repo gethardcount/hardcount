@@ -24,30 +24,17 @@ const (
 // api/openapi.yaml): a code is never given another meaning, and a retired
 // code stays reserved. The dashboard switches on it. The open code,
 // Attention.Code, names the exact cause (for example
-// tax.customer_data_invalid).
+// payment.card_declined).
 //
 // ADR-009 reserves three codes that are never sent: finalization_failed,
 // payment_action_required and payment_method_required. commit_exposure is
 // retired: only a top-up's payment grants prepaid credit, so no unpaid
-// invoice has any. Do not use them for another meaning.
+// invoice has any. tax_calculation_failed and tax_location_required are
+// retired: a finalize whose tax cannot be worked out answers with the reason
+// and saves nothing on the draft. Do not use them for another meaning.
 type AttentionReason string
 
 const (
-	// AttentionReasonTaxCalculationFailed: Stripe Tax (or another
-	// provider) couldn't compute tax for this invoice. Underlying cause
-	// (jurisdiction unsupported, provider outage, auth, unknown) lives
-	// in Attention.Code. Always Critical: nothing calculates the tax again
-	// until the operator finalizes.
-	AttentionReasonTaxCalculationFailed AttentionReason = "tax_calculation_failed"
-
-	// AttentionReasonTaxLocationRequired: customer's billing profile is
-	// missing or malformed in a way the tax provider needs (postal_code
-	// for US, country, tax_id). Distinguished from the generic
-	// tax_calculation_failed because the operator action is concrete:
-	// edit the customer's address. Mirrors Stripe's
-	// `customer_tax_location_invalid` / `requires_location_inputs`.
-	AttentionReasonTaxLocationRequired AttentionReason = "tax_location_required"
-
 	// AttentionReasonPaymentFailed: Stripe (or another payment provider)
 	// declined the charge. Underlying decline_code in Attention.Code,
 	// human message in Attention.Message.
@@ -145,15 +132,11 @@ const (
 type AttentionAction string
 
 const (
-	AttentionActionEditBillingProfile AttentionAction = "edit_billing_profile"
-	AttentionActionRetryPayment       AttentionAction = "retry_payment"
-	AttentionActionWaitProvider       AttentionAction = "wait_provider"
-	AttentionActionRotateAPIKey       AttentionAction = "rotate_api_key"
+	AttentionActionRetryPayment AttentionAction = "retry_payment"
 	// AttentionActionReconcilePayment opens the payment in the provider's
 	// dashboard, where the refund or correction is made. Offered on payment
 	// anomalies (ADR-068): the operator is the refund mechanism there.
-	AttentionActionReconcilePayment   AttentionAction = "reconcile_payment"
-	AttentionActionReviewRegistration AttentionAction = "review_registration"
+	AttentionActionReconcilePayment AttentionAction = "reconcile_payment"
 	// AttentionActionChargeNow triggers an immediate auto-charge (calls
 	// the existing collect-payment endpoint). Operators use this to
 	// short-circuit the scheduler when they want to bill now.
@@ -181,8 +164,8 @@ const (
 	AttentionActionUpdatePaymentMethod AttentionAction = "update_payment_method"
 	// AttentionActionConnectTaxProvider deep-links the dashboard to
 	// Settings → Payments, to connect Stripe or update a key Stripe
-	// refused. Offered on a tax notice and on an invoice queued for the
-	// automatic charge with no usable Stripe key.
+	// refused. Offered on an invoice queued for the automatic charge with no
+	// usable Stripe key.
 	AttentionActionConnectTaxProvider AttentionAction = "connect_tax_provider"
 	// AttentionActionRecordStripeRefund records a refund made in Stripe that
 	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
@@ -211,9 +194,8 @@ type AttentionActionItem struct {
 
 // Attention is the unified "this invoice needs operator attention"
 // surface. Computed on read by classifyInvoiceAttention in internal/invoice; never
-// persisted. Durable fields (tax_status, tax_error_code,
-// payment_status, last_payment_error) are the source
-// of truth.
+// persisted. Durable fields (payment_status, last_payment_error) are the
+// source of truth.
 //
 // Wire shape mirrors Stripe's last_finalization_error /
 // last_payment_error envelope (`code`, `message`, `param`)
@@ -241,17 +223,10 @@ type Attention struct {
 	Actions []AttentionActionItem `json:"actions,omitempty"`
 
 	// Code is the open, dotted, provider-specific code for programmatic
-	// clients. New codes ship without a major-version bump. Examples:
-	// tax.customer_data_invalid, tax.provider_outage, payment.declined.
+	// clients. New codes ship without a major-version bump. Example:
+	// payment.declined.
 	// Stripe parity (their `code` field is also open).
 	Code string `json:"code,omitempty"`
-
-	// Param points at the entity field the operator must edit to
-	// resolve the issue, in dotted-path form (e.g.
-	// "customer.address.postal_code"). Stripe parity — lets the
-	// dashboard's Edit CTA deep-link to the broken field. Empty when
-	// the resolution isn't field-scoped.
-	Param string `json:"param,omitempty"`
 
 	// Detail is Hardcount's own explanation behind Message — always operator-
 	// safe and always our framing: why the state holds, what Hardcount does on
@@ -263,11 +238,9 @@ type Attention struct {
 	Detail string `json:"detail,omitempty"`
 
 	// ProviderResponse is the raw upstream payload from a third-party
-	// service (Stripe Tax JSON envelope, Stripe PaymentIntent
-	// last_payment_error body, etc.). Populated ONLY when we actually
-	// made an HTTP call and received a response. Pre-flight
-	// classification errors (e.g. tax.provider_not_configured —
-	// where we never called) leave this empty.
+	// service (a Stripe PaymentIntent's last_payment_error, for one).
+	// Populated ONLY when we actually made an HTTP call and received a
+	// response.
 	//
 	// The UI labels this as "Provider response" in a collapsible
 	// section, so the operator knows the bytes literally came from
@@ -278,7 +251,7 @@ type Attention struct {
 	ProviderResponse string `json:"provider_response,omitempty"`
 
 	// Since is when the attention condition started — operators triage
-	// by age. tax_deferred_at for tax reasons; updated_at as a proxy
+	// by age. updated_at as a proxy
 	// for payment_failed/unconfirmed (we don't track a precise
 	// failed_at timestamp).
 	Since *time.Time `json:"since,omitempty"`

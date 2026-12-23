@@ -31,7 +31,6 @@
     "tax_amount_cents": 0,
     "tax_inclusive": false,
     "tax_rate": 0,
-    "tax_status": "ok",
     "tenant_id": "hc_ten_golden",
     "total_amount_cents": 573,
     "updated_at": "2026-10-01T12:00:00Z"

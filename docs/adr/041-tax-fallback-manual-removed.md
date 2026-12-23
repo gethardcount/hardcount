@@ -1,13 +1,13 @@
 # ADR-041: Remove `tax_on_failure=fallback_manual` (block-only)
 
-**Status:** Accepted (amended 2026-12-07: the column is dropped)
+**Status:** Accepted (amended 2026-12-07: the column is dropped; amended 2026-12-23: a failed calculation refuses the finalize)
 **Date:** 2026-05-30
 **Supersedes:** the `tax_on_failure=fallback_manual` setting introduced
 by migration 0039 (`internal/platform/migrate/sql/0039_tax_block_retry.up.sql`).
 
 ## Summary
 
-If tax calculation fails, the invoice stays a draft until the tax retry job ([ADR-017](017-tax-retry-and-auto-finalize.md)) or the operator resolves it; Hardcount never substitutes another rate. The `tax_on_failure=fallback_manual` option was removed, because it silently charged zero tax wherever no manual rate was set. Migration 0103 moved every tenant to `block`, the only value its CHECK constraint allows. Choosing `tax_provider=stripe_tax` without a Stripe client is an explicit error, and an operator who wants manual tax sets `tax_provider=manual`. Status: active.
+If tax calculation fails, the request is refused with the provider's reason: an invoice stays a draft and a top-up is not made. Hardcount never substitutes another rate. The `tax_on_failure=fallback_manual` option was removed, because it silently charged zero tax wherever no manual rate was set. Migration 0103 moved every tenant to `block`, the only value its CHECK constraint allows. Choosing `tax_provider=stripe_tax` without a Stripe client is an explicit error, and an operator who wants manual tax sets `tax_provider=manual`. Status: active.
 
 ## Context
 
@@ -139,3 +139,22 @@ Until then, block-only is the contract.
 
 Migration 00273 drops `tax_on_failure` and its CHECK, and the settings API
 refuses the field. A failed calculation still holds the invoice, as above.
+
+## Amendment 2026-12-23: a failed calculation refuses the finalize
+
+Finalize works the tax out first, with no transaction open, then issues the
+invoice with its tax in one transaction. If the tax cannot be worked out,
+nothing is written: the request answers the provider's reason, as a top-up
+does, and the draft is as it was. Hardcount still never uses another rate.
+
+So no invoice waits for its tax. Migration 00326 drops `tax_status`,
+`tax_deferred_at`, `tax_pending_reason` and `tax_error_code`, and with them the
+tax notices ([ADR-009](009-invoice-attention.md)). `tax_status=pending`, the
+notice and the retry above are history.
+
+Two costs are accepted:
+
+- If the transaction fails after Stripe answered, the calculation it made is
+  left unused, and finalizing again makes a new one. Stripe can bill for it.
+- Two finalizes of one draft can each ask Stripe. The row lock lets one issue
+  the invoice; the other answers that it is not a draft.

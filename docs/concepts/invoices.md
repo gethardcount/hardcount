@@ -44,9 +44,8 @@ Its payment issues it, so you never finalize it
 | `voided` | Canceled, as if it never existed. |
 | `uncollectible` | Written off on v0.12.0 or earlier: Hardcount stops collecting it, but keeps it in your records. Nothing moves an invoice here now. |
 
-A period's invoice is made already `finalized`. A usage draft left from a
-release before v0.13.0 stays a `draft` until you finalize it. A one-off
-invoice starts as a `draft`. A top-up stays a `draft`, with no number, until it is paid.
+A period's invoice is made already `finalized`. A one-off invoice starts as a
+`draft`. A top-up stays a `draft`, with no number, until it is paid.
 
 Beside its status, an invoice has a `payment_status`: where its card
 payment stands. See [Payments](payments.md#payment-statuses).

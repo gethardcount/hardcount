@@ -55,7 +55,6 @@ func TestCreateInvoice_TxAndNonTxPersistIdenticalColumns(t *testing.T) {
 			IssuedAt: &issued, DueAt: &due,
 			NetPaymentTermDays: 30,
 			Memo:               "twin parity",
-			TaxFacts:           domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 			BillingReason:      domain.BillingReasonSubscriptionCreate,
 			BillingTimezone:    "Asia/Kolkata",
 		}
