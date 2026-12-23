@@ -5,8 +5,10 @@
 #
 #   scripts/ci/test-part.sh 1
 #
-# Parts 1 and 2 are named here, to take about as long as part 3. Part 3 is
-# every other package, so a new package is always in one.
+# Parts 1 and 2 are the packages listed below. Part 3 is every other package,
+# so a new package is always tested. The lists are chosen so that the parts
+# take about the same time. To add a part, also add it to both matrices in
+# .github/workflows/ci.yml.
 set -euo pipefail
 
 PART1="internal/invoice internal/platform/leader"
