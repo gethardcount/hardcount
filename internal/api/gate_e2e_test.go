@@ -95,9 +95,9 @@ func TestE2E_Gate(t *testing.T) {
 	do(200, "POST", "/v1/invoices/"+bank+"/record-payment", map[string]any{"note": "Wire"})
 	expect("a top-up's payment", "credit_left", 7000)
 	refund := do(201, "POST", "/v1/invoices/"+bank+"/unused-credit/refund", map[string]any{"all_unused_credit": true})
-	expect("a top-up's refund", "credit_left", 7000-flowInt(refund, "credit_taken_back_cents"))
-	if flowInt(refund, "credit_taken_back_cents") != 1000 {
-		t.Fatalf("the refund took %d back, want 1000", flowInt(refund, "credit_taken_back_cents"))
+	expect("a top-up's refund", "credit_left", 7000-flowInt(refund, "revoked_credit_cents"))
+	if flowInt(refund, "revoked_credit_cents") != 1000 {
+		t.Fatalf("the refund took %d back, want 1000", flowInt(refund, "revoked_credit_cents"))
 	}
 
 	invoice := func(cents int) string {

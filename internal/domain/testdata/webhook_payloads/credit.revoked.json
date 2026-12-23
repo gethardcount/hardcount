@@ -6,7 +6,7 @@
     "total_deducted": 500,
     "total_expired": 100,
     "total_granted": 10000,
-    "total_taken_back": 500,
+    "total_revoked": 500,
     "total_used": 8000
   },
   "credit_note_id": "hc_cn_golden",
@@ -14,5 +14,5 @@
   "grant_id": "hc_ccl_golden",
   "refunded_gross_cents": 500,
   "remaining_after_cents": 0,
-  "retired_cents": 500
+  "revoked_cents": 500
 }

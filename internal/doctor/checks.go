@@ -58,12 +58,12 @@ WHERE i.status <> 'draft' AND NOT i.tax_inclusive AND i.subtotal_cents <> l.line
 		Name:   "ledger_row_structural_bounds",
 		Domain: "credit-ledger",
 		Why:    "a credit block can never be over-consumed, and non-block rows carry no consumption",
-		SQL: `SELECT id, tenant_id, customer_id, entry_type, amount_cents, consumed_cents, cn_retired_cents, grant_kind, invoice_id, created_at,
+		SQL: `SELECT id, tenant_id, customer_id, entry_type, amount_cents, consumed_cents, revoked_cents, grant_kind, invoice_id, created_at,
   CASE
     WHEN amount_cents > 0 AND consumed_cents > amount_cents THEN 'consumed exceeds block amount'
     WHEN amount_cents <= 0 AND consumed_cents <> 0 THEN 'consumed_cents set on non-block row'
-    WHEN cn_retired_cents < 0 OR cn_retired_cents > consumed_cents THEN 'cn_retired outside [0, consumed]'
-    WHEN cn_retired_cents <> 0 AND grant_kind IS DISTINCT FROM 'commit' THEN 'cn_retired on non-commit row'
+    WHEN revoked_cents < 0 OR revoked_cents > consumed_cents THEN 'revoked_cents outside [0, consumed]'
+    WHEN revoked_cents <> 0 AND grant_kind IS DISTINCT FROM 'commit' THEN 'revoked_cents on non-commit row'
     WHEN entry_type = 'grant' AND amount_cents <= 0 THEN 'non-positive grant'
     WHEN entry_type = 'usage' AND amount_cents >= 0 THEN 'non-negative usage'
     WHEN entry_type = 'expiry' AND amount_cents >= 0 THEN 'non-negative expiry'
@@ -73,8 +73,8 @@ WHERE i.status <> 'draft' AND NOT i.tax_inclusive AND i.subtotal_cents <> l.line
 FROM customer_credit_ledger
 WHERE (amount_cents > 0 AND consumed_cents > amount_cents)
    OR (amount_cents <= 0 AND consumed_cents <> 0)
-   OR cn_retired_cents < 0 OR cn_retired_cents > consumed_cents
-   OR (cn_retired_cents <> 0 AND grant_kind IS DISTINCT FROM 'commit')
+   OR revoked_cents < 0 OR revoked_cents > consumed_cents
+   OR (revoked_cents <> 0 AND grant_kind IS DISTINCT FROM 'commit')
    OR (entry_type = 'grant' AND amount_cents <= 0)
    OR (entry_type = 'usage' AND (amount_cents >= 0 OR COALESCE(invoice_id, '') = ''))
    OR (entry_type = 'expiry' AND amount_cents >= 0)
@@ -85,7 +85,7 @@ WHERE (amount_cents > 0 AND consumed_cents > amount_cents)
 		Domain: "credit-ledger",
 		Why:    "a customer's balance in a currency is what their credit blocks in that currency have left (ADR-129: a credit pays only in its own currency, so blocks in one cannot cover another). A balance above it is credit no invoice can draw; a balance below it is a block that still offers credit the ledger says is gone",
 		// Neither direction has a legal exception. A draw, a deduction, an
-		// expiry and a take-back each lower the balance and use up a block by
+		// expiry and a revocation each lower the balance and use up a block by
 		// the same amount in one transaction, and a void's return restores
 		// both. An expired grant the sweep has not reached counts on both sides.
 		SQL: `SELECT tenant_id, customer_id, currency, balance_cents, block_remaining_cents
@@ -163,8 +163,8 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 	{
 		Name:   "cn_allocation_split_all_or_nothing",
 		Domain: "credit-notes",
-		Why:    "an issued note's refund/out-of-band/credit/commit-retired split must exactly cover its total",
-		SQL:    `SELECT id, tenant_id, credit_note_number, status, total_cents, refund_amount_cents, credit_amount_cents, out_of_band_amount_cents, commit_retired_cents FROM credit_notes WHERE refund_amount_cents < 0 OR credit_amount_cents < 0 OR out_of_band_amount_cents < 0 OR (refund_amount_cents + credit_amount_cents + out_of_band_amount_cents) NOT IN (0, total_cents);`,
+		Why:    "an issued note's refund/out-of-band/credit/revoked split must exactly cover its total",
+		SQL:    `SELECT id, tenant_id, credit_note_number, status, total_cents, refund_amount_cents, credit_amount_cents, out_of_band_amount_cents, revoked_credit_cents FROM credit_notes WHERE refund_amount_cents < 0 OR credit_amount_cents < 0 OR out_of_band_amount_cents < 0 OR (refund_amount_cents + credit_amount_cents + out_of_band_amount_cents) NOT IN (0, total_cents);`,
 	},
 	{
 		Name:   "cn_credit_has_its_grant",

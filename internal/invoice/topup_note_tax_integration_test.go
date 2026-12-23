@@ -87,7 +87,7 @@ func TestTopupNote_UnusedCreditRefundCarriesTheTopupsTax(t *testing.T) {
 	}
 	wantNote(t, cn, 4000, 800, 4800)
 	if cn.RevokedCreditCents != 4000 {
-		t.Errorf("credit taken back %d, want 4000", cn.RevokedCreditCents)
+		t.Errorf("credit removed %d, want 4000", cn.RevokedCreditCents)
 	}
 	wantReversals(t, reversals.sent(), 4800)
 }
@@ -123,7 +123,7 @@ func TestTopupNote_LostDisputeReversesNoTax(t *testing.T) {
 			cn := r.note(t, inv.ID, d.CreditNoteID)
 			wantNote(t, cn, 12000, 0, 12000)
 			if cn.RevokedCreditCents != tc.revoke || cn.TaxReversalPending {
-				t.Errorf("credit taken back %d, marked for a tax reversal %v; want %d, not marked", cn.RevokedCreditCents, cn.TaxReversalPending, tc.revoke)
+				t.Errorf("credit removed %d, marked for a tax reversal %v; want %d, not marked", cn.RevokedCreditCents, cn.TaxReversalPending, tc.revoke)
 			}
 			wantReversals(t, reversals.sent())
 		})

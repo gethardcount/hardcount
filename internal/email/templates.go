@@ -376,9 +376,9 @@ func renderPaymentSetupLinkHTML(ctx paymentSetupLinkContext) (subject, contentHT
 // renderCreditNoteHTML is the credit-note document email (ADR-082
 // rider). No CTA — no hosted CN page exists; the PDF is the document.
 // invoiceNumber names the APPLIED invoice so finance can match the
-// credit to the bill it adjusts. A note that took credit back (a top-up's
-// refund, revokedCreditCents > 0) states the refund and the credit taken
-// back, never that an amount was credited; the note of a lost dispute
+// credit to the bill it adjusts. A note that revoked credit (a top-up's
+// refund, revokedCreditCents > 0) states the refund and the credit
+// removed, never that an amount was credited; the note of a lost dispute
 // (returnedByBank) says the customer's bank returned it.
 func renderCreditNoteHTML(customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency, companyName string) (subject, contentHTML string) {
 	subject = "Credit note " + creditNoteNumber + " from " + sellerName(companyName)

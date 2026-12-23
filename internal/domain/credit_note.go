@@ -112,11 +112,11 @@ type CreditNote struct {
 	RefundAmountCents    int64            `json:"refund_amount_cents"`
 	CreditAmountCents    int64            `json:"credit_amount_cents"`
 	OutOfBandAmountCents int64            `json:"out_of_band_amount_cents"`
-	// RevokedCreditCents is how much commit credit this credit note took back
+	// RevokedCreditCents is how much commit credit this credit note revoked
 	// (ADR-080). It is 0 on every credit note not on a top-up. It is a real
-	// column, not metadata, so auditors can reconcile grant.cn_retired_cents ==
-	// SUM(cn.commit_retired_cents).
-	RevokedCreditCents int64 `json:"credit_taken_back_cents,omitempty"`
+	// column, not metadata, so auditors can reconcile grant.revoked_cents ==
+	// SUM(cn.revoked_credit_cents).
+	RevokedCreditCents int64 `json:"revoked_credit_cents,omitempty"`
 	// ReturnedByBank marks the note that records a dispute the customer's
 	// bank won on a top-up's payment (invoice_disputes.credit_note_id): the
 	// bank returned its out-of-band money, and every place that shows the note

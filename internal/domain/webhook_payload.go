@@ -102,9 +102,9 @@ var webhookEventExtras = map[string][]string{
 	EventCreditBalanceLow:       {"live_balance", "reason", "threshold_cents"},
 	EventCreditBalanceDepleted:  {"reason"},
 	EventCreditBalanceRecovered: {},
-	EventCreditCommitRetired: {
+	EventCreditRevoked: {
 		"grant_id", "funding_invoice_id", "credit_note_id",
-		"retired_cents", "refunded_gross_cents", "remaining_after_cents",
+		"revoked_cents", "refunded_gross_cents", "remaining_after_cents",
 	},
 
 	EventUsageUnpriced: {},

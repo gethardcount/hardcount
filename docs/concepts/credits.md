@@ -17,7 +17,7 @@ Each customer's credit is a ledger: a list of entries, one for each change.
 | `grant` | Credit added: a block that invoices can spend. | You, or Hardcount for a prepaid commit. Before migration 00281, also a credit note that gave credit |
 | `usage` | Credit an invoice spent. | Hardcount |
 | `expiry` | The unspent part of a block that passed its expiry date. | Hardcount |
-| `adjustment` | A correction, up or down. | You, or Hardcount when it takes back prepaid-commit credit |
+| `adjustment` | A correction, up or down. | You, or Hardcount when it revokes prepaid-commit credit |
 
 An entry is dated when it is written, and never before an entry already in
 the ledger, so entries list in the order they were written. An `expiry` is
@@ -177,7 +177,7 @@ To stop serving a customer whose credit has run out, see
 | `credit.balance_low` | The live balance, in the currency the customer is invoiced in, falls below the low-balance threshold in your settings. Checked about once a minute, and sent once until the live balance is back at or above the threshold. With no threshold set, it is never sent. |
 | `credit.balance_depleted` | A currency's settled balance reaches 0. |
 | `credit.balance_recovered` | A currency's settled balance goes back above 0. |
-| `credit.commit_retired` | A credit note took back commit credit. |
+| `credit.revoked` | A credit note revoked commit credit. |
 
 `credit.balance_depleted` and `credit.balance_recovered` follow the settled
 balance, so they can come weeks after the live balance reached 0. Home's

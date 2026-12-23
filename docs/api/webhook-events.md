@@ -769,7 +769,7 @@ Hardcount receives is already the close, both dispute events are sent with
 the closed status, in either order.
 
 A loss on a top-up's own payment, in the top-up's currency, is recorded as
-a credit note that takes back the unused credit the bank's money paid for,
+a credit note that revokes the unused credit the bank's money paid for,
 in the same step: `dispute.credit_note_id` names it. It is absent when the
 payment's credit notes already return all of it.
 
@@ -1166,7 +1166,7 @@ to reach the threshold sends nothing.
 `reason` says why the figure fell since the last check. It is the first of
 these that happened:
 
-1. `refund`: a credit note took back credit a top-up bought, for a refund
+1. `refund`: a credit note revoked credit a top-up bought, for a refund
    of unused credit, a refund made in Stripe or a lost dispute. Never top
    up automatically on it: that credit went back because its money went
    back to the customer.
@@ -1194,7 +1194,7 @@ above the threshold.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_taken_back": 500,
+      "total_revoked": 500,
       "total_used": 6900
     },
     "live_balance": {
@@ -1237,7 +1237,7 @@ says why: `usage` (an invoice drew the credit), `expiry`, `adjustment` or
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_taken_back": 500,
+      "total_revoked": 500,
       "total_used": 8000
     },
     "reason": "usage"
@@ -1269,7 +1269,7 @@ The settled credit balance in one currency went above zero again.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_taken_back": 500,
+      "total_revoked": 500,
       "total_used": 8000
     }
   },
@@ -1280,20 +1280,20 @@ The settled credit balance in one currency went above zero again.
 
 </details>
 
-### `credit.commit_retired`
+### `credit.revoked`
 
-A credit note took back prepaid credit from a prepaid commit: credit the
+A credit note revoked prepaid credit from a prepaid commit: credit the
 customer paid for up front.
 
 - `grant_id`: the prepaid credit grant.
 - `funding_invoice_id`: the invoice that bought it.
-- `credit_note_id`: the credit note that took the credit back.
-- `retired_cents`: the credit taken back.
+- `credit_note_id`: the credit note that revoked the credit.
+- `revoked_cents`: the credit revoked.
 - `refunded_gross_cents`: the money the credit note returns.
 - `remaining_after_cents`: what is left on the grant.
 
 **Also in `data`:** `grant_id`, `funding_invoice_id`,
-`credit_note_id`, `retired_cents`, `refunded_gross_cents`,
+`credit_note_id`, `revoked_cents`, `refunded_gross_cents`,
 `remaining_after_cents`.
 
 <details>
@@ -1310,7 +1310,7 @@ customer paid for up front.
       "total_deducted": 500,
       "total_expired": 100,
       "total_granted": 10000,
-      "total_taken_back": 500,
+      "total_revoked": 500,
       "total_used": 8000
     },
     "credit_note_id": "hc_cn_golden",
@@ -1318,9 +1318,9 @@ customer paid for up front.
     "grant_id": "hc_ccl_golden",
     "refunded_gross_cents": 500,
     "remaining_after_cents": 0,
-    "retired_cents": 500
+    "revoked_cents": 500
   },
-  "event_type": "credit.commit_retired",
+  "event_type": "credit.revoked",
   "id": "hc_whevt_golden"
 }
 ```

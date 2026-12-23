@@ -97,8 +97,8 @@ type Store interface {
 
 	// LockCommitGrantTx + RevokeForTopupNoteTx are what a credit
 	// note on a top-up uses (ADR-080): read the funded grant's frozen state
-	// under the customer's credit lock, live or not at `at`, then take back an
-	// explicit slice (bumping the telescoping anchor cn_retired_cents) with a
+	// under the customer's credit lock, live or not at `at`, then revoke an
+	// explicit slice (bumping the telescoping anchor revoked_cents) with a
 	// loud error on a missing grant. ReadTopupGrantAndBalanceTx is the same
 	// read with no lock, for display.
 	LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (commitGrantState, bool, error)

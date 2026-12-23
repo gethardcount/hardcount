@@ -58,7 +58,7 @@ func (m *memStore) ListGrantSummaries(_ context.Context, tenantID, customerID st
 	return out, nil
 }
 
-// Take-back pair stubs: the in-tx take-back path is proven against real
+// Revocation pair stubs: the in-tx revocation path is proven against real
 // Postgres (the unused credit refund tests); unit fakes don't model the
 // credit lock.
 func (m *memStore) LockCommitGrantTx(_ context.Context, _ *sql.Tx, tenantID, invoiceID string, _ time.Time) (commitGrantState, bool, error) {

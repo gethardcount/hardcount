@@ -217,7 +217,7 @@ func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	}
 	cn, err := s.svc.RefundUnusedCredit(clock.WithEffectiveNow(s.ctx, at), s.h.tenantID, in)
 	s.cards.refuse.Store(nil)
-	did := fmt.Sprintf("refund of %s (take back %d, all %v, unused %d)", tp.inv.ID, in.CreditCents, in.AllUnusedCredit, unused)
+	did := fmt.Sprintf("refund of %s (remove %d, all %v, unused %d)", tp.inv.ID, in.CreditCents, in.AllUnusedCredit, unused)
 	if err != nil {
 		if !errors.Is(err, errs.ErrInvalidState) && !errors.Is(err, errs.ErrValidation) {
 			s.t.Fatalf("%s: unexpected error: %v", did, err)
@@ -609,7 +609,7 @@ func (s *unusedCreditRefundSequence) grant(tp *seqTopup) seqGrant {
 	var g seqGrant
 	s.query(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(s.ctx, `
-			SELECT id, amount_cents, consumed_cents, cn_retired_cents,
+			SELECT id, amount_cents, consumed_cents, revoked_cents,
 			       CASE WHEN expires_at IS NULL OR expires_at >= now() THEN amount_cents - consumed_cents ELSE 0 END
 			FROM customer_credit_ledger
 			WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, tp.inv.ID).Scan(&g.id, &g.amount, &g.consumed, &g.revokedByNotes, &g.live)
@@ -624,11 +624,11 @@ func (s *unusedCreditRefundSequence) checkInvariants(did string) {
 		}
 		g := s.grant(tp)
 		if g.consumed > g.amount || g.revokedByNotes > g.consumed {
-			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, taken back by notes %d", did, g.id, g.consumed, g.amount, g.revokedByNotes)
+			s.t.Errorf("invariant 2: after %s, grant %s has consumed %d, amount %d, removed by notes %d", did, g.id, g.consumed, g.amount, g.revokedByNotes)
 		}
 		// Notes' totals stay within what was paid. While every note is a refund of
 		// unused credit and no refund made in Stripe went back without one, they add
-		// up to the anchor of the credit taken back; a note for money returned
+		// up to the anchor of the credit revoked; a note for money returned
 		// outside Hardcount takes credit at its own price, and a refund that uses up
 		// what is left takes all the unused credit.
 		var total, refundCents int64
@@ -646,7 +646,7 @@ func (s *unusedCreditRefundSequence) checkInvariants(did string) {
 		}
 		anchor := unusedCreditRefundCash(tp.price, tp.granted, 0, g.revokedByNotes)
 		if total > tp.price || refundCents > anchor || (onlyRefunds && total != anchor) {
-			s.t.Errorf("invariant 3: after %s, notes of %s add up to %d (refunds %d) for %d credit taken back, anchor %d, paid %d",
+			s.t.Errorf("invariant 3: after %s, notes of %s add up to %d (refunds %d) for %d credit removed, anchor %d, paid %d",
 				did, tp.inv.ID, total, refundCents, g.revokedByNotes, anchor, tp.price)
 		}
 		// Once the notes return the whole payment, the top-up has no unused

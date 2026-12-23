@@ -103,8 +103,8 @@ export interface CreditNote {
      * moved it to `out_of_band_amount_cents`. Absent on every other note.
      */
   returned_another_way_at?: string;
-  /** Prepaid commit credit this note took back, in the currency's minor unit (cents for USD). Absent on other notes. */
-  credit_taken_back_cents?: number;
+  /** Prepaid commit credit this note revoked, in the currency's minor unit (cents for USD). Absent on other notes. */
+  revoked_credit_cents?: number;
   /** The invoice's currency, uppercase. */
   currency: string;
   /** When the note was issued. Absent on a note an earlier release voided before issuing it. */

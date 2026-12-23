@@ -10,10 +10,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// TestUnusedCreditRefund_WebhookCarriesTheBalance: credit.commit_retired
+// TestUnusedCreditRefund_WebhookCarriesTheBalance: credit.revoked
 // queues the customer's balance in the grant's currency as GET
-// /v1/credits/balance/{customer_id} lists it, after the take-back, with the
-// take-back's own figures beside it (ADR-131). The depletion the take-back
+// /v1/credits/balance/{customer_id} lists it, after the revocation, with the
+// revocation's own figures beside it (ADR-131). The depletion the revocation
 // causes carries the same balance.
 func TestUnusedCreditRefund_WebhookCarriesTheBalance(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Webhook Payload")
@@ -63,21 +63,21 @@ func TestUnusedCreditRefund_WebhookCarriesTheBalance(t *testing.T) {
 		return data
 	}
 
-	commitRetired := event(domain.EventCreditCommitRetired)
+	creditRevoked := event(domain.EventCreditRevoked)
 	grant, ok := h.commitGrant(t, ctx, inv.ID)
 	if !ok {
 		t.Fatal("no commit grant")
 	}
 	for k, v := range map[string]any{
 		"grant_id": grant.ID, "funding_invoice_id": inv.ID, "credit_note_id": cn.ID,
-		"retired_cents": float64(6000), "remaining_after_cents": float64(0),
+		"revoked_cents": float64(6000), "remaining_after_cents": float64(0),
 	} {
-		if commitRetired[k] != v {
-			t.Errorf("credit.commit_retired %s = %v, want %v", k, commitRetired[k], v)
+		if creditRevoked[k] != v {
+			t.Errorf("credit.revoked %s = %v, want %v", k, creditRevoked[k], v)
 		}
 	}
-	if _, ok := commitRetired["refunded_gross_cents"].(float64); !ok {
-		t.Errorf("credit.commit_retired refunded_gross_cents = %v, want a number", commitRetired["refunded_gross_cents"])
+	if _, ok := creditRevoked["refunded_gross_cents"].(float64); !ok {
+		t.Errorf("credit.revoked refunded_gross_cents = %v, want a number", creditRevoked["refunded_gross_cents"])
 	}
 	event(domain.EventCreditBalanceDepleted)
 }

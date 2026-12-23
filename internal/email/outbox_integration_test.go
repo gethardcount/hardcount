@@ -318,7 +318,7 @@ func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 
 // TestEmailOutbox_CreditNote_RoundTrip: the new credit_note type (ADR-082
 // rider) round-trips — number, applied invoice, amount, the credit a
-// top-up's refund took back, PDF, and cc all reach the deliverer; legacy rows
+// top-up's refund revoked, PDF, and cc all reach the deliverer; legacy rows
 // WITHOUT a cc key dispatch with nil cc (binary-skew / rollback compat).
 func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -369,7 +369,7 @@ func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 		t.Errorf("legacy row without cc key must dispatch with nil cc, got %v", cc)
 	}
 	if revoked["ada@example.com"] != 6_000 || revoked["old@example.com"] != 0 {
-		t.Errorf("credit taken back round trip: got %v, want 6000 on the refund note and 0 on the other", revoked)
+		t.Errorf("credit removed round trip: got %v, want 6000 on the refund note and 0 on the other", revoked)
 	}
 	if !byBank["ada@example.com"] || byBank["old@example.com"] {
 		t.Errorf("returned by the bank round trip: got %v, want true on the first note only", byBank)
@@ -506,7 +506,7 @@ func callDeliverer(ctx context.Context, d email.EmailDeliverer, row email.Outbox
 		CustomerName       string   `json:"customer_name"`
 		InvoiceNumber      string   `json:"invoice_number"`
 		AmountCents        int64    `json:"amount_cents"`
-		RevokedCreditCents int64    `json:"credit_taken_back_cents"`
+		RevokedCreditCents int64    `json:"revoked_credit_cents"`
 		ReturnedByBank     bool     `json:"returned_by_bank"`
 		Currency           string   `json:"currency"`
 		// This struct is a hand-maintained twin of the production payload

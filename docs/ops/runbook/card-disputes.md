@@ -30,7 +30,7 @@ One of these:
   whether the customer still owes the money.
 - **A loss on a top-up's own payment is recorded by Hardcount.** The bank
   returned money that paid for prepaid credit, so Hardcount writes one
-  credit note for it and takes back the unused credit that money paid for
+  credit note for it and revokes the unused credit that money paid for
   (step 3).
 - **Hardcount hears about disputes only if Stripe sends them.** The Stripe
   webhook endpoint must have three events turned on:
@@ -110,12 +110,12 @@ The status tells you where the dispute is:
      no one. The dispute's `credit_note_id` names it.
    - **It reverses no tax,** as with Stripe's own disputes: the tax on the
      payment stays reported, and your accountant adjusts for the loss.
-   - **It takes back the unused credit** that money paid for, at the price
+   - **It revokes the unused credit** that money paid for, at the price
      paid. A note that uses up what the credit notes allow takes all the
      unused credit. A dispute lost again after an appeal writes no second
      note.
    - **The notice is a warning with the figures:** what the bank returned
-     and the credit taken back. When the bank returned more than the
+     and the credit revoked. When the bank returned more than the
      payment had left, an earlier refund already gave the rest back, and
      the notice says how much the customer has been paid twice: bill them
      again or record the loss in your own books.
@@ -126,7 +126,7 @@ The status tells you where the dispute is:
      again. Until then the invoice shows the dispute as it was. See
      [A top-up's loss is not recorded](#a-top-ups-loss-is-not-recorded).
    - **A dispute in another currency** writes no note, and the notice says
-     so. To take back the credit the payment bought, refund the unused
+     so. To revoke the credit the payment bought, refund the unused
      credit (`POST /v1/invoices/{id}/unused-credit/refund`) with
      `paid_out_of_band` true, since the bank returned the money.
    - **After a partial loss,** a refund of unused credit can still return
@@ -148,7 +148,7 @@ The status tells you where the dispute is:
 5. **If a lost dispute later turns into a win** (Stripe calls it a late
    win), Stripe returns the money to your balance, the disputes list shows
    `won` and the lost notice goes away. On a top-up, the loss's credit note
-   stands and the credit it took back stays taken back. If the customer
+   stands and the credit it revoked stays revoked. If the customer
    keeps that credit, sell it to them again: create a top-up for the money
    the bank returned and the credit it bought
    ([Sell prepaid credit](../../guides/sell-prepaid-credit.md)), then
@@ -171,16 +171,16 @@ saved, but with no note. A refund of the payment was still pending, so nothing
 was left to record, and it failed afterwards. Or v0.15.0 or earlier saved the
 loss without its note. Go to step 3. The notice stays afterwards. When only
 part of the payment was pending, the loss's note is short by that part, with
-no such notice: take back the credit that part paid for the same way.
+no such notice: remove the credit that part paid for, the same way.
 
 1. **Fix the cause.** Stripe sends the event again for up to three days, and
-   the first delivery that works records the loss and takes the credit back.
+   the first delivery that works records the loss and revokes the credit.
 2. **If Stripe has stopped sending it,** resend the event from Stripe:
    choose **Resend** on the dispute's `charge.dispute.closed` event in the
    Stripe dashboard, or run `stripe events resend`
    ([as for a refund](refund-made-in-stripe.md)).
 3. **If the event can no longer be sent,** a restore's catch-up acknowledged
-   it, or the notice shows, take the credit back by hand:
+   it, or the notice shows, remove the credit by hand:
    - Remove it with `POST /v1/credits/adjust`, a negative `amount_cents` and
      a `description` that names the dispute. Remove no more than what is left
      of the top-up's credit less the usage not invoiced yet, and no more than

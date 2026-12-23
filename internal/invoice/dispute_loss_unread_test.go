@@ -24,7 +24,7 @@ func (c *revokeCounter) RevokeForLostDisputeTx(context.Context, *sql.Tx, string,
 // TestRecordLossTx_FailsUntilTheNoteCanBeWritten: a loss that takes a
 // top-up's credit back fails while its credit note cannot be written: the
 // usage was not read, or the top-up's payment is not recorded yet. A loss
-// that takes back no credit, and never will, is recorded as it is.
+// that revokes no credit, and never will, is recorded as it is.
 func TestRecordLossTx_FailsUntilTheNoteCanBeWritten(t *testing.T) {
 	topup := func(status domain.InvoiceStatus) domain.Invoice {
 		return domain.Invoice{ID: "inv_topup", BillingReason: domain.BillingReasonTopup, Status: status,

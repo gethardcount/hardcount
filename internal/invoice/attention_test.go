@@ -887,7 +887,7 @@ func TestClassifyDisputeLost(t *testing.T) {
 		}
 		checkShape(t, att.Message)
 		if !strings.Contains(att.Message, domain.FormatMoneyMinor(4500, "USD")) {
-			t.Errorf("message %q does not state the amount taken back", att.Message)
+			t.Errorf("message %q does not state the amount removed", att.Message)
 		}
 		if !strings.Contains(att.Message, "record the loss in your own books") || !strings.Contains(att.Detail, "du_lost_1") {
 			t.Errorf("message %q must say to record the loss in the operator's own books, and detail %q name the Stripe dispute", att.Message, att.Detail)
@@ -1038,7 +1038,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 // Hardcount holds none of it. The notice is Critical: what Stripe took, the
 // date and time to respond by in the invoice's zone and the unused credit,
 // or that none is left, with the recipe to pause the customer's key. A
-// dispute in another currency takes back no credit if the bank wins, and the
+// dispute in another currency revokes no credit if the bank wins, and the
 // notice says so. An inquiry raises none, and it clears when the dispute
 // closes. A lost one is the lost notice.
 func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
@@ -1087,8 +1087,8 @@ func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
 		d := open(domain.DisputeNeedsResponse)
 		d.Currency = "EUR"
 		att := classifyInvoiceAttention(topup, attentionContext{OpenChargeback: d, UnusedCreditCents: &unused, Location: time.UTC})
-		if att == nil || strings.Contains(att.Detail, "takes back the unused credit") || !strings.Contains(att.Detail, "takes back no credit") {
-			t.Errorf("attention %+v, want a detail saying a win takes back no credit", att)
+		if att == nil || strings.Contains(att.Detail, "removes the unused credit") || !strings.Contains(att.Detail, "removes no credit") {
+			t.Errorf("attention %+v, want a detail saying a win removes no credit", att)
 		}
 	})
 	for _, tc := range []struct {
@@ -1176,7 +1176,7 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		}
 		if reason == domain.StripeRefundReviewCreditNoteNotWritten {
 			// The notice's action records it; no API route in the words.
-			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to take back the credit this refund paid for."; att.Detail != want {
+			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to remove the credit this refund paid for."; att.Detail != want {
 				t.Errorf("%s: detail %q, want %q", reason, att.Detail, want)
 			}
 		} else if !strings.Contains(att.Detail, "re_1") || !strings.Contains(att.Detail, "/v1/invoices/inv_1/stripe-refunds/re_1/dismiss") {

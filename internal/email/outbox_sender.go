@@ -56,9 +56,9 @@ type outboxMessage struct {
 	// CreditNoteNumber names the CN document on TypeCreditNote rows
 	// (InvoiceNumber then carries the APPLIED invoice for the body copy).
 	CreditNoteNumber string `json:"credit_note_number,omitempty"`
-	// RevokedCreditCents is the credit a TypeCreditNote row's note took
-	// back (a top-up's refund). A row without it credited its amount.
-	RevokedCreditCents int64 `json:"credit_taken_back_cents,omitempty"`
+	// RevokedCreditCents is the credit a TypeCreditNote row's note
+	// revoked (a top-up's refund). A row without it credited its amount.
+	RevokedCreditCents int64 `json:"revoked_credit_cents,omitempty"`
 	// ReturnedByBank marks a TypeCreditNote row whose note records a dispute
 	// the customer's bank won: its amount is what the bank returned.
 	ReturnedByBank bool   `json:"returned_by_bank,omitempty"`

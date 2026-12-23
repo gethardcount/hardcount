@@ -65,7 +65,7 @@ func issuedMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
 		"customer_id":              cn.CustomerID,
 		"total_cents":              cn.TotalCents,
 		"out_of_band_amount_cents": cn.OutOfBandAmountCents,
-		"credit_taken_back_cents":  cn.RevokedCreditCents,
+		"revoked_credit_cents":     cn.RevokedCreditCents,
 		"reason":                   cn.Reason,
 		"currency":                 cn.Currency,
 	}
@@ -231,7 +231,7 @@ type CreditGranter interface {
 	LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error)
 	// RevokeForTopupNoteTx revokes a note's credit from the top-up's grant,
 	// on the caller's tx: it adds to the grant's RevokedByNotesCents, names the
-	// note in the ledger entry, and queues credit.commit_retired.
+	// note in the ledger entry, and queues credit.revoked.
 	RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, revocation domain.TopupRevocation) error
 	// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with
 	// no lock, for display (UnusedCredit) and the refund's preview.
@@ -320,7 +320,7 @@ func (s *Service) SetNumberGenerator(ng NumberGenerator) {
 }
 
 // MustRecordTopupReturns stops boot when a note on a top-up could not be
-// written: the credit granter takes its credit back, the number generator
+// written: the credit granter revokes its credit, the number generator
 // numbers it, the unbilled usage reader counts the credit already used, and
 // a refund made in Stripe needs its invoice found and its event queued. Each
 // path that needs one also returns an error without it.
@@ -608,8 +608,8 @@ func hasBankReturn(notes []domain.CreditNote) bool {
 // left to return, and never the operator's figure.
 type UnusedCreditRefundInput struct {
 	InvoiceID string
-	// CreditCents is the credit to take back, at most the unused credit.
-	// AllUnusedCredit takes back all the unused credit instead, worked out inside
+	// CreditCents is the credit to revoke, at most the unused credit.
+	// AllUnusedCredit revokes all the unused credit instead, worked out inside
 	// the transaction, so usage spent meanwhile makes the refund smaller
 	// instead of refused.
 	CreditCents     int64
@@ -625,9 +625,9 @@ type UnusedCreditRefundInput struct {
 // topupNoteCash is the cash for credit a note revokes, after earlier notes
 // revoked alreadyRevoked: f(alreadyRevoked + credit) − f(alreadyRevoked), where
 // f(x) = grossPaid × x / granted, rounded half to even. Successive refunds then
-// add up to exactly f(all credit taken back), never more than grossPaid.
+// add up to exactly f(all credit revoked), never more than grossPaid.
 // Rounding each refund on its own would not: a top-up of 3 credits paid 2,
-// taken back one credit at a time, would pay back 3. Work out a note's cash
+// revoked one credit at a time, would pay back 3. Work out a note's cash
 // only here, or that error comes back.
 func topupNoteCash(grossPaid, granted, alreadyRevoked, credit int64) int64 {
 	f := func(x int64) int64 {
@@ -664,8 +664,8 @@ func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int6
 // the credit out of the customer's balance and refunds the cash paid for it,
 // at the price paid per credit.
 //
-// One transaction creates the credit note, issues it and takes the credit
-// back (issueNoteTx), so a crash leaves all of it or none, and the credit is
+// One transaction creates the credit note, issues it and revokes the
+// credit (issueNoteTx), so a crash leaves all of it or none, and the credit is
 // gone before any cash leaves. Only the Stripe refund and the tax reversal
 // run after the commit. Nothing retries the refund by itself: if it never
 // runs, the note's refund stays none, which the needs-attention list shows
@@ -699,8 +699,8 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 		return domain.CreditNote{}, err
 	}
 	// Refuse a refund to the card while Stripe is not connected, before
-	// anything changes. Otherwise the note is issued and takes the credit
-	// back, and then its refund fails.
+	// anything changes. Otherwise the note is issued and revokes the
+	// credit, and then its refund fails.
 	toCard := refundGoesToTheCard(input, inv)
 	if toCard {
 		if err := s.refunder.StripeConnected(ctx); err != nil {
@@ -708,11 +708,11 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 		}
 	}
 
-	// The transaction takes the credit back, then Stripe is asked for the
+	// The transaction revokes the credit, then Stripe is asked for the
 	// refund. Both run on a ctx the caller cannot cancel, taken before the
 	// transaction: a client that hangs up, or
 	// the route's time limit, between the commit and the Stripe call would
-	// leave the credit taken back and the refund never sent.
+	// leave the credit revoked and the refund never sent.
 	ctx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
 	tx, err := s.store.BeginTx(ctx, tenantID)
@@ -752,7 +752,7 @@ func (s *Service) RefundUnusedCredit(ctx context.Context, tenantID string, input
 	}
 
 	// ADR-090 in-tx emission: the credit_note.issued row, with the credit
-	// taken back and its grant.
+	// revoked and its grant.
 	if err := s.auditIssuedTx(ctx, tx, cn, map[string]any{
 		"refund_amount_cents": cn.RefundAmountCents,
 		"grant_id":            topup.GrantID,
@@ -956,7 +956,7 @@ func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, te
 	return s.refundBlockedByStripeRefund(ctx, tx, tenantID, inv.ID, blockUnusedCreditRefund)
 }
 
-// creditToRevoke works out the credit an unused credit refund takes back
+// creditToRevoke works out the credit an unused credit refund revokes
 // and the cash it refunds. The credit is what was asked for, or with
 // all_unused_credit all the unused credit. The cash is what that credit cost,
 // but no more than leftToReturn, the cash the payment has left to return
@@ -1018,7 +1018,7 @@ func refundGoesToTheCard(input UnusedCreditRefundInput, inv domain.Invoice) bool
 }
 
 // unusedCreditRefundNote is the note an unused credit refund writes, not
-// numbered yet: credit taken back for cash, all of it to the card or all of it
+// numbered yet: credit revoked for cash, all of it to the card or all of it
 // paid back another way. cash is net plus the top-up's tax on it (split, from
 // noteTaxTx), since the top-up's price per credit includes its tax.
 func unusedCreditRefundNote(inv domain.Invoice, split noteTax, reason string, credit, cash int64, toCard bool) (domain.CreditNote, []domain.CreditNoteLineItem) {

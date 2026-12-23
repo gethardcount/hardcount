@@ -26,7 +26,7 @@ export function unusedCreditLine(customer: string, p: UnusedCreditRefundPreview)
   return `${customer} can still spend ${formatCents(p.unused_credit_cents, p.currency)} of the credit this top-up bought.`
 }
 
-// refundLine is the cash and, when it differs, the credit it takes back: all
+// refundLine is the cash and, when it differs, the credit it revokes: all
 // the unused credit, or the part asked for unless that part takes it all.
 // They differ for a top-up sold at a discount, or when the payment has
 // already returned money, so the line names no cause.
@@ -131,7 +131,7 @@ interface UnusedCreditRefundNote {
   refund_amount_cents: number
   out_of_band_amount_cents: number
   refund_status: string
-  credit_taken_back_cents?: number
+  revoked_credit_cents?: number
 }
 
 // refundOutcome is the toast, read from the credit note the refund wrote: what
@@ -139,12 +139,12 @@ interface UnusedCreditRefundNote {
 // returned another way.
 export function refundOutcome(cn: UnusedCreditRefundNote): Outcome {
   const fmt = (cents: number) => formatCents(cents, cn.currency)
-  const taken = `${fmt(cn.credit_taken_back_cents ?? 0)} of credit taken back on ${cn.credit_note_number}.`
+  const taken = `${fmt(cn.revoked_credit_cents ?? 0)} of credit removed on ${cn.credit_note_number}.`
   if (cn.refund_amount_cents === 0) {
     return {
       tone: 'success',
       title: 'Refund recorded',
-      description: `${cn.credit_note_number} records ${fmt(cn.out_of_band_amount_cents)} as returned another way and takes back ${fmt(cn.credit_taken_back_cents ?? 0)} of credit.`,
+      description: `${cn.credit_note_number} records ${fmt(cn.out_of_band_amount_cents)} as returned another way and removes ${fmt(cn.revoked_credit_cents ?? 0)} of credit.`,
     }
   }
   const { tone, title, line } = cardRefundWords(cn.refund_status, fmt(cn.refund_amount_cents))

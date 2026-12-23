@@ -190,14 +190,13 @@ const (
 	// state-machine complement of depleted: without it, a consumer's
 	// depleted state could never clear.
 	EventCreditBalanceRecovered = "credit.balance_recovered"
-	// EventCreditCommitRetired fires when a credit note takes back commit credit
+	// EventCreditRevoked fires when a credit note revokes commit credit
 	// (ADR-080). The payload carries customer_id, grant_id, currency,
-	// funding_invoice_id, credit_note_id, retired_cents, refunded_gross_cents and
+	// funding_invoice_id, credit_note_id, revoked_cents, refunded_gross_cents and
 	// remaining_after_cents. It is enqueued in the credit-note coordinator's
-	// transaction, so the event is stored exactly once, and only if the take-back
-	// commits. Its name says "retired" for taken back: webhook endpoints store
-	// event names in their list of events, so the name does not change.
-	EventCreditCommitRetired = "credit.commit_retired"
+	// transaction, so the event is stored exactly once, and only if the
+	// revocation commits.
+	EventCreditRevoked = "credit.revoked"
 	// EventUsageUnpriced reports, once an hour per account and mode, the
 	// usage no price bills that arrived in the hours since the last report
 	// (usage.UnpricedReporter). It carries domain.UnpricedUsageReport. It
@@ -235,17 +234,17 @@ var KnownWebhookEventTypes = map[string]bool{
 	EventCreditBalanceLow:               true,
 	EventCreditBalanceDepleted:          true,
 	EventCreditBalanceRecovered:         true,
-	EventCreditCommitRetired:            true,
+	EventCreditRevoked:                  true,
 	EventUsageUnpriced:                  true,
 }
 
 // CreditBalanceReason says why a credit balance fell, on credit.balance_low
 // and credit.balance_depleted. On depleted the writer that moves the balance
-// states it. On low it is refund when a refund took credit back since the
+// states it. On low it is refund when a refund revoked credit since the
 // last check, otherwise usage when the customer sent usage, otherwise expiry,
 // then adjustment, and usage when there is none
 // (credit.PostgresStore.BalanceLowDataTx). A receiver that tops up automatically acts on usage
-// only: never on refund, which is bought credit taken back because its money
+// only: never on refund, which is bought credit revoked because its money
 // went back to the customer.
 type CreditBalanceReason string
 
@@ -258,7 +257,7 @@ const (
 	CreditBalanceExpiry CreditBalanceReason = "expiry"
 	// CreditBalanceAdjustment: an operator adjusted the balance.
 	CreditBalanceAdjustment CreditBalanceReason = "adjustment"
-	// CreditBalanceRefund: a credit note took back credit a top-up bought:
+	// CreditBalanceRefund: a credit note revoked credit a top-up bought:
 	// a refund of unused credit, a refund made in Stripe, or a lost dispute.
 	CreditBalanceRefund CreditBalanceReason = "refund"
 )

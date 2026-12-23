@@ -72,7 +72,7 @@ the screen, and that the main things an operator does work end to end.
 - `topup-refund.spec.ts` refunds a top-up's unused credit on screen. A
   top-up paid by a recorded payment refunds all of its credit as money
   returned another way: the note shows on the invoice, the balance drops to
-  nothing and the Bought row reads "Taken back". "Mark as returned another
+  nothing and the Bought row reads "Removed". "Mark as returned another
   way" on a failed card refund asks first. Only Stripe makes that state, so
   its answers are stubbed in the browser, and the test checks what the button
   sends.

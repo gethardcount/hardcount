@@ -490,7 +490,7 @@ func TestBalanceCrossingEvents(t *testing.T) {
 		InvoiceID: topup, CreditNoteID: "hc_cn_cross", CreditNoteNumber: "CN-CROSS",
 		CreditCents: 1000, RefundedGrossCents: 900, GrossPaidCents: 900,
 	}); err != nil {
-		t.Fatalf("take back: %v", err)
+		t.Fatalf("remove: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)

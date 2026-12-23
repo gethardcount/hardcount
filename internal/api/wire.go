@@ -386,7 +386,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	stripeAdapter.MustHandleRefunds()
 	stripeAdapter.MustHandleDisputes()
 	// Money returned outside Hardcount on a top-up is a credit note that
-	// takes its credit back; the dispute notices on a top-up read its figures.
+	// revokes its credit; the dispute notices on a top-up read its figures.
 	invoiceStore.MustHaveDisputeLossRecorder()
 	invoiceSvc.MustHaveTopupCreditReader()
 	creditNoteSvc.MustRecordTopupReturns()

@@ -39,26 +39,26 @@ test('refund a top-up paid outside Stripe: all of its credit, returned another w
   await dialog.getByRole('button', { name: 'Refund $90.00' }).click()
   await expect(dialog).toBeHidden()
 
-  const notes = await api<{ data: { credit_note_number: string; total_cents: number; out_of_band_amount_cents: number; refund_amount_cents: number; credit_taken_back_cents: number }[] }>(
+  const notes = await api<{ data: { credit_note_number: string; total_cents: number; out_of_band_amount_cents: number; refund_amount_cents: number; revoked_credit_cents: number }[] }>(
     'GET', `/credit-notes?invoice_id=${invoice.id}`)
   expect(notes.data).toHaveLength(1)
   const note = notes.data[0]
-  expect(note).toMatchObject({ total_cents: 9000, out_of_band_amount_cents: 9000, refund_amount_cents: 0, credit_taken_back_cents: 10000 })
+  expect(note).toMatchObject({ total_cents: 9000, out_of_band_amount_cents: 9000, refund_amount_cents: 0, revoked_credit_cents: 10000 })
   await expect(page.getByText('Refund recorded')).toBeVisible()
-  await expect(page.getByText(`${note.credit_note_number} records $90.00 as returned another way and takes back $100.00 of credit.`)).toBeVisible()
+  await expect(page.getByText(`${note.credit_note_number} records $90.00 as returned another way and removes $100.00 of credit.`)).toBeVisible()
 
   // The note is on the invoice, under Post-payment adjustments.
   await expect(page.getByText('$90.00 returned another way', { exact: true })).toBeVisible()
 
-  // The balance drops to nothing, and the Bought row reads Taken back.
+  // The balance drops to nothing, and the Bought row reads Removed.
   const balance = usdBalance(await api<{ data: { currency: string; balance_cents: number }[] }>('GET', `/credits/balance/${customer.id}`))
   expect(balance.balance_cents).toBe(0)
   await page.goto(`/customers/${customer.id}`)
   const credits = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credit', exact: true }) })
-  await expect(credits.getByText('Granted $100.00 · Used by invoices $0.00 · Taken back $100.00')).toBeVisible()
+  await expect(credits.getByText('Granted $100.00 · Used by invoices $0.00 · Removed $100.00')).toBeVisible()
   await credits.getByRole('button', { name: 'Show 1 finished grant' }).click()
   const bought = credits.getByRole('row').filter({ hasText: 'Bought' })
-  await expect(bought.getByText('Taken back', { exact: true })).toBeVisible()
+  await expect(bought.getByText('Removed', { exact: true })).toBeVisible()
   await expect(bought.getByText('Canceled')).toHaveCount(0)
 })
 
@@ -142,7 +142,7 @@ test('a refund whose answer was lost sends the same key from the dialog opened a
     keys.push(route.request().headers()['idempotency-key'])
     if (keys.length === 1) return route.abort('failed')
     await route.fulfill({ status: 201, json: failedRefundNote(invoice.id, customer.id, {
-      credit_note_number: 'CN-E2E-REFUND', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none', credit_taken_back_cents: 10000,
+      credit_note_number: 'CN-E2E-REFUND', total_cents: 9000, refund_amount_cents: 0, out_of_band_amount_cents: 9000, refund_status: 'none', revoked_credit_cents: 10000,
     }) })
   })
   let dialog = await openRefund(page, invoice.id)
@@ -172,7 +172,7 @@ test('a failed read of the part’s figures says so, with Retry', async ({ page 
   })
   const dialog = await openRefund(page, invoice.id)
   await dialog.getByRole('radio', { name: 'Part of it' }).check()
-  await dialog.getByLabel(/Credit to take back/).fill('30')
+  await dialog.getByLabel(/Credit to remove/).fill('30')
   await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
   failPart = false
   await dialog.getByRole('button', { name: 'Retry' }).click()
@@ -197,7 +197,7 @@ test('moving to All of it reads its figures again, and Refund waits for them', a
   const dialog = await openRefund(page, invoice.id)
   await expect(dialog.getByRole('button', { name: 'Refund $90.00' })).toBeEnabled()
   await dialog.getByRole('radio', { name: 'Part of it' }).check()
-  await dialog.getByLabel(/Credit to take back/).fill('100')
+  await dialog.getByLabel(/Credit to remove/).fill('100')
   await expect(dialog.getByRole('radio', { name: 'All of it' })).toBeChecked()
   await expect.poll(() => allReads).toBe(2)
   await expect(dialog.getByRole('button', { name: 'Refund $90.00' })).toBeDisabled()

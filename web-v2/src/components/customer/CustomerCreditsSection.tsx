@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 
 import { api, formatCents, formatCentsBare, formatDate, type Customer } from '@/lib/api'
 import { creditExpiryLabel } from '@/lib/dates'
-import { creditTotalsLine, grantState, grantTakenBackLine, grantUsedCents, ledgerEntryLabel, ledgerEntryTitle, splitGrants } from '@/lib/customerCredits'
+import { creditTotalsLine, grantState, grantRevokedLine, grantUsedCents, ledgerEntryLabel, ledgerEntryTitle, splitGrants } from '@/lib/customerCredits'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { useCustomerCreditFigure } from '@/hooks/useCustomerCreditFigure'
 import { useNowFor } from '@/hooks/useNow'
@@ -20,7 +20,7 @@ import { SellCreditDialog } from '@/components/SellCreditDialog'
 // CustomerCreditsSection is the customer page's credit picture: the credit
 // left in each currency, with its parts and how far past zero
 // (lib/liveCredit), and where the credit went
-// (granted, used by invoices, expired, taken back, deducted); every grant, including the finished ones behind a
+// (granted, used by invoices, expired, revoked, deducted); every grant, including the finished ones behind a
 // toggle; the latest ledger entries; Sell credit (a top-up the customer
 // pays) and Grant credit (credit with no payment).
 // A grant that was fully applied to an invoice used to leave no trace here.
@@ -163,15 +163,15 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
                               {g.grant_kind === 'promotional' && <Badge variant="secondary">Promotional</Badge>}
                               {state === 'used_up' && <Badge variant="secondary">Used up</Badge>}
                               {state === 'expired' && <Badge variant="warning">Expired</Badge>}
-                              {state === 'taken_back' && <Badge variant="secondary">Taken back</Badge>}
+                              {state === 'revoked' && <Badge variant="secondary">Removed</Badge>}
                               {state === 'deducted' && <Badge variant="secondary">Deducted</Badge>}
                             </div>
                           </TableCell>
                           <TableCell className="text-right text-sm tabular-nums">{formatCents(g.amount_cents, g.currency)}</TableCell>
                           <TableCell className="text-right text-sm tabular-nums">
                             {formatCents(grantUsedCents(g), g.currency)}
-                            {grantTakenBackLine(g) && (
-                              <div className="text-xs text-muted-foreground whitespace-nowrap">{grantTakenBackLine(g)}</div>
+                            {grantRevokedLine(g) && (
+                              <div className="text-xs text-muted-foreground whitespace-nowrap">{grantRevokedLine(g)}</div>
                             )}
                             {(g.deducted_cents ?? 0) > 0 && (
                               <div className="text-xs text-muted-foreground whitespace-nowrap">Deducted {formatCents(g.deducted_cents, g.currency)}</div>

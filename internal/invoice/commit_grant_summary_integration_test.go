@@ -11,14 +11,14 @@ import (
 
 // The grant summary behind the customer page's credit rows splits a grant's
 // consumed_cents into what invoices used and what was written off. A credit
-// note on a top-up bumps consumed by the part it takes back, so before
-// taken_back_cents the page counted the credit taken back as "Used".
-// Mutation-verify: drop the commit take-back arm of ListGrantSummaries' JOIN
-// (retired_cents = 0), or the take-back arm of balanceWriteOffColumns
-// (total_taken_back = 0) → red.
+// note on a top-up bumps consumed by the part it revokes, so before
+// revoked_cents the page counted the credit revoked as "Used".
+// Mutation-verify: drop the commit revocation arm of ListGrantSummaries' JOIN
+// (revoked_cents = 0), or the revocation arm of balanceWriteOffColumns
+// (total_revoked = 0) → red.
 
-// assertRevokedTotal: the balance totals name the part taken back as
-// total_taken_back (the page's "Canceled"), not as a deduction, and the
+// assertRevokedTotal: the balance totals name the part revoked as
+// total_revoked (the page's "Removed"), not as a deduction, and the
 // totals add up to what was granted.
 func assertRevokedTotal(t *testing.T, h *commitHarness, ctx context.Context, wantRevoked int64) {
 	t.Helper()
@@ -27,10 +27,10 @@ func assertRevokedTotal(t *testing.T, h *commitHarness, ctx context.Context, wan
 		t.Fatalf("balance: %v", err)
 	}
 	if bal.TotalRevoked != wantRevoked || bal.TotalDeducted != 0 {
-		t.Errorf("total_taken_back=%d total_deducted=%d, want %d 0", bal.TotalRevoked, bal.TotalDeducted, wantRevoked)
+		t.Errorf("total_revoked=%d total_deducted=%d, want %d 0", bal.TotalRevoked, bal.TotalDeducted, wantRevoked)
 	}
 	if got := bal.TotalUsed + bal.TotalExpired + bal.TotalRevoked + bal.TotalDeducted + bal.BalanceCents; got != bal.TotalGranted {
-		t.Errorf("used+expired+taken back+deducted+balance = %d, want granted %d (%+v)", got, bal.TotalGranted, bal)
+		t.Errorf("used+expired+removed+deducted+balance = %d, want granted %d (%+v)", got, bal.TotalGranted, bal)
 	}
 }
 
@@ -49,10 +49,10 @@ func grantSummaryFor(t *testing.T, h *commitHarness, ctx context.Context, grantI
 	return credit.GrantSummary{}
 }
 
-// TestGrantSummary_TakenBackIsNotUsed: $100 top-up paid, $40 drawn, a
-// credit note refunds $25 of it → taken back 2500, used 4000, 3500 left.
-func TestGrantSummary_TakenBackIsNotUsed(t *testing.T) {
-	h, ctx := newCommitHarness(t, "Grant Summary Taken Back")
+// TestGrantSummary_RevokedIsNotUsed: $100 top-up paid, $40 drawn, a
+// credit note refunds $25 of it → revoked 2500, used 4000, 3500 left.
+func TestGrantSummary_RevokedIsNotUsed(t *testing.T) {
+	h, ctx := newCommitHarness(t, "Grant Summary Revoked")
 
 	inv := h.createTopup(t, ctx, "USD", 10000, 10000)
 	payOffline(t, h, ctx, inv.ID)
@@ -72,7 +72,7 @@ func TestGrantSummary_TakenBackIsNotUsed(t *testing.T) {
 		t.Errorf("consumed=%d remaining=%d, want 6500 3500", g.ConsumedCents, g.RemainingCents)
 	}
 	if g.RevokedCents != 2500 {
-		t.Errorf("taken_back_cents = %d, want 2500 (the refund slice)", g.RevokedCents)
+		t.Errorf("revoked_cents = %d, want 2500 (the refund slice)", g.RevokedCents)
 	}
 	if used := g.ConsumedCents - g.ExpiredCents - g.RevokedCents; used != 4000 {
 		t.Errorf("used = %d, want 4000 (only the drawdown)", used)

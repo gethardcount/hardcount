@@ -77,7 +77,7 @@ func (r *sumsRig) notes(t *testing.T, inv domain.Invoice, n int, cents int64, st
 // 101 voided notes of 0.02, then 101 issued notes of 0.01. The voided notes
 // are the oldest, so a page of 100 holds none of them, and only 100 of the
 // 101 issued notes.
-func TestInvoiceSums_CountEveryNote(t *testing.T) {
+func TestIssuedNotesCents_CountEveryNote(t *testing.T) {
 	r := newSumsRig(t, "CN Sums Every Note")
 	_, inv := seedInvoiceForCN(t, r.db, r.tenantID, "sums", domain.InvoicePaid, domain.PaymentSucceeded, "pi_sums")
 	r.notes(t, inv, moreThanAPage, 2, domain.CreditNoteVoided)

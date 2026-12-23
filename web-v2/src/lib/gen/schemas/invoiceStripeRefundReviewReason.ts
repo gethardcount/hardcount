@@ -18,7 +18,7 @@
  * a dashboard user or an API key records one with a credit note.
  * `credit_note_not_written`: Hardcount has not written this
  * refund's credit note yet; record it as a credit note. On a top-up
- * the note takes back the unused credit the refund paid for, which
+ * the note revokes the unused credit the refund paid for, which
  * Hardcount could not work out when the refund arrived.
  */
 export type InvoiceStripeRefundReviewReason = typeof InvoiceStripeRefundReviewReason[keyof typeof InvoiceStripeRefundReviewReason];

@@ -13,7 +13,7 @@
  */
 
 /**
- * A customer's credit balance in one currency and where that credit went. Every cent granted is either still in the balance or in one of the totals: total_granted = total_used + total_expired + total_taken_back + total_deducted + balance_cents. All amounts are in the currency's minor unit (cents for USD).
+ * A customer's credit balance in one currency and where that credit went. Every cent granted is either still in the balance or in one of the totals: total_granted = total_used + total_expired + total_revoked + total_deducted + balance_cents. All amounts are in the currency's minor unit (cents for USD).
  */
 export interface CreditBalance {
   /** The customer (`hc_cus_…`). */
@@ -28,8 +28,8 @@ export interface CreditBalance {
   total_used: number;
   /** Credit written off by expiry, in the currency's minor unit. */
   total_expired: number;
-  /** Prepaid commit credit taken back because the invoice that funded it was refunded by a credit note, in the currency's minor unit. */
-  total_taken_back: number;
+  /** Prepaid commit credit revoked because the invoice that funded it was refunded by a credit note, in the currency's minor unit. */
+  total_revoked: number;
   /** Credit a dashboard user or an API key deducted (a negative adjustment), in the currency's minor unit. */
   total_deducted: number;
 }

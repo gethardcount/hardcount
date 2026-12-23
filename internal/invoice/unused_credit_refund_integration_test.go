@@ -185,7 +185,7 @@ func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
 		t.Fatalf("status: got %s, want issued (single-tx create-and-issue)", cn.Status)
 	}
 	if cn.RevokedCreditCents != 6000 {
-		t.Fatalf("credit_taken_back_cents: got %d, want 6000", cn.RevokedCreditCents)
+		t.Fatalf("revoked_credit_cents: got %d, want 6000", cn.RevokedCreditCents)
 	}
 	if cn.CreditAmountCents != 0 {
 		t.Fatalf("credit channel must be zero on refund (got %d)", cn.CreditAmountCents)
@@ -195,7 +195,7 @@ func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
 		t.Fatalf("allocation: refund=%d oob=%d, want 0/5400 for an offline-paid commit", cn.RefundAmountCents, cn.OutOfBandAmountCents)
 	}
 
-	// Grant fully taken back; balance zero.
+	// Grant fully revoked; balance zero.
 	grant, ok := h.commitGrant(t, ctx, inv.ID)
 	if !ok || grant.ConsumedCents != grant.AmountCents {
 		t.Fatalf("grant must be fully consumed after full refund: %+v", grant)
@@ -203,9 +203,9 @@ func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
 	if bal := h.balance(t, ctx); bal != 0 {
 		t.Fatalf("balance after refund: got %d, want 0", bal)
 	}
-	// The take-back event rode the tx.
-	if n := h.countEvents(t, ctx, h.custID, domain.EventCreditCommitRetired); n != 1 {
-		t.Fatalf("credit.commit_retired events: got %d, want 1", n)
+	// The revocation event rode the tx.
+	if n := h.countEvents(t, ctx, h.custID, domain.EventCreditRevoked); n != 1 {
+		t.Fatalf("credit.revoked events: got %d, want 1", n)
 	}
 
 	// Second refund: nothing refundable.
@@ -217,7 +217,7 @@ func TestUnusedCreditRefund_WorkedExample(t *testing.T) {
 }
 
 // TestUnusedCreditRefund_PartialsTelescope: any partial sequence sums to
-// exactly f(total taken back) — per-slice independent rounding would
+// exactly f(total revoked) — per-slice independent rounding would
 // over-refund.
 func TestUnusedCreditRefund_PartialsTelescope(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Telescoping")
@@ -344,7 +344,7 @@ func TestUnusedCreditRefund_RefusedWhileStripeIsNotConnected(t *testing.T) {
 // TestUnusedCreditRefund_ConcurrentDrawdown: requirement (c) — a drawdown
 // racing the refund serializes on the customer's credit lock;
 // invariants hold in both interleavings (consumed never exceeds amount,
-// refund cash always matches the f-slice of what was actually taken back).
+// refund cash always matches the f-slice of what was actually revoked).
 func TestUnusedCreditRefund_ConcurrentDrawdown(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Race")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)
@@ -379,11 +379,11 @@ func TestUnusedCreditRefund_ConcurrentDrawdown(t *testing.T) {
 		t.Fatalf("invariant violated: consumed %d > amount %d", grant.ConsumedCents, grant.AmountCents)
 	}
 	// Whichever order won, the refund cash must equal the f-slice of the
-	// credits it took back: refund-first → f(10000)=9000; drain-first →
+	// credits it revoked: refund-first → f(10000)=9000; drain-first →
 	// f(6000)... but K=0 either way, so total = 9000×r/10000, rounded half to even.
 	wantCash := refundCN.RevokedCreditCents * 9000 / 10000 // exact for these round numbers
 	if refundCN.TotalCents != wantCash {
-		t.Fatalf("refund cash %d does not match taken back slice %d (want %d)", refundCN.TotalCents, refundCN.RevokedCreditCents, wantCash)
+		t.Fatalf("refund cash %d does not match removed slice %d (want %d)", refundCN.TotalCents, refundCN.RevokedCreditCents, wantCash)
 	}
 	if grant.ConsumedCents != grant.AmountCents {
 		t.Fatalf("all_unused_credit must leave the grant exhausted; consumed=%d amount=%d", grant.ConsumedCents, grant.AmountCents)
@@ -451,7 +451,7 @@ func TestUnusedCreditRefund_UnusedAgainstLiveBalance(t *testing.T) {
 
 	_, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 5000})
 	if !errors.Is(err, errs.ErrValidation) || !strings.Contains(err.Error(), "30.00") {
-		t.Fatalf("take back 50.00 with 30.00 unused: err = %v, want 422 naming the 30.00 unused", err)
+		t.Fatalf("remove 50.00 with 30.00 unused: err = %v, want 422 naming the 30.00 unused", err)
 	}
 	cn, err := cnSvc.RefundUnusedCredit(ctx, h.tenantID, creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
 	if err != nil || cn.RevokedCreditCents != 3000 || cn.TotalCents != 2700 {
@@ -507,14 +507,14 @@ func TestUnusedCreditRefund_PendingDrawSaysTheWayOut(t *testing.T) {
 	}
 }
 
-// TestDocumentsRoom_OneFigure: what can still go back on a payment is one
+// TestAmountLeftToReturn_OneFigure: what can still go back on a payment is one
 // figure for the operator's create, the recorder of refunds made in Stripe and
 // an unused credit refund: the total, less the notes not voided, one whose card
 // refund failed too, and the refunds made in Stripe of that payment that no
 // note holds and that moved or may move money. A lost dispute is a guard on
 // the paths that send a refund, not part of the figure. Each row is a 90.00
 // payment by card, and left is what the row leaves of it.
-func TestDocumentsRoom_OneFigure(t *testing.T) {
+func TestAmountLeftToReturn_OneFigure(t *testing.T) {
 	r := newOutsideRig(t, "One Card Figure")
 	late := func(t *testing.T, invoiceID, pi string, cents int64) domain.InvoiceStripeRefund {
 		r.n++
@@ -1009,7 +1009,7 @@ func TestUnusedCreditRefund_FailedCardRefundReachesAnEnd(t *testing.T) {
 
 // TestUnusedCreditRefund_Words: what the customer and the operator read. The
 // note's line and reason say what was refunded in plain words, never a code,
-// and the ledger entry names the note and the credit it took back.
+// and the ledger entry names the note and the credit it revoked.
 func TestUnusedCreditRefund_Words(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Words")
 	inv := h.createTopup(t, ctx, "USD", 9000, 10000)

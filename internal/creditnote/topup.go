@@ -12,7 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// Every credit note on a paid top-up takes back the unused credit the money
+// Every credit note on a paid top-up revokes the unused credit the money
 // it records paid for. An unused credit refund works out the cash from the
 // credit; a note for money that went back outside Hardcount (a refund made in
 // Stripe, a lost dispute) works out the credit from the cash. The unused
@@ -21,8 +21,8 @@ import (
 //
 //  1. take the invoice's credit-note lock and list its notes (LockNotesTx);
 //  2. take the customer's credit lock and the grant (lockPaidTopupTx), and
-//     work out the note's total and the credit it takes back (paidTopup);
-//  3. number the note and insert it, issue it, and take back the credit
+//     work out the note's total and the credit it revokes (paidTopup);
+//  3. number the note and insert it, issue it, and revoke the credit
 //     (issueNoteTx).
 //
 // The number row comes after the customer's lock, the order a top-up's
@@ -106,7 +106,7 @@ func (t paidTopup) creditFor(cash int64) int64 {
 }
 
 // creditToRevokeFor is the credit a note for money returned outside Hardcount
-// takes back: what amount buys at the price paid, but no more than is unused.
+// revokes: what amount buys at the price paid, but no more than is unused.
 // An amount that uses up leftToReturn, what the payment's documents still
 // allow, takes all the unused credit, so no credit outlives a payment returned
 // in full.
@@ -118,7 +118,7 @@ func (t paidTopup) creditToRevokeFor(amount, leftToReturn int64) int64 {
 }
 
 // issueNoteTx numbers, inserts and issues note with its lines on tx, and
-// takes its RevokedCreditCents back from the top-up's grant. It makes the
+// revokes its RevokedCreditCents from the top-up's grant. It makes the
 // note of an unused credit refund, a recorded refund and a lost dispute.
 // locked is the invoice's notes the caller worked note out
 // from; the insert refuses a note on another invoice. The caller owns tx and
@@ -156,7 +156,7 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 			GrossPaidCents:     inv.TotalAmountCents,
 			LostDispute:        cn.ReturnedByBank,
 		}); err != nil {
-			return domain.CreditNote{}, fmt.Errorf("take back the credit of credit note %s: %w", cn.CreditNoteNumber, err)
+			return domain.CreditNote{}, fmt.Errorf("revoke the credit of credit note %s: %w", cn.CreditNoteNumber, err)
 		}
 	}
 	return cn, nil
@@ -184,7 +184,7 @@ func noteSums(invoiceID string, notes []domain.CreditNote) (total, tax int64, er
 // voided, less the refunds made in Stripe of its payment that no note holds
 // (stripeCents, from StripeRefundsWithNoNoteTx), in flight ones too, since they
 // returned or may return money. An unused credit refund, decide, the operator's
-// create, a recorded note's take-back on a top-up and a lost dispute's note
+// create, a recorded note's revocation on a top-up and a lost dispute's note
 // read it, from notes and stripeCents read under the credit-note lock;
 // ReadAmountLeftToReturn reads it for the lost notice.
 //
@@ -230,10 +230,10 @@ func (s *Service) ReadAmountLeftToReturn(ctx context.Context, tenantID string, i
 const disputeLossReason = "Payment reversed in a dispute"
 
 // RevokeForLostDisputeTx records, on the caller's transaction, a dispute lost
-// on a top-up's own payment (domain.InvoiceDispute .LossTakesCredit): one
+// on a top-up's own payment (domain.InvoiceDispute.LossTakesCredit): one
 // issued credit note for what the bank returned, no more than the payment's
 // documents still allow, as money returned out of band (the bank returned it:
-// not a card refund, and Hardcount emails it to no one), taking back the unused
+// not a card refund, and Hardcount emails it to no one), revoking the unused
 // credit that money paid for. It returns the note's id, or "" when the
 // documents leave nothing to return. The caller holds the dispute's invoice
 // row, and read unbilledCents (UnbilledUsageCents) before its transaction.

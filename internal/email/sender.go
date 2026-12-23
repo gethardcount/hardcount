@@ -538,7 +538,7 @@ func (s *Sender) SendPaymentSetupLink(ctx context.Context, tenantID, to, custome
 // SendCreditNote emails the credit-note document (ADR-082 rider).
 // invoiceNumber is the APPLIED invoice, named in the body so finance
 // can match the credit against the bill it adjusts. revokedCreditCents is
-// the credit the note took back (on a top-up), 0 for any other note;
+// the credit the note revoked (on a top-up), 0 for any other note;
 // returnedByBank marks the note of a dispute the customer's bank won.
 // No CTA — no hosted CN page exists; the attached PDF is the document.
 func (s *Sender) SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error {
@@ -1010,23 +1010,23 @@ The credit note PDF is attached for your records.
 type creditNoteFigure struct{ label, amount string }
 
 // creditNoteFigures are the amounts a credit-note email states. A note that
-// took credit back refunds its total for that credit; any other credited its
+// revoked credit refunds its total for that credit; any other credited its
 // total. The refund is named without a tense: the email can be sent at any
 // time after the note is issued, whatever its card refund's state, and the
 // attached PDF says that state. The note of a dispute the customer's bank won
-// says the bank returned its total, and the credit taken back if any.
+// says the bank returned its total, and the credit revoked if any.
 func creditNoteFigures(amountCents, revokedCreditCents int64, returnedByBank bool, currency string) []creditNoteFigure {
 	if returnedByBank {
 		figures := []creditNoteFigure{{"Returned by your bank in a dispute", formatAmount(amountCents, currency)}}
 		if revokedCreditCents > 0 {
-			figures = append(figures, creditNoteFigure{"Credit taken back", formatAmount(revokedCreditCents, currency)})
+			figures = append(figures, creditNoteFigure{"Credit removed", formatAmount(revokedCreditCents, currency)})
 		}
 		return figures
 	}
 	if revokedCreditCents > 0 {
 		return []creditNoteFigure{
 			{"Refund", formatAmount(amountCents, currency)},
-			{"Credit taken back", formatAmount(revokedCreditCents, currency)},
+			{"Credit removed", formatAmount(revokedCreditCents, currency)},
 		}
 	}
 	return []creditNoteFigure{{"Amount credited", formatAmount(amountCents, currency)}}

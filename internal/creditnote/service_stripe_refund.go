@@ -112,8 +112,8 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 //     event it saw for the refund.
 //
 // The usage not invoiced yet, which a note on a top-up needs, is read before
-// the transaction. The invoice itself is never written. On a top-up, taking
-// back the note's credit is the only credit ledger write. Nothing here emails
+// the transaction. The invoice itself is never written. On a top-up, revoking
+// the note's credit is the only credit ledger write. Nothing here emails
 // the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
 	if s.piInvoices == nil || s.outbox == nil {
@@ -268,7 +268,7 @@ func (s *Service) firstSeenInFlight(ctx context.Context, tx *sql.Tx, tenantID st
 // outcome: the row (inserted, or its awaiting row decided),
 // payment.refunded_in_stripe and the audit row. For a credit_note outcome it
 // first inserts and issues the note, with its refund already done; on a
-// top-up the note also takes back the unused credit the refund paid for
+// top-up the note also revokes the unused credit the refund paid for
 // (recordRefundCreditNoteTx). It returns the note, empty for any other
 // outcome. awaiting is the awaiting row this snapshot decides, nil when this
 // is the first event Hardcount saw for the refund.
@@ -393,9 +393,9 @@ type stripeRefundDecision struct {
 //	                                                        operator can say
 //	8   it is more than leftToReturn                        flagged exceeds_creditable
 //	9   a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
-//	    be read (usageUnread)                               could not work out the credit to take back
+//	    be read (usageUnread)                               could not work out the credit to revoke
 //	10  otherwise                                           credit_note; on a top-up the note also
-//	                                                        takes back the credit the refund paid for
+//	                                                        revokes the credit the refund paid for
 //
 // Rows 4 to 9 flag the refund (at row 4, only once it is no longer young),
 // and their order picks the reason the operator reads when more than one
@@ -496,7 +496,7 @@ func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 // issueRefundNoteTx works out and issues recordRefundCreditNoteTx's note. It
 // has one line for the refund, tax included, with the tax split by splitNote.
 // Its card refund is the whole of it, and is this refund, already made. On a
-// top-up it also takes back the unused credit the refund paid for.
+// top-up it also revokes the unused credit the refund paid for.
 func (s *Service) issueRefundNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, leftToReturn int64, refund refundToRecord) (domain.CreditNote, error) {
 	amount := refund.amountCents
 	split, err := s.noteTaxTx(ctx, tx, inv, amount, locked.notes)
@@ -668,8 +668,8 @@ func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID str
 // StripeRefundsNeedingReview returns, for a page of invoices, the refund made
 // in Stripe on each that a refunded_in_stripe notice would show (another
 // notice can win), and how many are flagged: invoice id → both. The one
-// shown is the newest flagged credit_note_not_written, whose note would take
-// back the credit it paid for, else the newest flagged.
+// shown is the newest flagged credit_note_not_written, whose note would
+// revoke the credit it paid for, else the newest flagged.
 func (s *Service) StripeRefundsNeedingReview(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]domain.FlaggedStripeRefunds, error) {
 	return s.store.StripeRefundsNeedingReviewByInvoices(ctx, tenantID, invoiceIDs)
 }
@@ -801,7 +801,7 @@ func linkedRefundFits(inv domain.Invoice, amount, leftToReturn int64, notes []do
 // the commit, callStripeAfterIssue makes no refund call (the note holds
 // the refund id) and runs the tax reversal.
 func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, input CreateInput, link *linkedStripeRefund) (domain.CreditNote, error) {
-	// On a top-up the note takes back the credit the refund paid for, which
+	// On a top-up the note revokes the credit the refund paid for, which
 	// needs the usage not invoiced yet, read before the transaction.
 	var unbilled int64
 	if link.inv.BillingReason == domain.BillingReasonTopup {

@@ -19,7 +19,7 @@ import type { InvoiceDisputeStatus } from './invoiceDisputeStatus';
  * `.updated` and `.closed` webhook events. It holds the dispute as the
  * newest of those events showed it, whatever order they arrived in.
  * The invoice stays paid. A dispute lost on a top-up's own payment is
- * recorded as a credit note that takes back the unused credit the money
+ * recorded as a credit note that revokes the unused credit the money
  * paid for (`credit_note_id`); any other lost dispute is yours to
  * record.
  */
@@ -61,7 +61,7 @@ export interface InvoiceDispute {
   /**
      * The credit note that records this dispute's loss on a top-up's
      * own payment: money returned by the customer's bank (out of band),
-     * with the unused credit it paid for taken back. Absent unless the
+     * and the unused credit it paid for is revoked. Absent unless the
      * dispute was lost, and when the payment's credit notes and refunds
      * had already returned all of it. A dispute lost again after an
      * appeal keeps its one note.

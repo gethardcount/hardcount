@@ -50,7 +50,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	currency, issued_at, voided_at, refund_status, COALESCE(stripe_refund_id,''),
 	COALESCE(refund_unknown_key,''), refund_attempt_seq, recorded_from_stripe,
 	COALESCE(tax_transaction_id,''),
-	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
+	tax_reversal_pending, revoked_credit_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
 	bill_to_snapshot, supplier_snapshot, tax_lines,
 	COALESCE(tax_reversal_error,''), tax_reversal_next_try_at,
@@ -65,8 +65,6 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 		&cn.Currency, &cn.IssuedAt, &cn.VoidedAt, &cn.RefundStatus, &cn.StripeRefundID,
 		&cn.RefundUnknownKey, &cn.RefundAttemptSeq, &cn.RecordedFromStripe,
 		&cn.TaxTransactionID,
-		// RevokedCreditCents is read from the column commit_retired_cents,
-		// whose "retired" means taken back.
 		&cn.TaxReversalPending, &cn.RevokedCreditCents, &cn.ReturnedAnotherWayAt,
 		jsonScanner[map[string]any]{"metadata", &cn.Metadata}, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &cn.BillToSnapshot, Open: func(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
@@ -261,7 +259,7 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		INSERT INTO credit_notes (id, tenant_id, invoice_id, customer_id, credit_note_number,
 			status, reason, subtotal_cents, tax_amount_cents, total_cents,
 			refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
-			currency, refund_status, commit_retired_cents, metadata, created_at, updated_at, recorded_at,
+			currency, refund_status, revoked_credit_cents, metadata, created_at, updated_at, recorded_at,
 			stripe_refund_id, recorded_from_stripe, tax_lines)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,now(),NULLIF($19,''),$20,$21)
 		RETURNING `+cnReadCols,

@@ -136,13 +136,13 @@ type CreditBalance struct {
 	TotalGranted int64  `json:"total_granted"`
 	TotalUsed    int64  `json:"total_used"`
 	TotalExpired int64  `json:"total_expired"`
-	// TotalRevoked is commit credit taken back when the invoice that funded
+	// TotalRevoked is commit credit revoked when the invoice that funded
 	// it was refunded by a credit note. TotalDeducted is credit an
 	// operator deducted (a negative adjustment). With TotalUsed (applied to
 	// invoices) and TotalExpired, they account for every cent granted:
 	// TotalGranted = TotalUsed + TotalExpired + TotalRevoked + TotalDeducted
 	// + BalanceCents.
-	TotalRevoked  int64 `json:"total_taken_back"`
+	TotalRevoked  int64 `json:"total_revoked"`
 	TotalDeducted int64 `json:"total_deducted"`
 }
 

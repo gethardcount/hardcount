@@ -23,7 +23,7 @@ const defaultPage = 50
 // and issue stamp, on several invoices, so the filters are checked against
 // each other on shapes the service does not produce today too (a voided note
 // that was issued).
-func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
+func TestIssuedNotesCents_MatchThePagedSumsUnderAPage(t *testing.T) {
 	r := newSumsRig(t, "CN Sums Differential")
 	seed := time.Now().UnixNano()
 	rng := rand.New(rand.NewSource(seed))

@@ -1162,13 +1162,13 @@ func TestE2E_StripeRefund_SeenLateThenLinked(t *testing.T) {
 	}
 }
 
-// TestE2E_StripeRefund_OnATopupTakesBackItsCredit: through the webhook
+// TestE2E_StripeRefund_OnATopupRevokesItsCredit: through the webhook
 // handler and the server's own wiring, a refund made in Stripe of a top-up's
 // payment is recorded as on any invoice, one credit note for its amount whose
-// card refund is that refund, and the note takes back the unused credit the
-// amount paid for: 45.00 of a 90.00 top-up of 100.00 takes back 50.00. No
+// card refund is that refund, and the note revokes the unused credit the
+// amount paid for: 45.00 of a 90.00 top-up of 100.00 revokes 50.00. No
 // notice: nothing is left for the operator.
-func TestE2E_StripeRefund_OnATopupTakesBackItsCredit(t *testing.T) {
+func TestE2E_StripeRefund_OnATopupRevokesItsCredit(t *testing.T) {
 	db, ts, _, register := newRefundServer(t)
 	f := newRefundFlow(t, db, ts, "Refund topup Co")
 	register(f)
@@ -1190,8 +1190,8 @@ func TestE2E_StripeRefund_OnATopupTakesBackItsCredit(t *testing.T) {
 	}
 	cn := notes[0]
 	if flowStr(cn, "status") != "issued" || flowInt(cn, "total_cents") != 4500 || flowInt(cn, "refund_amount_cents") != 4500 ||
-		flowStr(cn, "stripe_refund_id") != "re_topup" || cn["recorded_from_stripe"] != true || flowInt(cn, "credit_taken_back_cents") != 5000 {
-		t.Errorf("credit note = %v, want issued 4500 to the card, holding re_topup, taking back 5000 of credit", cn)
+		flowStr(cn, "stripe_refund_id") != "re_topup" || cn["recorded_from_stripe"] != true || flowInt(cn, "revoked_credit_cents") != 5000 {
+		t.Errorf("credit note = %v, want issued 4500 to the card, holding re_topup, revoking 5000 of credit", cn)
 	}
 	rows := f.refundRows(invID)
 	if len(rows) != 1 || flowStr(rows[0], "outcome") != "credit_note" || flowStr(rows[0], "credit_note_id") != flowStr(cn, "id") {

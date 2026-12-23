@@ -246,11 +246,11 @@ func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// RevokeForTopupNoteTx takes back revocation.CreditCents from the commit
+// RevokeForTopupNoteTx revokes revocation.CreditCents from the commit
 // grant the top-up funded on the caller's credit-note tx (ADR-080). Loud on
 // a missing grant; bumps the telescoping anchor K. The ledger entry names the
-// credit note by its number, and a lost dispute's note as taking the credit
-// back (revocation.LostDispute).
+// credit note by its number, and a lost dispute's note as removing
+// the credit (revocation.LostDispute).
 func (s *Service) RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, revocation domain.TopupRevocation) error {
 	return s.store.RevokeForTopupNoteTx(ctx, tx, tenantID, revocation)
 }

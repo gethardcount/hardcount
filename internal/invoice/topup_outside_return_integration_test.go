@@ -25,7 +25,7 @@ import (
 
 // Money that goes back to the customer outside Hardcount on a top-up's own
 // payment, a refund made in Stripe or a lost dispute, is recorded as one
-// credit note for the amount, and the note takes back the unused credit the
+// credit note for the amount, and the note revokes the unused credit the
 // amount paid for. Each row is a fresh customer with one top-up paid by card.
 
 // outsideRig is one customer, the credit-note service with Stripe's refund
@@ -134,8 +134,8 @@ func (r *outsideRig) next() time.Time {
 	return r.at
 }
 
-// revoked is the credit every note took back from the top-up's grant
-// (cn_retired_cents), and what is left of it.
+// revoked is the credit every note revoked from the top-up's grant
+// (revoked_cents), and what is left of it.
 func (r *outsideRig) revoked(t *testing.T, invoiceID string) (revoked, left int64) {
 	t.Helper()
 	tx, err := r.h.db.BeginTx(r.ctx, postgres.TxTenant, r.h.tenantID)
@@ -144,7 +144,7 @@ func (r *outsideRig) revoked(t *testing.T, invoiceID string) (revoked, left int6
 	}
 	defer postgres.Rollback(tx)
 	if err := tx.QueryRowContext(r.ctx, `
-		SELECT cn_retired_cents, amount_cents - consumed_cents FROM customer_credit_ledger
+		SELECT revoked_cents, amount_cents - consumed_cents FROM customer_credit_ledger
 		WHERE source_invoice_id = $1 AND grant_kind = 'commit'`, invoiceID).Scan(&revoked, &left); err != nil {
 		t.Fatalf("read the grant: %v", err)
 	}
@@ -155,12 +155,12 @@ func (r *outsideRig) refundUnusedCredit(in creditnote.UnusedCreditRefundInput) (
 	return r.svc.RefundUnusedCredit(r.ctx, r.h.tenantID, in)
 }
 
-// TestTopupStripeRefund_TakesBackTheCreditItPaidFor: a refund made in Stripe
+// TestTopupStripeRefund_RevokesTheCreditItPaidFor: a refund made in Stripe
 // on a top-up is recorded as on any invoice, a note for its amount whose card
-// refund is that refund, and the note takes back the unused credit the
+// refund is that refund, and the note revokes the unused credit the
 // amount paid for, at the price paid: 45.00 of a 90.00 top-up of 100.00 is
 // worth 50.00 of credit, no more than is unused.
-func TestTopupStripeRefund_TakesBackTheCreditItPaidFor(t *testing.T) {
+func TestTopupStripeRefund_RevokesTheCreditItPaidFor(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		used, cents        int64
@@ -201,10 +201,10 @@ func TestTopupStripeRefund_TakesBackTheCreditItPaidFor(t *testing.T) {
 				t.Errorf("note = %+v, want an issued note of %d whose card refund is %s, succeeded", cn, tc.cents, row.StripeRefundID)
 			}
 			if cn.RevokedCreditCents != tc.wantTaken {
-				t.Errorf("the note took back %d credit, want %d", cn.RevokedCreditCents, tc.wantTaken)
+				t.Errorf("the note removed %d credit, want %d", cn.RevokedCreditCents, tc.wantTaken)
 			}
 			if revoked, _ := r.revoked(t, inv.ID); revoked != tc.wantTaken {
-				t.Errorf("the grant has %d taken back, want %d", revoked, tc.wantTaken)
+				t.Errorf("the grant has %d removed, want %d", revoked, tc.wantTaken)
 			}
 			if bal := r.h.balance(t, r.ctx); bal != tc.wantBal {
 				t.Errorf("balance %d, want %d", bal, tc.wantBal)
@@ -226,7 +226,7 @@ func TestTopupStripeRefund_TakesBackTheCreditItPaidFor(t *testing.T) {
 }
 
 // TestTopupStripeRefund_PartialsTelescope: each refund stands alone, at its
-// own amount, and two partial refunds take back what one refund of their sum
+// own amount, and two partial refunds revoke what one refund of their sum
 // would. A note that uses up what the payment's documents allow takes all the
 // unused credit, whatever the price says: 150.00 paid for 100.00 of credit,
 // refunded 49.99 then 100.01, leaves no credit behind.
@@ -264,7 +264,7 @@ func TestTopupStripeRefund_PartialsTelescope(t *testing.T) {
 
 // TestTopupStripeRefund_PendingThenFailedTakesNothing: a refund made in Stripe
 // is recorded only once it succeeded. One first seen pending waits, and when
-// it fails no money moved: no note, and no credit taken back.
+// it fails no money moved: no note, and no credit revoked.
 func TestTopupStripeRefund_PendingThenFailedTakesNothing(t *testing.T) {
 	r := newOutsideRig(t, "Outside Pending Failed")
 	inv, pi := r.topup(t, 9000, 10000, 0)
@@ -281,7 +281,7 @@ func TestTopupStripeRefund_PendingThenFailedTakesNothing(t *testing.T) {
 		t.Errorf("%d notes for a refund that moved no money, want none", n)
 	}
 	if revoked, _ := r.revoked(t, inv.ID); revoked != 0 {
-		t.Errorf("%d credit taken back, want none", revoked)
+		t.Errorf("%d credit removed, want none", revoked)
 	}
 }
 
@@ -321,7 +321,7 @@ func TestTopupStripeRefund_FlaggedAsOnAnyInvoice(t *testing.T) {
 				t.Errorf("%d notes, want only the refund's", n)
 			}
 			if revoked, _ := r.revoked(t, inv.ID); revoked != revokedBefore {
-				t.Errorf("credit taken back went from %d to %d, want no change", revokedBefore, revoked)
+				t.Errorf("credit removed went from %d to %d, want no change", revokedBefore, revoked)
 			}
 		})
 	}
@@ -331,13 +331,13 @@ func TestTopupStripeRefund_FlaggedAsOnAnyInvoice(t *testing.T) {
 // payment is recorded once, in the transaction that records the loss, as a
 // credit note for what the bank returned, no more than the payment's
 // documents still allow. The money is out of band (the bank returned it, not
-// a card refund), and the note takes back the unused credit it paid for. A
+// a card refund), and the note revokes the unused credit it paid for. A
 // dispute in another currency writes no note.
 func TestTopupLostDispute_RecordsOneNote(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		used                 int64
-		refundFirst          int64 // credit taken back by an unused credit refund first
+		refundFirst          int64 // credit revoked by an unused credit refund first
 		events               []domain.DisputeStatus
 		cents                int64
 		currency             string
@@ -373,7 +373,7 @@ func TestTopupLostDispute_RecordsOneNote(t *testing.T) {
 			revoked, _ := r.revoked(t, inv.ID)
 			if tc.wantNoNote {
 				if d.CreditNoteID != "" || len(notes) != notesBefore || revoked != revokedBefore {
-					t.Errorf("dispute in %s: note %q, %d notes (was %d), %d taken back (was %d); want none of it",
+					t.Errorf("dispute in %s: note %q, %d notes (was %d), %d removed (was %d); want none of it",
 						tc.currency, d.CreditNoteID, len(notes), notesBefore, revoked, revokedBefore)
 				}
 				return
@@ -390,7 +390,7 @@ func TestTopupLostDispute_RecordsOneNote(t *testing.T) {
 				t.Errorf("loss note = %+v, want an issued note of %d out of band, reason %q", cn, tc.wantTotal, "Payment reversed in a dispute")
 			}
 			if cn.RevokedCreditCents != tc.wantTaken || revoked-revokedBefore != tc.wantTaken {
-				t.Errorf("the loss took back %d credit (grant: %d), want %d", cn.RevokedCreditCents, revoked-revokedBefore, tc.wantTaken)
+				t.Errorf("the loss removed %d credit (grant: %d), want %d", cn.RevokedCreditCents, revoked-revokedBefore, tc.wantTaken)
 			}
 			// Its API body, the invoice PDF's facts and its ledger entry say the
 			// bank returned the money.
@@ -401,7 +401,7 @@ func TestTopupLostDispute_RecordsOneNote(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ledger: %v", err)
 			}
-			words := "Taken back by credit note " + cn.CreditNoteNumber + " after a lost dispute"
+			words := "Removed by credit note " + cn.CreditNoteNumber + " after a lost dispute"
 			found := false
 			for _, e := range entries {
 				found = found || (e.AmountCents == -tc.wantTaken && strings.HasPrefix(e.Description, words))
@@ -483,7 +483,7 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 		}
 	})
 	// The reviewer's case: 80.00 of credit used, 50.00 refunded in Stripe
-	// (which took back the 20.00 then unused), then the usage invoice voided,
+	// (which revoked the 20.00 then unused), then the usage invoice voided,
 	// which gave the 80.00 back. The documents allow 40.00 more, and the 80.00
 	// unused cost 72.00. 44.44 of credit cost 40.00 (f rounds half to even), so
 	// it and any larger part would return the last of the payment and leave
@@ -509,7 +509,7 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 		r, inv := reviewerCase(t, "Cap Reviewer Case")
 		for _, cents := range []int64{7999, 4444} {
 			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: cents}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "credit_cents" || !strings.Contains(err.Error(), "all_unused_credit") {
-				t.Errorf("take back %d of credit, the last of the payment: %v, want 422 on credit_cents naming all_unused_credit", cents, err)
+				t.Errorf("remove %d of credit, the last of the payment: %v, want 422 on credit_cents naming all_unused_credit", cents, err)
 			}
 		}
 		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true})
@@ -526,7 +526,7 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 		r, inv := reviewerCase(t, "Cap Reviewer Case Short")
 		cn, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 4443})
 		if err != nil || cn.TotalCents != 3999 || cn.RevokedCreditCents != 4443 {
-			t.Fatalf("take back 44.43: total %d taking %d credit, %v; want 39.99 taking 44.43", cn.TotalCents, cn.RevokedCreditCents, err)
+			t.Fatalf("remove 44.43: total %d taking %d credit, %v; want 39.99 taking 44.43", cn.TotalCents, cn.RevokedCreditCents, err)
 		}
 		// The last cent uses up what the documents allow, so it takes all the
 		// credit left.
@@ -600,7 +600,7 @@ func TestTopupLostDispute_WaitsForItsNote(t *testing.T) {
 	}
 }
 
-// TestLostDispute_RecordedWithNoNote: a loss that takes back no credit is
+// TestLostDispute_RecordedWithNoNote: a loss that revokes no credit is
 // recorded at once with no credit note: the payment's documents already
 // return all of it, or the dispute is on an extra payment.
 func TestLostDispute_RecordedWithNoNote(t *testing.T) {
@@ -648,7 +648,7 @@ func TestTopupLostDispute_NoticeAfterThePendingRefundFails(t *testing.T) {
 
 // TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund: every refund made
 // in Stripe flagged on a top-up has the way out it has on any invoice, the
-// operator's create, which writes the note for its amount and takes back the
+// operator's create, which writes the note for its amount and revokes the
 // credit it paid for.
 func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 	for _, tc := range []struct {
@@ -700,17 +700,17 @@ func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 				t.Fatalf("linked create: %v", err)
 			}
 			if cn.Status != domain.CreditNoteIssued || cn.TotalCents != 4500 || cn.StripeRefundID != row.StripeRefundID || cn.RevokedCreditCents != 5000 {
-				t.Errorf("linked note = %+v, want 45.00 holding %s, taking back 50.00 of credit", cn, row.StripeRefundID)
+				t.Errorf("linked note = %+v, want 45.00 holding %s, revoking 50.00 of credit", cn, row.StripeRefundID)
 			}
 			if revoked, _ := r.revoked(t, inv.ID); revoked != 5000 {
-				t.Errorf("grant has %d taken back, want 5000", revoked)
+				t.Errorf("grant has %d removed, want 5000", revoked)
 			}
 			issued := false
 			for _, e := range rows.rows {
-				issued = issued || (e.ResourceID == cn.ID && e.Action == "credit_note.issued" && e.Metadata["credit_taken_back_cents"] == int64(5000))
+				issued = issued || (e.ResourceID == cn.ID && e.Action == "credit_note.issued" && e.Metadata["revoked_credit_cents"] == int64(5000))
 			}
 			if !issued {
-				t.Errorf("no credit_note.issued audit row of %s with credit_taken_back_cents 5000 in %+v", cn.ID, rows.rows)
+				t.Errorf("no credit_note.issued audit row of %s with revoked_credit_cents 5000 in %+v", cn.ID, rows.rows)
 			}
 			if row = r.refundRow(t, inv.ID, row.StripeRefundID); row.Outcome != domain.StripeRefundRecordedAsCreditNote || row.CreditNoteID != cn.ID {
 				t.Errorf("refund row: %s, note %q; want credit_note %s", row.Outcome, row.CreditNoteID, cn.ID)
@@ -720,7 +720,7 @@ func TestTopupStripeRefund_LinkedCreateRecordsAFlaggedRefund(t *testing.T) {
 }
 
 // TestTopupStripeRefund_RetryAfterFailedSendsTheAmount: a recorded refund
-// whose card refund later fails keeps its note and the credit it took back;
+// whose card refund later fails keeps its note and the credit it revoked;
 // Retry refund sends the refund's amount again, not a figure worked out from
 // the credit.
 func TestTopupStripeRefund_RetryAfterFailedSendsTheAmount(t *testing.T) {
@@ -740,7 +740,7 @@ func TestTopupStripeRefund_RetryAfterFailedSendsTheAmount(t *testing.T) {
 		t.Errorf("retry sent %d (status %s), want 4500, succeeded", got, retried.RefundStatus)
 	}
 	if revoked, _ := r.revoked(t, inv.ID); revoked != 5000 {
-		t.Errorf("grant has %d taken back after the retry, want 5000", revoked)
+		t.Errorf("grant has %d removed after the retry, want 5000", revoked)
 	}
 }
 
@@ -861,13 +861,13 @@ func TestTopupLostDispute_ARefundMadeBeforeStillRecords(t *testing.T) {
 	})
 }
 
-// TestTopupOutsideNote_DocumentsRoomCountsRefundsNoNoteHolds: the room a
-// note has is what the payment's documents leave, less refunds made in
+// TestTopupOutsideNote_LeftToReturnCountsRefundsNoNoteHolds: what a
+// note can still return is what the payment's documents leave, less refunds made in
 // Stripe that no note holds, for an unused credit refund and for both outside
 // notes. After 27.00 refunded in Stripe and dismissed, a 63.00 refund or a
 // 63.00 loss returns the rest of the payment, so its note takes all the
 // unused credit.
-func TestTopupOutsideNote_DocumentsRoomCountsRefundsNoNoteHolds(t *testing.T) {
+func TestTopupOutsideNote_LeftToReturnCountsRefundsNoNoteHolds(t *testing.T) {
 	for _, rest := range []string{"a refund made in Stripe", "a lost dispute"} {
 		t.Run(rest, func(t *testing.T) {
 			r := newOutsideRig(t, "Room "+rest)
@@ -1022,7 +1022,7 @@ func TestTopupStripeRefund_RedeliveryAfterTheFallback(t *testing.T) {
 }
 
 // TestTopupLostDispute_ThenWon: Stripe can record a lost dispute as won
-// later. The loss's note stands and its credit stays taken back, so the refund
+// later. The loss's note stands and its credit stays revoked, so the refund
 // finds the payment returned in full, and no notice remains: the lost notice said to sell the
 // credit again as a top-up paid outside Hardcount.
 func TestTopupLostDispute_ThenWon(t *testing.T) {
@@ -1035,7 +1035,7 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 		t.Fatalf("after the win: dispute names %q, note %+v; want the loss's issued note standing", won.CreditNoteID, cn)
 	}
 	if back, left := r.revoked(t, inv.ID); back != 10000 || left != 0 {
-		t.Errorf("after the win: %d credit taken back, %d left; want all 10000 still taken back", back, left)
+		t.Errorf("after the win: %d credit removed, %d left; want all 10000 still removed", back, left)
 	}
 	var de *errs.DomainError
 	if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, AllUnusedCredit: true}); !errors.As(err, &de) || de.Message != "This payment has already been returned in full." {

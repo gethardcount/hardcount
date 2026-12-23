@@ -3286,11 +3286,11 @@ export const getGetCreditGrantsUrl = (customerId: string,
  * `include_exhausted=true` to also list grants with nothing left, for
  * history. Each grant's `consumed_cents`
  * also counts credit no invoice used: `expired_cents`, the part that
- * expired unused; `taken_back_cents`, commit credit taken back when the
+ * expired unused; `revoked_cents`, commit credit revoked when the
  * invoice that funded it was refunded by a credit note; and
  * `deducted_cents`, the part a deduction (a negative adjustment by a
  * dashboard user or an API key) drew from this grant. The credit invoices actually used
- * is `consumed_cents - expired_cents - taken_back_cents - deducted_cents`.
+ * is `consumed_cents - expired_cents - revoked_cents - deducted_cents`.
  * @summary List a customer's credit grants
  */
 export const getCreditGrants = async (customerId: string,
@@ -7854,12 +7854,12 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
 }
 
 /**
- * Takes back the credit a customer has not used on a paid top-up
+ * Revokes the credit a customer has not used on a paid top-up
  * (`billing_reason` `topup`) and gives back its cash, with a credit note
  * issued at once. Unused credit is what is left of the top-up's credit
  * now (usable up to its expiry instant), but no more than the customer's
  * balance in its currency less the usage not invoiced yet. Hardcount
- * takes the credit back and works out the cash to give back at the price
+ * revokes the credit and works out the cash to give back at the price
  * the customer paid for it, so a discounted top-up is refunded at the
  * discounted rate, never at face value. It gives back no more than the
  * payment has left to return. All of the cash goes to the card
@@ -7872,7 +7872,7 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
  *
  * `GET /v1/invoices/{id}/unused-credit` says what this would do, and
  * the `paid_out_of_band` to send. Send an `Idempotency-Key`: without one, a retried
- * `credit_cents` takes back more credit and refunds it again. Nothing
+ * `credit_cents` revokes more credit and refunds it again. Nothing
  * is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
  * @summary Refund a top-up's unused credit
  */

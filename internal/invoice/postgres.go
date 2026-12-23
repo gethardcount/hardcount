@@ -82,7 +82,7 @@ func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 
 // DisputeLossRecorder writes the credit note that records a lost dispute on
 // a top-up's own payment, on the dispute recorder's transaction
-// (RecordStripeDispute): money returned by the customer's bank, taking back
+// (RecordStripeDispute): money returned by the customer's bank, revoking
 // the unused credit it paid for. UnbilledUsageCents reads the customer's usage
 // not invoiced yet, before the transaction.
 // RevokeForLostDisputeTx returns the note's id, or "" when the payment's
