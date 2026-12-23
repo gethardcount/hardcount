@@ -26,7 +26,7 @@ func TestCustomerProviderCost_SumRangeChecked(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Provider Cost Sum")
 	meter, err := pricing.NewPostgresStore(db).CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: "tokens", Name: "Tokens", Unit: "tokens",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}

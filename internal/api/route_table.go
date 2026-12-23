@@ -320,13 +320,13 @@ var routeTable = map[routeKey]routeDecl{
 	// --- pricing, settings and tooling -----------------------------------
 	// Meters, plans and prices.
 	{"GET", "/v1/meters"}:                          needs(pricingRead).withPaging(),
-	{"POST", "/v1/meters"}:                         needs(pricingWrite).withAudit(explicit("pricing.Handler.createMeter (Log)")),
+	{"POST", "/v1/meters"}:                         needs(pricingWrite).withAudit(explicit("pricing.Service.CreateMeter (LogInTx)")),
 	{"GET", "/v1/meters/{id}"}:                     needs(pricingRead),
 	{"PATCH", "/v1/meters/{id}"}:                   needs(pricingWrite).withAudit(explicit("pricing.Service.UpdateMeter (LogInTx)")),
 	{"GET", "/v1/plans"}:                           needs(pricingRead).withPaging(),
-	{"POST", "/v1/plans"}:                          needs(pricingWrite).withAudit(explicit("pricing.Handler.createPlan (Log)")),
+	{"POST", "/v1/plans"}:                          needs(pricingWrite).withAudit(explicit("pricing.Service.CreatePlan (LogInTx)")),
 	{"GET", "/v1/plans/{id}"}:                      needs(pricingRead),
-	{"PATCH", "/v1/plans/{id}"}:                    needs(pricingWrite).withAudit(explicit("pricing.Handler.updatePlan (Log)")),
+	{"PATCH", "/v1/plans/{id}"}:                    needs(pricingWrite).withAudit(explicit("pricing.Service.UpdatePlan (LogInTx)")),
 	{"GET", "/v1/plans/{id}/prices"}:               needs(pricingRead).withPaging(),
 	{"POST", "/v1/plans/{id}/prices"}:              needs(pricingWrite).withAudit(explicit("pricing.Service.AddPrice (LogInTx)")),
 	{"PATCH", "/v1/plans/{id}/prices/{price_id}"}:  needs(pricingWrite).withAudit(explicit("pricing.Service.EditPrice (LogInTx)")),

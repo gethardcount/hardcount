@@ -173,10 +173,8 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	}{
 		{"price changes", priceKinds(p.Prices.Changes), []string{"add claude-sonnet-4.5 cache_read", "rate claude-haiku-4.5 input", "rate claude-haiku-4.5 output", "rate claude-opus-4.5 input"}},
 		{"prices left alone", priceKinds(p.Prices.LeftAlone), []string{"edited claude-opus-4.5 output", "gone_from_list claude-retired-1 input"}},
-		{"prices that follow the list", priceKinds(p.Prices.FollowsList), []string{"follows_list claude-sonnet-4.5 input"}},
 		{"cost changes", costKindsOf(p.Costs.Changes), []string{"add claude-sonnet-4.5 cache_read", "rate claude-opus-4.5 input", "rate claude-opus-4.5 output", "rate claude-sonnet-4.5 input"}},
 		{"costs left alone", costKindsOf(p.Costs.LeftAlone), []string{"edited claude-haiku-4.5 input"}},
-		{"costs that follow the list", costKindsOf(p.Costs.FollowsList), []string{"follows_list claude-haiku-4.5 output"}},
 	} {
 		if !slices.Equal(c.got, c.want) {
 			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
@@ -286,8 +284,9 @@ func sameKeys(got, want []tokenKey) bool {
 }
 
 // An update whose preview no longer holds writes nothing and answers
-// price_list_changed: after a price a person edited since the preview, and
-// after a cost a person saved or deleted while the update ran.
+// price_list_changed: after a price a person edited since the preview, also
+// to the list's own rate, and after a cost a person saved or deleted while
+// the update ran.
 func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update refused")
@@ -302,19 +301,24 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	thirty := d("30")
 	opts := UpdateOptions{MarkupPercent: &thirty}
 
-	p, err := f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[tokenKey{"claude-opus-4.5", "input"}], domain.PriceShape{UnitAmountCents: d("0.0006")}, false); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := planRates(t, f, ctx, tenantID, planID)
-	if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
-		t.Fatalf("update after a price edit: %v, want %s", err, CodePriceListChanged)
-	}
-	if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
-		t.Error("a refused update changed a price")
+	// The list's rate at the markup is 0.0005 × 1.3 = 0.00065. A price at it
+	// has no line, so typing it shows only as the line that went.
+	var before map[string]string
+	for _, typed := range []string{"0.0006", "0.00065"} {
+		p, err := f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[tokenKey{"claude-opus-4.5", "input"}], domain.PriceShape{UnitAmountCents: d(typed)}, false); err != nil {
+			t.Fatal(err)
+		}
+		before, _ = planRates(t, f, ctx, tenantID, planID)
+		if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
+			t.Fatalf("update after a price typed at %s: %v, want %s", typed, err, CodePriceListChanged)
+		}
+		if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
+			t.Error("a refused update changed a price")
+		}
 	}
 
 	// Each case puts the opus-4.5 output cost where the update would write
@@ -433,7 +437,7 @@ func TestApplyUpdate_RecordOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.UpToDate || len(p.Prices.Changes)+len(p.Prices.FollowsList)+len(p.Costs.Changes)+len(p.Costs.FollowsList) != 0 {
+	if p.UpToDate || len(p.Prices.Changes)+len(p.Costs.Changes) != 0 {
 		t.Fatalf("preview = %+v, want no line and not up to date", p)
 	}
 	versions := countRows(t, f.db, tenantID, "plan_price_versions")

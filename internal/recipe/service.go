@@ -31,9 +31,9 @@ type PricingWriter interface {
 	// PlanCodesTx returns the codes of the plans the install's own transaction
 	// sees: its account's, in its mode.
 	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
-	// MakeDefaultTx gives a plan created on tx the default role, and returns
-	// the plan that lost it, nil when none had it.
-	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
+	// MakeDefaultTx gives a plan created on tx the default role, and writes
+	// the audit row of the plan that lost it.
+	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) error
 	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
 	// previews: whether it exists, its prices with their latest versions,
 	// and whether it is used (ADR-130 §5). CreatePlan reads its new plan
@@ -310,9 +310,9 @@ type InstantiateOptions struct {
 // when asked (with an audit row for the plan that lost it), the provider
 // costs, the instance row, then the audit row. Any failure rolls back all
 // of it, so partial state never reaches the tenant. It creates only the
-// catalog (ADR-130 §15), and saves costs as saveListCostsTx does. Apply is an
-// idempotent event (ADR-085). A second call on an installed recipe is a
-// no-op that returns the existing instance. It never answers 409, and
+// catalog (ADR-130 §15), and saves costs as saveNewPlanCostsTx does. Apply
+// is an idempotent event (ADR-085). A second call on an installed recipe is
+// a no-op that returns the existing instance. It never answers 409, and
 // never creates a second plan.
 func (s *Service) Instantiate(
 	ctx context.Context,
@@ -412,9 +412,9 @@ func (s *Service) Instantiate(
 	// Costs: the list's rates without the markup, for the providers taken,
 	// so the margin report has a cost for each direct Anthropic or OpenAI
 	// call. A list holds one plan (parseRecipe).
-	costIDs, markedCostIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	costIDs, err := s.saveNewPlanCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
 	if err != nil {
-		return domain.RecipeInstance{}, fmt.Errorf("provider costs: %w", err)
+		return domain.RecipeInstance{}, err
 	}
 
 	inst, err := s.store.CreateTx(ctx, tx, domain.RecipeInstance{
@@ -433,7 +433,7 @@ func (s *Service) Instantiate(
 	// installed objects and the record of what was installed commit or roll
 	// back together. Only the path that installed something writes it. The
 	// idempotent no-op above returns before here.
-	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, markedCostIDs, opts.DefaultForNewCustomers); err != nil {
+	if err := s.emitInstantiated(ctx, tx, rendered, inst, costIDs, opts.DefaultForNewCustomers); err != nil {
 		return domain.RecipeInstance{}, err
 	}
 
@@ -500,9 +500,9 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, recipeKey string, ov
 	if err != nil {
 		return CreatedPlan{}, err
 	}
-	costIDs, markedCostIDs, err := s.saveListCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
+	costIDs, err := s.saveNewPlanCostsTx(ctx, tx, tenantID, r.Plans[0].Prices)
 	if err != nil {
-		return CreatedPlan{}, fmt.Errorf("provider costs: %w", err)
+		return CreatedPlan{}, err
 	}
 	list := &domain.PlanPriceList{Key: recipeKey, Version: rendered.Version, MarkupPercent: markup, Providers: planProviders(p)}
 	if s.auditLogger != nil {
@@ -525,9 +525,6 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, recipeKey string, ov
 		meta["meter_ids"] = meterIDList
 		if len(costIDs) > 0 {
 			meta["provider_cost_ids"] = costIDs
-		}
-		if len(markedCostIDs) > 0 {
-			meta["marked_provider_cost_ids"] = markedCostIDs
 		}
 		if opts.DefaultForNewCustomers {
 			meta["default_for_new_customers"] = true
@@ -610,12 +607,8 @@ func (s *Service) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID, recipe
 		return domain.Plan{}, nil, fmt.Errorf("plan %q: record: %w", p.Code, err)
 	}
 	if makeDefault {
-		lost, err := s.pricing.MakeDefaultTx(ctx, tx, created.ID)
-		if err != nil {
+		if err := s.pricing.MakeDefaultTx(ctx, tx, created.ID); err != nil {
 			return domain.Plan{}, nil, fmt.Errorf("plan %q: default for new customers: %w", p.Code, err)
-		}
-		if err := s.emitLostDefault(ctx, tx, lost, created.ID); err != nil {
-			return domain.Plan{}, nil, err
 		}
 	}
 	return created, createdPrices, nil
@@ -636,9 +629,9 @@ func (s *Service) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID, recipe
 // (ADR-085), because apply reconnects to an existing meter instead of
 // making a copy. So metadata holds the objects this apply wired, which
 // answers the question an auditor asks. It also lists the provider costs
-// the install saved, and apart from them those it only recorded as the
-// list's: like its prices, they get no audit row of their own.
-func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs, markedCostIDs []string, defaultForNewCustomers bool) error {
+// the install saved, one already at the list's rate included: like its
+// prices, they get no audit row of their own.
+func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered domain.Recipe, inst domain.RecipeInstance, costIDs []string, defaultForNewCustomers bool) error {
 	if s.auditLogger == nil {
 		return nil
 	}
@@ -656,9 +649,6 @@ func (s *Service) emitInstantiated(ctx context.Context, tx *sql.Tx, rendered dom
 	}
 	if len(objs.PriceIDs) > 0 {
 		meta["price_ids"] = objs.PriceIDs
-	}
-	if len(markedCostIDs) > 0 {
-		meta["marked_provider_cost_ids"] = markedCostIDs
 	}
 	if len(costIDs) > 0 {
 		meta["provider_cost_ids"] = costIDs
@@ -693,25 +683,6 @@ func (s *Service) meterTx(ctx context.Context, tx *sql.Tx, tenantID string, m do
 		return "", fmt.Errorf("meter %q: %w", m.EventName, err)
 	}
 	return created.ID, nil
-}
-
-// emitLostDefault writes the audit line of the plan that lost the default
-// role to the recipe's plan, as PATCH /v1/plans/{id} writes it. lost is nil
-// when no plan had the role.
-func (s *Service) emitLostDefault(ctx context.Context, tx *sql.Tx, lost *domain.Plan, movedTo string) error {
-	if s.auditLogger == nil || lost == nil {
-		return nil
-	}
-	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
-		Action:        domain.AuditActionUpdate,
-		ResourceType:  "plan",
-		ResourceID:    lost.ID,
-		ResourceLabel: lost.Name,
-		Metadata:      map[string]any{"default_for_new_customers": false, "default_moved_to": movedTo},
-	}); err != nil {
-		return fmt.Errorf("audit emission: %w", err)
-	}
-	return nil
 }
 
 // copyOverrides returns a defensive shallow copy of the caller's overrides

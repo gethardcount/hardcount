@@ -1,7 +1,6 @@
 package pricing
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // A plan price's rate, unit_amount_cents, is a request decimal with
@@ -231,39 +228,4 @@ func TestRates_ExtremeExponents(t *testing.T) {
 			}
 		}
 	}
-}
-
-// The recipe installer saves a plan and its prices through
-// CreatePlanWithPricesTx, not the public route, so that entrypoint takes the
-// same limits, and nothing is written when one is out.
-//
-// Mutation-verify: drop the priceAdds call in CreatePlanWithPricesTx → red.
-func TestCreatePlanWithPricesTx_RatesTakeTheLimits(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		shape domain.PriceShape
-	}{
-		{"per_unit 13 places", domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0000000000001")}},
-		{"per_unit 10^18", domain.PriceShape{UnitAmountCents: decimal.RequireFromString("1e18")}},
-		{"negative", domain.PriceShape{UnitAmountCents: decimal.NewFromInt(-1)}},
-	} {
-		store := newMemStore()
-		if _, _, err := NewService(store).CreatePlanWithPricesTx(context.Background(), nil, "tnt_test", recipePlan(), []domain.PlanPrice{{MeterID: "m", PriceShape: tc.shape}}); err == nil {
-			t.Errorf("%s: accepted", tc.name)
-		}
-		if len(store.plans) != 0 || len(store.prices) != 0 {
-			t.Errorf("%s: %d plans and %d prices stored, want none", tc.name, len(store.plans), len(store.prices))
-		}
-	}
-	// A zero is stored as plain 0 here too.
-	_, got, err := NewService(newMemStore()).CreatePlanWithPricesTx(context.Background(), nil, "tnt_test", recipePlan(), []domain.PlanPrice{{
-		MeterID: "m", PriceShape: domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0e99999")},
-	}})
-	if err != nil || len(got) != 1 || got[0].UnitAmountCents.Exponent() != 0 {
-		t.Errorf("zero: got %+v, err %v; want plain 0", got, err)
-	}
-}
-
-func recipePlan() domain.Plan {
-	return domain.Plan{Code: "r", Name: "r", Currency: "USD", Status: domain.PlanActive}
 }

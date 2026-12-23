@@ -36,16 +36,23 @@ func scanMeter(row rowScanner) (domain.Meter, error) {
 	return m, err
 }
 
-func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m domain.Meter) (domain.Meter, error) {
+// CreateMeter creates the meter and runs emit on the same transaction, so
+// a failed audit row leaves no meter. A nil emit writes no audit row.
+func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m domain.Meter, emit func(tx *sql.Tx, created domain.Meter) error) (domain.Meter, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Meter{}, err
 	}
 	defer postgres.Rollback(tx)
 
-	created, err := s.createMeterTx(ctx, tx, tenantID, m)
+	created, err := s.CreateMeterTx(ctx, tx, tenantID, m)
 	if err != nil {
 		return domain.Meter{}, err
+	}
+	if emit != nil {
+		if err := emit(tx, created); err != nil {
+			return domain.Meter{}, fmt.Errorf("audit emission: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Meter{}, err
@@ -56,10 +63,6 @@ func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m doma
 // CreateMeterTx inserts a meter inside an existing tx: the recipe install
 // creates its meters, plans and prices on one transaction.
 func (s *PostgresStore) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
-	return s.createMeterTx(ctx, tx, tenantID, m)
-}
-
-func (s *PostgresStore) createMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
 	id := postgres.NewID("hc_mtr")
 	now := time.Now().UTC()
 	created, err := scanMeter(tx.QueryRowContext(ctx, `
@@ -185,27 +188,28 @@ func scanPlan(row rowScanner) (domain.Plan, error) {
 
 // CreatePlan creates a plan with no prices.
 func (s *PostgresStore) CreatePlan(ctx context.Context, tenantID string, p domain.Plan) (domain.Plan, error) {
-	created, _, err := s.CreatePlanWithPrices(ctx, tenantID, p, nil)
+	created, _, err := s.CreatePlanWithPrices(ctx, tenantID, p, nil, nil)
 	return created, err
 }
 
-// CreatePlanWithPrices creates the plan and its prices in one transaction
-// (ADR-130 §16). A new plan has never been used, so each price takes one
-// version from the beginning of time.
-func (s *PostgresStore) CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error) {
+// CreatePlanWithPrices creates the plan and its prices, and runs emit, in
+// one transaction (ADR-130 §16), so a failed audit row leaves no plan. A nil
+// emit writes no audit row.
+func (s *PostgresStore) CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange, emit func(tx *sql.Tx, created domain.Plan, prices []domain.PlanPrice) error) (domain.Plan, []domain.PlanPrice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Plan{}, nil, err
 	}
 	defer postgres.Rollback(tx)
 
-	created, err := s.createPlanTx(ctx, tx, tenantID, p)
+	created, out, err := s.CreatePlanWithPricesTx(ctx, tx, tenantID, p, prices)
 	if err != nil {
 		return domain.Plan{}, nil, err
 	}
-	out, err := s.WritePricesTx(ctx, tx, created.ID, prices)
-	if err != nil {
-		return domain.Plan{}, nil, err
+	if emit != nil {
+		if err := emit(tx, created, out); err != nil {
+			return domain.Plan{}, nil, fmt.Errorf("audit emission: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Plan{}, nil, err
@@ -213,9 +217,19 @@ func (s *PostgresStore) CreatePlanWithPrices(ctx context.Context, tenantID strin
 	return created, out, nil
 }
 
-// CreatePlanTx inserts a plan inside an existing tx (the recipe install).
-func (s *PostgresStore) CreatePlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error) {
-	return s.createPlanTx(ctx, tx, tenantID, p)
+// CreatePlanWithPricesTx creates the plan and its prices on the caller's
+// transaction. A new plan has never been used, so each price takes one
+// version from the beginning of time.
+func (s *PostgresStore) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error) {
+	created, err := s.createPlanTx(ctx, tx, tenantID, p)
+	if err != nil {
+		return domain.Plan{}, nil, err
+	}
+	out, err := s.newPlanPricesTx(ctx, tx, created, prices)
+	if err != nil {
+		return domain.Plan{}, nil, err
+	}
+	return created, out, nil
 }
 
 func (s *PostgresStore) createPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error) {
@@ -307,26 +321,28 @@ func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limi
 // and the one that commits second would put back the old value of a field
 // the first changed. Writers of plan content lock the plan first (ADR-130,
 // section 8). When guard gives the plan the default role, the plan that had
-// it loses it on the same transaction, and is returned; else lostDefault is
-// nil.
-func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (updated domain.Plan, lostDefault *domain.Plan, err error) {
+// it loses it, and emit gets that plan as lostDefault; else lostDefault is
+// nil. emit runs on the same transaction, so a failed audit row undoes the
+// update. A nil emit writes no audit row.
+func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error) (domain.Plan, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return domain.Plan{}, nil, err
+		return domain.Plan{}, err
 	}
 	defer postgres.Rollback(tx)
 
 	locked, err := lockPlanTx(ctx, tx, id)
 	if err != nil {
-		return domain.Plan{}, nil, err
+		return domain.Plan{}, err
 	}
 	p, err := guard(locked)
 	if err != nil {
-		return domain.Plan{}, nil, err
+		return domain.Plan{}, err
 	}
+	var lostDefault *domain.Plan
 	if p.DefaultForNewCustomers && !locked.DefaultForNewCustomers {
 		if lostDefault, err = clearDefaultTx(ctx, tx); err != nil {
-			return domain.Plan{}, nil, err
+			return domain.Plan{}, err
 		}
 	}
 	out, err := scanPlan(tx.QueryRowContext(ctx, `
@@ -337,12 +353,17 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 		p.Name, postgres.NullableString(p.Description), p.Status,
 		p.DefaultForNewCustomers, time.Now().UTC(), p.ID))
 	if err != nil {
-		return domain.Plan{}, nil, defaultRaceAsConflict(err)
+		return domain.Plan{}, defaultRaceAsConflict(err)
+	}
+	if emit != nil {
+		if err := emit(tx, out, lostDefault); err != nil {
+			return domain.Plan{}, fmt.Errorf("audit emission: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return domain.Plan{}, nil, err
+		return domain.Plan{}, err
 	}
-	return out, lostDefault, nil
+	return out, nil
 }
 
 // MakeDefaultTx gives the plan, created on tx, the default role: the recipe

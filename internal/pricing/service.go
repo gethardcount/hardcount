@@ -31,11 +31,10 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// SetAuditLogger wires in-tx audit emission for the pricing mutations that
-// own their transaction in the store: meter PATCH and every price write
-// (ADR-090). Nil-safe — an unwired service skips emission, which keeps the
-// narrow unit tests fake-friendly. The handler's post-hoc AuditWriter (plan
-// and meter create, plan PATCH) is a separate seam.
+// SetAuditLogger wires the audit rows of every meter, plan and price write.
+// Each is written on the transaction of the change (ADR-090), so a failed
+// audit row fails the change. With no logger the service writes no rows,
+// which unit tests rely on.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // ---------------------------------------------------------------------------
@@ -54,7 +53,19 @@ func (s *Service) CreateMeter(ctx context.Context, tenantID string, input Create
 	if err != nil {
 		return domain.Meter{}, err
 	}
-	return s.store.CreateMeter(ctx, tenantID, m)
+	return s.store.CreateMeter(ctx, tenantID, m, func(tx *sql.Tx, created domain.Meter) error {
+		return s.emit(ctx, tx, audit.Entry{
+			Action: domain.AuditActionCreate, ResourceType: "meter", ResourceID: created.ID, ResourceLabel: created.Name,
+		})
+	})
+}
+
+// emit writes one audit row on tx, or nothing when no logger is wired.
+func (s *Service) emit(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+	if s.auditLogger == nil {
+		return nil
+	}
+	return s.auditLogger.LogInTx(ctx, tx, e)
 }
 
 // CreateMeterTx is CreateMeter on the caller's transaction (the recipe
@@ -184,22 +195,24 @@ type CreatePlanInput struct {
 	Status string `json:"status,omitempty"`
 }
 
-// CreatePlan creates the plan and its prices in one transaction (ADR-130
-// §16).
+// CreatePlan creates the plan, its prices and its audit row in one
+// transaction (ADR-130 §16).
 func (s *Service) CreatePlan(ctx context.Context, tenantID string, input CreatePlanInput) (domain.Plan, []domain.PlanPrice, error) {
-	p, err := planFromInput(input)
+	p, adds, err := planFromInput(input)
 	if err != nil {
 		return domain.Plan{}, nil, err
 	}
-	adds, err := priceAdds(input.Prices)
-	if err != nil {
-		return domain.Plan{}, nil, err
-	}
-	return s.store.CreatePlanWithPrices(ctx, tenantID, p, adds)
+	return s.store.CreatePlanWithPrices(ctx, tenantID, p, adds, func(tx *sql.Tx, created domain.Plan, prices []domain.PlanPrice) error {
+		return s.emit(ctx, tx, audit.Entry{
+			Action: domain.AuditActionCreate, ResourceType: "plan", ResourceID: created.ID, ResourceLabel: created.Name,
+			Metadata: map[string]any{"prices": len(prices)},
+		})
+	})
 }
 
 // CreatePlanWithPricesTx creates a plan with its prices on the caller's
-// transaction (the recipe install), with the checks CreatePlan runs.
+// transaction (a plan made from a price list), with the checks CreatePlan
+// runs. The caller writes the audit row, which also names the list.
 func (s *Service) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error) {
 	input := CreatePlanInput{
 		Code: plan.Code, Name: plan.Name, Description: plan.Description, Currency: plan.Currency,
@@ -208,52 +221,46 @@ func (s *Service) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenant
 	for _, p := range prices {
 		input.Prices = append(input.Prices, PriceInput{MeterID: p.MeterID, DimensionMatch: p.DimensionMatch, PriceShape: p.PriceShape})
 	}
-	p, err := planFromInput(input)
+	p, adds, err := planFromInput(input)
 	if err != nil {
 		return domain.Plan{}, nil, err
 	}
-	adds, err := priceAdds(input.Prices)
-	if err != nil {
-		return domain.Plan{}, nil, err
-	}
-	created, err := s.store.CreatePlanTx(ctx, tx, tenantID, p)
-	if err != nil {
-		return domain.Plan{}, nil, err
-	}
-	written, err := s.store.WritePricesTx(ctx, tx, created.ID, adds)
-	if err != nil {
-		return domain.Plan{}, nil, err
-	}
-	return created, written, nil
+	return s.store.CreatePlanWithPricesTx(ctx, tx, tenantID, p, adds)
 }
 
-func planFromInput(input CreatePlanInput) (domain.Plan, error) {
+// planFromInput checks a new plan and its prices, and returns them as the
+// store takes them.
+func planFromInput(input CreatePlanInput) (domain.Plan, []PriceChange, error) {
 	code := strings.TrimSpace(input.Code)
 	name := strings.TrimSpace(input.Name)
 	currency := strings.ToUpper(strings.TrimSpace(input.Currency))
 
 	if code == "" {
-		return domain.Plan{}, errs.Required("code")
+		return domain.Plan{}, nil, errs.Required("code")
 	}
 	if err := domain.MaxLen("code", code, 100); err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
 	if !slugPattern.MatchString(code) {
-		return domain.Plan{}, errs.Invalid("code", "must contain only alphanumeric characters, hyphens, and underscores")
+		return domain.Plan{}, nil, errs.Invalid("code", "must contain only alphanumeric characters, hyphens, and underscores")
 	}
 	if name == "" {
-		return domain.Plan{}, errs.Required("name")
+		return domain.Plan{}, nil, errs.Required("name")
 	}
 	if err := domain.MaxLen("name", name, 255); err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
 	if err := domain.ValidateCurrency(currency); err != nil {
-		return domain.Plan{}, err
+		return domain.Plan{}, nil, err
 	}
 	// Create always makes the plan active. A caller sending another status
 	// used to get a 201 that ignored it.
 	if input.Status != "" && domain.PlanStatus(input.Status) != domain.PlanActive {
-		return domain.Plan{}, errs.Invalid("status", "a plan is created active; archive it with PATCH")
+		return domain.Plan{}, nil, errs.Invalid("status", "a plan is created active; archive it with PATCH")
+	}
+	adds, err := priceAdds(input.Prices)
+	if err != nil {
+		return domain.Plan{}, nil, err
 	}
 	return domain.Plan{
 		Code:        code,
@@ -261,7 +268,7 @@ func planFromInput(input CreatePlanInput) (domain.Plan, error) {
 		Description: strings.TrimSpace(input.Description),
 		Currency:    currency,
 		Status:      domain.PlanActive,
-	}, nil
+	}, adds, nil
 }
 
 func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error) {
@@ -320,15 +327,15 @@ type UpdatePlanInput struct {
 
 // UpdatePlan patches a plan: name, description, status and the default role
 // change at once. Giving a plan the default role takes it from the plan that
-// had it, which is returned as lostDefault (nil when none had it).
-func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (updated domain.Plan, lostDefault *domain.Plan, err error) {
+// had it, which gets an audit row of its own.
+func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
 	if input.Status != "" {
 		// Checked here, not left to plans_status_check: the constraint's
 		// error is a 500, which the idempotency middleware caches.
 		switch domain.PlanStatus(input.Status) {
 		case domain.PlanActive, domain.PlanArchived:
 		default:
-			return domain.Plan{}, nil, errs.Invalid("status", "must be active or archived")
+			return domain.Plan{}, errs.Invalid("status", "must be active or archived")
 		}
 	}
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
@@ -360,13 +367,42 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 			return domain.Plan{}, errs.InvalidState("this plan is the default for new customers; give that role to another plan before archiving it")
 		}
 		return p, nil
+	}, func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error {
+		var meta map[string]any
+		if input.DefaultForNewCustomers != nil {
+			meta = map[string]any{"default_for_new_customers": updated.DefaultForNewCustomers}
+		}
+		if err := s.emit(ctx, tx, audit.Entry{
+			Action: domain.AuditActionUpdate, ResourceType: "plan", ResourceID: updated.ID, ResourceLabel: updated.Name,
+			Metadata: meta,
+		}); err != nil {
+			return err
+		}
+		return s.emitLostDefault(ctx, tx, lostDefault, updated.ID)
 	})
 }
 
-// MakeDefaultTx gives a plan created on tx the default role (the recipe
-// install), and returns the plan that lost it, nil when none had it.
-func (s *Service) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
-	return s.store.MakeDefaultTx(ctx, tx, planID)
+// MakeDefaultTx gives a plan created on tx the default role (a plan made
+// from a price list), and writes the audit row of the plan that lost it.
+func (s *Service) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) error {
+	lost, err := s.store.MakeDefaultTx(ctx, tx, planID)
+	if err != nil {
+		return err
+	}
+	return s.emitLostDefault(ctx, tx, lost, planID)
+}
+
+// emitLostDefault writes the audit row of the plan that lost the default
+// role to the plan movedTo, so its history says when new customers stopped
+// starting on it. lost is nil when no plan had the role.
+func (s *Service) emitLostDefault(ctx context.Context, tx *sql.Tx, lost *domain.Plan, movedTo string) error {
+	if lost == nil {
+		return nil
+	}
+	return s.emit(ctx, tx, audit.Entry{
+		Action: domain.AuditActionUpdate, ResourceType: "plan", ResourceID: lost.ID, ResourceLabel: lost.Name,
+		Metadata: map[string]any{"default_for_new_customers": false, "default_moved_to": movedTo},
+	})
 }
 
 // ErrNotFoundAs maps a store not-found to the named resource's 404.

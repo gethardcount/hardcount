@@ -34,7 +34,7 @@ func TestPostgresStore_FromNowWrite(t *testing.T) {
 	store := pricing.NewPostgresStore(db)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "From now write")
-	m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "tokens", Unit: "tokens"})
+	m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "tokens", Unit: "tokens"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestPostgresStore_FromNowWrite(t *testing.T) {
 		[]pricing.PriceChange{
 			{Op: pricing.PriceAdd, MeterID: m.ID, Match: model("a"), Shape: cents(1)},
 			{Op: pricing.PriceAdd, MeterID: m.ID, Match: cUS, Shape: cents(2)},
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestPostgresStore_FromNowWrite(t *testing.T) {
 	pw, err = write(pricing.PriceChange{Op: pricing.PriceAdd, MeterID: m.ID, Match: lt, Shape: cents(7)}, true)
 	wantFromNow("the from_now add tying with lx once lx is removed from now", pw, err)
 
-	fresh, _, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{Code: "fnw2", Name: "fnw2", Currency: "USD", Status: domain.PlanActive}, nil)
+	fresh, _, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{Code: "fnw2", Name: "fnw2", Currency: "USD", Status: domain.PlanActive}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

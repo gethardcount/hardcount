@@ -15,7 +15,7 @@ import { effectiveHint, type PriceEffective } from '@/lib/pricingCopy'
 import { waitingRemovalOf } from '@/lib/priceClash'
 import { money, unitScale } from '@/lib/priceDisplay'
 import {
-  AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, followsListSentence, listFor, madeFromSentence, providerName, recordSentence,
+  AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, listFor, madeFromSentence, providerName, recordSentence,
 } from '@/lib/priceListUpdate'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { Callout } from '@/components/Callout'
@@ -225,19 +225,13 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
 }
 
 // PreviewBody lists what the update changes, then what it leaves alone and
-// why. Lines already at the list's rate are one sentence, not changes; when
-// they are the plan's only difference from the list, that sentence is all
-// it shows.
+// why.
 function PreviewBody({ p, unitOf, currency }: {
   p: UpdatePricesPreview
   unitOf: (meterId: string) => string
   currency: string
 }) {
-  const follows = followsListSentence(p.prices.follows_list.length, p.costs.follows_list.length)
-  const changes = p.prices.changes.length + p.costs.changes.length
-  const leftAlone = p.prices.left_alone.length + p.costs.left_alone.length
   const record = recordSentence(p)
-  if (changes === 0 && leftAlone === 0 && follows && !record) return <p className="text-sm text-foreground">{follows}</p>
 
   const planRate = (l: UpdatePricesPriceLine, ...cents: (string | undefined)[]) => rates(cents, unitOf(l.meter_id), currency)
   // A provider cost is US cents per token.
@@ -273,7 +267,6 @@ function PreviewBody({ p, unitOf, currency }: {
           ))}
         </Section>
       )}
-      {follows && <p className="text-sm text-foreground">{follows}</p>}
       {record && <p className="text-sm text-foreground">{record}</p>}
       {p.prices.changes.length > 0 && p.effective === 'now' && <p className="text-sm text-muted-foreground">{AT_ONCE_SENTENCE}</p>}
 

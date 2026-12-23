@@ -205,11 +205,11 @@ token pricing”, version 2.0.0, at a 30% markup, for Anthropic."
 - **A price at exactly the list's rate at your markup counts as the
   list's,** whether the list wrote it or you typed it, and the next list
   change updates it. So does a cost at exactly the list's cost. The dialog
-  counts the ones it has not yet recorded as the list's in one sentence,
-  such as "3 prices and 2 costs already match the list and will follow it
-  again."
+  does not list them.
 - **To make a price you edited follow the list again,** type the list's
-  rate (shown under **Edited by you**), then update.
+  rate (shown under **Edited by you**), then click **Update prices**. The
+  dialog may say "No price or cost changes." Update anyway: that records the
+  price as the list's.
 - **The costs it saves are the list's,** under `anthropic` and `openai`.
   They are used for usage that arrives without its own cost
   ([which](#see-your-margin)). If that usage goes through Bedrock, Google

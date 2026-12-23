@@ -22,7 +22,7 @@ func TestPostgresStore_Meters(t *testing.T) {
 
 	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: "api_calls", Name: "API Calls", Unit: "calls",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestPostgresStore_Meters(t *testing.T) {
 	// Unique key per tenant
 	_, err = store.CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: "api_calls", Name: "Dup", Unit: "x",
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected unique violation for duplicate meter key")
 	}
@@ -81,17 +81,17 @@ func TestPostgresStore_Plans(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 
-	updated, _, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan) (domain.Plan, error) {
+	updated, err := store.UpdatePlan(ctx, tenantID, plan.ID, func(locked domain.Plan) (domain.Plan, error) {
 		locked.Name = "Pro Plus"
 		return locked, nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	if updated.Name != "Pro Plus" {
 		t.Errorf("updated: got %+v", updated)
 	}
-	if _, _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan) (domain.Plan, error) { return p, nil }); err != errs.ErrNotFound {
+	if _, err := store.UpdatePlan(ctx, tenantID, "hc_pln_missing", func(p domain.Plan) (domain.Plan, error) { return p, nil }, nil); err != errs.ErrNotFound {
 		t.Errorf("unknown plan: got %v, want ErrNotFound", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Prices")
 	other := testutil.CreateTestTenant(t, db, "Other")
 
-	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "Tokens", Unit: "tokens"})
+	meter, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "tokens", Name: "Tokens", Unit: "tokens"}, nil)
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestPostgresStore_PlanPrices(t *testing.T) {
 	}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{
 		Code: "pro", Name: "Pro", Currency: "USD", Status: domain.PlanActive,
-	}, shapes)
+	}, shapes, nil)
 	if err != nil {
 		t.Fatalf("create plan with prices: %v", err)
 	}
@@ -201,10 +201,10 @@ func TestPostgresStore_DefaultRoleRace(t *testing.T) {
 	}
 	second := make(chan error, 1)
 	go func() {
-		_, _, err := store.UpdatePlan(ctx, tenantID, plans[1].ID, func(p domain.Plan) (domain.Plan, error) {
+		_, err := store.UpdatePlan(ctx, tenantID, plans[1].ID, func(p domain.Plan) (domain.Plan, error) {
 			p.DefaultForNewCustomers = true
 			return p, nil
-		})
+		}, nil)
 		second <- err
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {

@@ -187,13 +187,13 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	// 3. Create meters
 	apiMeter, err := pricingStore.CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: "api_calls", Name: "API Calls", Unit: "calls",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("create api meter: %v", err)
 	}
 	storageMeter, err := pricingStore.CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: "storage_gb", Name: "Storage", Unit: "GB",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("create storage meter: %v", err)
 	}

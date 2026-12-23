@@ -321,7 +321,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
 	paymentMethodsSvc.SetAuditLogger(auditLogger)
-	pricingH.SetAuditLogger(auditLogger)
 	tenantStripeH.SetAuditLogger(auditLogger)
 	customerSvc.SetAuditLogger(auditLogger)
 	pricingSvc.SetAuditLogger(auditLogger)
@@ -474,7 +473,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// take their emitter as an interface, so a missing one compiles and boots.
 	audit.MustWired(
 		customerH, settingsH, invoiceH, creditNoteH,
-		pricingH, tenantStripeH, webhookOutH,
+		tenantStripeH, webhookOutH,
 		paymentMethodsH, dashboardAuthH, membersSvc,
 		emailSettingsH,
 	)

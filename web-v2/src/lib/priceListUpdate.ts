@@ -51,25 +51,20 @@ export function count(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? '' : 's'}`
 }
 
-// The one sentence for the prices and costs already at the list's rate but
-// not yet recorded as written by it, or '' when there are none.
-export function followsListSentence(prices: number, costs: number): string {
-  if (prices === 0 && costs === 0) return ''
-  const what = [prices && count(prices, 'price'), costs && count(costs, 'cost')].filter(Boolean).join(' and ')
-  return `${what} already ${prices + costs === 1 ? 'matches' : 'match'} the list and will follow it again.`
-}
-
 // Said when an update counts at once: on a used plan the dialog asks when
 // it counts instead (EffectiveChoice).
 export const AT_ONCE_SENTENCE = 'The new prices count at once: no customer has used this plan.'
 
 // What the plan follows after the update, when that differs from what it
-// follows now; '' when it does not. With no line to write it says so first.
+// follows now. With no line to write it first says that nothing changes: the
+// update may still record a price typed at the list's rate as the list's.
+// '' when the plan is up to date or the lines say it all.
 export function recordSentence(p: UpdatePricesPreview): string {
+  if (p.up_to_date) return ''
   const same = p.from.key === p.to.key && p.from.version === p.to.version &&
     p.markup_percent_from === p.markup_percent && p.providers_from.join() === p.providers.join()
-  if (p.up_to_date || same) return ''
-  const lines = p.prices.changes.length + p.costs.changes.length + p.prices.follows_list.length + p.costs.follows_list.length
-  const then = `The plan will then follow version ${p.to.version} of the list, at a ${p.markup_percent}% markup, for ${providerNames(p.providers)}.`
-  return lines === 0 ? `No price or cost changes. ${then}` : then
+  return [
+    p.prices.changes.length + p.costs.changes.length === 0 && 'No price or cost changes.',
+    !same && `The plan will then follow version ${p.to.version} of the list, at a ${p.markup_percent}% markup, for ${providerNames(p.providers)}.`,
+  ].filter(Boolean).join(' ')
 }

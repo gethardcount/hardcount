@@ -4020,7 +4020,7 @@ components:
             the plan lacks, and the plan's prices the list wrote and no
             longer has. A removed price, and a price of a provider not
             compared, are listed whatever their rate.
-          required: [changes, left_alone, follows_list]
+          required: [changes, left_alone]
           properties:
             changes:
               type: array
@@ -4050,20 +4050,10 @@ components:
                   `price_conflict`).
               items:
                 $ref: "#/components/schemas/UpdatePricesPriceLine"
-            follows_list:
-              type: array
-              description: |
-                The prices already at the list's rate whose record does not
-                say the list wrote that rate, such as a price you edited and
-                then typed back to the listed amount (`follows_list`). The
-                update records the rate as the list's, so the next list
-                change updates the price. No rate changes.
-              items:
-                $ref: "#/components/schemas/UpdatePricesPriceLine"
         costs:
           type: object
           description: The account's provider costs that differ from the list's, for the providers compared.
-          required: [changes, left_alone, follows_list]
+          required: [changes, left_alone]
           properties:
             changes:
               type: array
@@ -4081,21 +4071,17 @@ components:
                 last wrote; `set_by_hand`, the list never wrote this cost.
               items:
                 $ref: "#/components/schemas/UpdatePricesCostLine"
-            follows_list:
-              type: array
-              description: |
-                The costs already at the list's rate that the list did not
-                write, such as one you typed at the listed amount
-                (`follows_list`). The update records the rate as the list's,
-                so the next list change updates the cost. No rate changes.
-              items:
-                $ref: "#/components/schemas/UpdatePricesCostLine"
         up_to_date:
           type: boolean
           description: |
-            `true` when updating would write nothing: no line in `changes`
-            or `follows_list`, `to` is `from`, and `markup_percent` and
-            `providers` equal `markup_percent_from` and `providers_from`.
+            `true` when updating would write nothing. With no line in
+            `changes` it is still `false` when:
+            - `to`, `markup_percent` or `providers` is not what the plan
+              last took;
+            - a price or cost is at the list's rate, but no record says the
+              list wrote it, such as a price you edited and then typed back
+              to the listed amount. The update records it, and changes no
+              rate. The next list change then updates it.
         fingerprint:
           type: string
           description: |
@@ -4145,7 +4131,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [add, rate, edited, set_by_hand, removed, gone_from_list, provider_not_taken, ties, follows_list]
+          enum: [add, rate, edited, set_by_hand, removed, gone_from_list, provider_not_taken, ties]
           description: What the update does to the price, or why it leaves it alone (see `prices` in UpdatePricesPreview).
         price_id:
           type: string
@@ -4178,7 +4164,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [add, rate, edited, set_by_hand, follows_list]
+          enum: [add, rate, edited, set_by_hand]
           description: What the update does to the cost, or why it leaves it alone (see `costs` in UpdatePricesPreview).
         provider:
           type: string
@@ -14187,10 +14173,10 @@ paths:
       description: |
         Makes the update a preview listed: send the preview's
         `fingerprint`, with the `markup_percent` and `providers` it was
-        made with. Each line in `changes` is written, each `follows_list`
-        line is recorded as the list's, and the plan takes the list's
-        version, markup and providers. What the preview leaves alone stays
-        as it is. You never send a price.
+        made with. Each line in `changes` is written, and the plan takes
+        the list's version, markup and providers. A price or cost already at
+        the list's rate is recorded as the list's. What the preview leaves
+        alone stays as it is. You never send a price.
 
         The update works the preview out again while it holds the plan.
         When anything moved since your preview, such as a price, a provider
@@ -14204,7 +14190,7 @@ paths:
         used plan, or from now with `effective: from_now`. Each price written gets the audit row a hand
         edit gets. A provider cost that takes a new rate gets its own row,
         with the rate before. The plan gets one row that names the prices
-        written, the costs added and the lines recorded as the list's.
+        written and the costs added.
       operationId: updatePlanPrices
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -14273,11 +14259,9 @@ paths:
                       unit_amount_cents: "0.0005"
                       list_unit_amount_cents: "0.00065"
                   left_alone: []
-                  follows_list: []
                 costs:
                   changes: []
                   left_alone: []
-                  follows_list: []
                 up_to_date: false
                 fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
         "400":
@@ -14369,8 +14353,8 @@ paths:
         you edited, added, removed or that ties with yours is listed and left
         alone, as is one the list no longer has. A price change counts as a
         price edited by hand does (`effective`). A price at the list's rate
-        counts as the list's, typed by hand or not: updating records it so
-        (`follows_list`), and the next list change updates it.
+        counts as the list's, typed by hand or not. It has no line, and once
+        an update has recorded it, the next list change updates it.
 
         Provider costs are compared the same way: for each model and token
         type of the providers compared, the list's rate without the markup,
@@ -14473,7 +14457,6 @@ paths:
                         token_type: output
                       unit_amount_cents: "0.002"
                       list_unit_amount_cents: "0.00325"
-                  follows_list: []
                 costs:
                   changes:
                     - kind: add
@@ -14488,7 +14471,6 @@ paths:
                       token_type: output
                       unit_cost_cents: "0.002"
                       list_unit_cost_cents: "0.0025"
-                  follows_list: []
                 up_to_date: false
                 fingerprint: 9f2c4a1e6b8d0f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a
         "400":
@@ -21332,10 +21314,12 @@ paths:
             code (`param: code`) or this recipe's install
             (`param: recipe_key`) first. Retry.
 
-            With `default_for_new_customers`, also `concurrent_change`:
-            another write made a plan the default at the same time, or a
-            write to the plan that had the role held it too long. Nothing is
-            installed; send the request again.
+            Also `concurrent_change`: one of the list's provider costs
+            changed while the request ran. With `default_for_new_customers`,
+            also when another write made a plan the default at the same
+            time, or a write to the plan that had the role held it too long.
+            Nothing is installed; send the request again. A cost you saved
+            meanwhile is then left alone.
           content:
             application/json:
               schema:
@@ -21496,10 +21480,12 @@ paths:
             at the same time created the list's meter (`param: event_name`)
             first, so retry.
 
-            With `default_for_new_customers`, also `concurrent_change`:
-            another write made a plan the default at the same time, or a
-            write to the plan that had the role held it too long. Nothing is
-            made; send the request again.
+            Also `concurrent_change`: one of the list's provider costs
+            changed while the request ran. With `default_for_new_customers`,
+            also when another write made a plan the default at the same
+            time, or a write to the plan that had the role held it too long.
+            Nothing is made; send the request again. A cost you saved
+            meanwhile is then left alone.
           content:
             application/json:
               schema:

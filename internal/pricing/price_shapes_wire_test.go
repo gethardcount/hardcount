@@ -34,7 +34,7 @@ var shapeDoors = []shapeDoor{
 		prefix: "prices[0].",
 		send: func(t *testing.T, price string) *httptest.ResponseRecorder {
 			store := newMemStore()
-			meter, _ := store.CreateMeter(context.Background(), "tnt_test", domain.Meter{EventName: "calls", Name: "Calls"})
+			meter, _ := store.CreateMeter(context.Background(), "tnt_test", domain.Meter{EventName: "calls", Name: "Calls"}, nil)
 			h := NewHandler(NewService(store))
 			return doJSON(t, h.createPlan, http.MethodPost, "/", `{"code":"p","name":"P","currency":"USD","prices":[{"meter_id":"`+meter.ID+`"`+lead(price)+`}]}`, nil)
 		},

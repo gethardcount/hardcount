@@ -184,7 +184,7 @@ func TestUpdatePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus"})
+	updated, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: "Basic Plus"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -194,13 +194,13 @@ func TestUpdatePlan(t *testing.T) {
 	// A new name over 255 characters is refused, as create refuses it
 	// (#1055). A plan that already has one can still be saved with it.
 	long := strings.Repeat("a", 256)
-	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long}); errs.Field(err) != "name" {
+	if _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long}); errs.Field(err) != "name" {
 		t.Errorf("new 256-character name: err = %v, want a 422 on name", err)
 	}
 	p := svc.store.(*memStore).plans[created.ID]
 	p.Name = long
 	svc.store.(*memStore).plans[created.ID] = p
-	if _, _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long, Status: "archived"}); err != nil {
+	if _, err := svc.UpdatePlan(ctx, "tenant1", created.ID, UpdatePlanInput{Name: long, Status: "archived"}); err != nil {
 		t.Errorf("unchanged 256-character name: err = %v, want the save to pass", err)
 	}
 }
@@ -219,7 +219,7 @@ func TestUpdatePlan_UsedPlan(t *testing.T) {
 	}
 	store.used[p.ID] = true
 	desc := "New description"
-	updated, _, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, Status: "archived"})
+	updated, err := svc.UpdatePlan(ctx, "tenant1", p.ID, UpdatePlanInput{Name: "Renamed", Description: &desc, Status: "archived"})
 	if err != nil {
 		t.Fatalf("display-only mutation should be allowed: %v", err)
 	}

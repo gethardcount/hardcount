@@ -40,7 +40,7 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 		onPlan("pb", input("b"), "0.0015", false),                                     // edited
 		onPlan("pc", input("c"), "0.0015", false),                                     // never written
 		onPlan("pd", input("d"), "", true),                                            // written, then removed
-		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: follows the list
+		onPlan("pe", input("e"), "0.002", false),                                      // edited to the list's rate: recorded, no line
 		onPlan("pg", map[string]string{"model": "g", "region": "eu"}, "0.003", false), // ties with g
 		onPlan("ph", input("h"), "", true),                                            // added by hand, then removed: left alone
 		onPlan("po", input("o"), "0.001", false),                                      // OpenAI, not taken
@@ -50,7 +50,7 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 	}
 	written := map[string]decimal.Decimal{"pa": d("0.001"), "pb": d("0.001"), "pd": d("0.001"), "pe": d("0.001"), "px": d("0.001"), "pi": d("0.002")}
 
-	got := priceUpdates(all, taken, map[string]string{"tokens": "mtr"}, plan, written)
+	got, atListRate := priceUpdates(all, taken, map[string]string{"tokens": "mtr"}, plan, written)
 	lines := func(ls []PriceLine) []string {
 		var out []string
 		for _, l := range ls {
@@ -64,8 +64,8 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 	if want := []string{"edited b pb ", "set_by_hand c pc ", "removed d pd ", "ties g  pg", "removed h ph ", "provider_not_taken o po ", "gone_from_list x px "}; !slices.Equal(lines(got.LeftAlone), want) {
 		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
 	}
-	if want := []string{"follows_list e pe "}; !slices.Equal(lines(got.FollowsList), want) {
-		t.Errorf("follows list = %q, want %q", lines(got.FollowsList), want)
+	if len(atListRate) != 1 || !atListRate["pe"].Equal(d("0.002")) {
+		t.Errorf("at the list's rate, not recorded = %v, want pe at 0.002", atListRate)
 	}
 	if l := got.Changes[0]; !l.UnitAmountCents.Equal(d("0.001")) || !l.ListUnitAmountCents.Equal(d("0.002")) {
 		t.Errorf("rate line: %v to %v, want 0.001 to the list's 0.002", l.UnitAmountCents, l.ListUnitAmountCents)
@@ -73,7 +73,8 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 }
 
 // A cost is the list's while its rate is the one the list last wrote; any
-// other is a person's and left alone.
+// other is a person's and left alone. Every cost to save is in writes, in the
+// list's order, with the cost as read.
 func TestCostUpdates_SortsEachCost(t *testing.T) {
 	d := decimal.RequireFromString
 	list := []listCost{
@@ -91,11 +92,11 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 		}
 		return c
 	}
-	got := costUpdates(list, []domain.ProviderCostRate{
+	got, writes := costUpdates(list, []domain.ProviderCostRate{
 		have("b", "0.0008", "0.0008"), // as written
 		have("c", "0.0009", "0.0008"), // edited
 		have("d", "0.0009", ""),       // typed before the list wrote it
-		have("e", "0.001", ""),        // typed at the list's rate: follows the list
+		have("e", "0.001", ""),        // typed at the list's rate: saved, no line
 		have("f", "0.001", "0.001"),   // the list's rate, as written: not listed
 	})
 	lines := func(ls []CostLine) []string {
@@ -111,8 +112,16 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 	if want := []string{"edited c", "set_by_hand d"}; !slices.Equal(lines(got.LeftAlone), want) {
 		t.Errorf("left alone = %q, want %q", lines(got.LeftAlone), want)
 	}
-	if want := []string{"follows_list e"}; !slices.Equal(lines(got.FollowsList), want) {
-		t.Errorf("follows list = %q, want %q", lines(got.FollowsList), want)
+	var saves []string
+	for _, w := range writes {
+		before := "none"
+		if w.before != nil {
+			before = w.before.UnitCostCents.String()
+		}
+		saves = append(saves, w.cost.Model+" "+before+" to "+w.cost.UnitCostCents.String())
+	}
+	if want := []string{"a none to 0.001", "b 0.0008 to 0.001", "e 0.001 to 0.001"}; !slices.Equal(saves, want) {
+		t.Errorf("costs to save = %q, want %q", saves, want)
 	}
 }
 

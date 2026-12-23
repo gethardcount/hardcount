@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -538,80 +537,6 @@ func TestE2E_PlanPrices_NeverUsedPlanAppliesAtOnce(t *testing.T) {
 	r.ingest(time.Time{}, "pp-nu", "calls", 10, r.recent(r.started(sub)), nil)
 	r.run(p1.Add(time.Hour))
 	wantUsage(t, "first period", r.cycle(sub, p0), map[string]int64{ids[0]: 60})
-}
-
-// TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed: a plan
-// that loses its last reference is never-used again, though it holds
-// versions written while it was used. Its next write applies at once: every
-// price goes to its latest content from the beginning of time (ADR-130 §5).
-// An add that ties with the price removed while the plan was used then takes
-// its events, and the price edited meanwhile bills its latest rate.
-// Such a plan is one an earlier release scheduled a change onto and the
-// change was canceled before the upgrade.
-//
-// Mutations in settleNeverUsedTx: do nothing, and the prices keep the
-// versions written while the plan was used; keep from_now, and the edited
-// price's version stays flagged; keep the plan's from_now instant, and it
-// stays set, so a join timed before it would be refused; keep each price's
-// oldest version instead of its latest, and the removed price ties with the
-// added price and wins by age, and the edited price bills its old rate.
-// Doing nothing fails only the counts here: a subscriber's prices are
-// pinned at its request's arrival, so the kept versions bill only a
-// subscriber that arrived before they were written, such as a create that
-// waited on a lock meanwhile. This subscriber arrives after them.
-func TestE2E_PlanPrices_NeverUsedAgainForgetsVersionsWrittenWhileUsed(t *testing.T) {
-	r := newPPRig(t, "never used again")
-	tokens := r.meter("tokens")
-	calls := r.meter("calls")
-	current, _ := r.plan("current", perUnit(calls, "1", nil))
-	plan, ids := r.plan("pending", perUnit(tokens, "1", map[string]string{"model": "a"}), perUnit(calls, "1", nil))
-	removed, edited := ids[0], ids[1]
-
-	sub, _, _ := r.subscribe(time.Time{}, r.customer("pp-pending"), current)
-	// A zero-width billing interval of sub on the plan stands in for the
-	// scheduled change that referenced it, with raw SQL because no writer
-	// makes one now.
-	reference := func(query string, args ...any) {
-		t.Helper()
-		ctx := postgres.WithLivemode(context.Background(), false)
-		if err := r.db.WithTenantTx(ctx, r.tenantID, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, query, args...)
-			return err
-		}); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
-	reference(`INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, ends_at, source)
-		VALUES ($1, $2, $3, now(), now(), 'test')`, r.tenantID, sub, plan)
-	if out := r.must(time.Time{}, http.MethodPatch, "/v1/plans/"+plan+"/prices/"+edited, map[string]any{"unit_amount_cents": "3", "effective": "from_now"}, http.StatusOK); flowStr(out, "effective") != "from_now" {
-		t.Fatalf("from_now edit while the plan is used: %v", out)
-	}
-	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+removed, nil, http.StatusOK)
-	reference(`DELETE FROM billing_intervals WHERE plan_id = $1`, plan)
-
-	add := r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", perUnit(tokens, "9", map[string]string{"token_type": "input"}), http.StatusCreated)
-	if flowStr(add, "effective") != "now" {
-		t.Fatalf("add on a plan never used again: effective %q, want now", flowStr(add, "effective"))
-	}
-	added := flowStr(add, "id")
-	if n := r.count(`SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
-		WHERE p.plan_id = $1 AND v.valid_from <> '-infinity'`, plan); n != 0 {
-		t.Errorf("versions not from the beginning of time after the never-used write = %d, want 0", n)
-	}
-	if n := r.count(`SELECT count(*) FROM plan_price_versions v JOIN plan_prices p ON p.id = v.price_id
-		WHERE p.plan_id = $1 AND v.from_now`, plan); n != 0 {
-		t.Errorf("from_now versions after the never-used write = %d, want 0: from the beginning of time, a version counts everywhere", n)
-	}
-	if n := r.count(`SELECT count(*) FROM plans WHERE id = $1 AND latest_from_now_at IS NOT NULL`, plan); n != 0 {
-		t.Errorf("the plan's from_now instant after the never-used write is set, want none")
-	}
-
-	newSub, p0, p1 := r.subscribe(time.Time{}, r.customer("pp-new-on-pending"), plan)
-	at := r.recent(r.started(newSub))
-	r.ingest(time.Time{}, "pp-new-on-pending", "tokens", 10, at, map[string]string{"model": "a", "token_type": "input"})
-	r.ingest(time.Time{}, "pp-new-on-pending", "calls", 10, at, nil)
-	r.run(p1.Add(time.Hour))
-	wantUsage(t, "the added price and the edited rate", r.cycle(newSub, p0), map[string]int64{added: 90, edited: 30})
 }
 
 // TestE2E_PlanPrices_UsedPlanAppliesNextPeriod: on a plan a subscription has

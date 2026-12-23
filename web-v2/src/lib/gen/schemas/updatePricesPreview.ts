@@ -55,9 +55,14 @@ export interface UpdatePricesPreview {
   /** The account's provider costs that differ from the list's, for the providers compared. */
   costs: UpdatePricesPreviewCosts;
   /**
-     * `true` when updating would write nothing: no line in `changes`
-     * or `follows_list`, `to` is `from`, and `markup_percent` and
-     * `providers` equal `markup_percent_from` and `providers_from`.
+     * `true` when updating would write nothing. With no line in
+     * `changes` it is still `false` when:
+     * - `to`, `markup_percent` or `providers` is not what the plan
+     *   last took;
+     * - a price or cost is at the list's rate, but no record says the
+     *   list wrote it, such as a price you edited and then typed back
+     *   to the listed amount. The update records it, and changes no
+     *   rate. The next list change then updates it.
      */
   up_to_date: boolean;
   /**
