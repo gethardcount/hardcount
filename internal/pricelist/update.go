@@ -270,16 +270,17 @@ func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 // made, or whose list this release no longer has.
 const CodePlanNotFromPriceList = "plan_not_from_price_list"
 
-// priceUpdates compares the list's prices with the plan's and returns the
-// lines of the preview: the list's prices in its order, then those it wrote
-// and no longer has. all is every price of the list. taken is the prices of
-// the chosen providers, with the markup. written is the rate the list last
-// wrote for each price, by ID. A price matches one of the plan's with the
-// same meter and labels.
+// priceUpdates compares the list's prices with the plan's, matched by meter
+// and labels, and returns the preview's lines: first the list's prices, then
+// the plan's prices that the list wrote but no longer has.
+//   - all: every price of the list.
+//   - taken: the chosen providers' prices, with the markup.
+//   - written: the rate the list last wrote for each price, by ID.
 //
-// A price already at the list's rate has no line. If written does not have
-// that rate, it goes in atListRate. A price a person added, which the list
-// does not have, has no line either.
+// Two kinds of price get no line: one a person added that the list does not
+// have, and one already at the list's rate. atListRate holds those of the
+// second kind that written lacks or has at another rate, so the update can
+// record that rate as the list's.
 func priceUpdates(all, taken []domain.PriceListPrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) (out PriceUpdates, atListRate map[string]decimal.Decimal) {
 	out = PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}}
 	atListRate = map[string]decimal.Decimal{}

@@ -36,7 +36,8 @@ type PricingWriter interface {
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
 	// WritePricesLockedTx saves prices under that lock: one with an ID takes
 	// the new rate, one without is added. Each gets its own audit row, and on
-	// a used plan all take effect at one instant.
+	// a used plan all take effect at one instant. With fromNow they count
+	// inside the current periods too.
 	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error)
 }
 

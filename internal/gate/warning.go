@@ -27,7 +27,8 @@ const (
 	// warnLookBack is how much further back each run searches than the last
 	// run's start. A row can appear minutes after its date, such as a
 	// gateway's batch of usage or a long transaction. A row dated further
-	// back is found at the customer's next one.
+	// back is missed, and the customer is read at their next usage or ledger
+	// entry.
 	warnLookBack = 5 * time.Minute
 	// warnMostBack limits the search when this process has not run the job
 	// for a while, or ever. With warnLookBack, a run searches 65 minutes back
@@ -42,7 +43,7 @@ const (
 )
 
 // BalanceLowData builds the data of a credit.balance_low event on tx. It
-// finds the reason in what lowered the ledger after since.
+// finds the reason in the ledger and in the usage after since.
 // *credit.PostgresStore implements it.
 type BalanceLowData interface {
 	BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error)
@@ -185,10 +186,10 @@ func (w *Warner) check(ctx context.Context, l Level, c Candidate, since time.Tim
 	return nil
 }
 
-// steadyFigure reads the customer's figure, and again if their marks changed
-// while it read. A period that closes during the read can make the figure too
-// high. That would clear the warning, and the next run would send a second
-// one for the same fall.
+// steadyFigure reads the customer's figure, and reads it again if their
+// ledger, subscriptions or invoices changed meanwhile (Marks). A period that
+// closes during the read can make the figure too high. That would clear the
+// warning, and the next run would send a second one for the same fall.
 //
 // It returns false when the customer has no figure: archived, gone, or no
 // active subscription.

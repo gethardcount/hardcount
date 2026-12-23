@@ -614,11 +614,12 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 // the key: startTime, for one, is rounded in that log, so a replayed call
 // would get a new key.
 //
-// An id too long to fit in a key is replaced by its SHA-256. A non-streamed
-// /v1/responses id is over 400 characters. The limit is maxKeyPrefix, or
-// maxKeyPrefixBefore for the call types in billedByIDBefore. With one of
-// those, an id between the two limits stays whole, and a call that also needs
-// a longer ending, such as :cache_write_5m, is refused.
+// An id over the limit is replaced by its SHA-256; a non-streamed
+// /v1/responses id is over 400 characters. The limit is maxKeyPrefix, which
+// leaves room for every ending. The call types in billedByIDBefore keep the
+// higher maxKeyPrefixBefore, because calls are already stored under those
+// ids. It leaves room only for ":input", so a call with a longer id that also
+// needs ":cache_write_5m" is refused.
 //
 // LiteLLM 1.83.9 takes the id of some streamed calls from the client's
 // x-litellm-call-id header. Two calls with the same header share an id, and
@@ -725,11 +726,9 @@ type callCosts struct {
 //     after the cache reads and the cache writes, or their cost would count
 //     twice. If either part's cost is missing, the input event gets none.
 //   - cache_creation_cost is one figure for all the writes, so it is used
-//     only when they have one lifetime.
-//   - It is never used with 1-hour writes: LiteLLM 1.83.9 prices those at the
-//     5-minute rate and leaves them out of input_cost.
-//   - response_cost is for the whole call and is never used here: a call has
-//     several events, and it would count once on each.
+//     only when they have one lifetime, and never for 1-hour writes: LiteLLM
+//     1.83.9 prices those at the 5-minute rate and leaves them out of
+//     input_cost.
 //   - A cost of 0 is kept: the call was free. That is not the same as nil, an
 //     unknown cost.
 //   - Each part is multiplied by providerCostFactor, so a discount set in

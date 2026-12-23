@@ -15,10 +15,10 @@ import (
 // each account with new usage no price bills.
 //
 // usage_unpriced_reports.reported_to keeps how far each account has been
-// reported. A report moves it in the transaction that queues the event, and
-// only if it is still what the report read. So each hour is reported once,
-// even when a server that has just lost the billing job runs beside the one
-// that took it over.
+// reported. A report moves reported_to in the transaction that queues the
+// event, and only if no other report has moved it since this one read it. So
+// each hour is reported once, even when a server that has just lost the
+// billing job runs beside the one that took it over.
 
 // unpricedReportMargin is how long to wait after an hour ends before
 // reporting it. An event's ingested_at is when its transaction started, so it
@@ -99,7 +99,7 @@ func (r *UnpricedReporter) ReportUnpricedUsage(ctx context.Context) (int, []erro
 }
 
 // report queues one account's event up to to. It returns false when there was
-// nothing to send.
+// nothing to send, or another run reported first.
 func (r *UnpricedReporter) report(ctx context.Context, d UnpricedReportDue, to time.Time) (bool, error) {
 	lines, err := r.list.lines(ctx, d.TenantID, UnpricedRange{Since: d.From, Before: to, ByArrival: true})
 	if err != nil {

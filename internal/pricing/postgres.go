@@ -414,8 +414,9 @@ func (s *PostgresStore) LockPlanTx(ctx context.Context, tx *sql.Tx, planID strin
 	return lockPlanTx(ctx, tx, planID)
 }
 
-// lockPlanTx reads the plan and locks its row FOR UPDATE. Everything that
-// changes a plan or its prices takes this lock first.
+// lockPlanTx reads the plan and locks its row FOR UPDATE. Every change to a
+// plan's own fields or its prices takes this lock first. Only clearDefaultTx
+// does not: it updates the old default plan directly.
 func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
 	p, err := scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1 FOR UPDATE`, planID))
 	if err != nil && err != errs.ErrNotFound {
@@ -425,13 +426,13 @@ func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, er
 }
 
 // planUsedSQL says whether a plan is used: a subscription, canceled ones
-// included, or a billing interval names it. The interval covers a plan that a
-// subscription was on before a plan change, which releases before v0.13.0
-// could make.
+// included, or a billing interval names it. Billing intervals are checked
+// too, because before v0.13.0 a subscription could change plan, and only the
+// interval still names the old one.
 //
-// Run it after lockPlanTx. Adding such a row locks the plan FOR KEY SHARE
-// through its foreign key, so a row added earlier has committed and is seen,
-// and a later one waits.
+// A price write must run it after lockPlanTx. Adding such a row locks the
+// plan FOR KEY SHARE through its foreign key, so a row added earlier has
+// committed and is seen, and a later one waits.
 const planUsedSQL = `
 	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1)
 	    OR EXISTS (SELECT 1 FROM billing_intervals WHERE plan_id = $1)`

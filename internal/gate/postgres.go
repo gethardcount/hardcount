@@ -19,8 +19,8 @@ type PostgresStore struct{ db *postgres.DB }
 // NewPostgresStore returns a store on db.
 func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db: db} }
 
-// marksSQL reads a customer's marks in one statement, so they are all from
-// one instant.
+// marksSQL reads what a customer's answer depends on besides usage and time
+// (Marks), in one statement, so it is all from one instant.
 //   - The ledger part is the newest 20 entries, not just the newest: an
 //     expiry is dated when its credit expired, which can be before entries
 //     already written.
@@ -113,7 +113,8 @@ type Candidate struct {
 // runs.
 //
 // Usage is found by its event's time, which the sender sets. An event dated
-// before since is not found, and the customer is read at their next one.
+// before since is missed. The customer is then read at their next event or
+// ledger entry.
 func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, until time.Time) ([]Candidate, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {

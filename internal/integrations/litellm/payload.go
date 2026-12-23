@@ -45,7 +45,8 @@ type StandardLoggingPayload struct {
 	Usage *Usage `json:"usage,omitempty"`
 
 	// PromptTokens, CompletionTokens and TotalTokens are the counts a real
-	// proxy sends at the top level. They leave out the cache counts.
+	// proxy sends at the top level. They do not say how many of the
+	// prompt tokens were cache reads or writes.
 	PromptTokens     int64 `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64 `json:"completion_tokens,omitempty"`
 	TotalTokens      int64 `json:"total_tokens,omitempty"`

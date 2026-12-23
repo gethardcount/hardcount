@@ -23,28 +23,23 @@ import (
 // can still change that. The invoice is the final answer.
 //
 // The current period is read before the event is written, and after_close
-// depends on that order. The billing run reads a period's usage first and
-// only then moves the subscription to the next period, in one transaction
-// (billing's commitPeriodClose). So if ingest already sees the next period,
-// the invoice was built without this event.
+// depends on that order. Everything that moves a subscription to its next
+// period must read the old period's usage first, and move it only in the
+// transaction that saves the close (billing's commitPeriodClose). So if
+// ingest already sees the next period, the invoice was built without this
+// event.
 //
 // The read takes no lock, so a status can be wrong in rare cases:
 //   - A subscription is created or canceled between the read and the write.
-//     For LiteLLM that is the length of a whole request.
+//     A LiteLLM request reads each customer's period once, so there the gap
+//     can be the whole request.
 //   - A price is saved by a transaction that was open during the read, or
-//     saved just before the time of an event dated up to 5 minutes ahead.
+//     just before the time of an event dated up to 5 minutes ahead.
 //
-// A lock on the plan for every event would close these, at the cost of
-// slowing all ingest.
-//
-// Three words place an event. A plan's coverage is the time it bills, over
-// all periods. Its window is the part of the current period it covers. Its
-// pin is the instant whose prices the period uses.
-//
-// The pin comes from the server's clock, and prices are dated by the
-// database's. If the pin is still ahead of the database's clock, a price
-// saved now could count, so the event gets no no_price or not_on_plan
-// (PriceSet.Ahead).
+// The pin is the instant whose prices the period uses. It comes from the
+// server's clock, and prices are dated by the database's. While the pin is
+// ahead of the database's clock, a price saved now could still count, so
+// no_price and not_on_plan are not given (PriceSet.Ahead).
 
 // The billing_status values (UsageEvent.BillingStatus).
 const (

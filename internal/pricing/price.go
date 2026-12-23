@@ -134,8 +134,9 @@ func (s *Service) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (do
 // WritePricesLockedTx saves prices on the caller's transaction, which must
 // hold the plan's lock (LockPlanTx). A price with an ID takes the new rate;
 // one without is added. Each is checked and audited as in AddPrice and
-// EditPrice, and on a used plan all take effect at one instant. It returns
-// the prices as saved, in the same order.
+// EditPrice, and on a used plan all take effect at one instant. With fromNow
+// they count inside the current periods too. It returns the prices as saved,
+// in the same order.
 func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error) {
 	changes := make([]PriceChange, 0, len(prices))
 	for i, p := range prices {

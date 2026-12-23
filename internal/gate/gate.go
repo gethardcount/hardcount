@@ -25,7 +25,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// Every time and count here is a judgment, not a limit from elsewhere.
+// Every time and count here is a judgment, except maxIDLength.
 const (
 	// maxWait is the longest one ask takes, so the most it can slow a
 	// gateway's call. Longer would give a fresh figure more often after a
@@ -39,9 +39,10 @@ const (
 	// maxFigures slots. A customer whose read always takes longer is always
 	// answered 503.
 	readLimit = 30 * time.Second
-	// A figure is read again after refreshTimes as long as its last read
-	// took, but no sooner than refreshFloor and no later than maxRefresh. So
-	// one customer's reads use at most a tenth of one connection's time.
+	// After a read, wait refreshTimes times as long as it took before reading
+	// the figure again, but at least refreshFloor and at most maxRefresh. So
+	// one customer's reads use about a tenth of one connection's time at
+	// most.
 	//
 	// maxRefresh leaves room for two reads of readLimit inside maxAge: the
 	// one that gave the figure and the next one. So while reads succeed, a
@@ -58,9 +59,9 @@ const (
 	// connections for other requests: a process has 20 by default
 	// (DB_MAX_OPEN_CONNS), and the warning job uses up to 5 of its own.
 	maxFigures = 5
-	// maxReads is how often one read tries again because the customer changed
-	// while it ran. It stops a customer who keeps changing from being read
-	// without end.
+	// maxReads is the most times one read reads the figure: once, and again
+	// if the customer changed meanwhile. It stops a customer who keeps
+	// changing from being read without end.
 	maxReads = 3
 	// maxIDLength is the longest external ID a customer can have, in
 	// characters (customer.Service.Create checks it).
@@ -132,9 +133,11 @@ type Figures interface {
 }
 
 // Service answers asks. It keeps each customer's last figure in this
-// process's memory. Every ask reads the customer's marks. If they have not
-// changed since the figure was read, the ask gets that figure at once, and
-// starts a read in the background when one is due.
+// process's memory. Every ask reads the customer's marks: what the answer
+// depends on besides usage and time, such as ledger entries and
+// subscriptions. If they have not changed since the figure was read, the ask
+// gets that figure at once, and starts a read in the background when one is
+// due.
 type Service struct {
 	marks   MarksReader
 	figures Figures

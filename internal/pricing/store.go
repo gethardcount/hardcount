@@ -55,8 +55,8 @@ type Store interface {
 	// list made it.
 	PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error)
 	// LockPlanTx locks the plan FOR UPDATE on the caller's transaction, or
-	// returns errs.ErrNotFound. Everything that changes a plan or its prices
-	// takes this lock first.
+	// returns errs.ErrNotFound. Take this lock before changing a plan or its
+	// prices.
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
 
 	// Plan prices (price_store.go).

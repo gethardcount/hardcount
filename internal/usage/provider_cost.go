@@ -331,8 +331,9 @@ type MarginReport struct {
 	CustomerID string    `json:"customer_id"`
 	From       time.Time `json:"from"`
 	To         time.Time `json:"to"`
-	// RevenueCents is what the customer's usage bills in the period. Credits
-	// and tax are not in it.
+	// RevenueCents estimates what the period's usage costs the customer, at
+	// each subscription's latest prices. It can differ from the invoices.
+	// Credits and tax are not in it.
 	RevenueCents int64 `json:"revenue_cents"`
 	// RevenueCurrency is empty when the revenue is in more than one currency,
 	// or when no price applies.

@@ -24,14 +24,16 @@ func errPriceListChanged() error {
 	return errs.InvalidState("This update does not match the preview: the plan's prices, the account's provider costs or the price list changed after it, or the markup or providers sent are not the preview's. Preview again, then update with the same markup and providers.").WithCode(CodePriceListChanged)
 }
 
-// ApplyUpdate updates the plan from its price list, as the preview with this
-// fingerprint shows, and returns that preview. In one transaction it saves
-// each changed price and cost, and the plan's record: the list's version, the
+// ApplyUpdate updates the plan from its price list and returns the preview of
+// what it changed. fingerprint identifies the preview the caller saw, so
+// nothing is applied that they did not see. In one transaction it saves each
+// changed price and cost, and the plan's record: the list's version, the
 // markup, the providers, and the rates the list wrote. A plan that is up to
 // date gets no write.
 //
-// It returns 409 price_list_changed when the preview has changed, 404 for an
-// unknown plan, and 409 plan_not_from_price_list for a plan no list made.
+// It returns 409 price_list_changed when the preview is no longer the same or
+// a cost changed before it was saved, 404 for an unknown plan, and 409
+// plan_not_from_price_list for a plan no list made or whose list is gone.
 func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fromNow bool, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

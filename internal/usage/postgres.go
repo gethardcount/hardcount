@@ -130,8 +130,7 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 	//   - table: a provider_cost_rates row matched. A rate for the exact
 	//     model name (model_raw) wins over one for the price list's name
 	//     (model);
-	//   - not_applicable: the event does not name a provider, a token type
-	//     and a model;
+	//   - not_applicable: the event lacks a provider, a token type or a model;
 	//   - NULL: no rate matched, or the cost is too large to store. The
 	//     margin report counts these as unresolved. The event is still
 	//     billed.
@@ -196,7 +195,7 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 
 // List returns one page of the events the filter matches, newest first, and
 // how many match in all. Events of the same instant are ordered by ID, so
-// pages do not overlap.
+// the order is always the same.
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.UsageEvent, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -428,8 +427,8 @@ func (s *PostgresStore) AggregateClaims(
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
-	// Only the public cost page has a memo on ctx (AggregationMemo). Billing
-	// always reads the table.
+	// Only the public cost page has a memo on ctx (AggregationMemo). Building
+	// an invoice always reads the table.
 	if memo, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
 		return memo.through(aggregationMemoKeyFor(tenantID, customerID, meterID, claims, from, to), func() ([]domain.ClaimedUsage, error) {
 			return s.aggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)

@@ -33,9 +33,9 @@ import (
 //
 // A billing period is priced at its pin: the period's start, or when the
 // subscription joined the plan if that is later. The version in force is the
-// latest one with valid_from <= pin. So a new version counts from the
-// subscriber's next period. If that version is a removal, the price is not
-// billed.
+// latest one with valid_from <= pin, so a new version counts from the
+// subscriber's next period. If the version in force is a removal, the price
+// is not billed.
 //
 // A version written "from now" (from_now) also counts inside the period, from
 // its valid_from on. It splits the period into parts, and each part uses the
@@ -127,8 +127,9 @@ func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID str
 	return r[0], nil
 }
 
-// LatestFromNow returns when the plan's latest from_now version before until
-// takes effect, or the zero time when it has none.
+// LatestFromNow returns when the plan's latest from_now version takes effect,
+// looking only before until, or the zero time when there is none. A from_now
+// version is a price change that also counts inside the current period.
 //
 // The period close and a final bill read it before they price the plan, and
 // again in their transaction (LatestFromNowTx). If the two differ, a from_now
@@ -439,8 +440,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 	if effective == EffectiveFromNow {
 		// Record when the plan's latest from_now version takes effect. A
 		// customer created on or moved to the plan reads it with the plan
-		// locked (CreateOnPlanTx), and so does the credit check of LiteLLM
-		// requests (internal/gate).
+		// locked (CreateOnPlanTx). The credit check of LiteLLM requests
+		// (internal/gate) reads it without a lock, to see that prices
+		// changed.
 		if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, planID, *at); err != nil {
 			return nil, fmt.Errorf("record the from_now instant of plan %s: %w", planID, err)
 		}
@@ -620,21 +622,19 @@ func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow
 	return inForceTx(ctx, tx, planID, ids)
 }
 
-// inForceTx returns which of the removed prices ids an active subscription of
-// the plan may still be billed for. For each price, the query:
-//  1. takes the active subscriptions whose pin is before the removal. The pin
-//     is the later of the period's start and the subscription's start. With a
-//     later pin, the price can never be billed;
-//  2. takes the instants to check for each: the pin, and every later version
-//     of the price that is not a removal;
-//  3. counts the price if, at one of them, its latest version is not a
-//     removal. The versions looked at are those with valid_from at or before
-//     the instant, and every from_now one.
+// inForceTx returns which of these removed prices (ids) an active
+// subscription of the plan may still be billed for. A subscription's pin, the
+// instant its period is priced at, is the later of its period's start and its
+// own start. A price is returned when, for some subscription:
+//   - the pin is before the removal: otherwise it can never be billed; and
+//   - the price is not removed at the pin, or at a later version of it. A
+//     later version matters when a period is closed late: the next period
+//     then starts in the past, maybe after that version.
 //
-// The instants after the pin are needed because a period can be closed late,
-// and the next one then starts in the past. A price both added and removed
-// after the pin counts too, so the check can refuse a tie that would not
-// happen.
+// A from_now version counts at every instant checked, because it applies
+// inside a period even when it was saved after the pin. A price both added
+// and removed after the pin is returned too, so an add may be refused for a
+// tie that would not happen.
 func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id FROM plan_prices p

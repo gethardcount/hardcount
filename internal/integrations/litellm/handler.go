@@ -72,8 +72,8 @@ func (h *Handler) Routes() chi.Router {
 // of those LiteLLM answered from its own cache, for comparing with LiteLLM's
 // spend, which counts them as $0.
 //
-// UnbilledCounts are the accepted events that will not be billed as things
-// stand, by the billing_status a single ingest answers with.
+// UnbilledCounts counts the accepted events that no invoice is expected to
+// bill, by billing_status.
 type SpendResponse struct {
 	Accepted     int `json:"accepted"`
 	Deduplicated int `json:"deduplicated"`
@@ -86,8 +86,8 @@ type SpendResponse struct {
 // SpendRowError is one call Hardcount refused and did not store: its customer
 // or the tokens meter does not exist, or the record is not valid. It sits
 // inside a 200, so the rest of the batch is kept. LiteLLM never resends a
-// batch after a 4xx, which would lose the other calls, and may resend it
-// without end after a 5xx.
+// batch after a 4xx, which would lose the other calls. After a 5xx it may
+// resend the batch, and this call would fail again each time.
 type SpendRowError struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
@@ -100,10 +100,10 @@ type SpendRowError struct {
 // skipped, or refused in errors[]. One bad call never fails the batch.
 //
 // It answers 503 and stops when the database cannot be reached or cannot
-// commit. LiteLLM then sends the batch again if its max_retries is set. A 200
-// would lose the batch, because LiteLLM drops what a 2xx took. Sending it all
-// again is safe: calls stored before the stop are found by their idempotency
-// keys and counted as deduplicated.
+// commit. LiteLLM 1.84.0 and later may then send the batch again, if
+// max_retries is set; 1.83.9 does not, and loses it. A 200 would always lose
+// it. Sending it all again is safe: calls stored before the stop are found by
+// their idempotency keys and counted as deduplicated.
 func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 

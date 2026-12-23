@@ -22,8 +22,8 @@ import (
 // events stored as no_price or not_on_plan (open_period.go).
 //
 // A line is one plan, one meter and one set of labels. It leaves the list
-// once a price of the plan takes its labels. The usage before that price
-// stays unbilled.
+// once a price of the plan takes its labels. Usage before that price
+// takes effect stays unbilled.
 
 // UnpricedWindow is how far back the list reads, by the events' own time. It
 // is the same for every customer.
@@ -129,11 +129,10 @@ func (u *Unpriced) lines(ctx context.Context, tenantID string, r UnpricedRange) 
 	return out, nil
 }
 
-// lineKeys returns the labels that tell one line of pm from another: those
-// the plan's prices on the meter name. If the plan has none, it is those any
-// plan's prices on it name. An event has more labels than that, such as
-// LiteLLM's team_id, and using them all would split one model into a line for
-// each team.
+// lineKeys returns the label names that split pm's usage into lines: the ones
+// used by the plan's prices on the meter or, if it has none, by any plan's
+// prices on that meter. Other labels, such as LiteLLM's team_id, are left
+// out: they would split one model into a line for each team.
 func lineKeys(pm PlanMeter, prices []domain.PlanPrice) []string {
 	named := pricesOf(pm, prices)
 	if len(named) == 0 {
@@ -152,9 +151,10 @@ func lineKeys(pm PlanMeter, prices []domain.PlanPrice) []string {
 	return slices.Sorted(maps.Keys(keys))
 }
 
-// takenFromNow reports whether one of the plan's current prices takes the
-// line's events. A label missing from the line is missing from its events
-// too, so the answer is the same for each of them.
+// takenFromNow reports whether a price of the plan, in its latest version,
+// takes the line's events. That version may start only with the next period.
+// A label missing from the line is missing from its events too, so the answer
+// is the same for each of them.
 func takenFromNow(pm PlanMeter, labels map[string]any, prices []domain.PlanPrice) bool {
 	for _, p := range pricesOf(pm, prices) {
 		if takes(p.DimensionMatch, labels) {
