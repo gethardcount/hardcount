@@ -90,9 +90,9 @@ type Service struct {
 	plans     PlanReader
 	biller    Biller
 	dueBiller DueBiller
-	// audit writes the audit rows of a cancel; the handler writes those of the
-	// operator's other writes. Every subscription event is queued in its write's transaction by the store
-	// (PostgresStore.SetOutboxEnqueuer); the handler sends none.
+	// audit writes the audit rows of a plan's start, move and end. The store
+	// queues their events, in the same transactions
+	// (PostgresStore.SetOutboxEnqueuer).
 	audit AuditLogger
 }
 
@@ -253,8 +253,8 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 // billed nothing.
 //
 // CollectFinalInvoice detaches itself, so the collect runs on when the
-// caller leaves. If collection fails here, the auto-charge sweep picks it up: the invoice was
-// queued for collection when it was created. The invoice's
+// caller leaves. If collection fails here, the auto-charge sweep picks it up:
+// the invoice was queued for collection when it was created. The invoice's
 // invoice.finalized event needs no sweep: it committed with the cancel.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
 	if inv.ID == "" {

@@ -62,13 +62,13 @@ func classifyBillFailure(ctx context.Context, err error) string {
 
 // billRefusal is a billing error that carries a sentence an operator can act
 // on: a cause that fails every attempt until it is fixed (a setting, a
-// subscription with no billing period), or errStillDue
-// (no progress, which a race can also cause once). The sentence is saved as
-// the last error. Error() and Unwrap() pass through to the wrapped error, so logs,
-// tests and callers that match on the cause see the wrapped error.
+// subscription with no billing period), or errStillDue (no progress, which a
+// race can also cause once). The sentence is saved as the last error. Error()
+// and Unwrap() pass through to the wrapped error, so logs, tests and callers
+// that match on the cause see it.
 //
 // It does not implement errs.SafeMessageError on purpose. The helpers that
-// return it are shared with request paths (create, cancel), and the
+// return it are shared with request paths (a plan's end or move), and the
 // HTTP responder turns a SafeMessageError into a 502 provider error.
 type billRefusal struct {
 	msg string
@@ -151,7 +151,9 @@ type billProgress struct {
 // the attempt worked from (seen), when the failure counts.
 //
 // Nothing is written for an interrupted run, or for a transient database
-// error. Those subscriptions stay due and are attempted on the next run.
+// error. Those subscriptions stay due and are attempted on the next run. An
+// operator's run (POST /v1/billing/run) is interrupted when its request times
+// out, so a subscription that waits on a lock until then has no record.
 //
 // The failed billing transaction has already rolled back, so this is its own
 // transaction, a run.Record. If the write errors or matches no row, it is

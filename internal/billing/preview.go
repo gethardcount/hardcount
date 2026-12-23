@@ -10,14 +10,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PreviewLine is one line of an invoice preview. It has the shape of a line
-// the period close writes to invoice_line_items, with two differences:
+// PreviewLine is one line of an invoice preview, for the invoice line the
+// period close would write: one per price with usage, or one per version of a
+// price that a from_now change split inside the period. DimensionMatch is the events the
+// price takes; a catch-all price has none.
 //
-//   - Quantity is a decimal string in the JSON, at the full NUMERIC(38,12)
-//     precision, so a fractional quantity such as GPU-hours keeps every digit.
-//   - A meter gives one line per (window, price), with the price's id and
-//     DimensionMatch (the events the price takes). A price with no
-//     DimensionMatch (a catch-all) gives a line with none.
+// Quantity is a decimal string in the JSON, at the full NUMERIC(38,12)
+// precision, so a fractional quantity such as GPU-hours keeps every digit.
 //
 // See docs/dev/design/create-preview.md.
 type PreviewLine struct {

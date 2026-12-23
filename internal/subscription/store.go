@@ -19,9 +19,9 @@ type SubPlanCurrency struct {
 
 // PeriodSnapshot is the period state a writer derived its inputs from — the
 // status, period start and period end it read before building an invoice or
-// computing a new period. Every period-closing write proves it in
-// the WHERE of its FIRST statement (ADR-115), so two writers working from
-// the same period can never both commit.
+// computing a new period. A period close and a plan's end each prove it in
+// the WHERE of an UPDATE that runs before they write anything (ADR-115), so
+// two writers working from the same period can never both commit.
 type PeriodSnapshot struct {
 	Start  *time.Time // current_billing_period_start
 	End    *time.Time // current_billing_period_end
@@ -33,8 +33,9 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 	return PeriodSnapshot{Start: sub.CurrentBillingPeriodStart, End: sub.CurrentBillingPeriodEnd, Status: sub.Status}
 }
 
-// ErrPeriodMoved says the subscription changed after the caller read it, so
-// what the caller built from it is stale. The caller wrote nothing: it rolls
+// ErrPeriodMoved says that what the caller read changed before it wrote: the
+// subscription's period, its plan, or that plan's prices. So what the caller
+// built from it is stale. The caller wrote nothing: it rolls
 // back and reads again. It is returned when:
 //   - the row's period or status no longer matches the caller's
 //     PeriodSnapshot: another writer (a period close, a cancel) committed

@@ -481,10 +481,6 @@ type mockPricing struct {
 	racing *domain.PriceVersion
 }
 
-func (m *mockPricing) GetPlanTx(ctx context.Context, _ *sql.Tx, id string) (domain.Plan, error) {
-	return m.GetPlan(ctx, "", id)
-}
-
 func (m *mockPricing) GetPlan(_ context.Context, _, id string) (domain.Plan, error) {
 	p, ok := m.plans[id]
 	if !ok {

@@ -193,7 +193,7 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 		return domain.Subscription{}, err
 	}
 
-	// Open the subscription's first billing interval at its start, on the
+	// Open the subscription's billing interval at its start, on the
 	// same tx (ADR-101).
 	if err := intervalOpen(ctx, tx, sub, "create"); err != nil {
 		return domain.Subscription{}, err
@@ -412,9 +412,9 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 //
 // dueBy is the run's start less INVOICE_GRACE_PERIOD (ADR-120). A row is due
 // once its due instant (domain.SubscriptionDueInstantSQL, the period end) is
-// at or before dueBy. billSubscription checks the same instant: if this scan
-// admitted a row that billSubscription then declined, the run would save
-// errStillDue as a failure on a healthy subscription.
+// at or before dueBy. billSubscription checks the same period end against a
+// time no earlier than dueBy: if it declined a row this scan returned, the
+// run would save errStillDue as a failure on a healthy subscription.
 //
 // A subscription whose last attempt failed is due like any other.
 func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
@@ -437,9 +437,10 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 	defer postgres.Rollback(tx)
 
 	// TxBypass sets no app.livemode, so the query filters on ctx's livemode.
-	// The scheduler runs once per livemode. Without the filter, a test-mode
-	// subscription would reach the per-subscription TxTenant reads (plan,
-	// settings), which default to live and fail without a word.
+	// The scheduler runs once per livemode. Without the filter, a live run
+	// would return test-mode subscriptions too. Billing one would fail at its
+	// first read, of the subscription itself, because a live transaction sees
+	// only live rows.
 	return queryDue(ctx, tx, dueBy, exclude, limit,
 		"AND s.livemode = $4 AND leader_fence($5, $6)", live, string(leader.RoleBilling), token)
 }
