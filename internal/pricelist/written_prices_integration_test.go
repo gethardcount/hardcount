@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -25,7 +25,7 @@ import (
 // where each is the file's amount × 1.125. The plan's record holds the list,
 // its version, the markup, the providers and each price's written rate.
 func TestCreatePlan_WritesTheListsPrices(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
 	plans := []struct {
@@ -151,14 +151,14 @@ func storedRateText(t *testing.T, db *postgres.DB, tenantID string, prices []dom
 }
 
 // planRecord reads a plan's plan_price_lists row.
-func planRecord(t *testing.T, db *postgres.DB, tenantID, planID string) domain.RecipePlanRecord {
+func planRecord(t *testing.T, db *postgres.DB, tenantID, planID string) domain.PlanPriceListRecord {
 	t.Helper()
 	tx, err := db.BeginTx(postgres.WithLivemode(context.Background(), false), postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer postgres.Rollback(tx)
-	rec := domain.RecipePlanRecord{PlanID: planID}
+	rec := domain.PlanPriceListRecord{PlanID: planID}
 	var written []byte
 	if err := tx.QueryRow(`SELECT list_key, list_version, markup_percent, providers, written_rates
 		FROM plan_price_lists WHERE plan_id = $1`, planID).Scan(&rec.ListKey, &rec.ListVersion, &rec.MarkupPercent, &rec.Providers, &written); err != nil {
@@ -170,7 +170,7 @@ func planRecord(t *testing.T, db *postgres.DB, tenantID, planID string) domain.R
 	return rec
 }
 
-// yamlPrice is one price as the recipe file writes it.
+// yamlPrice is one price as the list file writes it.
 type yamlPrice struct {
 	Meter           string            `yaml:"meter"`
 	DimensionMatch  map[string]string `yaml:"dimension_match"`
@@ -181,7 +181,7 @@ type yamlPrice struct {
 // providers named, or of every provider, by meter and match.
 func yamlPrices(t *testing.T, key string, providers []string) map[string]yamlPrice {
 	t.Helper()
-	raw, err := recipeFS.ReadFile("recipes/" + key + ".yaml")
+	raw, err := listFS.ReadFile("lists/" + key + ".yaml")
 	if err != nil {
 		t.Fatalf("read %s: %v", key, err)
 	}

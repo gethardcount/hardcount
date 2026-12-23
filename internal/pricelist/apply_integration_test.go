@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -25,7 +25,7 @@ type tokenKey struct{ model, tokenType string }
 // olderList is ai_models as an earlier release could have had it: the
 // halved rates were half of today's, Claude Sonnet 4.5 had no cache_read
 // price, and it priced claude-retired-1, which the list no longer has.
-func olderList(cur domain.Recipe, halved []tokenKey) domain.Recipe {
+func olderList(cur domain.PriceList, halved []tokenKey) domain.PriceList {
 	old := cur
 	old.Version = "0.9.0"
 	old.Prices = nil
@@ -39,7 +39,7 @@ func olderList(cur domain.Recipe, halved []tokenKey) domain.Recipe {
 		}
 		old.Prices = append(old.Prices, p)
 	}
-	old.Prices = append(old.Prices, domain.RecipePrice{
+	old.Prices = append(old.Prices, domain.PriceListPrice{
 		Meter: "tokens", Provider: "anthropic",
 		DimensionMatch: map[string]string{"model": "claude-retired-1", "token_type": "input"},
 		PriceShape:     domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0001")},
@@ -48,7 +48,7 @@ func olderList(cur domain.Recipe, halved []tokenKey) domain.Recipe {
 }
 
 // listRate is the current list's rate for an Anthropic model and token type.
-func listRate(t *testing.T, cur domain.Recipe, k tokenKey) decimal.Decimal {
+func listRate(t *testing.T, cur domain.PriceList, k tokenKey) decimal.Decimal {
 	t.Helper()
 	for _, p := range cur.Prices {
 		if p.Provider == "anthropic" && len(p.DimensionMatch) == 2 && p.DimensionMatch["model"] == k.model && p.DimensionMatch["token_type"] == k.tokenType {
@@ -61,7 +61,7 @@ func listRate(t *testing.T, cur domain.Recipe, k tokenKey) decimal.Decimal {
 
 // planRates returns the plan's prices from now on: rate by price id, and
 // the id of each price with exactly a model and a token type, by those.
-func planRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID, planID string) (map[string]string, map[tokenKey]string) {
+func planRates(t *testing.T, f *integrationFixture, ctx context.Context, tenantID, planID string) (map[string]string, map[tokenKey]string) {
 	t.Helper()
 	prices, err := f.pricingSvc.ListPlanPrices(ctx, tenantID, planID)
 	if err != nil {
@@ -80,7 +80,7 @@ func planRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, t
 // costRates returns each of the account's costs by model and token type,
 // as "<rate> <rate the list last wrote>", the second "-" when no list
 // wrote it.
-func costRates(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID string) map[tokenKey]string {
+func costRates(t *testing.T, f *integrationFixture, ctx context.Context, tenantID string) map[tokenKey]string {
 	t.Helper()
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -125,7 +125,7 @@ func costKindsOf(lines []CostLine) []string {
 // difference, the update makes exactly those, and what the person set
 // stays: an edited price and a changed cost.
 func TestApplyUpdate_FromAnOlderList(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update from an older list")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	d := decimal.RequireFromString
@@ -141,7 +141,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		retired               = tokenKey{"claude-retired-1", "input"}
 	)
 	old := olderList(cur, []tokenKey{opusIn, opusOut, sonnetIn, haikuIn, haikuOut})
-	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.Recipe{"ai_models": old}}, f.pricingSvc, f.costs)
+	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs)
 	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatalf("make a plan from the older list: %v", err)
@@ -261,7 +261,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 
 // checkPriceList checks the price list the plan's detail names: ai_models
 // at the given version, with no markup, for Anthropic.
-func checkPriceList(t *testing.T, f *recipeIntegrationFixture, ctx context.Context, tenantID, planID, version string) {
+func checkPriceList(t *testing.T, f *integrationFixture, ctx context.Context, tenantID, planID, version string) {
 	t.Helper()
 	l, err := f.pricingSvc.PlanPriceList(ctx, tenantID, planID)
 	if err != nil {
@@ -289,7 +289,7 @@ func sameKeys(got, want []tokenKey) bool {
 // to the list's own rate, and after a cost a person saved or deleted while
 // the update ran.
 func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update refused")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	d := decimal.RequireFromString
@@ -401,7 +401,7 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 // takes the list's version. It writes the record and the plan's audit row,
 // and no price.
 func TestApplyUpdate_RecordOnly(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update the record only")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	made, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
@@ -465,7 +465,7 @@ func TestApplyUpdate_RecordOnly(t *testing.T) {
 // price it writes is saved from_now, so it counts in the running periods.
 // The preview still says next_period: that is the update's default.
 func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update from now")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	current, err := Load()
@@ -474,7 +474,7 @@ func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
 	}
 	cur, _ := current.Get("ai_models")
 	old := olderList(cur, []tokenKey{{"claude-opus-4.5", "input"}, {"claude-haiku-4.5", "output"}})
-	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.Recipe{"ai_models": old}}, f.pricingSvc, f.costs)
+	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs)
 	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatal(err)

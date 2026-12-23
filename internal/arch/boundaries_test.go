@@ -48,7 +48,7 @@ var allowedCrossDomainImports = map[string][]string{
 	"payment":        {"audit", "auth", "tax", "tenantstripe"}, // audit = in-tx emissions: checkout PM flip, token consume/restore (ADR-090 PR4)
 	"paymentmethods": {"auth", "payment"},                      // audit edge GONE with MarkHandled (ADR-090 uninstall): the service emits through its own narrow interface
 	"pricing":        {"audit", "auth"},                        // audit = in-tx emissions: every meter, plan and price write (ADR-090)
-	"recipe":         {"audit", "auth"},
+	"pricelist":      {"audit", "auth"},
 	"session":        {"auth"},
 	"subscription":   {"audit", "auth"},
 	"tenant":         {"audit", "auth"}, // audit = in-tx tenant-provisioning emission (ADR-090 PR4, panel Q6)

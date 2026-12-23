@@ -25,8 +25,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/session"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tax"
@@ -225,13 +225,13 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 
 	// The price lists are embedded and TestLoad checks them, so a load error
 	// is a broken build.
-	recipeRegistry, err := recipe.Load()
+	priceListRegistry, err := pricelist.Load()
 	if err != nil {
 		panic(fmt.Sprintf("load price lists: %v", err))
 	}
-	recipeStore := recipe.NewPostgresStore()
-	recipeSvc := recipe.NewService(db, recipeStore, recipeRegistry, pricingSvc, usageStore)
-	recipeH := recipe.NewHandler(recipeSvc)
+	priceListStore := pricelist.NewPostgresStore()
+	priceListSvc := pricelist.NewService(db, priceListStore, priceListRegistry, pricingSvc, usageStore)
+	priceListH := pricelist.NewHandler(priceListSvc)
 
 	// The Stripe adapter: charges, and the webhooks Stripe sends.
 	stripeAdapter := payment.NewStripe(stripeClient, invoiceStore, webhookStore, paymentSetupStore)
@@ -324,7 +324,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	tenantStripeH.SetAuditLogger(auditLogger)
 	customerSvc.SetAuditLogger(auditLogger)
 	pricingSvc.SetAuditLogger(auditLogger)
-	recipeSvc.SetAuditLogger(auditLogger)
+	priceListSvc.SetAuditLogger(auditLogger)
 	providerCostH.SetAuditLogger(auditLogger)
 	webhookOutH.SetAuditLogger(auditLogger)
 	subSvc.SetAuditLogger(auditLogger)
@@ -379,7 +379,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	engine.MustValidate()
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
-		customerSvc, pricingSvc, recipeSvc, providerCostH)
+		customerSvc, pricingSvc, priceListSvc, providerCostH)
 	unpricedUsage := usage.NewUnpriced(usageStore, pricingStore, clk)
 	unpricedReporter := usage.NewUnpricedReporter(unpricedUsage, usageStore, outboxStore, clk)
 	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner, unpricedReporter)
@@ -560,7 +560,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.authSvc = authSvc
 	s.authH = authH
 	s.settingsH = settingsH
-	s.recipeH = recipeH
+	s.priceListH = priceListH
 	s.webhookH = webhookH
 	s.invoiceH = invoiceH
 	s.hostedInvoiceH = hostedInvoiceH

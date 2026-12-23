@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -19,10 +19,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// recipeIntegrationFixture wires the real per-domain stores and services
+// integrationFixture wires the real per-domain stores and services
 // against a clean test database. Returned pieces are everything the tests
 // need to make a plan from a list and then count what landed in each table.
-type recipeIntegrationFixture struct {
+type integrationFixture struct {
 	db         *postgres.DB
 	svc        *Service
 	store      *PostgresStore
@@ -30,18 +30,18 @@ type recipeIntegrationFixture struct {
 	costs      *usage.PostgresStore
 }
 
-func newRecipeFixture(t *testing.T) *recipeIntegrationFixture {
+func newIntegrationFixture(t *testing.T) *integrationFixture {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	registry, err := Load()
 	if err != nil {
-		t.Fatalf("load recipe registry: %v", err)
+		t.Fatalf("load price lists: %v", err)
 	}
 	pricingSvc := pricing.NewService(pricing.NewPostgresStore(db))
 	store := NewPostgresStore()
 	costs := usage.NewPostgresStore(db)
 	svc := NewService(db, store, registry, pricingSvc, costs)
-	return &recipeIntegrationFixture{
+	return &integrationFixture{
 		db:         db,
 		svc:        svc,
 		store:      store,
@@ -74,7 +74,7 @@ func countRows(t *testing.T, db *postgres.DB, tenantID, table string) int {
 // A plan made from the list comes with the list's meter, prices, record and
 // costs, counted in SQL, and with nothing else.
 func TestCreatePlan_BuildsFullGraph(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "full graph")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	if _, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); err != nil {
@@ -117,7 +117,7 @@ func (failingEmitter) LogInTx(context.Context, *sql.Tx, audit.Entry) error {
 // A create that fails part way, or whose audit row cannot be saved, leaves
 // nothing behind.
 func TestCreatePlan_FailsWhole(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	unaudited := NewService(f.db, f.store, f.svc.registry, f.pricingSvc, f.costs)
 	unaudited.SetAuditLogger(failingEmitter{})
@@ -160,7 +160,7 @@ func (w *typingCostWriter) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) 
 // request with concurrent_change and nothing is made. There before the
 // request, as on the retry, it is left alone and the plan is made.
 func TestCreatePlan_LeavesAPersonsCostAlone(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "cost saved during a create")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
@@ -196,7 +196,7 @@ func TestCreatePlan_LeavesAPersonsCostAlone(t *testing.T) {
 // A plan made from the list uses the account's meter with the list's event
 // name, and changes nothing on another plan with prices on that meter.
 func TestCreatePlan_AdoptsAMeterOtherPlansPrice(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, f.db, "adopt a meter in use")
 

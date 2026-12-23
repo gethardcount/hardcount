@@ -19,8 +19,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -34,12 +34,12 @@ import (
 // actually rate end-to-end (ADR-044):
 //
 //   - MODEL NORMALIZATION: the payload carries "claude-3-5-sonnet-20241022"
-//     (what LiteLLM forwards); the mapper canonicalizes it to the recipe family
-//     "claude-3.5-sonnet" so the {model, token_type} rules match. Without this
-//     the usage rates at $0.
+//     (what LiteLLM forwards); the mapper canonicalizes it to the ai_models
+//     price list's name "claude-3.5-sonnet" so the {model, token_type} rules
+//     match. Without this the usage rates at $0.
 //   - CACHE_READ additive-disjoint split: prompt_tokens includes the cached
 //     tokens; the mapper emits input = prompt − cached and cache_read = cached,
-//     each priced at its own recipe rate.
+//     each priced at its own rate in the price list.
 //   - CACHE_WRITE 5m/1h split: a second call, shaped like a LiteLLM 1.83.9
 //     record (top-level counts, end_user, the split under
 //     metadata.usage_object), is the flag-2 probe call scaled by 100 so every
@@ -67,19 +67,20 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 
 	// 1. Make a plan from the ai_models list's anthropic prices → one `tokens` meter,
 	//    the per-{model, token_type} prices, and the ai_api_pro plan.
-	registry, err := recipe.Load()
+	registry, err := pricelist.Load()
 	if err != nil {
-		t.Fatalf("load recipe registry: %v", err)
+		t.Fatalf("load price lists: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(), registry, pricingSvc, usageStore)
-	made, err := recipeSvc.CreatePlan(ctx, tenantID, "ai_models", recipe.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: []string{"anthropic"}})
+	priceListSvc := pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore)
+	made, err := priceListSvc.CreatePlan(ctx, tenantID, "ai_models", pricelist.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: []string{"anthropic"}})
 	if err != nil {
 		t.Fatalf("make a plan from ai_models: %v", err)
 	}
 	plan := made.Plan
 
-	// 2. Customer + subscription on the recipe plan, over an ELAPSED period in
-	//    the past (so RunCycle bills it and event timestamps aren't future).
+	// 2. Customer + subscription on the plan made from the price list, over an
+	//    ELAPSED period in the past (so RunCycle bills it and event timestamps
+	//    aren't future).
 	cust, err := customerStore.Create(ctx, tenantID, domain.Customer{
 		ExternalID: "cus_wedge", DisplayName: "Wedge Customer",
 	})
@@ -101,7 +102,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 
 	// 3. POST a realistic LiteLLM spend payload through the REAL /spend handler.
-	//    Quantities are scaled to whole-cent amounts at the recipe's
+	//    Quantities are scaled to whole-cent amounts at the list's
 	//    claude-3.5-sonnet rates (input $3.00/M, cache_read $0.30/M, output
 	//    $15.00/M): input 1M → 300¢, cache_read 1M → 30¢, output 1M → 1500¢.
 	eventTS := periodStart.Add(15 * 24 * time.Hour).Unix() // mid-period (Apr 15)
@@ -131,7 +132,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 		t.Fatalf("/spend body: got %s, want accepted=3 (input+cache_read+output)", got)
 	}
 
-	// The cache-write call, at claude-sonnet-4.5's recipe rates (input
+	// The cache-write call, at claude-sonnet-4.5's list rates (input
 	// $3.00/M, 5m write $3.75/M, 1h write $6.00/M, output $15.00/M): 100,000
 	// fresh input → 30¢, 4M 5m writes → 1500¢, 6M 1h writes → 3600¢, 50,000
 	// output → 75¢: 5205¢, the probe's $0.5205 times 100.
@@ -187,7 +188,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 		}
 	}
 	if claimed == 0 {
-		t.Fatal("no price took an event — events didn't match the recipe prices (model normalization failed?)")
+		t.Fatal("no price took an event — events didn't match the list prices (model normalization failed?)")
 	}
 
 	// 4. Run the cycle → invoice for the elapsed period.
@@ -196,7 +197,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 		t.Fatalf("RunCycle: %v", errs)
 	}
 
-	// 5. Assert the invoice rates the usage at the recipe's per-{model,token_type}
+	// 5. Assert the invoice rates the usage at the list's per-{model,token_type}
 	//    rates — proving the dated model string normalized and all three roles
 	//    (input/cache_read/output) priced correctly.
 	invs, _, err := invoiceStore.List(ctx, invoice.ListFilter{TenantID: tenantID})

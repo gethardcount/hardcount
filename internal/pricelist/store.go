@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -12,11 +12,11 @@ import (
 // prices are in the pricing domain's store.
 type Store interface {
 	// CreatePlanRecordTx inserts the record of a plan made from a list.
-	CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error
+	CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error
 	// UpdatePlanRecordTx replaces the plan's record, when the plan is
 	// updated from the list.
-	UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error
+	UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error
 	// GetPlanRecordTx returns the plan's record, or errs.ErrNotFound when
 	// no list made the plan.
-	GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.RecipePlanRecord, error)
+	GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.PlanPriceListRecord, error)
 }

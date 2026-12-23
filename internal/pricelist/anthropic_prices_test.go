@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"fmt"
@@ -27,7 +27,7 @@ type anthropicListPrice struct {
 
 // anthropicListPrices is Anthropic's pricing page as of
 // anthropicPricesChecked. Rows with onPage false are models the page no
-// longer lists; the recipe keeps their last published price, checked on the
+// longer lists; the list keeps their last published price, checked on the
 // date given.
 var anthropicListPrices = []anthropicListPrice{
 	{"claude-fable-5.2", "", "8", "40", "0.20", "10", "16", true, anthropicPricesChecked},
@@ -52,7 +52,7 @@ var anthropicListPrices = []anthropicListPrice{
 	{"claude-haiku-5.5", "prompt_up_to_100k", "0.10", "0.50", "0.01", "0.125", "0.20", true, anthropicPricesChecked},
 	{"claude-haiku-5.5", "prompt_over_100k", "0.50", "2.50", "0.05", "0.625", "1", true, anthropicPricesChecked},
 	{"claude-haiku-4.5", "", "1", "5", "0.10", "1.25", "2", true, anthropicPricesChecked},
-	// No longer on the page; the recipe keeps the last published price.
+	// No longer on the page; the list keeps the last published price.
 	{"claude-3.5-haiku", "", "0.80", "4", "0.08", "1", "1.60", false, "2026-11-01"},
 	{"claude-3.5-sonnet", "", "3", "15", "0.30", "3.75", "6", false, "2026-07-26"},
 	{"claude-3-opus", "", "15", "75", "1.50", "18.75", "30", false, "2026-07-26"},
@@ -109,7 +109,7 @@ func TestAIModels_AnthropicPricesMatchThePricingPage(t *testing.T) {
 	}
 	for key := range want {
 		if !seen[key] {
-			t.Errorf("anthropicListPrices has %s but the recipe has no price for it", key)
+			t.Errorf("anthropicListPrices has %s but the list has no price for it", key)
 		}
 	}
 }

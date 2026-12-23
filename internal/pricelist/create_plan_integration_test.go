@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 // after is up to date, the new provider's costs are saved, and the first
 // plan is untouched. One audit row names the plan and what came with it.
 func TestCreatePlan_AtAnotherMarkup(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	logger := audit.NewLogger(f.db)
 	tenantID := testutil.CreateTestTenant(t, f.db, "another plan")
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -125,7 +125,7 @@ func TestCreatePlan_AtAnotherMarkup(t *testing.T) {
 // row. The name and code take the checks of POST /v1/plans, and a code
 // another plan has is refused.
 func TestCreatePlan_RefusesAndMakesNothing(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	f.svc.SetAuditLogger(audit.NewLogger(f.db))
 	tenantID := testutil.CreateTestTenant(t, f.db, "plan refusals")
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -183,7 +183,7 @@ func (r *racingPricingWriter) GetMeterByEventNameTx(ctx context.Context, tx *sql
 func TestCreatePlan_TwiceAtOnceMakesOnePlan(t *testing.T) {
 	for field, beforeRead := range map[string]bool{"code": true, "event_name": false} {
 		t.Run(field, func(t *testing.T) {
-			f := newRecipeFixture(t)
+			f := newIntegrationFixture(t)
 			tenantID := testutil.CreateTestTenant(t, f.db, "two creates at once")
 			ctx := postgres.WithLivemode(context.Background(), false)
 			racing := &racingPricingWriter{PricingWriter: f.pricingSvc, beforeRead: beforeRead, race: func() {

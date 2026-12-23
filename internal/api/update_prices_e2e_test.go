@@ -10,7 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/recipe"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 )
 
 // A plan made from the list saves the list's provider costs, records one typed at the
@@ -21,7 +21,7 @@ import (
 func TestUpdatePricesPreview(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	at := lagP0.Add(time.Hour)
-	registry, err := recipe.Load()
+	registry, err := pricelist.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,19 +70,19 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
-	preview := func(body any) recipe.UpdatePreview {
+	preview := func(body any) pricelist.UpdatePreview {
 		t.Helper()
 		code, raw := r.do(http.MethodPost, path, at, body)
 		if code != http.StatusOK {
 			t.Fatalf("preview %v: %d %s", body, code, raw)
 		}
-		var p recipe.UpdatePreview
+		var p pricelist.UpdatePreview
 		if err := json.Unmarshal(raw, &p); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	kinds := func(lines []recipe.PriceLine) map[string]int {
+	kinds := func(lines []pricelist.PriceLine) map[string]int {
 		out := map[string]int{}
 		for _, l := range lines {
 			out[l.Kind]++
@@ -98,7 +98,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 	// Right after the create only the typed cost differs from the list.
 	before := writes()
 	fresh := preview(nil)
-	if !fresh.UpToDate || fresh.From != fresh.To || fresh.To != (recipe.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
+	if !fresh.UpToDate || fresh.From != fresh.To || fresh.To != (pricelist.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
 		len(fresh.Prices.Changes)+len(fresh.Prices.LeftAlone)+len(fresh.Costs.Changes) != 0 {
 		t.Errorf("preview after the create: %+v, want up to date: ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
 	}
@@ -165,7 +165,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 	// list's version in its record (migration 00324); the preview says so.
 	r.exec(`UPDATE plan_price_lists SET list_version = '11.0.0' WHERE plan_id = $1`, planID)
 	old := preview(nil)
-	if old.From != (recipe.ListVersion{Key: "ai_models", Version: "11.0.0"}) || old.To != fresh.To || old.UpToDate {
+	if old.From != (pricelist.ListVersion{Key: "ai_models", Version: "11.0.0"}) || old.To != fresh.To || old.UpToDate {
 		t.Errorf("an old plan's preview goes from %+v to %+v, up to date %v; want 11.0.0 to %+v, not up to date", old.From, old.To, old.UpToDate, fresh.To)
 	}
 	if n := writes(); n != before {
@@ -187,7 +187,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 		code       string
 	}{
 		{"unknown plan", "/v1/plans/hc_pln_missing/update-prices/preview", nil, http.StatusNotFound, "not_found"},
-		{"a plan no list made", "/v1/plans/" + r.planA + "/update-prices/preview", nil, http.StatusConflict, recipe.CodePlanNotFromPriceList},
+		{"a plan no list made", "/v1/plans/" + r.planA + "/update-prices/preview", nil, http.StatusConflict, pricelist.CodePlanNotFromPriceList},
 		{"markup over 1000", path, map[string]any{"markup_percent": 1001}, http.StatusUnprocessableEntity, "validation_error"},
 		{"markup not a number", path, map[string]any{"markup_percent": true}, http.StatusUnprocessableEntity, "validation_error"},
 		{"no provider", path, map[string]any{"providers": []string{}}, http.StatusUnprocessableEntity, "validation_error"},
@@ -214,7 +214,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 }
 
-func costKinds(lines []recipe.CostLine) []string {
+func costKinds(lines []pricelist.CostLine) []string {
 	var out []string
 	for _, l := range lines {
 		out = append(out, l.Kind+" "+l.Model+" "+l.TokenType)
@@ -259,7 +259,7 @@ func TestUpdatePrices(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("preview: %d %s", code, raw)
 	}
-	var p recipe.UpdatePreview
+	var p pricelist.UpdatePreview
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestUpdatePrices(t *testing.T) {
 	}{
 		{"no fingerprint", map[string]any{"markup_percent": 30}, http.StatusUnprocessableEntity, "validation_error", "fingerprint"},
 		{"no body", nil, http.StatusBadRequest, "invalid_request", ""},
-		{"the preview's fingerprint at another markup", map[string]any{"fingerprint": p.Fingerprint}, http.StatusConflict, recipe.CodePriceListChanged, ""},
+		{"the preview's fingerprint at another markup", map[string]any{"fingerprint": p.Fingerprint}, http.StatusConflict, pricelist.CodePriceListChanged, ""},
 	} {
 		code, raw := r.do(http.MethodPost, path, at, c.body)
 		var env struct {
@@ -334,7 +334,7 @@ func TestUpdatePrices(t *testing.T) {
 	// The plan now takes a markup of 30 and is up to date; an update writes
 	// nothing.
 	code, raw = r.do(http.MethodPost, "/v1/plans/"+planID+"/update-prices/preview", at, nil)
-	var now recipe.UpdatePreview
+	var now pricelist.UpdatePreview
 	if err := json.Unmarshal(raw, &now); code != http.StatusOK || err != nil || !now.UpToDate || now.MarkupPercent.String() != "30" {
 		t.Fatalf("preview after the update: %d %s, want up to date at 30", code, raw)
 	}
@@ -349,7 +349,7 @@ func TestUpdatePrices(t *testing.T) {
 	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["input"], at, map[string]any{"unit_amount_cents": "0.00065"}, http.StatusOK)
 	for _, upToDate := range []bool{false, true} {
 		code, raw = r.do(http.MethodPost, "/v1/plans/"+planID+"/update-prices/preview", at, nil)
-		var typed recipe.UpdatePreview
+		var typed pricelist.UpdatePreview
 		if err := json.Unmarshal(raw, &typed); code != http.StatusOK || err != nil {
 			t.Fatalf("preview of the typed price: %d %s", code, raw)
 		}

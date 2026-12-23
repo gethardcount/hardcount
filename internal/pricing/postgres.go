@@ -400,9 +400,9 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 }
 
 // PlanPriceList returns the price list the plan follows, from its row in
-// plan_price_lists, or nil and no error when no list made the plan. The recipe
-// package writes that table. The read is here because the plan's answer is
-// built here, and pricing may not import recipe (internal/arch).
+// plan_price_lists, or nil and no error when no list made the plan. The
+// pricelist package writes that table. The read is here because the plan's
+// answer is built here, and pricing may not import pricelist (internal/arch).
 func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

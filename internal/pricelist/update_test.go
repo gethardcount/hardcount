@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"slices"
@@ -15,12 +15,12 @@ import (
 // 100%) in taken, which holds the Anthropic ones only.
 func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 	d := decimal.RequireFromString
-	listed := func(provider, model, rate string) domain.RecipePrice {
-		return domain.RecipePrice{Meter: "tokens", Provider: provider,
+	listed := func(provider, model, rate string) domain.PriceListPrice {
+		return domain.PriceListPrice{Meter: "tokens", Provider: provider,
 			DimensionMatch: map[string]string{"model": model, "token_type": "input"},
 			PriceShape:     domain.PriceShape{UnitAmountCents: d(rate)}}
 	}
-	var all, taken []domain.RecipePrice
+	var all, taken []domain.PriceListPrice
 	for _, m := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
 		all = append(all, listed("anthropic", m, "0.001"))
 		taken = append(taken, listed("anthropic", m, "0.002"))

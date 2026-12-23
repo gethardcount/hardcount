@@ -67,7 +67,7 @@ func sameQuantities(got, want map[string]int64) bool {
 // prompt_tokens 101,000 for 1,000 fresh input tokens, 40,000 5-minute cache
 // writes and 60,000 1-hour cache writes, with the split in
 // metadata.usage_object.prompt_tokens_details.cache_creation_token_details.
-// Each write lifetime becomes its own event, priced by the recipe at 1.25x
+// Each write lifetime becomes its own event, priced by the price list at 1.25x
 // and 2x input, and the input event keeps only the fresh tokens.
 // Before the fix the call billed input 101,000 at 1.0x: $0.3105 for a call
 // Anthropic charges $0.5205.

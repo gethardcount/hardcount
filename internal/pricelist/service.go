@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -90,7 +90,7 @@ func NewService(
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // Lists returns every price list, by key.
-func (s *Service) Lists() []domain.Recipe { return s.registry.List() }
+func (s *Service) Lists() []domain.PriceList { return s.registry.List() }
 
 // listCurrencies are the currencies a plan made from a list can have. The
 // list's figures are US prices and are taken unchanged in the plan's
@@ -181,7 +181,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 	for _, p := range prices {
 		written[p.ID] = p.UnitAmountCents
 	}
-	if err := s.store.CreatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
+	if err := s.store.CreatePlanRecordTx(ctx, tx, domain.PlanPriceListRecord{
 		PlanID:        created.ID,
 		TenantID:      tenantID,
 		ListKey:       list.Key,
@@ -260,7 +260,7 @@ func (s *Service) emitCreated(ctx context.Context, tx *sql.Tx, plan domain.Plan,
 // name, and creates the meter when there is none. It never changes a meter
 // it finds, and the prices go on the plan, so plans already on that meter
 // keep their prices.
-func (s *Service) meterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.RecipeMeter) (string, error) {
+func (s *Service) meterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.PriceListMeter) (string, error) {
 	existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName)
 	if err == nil {
 		return existing.ID, nil

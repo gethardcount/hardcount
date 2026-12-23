@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -121,7 +121,7 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 	if err != nil {
 		return err
 	}
-	if err := s.store.UpdatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
+	if err := s.store.UpdatePlanRecordTx(ctx, tx, domain.PlanPriceListRecord{
 		PlanID: p.PlanID, ListKey: p.To.Key, ListVersion: p.To.Version,
 		MarkupPercent: p.MarkupPercent, Providers: p.Providers, WrittenRates: written,
 	}); err != nil {

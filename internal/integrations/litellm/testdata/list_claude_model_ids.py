@@ -30,7 +30,7 @@ resolutions), written out here in Python. It is not output from the Go code
 under test, but it is the same rule written a second time, so it shows only
 that the Go code matches it. Two Go tests check the rule itself:
 TestLookupFamily_LiteLLMPricesAgree compares each mapped key's own LiteLLM
-price with the recipe price of the family it maps to, and
+price with the list price of the family it maps to, and
 TestLookupFamily_EndingGrammar tries every family id with endings listed by
 hand.
 
@@ -44,7 +44,7 @@ import json
 import re
 import sys
 
-# family id (API form) -> recipe token, from the design's section 5.3.
+# family id (API form) -> the price list's model name, from the design's section 5.3.
 FAMILIES = [
     ("claude-fable-5-2", "claude-fable-5.2"),
     ("claude-mythos-5-2", "claude-mythos-5.2"),

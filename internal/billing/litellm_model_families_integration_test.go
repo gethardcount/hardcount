@@ -23,18 +23,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// recipeTenant is one tenant with the ai_models list's prices of some
+// priceListTenant is one tenant with the ai_models list's prices of some
 // providers and one customer subscribed to its plan over April 2026, an
 // elapsed period.
-type recipeTenant struct {
+type priceListTenant struct {
 	t            *testing.T
 	db           *postgres.DB
 	ctx, authCtx context.Context
@@ -52,12 +52,12 @@ type recipeTenant struct {
 	periodEnd    time.Time
 }
 
-func newRecipeTenant(t *testing.T, db *postgres.DB, name string) *recipeTenant {
+func newPriceListTenant(t *testing.T, db *postgres.DB, name string) *priceListTenant {
 	t.Helper()
-	return newRecipeTenantFor(t, db, name, []string{"anthropic"})
+	return newPriceListTenantFor(t, db, name, []string{"anthropic"})
 }
 
-func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []string) *recipeTenant {
+func newPriceListTenantFor(t *testing.T, db *postgres.DB, name string, providers []string) *priceListTenant {
 	t.Helper()
 	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
 	customerStore := customer.NewPostgresStore(db)
@@ -67,12 +67,12 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 	usageSvc := usage.NewService(usageStore)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 
-	registry, err := recipe.Load()
+	registry, err := pricelist.Load()
 	if err != nil {
-		t.Fatalf("load recipes: %v", err)
+		t.Fatalf("load price lists: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(), registry, pricingSvc, usageStore)
-	made, err := recipeSvc.CreatePlan(ctx, tenantID, "ai_models", recipe.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: providers})
+	priceListSvc := pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore)
+	made, err := priceListSvc.CreatePlan(ctx, tenantID, "ai_models", pricelist.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: providers})
 	if err != nil {
 		t.Fatalf("make a plan from ai_models: %v", err)
 	}
@@ -101,7 +101,7 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 	}
 	subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, sub.ID, periodStart, periodEnd)
 
-	return &recipeTenant{
+	return &priceListTenant{
 		t: t, db: db, ctx: ctx, authCtx: auth.WithTenantID(ctx, tenantID),
 		tenantID: tenantID, customerID: cust.ID, subID: sub.ID, planID: plan.ID, meterID: prices[0].MeterID,
 		pricingSvc: pricingSvc, usageSvc: usageSvc, usageStore: usageStore,
@@ -113,7 +113,7 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 
 // spend posts one LiteLLM 1.83.9-shaped record (top-level counts, end_user,
 // the usage object under metadata) through the real handler, mid-period.
-func (rt *recipeTenant) spend(id, model string, prompt, cached, output int64) string {
+func (rt *priceListTenant) spend(id, model string, prompt, cached, output int64) string {
 	rt.t.Helper()
 	body := fmt.Sprintf(`{
 		"id":%q,"call_type":"acompletion","status":"success","model":%q,"custom_llm_provider":"anthropic",
@@ -133,18 +133,18 @@ func (rt *recipeTenant) spend(id, model string, prompt, cached, output int64) st
 	return rec.Body.String()
 }
 
-// priceRule adds a price for match to the recipe plan's tokens meter, in
-// force from before the period opened: these tests check which price takes
-// an event, and the tenant's subscription already exists (on a used plan an
-// added price takes part from the next period).
-func (rt *recipeTenant) priceRule(cents string, match map[string]string) {
+// priceRule adds a price for match on the tokens meter of the plan made from
+// the price list, in force from before the period opened: these tests check
+// which price takes an event, and the tenant's subscription already exists
+// (on a used plan an added price takes part from the next period).
+func (rt *priceListTenant) priceRule(cents string, match map[string]string) {
 	rt.t.Helper()
 	p := addPrice(rt.t, rt.db, rt.ctx, rt.tenantID, rt.planID, priceOn{meterID: rt.meterID, match: match, shape: perUnitShape(cents)})
 	backdatePriceVersions(rt.t, rt.db, rt.ctx, p.ID, rt.periodStart.Add(-time.Hour))
 }
 
 // storeOldRow writes one event as the release before this change stored it.
-func (rt *recipeTenant) storeOldRow(key string, qty int64, dims map[string]any) {
+func (rt *priceListTenant) storeOldRow(key string, qty int64, dims map[string]any) {
 	rt.t.Helper()
 	ts := rt.periodStart.Add(10 * 24 * time.Hour)
 	if _, err := rt.usageSvc.Ingest(rt.ctx, rt.tenantID, usage.IngestInput{
@@ -156,7 +156,7 @@ func (rt *recipeTenant) storeOldRow(key string, qty int64, dims map[string]any) 
 }
 
 // close runs the cycle and returns the period's invoice lines by description.
-func (rt *recipeTenant) close() (int64, map[string]int64) {
+func (rt *priceListTenant) close() (int64, map[string]int64) {
 	rt.t.Helper()
 	engine := newRealEngine(rt.db, clock.NewFake(rt.periodEnd.Add(time.Nanosecond)))
 	if _, errs := engine.RunCycle(rt.ctx, 50, nil); len(errs) > 0 {
@@ -204,7 +204,7 @@ func dumpLines(lines map[string]int64) string {
 // whole cents.
 func TestLiteLLM_ModelFamiliesE2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	rt := newRecipeTenant(t, db, "Model Families Corp")
+	rt := newPriceListTenant(t, db, "Model Families Corp")
 
 	// A call stored by the previous release, which priced Opus 5.5 as
 	// Opus 5, then sent again: it dedups to the stored row and keeps
@@ -277,17 +277,17 @@ func TestLiteLLM_ModelFamiliesE2E(t *testing.T) {
 
 // TestLiteLLM_ModelRawPriceNeedsOneMoreLabel: a call on a platform name,
 // here Google Cloud's Opus 4.6, arrives with the model's name in model and
-// the platform's name in model_raw, and bills at the recipe's
+// the platform's name in model_raw, and bills at the list's
 // {model, token_type} price unless a price that also names model_raw takes
 // it. Priority is gone (ADR-130 §4), so such a price needs one more label
 // than the price it refines; a {model_raw, token_type} price beside it ties
 // and is refused when saved, naming the other price, and the call keeps
-// billing at the recipe's price.
+// billing at the list's price.
 func TestLiteLLM_ModelRawPriceNeedsOneMoreLabel(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	const raw = "vertex_ai/claude-opus-4-6@default"
 	t.Run("one more label wins", func(t *testing.T) {
-		rt := newRecipeTenant(t, db, "Model Raw Corp more")
+		rt := newPriceListTenant(t, db, "Model Raw Corp more")
 		rt.spend("raw_vertex_more", raw, 1_000_000, 0, 0)
 		rt.priceRule("0.0007", map[string]string{"model": "claude-opus-4.6", "model_raw": raw, "token_type": "input"})
 		subtotal, lines := rt.close()
@@ -297,7 +297,7 @@ func TestLiteLLM_ModelRawPriceNeedsOneMoreLabel(t *testing.T) {
 		}
 	})
 	t.Run("equal labels refused", func(t *testing.T) {
-		rt := newRecipeTenant(t, db, "Model Raw Corp equal")
+		rt := newPriceListTenant(t, db, "Model Raw Corp equal")
 		rt.spend("raw_vertex_equal", raw, 1_000_000, 0, 0)
 		_, err := pricing.NewPostgresStore(db).WritePrice(rt.ctx, rt.tenantID, rt.planID, pricing.PriceChange{
 			Op: pricing.PriceAdd, MeterID: rt.meterID, Match: map[string]string{"model_raw": raw, "token_type": "input"}, Shape: perUnitShape("0.0007"),
@@ -307,13 +307,13 @@ func TestLiteLLM_ModelRawPriceNeedsOneMoreLabel(t *testing.T) {
 		}
 		subtotal, lines := rt.close()
 		if subtotal != 500 || lines["Tokens (claude-opus-4.6 · input)"] != 500 {
-			t.Errorf("subtotal %d¢, want 500¢ at the recipe's Opus 4.6 price. Lines:%s", subtotal, dumpLines(lines))
+			t.Errorf("subtotal %d¢, want 500¢ at the list's Opus 4.6 price. Lines:%s", subtotal, dumpLines(lines))
 		}
 	})
 }
 
 // TestLiteLLM_DatedNameBillsAtItsModelsPrice: a call on a Google Cloud dated
-// name of Haiku 4.5 bills at the recipe's Haiku 4.5 price, because the call
+// name of Haiku 4.5 bills at the list's Haiku 4.5 price, because the call
 // carries the model's name in model. So a price on model with the raw name
 // takes nothing: to price a platform name apart, name it in model_raw
 // (TestLiteLLM_ModelRawPriceNeedsOneMoreLabel).
@@ -324,18 +324,18 @@ func TestLiteLLM_DatedNameBillsAtItsModelsPrice(t *testing.T) {
 		name     string
 		addPrice bool
 	}{
-		{"recipe prices only", false},
+		{"list prices only", false},
 		{"with a price on model = the raw name", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt := newRecipeTenant(t, db, "Dated Name Corp "+tc.name)
+			rt := newPriceListTenant(t, db, "Dated Name Corp "+tc.name)
 			rt.spend("dated_haiku45", raw, 1_000_000, 0, 0)
 			if tc.addPrice {
 				rt.priceRule("0.0001", map[string]string{"model": raw, "token_type": "input"})
 			}
 			subtotal, lines := rt.close()
 			if subtotal != 100 || len(lines) != 1 || lines["Tokens (claude-haiku-4.5 · input)"] != 100 {
-				t.Errorf("subtotal %d¢, want 100¢ on one line at the recipe's Haiku 4.5 price. Lines:%s", subtotal, dumpLines(lines))
+				t.Errorf("subtotal %d¢, want 100¢ on one line at the list's Haiku 4.5 price. Lines:%s", subtotal, dumpLines(lines))
 			}
 		})
 	}
@@ -352,7 +352,7 @@ func TestLiteLLM_DatedNameBillsAtItsModelsPrice(t *testing.T) {
 // prompt tiers.
 func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	rt := newRecipeTenant(t, db, "Provider Cost Corp")
+	rt := newPriceListTenant(t, db, "Provider Cost Corp")
 	saveCost := func(model, tokenType, centsPerToken string) {
 		t.Helper()
 		if _, err := rt.usageStore.UpsertProviderCostRate(rt.ctx, rt.tenantID, domain.ProviderCostRate{
@@ -439,12 +439,12 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 // Bedrock cross-region name) at their model's list price, and a name the
 // mapper does not know keeps itself and has no price (ADR-130 §15, design
 // §4.22). One raw name is priced apart by a price with one more label than
-// the recipe's price it refines: `model_raw` beside the recipe's labels. For
-// Haiku 5.5, whose recipe prices carry context_tier, that is four labels; a
-// three-label price there ties the recipe's and is refused.
+// the list's price it refines: `model_raw` beside the list's labels. For
+// Haiku 5.5, whose list prices carry context_tier, that is four labels; a
+// three-label price there ties the list's and is refused.
 func TestLiteLLM_RawNamesOnAFreshPlan(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	rt := newRecipeTenant(t, db, "Raw Names Corp")
+	rt := newPriceListTenant(t, db, "Raw Names Corp")
 	const vertexOpus46 = "vertex_ai/claude-opus-4-6@default"
 	const bedrockHaiku55 = "us.anthropic.claude-haiku-5-5"
 
@@ -467,7 +467,7 @@ func TestLiteLLM_RawNamesOnAFreshPlan(t *testing.T) {
 		Shape: perUnitShape("0.00002"),
 	}, false, nil)
 	if errs.Code(err) != errs.CodePriceConflict || !strings.Contains(err.Error(), "hc_prc_") {
-		t.Errorf("a three-label Haiku 5.5 model_raw price: got %v, want price_conflict naming the recipe's price", err)
+		t.Errorf("a three-label Haiku 5.5 model_raw price: got %v, want price_conflict naming the list's price", err)
 	}
 
 	subtotal, lines := rt.close()

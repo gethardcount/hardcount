@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"fmt"
@@ -31,26 +31,26 @@ var markupLimits = domain.DecimalLimits{IntDigits: 18, Scale: 12}
 // costs. raised is the same prices with the markup added: the plan's. Nil providers takes them all. It refuses an
 // empty or unknown provider, a markup outside 0 to 1000, and one that makes
 // a price Hardcount cannot hold, naming the request's field.
-func takeFromList(list domain.Recipe, providers []string, markup decimal.Decimal) (taken domain.Recipe, raised []domain.RecipePrice, err error) {
+func takeFromList(list domain.PriceList, providers []string, markup decimal.Decimal) (taken domain.PriceList, raised []domain.PriceListPrice, err error) {
 	if providers != nil {
 		if len(providers) == 0 {
-			return domain.Recipe{}, nil, errs.Invalid("providers", "name at least one provider, or leave providers out")
+			return domain.PriceList{}, nil, errs.Invalid("providers", "name at least one provider, or leave providers out")
 		}
 		for _, n := range providers {
 			if !slices.Contains(list.Providers, n) {
-				return domain.Recipe{}, nil, errs.Invalid("providers", fmt.Sprintf("%q is not a provider of this list; it has %s", n, strings.Join(list.Providers, ", ")))
+				return domain.PriceList{}, nil, errs.Invalid("providers", fmt.Sprintf("%q is not a provider of this list; it has %s", n, strings.Join(list.Providers, ", ")))
 			}
 		}
 		// Cloned: the list is the registry's, shared by every request.
 		list.Providers = slices.DeleteFunc(slices.Clone(list.Providers), func(p string) bool { return !slices.Contains(providers, p) })
-		list.Prices = slices.DeleteFunc(slices.Clone(list.Prices), func(p domain.RecipePrice) bool { return !slices.Contains(providers, p.Provider) })
+		list.Prices = slices.DeleteFunc(slices.Clone(list.Prices), func(p domain.PriceListPrice) bool { return !slices.Contains(providers, p.Provider) })
 	}
 	if markup.IsNegative() || markup.GreaterThan(maxMarkupPercent) {
-		return domain.Recipe{}, nil, errs.Invalid(markupKey, fmt.Sprintf("must be from 0 to %s", maxMarkupPercent))
+		return domain.PriceList{}, nil, errs.Invalid(markupKey, fmt.Sprintf("must be from 0 to %s", maxMarkupPercent))
 	}
 	raised, err = markUp(list.Prices, markup)
 	if err != nil {
-		return domain.Recipe{}, nil, errs.Invalid(markupKey, err.Error())
+		return domain.PriceList{}, nil, errs.Invalid(markupKey, err.Error())
 	}
 	return list, raised, nil
 }
@@ -61,12 +61,12 @@ func takeFromList(list domain.Recipe, providers []string, markup decimal.Decimal
 // nothing is rounded without a word. With no markup the prices are returned
 // as they are, so they are written exactly as the list has them. The prices
 // are copied, never changed in place: they are the registry's.
-func markUp(prices []domain.RecipePrice, markup decimal.Decimal) ([]domain.RecipePrice, error) {
+func markUp(prices []domain.PriceListPrice, markup decimal.Decimal) ([]domain.PriceListPrice, error) {
 	if markup.IsZero() {
 		return prices, nil
 	}
 	factor := decimal.NewFromInt(1).Add(markup.Shift(-2))
-	out := make([]domain.RecipePrice, len(prices))
+	out := make([]domain.PriceListPrice, len(prices))
 	for i, p := range prices {
 		raised := p.UnitAmountCents.Mul(factor)
 		rate, err := domain.CheckRate("unit_amount_cents", raised)

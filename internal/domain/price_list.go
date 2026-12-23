@@ -4,12 +4,12 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// RecipePlanRecord is a plan's record of the price list it follows
+// PlanPriceListRecord is a plan's record of the price list it follows
 // (plan_price_lists): the list and version it last took, the markup, the
 // providers it takes, and the rate the list last wrote for each of its
 // prices. A plan price whose rate differs from the one written here was set
 // by a person, and a plan price with no entry is a person's too.
-type RecipePlanRecord struct {
+type PlanPriceListRecord struct {
 	PlanID        string
 	TenantID      string
 	ListKey       string
@@ -21,9 +21,9 @@ type RecipePlanRecord struct {
 	WrittenRates map[string]decimal.Decimal
 }
 
-// PlanPriceList names the price list a plan follows, from its record
-// (RecipePlanRecord): the list and version it last took, the markup and
-// the providers.
+// PlanPriceList is the part of a plan's PlanPriceListRecord that the API shows
+// on the plan: the list's key and version, the markup and the providers. The
+// record also holds the rates the list wrote.
 type PlanPriceList struct {
 	Key           string          `json:"key"`
 	Version       string          `json:"version"`
@@ -31,10 +31,11 @@ type PlanPriceList struct {
 	Providers     []string        `json:"providers"`
 }
 
-// Recipe is a price list: the meters it prices and a rate for each model
-// and kind of token, as GET /v1/price-lists answers it. It is parsed from a
-// YAML file built into the binary, and never changes after it is loaded.
-type Recipe struct {
+// PriceList is a set of rates built into Hardcount: the meters it prices and
+// a rate for each model and kind of token, as GET /v1/price-lists answers it.
+// It is parsed from a YAML file built into the binary, and never changes
+// after it is loaded.
+type PriceList struct {
 	Key         string `json:"key"`
 	Version     string `json:"version"`
 	Name        string `json:"name"`
@@ -42,22 +43,22 @@ type Recipe struct {
 	Description string `json:"description,omitempty"`
 	// Providers names the list's provider blocks, in file order. A plan
 	// takes the prices of all of them unless it names some.
-	Providers []string      `json:"providers"`
-	Meters    []RecipeMeter `json:"meters"`
+	Providers []string         `json:"providers"`
+	Meters    []PriceListMeter `json:"meters"`
 	// Prices are the list's rates, in US cents, without a markup.
-	Prices []RecipePrice `json:"prices"`
+	Prices []PriceListPrice `json:"prices"`
 }
 
-// RecipeMeter is a meter a price list's prices are on.
-type RecipeMeter struct {
+// PriceListMeter is a meter a price list's prices are on.
+type PriceListMeter struct {
 	EventName string `json:"event_name"`
 	Name      string `json:"name"`
 	Unit      string `json:"unit"`
 }
 
-// RecipePrice is one usage price of a list: the meter it is on, the labels
+// PriceListPrice is one usage price of a list: the meter it is on, the labels
 // an event must carry, and its rate.
-type RecipePrice struct {
+type PriceListPrice struct {
 	// Meter is the event_name of the list's meter the price is on.
 	Meter string `json:"meter"`
 	// Provider is the provider block the price sits in.

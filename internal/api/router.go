@@ -33,8 +33,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/session"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
@@ -74,7 +74,7 @@ type Server struct {
 	authSvc           *auth.Service
 	authH             *auth.Handler
 	settingsH         *tenant.SettingsHandler
-	recipeH           *recipe.Handler
+	priceListH        *pricelist.Handler
 	webhookH          *payment.Handler
 	invoiceH          *invoice.Handler
 	hostedInvoiceH    *hostedinvoice.Handler
@@ -295,8 +295,8 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/customers/{customer_id}/payment-methods", s.paymentMethodsH.OperatorRoutes())
 			r.Mount("/meters", s.pricingH.MeterRoutes())
 			r.Mount("/plans", s.pricingH.PlanRoutes())
-			r.Mount("/plans/{id}/update-prices", s.recipeH.PlanRoutes())
-			r.Mount("/price-lists", s.recipeH.Routes())
+			r.Mount("/plans/{id}/update-prices", s.priceListH.PlanRoutes())
+			r.Mount("/price-lists", s.priceListH.Routes())
 			r.Mount("/subscriptions", s.subH.Routes())
 			r.Mount("/invoices/create_preview", s.createPreviewH.Routes())
 			r.Mount("/invoices", s.invoiceH.Routes())

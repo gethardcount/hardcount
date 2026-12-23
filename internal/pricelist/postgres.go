@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func NewPostgresStore() *PostgresStore {
 
 // CreatePlanRecordTx implements Store on the caller's transaction. The
 // written rates are stored as decimal strings, so they read back exactly.
-func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error {
+func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error {
 	written, err := json.Marshal(rec.WrittenRates)
 	if err != nil {
 		return err
@@ -35,7 +35,7 @@ func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 }
 
 // UpdatePlanRecordTx implements Store on the caller's transaction.
-func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.RecipePlanRecord) error {
+func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error {
 	written, err := json.Marshal(rec.WrittenRates)
 	if err != nil {
 		return err
@@ -55,9 +55,9 @@ func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 }
 
 // GetPlanRecordTx implements Store on the caller's transaction.
-func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.RecipePlanRecord, error) {
+func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.PlanPriceListRecord, error) {
 	var (
-		rec                domain.RecipePlanRecord
+		rec                domain.PlanPriceListRecord
 		providers, written []byte
 	)
 	err := tx.QueryRowContext(ctx, `
@@ -65,16 +65,16 @@ func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID 
 		FROM plan_price_lists WHERE plan_id = $1
 	`, planID).Scan(&rec.PlanID, &rec.TenantID, &rec.ListKey, &rec.ListVersion, &rec.MarkupPercent, &providers, &written)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.RecipePlanRecord{}, errs.ErrNotFound
+		return domain.PlanPriceListRecord{}, errs.ErrNotFound
 	}
 	if err != nil {
-		return domain.RecipePlanRecord{}, err
+		return domain.PlanPriceListRecord{}, err
 	}
 	if err := json.Unmarshal(providers, &rec.Providers); err != nil {
-		return domain.RecipePlanRecord{}, fmt.Errorf("record of plan %s: providers: %w", planID, err)
+		return domain.PlanPriceListRecord{}, fmt.Errorf("record of plan %s: providers: %w", planID, err)
 	}
 	if err := json.Unmarshal(written, &rec.WrittenRates); err != nil {
-		return domain.RecipePlanRecord{}, fmt.Errorf("record of plan %s: written rates: %w", planID, err)
+		return domain.PlanPriceListRecord{}, fmt.Errorf("record of plan %s: written rates: %w", planID, err)
 	}
 	return rec, nil
 }

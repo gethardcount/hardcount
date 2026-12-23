@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"bytes"
@@ -13,10 +13,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// rawRecipe is a recipes/*.yaml file as written. parseRecipe checks it and
-// turns it into a domain.Recipe, so the YAML form can change without
+// rawList is a lists/*.yaml file as written. parseList checks it and
+// turns it into a domain.PriceList, so the YAML form can change without
 // changing the API's.
-type rawRecipe struct {
+type rawList struct {
 	Key         string        `yaml:"key"`
 	Version     string        `yaml:"version"`
 	Name        string        `yaml:"name"`
@@ -50,13 +50,13 @@ type rawPrice struct {
 	UnitAmountCents string `yaml:"unit_amount_cents"`
 }
 
-// recipeKeyPattern limits keys to lowercase identifiers, so they can go in
+// keyPattern limits keys to lowercase identifiers, so they can go in
 // URLs (`/v1/price-lists/{key}/plans`) without escaping.
-var recipeKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// parseRate converts a recipe's rate in cents, written as a string, into a
+// parseRate converts a list's rate in cents, written as a string, into a
 // decimal. An empty value, a malformed one, or one outside the limits that a
-// rate sent to the prices API takes (domain.CheckRate), fails the recipe
+// rate sent to the prices API takes (domain.CheckRate), fails the list
 // load loudly, instead of pricing at zero without a word or failing when a
 // plan is made.
 func parseRate(where, field, raw string) (decimal.Decimal, error) {
@@ -74,12 +74,12 @@ func parseRate(where, field, raw string) (decimal.Decimal, error) {
 	return d, nil
 }
 
-// parseRecipe reads YAML bytes, checks the structural invariants that the
-// runtime relies on, and returns the canonical domain.Recipe. Each error is
-// wrapped with the offending field name, so a malformed recipe in CI shows
+// parseList reads YAML bytes, checks the structural invariants that the
+// runtime relies on, and returns the canonical domain.PriceList. Each error
+// is wrapped with the offending field name, so a malformed list in CI shows
 // the exact line at boot.
-func parseRecipe(data []byte) (domain.Recipe, error) {
-	var raw rawRecipe
+func parseList(data []byte) (domain.PriceList, error) {
+	var raw rawList
 	// KnownFields refuses any key the raw structs do not declare. Without
 	// it, a typo such as `dimension_matc` is dropped without a word, and
 	// the field falls back to its zero value. The list would then write a
@@ -87,23 +87,23 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil {
-		return domain.Recipe{}, fmt.Errorf("yaml decode: %w", err)
+		return domain.PriceList{}, fmt.Errorf("yaml decode: %w", err)
 	}
 
 	if raw.Key == "" {
-		return domain.Recipe{}, fmt.Errorf("missing required field: key")
+		return domain.PriceList{}, fmt.Errorf("missing required field: key")
 	}
-	if !recipeKeyPattern.MatchString(raw.Key) {
-		return domain.Recipe{}, fmt.Errorf("invalid key %q (must match %s)", raw.Key, recipeKeyPattern)
+	if !keyPattern.MatchString(raw.Key) {
+		return domain.PriceList{}, fmt.Errorf("invalid key %q (must match %s)", raw.Key, keyPattern)
 	}
 	if raw.Version == "" {
-		return domain.Recipe{}, fmt.Errorf("recipe %q: missing version", raw.Key)
+		return domain.PriceList{}, fmt.Errorf("price list %q: missing version", raw.Key)
 	}
 	if raw.Name == "" {
-		return domain.Recipe{}, fmt.Errorf("recipe %q: missing name", raw.Key)
+		return domain.PriceList{}, fmt.Errorf("price list %q: missing name", raw.Key)
 	}
 
-	out := domain.Recipe{
+	out := domain.PriceList{
 		Key:         raw.Key,
 		Version:     raw.Version,
 		Name:        raw.Name,
@@ -114,31 +114,31 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 	meterKeys := make(map[string]struct{}, len(raw.Meters))
 	for _, m := range raw.Meters {
 		if m.EventName == "" || m.Name == "" {
-			return domain.Recipe{}, fmt.Errorf("recipe %q: meter missing event_name or name", raw.Key)
+			return domain.PriceList{}, fmt.Errorf("price list %q: meter missing event_name or name", raw.Key)
 		}
 		if _, dup := meterKeys[m.EventName]; dup {
-			return domain.Recipe{}, fmt.Errorf("recipe %q: duplicate meter event_name %q", raw.Key, m.EventName)
+			return domain.PriceList{}, fmt.Errorf("price list %q: duplicate meter event_name %q", raw.Key, m.EventName)
 		}
 		meterKeys[m.EventName] = struct{}{}
-		out.Meters = append(out.Meters, domain.RecipeMeter(m))
+		out.Meters = append(out.Meters, domain.PriceListMeter(m))
 	}
 
 	if len(raw.Providers) == 0 {
-		return domain.Recipe{}, fmt.Errorf("recipe %q: has no providers", raw.Key)
+		return domain.PriceList{}, fmt.Errorf("price list %q: has no providers", raw.Key)
 	}
 	for _, prov := range raw.Providers {
-		if !recipeKeyPattern.MatchString(prov.Name) || slices.Contains(out.Providers, prov.Name) {
-			return domain.Recipe{}, fmt.Errorf("recipe %q: provider %q: want a lowercase name, once", raw.Key, prov.Name)
+		if !keyPattern.MatchString(prov.Name) || slices.Contains(out.Providers, prov.Name) {
+			return domain.PriceList{}, fmt.Errorf("price list %q: provider %q: want a lowercase name, once", raw.Key, prov.Name)
 		}
 		if len(prov.Prices) == 0 {
-			return domain.Recipe{}, fmt.Errorf("recipe %q: provider %q has no prices", raw.Key, prov.Name)
+			return domain.PriceList{}, fmt.Errorf("price list %q: provider %q has no prices", raw.Key, prov.Name)
 		}
 		out.Providers = append(out.Providers, prov.Name)
 		for i, rp := range prov.Prices {
-			where := fmt.Sprintf("recipe %q: provider %q: prices[%d]", raw.Key, prov.Name, i)
+			where := fmt.Sprintf("price list %q: provider %q: prices[%d]", raw.Key, prov.Name, i)
 			price, err := parsePrice(where, rp, meterKeys)
 			if err != nil {
-				return domain.Recipe{}, err
+				return domain.PriceList{}, err
 			}
 			price.Provider = prov.Name
 			// Run the price writer's tie check (ADR-130 §4) over every
@@ -150,10 +150,10 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 					continue
 				}
 				if domain.SameMatch(prev.DimensionMatch, price.DimensionMatch) {
-					return domain.Recipe{}, fmt.Errorf("%s has the same labels %v as a %s price", where, price.DimensionMatch, prev.Provider)
+					return domain.PriceList{}, fmt.Errorf("%s has the same labels %v as a %s price", where, price.DimensionMatch, prev.Provider)
 				}
 				if domain.PricesTie(prev.DimensionMatch, price.DimensionMatch) {
-					return domain.Recipe{}, fmt.Errorf("%s %v and a %s price %v could take the same events with the same number of labels, so neither would win", where, price.DimensionMatch, prev.Provider, prev.DimensionMatch)
+					return domain.PriceList{}, fmt.Errorf("%s %v and a %s price %v could take the same events with the same number of labels, so neither would win", where, price.DimensionMatch, prev.Provider, prev.DimensionMatch)
 				}
 			}
 			out.Prices = append(out.Prices, price)
@@ -162,11 +162,11 @@ func parseRecipe(data []byte) (domain.Recipe, error) {
 	return out, nil
 }
 
-// parsePrice checks one price of the list: a meter the recipe declares, labels
+// parsePrice checks one price of the list: a meter the list declares, labels
 // that are non-empty strings, and a shape the prices API accepts.
-func parsePrice(where string, rp rawPrice, meters map[string]struct{}) (domain.RecipePrice, error) {
+func parsePrice(where string, rp rawPrice, meters map[string]struct{}) (domain.PriceListPrice, error) {
 	if _, ok := meters[rp.Meter]; !ok {
-		return domain.RecipePrice{}, fmt.Errorf("%s: meter %q is not one of the recipe's meters", where, rp.Meter)
+		return domain.PriceListPrice{}, fmt.Errorf("%s: meter %q is not one of the list's meters", where, rp.Meter)
 	}
 	// Labels are strings (ADR-130 §1). An empty key or value, or a nested
 	// one, can never match an event's labels, so the price would never
@@ -176,20 +176,20 @@ func parsePrice(where string, rp rawPrice, meters map[string]struct{}) (domain.R
 	match := make(map[string]string, len(rp.DimensionMatch))
 	for k, v := range rp.DimensionMatch {
 		if strings.TrimSpace(k) == "" {
-			return domain.RecipePrice{}, fmt.Errorf("%s: dimension_match has an empty key", where)
+			return domain.PriceListPrice{}, fmt.Errorf("%s: dimension_match has an empty key", where)
 		}
 		val, ok := v.(string)
 		if !ok {
-			return domain.RecipePrice{}, fmt.Errorf("%s: dimension_match[%q] must be a string, got %T", where, k, v)
+			return domain.PriceListPrice{}, fmt.Errorf("%s: dimension_match[%q] must be a string, got %T", where, k, v)
 		}
 		if strings.TrimSpace(val) == "" {
-			return domain.RecipePrice{}, fmt.Errorf("%s: dimension_match[%q] is empty", where, k)
+			return domain.PriceListPrice{}, fmt.Errorf("%s: dimension_match[%q] is empty", where, k)
 		}
 		match[k] = val
 	}
 	unit, err := parseRate(where, "unit_amount_cents", rp.UnitAmountCents)
 	if err != nil {
-		return domain.RecipePrice{}, err
+		return domain.PriceListPrice{}, err
 	}
-	return domain.RecipePrice{Meter: rp.Meter, DimensionMatch: match, PriceShape: domain.PriceShape{UnitAmountCents: unit}}, nil
+	return domain.PriceListPrice{Meter: rp.Meter, DimensionMatch: match, PriceShape: domain.PriceShape{UnitAmountCents: unit}}, nil
 }
