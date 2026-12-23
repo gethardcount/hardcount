@@ -124,7 +124,7 @@ type Server struct {
 // NewServer builds every store, service and handler, wires them together
 // and mounts the routes. A nil clk means the real clock. It panics when a
 // required collaborator or audit emitter is not wired, or when the
-// built-in recipes fail to load, so a broken build or wiring stops boot.
+// built-in price lists fail to load, so a broken build or wiring stops boot.
 func NewServer(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOption) *Server {
 	s := wire(db, clk, rdb, opts...)
 	s.router = s.routes()
@@ -296,7 +296,7 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/meters", s.pricingH.MeterRoutes())
 			r.Mount("/plans", s.pricingH.PlanRoutes())
 			r.Mount("/plans/{id}/update-prices", s.recipeH.PlanRoutes())
-			r.Mount("/recipes", s.recipeH.Routes())
+			r.Mount("/price-lists", s.recipeH.Routes())
 			r.Mount("/subscriptions", s.subH.Routes())
 			r.Mount("/invoices/create_preview", s.createPreviewH.Routes())
 			r.Mount("/invoices", s.invoiceH.Routes())

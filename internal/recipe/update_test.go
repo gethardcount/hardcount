@@ -130,7 +130,7 @@ func TestCostUpdates_SortsEachCost(t *testing.T) {
 // its price for short prompts, and an embedding model's is an input cost.
 func TestListCosts_AIModels(t *testing.T) {
 	list, _ := loadRegistry(t).Get("ai_models")
-	prices := list.Plans[0].Prices
+	prices := list.Prices
 	costs := listCosts(prices)
 	seen := map[listCost]bool{}
 	for _, c := range costs {

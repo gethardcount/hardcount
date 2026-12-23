@@ -13,7 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/recipe"
 )
 
-// An install saves the list's provider costs, records one typed at the
+// A plan made from the list saves the list's provider costs, records one typed at the
 // list's rate as the list's, and leaves another typed one alone.
 // POST /v1/plans/{id}/update-prices/preview then lists what updating the
 // plan from its list would change, and what it leaves alone, and writes
@@ -27,7 +27,7 @@ func TestUpdatePricesPreview(t *testing.T) {
 	}
 	list, _ := registry.Get("ai_models")
 	anthropicPrices, openaiPrices, openaiCosts := 0, 0, 0
-	for _, p := range list.Plans[0].Prices {
+	for _, p := range list.Prices {
 		if p.Provider == "anthropic" {
 			anthropicPrices++
 			continue
@@ -39,21 +39,20 @@ func TestUpdatePricesPreview(t *testing.T) {
 		}
 	}
 
-	// Two costs typed before the install: one at the list's rate, which the
-	// install records as the list's, and one it leaves alone.
+	// Two costs typed before the plan is made: one at the list's rate, which the
+	// create records as the list's, and one it leaves alone.
 	for tokenType, rate := range map[string]string{"input": "0.0005", "output": "0.002"} {
 		r.must(http.MethodPut, "/v1/provider-costs", at, map[string]any{
 			"provider": "anthropic", "model": "claude-opus-4.5", "token_type": tokenType, "unit_cost_cents": rate,
 		}, http.StatusOK)
 	}
-	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"providers": []string{"anthropic"}}, http.StatusCreated)
-	planID := flowObj(inst, "created_objects")["plan_ids"].([]any)[0].(string)
+	planID := r.must(http.MethodPost, "/v1/price-lists/ai_models/plans", at, map[string]any{"name": "AI API", "code": "ai_api_pro", "providers": []string{"anthropic"}}, http.StatusCreated)["id"].(string)
 
 	// One cost per Anthropic model and token type, at the list's rate: all
 	// but Haiku 5.5's five prices over 100,000 tokens and the typed cost.
 	saved := anthropicPrices - 5 - 1
 	if n := flowCount(t, r.db, `SELECT count(*) FROM provider_cost_rates WHERE tenant_id = $1 AND unit_cost_cents = list_unit_cost_cents`, r.tenantID); n != saved {
-		t.Errorf("costs saved by the install: %d, want %d", n, saved)
+		t.Errorf("costs saved with the plan: %d, want %d", n, saved)
 	}
 	for _, c := range []struct{ model, tokenType, rate, written string }{
 		{"claude-opus-4.5", "input", "0.0005", "0.0005"},
@@ -66,8 +65,8 @@ func TestUpdatePricesPreview(t *testing.T) {
 			t.Errorf("cost %s %s: want %s, written by the list %q", c.model, c.tokenType, c.rate, c.written)
 		}
 	}
-	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved {
-		t.Errorf("the install's audit row lists %d costs saved, want %d, the typed opus-4.5 input included", n, saved)
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'plan' AND action = 'create' AND resource_id = $2`, r.tenantID, planID); n != saved {
+		t.Errorf("the plan's audit row lists %d costs saved, want %d, the typed opus-4.5 input included", n, saved)
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
@@ -96,12 +95,12 @@ func TestUpdatePricesPreview(t *testing.T) {
 			+ (SELECT count(*) FROM provider_cost_rates WHERE tenant_id = $1)`, r.tenantID)
 	}
 
-	// Right after the install only the typed cost differs from the list.
+	// Right after the create only the typed cost differs from the list.
 	before := writes()
 	fresh := preview(nil)
 	if !fresh.UpToDate || fresh.From != fresh.To || fresh.To != (recipe.ListVersion{Key: "ai_models", Version: list.Version}) || fresh.Effective != "now" ||
 		len(fresh.Prices.Changes)+len(fresh.Prices.LeftAlone)+len(fresh.Costs.Changes) != 0 {
-		t.Errorf("preview after the install: %+v, want up to date: ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
+		t.Errorf("preview after the create: %+v, want up to date: ai_models %s on both sides, now, and no price or cost change", fresh, list.Version)
 	}
 	if c := fresh.Costs.LeftAlone; len(c) != 1 || c[0].Kind != "set_by_hand" || c[0].Model != "claude-opus-4.5" || !c[0].ListUnitCostCents.Equal(decimal.RequireFromString("0.0025")) {
 		t.Errorf("costs left alone = %+v, want the typed opus-4.5 output cost beside the list's 0.0025", c)
@@ -162,12 +161,12 @@ func TestUpdatePricesPreview(t *testing.T) {
 		t.Errorf("%d cost changes for providers %v, want %d adds for both", len(both.Costs.Changes), both.Providers, openaiCosts)
 	}
 
-	// A plan anthropic_style made names that list in its record (the 00288
-	// backfill); the preview says it comes from there.
-	r.exec(`UPDATE recipe_plans SET recipe_key = 'anthropic_style', recipe_version = '11.0.0' WHERE plan_id = $1`, planID)
+	// A plan an old release made from the list anthropic_style has that
+	// list's version in its record (migration 00324); the preview says so.
+	r.exec(`UPDATE plan_price_lists SET list_version = '11.0.0' WHERE plan_id = $1`, planID)
 	old := preview(nil)
-	if old.From != (recipe.ListVersion{Key: "anthropic_style", Version: "11.0.0"}) || old.To.Key != "ai_models" {
-		t.Errorf("an old plan's preview goes from %+v to %+v, want anthropic_style 11.0.0 to ai_models", old.From, old.To)
+	if old.From != (recipe.ListVersion{Key: "ai_models", Version: "11.0.0"}) || old.To != fresh.To || old.UpToDate {
+		t.Errorf("an old plan's preview goes from %+v to %+v, up to date %v; want 11.0.0 to %+v, not up to date", old.From, old.To, old.UpToDate, fresh.To)
 	}
 	if n := writes(); n != before {
 		t.Errorf("rows after the previews: %d, want %d: a preview writes nothing", n, before)
@@ -233,8 +232,7 @@ func costKinds(lines []recipe.CostLine) []string {
 func TestUpdatePrices(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	at := lagP0.Add(time.Hour)
-	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"providers": []string{"anthropic"}}, http.StatusCreated)
-	planID := flowObj(inst, "created_objects")["plan_ids"].([]any)[0].(string)
+	planID := r.must(http.MethodPost, "/v1/price-lists/ai_models/plans", at, map[string]any{"name": "AI API", "code": "ai_api_pro", "providers": []string{"anthropic"}}, http.StatusCreated)["id"].(string)
 	rates := func() map[string]string {
 		out := map[string]string{}
 		for _, p := range flowList(r.must(http.MethodGet, "/v1/plans/"+planID, at, nil, http.StatusOK), "prices") {
@@ -253,7 +251,7 @@ func TestUpdatePrices(t *testing.T) {
 	// markup of 30 (0.0025 × 1.3). The list wrote one cost at an older rate.
 	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["input"], at, map[string]any{"unit_amount_cents": "0.0006"}, http.StatusOK)
 	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["output"], at, map[string]any{"unit_amount_cents": "0.00325"}, http.StatusOK)
-	// Raw SQL: an install of an older list leaves this cost; no route can.
+	// Raw SQL: a plan made from an older list leaves this cost; no route can.
 	r.exec(`UPDATE provider_cost_rates SET unit_cost_cents = 0.0001, list_unit_cost_cents = 0.0001
 		WHERE tenant_id = $1 AND model = 'claude-opus-4.5' AND token_type = 'cache_read'`, r.tenantID)
 
@@ -329,7 +327,7 @@ func TestUpdatePrices(t *testing.T) {
 		AND metadata->>'markup_percent' = '30'`, r.tenantID, planID, len(p.Prices.Changes)); n != 1 {
 		t.Errorf("the plan's update rows %d, want 1 naming %d prices written", n, len(p.Prices.Changes))
 	}
-	if n := flowCount(t, r.db, `SELECT count(*) FROM recipe_plans WHERE plan_id = $1 AND written_rates->>$2 = '0.00325'`, planID, opus["output"]); n != 1 {
+	if n := flowCount(t, r.db, `SELECT count(*) FROM plan_price_lists WHERE plan_id = $1 AND written_rates->>$2 = '0.00325'`, planID, opus["output"]); n != 1 {
 		t.Error("the opus-4.5 output price typed at the list's rate is not recorded as the list's")
 	}
 

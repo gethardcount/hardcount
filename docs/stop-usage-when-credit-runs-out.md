@@ -475,7 +475,7 @@ billed (`billing_status: "no_price"`). So a customer with credit left is
 served however much of it they send. The gate asks about the customer, not
 the model: one whose credit is used up is refused for every model.
 Home's **Usage no price bills** card lists it
-([price it](ai-pricing.md#price-a-model-a-recipe-does-not-cover)).
+([price it](ai-pricing.md#price-a-model-the-list-does-not-cover)).
 
 If these gaps matter for your product, stop serving a little above zero
 rather than at zero.

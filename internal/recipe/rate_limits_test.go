@@ -6,13 +6,13 @@ import (
 )
 
 // A recipe's rates take the same limits as a rate sent to the prices API
-// (domain.CheckRate), checked when the recipe loads, so a recipe never
-// fails at install on a rate.
+// (domain.CheckRate), checked when the recipe loads, so a list never
+// fails when a plan is made from it on a rate.
 //
 // Mutation-verify: drop the domain.CheckRate call in parseRate → the
 // refused cases go red.
 func TestParseRecipe_RatesTakeTheRequestLimits(t *testing.T) {
-	shape := func(rate string) string { return "        unit_amount_cents: '" + rate + "'\n" }
+	shape := func(rate string) string { return "    unit_amount_cents: '" + rate + "'\n" }
 	for _, rate := range []string{"0.000000000001", "999999999999999999.999999999999", "0"} {
 		if _, err := parseRecipe([]byte(withPrice(shape(rate)))); err != nil {
 			t.Errorf("%s refused: %v", rate, err)

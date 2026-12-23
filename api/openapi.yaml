@@ -55,8 +55,8 @@ tags:
       routes.
   - name: ProviderCosts
     description: What upstream providers charge you, for margin reports.
-  - name: Recipes
-    description: Ready-made pricing setups you can preview and apply.
+  - name: PriceLists
+    description: Built-in price lists for AI models, and the plans you make from them.
   - name: Public
     description: Pages a customer opens with a token, without an API key.
   - name: System
@@ -705,7 +705,7 @@ components:
             Whether a customer created with no `plan_id` starts on this
             plan. At most one plan per account and mode has it, and only
             an active one. Set it with `PATCH /v1/plans/{id}` or when you
-            install a recipe.
+            make a plan from a price list.
         prices:
           type: array
           description: |
@@ -3158,818 +3158,6 @@ components:
         estimated_remaining_cents: 2600
         past_zero_cents: 0
 
-    RecipeOverride:
-      type: object
-      description: >-
-        One value of a recipe you can set before you install it, such as the
-        currency or the plan's name. The recipe's `overridable` list holds
-        them; preview and install check `overrides` against them. Every
-        recipe lists `markup_percent` last.
-      required: [key, type, default]
-      properties:
-        key:
-          type: string
-          description: The name to use in `overrides`, such as `currency`.
-        type:
-          type: string
-          enum: [string, decimal]
-          description: >-
-            The kind of value. `decimal` takes a JSON number or a string
-            holding one, such as `30` or `"12.5"`, and reads it exactly.
-        default:
-          description: Default value applied when the override is not supplied.
-        enum:
-          type: array
-          description: The only values allowed. Absent when any value of the type is allowed.
-          items:
-            type: string
-        max_length:
-          type: integer
-          description: The most bytes a string value may have. Absent when there is no limit.
-        pattern:
-          type: string
-          description: A regular expression a string value must match. Absent when there is none.
-      example:
-        key: currency
-        type: string
-        default: USD
-        enum:
-          - USD
-          - EUR
-          - GBP
-
-    RecipeMeter:
-      type: object
-      description: |
-        A meter a recipe creates, or reuses when one with the same
-        `event_name` exists.
-      required: [event_name, name, unit]
-      properties:
-        event_name:
-          type: string
-          description: The `event_name` usage events send for the meter.
-        name:
-          type: string
-          description: The meter's display name.
-        unit:
-          type: string
-          description: The unit of the quantity, such as `seconds`.
-      example:
-        event_name: tokens
-        name: Tokens
-        unit: tokens
-
-    RecipePlan:
-      type: object
-      description: |
-        A plan a recipe creates, with its usage prices. An install always
-        creates a new plan.
-      required: [code, name, currency, prices]
-      properties:
-        code:
-          type: string
-          description: |
-            The plan's code. When a plan with this code exists, the install
-            gives the new plan the first free code with `_2`, `_3` and so
-            on added.
-        name:
-          type: string
-          description: The plan's name.
-        currency:
-          type: string
-          description: The plan's currency, such as `USD`.
-        prices:
-          type: array
-          description: The plan's usage prices. Each takes the plan's currency.
-          items:
-            $ref: "#/components/schemas/RecipePrice"
-      example:
-        code: ai_api_pro
-        name: AI API
-        currency: USD
-        prices:
-          - meter: tokens
-            provider: anthropic
-            dimension_match:
-              model: claude-opus-4.5
-              token_type: input
-            unit_amount_cents: "0.0005"
-          - meter: tokens
-            provider: anthropic
-            dimension_match:
-              model: claude-opus-4.5
-              token_type: output
-            unit_amount_cents: "0.0025"
-          - meter: tokens
-            provider: anthropic
-            dimension_match:
-              model: claude-opus-4.5
-              token_type: cache_read
-            unit_amount_cents: "0.00005"
-          - meter: tokens
-            provider: anthropic
-            dimension_match:
-              model: claude-opus-4.5
-              token_type: cache_write_5m
-            unit_amount_cents: "0.000625"
-          - meter: tokens
-            provider: anthropic
-            dimension_match:
-              model: claude-opus-4.5
-              token_type: cache_write_1h
-            unit_amount_cents: "0.001"
-
-    RecipeCreates:
-      type: object
-      description: >-
-        How many objects a recipe makes when installed, by kind. A recipe
-        makes only meters, plans and prices.
-      required: [meters, plans, prices]
-      properties:
-        meters:
-          type: integer
-          description: |
-            The meters the recipe declares. An install reuses a matching meter
-            instead of making a new one.
-        plans:
-          type: integer
-          description: The plans an install creates.
-        prices:
-          type: integer
-          description: The prices the install puts on its plans.
-      example:
-        meters: 1
-        plans: 1
-        prices: 5
-
-    RecipeCreatedObjects:
-      type: object
-      description: >-
-        The IDs of the objects an install made, by kind. `meter_ids` also
-        holds a meter the install reused rather than made. Each list is
-        absent when empty.
-      properties:
-        meter_ids:
-          type: array
-          description: The meters the install made or reused.
-          items:
-            type: string
-        plan_ids:
-          type: array
-          description: The plans the install made.
-          items:
-            type: string
-        price_ids:
-          type: array
-          description: The prices the install put on its plans.
-          items:
-            type: string
-      example:
-        meter_ids:
-          - hc_mtr_dajr122q3gpgqfoq5c18
-        plan_ids:
-          - hc_pln_dajr5o2q3gpgqfoq5c1s
-        price_ids:
-          - hc_prc_dajr672q3gpgqfoq5c3a
-          - hc_prc_dajr672q3gpgqfoq5c3b
-          - hc_prc_dajr672q3gpgqfoq5c3c
-          - hc_prc_dajr672q3gpgqfoq5c3d
-          - hc_prc_dajr672q3gpgqfoq5c3e
-
-    RecipeInstance:
-      type: object
-      description: >-
-        The record that a recipe was installed in this account and mode,
-        and what the install made. A recipe is installed once per mode;
-        installing it again returns this record. Its fields are
-        `recipe_key` and `recipe_version`, not the recipe's own `key` and
-        `version`.
-      required: [id, recipe_key, recipe_version, overrides, created_objects, created_at]
-      properties:
-        id:
-          type: string
-          description: The install's ID, `hc_rec_` and 24 hex characters.
-        tenant_id:
-          type: string
-          description: The account the recipe was installed in.
-        recipe_key:
-          type: string
-          description: The `key` of the recipe installed.
-        recipe_version:
-          type: string
-          description: The recipe's `version` at the install.
-        overrides:
-          type: object
-          additionalProperties: true
-          description: |
-            The overrides the install was sent, as sent (`{}` when none).
-            Defaults are not filled in. A decimal value is kept as the string
-            of its number: `markup_percent` sent as `30` reads `"30"`, and
-            `12.50` or `" 12.50"` reads `"12.5"`.
-        created_objects:
-          $ref: "#/components/schemas/RecipeCreatedObjects"
-        created_at:
-          type: string
-          format: date-time
-          description: When the recipe was installed.
-        created_by:
-          type: string
-          description: |
-            The ID of the API key (`hc_key_…`) or dashboard user (`hc_usr_…`)
-            that installed the recipe. Absent for an install from a dashboard
-            session made by an earlier version of Hardcount.
-      example:
-        id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
-        tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        recipe_key: ai_models
-        recipe_version: 1.0.0
-        overrides:
-          plan_name: Claude API
-        created_objects:
-          meter_ids:
-            - hc_mtr_dajr122q3gpgqfoq5c18
-          plan_ids:
-            - hc_pln_dajr5o2q3gpgqfoq5c1s
-          price_ids:
-            - hc_prc_dajr672q3gpgqfoq5c3a
-            - hc_prc_dajr672q3gpgqfoq5c3b
-            - hc_prc_dajr672q3gpgqfoq5c3c
-            - hc_prc_dajr672q3gpgqfoq5c3d
-            - hc_prc_dajr672q3gpgqfoq5c3e
-        created_at: "2026-10-05T10:00:00Z"
-        created_by: hc_key_dajqj1iq3gpgqfoq5ca0
-
-    Recipe:
-      type: object
-      description: >-
-        A ready-made pricing setup built into Hardcount: its meters, and
-        its plans with their prices, with every overridable value at its
-        default. Installing it creates those objects. A recipe creates
-        nothing else.
-      required: [key, version, name, summary, overridable, providers, meters, plans]
-      properties:
-        key:
-          type: string
-          description: The recipe's key, used in the recipe routes, such as `ai_models`.
-        version:
-          type: string
-          description: The recipe's version.
-        name:
-          type: string
-          description: The recipe's display name.
-        summary:
-          type: string
-          description: A short description of what the recipe sets up.
-        description:
-          type: string
-          description: A longer description. Absent when the recipe has none.
-        overridable:
-          type: array
-          description: The values you can set before installing.
-          items:
-            $ref: "#/components/schemas/RecipeOverride"
-        providers:
-          type: array
-          description: |
-            The providers the recipe has prices for, such as `anthropic`.
-            Each price names one in `provider`. An install takes every
-            provider's prices unless it names the ones it wants.
-          items:
-            type: string
-        replaces:
-          type: array
-          description: |
-            The keys of earlier recipes this one replaces. An install of
-            one of them counts as an install of this recipe. Absent when
-            it replaces none.
-          items:
-            type: string
-        meters:
-          type: array
-          description: The meters the recipe creates or reuses.
-          items:
-            $ref: "#/components/schemas/RecipeMeter"
-        plans:
-          type: array
-          description: The plans the recipe creates, with their prices.
-          items:
-            $ref: "#/components/schemas/RecipePlan"
-      example:
-        key: ai_models
-        version: 1.0.0
-        name: AI models token pricing
-        summary: |
-          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
-          access. Bills each customer per token, with separate rates for every
-          model and for input, output and cached tokens, on a monthly plan.
-        description: |
-          Sets up everything you need to bill customers for AI model usage:
-
-            • A usage meter that counts tokens
-            • Per-token prices for every Claude model on Anthropic's pricing page
-              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
-              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-              last published prices
-            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-              reasoning models, the older GPT-4 / 3.5 models, and its embedding
-              models
-            • Separate rates for input, output, cache reads and, for Claude, cache
-              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-              prices it, and OpenAI has no cache-write fee
-            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-              and a higher one above that (a prompt counts input, cache reads and
-              cache writes)
-            • A monthly plan your customers subscribe to
-
-          Choose the providers whose models the plan prices: Anthropic, OpenAI or
-          both. Each price is the provider's public list rate plus your markup. A
-          markup of 30 makes each price 30% above list; 0, the default, keeps list
-          prices. Before installing, you can also set the currency, the plan's
-          name and its ID. A recipe installs once; after that, change prices
-          on the plan's page.
-        overridable:
-          - key: currency
-            type: string
-            default: USD
-            enum:
-              - USD
-              - EUR
-              - GBP
-          - key: plan_name
-            type: string
-            default: AI API
-            max_length: 80
-          - key: plan_code
-            type: string
-            default: ai_api_pro
-            pattern: ^[a-z][a-z0-9_]*$
-          - key: markup_percent
-            type: decimal
-            default: "0"
-        providers:
-          - anthropic
-          - openai
-        replaces:
-          - anthropic_style
-          - openai_style
-        meters:
-          - event_name: tokens
-            name: Tokens
-            unit: tokens
-        plans:
-          - code: ai_api_pro
-            name: AI API
-            currency: USD
-            prices:
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: input
-                unit_amount_cents: "0.0005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: output
-                unit_amount_cents: "0.0025"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_read
-                unit_amount_cents: "0.00005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_5m
-                unit_amount_cents: "0.000625"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_1h
-                unit_amount_cents: "0.001"
-
-    RecipeListItem:
-      description: >-
-        A recipe as `GET /v1/recipes` lists it: the recipe, how many
-        objects it makes (`creates`), and, in `instantiated`, its install
-        record when it is installed in this account and mode. `instantiated`
-        is absent when it is not installed. Installing again changes
-        nothing, and there is no uninstall.
-      allOf:
-        - $ref: "#/components/schemas/Recipe"
-        - type: object
-          required: [creates]
-          properties:
-            creates:
-              $ref: "#/components/schemas/RecipeCreates"
-            instantiated:
-              $ref: "#/components/schemas/RecipeInstance"
-      example:
-        key: ai_models
-        version: 1.0.0
-        name: AI models token pricing
-        summary: |
-          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
-          access. Bills each customer per token, with separate rates for every
-          model and for input, output and cached tokens, on a monthly plan.
-        description: |
-          Sets up everything you need to bill customers for AI model usage:
-
-            • A usage meter that counts tokens
-            • Per-token prices for every Claude model on Anthropic's pricing page
-              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
-              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-              last published prices
-            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-              reasoning models, the older GPT-4 / 3.5 models, and its embedding
-              models
-            • Separate rates for input, output, cache reads and, for Claude, cache
-              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-              prices it, and OpenAI has no cache-write fee
-            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-              and a higher one above that (a prompt counts input, cache reads and
-              cache writes)
-            • A monthly plan your customers subscribe to
-
-          Choose the providers whose models the plan prices: Anthropic, OpenAI or
-          both. Each price is the provider's public list rate plus your markup. A
-          markup of 30 makes each price 30% above list; 0, the default, keeps list
-          prices. Before installing, you can also set the currency, the plan's
-          name and its ID. A recipe installs once; after that, change prices
-          on the plan's page.
-        overridable:
-          - key: currency
-            type: string
-            default: USD
-            enum:
-              - USD
-              - EUR
-              - GBP
-          - key: plan_name
-            type: string
-            default: AI API
-            max_length: 80
-          - key: plan_code
-            type: string
-            default: ai_api_pro
-            pattern: ^[a-z][a-z0-9_]*$
-          - key: markup_percent
-            type: decimal
-            default: "0"
-        providers:
-          - anthropic
-          - openai
-        replaces:
-          - anthropic_style
-          - openai_style
-        meters:
-          - event_name: tokens
-            name: Tokens
-            unit: tokens
-        plans:
-          - code: ai_api_pro
-            name: AI API
-            currency: USD
-            prices:
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: input
-                unit_amount_cents: "0.0005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: output
-                unit_amount_cents: "0.0025"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_read
-                unit_amount_cents: "0.00005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_5m
-                unit_amount_cents: "0.000625"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_1h
-                unit_amount_cents: "0.001"
-        creates:
-          meters: 1
-          plans: 1
-          prices: 216
-        instantiated:
-          id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
-          tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-          recipe_key: ai_models
-          recipe_version: 1.0.0
-          overrides:
-            plan_name: Claude API
-          created_objects:
-            meter_ids:
-              - hc_mtr_dajr122q3gpgqfoq5c18
-            plan_ids:
-              - hc_pln_dajr5o2q3gpgqfoq5c1s
-            price_ids:
-              - hc_prc_dajr672q3gpgqfoq5c3a
-              - hc_prc_dajr672q3gpgqfoq5c3b
-              - hc_prc_dajr672q3gpgqfoq5c3c
-              - hc_prc_dajr672q3gpgqfoq5c3d
-              - hc_prc_dajr672q3gpgqfoq5c3e
-          created_at: "2026-10-05T10:00:00Z"
-          created_by: hc_key_dajqj1iq3gpgqfoq5ca0
-
-    RecipeDetail:
-      description: A recipe as `GET /v1/recipes/{key}` returns it, with how many objects it makes.
-      allOf:
-        - $ref: "#/components/schemas/Recipe"
-        - type: object
-          required: [creates]
-          properties:
-            creates:
-              $ref: "#/components/schemas/RecipeCreates"
-      example:
-        key: ai_models
-        version: 1.0.0
-        name: AI models token pricing
-        summary: |
-          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
-          access. Bills each customer per token, with separate rates for every
-          model and for input, output and cached tokens, on a monthly plan.
-        description: |
-          Sets up everything you need to bill customers for AI model usage:
-
-            • A usage meter that counts tokens
-            • Per-token prices for every Claude model on Anthropic's pricing page
-              on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
-              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-              last published prices
-            • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-              reasoning models, the older GPT-4 / 3.5 models, and its embedding
-              models
-            • Separate rates for input, output, cache reads and, for Claude, cache
-              writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-              (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-              prices it, and OpenAI has no cache-write fee
-            • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-              and a higher one above that (a prompt counts input, cache reads and
-              cache writes)
-            • A monthly plan your customers subscribe to
-
-          Choose the providers whose models the plan prices: Anthropic, OpenAI or
-          both. Each price is the provider's public list rate plus your markup. A
-          markup of 30 makes each price 30% above list; 0, the default, keeps list
-          prices. Before installing, you can also set the currency, the plan's
-          name and its ID. A recipe installs once; after that, change prices
-          on the plan's page.
-        overridable:
-          - key: currency
-            type: string
-            default: USD
-            enum:
-              - USD
-              - EUR
-              - GBP
-          - key: plan_name
-            type: string
-            default: AI API
-            max_length: 80
-          - key: plan_code
-            type: string
-            default: ai_api_pro
-            pattern: ^[a-z][a-z0-9_]*$
-          - key: markup_percent
-            type: decimal
-            default: "0"
-        providers:
-          - anthropic
-          - openai
-        replaces:
-          - anthropic_style
-          - openai_style
-        meters:
-          - event_name: tokens
-            name: Tokens
-            unit: tokens
-        plans:
-          - code: ai_api_pro
-            name: AI API
-            currency: USD
-            prices:
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: input
-                unit_amount_cents: "0.0005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: output
-                unit_amount_cents: "0.0025"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_read
-                unit_amount_cents: "0.00005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_5m
-                unit_amount_cents: "0.000625"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_1h
-                unit_amount_cents: "0.001"
-        creates:
-          meters: 1
-          plans: 1
-          prices: 216
-
-    RecipePreviewObjects:
-      type: object
-      description: >-
-        What an install creates: the meters, and each plan with its prices.
-        Both arrays are always present. An install reuses a meter that
-        already exists with the same `event_name`.
-      required: [meters, plans]
-      properties:
-        meters:
-          type: array
-          description: The meters the install creates or reuses.
-          items:
-            $ref: "#/components/schemas/RecipeMeter"
-        plans:
-          type: array
-          description: |
-            The plans the install creates, with the overrides applied. An
-            install that finds a plan's code taken gives the new plan the
-            first free code with `_2`, `_3` and so on added.
-          items:
-            $ref: "#/components/schemas/RecipePlan"
-      example:
-        meters:
-          - event_name: tokens
-            name: Tokens
-            unit: tokens
-        plans:
-          - code: ai_api_pro
-            name: Claude API
-            currency: USD
-            prices:
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: input
-                unit_amount_cents: "0.0005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: output
-                unit_amount_cents: "0.0025"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_read
-                unit_amount_cents: "0.00005"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_5m
-                unit_amount_cents: "0.000625"
-              - meter: tokens
-                provider: anthropic
-                dimension_match:
-                  model: claude-opus-4.5
-                  token_type: cache_write_1h
-                unit_amount_cents: "0.001"
-
-    RecipePrice:
-      description: |
-        One usage price of a recipe plan. It takes the plan's currency.
-      required: [meter, provider, dimension_match, unit_amount_cents]
-      allOf:
-        - type: object
-          required: [meter, provider, dimension_match]
-          properties:
-            meter:
-              type: string
-              description: The `event_name` of the recipe meter the price is on.
-            provider:
-              type: string
-              description: The provider whose list rate the price is, one of the recipe's `providers`.
-            dimension_match:
-              type: object
-              description: |
-                The labels an event must carry for the price to take it. `{}`
-                takes every event of the meter.
-              additionalProperties:
-                type: string
-        - $ref: "#/components/schemas/PriceShape"
-      example:
-        meter: tokens
-        provider: anthropic
-        dimension_match:
-          model: claude-opus-4.5
-          token_type: input
-        unit_amount_cents: "0.0005"
-
-    RecipePreviewResult:
-      type: object
-      description: >-
-        The answer to `POST /v1/recipes/{key}/preview`: what installing the
-        recipe with your overrides would create. Nothing is written.
-      required: [key, version, objects, warnings]
-      properties:
-        key:
-          type: string
-          description: The recipe's key.
-        version:
-          type: string
-          description: The recipe's version.
-        objects:
-          $ref: "#/components/schemas/RecipePreviewObjects"
-        warnings:
-          type: array
-          description: Problems that would not stop the install. Always empty today.
-          items:
-            type: string
-      example:
-        key: ai_models
-        version: 1.0.0
-        objects:
-          meters:
-            - event_name: tokens
-              name: Tokens
-              unit: tokens
-          plans:
-            - code: ai_api_pro
-              name: Claude API
-              currency: USD
-              prices:
-                - meter: tokens
-                  provider: anthropic
-                  dimension_match:
-                    model: claude-opus-4.5
-                    token_type: input
-                  unit_amount_cents: "0.0005"
-                - meter: tokens
-                  provider: anthropic
-                  dimension_match:
-                    model: claude-opus-4.5
-                    token_type: output
-                  unit_amount_cents: "0.0025"
-                - meter: tokens
-                  provider: anthropic
-                  dimension_match:
-                    model: claude-opus-4.5
-                    token_type: cache_read
-                  unit_amount_cents: "0.00005"
-                - meter: tokens
-                  provider: anthropic
-                  dimension_match:
-                    model: claude-opus-4.5
-                    token_type: cache_write_5m
-                  unit_amount_cents: "0.000625"
-                - meter: tokens
-                  provider: anthropic
-                  dimension_match:
-                    model: claude-opus-4.5
-                    token_type: cache_write_1h
-                  unit_amount_cents: "0.001"
-        warnings: []
-
     UpdatePricesPreview:
       type: object
       description: >-
@@ -4088,21 +3276,190 @@ components:
             A SHA-256 hash, in hex, of everything else in this answer. It
             changes when anything listed changes. Send it to
             `POST /v1/plans/{id}/update-prices` to make this update.
+    PriceList:
+      type: object
+      description: |
+        A price list built into Hardcount: a rate for each AI model and kind
+        of token, by provider. A plan made from it can be updated when a
+        later release changes the list.
+      required: [key, version, name, summary, providers, meters, prices]
+      properties:
+        key:
+          type: string
+          description: The list's key, used in the routes, such as `ai_models`.
+        version:
+          type: string
+          description: The list's version. It changes when a release changes the list.
+        name:
+          type: string
+          description: The list's display name.
+        summary:
+          type: string
+          description: A short description of the list.
+        description:
+          type: string
+          description: A longer description. Absent when the list has none.
+        providers:
+          type: array
+          description: |
+            The providers the list has prices for, such as `anthropic`.
+            Each price names one in `provider`. A plan takes every
+            provider's prices unless you name the ones you want.
+          items:
+            type: string
+        meters:
+          type: array
+          description: The meters the prices are on.
+          items:
+            $ref: "#/components/schemas/PriceListMeter"
+        prices:
+          type: array
+          description: The list's rates, in US cents, without a markup.
+          items:
+            $ref: "#/components/schemas/PriceListPrice"
+      example:
+        key: ai_models
+        version: 2.1.0
+        name: AI models token pricing
+        summary: |
+          Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
+          access. Bills each customer per token, with separate rates for every
+          model and for input, output and cached tokens, on a monthly plan.
+        description: |
+          Makes a plan that bills your customers for AI model usage:
+
+            • A usage meter that counts tokens
+            • Per-token prices for every Claude model on Anthropic's pricing page
+              on 2026-12-13: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+              Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
+              models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+              last published prices
+            • Per-token prices from OpenAI's pricing page on 2026-12-13 for the
+              GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
+              embedding models; the o-series reasoning models and older GPT-5,
+              GPT-4 and 3.5 models at their last published prices. Specialized and
+              search models are not priced
+            • Separate rates for input, output, cache reads and cache writes. Claude
+              cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
+              cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
+              (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+              Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
+              prices it
+            • A second, higher set of prices for long prompts: Haiku 5.5's above
+              100,000 tokens, and above 272,000 tokens for the OpenAI models that
+              have them (GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4). A prompt counts
+              input, cache reads and cache writes, and a long prompt puts every
+              token of the call at the higher price
+            • A monthly plan your customers subscribe to
+
+          Choose the providers whose models the plan prices: Anthropic, OpenAI or
+          both. Each price is the provider's public list rate plus your markup. A
+          markup of 30 makes each price 30% above list; 0, the default, keeps list
+          prices. You also choose the plan's name, code and currency. After that,
+          change prices on the plan's page.
+        providers:
+          - anthropic
+          - openai
+        meters:
+          - event_name: tokens
+            name: Tokens
+            unit: tokens
+        prices:
+          - meter: tokens
+            provider: anthropic
+            dimension_match:
+              model: claude-opus-4.5
+              token_type: input
+            unit_amount_cents: "0.0005"
+          - meter: tokens
+            provider: anthropic
+            dimension_match:
+              model: claude-opus-4.5
+              token_type: output
+            unit_amount_cents: "0.0025"
+          - meter: tokens
+            provider: anthropic
+            dimension_match:
+              model: claude-opus-4.5
+              token_type: cache_read
+            unit_amount_cents: "0.00005"
+          - meter: tokens
+            provider: anthropic
+            dimension_match:
+              model: claude-opus-4.5
+              token_type: cache_write_5m
+            unit_amount_cents: "0.000625"
+          - meter: tokens
+            provider: anthropic
+            dimension_match:
+              model: claude-opus-4.5
+              token_type: cache_write_1h
+            unit_amount_cents: "0.001"
+
+    PriceListMeter:
+      type: object
+      description: |
+        A meter of a price list. Making a plan from the list creates it, or
+        uses yours when you have one with the same `event_name`.
+      required: [event_name, name, unit]
+      properties:
+        event_name:
+          type: string
+          description: The `event_name` usage events send for the meter.
+        name:
+          type: string
+          description: The meter's display name.
+        unit:
+          type: string
+          description: The unit of the quantity, such as `tokens`.
+      example:
+        event_name: tokens
+        name: Tokens
+        unit: tokens
+
+    PriceListPrice:
+      description: One rate of a price list, in US cents, without a markup.
+      required: [meter, provider, dimension_match, unit_amount_cents]
+      allOf:
+        - type: object
+          required: [meter, provider, dimension_match]
+          properties:
+            meter:
+              type: string
+              description: The `event_name` of the list's meter the price is on.
+            provider:
+              type: string
+              description: The provider whose list rate the price is, one of the list's `providers`.
+            dimension_match:
+              type: object
+              description: |
+                The labels an event must carry for the price to take it. `{}`
+                takes every event of the meter.
+              additionalProperties:
+                type: string
+        - $ref: "#/components/schemas/PriceShape"
+      example:
+        meter: tokens
+        provider: anthropic
+        dimension_match:
+          model: claude-opus-4.5
+          token_type: input
+        unit_amount_cents: "0.0005"
+
     PlanPriceList:
       type: object
       description: |
         The price list a plan follows: the list and version it last took,
-        at what markup, for which providers. Installing a recipe sets it,
-        and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
+        at what markup, for which providers. Making the plan from the list
+        sets it, and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
         made has no `price_list`.
       required: [key, version, markup_percent, providers]
       properties:
         key:
           type: string
           description: |
-            The list's key, such as `ai_models`. A plan made before
-            `ai_models` and not updated since names the list it was made
-            from, such as `anthropic_style`.
+            The list's key, such as `ai_models`.
         version:
           type: string
           description: The list's version the plan last took.
@@ -20672,22 +20029,22 @@ paths:
                   message: no recent answer for this customer; ask again
                   request_id: req_dbjg652q3gpgqfoq5cd0
 
-  /v1/recipes:
+  /v1/price-lists:
     get:
-      tags: [Recipes]
-      summary: List recipes
+      tags: [PriceLists]
+      summary: List price lists
       description: |
-        Every recipe built into Hardcount, with its values at their defaults.
-        A recipe installed in this account and mode carries its install record
-        in `instantiated`: its own, or the record of a recipe it replaces.
-        Installing again changes nothing, and there is no uninstall.
-      operationId: listRecipes
+        Every price list built into Hardcount, with its rates. They change
+        only with a release.
+      operationId: listPriceLists
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
         "200":
-          description: One page of recipes, and how many there are.
+          description: |
+            One page of price lists, and how many there are. The example
+            shows the first five of the list's prices.
           content:
             application/json:
               schema:
@@ -20697,294 +20054,58 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: "#/components/schemas/RecipeListItem"
+                      $ref: "#/components/schemas/PriceList"
                   total:
                     $ref: "#/components/schemas/ListTotal"
               example:
                 data:
                   - key: ai_models
-                    version: 1.0.0
+                    version: 2.1.0
                     name: AI models token pricing
                     summary: |
                       Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
                       access. Bills each customer per token, with separate rates for every
                       model and for input, output and cached tokens, on a monthly plan.
                     description: |
-                      Sets up everything you need to bill customers for AI model usage:
+                      Makes a plan that bills your customers for AI model usage:
 
                         • A usage meter that counts tokens
                         • Per-token prices for every Claude model on Anthropic's pricing page
-                          on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
+                          on 2026-12-13: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
                           Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
                           models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
                           last published prices
-                        • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-                          reasoning models, the older GPT-4 / 3.5 models, and its embedding
-                          models
-                        • Separate rates for input, output, cache reads and, for Claude, cache
-                          writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-                          (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
+                        • Per-token prices from OpenAI's pricing page on 2026-12-13 for the
+                          GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
+                          embedding models; the o-series reasoning models and older GPT-5,
+                          GPT-4 and 3.5 models at their last published prices. Specialized and
+                          search models are not priced
+                        • Separate rates for input, output, cache reads and cache writes. Claude
+                          cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
+                          cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
+                          (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
                           Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
                           5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-                          prices it, and OpenAI has no cache-write fee
-                        • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-                          and a higher one above that (a prompt counts input, cache reads and
-                          cache writes)
+                          prices it
+                        • A second, higher set of prices for long prompts: Haiku 5.5's above
+                          100,000 tokens, and above 272,000 tokens for the OpenAI models that
+                          have them (GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4). A prompt counts
+                          input, cache reads and cache writes, and a long prompt puts every
+                          token of the call at the higher price
                         • A monthly plan your customers subscribe to
 
                       Choose the providers whose models the plan prices: Anthropic, OpenAI or
                       both. Each price is the provider's public list rate plus your markup. A
                       markup of 30 makes each price 30% above list; 0, the default, keeps list
-                      prices. Before installing, you can also set the currency, the plan's
-                      name and its ID. A recipe installs once; after that, change prices
-                      on the plan's page.
-                    overridable:
-                      - key: currency
-                        type: string
-                        default: USD
-                        enum:
-                          - USD
-                          - EUR
-                          - GBP
-                      - key: plan_name
-                        type: string
-                        default: AI API
-                        max_length: 80
-                      - key: plan_code
-                        type: string
-                        default: ai_api_pro
-                        pattern: ^[a-z][a-z0-9_]*$
-                      - key: markup_percent
-                        type: decimal
-                        default: "0"
+                      prices. You also choose the plan's name, code and currency. After that,
+                      change prices on the plan's page.
                     providers:
                       - anthropic
                       - openai
-                    replaces:
-                      - anthropic_style
-                      - openai_style
                     meters:
                       - event_name: tokens
                         name: Tokens
                         unit: tokens
-                    plans:
-                      - code: ai_api_pro
-                        name: AI API
-                        currency: USD
-                        prices:
-                          - meter: tokens
-                            provider: anthropic
-                            dimension_match:
-                              model: claude-opus-4.5
-                              token_type: input
-                            unit_amount_cents: "0.0005"
-                          - meter: tokens
-                            provider: anthropic
-                            dimension_match:
-                              model: claude-opus-4.5
-                              token_type: output
-                            unit_amount_cents: "0.0025"
-                          - meter: tokens
-                            provider: anthropic
-                            dimension_match:
-                              model: claude-opus-4.5
-                              token_type: cache_read
-                            unit_amount_cents: "0.00005"
-                          - meter: tokens
-                            provider: anthropic
-                            dimension_match:
-                              model: claude-opus-4.5
-                              token_type: cache_write_5m
-                            unit_amount_cents: "0.000625"
-                          - meter: tokens
-                            provider: anthropic
-                            dimension_match:
-                              model: claude-opus-4.5
-                              token_type: cache_write_1h
-                            unit_amount_cents: "0.001"
-                    creates:
-                      meters: 1
-                      plans: 1
-                      prices: 216
-                    instantiated:
-                      id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
-                      tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                      recipe_key: ai_models
-                      recipe_version: 1.0.0
-                      overrides:
-                        plan_name: Claude API
-                      created_objects:
-                        meter_ids:
-                          - hc_mtr_dajr122q3gpgqfoq5c18
-                        plan_ids:
-                          - hc_pln_dajr5o2q3gpgqfoq5c1s
-                        price_ids:
-                          - hc_prc_dajr672q3gpgqfoq5c3a
-                          - hc_prc_dajr672q3gpgqfoq5c3b
-                          - hc_prc_dajr672q3gpgqfoq5c3c
-                          - hc_prc_dajr672q3gpgqfoq5c3d
-                          - hc_prc_dajr672q3gpgqfoq5c3e
-                      created_at: "2026-10-05T10:00:00Z"
-                      created_by: hc_key_dajqj1iq3gpgqfoq5ca0
-                total: 3
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/recipes/instances:
-    get:
-      tags: [Recipes]
-      summary: List installed recipes
-      description: |
-        The install records of the recipes installed in this account and mode,
-        one per recipe. A record keeps the key it was installed under, also
-        when that recipe was replaced or no longer ships.
-      operationId: listRecipeInstances
-      parameters:
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Offset"
-      responses:
-        "200":
-          description: One page of install records, and how many there are.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data, total]
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/RecipeInstance"
-                  total:
-                    $ref: "#/components/schemas/ListTotal"
-              example:
-                data:
-                  - id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
-                    tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    recipe_key: ai_models
-                    recipe_version: 1.0.0
-                    overrides:
-                      plan_name: Claude API
-                    created_objects:
-                      meter_ids:
-                        - hc_mtr_dajr122q3gpgqfoq5c18
-                      plan_ids:
-                        - hc_pln_dajr5o2q3gpgqfoq5c1s
-                      price_ids:
-                        - hc_prc_dajr672q3gpgqfoq5c3a
-                        - hc_prc_dajr672q3gpgqfoq5c3b
-                        - hc_prc_dajr672q3gpgqfoq5c3c
-                        - hc_prc_dajr672q3gpgqfoq5c3d
-                        - hc_prc_dajr672q3gpgqfoq5c3e
-                    created_at: "2026-10-05T10:00:00Z"
-                    created_by: hc_key_dajqj1iq3gpgqfoq5ca0
-                total: 1
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/recipes/{key}:
-    get:
-      tags: [Recipes]
-      summary: Get a recipe
-      description: |
-        One recipe, with its values at their defaults. It does not say whether
-        the recipe is installed: the list does.
-      operationId: getRecipe
-      parameters:
-        - in: path
-          name: key
-          required: true
-          description: The recipe's key, such as `ai_models`.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The recipe, with how many objects it makes. The example shows the first five of its prices.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipeDetail"
-              example:
-                key: ai_models
-                version: 1.0.0
-                name: AI models token pricing
-                summary: |
-                  Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
-                  access. Bills each customer per token, with separate rates for every
-                  model and for input, output and cached tokens, on a monthly plan.
-                description: |
-                  Sets up everything you need to bill customers for AI model usage:
-
-                    • A usage meter that counts tokens
-                    • Per-token prices for every Claude model on Anthropic's pricing page
-                      on 2026-11-23: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
-                      Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-                      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-                      last published prices
-                    • Per-token prices for OpenAI's current GPT-5.x models, the o-series
-                      reasoning models, the older GPT-4 / 3.5 models, and its embedding
-                      models
-                    • Separate rates for input, output, cache reads and, for Claude, cache
-                      writes. Claude cache writes cost 1.25x input (5-minute) or 2x input
-                      (1-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-                      Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-                      5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-                      prices it, and OpenAI has no cache-write fee
-                    • Two sets of Haiku 5.5 prices: one for prompts up to 100,000 tokens,
-                      and a higher one above that (a prompt counts input, cache reads and
-                      cache writes)
-                    • A monthly plan your customers subscribe to
-
-                  Choose the providers whose models the plan prices: Anthropic, OpenAI or
-                  both. Each price is the provider's public list rate plus your markup. A
-                  markup of 30 makes each price 30% above list; 0, the default, keeps list
-                  prices. Before installing, you can also set the currency, the plan's
-                  name and its ID. A recipe installs once; after that, change prices
-                  on the plan's page.
-                overridable:
-                  - key: currency
-                    type: string
-                    default: USD
-                    enum:
-                      - USD
-                      - EUR
-                      - GBP
-                  - key: plan_name
-                    type: string
-                    default: AI API
-                    max_length: 80
-                  - key: plan_code
-                    type: string
-                    default: ai_api_pro
-                    pattern: ^[a-z][a-z0-9_]*$
-                  - key: markup_percent
-                    type: decimal
-                    default: "0"
-                providers:
-                  - anthropic
-                  - openai
-                replaces:
-                  - anthropic_style
-                  - openai_style
-                meters:
-                  - event_name: tokens
-                    name: Tokens
-                    unit: tokens
-                plans:
-                  - code: ai_api_pro
-                    name: AI API
-                    currency: USD
                     prices:
                       - meter: tokens
                         provider: anthropic
@@ -21016,367 +20137,41 @@ paths:
                           model: claude-opus-4.5
                           token_type: cache_write_1h
                         unit_amount_cents: "0.001"
-                creates:
-                  meters: 1
-                  plans: 1
-                  prices: 216
+                total: 1
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No recipe with this key.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: recipe not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/recipes/{key}/preview:
-    post:
-      tags: [Recipes]
-      summary: Preview a recipe
-      description: |
-        Shows what installing the recipe with your overrides would create: its
-        meters and plans with their prices. Nothing is written, and nothing
-        goes to the audit log. The body is optional.
-      operationId: previewRecipe
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - in: path
-          name: key
-          required: true
-          description: The recipe's key, such as `ai_models`.
-          schema: { type: string }
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                overrides:
-                  type: object
-                  additionalProperties: true
-                  description: |
-                    Values for the recipe's `overridable` keys, such as
-                    `{"currency": "EUR"}`. A key the recipe does not list, or
-                    a value that breaks the key's rules, is refused with 422.
-                    Keys you leave out take their defaults.
-
-                    Every recipe takes `markup_percent`, from 0 to 1000, 0 when
-                    left out. Each price is the list price × (1 +
-                    markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
-                    markup that gives a price more than 12 decimal places is
-                    refused with 422, naming the price.
-                providers:
-                  type: array
-                  items:
-                    type: string
-                  description: |
-                    The providers whose prices the plan gets, from the
-                    recipe's `providers`, such as `["anthropic"]`. Left out
-                    or empty, every provider's. A name the recipe does not
-                    list is refused with 422 (`param: providers`).
-            example:
-              overrides:
-                plan_name: Claude API
-              providers:
-                - anthropic
-      responses:
-        "200":
-          description: What an install would create. The example shows the first five of its prices.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipePreviewResult"
-              example:
-                key: ai_models
-                version: 1.0.0
-                objects:
-                  meters:
-                    - event_name: tokens
-                      name: Tokens
-                      unit: tokens
-                  plans:
-                    - code: ai_api_pro
-                      name: Claude API
-                      currency: USD
-                      prices:
-                        - meter: tokens
-                          provider: anthropic
-                          dimension_match:
-                            model: claude-opus-4.5
-                            token_type: input
-                          unit_amount_cents: "0.0005"
-                        - meter: tokens
-                          provider: anthropic
-                          dimension_match:
-                            model: claude-opus-4.5
-                            token_type: output
-                          unit_amount_cents: "0.0025"
-                        - meter: tokens
-                          provider: anthropic
-                          dimension_match:
-                            model: claude-opus-4.5
-                            token_type: cache_read
-                          unit_amount_cents: "0.00005"
-                        - meter: tokens
-                          provider: anthropic
-                          dimension_match:
-                            model: claude-opus-4.5
-                            token_type: cache_write_5m
-                          unit_amount_cents: "0.000625"
-                        - meter: tokens
-                          provider: anthropic
-                          dimension_match:
-                            model: claude-opus-4.5
-                            token_type: cache_write_1h
-                          unit_amount_cents: "0.001"
-                warnings: []
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No recipe with this key.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: recipe not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
         "422":
-          description: |
-            An override failed the recipe's rules, a provider is not one of
-            the recipe's, or the body has an unknown field
-            (`validation_error`, `param` is `overrides`, `providers` or the
-            field).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown override key "plan_price" for recipe "ai_models"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: overrides
+          $ref: "#/components/responses/InvalidPage"
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/recipes/{key}/instantiate:
+  /v1/price-lists/{key}/plans:
     post:
-      tags: [Recipes]
-      summary: Install a recipe
+      tags: [PriceLists]
+      summary: Make a plan from a price list
       description: |
-        Installs the recipe in one transaction: it creates the recipe's
-        meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
-        install record. With `providers`, the plan gets only those
-        providers' prices. If a step fails, nothing is installed. It creates
-        nothing else: no webhook endpoint. Reusing a
-        meter that other plans price changes none of their prices. When the
-        plan's code is taken, the new plan gets the first free code with `_2`,
-        `_3` and so on added.
+        Makes a plan with the list's prices, at your markup, for the
+        providers you name. Make as many as you need: a second tier, or a
+        plan for one customer on a negotiated rate. In one transaction it:
 
-        Installing a recipe that is already installed in this account and mode,
-        or one that replaces a recipe installed there, returns the existing
-        record with 201 and creates nothing. Two installs
-        that run at the same time can conflict: the second gets a 409 and
-        installs nothing. A retry returns the first install, or, for another
-        recipe, reuses the meter it made. An install is written to the audit
-        log; a repeat that installs nothing is not. The body is optional.
+        - uses your meter with the list's `event_name`, or creates it. Other
+          plans with prices on that meter do not change;
+        - creates the plan with the list's prices;
+        - saves the list's rates, without the markup, as your provider
+          costs. A cost you set at a rate of your own is left alone;
+        - writes one audit row, which names all of these. With
+          `default_for_new_customers`, the plan that had the role gets a row
+          too.
 
-        An install also saves your provider costs for the providers taken:
-        the list's rates without the markup, as
-        `POST /v1/plans/{id}/update-prices/preview` describes. A cost you
-        already have is left alone.
-      operationId: instantiateRecipe
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - in: path
-          name: key
-          required: true
-          description: The recipe's key, such as `ai_models`.
-          schema: { type: string }
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                overrides:
-                  type: object
-                  additionalProperties: true
-                  description: |
-                    Values for the recipe's `overridable` keys, such as
-                    `{"currency": "EUR"}`. A key the recipe does not list, or
-                    a value that breaks the key's rules, is refused with 422.
-                    Keys you leave out take their defaults.
+        The plan then follows the list. When a later release changes the
+        list, `POST /v1/plans/{id}/update-prices/preview` shows what an
+        update would change.
 
-                    Every recipe takes `markup_percent`, from 0 to 1000, 0 when
-                    left out. Each price is the list price × (1 +
-                    markup_percent ÷ 100), exact: 30 makes $1.00 into $1.30. A
-                    markup that gives a price more than 12 decimal places is
-                    refused with 422, naming the price.
-                    Installing an installed recipe again returns the first
-                    install, also when it carries another markup.
-                providers:
-                  type: array
-                  items:
-                    type: string
-                  description: |
-                    The providers whose prices the plan gets, from the
-                    recipe's `providers`, such as `["anthropic"]`. Left out
-                    or empty, every provider's. A name the recipe does not
-                    list is refused with 422 (`param: providers`), even
-                    when the recipe is installed. Installing an installed
-                    recipe again with names it lists returns the first
-                    install, whichever of them it names.
-                default_for_new_customers:
-                  type: boolean
-                  default: false
-                  description: |
-                    `true` makes the recipe's plan the one new customers
-                    start on, taking the role from the plan that had it.
-                    Installing an installed recipe again changes no plan.
-            example:
-              overrides:
-                plan_name: Claude API
-              providers:
-                - anthropic
-      responses:
-        "201":
-          description: |
-            The install record: a new one, or the existing one when the recipe
-            was already installed.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipeInstance"
-              example:
-                id: hc_rec_6b1d3f5a7c9e0b2d4f6a8c1e
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                recipe_key: ai_models
-                recipe_version: 1.0.0
-                overrides:
-                  plan_name: Claude API
-                created_objects:
-                  meter_ids:
-                    - hc_mtr_dajr122q3gpgqfoq5c18
-                  plan_ids:
-                    - hc_pln_dajr5o2q3gpgqfoq5c1s
-                  price_ids:
-                    - hc_prc_dajr672q3gpgqfoq5c3a
-                    - hc_prc_dajr672q3gpgqfoq5c3b
-                    - hc_prc_dajr672q3gpgqfoq5c3c
-                    - hc_prc_dajr672q3gpgqfoq5c3d
-                    - hc_prc_dajr672q3gpgqfoq5c3e
-                created_at: "2026-10-05T10:00:00Z"
-                created_by: hc_key_dajqj1iq3gpgqfoq5ca0
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No recipe with this key.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: recipe not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            Nothing is installed (`already_exists`): another install that ran
-            at the same time created the meter (`param: event_name`), the plan
-            code (`param: code`) or this recipe's install
-            (`param: recipe_key`) first. Retry.
-
-            Also `concurrent_change`: one of the list's provider costs
-            changed while the request ran. With `default_for_new_customers`,
-            also when another write made a plan the default at the same
-            time, or a write to the plan that had the role held it too long.
-            Nothing is installed; send the request again. A cost you saved
-            meanwhile is then left alone.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: already_exists
-                  message: recipe "ai_models" is already installed
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: recipe_key
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            An override failed the recipe's rules, a provider is not one of
-            the recipe's, or the body has an unknown field
-            (`validation_error`, `param` is `overrides`, `providers` or the
-            field).
-            The plan the overrides make must also pass the checks of
-            `POST /v1/plans`: a `plan_code` longer than 100 characters, for
-            example, is refused with `param: code`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: override "currency" value "JPY" not in allowed enum [USD EUR GBP]
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: overrides
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/recipes/{key}/plans:
-    post:
-      tags: [Recipes]
-      summary: Make another plan from a price list
-      description: |
-        Makes one more plan from the list, with its own name, code,
-        currency, markup and providers: for a second tier, or for one
-        customer on a negotiated rate. It takes the same choices as an
-        install, in one transaction: it reuses the list's meters or creates
-        them, creates the plan with the list's prices at the markup, and
-        saves your provider costs as an install does. It writes no install
-        record, so it works whether or not the list is installed.
-
-        The plan follows the list as an installed plan does:
-        `POST /v1/plans/{id}/update-prices/preview` previews it, and right
-        after it is made that preview is up to date.
-
-        Unlike an install, a `plan_code` another plan holds is refused, not
-        changed, and nothing is made. Leave `plan_code` out only when no
-        plan holds the list's default code.
-      operationId: createRecipePlan
+        A repeat without an `Idempotency-Key` is refused, because the plan
+        `code` is taken.
+      operationId: createPlanFromPriceList
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - in: path
@@ -21390,14 +20185,38 @@ paths:
           application/json:
             schema:
               type: object
+              required: [name, code]
               properties:
-                overrides:
-                  type: object
-                  additionalProperties: true
+                name:
+                  type: string
+                  maxLength: 255
+                  description: The plan's name, shown on invoices and in the dashboard.
+                code:
+                  type: string
+                  maxLength: 100
                   description: |
-                    Values for the list's `overridable` keys, as at install:
-                    `plan_name`, `plan_code`, `currency` and
-                    `markup_percent` (0 to 1000, 0 when left out).
+                    Your own identifier for the plan: letters, digits, `-`
+                    and `_`. It cannot change later. A code another plan
+                    has is refused with 409.
+                currency:
+                  type: string
+                  enum: [USD, EUR, GBP]
+                  default: USD
+                  description: |
+                    The plan's currency. The list's figures are US dollar
+                    amounts and are taken unchanged: a $3.00 price is €3.00
+                    on a EUR plan. For another currency, create the plan
+                    and its prices by hand with `POST /v1/plans`.
+                markup_percent:
+                  oneOf:
+                    - type: number
+                    - type: string
+                  default: 0
+                  description: |
+                    Added to every price, from 0 to 1000: 30 makes a $1.00
+                    price $1.30. A number, or a string holding one, read
+                    exactly. A markup that gives a price more than 12
+                    decimal places is refused with 422, naming the price.
                 providers:
                   type: array
                   items:
@@ -21406,7 +20225,7 @@ paths:
                     The providers whose prices the plan gets, from the
                     list's `providers`. Left out, every provider's. An
                     empty list, or a name the list does not have, is refused
-                    with 422 (`param: providers`).
+                    with 422.
                 default_for_new_customers:
                   type: boolean
                   default: false
@@ -21414,10 +20233,9 @@ paths:
                     `true` makes the plan the one new customers start on,
                     taking the role from the plan that had it.
             example:
-              overrides:
-                plan_name: AI API (Bob)
-                plan_code: ai_api_bob
-                markup_percent: 20
+              name: AI API (Bob)
+              code: ai_api_bob
+              markup_percent: 20
               providers:
                 - anthropic
       responses:
@@ -21451,7 +20269,7 @@ paths:
                 used: false
                 price_list:
                   key: ai_models
-                  version: 1.0.0
+                  version: 2.1.0
                   markup_percent: "20"
                   providers:
                     - anthropic
@@ -21471,7 +20289,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: not_found
-                  message: recipe not found
+                  message: price list not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "409":
           description: |
@@ -21501,14 +20319,9 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            An override failed the list's rules, such as a markup over 1000,
-            a provider is not one of the list's, `providers` is empty, or
-            the body has an unknown field (`validation_error`, `param` is
-            `overrides`, `providers` or the field). Nothing is made.
-            The plan the overrides make must also pass the checks of
-            `POST /v1/plans`: an empty `plan_name` is refused with
-            `param: name`, and a `plan_code` longer than 100 characters with
-            `param: code`.
+            A field was refused, and nothing is made (`validation_error`).
+            `param` names it: `name`, `code`, `currency`, `markup_percent`,
+            `providers`, or a field the route does not know.
           content:
             application/json:
               schema:
@@ -21517,9 +20330,9 @@ paths:
                 error:
                   type: invalid_request_error
                   code: validation_error
-                  message: override "markup_percent" must be from 0 to 1000, got 3000
+                  message: must be from 0 to 1000
                   request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: overrides
+                  param: markup_percent
         "429":
           $ref: "#/components/responses/RateLimited"
 

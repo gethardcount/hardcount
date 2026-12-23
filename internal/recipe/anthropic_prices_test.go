@@ -91,22 +91,20 @@ func TestAIModels_AnthropicPricesMatchThePricingPage(t *testing.T) {
 	}
 
 	seen := map[string]bool{}
-	for _, plan := range list.Plans {
-		for i, pr := range plan.Prices {
-			if pr.Provider != "anthropic" {
-				continue
-			}
-			key := fmt.Sprintf("%s|%s|%s", pr.DimensionMatch["model"], pr.DimensionMatch["context_tier"], pr.DimensionMatch["token_type"])
-			where := fmt.Sprintf("plan %s prices[%d]", plan.Code, i)
-			seen[key] = true
-			w, ok := want[key]
-			if !ok {
-				t.Errorf("%s (%s) has no row in anthropicListPrices: check the price on %s and add it", where, key, anthropicPricingPage)
-				continue
-			}
-			if got := pr.UnitAmountCents; !got.Equal(w.cents) {
-				t.Errorf("%s (%s) is %s cents per token; %s is %s", where, key, got, w.source, w.cents)
-			}
+	for i, pr := range list.Prices {
+		if pr.Provider != "anthropic" {
+			continue
+		}
+		key := fmt.Sprintf("%s|%s|%s", pr.DimensionMatch["model"], pr.DimensionMatch["context_tier"], pr.DimensionMatch["token_type"])
+		where := fmt.Sprintf("prices[%d]", i)
+		seen[key] = true
+		w, ok := want[key]
+		if !ok {
+			t.Errorf("%s (%s) has no row in anthropicListPrices: check the price on %s and add it", where, key, anthropicPricingPage)
+			continue
+		}
+		if got := pr.UnitAmountCents; !got.Equal(w.cents) {
+			t.Errorf("%s (%s) is %s cents per token; %s is %s", where, key, got, w.source, w.cents)
 		}
 	}
 	for key := range want {

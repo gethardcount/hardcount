@@ -65,8 +65,7 @@ type markSkipCaller struct {
 
 var markSkipCallers = map[string]markSkipCaller{
 	"internal/billing/create_preview_handler.go": {1, "invoice create_preview — read-only dry run"},
-	"internal/recipe/handler.go":                 {2, "recipe preview and a plan's update-prices preview — each writes nothing"},
-	"internal/recipe/service.go":                 {1, "recipe re-apply that installs nothing"},
+	"internal/recipe/handler.go":                 {1, "a plan's update-prices preview, which writes nothing"},
 	"internal/recipe/apply.go":                   {1, "a plan's update from its price list with nothing to change"},
 	"internal/subscription/plan_change.go":       {2, "a move to the plan the customer has, and the end of a plan for a customer with none: both change nothing"},
 	"internal/tenant/settings.go":                {1, "settings save that changed no field"},

@@ -1,22 +1,20 @@
-// Package recipe implements pricing recipes. One call installs a ready-made
-// catalog, meters and a plan with its prices, for an AI-platform pricing
-// pattern (ADR-085, ADR-130 §15). See docs/dev/design/recipes.md.
+// Package recipe holds the built-in price lists. A list makes a plan with a
+// price for each AI model and kind of token, and later updates that plan to
+// the list's new rates (ADR-085 and ADR-130 §15, as amended 2026-12-23).
 package recipe
 
 import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// recipeFS holds the bundled YAML definitions. Each *.yaml file under
-// recipes/ is loaded once at package init and validated. A malformed file
-// fails the binary at boot, not at the first install.
+// recipeFS holds the price lists' YAML files. Load reads and checks each one
+// at boot, so a malformed file stops the binary there, not a later request.
 //
 //go:embed recipes/*.yaml
 var recipeFS embed.FS
@@ -62,20 +60,6 @@ func load(fsys fs.FS, dir string) (*Registry, error) {
 		}
 		reg.byKey[recipe.Key] = recipe
 	}
-	// A key one list replaces names no other list, so an old install or
-	// plan leads to one list.
-	replacedBy := map[string]string{}
-	for key, rec := range reg.byKey {
-		for _, old := range rec.Replaces {
-			if _, live := reg.byKey[old]; live {
-				return nil, fmt.Errorf("recipe: %q replaces %q, which is still a list", key, old)
-			}
-			if other, dup := replacedBy[old]; dup {
-				return nil, fmt.Errorf("recipe: %q and %q both replace %q", other, key, old)
-			}
-			replacedBy[old] = key
-		}
-	}
 	return reg, nil
 }
 
@@ -83,20 +67,6 @@ func load(fsys fs.FS, dir string) (*Registry, error) {
 func (r *Registry) Get(key string) (domain.Recipe, bool) {
 	rec, ok := r.byKey[key]
 	return rec, ok
-}
-
-// ListFor returns the list a plan's record names: the list of that key, or
-// the list that replaced it.
-func (r *Registry) ListFor(key string) (domain.Recipe, bool) {
-	if rec, ok := r.byKey[key]; ok {
-		return rec, true
-	}
-	for _, rec := range r.byKey {
-		if slices.Contains(rec.Replaces, key) {
-			return rec, true
-		}
-	}
-	return domain.Recipe{}, false
 }
 
 // List returns all loaded recipes sorted alphabetically by key. The

@@ -1,11 +1,13 @@
 # ADR-085: A recipe is an idempotent, additive provisioning event — one verb, no uninstall
 
 **Date:** 2026-07-08
-**Status:** Accepted (amended 2026-07-26 and 2026-10-23); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (rule adoption is gone, built in PR-4 #1386; recipes create no dunning policy or webhook endpoint, built in PR-5 #1389)
+**Status:** Accepted (amended 2026-07-26, 2026-10-23 and 2026-12-23: [nothing is installed](#amendment-2026-12-23-a-plan-from-a-price-list-nothing-is-installed)); superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md) (rule adoption is gone, built in PR-4 #1386; recipes create no dunning policy or webhook endpoint, built in PR-5 #1389)
 
 **Superseded in part by [ADR-130](130-usage-prices-belong-to-the-plan.md)**, decided 2026-10-23. Built in PR-4 (#1386): rating-rule adoption, its conformance check ("Never republish an existing rule key") and the 2026-10-23 amendment are gone, because a recipe's prices belong to its new plan and touch no other plan. The plan's currency comes from the recipe, not from adopted rules. The meter is read inside the apply's transaction. Built in PR-5 (#1389): step 4 is gone, so a recipe creates no dunning policy and no webhook endpoint, and a recipe file holds only meters and plans with their prices. The fresh plan per apply and the badge stay. The meter aggregation check is gone since 2026-12-01: a meter sums its events ([amendment](130-usage-prices-belong-to-the-plan.md#amendment-2026-12-01-a-meter-sums-its-events)).
 
 ## Summary
+
+Since 2026-12-23 there is no apply and no badge: a recipe is a price list, and each `POST /v1/price-lists/{key}/plans` makes one plan ([amendment](#amendment-2026-12-23-a-plan-from-a-price-list-nothing-is-installed)). What follows is the rule until then.
 
 Applying a recipe (`POST /v1/recipes/{key}/instantiate`) creates objects once and never removes them. There is no uninstall. The badge (a `recipe_instances` row) is checked before any write, so a repeat apply returns the existing row unchanged (same id, HTTP 201) and creates nothing. Amended 2026-07-26: the badge is unique per tenant, recipe and mode (test or live), so applying in test mode no longer counts as applying in live mode. A first apply always creates a new plan with a free code (`<code>_2` if the code is taken), so an existing plan is never reused or changed. An existing meter is reused by its event name. An existing rating rule is reused only if its money fields match (amended 2026-07-26). On any mismatch the whole apply is refused and rolled back. Rules are reused at their current version and never republished. Amended 2026-10-23: on a reused meter that a live subscription uses, the apply is also refused (409 `meter_in_use`) when one of its pricing rules would take usage from a price that bills it now. With both, an apply never changes the price of usage a live subscription is billed for. It can price usage that had no price, and the open period's invoice then bills that usage. If a spend threshold already invoiced the subscription this period, a sum or count price bills only the usage after that invoice.
 
@@ -138,3 +140,25 @@ period's invoice. One exception: if a spend threshold already invoiced the
 subscription this period, a sum or count price bills only the usage after
 that invoice. The usage before it stays unbilled, as the threshold invoice
 left it out ([ADR-096](096-unpriced-meter-plan-attach-guard.md)).
+
+## Amendment 2026-12-23: a plan from a price list; nothing is installed
+
+A recipe had two ways to make a plan: install, once per mode, and `plans`, any
+number of times. Both wrote the same rows. Install also kept a record, and the
+record answered no question the plan's own record does not: which list, version,
+markup and providers. It cost a second code path, a free-code search, two audit
+shapes and a page state ("Installed") that did nothing.
+
+- **One verb:** `POST /v1/price-lists/{key}/plans` makes one plan. Every
+  `/v1/recipes` route is gone.
+- **A repeat is refused,** with 409 on `code`. It is no longer a no-op that
+  answers 201, and no `<code>_2` is made. A caller that needs a safe repeat
+  sends an `Idempotency-Key`, as on `POST /v1/plans`.
+- **The badge is gone.** Migration 00324 drops `recipe_instances` and renames
+  `recipe_plans` to `plan_price_lists`. The keys of the two old lists become
+  `ai_models` there, so nothing maps an old key any more.
+- **What stays:** a plan is never adopted, the meter is adopted by
+  `event_name`, everything is one transaction, and there is no uninstall.
+- **The currency is USD, EUR or GBP.** The figures are USD amounts taken
+  unchanged, so in a currency such as INR a $3.00 price would be ₹3.00. Any
+  other currency is refused: make that plan by hand.

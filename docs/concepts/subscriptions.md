@@ -52,8 +52,8 @@ usage is recorded and not billed, and Home counts them.
 
 Each mode has at most one default plan, and only an active one. Make a plan
 the default with **Give new customers this plan** on its page, with
-`default_for_new_customers` on `PATCH /v1/plans/{id}`, or when you install a
-recipe. It takes the role from the plan that had it. The default plan
+`default_for_new_customers` on `PATCH /v1/plans/{id}`, or when you make a
+plan from a price list. It takes the role from the plan that had it. The default plan
 cannot be archived: give the role to another plan first.
 
 ## Billing periods

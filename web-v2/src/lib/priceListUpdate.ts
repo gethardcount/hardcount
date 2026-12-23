@@ -3,7 +3,7 @@
 // each has its words here.
 
 import type { PlanPriceList } from './gen/schemas/planPriceList'
-import type { Recipe } from './gen/schemas/recipe'
+import type { PriceList } from './gen/schemas/priceList'
 import type { UpdatePricesPreview } from './gen/schemas/updatePricesPreview'
 
 // The providers' names as their companies write them. Any other provider
@@ -20,20 +20,10 @@ export function providerNames(keys: string[]): string {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-// The list in this release that updates a plan made from the list `key`:
-// that list, or the one that replaced it.
-export function listFor(key: string, recipes: Recipe[] | undefined): Recipe | undefined {
-  return recipes?.find(r => r.key === key || r.replaces?.includes(key))
-}
-
-// The plan page's sentence for a plan a list made. A plan made from a list
-// that a later one replaced names the old list by its key, with its own
-// version, and then the list that replaced it.
-export function madeFromSentence(list: PlanPriceList, recipe: Recipe | undefined): string {
-  const how = `version ${list.version}, at a ${list.markup_percent}% markup, for ${providerNames(list.providers)}.`
-  if (!recipe) return `Made from the price list “${list.key}”, ${how}`
-  if (recipe.key === list.key) return `Made from the price list “${recipe.name}”, ${how}`
-  return `Made from the price list “${list.key}”, ${how} “${recipe.name}” replaced that list.`
+// The plan page's sentence for a plan a list made. list is absent until the
+// lists have loaded, and then the sentence has the key.
+export function madeFromSentence(from: PlanPriceList, list: PriceList | undefined): string {
+  return `Made from the price list “${list?.name ?? from.key}”, version ${from.version}, at a ${from.markup_percent}% markup, for ${providerNames(from.providers)}.`
 }
 
 // Why the update leaves a price or a cost as it is: one heading per kind

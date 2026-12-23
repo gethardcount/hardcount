@@ -5,7 +5,7 @@ import { Loader2, RefreshCw } from 'lucide-react'
 
 import { api, ApiError, type Meter, type PlanDetail } from '@/lib/api'
 import type { PlanPriceList } from '@/lib/gen/schemas/planPriceList'
-import type { Recipe } from '@/lib/gen/schemas/recipe'
+import type { PriceList } from '@/lib/gen/schemas/priceList'
 import type { UpdatePricesPreview } from '@/lib/gen/schemas/updatePricesPreview'
 import type { UpdatePricesPriceLine } from '@/lib/gen/schemas/updatePricesPriceLine'
 import type { UpdatePricesCostLine } from '@/lib/gen/schemas/updatePricesCostLine'
@@ -15,7 +15,7 @@ import { effectiveHint, type PriceEffective } from '@/lib/pricingCopy'
 import { waitingRemovalOf } from '@/lib/priceClash'
 import { money, unitScale } from '@/lib/priceDisplay'
 import {
-  AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, listFor, madeFromSentence, providerName, recordSentence,
+  AT_ONCE_SENTENCE, LEFT_ALONE_REASONS, count, madeFromSentence, providerName, recordSentence,
 } from '@/lib/priceListUpdate'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { Callout } from '@/components/Callout'
@@ -43,18 +43,17 @@ function asksWhen(p: UpdatePricesPreview): boolean {
 
 export function PriceListCard({ plan, list, meters }: { plan: PlanDetail; list: PlanPriceList; meters: Meter[] }) {
   const [open, setOpen] = useState(false)
-  const { data: recipes } = useQuery({ queryKey: ['recipes'], queryFn: api.listRecipes, select: (r) => r.data })
-  const recipe = listFor(list.key, recipes)
+  const { data: builtIn } = useQuery({ queryKey: ['price-lists'], queryFn: api.listPriceLists, select: (r) => r.data.find(l => l.key === list.key) })
   return (
     <Card className="mt-6">
       <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <p className="text-sm text-foreground">{madeFromSentence(list, recipe)}</p>
+        <p className="text-sm text-foreground">{madeFromSentence(list, builtIn)}</p>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
           <RefreshCw size={14} className="mr-1.5" />
           Update prices
         </Button>
       </CardContent>
-      {open && <UpdatePricesDialog plan={plan} list={list} recipe={recipe} meters={meters} onClose={() => setOpen(false)} />}
+      {open && <UpdatePricesDialog plan={plan} list={list} builtIn={builtIn} meters={meters} onClose={() => setOpen(false)} />}
     </Card>
   )
 }
@@ -72,15 +71,15 @@ function isMarkup(s: string): boolean {
 // when the changed prices count, as the price dialogs do. An update from now
 // that ties with a price waiting to be removed shows that price and what to
 // do.
-function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
+function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
   plan: PlanDetail
   list: PlanPriceList
-  recipe: Recipe | undefined
+  builtIn: PriceList | undefined
   meters: Meter[]
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
-  const allProviders = recipe?.providers ?? list.providers
+  const allProviders = builtIn?.providers ?? list.providers
   const [markup, setMarkup] = useState(list.markup_percent)
   const [providers, setProviders] = useState(list.providers)
   // Set when the update answered 409 price_list_changed; a new input clears it.
@@ -147,7 +146,7 @@ function UpdatePricesDialog({ plan, list, recipe, meters, onClose }: {
         <DialogHeader>
           <DialogTitle>Update prices from the price list</DialogTitle>
           <DialogDescription>
-            What the price list “{recipe?.name ?? list.key}” in this release changes on {plan.name}, at the markup and providers below. Nothing changes until you update.
+            What the price list “{builtIn?.name ?? list.key}” in this release changes on {plan.name}, at the markup and providers below. Nothing changes until you update.
           </DialogDescription>
         </DialogHeader>
 

@@ -90,23 +90,25 @@ from before it started
 
 ## 1. Load prices for your models
 
-Apply the `ai_models` recipe. Its plan prices Claude and OpenAI models;
-for one provider's, send `providers`, such as `{"providers": ["anthropic"]}`
-([what it creates and prices](../ai-pricing.md#ready-made-recipes)).
+Make a plan from the built-in price list, `ai_models`. It prices Claude and
+OpenAI models; for one provider's, add `providers` to the body, such as
+`"providers": ["anthropic"]`
+([what it creates and prices](../ai-pricing.md#price-lists)).
 
 ```bash
-PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
+PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{}' | jq -r '.created_objects.plan_ids[0]')
+  -d '{"name": "LiteLLM", "code": "litellm"}' | jq -r '.id')
 echo "$PLAN_ID"
 ```
 
-**You see:** the plan ID, such as `hc_pln_…`.
+**You see:** the plan ID, such as `hc_pln_…`. If it prints `null`, the call was refused: run it without the `jq` part to
+see why. A code another plan has is refused, so use another.
 
 You can also create the meter by hand. You then also need a price for each
 model and kind of token
-([how](../ai-pricing.md#price-a-model-a-recipe-does-not-cover)):
+([how](../ai-pricing.md#price-a-model-the-list-does-not-cover)):
 
 ```bash
 curl -s -X POST "$HARDCOUNT/v1/meters" \
@@ -611,7 +613,7 @@ later: 1.25 times for the 30-minute lifetime and 2.5 times for the
 under
 `metadata.usage_object.prompt_tokens_details.cache_creation_token_details`,
 and Hardcount bills each lifetime as its own `token_type`. The
-`ai_models` recipe prices them. If you set your own prices, add a price
+`ai_models` price list has a price for each. If you set your own prices, add a price
 for each lifetime of each model, or those tokens are billed at $0 and show
 as usage with no price.
 

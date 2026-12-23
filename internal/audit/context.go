@@ -19,7 +19,7 @@ func markEmitted(ctx context.Context) { request.MarkAudited(ctx) }
 
 // MarkSkip declares that this request performs no auditable mutation, so the
 // AuditCoverage detector must not report it as an uncovered mutation: a
-// read-only POST (an invoice or recipe preview), or a no-op branch of a
+// read-only POST (a preview of an invoice or of a plan's price update), or a no-op branch of a
 // mutating route (a logout with a stale cookie, a password reset for an
 // unknown email, a settings save that changed no field). Without it those
 // paths look, at the transport, like a mutation that forgot its audit row. It

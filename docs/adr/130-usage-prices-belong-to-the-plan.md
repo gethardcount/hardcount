@@ -700,6 +700,8 @@ in_arrears.
 
 ### 15. Recipes (PR-4, PR-5)
 
+*Since 2026-12-23 a recipe is a price list, and nothing is installed: [ADR-085 amendment](085-recipe-idempotent-apply.md#amendment-2026-12-23-a-plan-from-a-price-list-nothing-is-installed).*
+
 - PR-4 (#1386): the recipe parser turned the old YAML into plan prices,
   so install kept working. PR-5 (#1389) removed that step.
 - PR-5: the YAML holds only `meters` and `plans` with their `prices`.

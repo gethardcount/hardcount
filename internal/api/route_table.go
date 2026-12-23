@@ -121,7 +121,7 @@ func sessionOnly(task string) auth.Access { return auth.Access{Session: task} }
 // entries name a write permission on purpose:
 //   - API keys, settings (Stripe and email included), webhook endpoints:
 //     apikeyWrite;
-//   - recipes: pricingWrite;
+//   - price lists: pricingWrite;
 //   - credit notes: invoiceWrite;
 //   - credits: customerWrite, but for the live balance (usageIngest, as the
 //     gate).
@@ -338,13 +338,9 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/provider-costs"}:         needs(usageRead).withPaging(),
 	{"PUT", "/v1/provider-costs"}:         needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.upsert (LogInTx)")),
 	{"DELETE", "/v1/provider-costs/{id}"}: needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.delete (LogInTx)")),
-	// Recipes.
-	{"GET", "/v1/recipes"}:                    needs(pricingWrite).withPaging(),
-	{"GET", "/v1/recipes/instances"}:          needs(pricingWrite).withPaging(),
-	{"GET", "/v1/recipes/{key}"}:              needs(pricingWrite),
-	{"POST", "/v1/recipes/{key}/instantiate"}: needs(pricingWrite).withAudit(explicit("recipe.Service.Instantiate (LogInTx)")),
-	{"POST", "/v1/recipes/{key}/plans"}:       needs(pricingWrite).withAudit(explicit("recipe.Service.CreatePlan (LogInTx)")),
-	{"POST", "/v1/recipes/{key}/preview"}:     needs(pricingWrite).withAudit(exempt(reasonNonMutatingPreview, "Renders what instantiate would create and writes nothing (recipe.Handler calls audit.MarkSkip).")),
+	// Price lists.
+	{"GET", "/v1/price-lists"}:              needs(pricingWrite).withPaging(),
+	{"POST", "/v1/price-lists/{key}/plans"}: needs(pricingWrite).withAudit(explicit("recipe.Service.CreatePlan (LogInTx)")),
 	// Settings.
 	{"GET", "/v1/settings"}:                         needs(apikeyWrite),
 	{"PUT", "/v1/settings"}:                         needs(settingsSession).withAudit(explicit("tenant.SettingsHandler.upsert (Log)")),

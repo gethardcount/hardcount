@@ -115,10 +115,11 @@ follows.
   billed each month. Its meters
   are the meters it has a price for. A subscription has one plan.
   A plan's status is active or archived. [More](concepts/meters-and-prices.md)
-- **recipe**: A ready-made pricing setup that one API call applies. The
-  built-in one is `ai_models`, with prices for Anthropic's and OpenAI's models. A recipe creates a plan with its prices, and each
-  meter they bill that does not exist yet. It also saves the list prices as
-  your provider costs. Applying the same recipe again changes nothing. [More](guides/bill-for-ai-tokens.md)
+- **price list**: A set of rates built into Hardcount, by provider. There is
+  one, `ai_models`, for Anthropic's and OpenAI's models. You make plans from
+  it at your markup, and update them when a release changes it. Making
+  a plan also saves the list prices as your provider costs.
+  [More](ai-pricing.md#price-lists)
 - **idempotency key**: A unique string that makes a retry safe: the same
   key means the same operation, so it takes effect once. The main kinds
   are the `Idempotency-Key` HTTP header, the key on each usage event, and

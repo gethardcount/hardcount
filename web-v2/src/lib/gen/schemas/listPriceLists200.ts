@@ -11,16 +11,10 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
+import type { ListTotal } from './listTotal';
+import type { PriceList } from './priceList';
 
-/**
- * A meter a recipe creates, or reuses when one with the same
- * `event_name` exists.
- */
-export interface RecipeMeter {
-  /** The `event_name` usage events send for the meter. */
-  event_name: string;
-  /** The meter's display name. */
-  name: string;
-  /** The unit of the quantity, such as `seconds`. */
-  unit: string;
-}
+export type ListPriceLists200 = {
+  data: PriceList[];
+  total: ListTotal;
+};

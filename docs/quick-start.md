@@ -82,7 +82,7 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
 |---|---|
 | Test mode | The side of Hardcount where nothing charges real money. The dashboard opens in it. |
 | Meter | Adds up one kind of usage, here AI tokens. |
-| Recipe | A ready-made pricing setup that Hardcount creates in one call. |
+| Price list | The rates of AI models, built into Hardcount. One call makes a plan from it. |
 | Usage event | One "this customer used this much" record that your app sends to Hardcount. |
 | Provider cost | What your AI provider, such as Anthropic, charges you per token. |
 | Margin | What you billed a customer, minus what their usage cost you, as a percent of what you billed. |
@@ -113,13 +113,12 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
    **You see:** `✓ Hardcount is up at http://localhost:8080`
 
-2. **Load ready-made prices for Claude tokens.** One call applies the
-   `ai_models` recipe with Anthropic's prices. It creates a meter named Tokens, a price for
-   each Claude model and each kind of token, and a monthly plan named
-   "AI API". The kinds of token are input, output, cache
+2. **Load ready-made prices for Claude tokens.** One call makes
+   a monthly plan named "AI API" from the built-in price list, with a price
+   for each Claude model and each kind of token, and a meter named Tokens. The kinds of token are input, output, cache
    read and cache write. The prices start at Anthropic's public list prices, which you can
    change later. It also saves those list prices as what Anthropic charges
-   you. If you run the demo again, this step reuses the same setup.
+   you. If you run the demo again, this step uses the same plan.
 
    **You see:** `✓ Prices loaded: a tokens meter, a price for each model and token type, and plan hc_pln_…`
 

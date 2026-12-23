@@ -1,7 +1,7 @@
 package recipe
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,44 +12,69 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 )
 
-// TestRecipePreview_ReadsAMarkupExactly sends markup_percent as a JSON number
-// and as a string: both give the same prices, at list × 1.125. A number with
-// more digits than a float64 holds is refused with the digits as sent; as a
-// float64 it would read 100000.
-func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
-	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil, nil)).Routes()
-	post := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/ai_models/preview", strings.NewReader(body))
+// loadRegistry loads the built-in lists, and fails the test when they are
+// broken.
+func loadRegistry(t *testing.T) *Registry {
+	t.Helper()
+	reg, err := Load()
+	if err != nil {
+		t.Fatalf("Load(): %v", err)
+	}
+	return reg
+}
+
+// markup_percent is read exactly, from a number and from a string: a float64
+// would read this one as 100000. Left out or null, it is not chosen.
+func TestReadMarkup_Exact(t *testing.T) {
+	for _, raw := range []string{`99999.999999999999`, `"99999.999999999999"`} {
+		got, err := readMarkup(jsontext.Value(raw))
+		if err != nil || got == nil || !got.Equal(decimal.RequireFromString("99999.999999999999")) {
+			t.Errorf("%s read as %v, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{``, `null`} {
+		if got, err := readMarkup(jsontext.Value(raw)); got != nil || err != nil {
+			t.Errorf("%q read as %v, %v, want no choice", raw, got, err)
+		}
+	}
+}
+
+// Each refused choice is a 422 on its own field, and an unknown list a 404,
+// before anything is written: this service has no database. A currency other
+// than USD, EUR and GBP says why, and the fields of the old route are
+// refused.
+func TestCreatePlan_RefusesAChoice(t *testing.T) {
+	routes := NewHandler(NewService(nil, nil, loadRegistry(t), nil, nil)).Routes()
+	for _, c := range []struct {
+		name, key, body string
+		status          int
+		want            []string
+	}{
+		{"unknown list", "anthropic_style", `{"name":"A","code":"a"}`, 404, []string{"price list not found"}},
+		{"rupees", "ai_models", `{"name":"A","code":"a","currency":"INR"}`, 422, []string{`"param":"currency"`, "US dollar amounts, taken unchanged", "by hand"}},
+		{"no provider", "ai_models", `{"name":"A","code":"a","providers":[]}`, 422, []string{`"param":"providers"`}},
+		{"unknown provider", "ai_models", `{"name":"A","code":"a","providers":["google"]}`, 422, []string{`"param":"providers"`, "it has anthropic, openai"}},
+		{"markup under 0", "ai_models", `{"name":"A","code":"a","markup_percent":-1}`, 422, []string{`"param":"markup_percent"`, "must be from 0 to 1000"}},
+		{"markup over 1000", "ai_models", `{"name":"A","code":"a","markup_percent":1000.01}`, 422, []string{`"param":"markup_percent"`, "must be from 0 to 1000"}},
+		{"markup in words", "ai_models", `{"name":"A","code":"a","markup_percent":"thirty"}`, 422, []string{`"param":"markup_percent"`}},
+		{"markup true", "ai_models", `{"name":"A","code":"a","markup_percent":true}`, 422, []string{`"param":"markup_percent"`, "must be a number"}},
+		// Refused from the digits and exponent alone, before any arithmetic.
+		{"markup tiny", "ai_models", `{"name":"A","code":"a","markup_percent":"1e-50000000"}`, 422, []string{`"param":"markup_percent"`, "decimal places"}},
+		{"markup huge", "ai_models", `{"name":"A","code":"a","markup_percent":1e100000000}`, 422, []string{`"param":"markup_percent"`, "too large"}},
+		{"the old body", "ai_models", `{"overrides":{"plan_code":"a"}}`, 422, []string{"overrides"}},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/"+c.key+"/plans", strings.NewReader(c.body))
 		req = req.WithContext(requesttest.Context(req.Context()))
 		rec := httptest.NewRecorder()
 		routes.ServeHTTP(rec, req)
-		return rec
-	}
-
-	number, text := post(`{"overrides":{"markup_percent":12.5}}`), post(`{"overrides":{"markup_percent":"12.5"}}`)
-	if number.Code != http.StatusOK || number.Body.String() != text.Body.String() {
-		t.Fatalf("number: %d %s\nstring: %d %s", number.Code, number.Body, text.Code, text.Body)
-	}
-	var res PreviewResult
-	if err := json.Unmarshal(number.Body.Bytes(), &res); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, p := range res.Objects.Plans[0].Prices {
-		if p.DimensionMatch["model"] == "claude-opus-4.5" && p.DimensionMatch["token_type"] == "input" {
-			found = true
-			if want := decimal.RequireFromString("0.0005625"); !p.UnitAmountCents.Equal(want) {
-				t.Errorf("claude-opus-4.5 input: %s, want 0.0005 × 1.125 = %s", p.UnitAmountCents, want)
+		if rec.Code != c.status {
+			t.Errorf("%s: %d %s, want %d", c.name, rec.Code, rec.Body, c.status)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(rec.Body.String(), w) {
+				t.Errorf("%s: %s, want %s in it", c.name, rec.Body, w)
 			}
 		}
-	}
-	if !found {
-		t.Error("no claude-opus-4.5 input price in the preview")
-	}
-
-	long := post(`{"overrides":{"markup_percent":99999.999999999999}}`)
-	if long.Code != http.StatusUnprocessableEntity || !strings.Contains(long.Body.String(), "got 99999.999999999999") {
-		t.Errorf("long markup: %d %s, want 422 naming 99999.999999999999", long.Code, long.Body)
 	}
 }
 
@@ -57,7 +82,7 @@ func TestRecipePreview_ReadsAMarkupExactly(t *testing.T) {
 // next_period or from_now, as a price write may; now is refused with 400
 // before the plan is read.
 func TestApplyUpdate_EffectiveNowIs400(t *testing.T) {
-	routes := NewHandler(NewService(nil, newMemStore(), loadRegistry(t), nil, nil)).PlanRoutes()
+	routes := NewHandler(NewService(nil, nil, loadRegistry(t), nil, nil)).PlanRoutes()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"fingerprint":"f","effective":"now"}`))
 	req = req.WithContext(requesttest.Context(req.Context()))
 	rec := httptest.NewRecorder()

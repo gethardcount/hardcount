@@ -60,8 +60,8 @@ func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m doma
 	return created, nil
 }
 
-// CreateMeterTx inserts a meter inside an existing tx: the recipe install
-// creates its meters, plans and prices on one transaction.
+// CreateMeterTx inserts a meter inside an existing tx: a plan made from a
+// price list creates its meters, plan and prices on one transaction.
 func (s *PostgresStore) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
 	id := postgres.NewID("hc_mtr")
 	now := time.Now().UTC()
@@ -266,25 +266,6 @@ func (s *PostgresStore) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (d
 	return scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1`, id))
 }
 
-// PlanCodesTx returns the codes of the plans the caller's transaction sees,
-// whose row-level security limits it to one tenant and mode (TxTenant).
-func (s *PostgresStore) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT code FROM plans`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var code string
-		if err := rows.Scan(&code); err != nil {
-			return nil, err
-		}
-		out = append(out, code)
-	}
-	return out, rows.Err()
-}
-
 // ListPlansPage returns one page of the tenant's plans, newest first, and how
 // many plans the tenant has.
 func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
@@ -366,8 +347,8 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 	return out, nil
 }
 
-// MakeDefaultTx gives the plan, created on tx, the default role: the recipe
-// install with its default_for_new_customers flag. It returns the plan that
+// MakeDefaultTx gives the plan, created on tx, the default role, for a
+// plan made from a price list with default_for_new_customers. It returns the plan that
 // lost the role, nil when no plan had it.
 func (s *PostgresStore) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
 	lost, err := clearDefaultTx(ctx, tx)
@@ -419,7 +400,7 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 }
 
 // PlanPriceList returns the price list the plan follows, from its row in
-// recipe_plans, or nil and no error when no list made the plan. The recipe
+// plan_price_lists, or nil and no error when no list made the plan. The recipe
 // package writes that table. The read is here because the plan's answer is
 // built here, and pricing may not import recipe (internal/arch).
 func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
@@ -433,8 +414,8 @@ func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID stri
 		providers []byte
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT recipe_key, recipe_version, markup_percent, to_json(providers)
-		FROM recipe_plans WHERE plan_id = $1
+		SELECT list_key, list_version, markup_percent, to_json(providers)
+		FROM plan_price_lists WHERE plan_id = $1
 	`, planID).Scan(&l.Key, &l.Version, &l.MarkupPercent, &providers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

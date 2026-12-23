@@ -15,20 +15,22 @@ this page is the reference behind it.
 | Price | One usage rate of a plan: a meter, the labels an event must carry (`dimension_match`), and an amount per unit. |
 | Used plan | A plan a subscription has used. A price change on it applies from each subscriber's next billing period. A subscriber who joins the plan after the change pays it from the join, unless the same subscription was on the plan earlier in that period. |
 
-## Ready-made recipes
+## Price lists
 
-A recipe creates, in one call, a monthly plan and its
-prices: one for each model and kind of token. The built-in recipe,
-`ai_models`, has a price for each model in the table below, by provider.
-Its prices bill the `tokens` meter. If you have a meter with that event
-name, the recipe uses it. If not, the recipe creates it. Each price is the
-provider's public list price plus the markup you set, if any. You can
-change any price later. The recipe also saves your
-[provider costs](#see-your-margin) for the providers you take: each is the
-list price, without the markup. A cost you saved before is left alone,
-unless it is exactly the list price: that one counts as the list's, and
-updating the plan from a later list changes it. It
-creates nothing else: set webhook endpoints under **Webhooks**.
+A price list is a set of rates built into Hardcount. There is one,
+`ai_models`: a price for each model and kind of token in the table below,
+by provider. One call makes a monthly plan from it, and you can make as
+many plans as you need. The call:
+
+- creates the plan with the list's prices. Each is the provider's public
+  list price plus the markup you set, if any. You can change any price
+  later;
+- uses your meter with the event name `tokens`, or creates it. Other plans
+  with prices on that meter do not change;
+- saves your [provider costs](#see-your-margin) for the providers you take:
+  each is the list price, without the markup. A cost you saved before is
+  left alone, unless it is exactly the list price: that one counts as the
+  list's, and updating the plan from a later list changes it.
 
 | Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |
 |---|---|---|
@@ -76,13 +78,13 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
     long prompt both match, and the one with the extra label wins
     ([how a price is picked](#how-hardcount-picks-the-price-for-an-event)).
     A plan without the long prices bills a long prompt at the short rate.
-  - A provider cost has no `context_tier`, so the recipe saves the price
+  - A provider cost has no `context_tier`, so the list saves the price
     for short prompts as the cost. Where Hardcount uses that cost, your
     margin on longer prompts reads too high
     ([see your margin](#see-your-margin)).
 - **The prices are Anthropic's list prices, plus your markup.** On Bedrock and Google Cloud,
   a regional endpoint costs you 10% more than global for Claude 4.5 and
-  later models; the recipe charges the same for both. Fast mode, US-only
+  later models; the list charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
 - **OpenAI's prices are from its pricing page on 2026-12-13, plus your
   markup.** Models the page no longer lists keep their last published
@@ -109,41 +111,40 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
 
 The plan gets every provider's prices unless you name the ones you want
 in `providers`: `["anthropic"]`, `["openai"]`, or both. With both, one
-customer on the plan can use both providers' models. A recipe applies once
-in each mode. To add the other provider's models later, tick it when you
+customer on the plan can use both providers' models. To add the other
+provider's models later, tick it when you
 [update the plan](#update-a-plan-from-the-list).
 
-Earlier releases had a recipe for each provider, `anthropic_style` and
-`openai_style`. If you applied one, `ai_models` counts as applied: applying
-it returns that install and creates nothing
-([upgrading](upgrades.md#migration-00288-one-recipe-for-anthropic-and-openai)).
-
-To see the recipes, and to apply one for OpenAI's models with your own
-plan name:
+On the dashboard, open **Pricing → Price lists** and click **New plan**.
+Through the API, see the lists, then make a plan for OpenAI's models at a
+30% markup:
 
 ```bash
-curl -s "$HARDCOUNT/v1/recipes" -H "Authorization: Bearer $HARDCOUNT_KEY" \
+curl -s "$HARDCOUNT/v1/price-lists" -H "Authorization: Bearer $HARDCOUNT_KEY" \
   | jq -c '[.data[] | {key, name, providers}]'
-curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
+curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"providers": ["openai"], "overrides": {"plan_name": "GPT API", "markup_percent": 30}}' \
-  | jq -c '{recipe_key, plans: .created_objects.plan_ids}'
+  -d '{"name": "GPT API", "code": "gpt_api", "markup_percent": 30, "providers": ["openai"]}' \
+  | jq -c '{id, code, price_list}'
 ```
 
-**You see:** the recipe and its providers, then the recipe you applied and
-its new plan:
+**You see:** the list and its providers, then the new plan:
 
 ```text
 [{"key":"ai_models","name":"AI models token pricing","providers":["anthropic","openai"]}]
-{"recipe_key":"ai_models","plans":["hc_pln_…"]}
+{"id":"hc_pln_…","code":"gpt_api","price_list":{"key":"ai_models","version":"2.1.0","markup_percent":"30","providers":["openai"]}}
 ```
 
-The overrides are `currency` (`USD`, `EUR` or `GBP`), `plan_name`,
-`plan_code` and `markup_percent`. A plan in EUR or GBP takes the list's USD
-figures as amounts in its own currency: a $3.00 list price is €3.00 on a EUR
-plan.
-
+- **`name` and `code` are required.** They follow the rules of
+  `POST /v1/plans`. A code another plan has is refused with `409`, and
+  nothing is made.
+- **`currency` is `USD`, `EUR` or `GBP`,** and `USD` when left out. A plan in
+  EUR or GBP takes the list's USD figures as amounts in its own currency: a
+  $3.00 list price is €3.00 on a EUR plan. Any other currency is refused
+  with `422`: create the plan and its prices by hand.
+- **`default_for_new_customers`** makes the plan the one new customers start
+  on.
 - **`markup_percent` raises every price by that percentage:** 30 makes a
   $1.00 list price $1.30. It is from 0 to 1000, and 0 when left out. Send
   a number or a string holding one, such as `30` or `"12.5"`. When the
@@ -152,23 +153,18 @@ plan.
 - **Hardcount does not round a marked-up price.** A markup that would give
   a price more than 12 decimal places is refused with 422, naming the
   price. A markup with at most two decimal places, such as `12.5` or
-  `7.25`, fits every price of the recipe.
-- **The markup counts only when the list writes the prices:** at install,
-  when you [update the plan](#update-a-plan-from-the-list) and when you
-  [make another plan](#another-plan-from-the-same-list). Between
-  those they are ordinary prices: you change one as any other. The install
-  record keeps the markup it was given, as `"30"`.
-- **Applying a recipe a second time returns the setup it made the first
-  time,** so the overrides count only on the first apply, the markup
-  included. A second apply with a markup or other value the first would
-  refuse is refused too.
+  `7.25`, fits every price of the list.
+- **The markup counts only when the list writes the prices:** when you make
+  the plan and when you [update it](#update-a-plan-from-the-list). Between
+  those they are ordinary prices: you change one as any other. The plan's
+  `price_list` keeps the markup, as `"30"`.
 
 ### Update a plan from the list
 
 A release can bring a new version of `ai_models`, with new models or new
-prices. A plan the recipe made keeps its prices until you update it. Its
+prices. A plan made from the list keeps its prices until you update it. Its
 page says which list made it, such as "Made from the price list “AI models
-token pricing”, version 2.0.0, at a 30% markup, for Anthropic."
+token pricing”, version 2.1.0, at a 30% markup, for Anthropic."
 
 1. On the plan's page, click **Update prices**. The dialog shows what the
    list in this release changes on the plan, at its markup and providers.
@@ -234,8 +230,8 @@ jq '{markup_percent, providers, fingerprint}' preview.json \
 you edited:
 
 ```text
-{"to":{"key":"ai_models","version":"2.0.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
-{"to":{"key":"ai_models","version":"2.0.0"},"markup_percent":"30"}
+{"to":{"key":"ai_models","version":"2.1.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
+{"to":{"key":"ai_models","version":"2.1.0"},"markup_percent":"30"}
 ```
 
 If anything the preview shows changed after it, such as a price or cost it
@@ -249,38 +245,17 @@ A second tier, or one customer on a negotiated rate, is another plan from
 the list at another markup. Say your customers are on the 30% plan, and Bob
 agreed to 20%:
 
-1. On **Pricing → Recipes**, click **New plan** on the list. The form is
-   the install's: type the plan's name and ID and a markup of 20, and
-   untick **OpenAI**. New customers get the plan only if you tick **New
-   customers get this plan**.
+1. On **Pricing → Price lists**, click **New plan**. Type the plan's name
+   and code and a markup of 20, and untick **OpenAI**. Leave **New
+   customers get this plan** unticked: it starts ticked only for your first
+   plan.
 2. Click **Create plan**. The new plan's page says "Made from the price list
-   “AI models token pricing”, version 2.0.0, at a 20% markup, for
+   “AI models token pricing”, version 2.1.0, at a 20% markup, for
    Anthropic." It updates from the list as the first plan does.
 3. On Bob's page, click **Move** and pick the new plan. His usage so far is
    billed at the old plan's prices, and the new plan bills from now.
 
-- **An ID another plan has is refused,** and nothing is made: type another.
-- **The plan saves the list's provider costs** as the install does, so a
-  plan with a provider the first plan did not take gets that provider's
-  costs too. A cost you changed stays as it is.
-
-Through the API, the list need not be installed:
-
-```bash
-curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/plans" \
-  -H "Authorization: Bearer $HARDCOUNT_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"overrides": {"plan_name": "AI API at 20%", "plan_code": "ai_api_20", "markup_percent": 20}, "providers": ["anthropic"]}' \
-  | jq -c '{code, used, price_list}'
-```
-
-**You see:**
-
-```text
-{"code":"ai_api_20","used":false,"price_list":{"key":"ai_models","version":"2.0.0","markup_percent":"20","providers":["anthropic"]}}
-```
-
-## Price a model a recipe does not cover
+## Price a model the list does not cover
 
 Add a price to the plan. It names the meter, the labels an event must carry
 (`dimension_match`), and the rate. It bills each unit at
@@ -333,7 +308,7 @@ not changed.
   the one with the most labels bills it. So nothing is counted twice.
 - **One price for each model and kind of token.** Kinds of token do not
   overlap, so with one price for each `{model, token_type}`, every event
-  fits exactly one price. This is what the recipes do.
+  fits exactly one price. This is what the price list does.
 - **A broad price and finer prices together.** A price for a whole model
   (`{"model": "my-model"}`) next to prices for each kind of token bills the
   kinds of token that have no price of their own. A price with no labels
@@ -436,14 +411,16 @@ the name exactly as LiteLLM sent it; the event's `model_raw` shows the same
 name. The name depends on the route: `anthropic/claude-opus-4-9` on the
 proxy's own routes, and `claude-opus-4-9` on a pass-through route such as
 `/anthropic/v1/messages`. Price each name your traffic shows, as in [Price
-a model a recipe does not cover](#price-a-model-a-recipe-does-not-cover),
+a model the list does not cover](#price-a-model-the-list-does-not-cover),
 with one price for each kind of token. This example adds the first name to
-the recipe's plan "AI API":
+the plan "Claude API" from the [first invoice](first-invoice.md) page.
+Put your own plan's name in its place, such as `LiteLLM` from the LiteLLM
+guide:
 
 ```bash
 # Your 100 newest plans. With more, add &offset=100 to look further.
 CLAUDE_PLAN_ID=$(curl -s "$HARDCOUNT/v1/plans?limit=100" -H "Authorization: Bearer $HARDCOUNT_KEY" \
-  | jq -r '.data[] | select(.name == "AI API") | .id')
+  | jq -r '.data[] | select(.name == "Claude API") | .id')
 jq -n --arg meter "$METER_ID" \
     '{meter_id: $meter, dimension_match: {model: "anthropic/claude-opus-4-9", token_type: "input"},
       unit_amount_cents: "0.0015"}' \
@@ -466,15 +443,16 @@ Each event keeps the name LiteLLM sent in `model_raw`, such as
 `vertex_ai/claude-opus-4-6@default`. That name depends on the route the
 call took, so check the `model_raw` values your usage shows and price each
 one. To charge a name another rate,
-add a price with one more label than the recipe's price for the model:
+add a price with one more label than the list's price for the model:
 `model_raw` beside its labels. The price with more labels wins. This
 example charges Claude Opus 4.6 input tokens sent under that name $5.50
-per million, on the recipe's plan "AI API":
+per million, on the plan "Claude API". Put your own plan's name in its
+place:
 
 ```bash
 # Your 100 newest plans. With more, add &offset=100 to look further.
 CLAUDE_PLAN_ID=$(curl -s "$HARDCOUNT/v1/plans?limit=100" -H "Authorization: Bearer $HARDCOUNT_KEY" \
-  | jq -r '.data[] | select(.name == "AI API") | .id')
+  | jq -r '.data[] | select(.name == "Claude API") | .id')
 jq -n --arg meter "$METER_ID" \
     '{meter_id: $meter,
       dimension_match: {model: "claude-opus-4.6", model_raw: "vertex_ai/claude-opus-4-6@default", token_type: "input"},
@@ -489,10 +467,10 @@ jq -n --arg meter "$METER_ID" \
 `effective` is `now`):
 `{"dimension_match":{"model":"claude-opus-4.6","model_raw":"vertex_ai/claude-opus-4-6@default","token_type":"input"},"effective":"next_period"}`
 
-- Keep `model` in the price. `{model_raw, token_type}` beside the recipe's
+- Keep `model` in the price. `{model_raw, token_type}` beside the list's
   `{model, token_type}` has as many labels, and both could take one event,
   so it is refused with 409 `price_conflict`.
-- A model with two prices by prompt length has a recipe price that names
+- A model with two prices by prompt length has a list price that names
   `context_tier`, so a price for one of its names needs four labels:
   `model`, `model_raw`, `context_tier` and `token_type`, one price for each
   tier. For an OpenAI model, name `prompt_up_to_272k` in the price for

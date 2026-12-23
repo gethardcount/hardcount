@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 
 // LoadError is what a page or card shows when its data didn't load. It must
 // never look like "nothing here": an empty list after a failed request told
-// operators they had no recipes, rates or prices when the request had failed.
+// operators they had no plans, rates or prices when the request had failed.
 //
 // Title names what didn't load; the sentence comes from lib/errorCopy (the
 // same words an error toast would use, except a 429, which says the load
@@ -25,7 +25,7 @@ export function LoadError({
   className,
   children,
 }: {
-  // Fills "Couldn't load {what}", e.g. "recipes", "this plan".
+  // Fills "Couldn't load {what}", e.g. "price lists", "this plan".
   what: string
   error: unknown
   onRetry?: () => void

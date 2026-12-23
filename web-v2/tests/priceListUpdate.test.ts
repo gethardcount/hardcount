@@ -28,9 +28,9 @@ test('an update that writes no line says so, and what the plan will follow when 
   assert.equal(recordSentence({ ...p, to: p.from, up_to_date: true }), '')
 })
 
-test('a plan made from a replaced list names that list, then the one that replaced it', () => {
-  const recipe = { key: 'ai_models', name: 'AI models token pricing', replaces: ['anthropic_style'] } as Parameters<typeof madeFromSentence>[1]
-  const list = { key: 'anthropic_style', version: '14.1.0', markup_percent: '30', providers: ['anthropic'] }
-  assert.equal(madeFromSentence(list, recipe), 'Made from the price list “anthropic_style”, version 14.1.0, at a 30% markup, for Anthropic. “AI models token pricing” replaced that list.')
-  assert.equal(madeFromSentence({ ...list, key: 'ai_models', version: '1.0.0' }, recipe), 'Made from the price list “AI models token pricing”, version 1.0.0, at a 30% markup, for Anthropic.')
+test('a plan names the list it was made from, by its key until the lists load', () => {
+  const list = { name: 'AI models token pricing' } as Parameters<typeof madeFromSentence>[1]
+  const from = { key: 'ai_models', version: '1.0.0', markup_percent: '30', providers: ['anthropic'] }
+  assert.equal(madeFromSentence(from, list), 'Made from the price list “AI models token pricing”, version 1.0.0, at a 30% markup, for Anthropic.')
+  assert.equal(madeFromSentence(from, undefined), 'Made from the price list “ai_models”, version 1.0.0, at a 30% markup, for Anthropic.')
 })

@@ -4,14 +4,14 @@ import { openedDialog } from './fixtures/dialog'
 import { createCustomer, createPlan, putOnPlan, tokensMeter, type Plan } from './fixtures/seed'
 
 // Setting up what you sell and how you collect, through the screen: a meter,
-// a plan and the plan's price; and a ready-made recipe, updating its plan
-// from the list, and another plan from the list.
+// a plan and the plan's price; and a plan from the built-in price list, then
+// its update from the list.
 // Each journey makes its own data, does the job on screen, then reads the API
 // and checks that the page shows what the API holds. One test per kind of
 // setup. The arithmetic behind the amounts is tested in Go.
 
-// This file's tests run in order, in one worker: a recipe installs once per
-// account, and the update test works on the plan the install test made.
+// This file's tests run in order, in one worker: two of them write the
+// account's provider costs.
 test.describe.configure({ mode: 'default' })
 
 // The API fields these journeys read, beyond the shared fixture's.
@@ -50,28 +50,10 @@ interface Preview {
   lines: { line_type: string; description: string; unit_amount_cents: number; amount_cents: number }[]
   totals: { currency: string; amount_cents: number }[]
 }
-interface RecipeInstance {
-  id: string
-  recipe_key: string
-  overrides: Record<string, unknown>
-  created_objects: { meter_ids?: string[]; price_ids?: string[]; plan_ids?: string[] }
-}
-interface RecipePrice { meter: string; provider: string; dimension_match: Record<string, string>; unit_amount_cents: string }
-interface RecipeListItem {
+interface PriceList {
   key: string
   name: string
-  overridable: { key: string; default?: unknown }[]
-  plans: { prices: RecipePrice[] }[]
-  instantiated?: RecipeInstance
-}
-interface RecipePreview {
-  objects: {
-    meters: { name: string; unit: string }[]
-    plans: {
-      code: string; name: string; currency: string
-      prices: RecipePrice[]
-    }[]
-  }
+  prices: { provider: string; dimension_match: Record<string, string>; unit_amount_cents: string }[]
 }
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -351,170 +333,101 @@ test('on a used plan a price counts from the next period unless from now is pick
   await expect(card(page, 'Usage prices (1)').getByTestId('plan-price-row')).toContainText('token_type')
 })
 
-test('install a recipe: the preview lists what it will create for the providers ticked at the markup typed, the install creates it once, and installing again changes nothing', async ({ page }) => {
-  const KEY = 'ai_models'
-  const listed = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === KEY)
-  expect(listed, `${KEY} is a bundled recipe`).toBeDefined()
-  const recipe = listed!
-  const dialog = page.getByRole('dialog', { name: recipe.name })
-  let instance: RecipeInstance
+test('make a plan from the price list: the form refuses a bad field, and the plan has the prices of the provider ticked at the markup typed', async ({ page }) => {
+  // The plan takes this meter, so no other spec can make it meanwhile.
+  const meter = await tokensMeter()
+  await createPlan()
+  const list = (await api<{ data: PriceList[] }>('GET', '/price-lists')).data.find(l => l.key === 'ai_models')!
+  const [name, code] = [`E2E AI ${uniq()}`, `e2e_ai_${uniq()}`]
+  await page.goto('/pricing?tab=price-lists')
+  // The card shows the list's name, never its internal key.
+  await expect(card(page, list.name).getByText('ai_models')).toHaveCount(0)
+  await card(page, list.name).getByRole('button', { name: 'New plan' }).click()
+  const dialog = await openedDialog(page, `New plan from ${list.name}`)
+  const create = dialog.getByRole('button', { name: 'Create plan' })
 
-  // A recipe installs once per workspace. On a re-run against the same
-  // database it is already installed, and only the checks after this
-  // block apply.
-  if (!recipe.instantiated) {
-    // The install reuses the meter, so no other spec can make it meanwhile.
-    await tokensMeter()
-    const id = uniq()
-    const planName = `E2E AI ${id}`
-    const planCode = `e2e_ai_${id}`
-    await page.goto('/pricing?tab=recipes')
-    // The card shows the recipe's name, never its internal key.
-    await expect(card(page, recipe.name).getByText(KEY)).toHaveCount(0)
-    await card(page, recipe.name).getByRole('button', { name: 'Configure' }).click()
-    await dialog.getByLabel('Plan name', { exact: true }).fill(planName)
-    await dialog.getByLabel('Plan ID', { exact: true }).fill(planCode)
-    await dialog.getByLabel('Markup (%)', { exact: true }).fill('25')
-    // Both providers start ticked. With none ticked nothing can be sent.
-    const providers = dialog.getByRole('group', { name: 'Providers' })
-    const anthropic = providers.getByRole('checkbox', { name: 'Anthropic' })
-    const openai = providers.getByRole('checkbox', { name: 'OpenAI' })
-    await expect(anthropic).toBeChecked()
-    await expect(openai).toBeChecked()
-    await anthropic.uncheck()
-    await openai.uncheck()
-    await expect(dialog.getByText('Tick at least one provider.', { exact: true })).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toBeDisabled()
-    await anthropic.check()
+  // Each bad field is named under its box, and nothing is sent.
+  const sent: string[] = []
+  page.on('request', r => { if (r.method() === 'POST' && /\/price-lists\//.test(r.url())) sent.push(r.url()) })
+  await dialog.getByLabel('Code', { exact: true }).fill('no spaces')
+  await dialog.getByLabel('Markup (%)', { exact: true }).fill('9,50')
+  await create.click()
+  await expect(dialog.getByText('Enter a plan name.', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Letters, numbers, hyphens and underscores only.', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Enter a number, such as 30 or 12.5.', { exact: true })).toBeVisible()
+  expect(sent).toEqual([])
 
-    // The preview lists what the API says the install will create, with
-    // the plan name and code just typed.
-    const previewing = apiCall(page, 'POST', new RegExp(`/recipes/${KEY}/preview$`))
-    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-    const previewRes = await previewing
-    expect(previewRes.ok()).toBe(true)
-    expect(previewRes.request().postDataJSON()).toMatchObject({ providers: ['anthropic'] })
-    const { objects } = (await previewRes.json()) as RecipePreview
-    expect(objects.plans.map(p => [p.name, p.code])).toEqual([[planName, planCode]])
-    const section = (label: string | RegExp) => field(dialog, label).getByRole('listitem')
-    await expect(section('Meters')).toHaveText(objects.meters.map(m => `· ${m.name} (${m.unit})`))
-    const labels = (m: Record<string, string>) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')
-    // Each price is its list price plus the 25% typed, for Anthropic's
-    // prices only. The server's own tests check the exact decimals; this
-    // checks the fields reach it.
-    const list = new Map(recipe.plans[0].prices.filter(p => p.provider === 'anthropic')
-      .map(p => [labels(p.dimension_match), Number(p.unit_amount_cents)]))
-    await expect(anthropic.locator('..')).toContainText(`${list.size} prices`)
-    expect(objects.plans[0].prices.length).toBe(list.size)
-    for (const p of objects.plans[0].prices) {
-      expect(Number(p.unit_amount_cents), labels(p.dimension_match)).toBeCloseTo(list.get(labels(p.dimension_match))! * 1.25, 14)
-    }
-    // A long list's label ends with how many it holds.
-    await expect(section(/^Prices\s*\(\d+\)$/)).toHaveText(objects.plans.flatMap(plan => plan.prices).map(p =>
-      new RegExp(`^· ${escapeRegExp(p.meter + (labels(p.dimension_match) ? ` (${labels(p.dimension_match)})` : ''))} — `)))
-    await expect(section('Plan')).toHaveText(objects.plans.map(p =>
-      `· ${p.name} — ${p.currency}`))
-    // A recipe creates only the catalog: no webhook endpoint (ADR-130 §15).
-    expect(Object.keys(objects).sort()).toEqual(['meters', 'plans'])
+  await dialog.getByLabel('Plan name', { exact: true }).fill(name)
+  await dialog.getByLabel('Code', { exact: true }).fill(code)
+  await dialog.getByLabel('Markup (%)', { exact: true }).fill('25')
+  // Every provider starts ticked. With none ticked nothing can be sent.
+  const providers = dialog.getByRole('group', { name: 'Providers' })
+  const anthropic = providers.getByRole('checkbox', { name: 'Anthropic' })
+  const openai = providers.getByRole('checkbox', { name: 'OpenAI' })
+  await expect(anthropic).toBeChecked()
+  await expect(openai).toBeChecked()
+  await anthropic.uncheck()
+  await openai.uncheck()
+  await expect(dialog.getByText('Tick at least one provider.', { exact: true })).toBeVisible()
+  await expect(create).toBeDisabled()
+  await anthropic.check()
+  // The account has a plan, so this one is not offered to new customers.
+  await expect(dialog.getByRole('checkbox', { name: 'New customers get this plan' })).not.toBeChecked()
 
-    // No spec makes a plan the default for new customers, so the install
-    // offers it ticked. Unticked here: a default would put every customer
-    // the other specs create on this plan.
-    const newCustomers = dialog.getByRole('checkbox', { name: 'New customers get this plan' })
-    await expect(newCustomers).toBeChecked()
-    await newCustomers.uncheck()
+  const creating = apiCall(page, 'POST', /\/price-lists\/ai_models\/plans$/)
+  await create.click()
+  const res = await creating
+  expect(res.status()).toBe(201)
+  expect(res.request().postDataJSON()).toEqual({
+    name, code, currency: 'USD', markup_percent: '25', providers: ['anthropic'], default_for_new_customers: false,
+  })
+  const planId = ((await res.json()) as PlanDetail).id
+  await expect(page).toHaveURL(new RegExp(`/plans/${planId}$`))
+  await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
 
-    // Install: the page lands on the new plan.
-    const installing = apiCall(page, 'POST', new RegExp(`/recipes/${KEY}/instantiate$`))
-    await dialog.getByRole('button', { name: 'Install recipe' }).click()
-    const installRes = await installing
-    expect(installRes.status()).toBe(201)
-    expect(installRes.request().postDataJSON()).toMatchObject({ default_for_new_customers: false, providers: ['anthropic'] })
-    instance = (await installRes.json()) as RecipeInstance
-    await expect(toasts(page).getByText(`Installed ${recipe.name}`, { exact: true })).toBeVisible()
-    const planId = instance.created_objects.plan_ids?.[0]
-    await expect(page).toHaveURL(new RegExp(`/plans/${planId}$`))
-    const plan = await api<PlanDetail>('GET', `/plans/${planId}`)
-    expect([plan.name, plan.code, [...new Set(plan.prices.map(p => p.meter_id))], plan.prices.map(p => p.id)])
-      .toEqual([planName, planCode, instance.created_objects.meter_ids, instance.created_objects.price_ids])
-    // The install wrote the prices the preview showed, and kept the markup.
-    const rate = (ps: { dimension_match: Record<string, string>; unit_amount_cents: string }[]) =>
-      Object.fromEntries(ps.map(p => [labels(p.dimension_match), p.unit_amount_cents]))
-    expect(rate(plan.prices)).toEqual(rate(objects.plans[0].prices))
-    expect(instance.overrides.markup_percent).toBe('25')
-    await expect(page.getByRole('heading', { level: 1, name: planName, exact: true })).toBeVisible()
-    const prices = card(page, `Usage prices (${plan.prices.length})`)
-    await expect(prices).toContainText(objects.meters[0].name)
-    // The install made only catalog objects.
-    expect(Object.keys(instance.created_objects).sort()).toEqual(['meter_ids', 'plan_ids', 'price_ids'])
-    // It also saved Anthropic's provider costs at the list's rates: the
-    // markup is on what customers pay, not on what you pay.
-    type Cost = { provider: string; model: string; token_type: string; unit_cost_cents: string }
-    const costs = await apiListAll<Cost>('/provider-costs')
-    const opusInput = recipe.plans[0].prices.find(p => p.provider === 'anthropic'
-      && p.dimension_match.model === 'claude-opus-4.5' && p.dimension_match.token_type === 'input')!
-    expect(costs.find(c => c.provider === 'anthropic' && c.model === 'claude-opus-4.5' && c.token_type === 'input')?.unit_cost_cents)
-      .toBe(opusInput.unit_amount_cents)
-    expect(costs.filter(c => c.provider === 'openai'), 'OpenAI was not taken').toEqual([])
-  } else {
-    instance = recipe.instantiated
+  // The plan has Anthropic's prices only, each 25% above the list, on the
+  // account's own meter. Go tests check the exact decimals.
+  const plan = await api<PlanDetail>('GET', `/plans/${planId}`)
+  const labels = (m: Record<string, string>) => Object.entries(m).sort().map(([k, v]) => `${k}=${v}`).join(', ')
+  const rates = new Map(list.prices.filter(p => p.provider === 'anthropic').map(p => [labels(p.dimension_match), Number(p.unit_amount_cents)]))
+  expect([plan.name, plan.code, plan.prices.length, [...new Set(plan.prices.map(p => p.meter_id))]]).toEqual([name, code, rates.size, [meter.id]])
+  for (const p of plan.prices) {
+    expect(Number(p.unit_amount_cents), labels(p.dimension_match)).toBeCloseTo(rates.get(labels(p.dimension_match))! * 1.25, 14)
   }
-  // An install records only the settings it was given; the rest kept
-  // their defaults.
-  const planName = String(instance.overrides.plan_name ?? recipe.overridable.find(o => o.key === 'plan_name')?.default)
+  await expect(card(page, `Usage prices (${plan.prices.length})`)).toBeVisible()
+  await expect(page.getByRole('main').locator('[data-slot="card"]').filter({ hasText: 'Made from the price list' }))
+    .toContainText(`Made from the price list “${list.name}”, version ${plan.price_list!.version}, at a 25% markup, for Anthropic.`)
 
-  // The recipe reads as installed, with the settings it was installed
-  // with, and cannot be installed again from the page.
-  await page.goto('/pricing?tab=recipes')
-  const installed = card(page, recipe.name)
-  await expect(installed.getByText('Installed', { exact: true })).toBeVisible()
-  // The settings are fixed once installed, so the card no longer offers them.
-  const n = recipe.overridable.length
-  await expect(installed.getByText(`${n} setting${n !== 1 ? 's' : ''} set at install`, { exact: true })).toBeVisible()
-  await installed.getByRole('button', { name: 'View' }).click()
-  await expect(dialog.getByText('Installed with these settings', { exact: true })).toBeVisible()
-  await expect(dialog.getByText("Set at install and fixed here. On the plan's page you can rename the plan and edit its prices. Its currency and plan ID cannot change.", { exact: true })).toBeVisible()
-  await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue(planName)
-  await expect(dialog.getByLabel('Plan name', { exact: true })).toBeDisabled()
-  await expect(dialog.getByLabel('Markup (%)', { exact: true })).toHaveValue(String(instance.overrides.markup_percent ?? '0'))
-  // The providers were chosen at install; they are not offered again, and
-  // no preview is offered, since one could list prices the plan lacks.
-  await expect(dialog.getByRole('group', { name: 'Providers' })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Already installed' })).toBeDisabled()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  // It also saved Anthropic's provider costs at the list's rates: the
+  // markup is on what customers pay, not on what you pay.
+  const costs = await apiListAll<{ provider: string; model: string; token_type: string; unit_cost_cents: string }>('/provider-costs')
+  const opusInput = list.prices.find(p => p.provider === 'anthropic'
+    && p.dimension_match.model === 'claude-opus-4.5' && p.dimension_match.token_type === 'input')!
+  expect(costs.find(c => c.provider === 'anthropic' && c.model === 'claude-opus-4.5' && c.token_type === 'input')?.unit_cost_cents)
+    .toBe(opusInput.unit_amount_cents)
 
-  // Installing again through the API returns the same install and makes
-  // nothing new, also with another markup (ADR-085).
-  const again = await api<RecipeInstance>('POST', `/recipes/${KEY}/instantiate`, { overrides: { markup_percent: 50 } })
-  expect([again.id, again.overrides.markup_percent]).toEqual([instance.id, instance.overrides.markup_percent])
-  const instances = (await api<{ data: RecipeInstance[] }>('GET', '/recipes/instances')).data
-  expect(instances.filter(i => i.recipe_key === KEY).map(i => i.id)).toEqual([instance.id])
-  // The list shows the newest plans first, so a plan the second install
-  // made would be on its first page; the install's own plan, made on an
-  // earlier run, may be older than that page and is read by its id.
-  const planIDs = instance.created_objects.plan_ids ?? []
-  const plans = (await api<{ data: PlanDetail[] }>('GET', '/plans')).data
-  expect(plans.filter(p => p.name === planName && !planIDs.includes(p.id))).toEqual([])
-  const own = await Promise.all(planIDs.map(id => api<PlanDetail>('GET', `/plans/${id}`)))
-  expect(own.map(p => p.name)).toEqual([planName])
-  const meters = (await api<{ data: Meter[] }>('GET', '/meters')).data
-  expect(meters.filter(m => m.event_name === 'tokens').map(m => m.id)).toEqual(instance.created_objects.meter_ids)
+  // A code another plan has is refused under its box.
+  await page.goto('/pricing?tab=price-lists')
+  await card(page, list.name).getByRole('button', { name: 'New plan' }).click()
+  await dialog.getByLabel('Plan name', { exact: true }).fill(name)
+  await dialog.getByLabel('Code', { exact: true }).fill(code)
+  await create.click()
+  await expect(dialog.getByText('Another plan has this code. Type another.', { exact: true })).toBeVisible()
 })
 
-// The plan the install above made is updated from the list on its page. Each
-// run moves the markup (30, then 35, then 30), so the update has rates to
-// change. A person's edited price and changed cost are left alone, with the
+// A plan made from the list at a 25% markup is updated on its page to 30%,
+// so the update has rates to change. A person's edited price and changed cost are left alone, with the
 // reason; a price typed to the list's rate follows the list again.
-test('update the installed plan from its price list: the dialog lists what changes and what stays and why, previews again when the plan moved, and the update writes what it showed', async ({ page }) => {
-  const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
-  const planId = recipe.instantiated?.created_objects.plan_ids?.[0]
-  expect(planId, 'the install test above installed ai_models').toBeDefined()
+test('update a plan from its price list: the dialog lists what changes and what stays and why, previews again when the plan moved, and the update writes what it showed', async ({ page }) => {
+  await tokensMeter()
+  const { id: planId } = await api<PlanDetail>('POST', '/price-lists/ai_models/plans', {
+    name: `E2E list update ${uniq()}`, code: `e2e_list_update_${uniq()}`, markup_percent: 25, providers: ['anthropic'],
+  })
   // A subscriber makes the plan used, so the dialog asks when the update counts.
-  await putOnPlan((await createCustomer()).id, planId!)
+  await putOnPlan((await createCustomer()).id, planId)
   const before = await api<PlanDetail>('GET', `/plans/${planId}`)
   const list = before.price_list!
-  const markup = list.markup_percent === '30' ? '35' : '30'
+  const markup = '30'
   const edited = before.prices.find(p =>
     Object.keys(p.dimension_match).length === 2 && p.dimension_match.model === 'claude-opus-4.5' && p.dimension_match.token_type === 'output')!
   const haikuIn = { provider: 'anthropic', model: 'claude-haiku-4.5', token_type: 'input' }
@@ -528,7 +441,7 @@ test('update the installed plan from its price list: the dialog lists what chang
   // The plan's page names the list, version, markup and providers.
   await page.goto(`/plans/${planId}`)
   const listCard = page.getByRole('main').locator('[data-slot="card"]').filter({ hasText: 'Made from the price list' })
-  await expect(listCard).toContainText(`Made from the price list “${recipe.name}”, version ${list.version}, at a ${list.markup_percent}% markup, for Anthropic.`)
+  await expect(listCard).toContainText(`version ${list.version}, at a 25% markup, for Anthropic.`)
   await listCard.getByRole('button', { name: 'Update prices' }).click()
   const dialog = await openedDialog(page, 'Update prices from the price list')
 
@@ -586,81 +499,6 @@ test('update the installed plan from its price list: the dialog lists what chang
   await expect(dialog).toBeHidden()
   expect(updates.map(r => r.status())).toEqual([409, 200, 200])
   expect((await api<UpdatePreview>('POST', `/plans/${planId}/update-prices/preview`, {})).up_to_date).toBe(true)
-})
-
-// Another plan from the installed list, for one customer at another markup.
-// The form is the install's, with no name or ID and "New customers get this
-// plan" unticked, and the new plan's page names the list at its markup. Its
-// prices at that markup are checked in Go.
-test('make another plan from the installed list at another markup: the new plan names the list and is up to date with it', async ({ page }) => {
-  const recipe = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
-  expect(recipe.instantiated, 'the install test above installed ai_models').toBeTruthy()
-  const [name, code] = [`E2E Bob ${uniq()}`, `e2e_bob_${uniq()}`]
-  await page.goto('/pricing?tab=recipes')
-  await card(page, recipe.name).getByRole('button', { name: 'New plan' }).click()
-  const dialog = await openedDialog(page, `New plan from ${recipe.name}`)
-  const create = dialog.getByRole('button', { name: 'Create plan' })
-  await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue('')
-  await expect(dialog.getByLabel('Plan ID', { exact: true })).toHaveValue('')
-  await expect(dialog.getByRole('checkbox', { name: 'New customers get this plan' })).not.toBeChecked()
-  await expect(create).toBeDisabled()
-  await dialog.getByLabel('Plan name', { exact: true }).fill(name)
-  // An ID in the wrong form is named under its box, before anything is sent.
-  await dialog.getByLabel('Plan ID', { exact: true }).fill('bob-20')
-  await expect(dialog.getByText('Use lowercase letters, numbers and underscores, starting with a letter.', { exact: true })).toBeVisible()
-  await expect(create).toBeDisabled()
-  await dialog.getByLabel('Plan ID', { exact: true }).fill(code)
-  await dialog.getByLabel('Markup (%)', { exact: true }).fill('20')
-  await dialog.getByRole('group', { name: 'Providers' }).getByRole('checkbox', { name: 'OpenAI' }).uncheck()
-
-  const creating = apiCall(page, 'POST', /\/recipes\/ai_models\/plans$/)
-  await create.click()
-  const res = await creating
-  expect(res.status()).toBe(201)
-  expect(res.request().postDataJSON()).toEqual({
-    overrides: { plan_name: name, plan_code: code, markup_percent: '20' },
-    providers: ['anthropic'],
-    default_for_new_customers: false,
-  })
-  const plan = (await res.json()) as PlanDetail
-  await expect(page).toHaveURL(new RegExp(`/plans/${plan.id}$`))
-  await expect(page.getByRole('main').locator('[data-slot="card"]').filter({ hasText: 'Made from the price list' }))
-    .toContainText(`Made from the price list “${recipe.name}”, version ${plan.price_list!.version}, at a 20% markup, for Anthropic.`)
-  expect((await api<UpdatePreview>('POST', `/plans/${plan.id}/update-prices/preview`, {})).up_to_date).toBe(true)
-})
-
-// An account that installed anthropic_style or openai_style, the two lists
-// ai_models replaced, has its install record under the old key. The API
-// lists ai_models with that record in `instantiated` (the server's tests
-// check that with real rows; this spec cannot write them), so the page
-// shows the list installed, with the settings the old install was given;
-// one it was not given shows empty, since it took the old list's default.
-// It offers no install and no preview.
-test('a recipe installed under the key of one it replaced reads as installed', async ({ page }) => {
-  const old = {
-    id: 'hc_rec_e2e_retired', recipe_key: 'anthropic_style', recipe_version: '11.0.0',
-    overrides: { plan_name: 'Claude API', markup_percent: '30' },
-    created_objects: { meter_ids: [], plan_ids: [], price_ids: [] }, created_at: '2026-10-05T10:00:00Z',
-  }
-  await page.route(url => url.pathname === '/v1/recipes', async route => {
-    const res = await route.fetch()
-    const body = (await res.json()) as { data: RecipeListItem[] }
-    for (const r of body.data) if (r.key === 'ai_models') r.instantiated = old
-    await route.fulfill({ response: res, json: body })
-  })
-  await page.goto('/pricing?tab=recipes')
-  const listed = (await api<{ data: RecipeListItem[] }>('GET', '/recipes')).data.find(r => r.key === 'ai_models')!
-  const installed = card(page, listed.name)
-  await expect(installed.getByText('Installed', { exact: true })).toBeVisible()
-  await installed.getByRole('button', { name: 'View' }).click()
-  const dialog = page.getByRole('dialog', { name: listed.name })
-  await expect(dialog.getByLabel('Plan name', { exact: true })).toHaveValue('Claude API')
-  await expect(dialog.getByLabel('Markup (%)', { exact: true })).toHaveValue('30')
-  await expect(dialog.getByLabel('Plan ID', { exact: true })).toHaveValue('')
-  await expect(dialog.getByText("Installed from an earlier release's recipe, which this one replaced.", { exact: false })).toBeVisible()
-  await expect(dialog.getByRole('group', { name: 'Providers' })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Already installed' })).toBeDisabled()
 })
 
 // A plan priced per model and token type reads as a rate card: one row per

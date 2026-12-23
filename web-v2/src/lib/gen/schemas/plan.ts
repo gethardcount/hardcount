@@ -51,7 +51,7 @@ export interface Plan {
      * Whether a customer created with no `plan_id` starts on this
      * plan. At most one plan per account and mode has it, and only
      * an active one. Set it with `PATCH /v1/plans/{id}` or when you
-     * install a recipe.
+     * make a plan from a price list.
      */
   default_for_new_customers: boolean;
   /**

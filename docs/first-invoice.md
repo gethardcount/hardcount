@@ -49,30 +49,31 @@ variable into the JSON for you.
 
 | Word | Meaning |
 |---|---|
-| Recipe | A ready-made pricing setup that Hardcount creates in one call. |
+| Price list | The rates of AI models, built into Hardcount. One call makes a plan from it. |
 | Meter | Adds up the quantities of the usage events that carry one event name, here `tokens`. A plan's prices read from it. |
 | Plan | What you sell: a currency and a price for each kind of usage, billed each month. |
 | Customer | A person or company you bill. Its external ID is your own ID for it, such as the user ID in your database. |
 | Subscription | The record of a customer's plan. Its billing months end on the 1st. |
 | Usage event | One "this customer used this much" record that your app sends. |
-| Idempotency key | A unique ID for one usage event. If you send the same event again with the same key, Hardcount counts it once. |
+| Idempotency key | A unique string that makes a request safe to repeat. Step 1 sends one as a header, so a repeat returns the same plan. Each usage event carries its own, so an event you send again counts once. |
 
 ## Steps
 
-1. **Load ready-made prices for Claude tokens.** One call applies the
-   `ai_models` recipe with Anthropic's prices. It creates a meter named Tokens, which adds up
-   usage events named `tokens`, and a monthly plan named "AI API". The plan
-   has a price for each Claude model and each kind of
-   token. The prices start at Anthropic's public list
-   prices. If the recipe is already there (for example, from the demo),
-   the call returns the same setup again.
+1. **Make a plan with ready-made prices for Claude tokens.** One call makes
+   it from the built-in price list, with a price for each Claude model and
+   each kind of token, at Anthropic's public list prices. It also creates a
+   meter named Tokens, which adds up usage events named `tokens`. The
+   `Idempotency-Key` makes the call safe to repeat: for 24 hours, the same
+   call returns the same plan and makes no other. After that, it prints
+   `null`, because the plan exists: [use that plan](#if-something-goes-wrong).
 
    <!-- docs-run: command -->
    ```bash
-   PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
+   PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
      -H "Authorization: Bearer $HARDCOUNT_KEY" \
      -H "Content-Type: application/json" \
-     -d '{"providers": ["anthropic"]}' | jq -r '.created_objects.plan_ids[0]')
+     -H "Idempotency-Key: first-invoice-plan" \
+     -d '{"name": "Claude API", "code": "claude_api", "providers": ["anthropic"]}' | jq -r '.id')
    echo "$PLAN_ID"
    ```
 
@@ -346,6 +347,7 @@ variable into the JSON for you.
 | What you see | What to do |
 |---|---|
 | A step prints `null` | The request failed. Run the same command without the last `jq` part to see the error message. |
+| Step 1 prints `null`, and without `jq` the error is `plan code "claude_api" already exists` | You ran this page more than a day ago, and the plan is still there. Use it: in the dashboard, open **Pricing**, then Claude API. Copy the ID from the page's address and run `PLAN_ID=hc_pln_…` with it. Then go on to step 2. |
 | `external_customer_id is required` in step 4a, or `payload.user is required` in step 4b | `CUSTOMER_REF` is not set. A variable lasts only as long as its terminal. Run the page again from the top in one terminal, with `acme-2` in place of `acme-1` in step 2. |
 | `customer "acme-1" not found` in step 4a or 4b | Step 2 did not run. Hardcount refuses usage for a customer it does not know. Run steps 2 and 3, then step 4 again. |
 | `customer with external_id "acme-1" already exists` | You ran this page before. In step 2, change `acme-1` to `acme-2`, then run steps 2 to 8 again. |

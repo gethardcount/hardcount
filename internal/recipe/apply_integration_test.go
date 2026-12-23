@@ -16,6 +16,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
+// anthropicPlan makes a plan with the list's Anthropic prices.
+var anthropicPlan = CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: []string{"anthropic"}}
+
 // tokenKey names a price or cost of the list by model and token type.
 type tokenKey struct{ model, tokenType string }
 
@@ -25,9 +28,8 @@ type tokenKey struct{ model, tokenType string }
 func olderList(cur domain.Recipe, halved []tokenKey) domain.Recipe {
 	old := cur
 	old.Version = "0.9.0"
-	plan := cur.Plans[0]
-	plan.Prices = nil
-	for _, p := range cur.Plans[0].Prices {
+	old.Prices = nil
+	for _, p := range cur.Prices {
 		k := tokenKey{p.DimensionMatch["model"], p.DimensionMatch["token_type"]}
 		if p.Provider != "anthropic" || k == (tokenKey{"claude-sonnet-4.5", "cache_read"}) {
 			continue
@@ -35,21 +37,20 @@ func olderList(cur domain.Recipe, halved []tokenKey) domain.Recipe {
 		if slices.Contains(halved, k) {
 			p.UnitAmountCents = p.UnitAmountCents.Div(decimal.NewFromInt(2))
 		}
-		plan.Prices = append(plan.Prices, p)
+		old.Prices = append(old.Prices, p)
 	}
-	plan.Prices = append(plan.Prices, domain.RecipePrice{
+	old.Prices = append(old.Prices, domain.RecipePrice{
 		Meter: "tokens", Provider: "anthropic",
 		DimensionMatch: map[string]string{"model": "claude-retired-1", "token_type": "input"},
 		PriceShape:     domain.PriceShape{UnitAmountCents: decimal.RequireFromString("0.0001")},
 	})
-	old.Plans = []domain.RecipePlan{plan}
 	return old
 }
 
 // listRate is the current list's rate for an Anthropic model and token type.
 func listRate(t *testing.T, cur domain.Recipe, k tokenKey) decimal.Decimal {
 	t.Helper()
-	for _, p := range cur.Plans[0].Prices {
+	for _, p := range cur.Prices {
 		if p.Provider == "anthropic" && len(p.DimensionMatch) == 2 && p.DimensionMatch["model"] == k.model && p.DimensionMatch["token_type"] == k.tokenType {
 			return p.UnitAmountCents
 		}
@@ -119,7 +120,7 @@ func costKindsOf(lines []CostLine) []string {
 	return out
 }
 
-// A plan installed from an older version of the list, then changed by a
+// A plan made from an older version of the list, then changed by a
 // person, is updated to the current list. The preview names every
 // difference, the update makes exactly those, and what the person set
 // stays: an edited price and a changed cost.
@@ -141,11 +142,11 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 	)
 	old := olderList(cur, []tokenKey{opusIn, opusOut, sonnetIn, haikuIn, haikuOut})
 	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.Recipe{"ai_models": old}}, f.pricingSvc, f.costs)
-	inst, err := oldSvc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{Providers: []string{"anthropic"}})
+	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
-		t.Fatalf("install the older list: %v", err)
+		t.Fatalf("make a plan from the older list: %v", err)
 	}
-	planID := inst.CreatedObjects.PlanIDs[0]
+	planID := made.ID
 	_, ids := planRates(t, f, ctx, tenantID, planID)
 	checkPriceList(t, f, ctx, tenantID, planID, "0.9.0")
 
@@ -292,11 +293,11 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "update refused")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	d := decimal.RequireFromString
-	inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{Providers: []string{"anthropic"}})
+	made, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	planID := inst.CreatedObjects.PlanIDs[0]
+	planID := made.ID
 	_, ids := planRates(t, f, ctx, tenantID, planID)
 	thirty := d("30")
 	opts := UpdateOptions{MarkupPercent: &thirty}
@@ -323,7 +324,7 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 
 	// Each case puts the opus-4.5 output cost where the update would write
 	// it, previews, then has a person change it after the update read the
-	// costs. Raw SQL sets the cost: an older list's install reaches the
+	// costs. Raw SQL sets the cost: a plan made from an older list reaches the
 	// same state (TestApplyUpdate_FromAnOlderList).
 	registry, err := Load()
 	if err != nil {
@@ -396,26 +397,26 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 }
 
 // An update that changes no price or cost still records the list version:
-// here a plan anthropic_style made takes ai_models. It writes the record
-// and the plan's audit row, and no price.
+// here a plan an old release made from anthropic_style (migration 00324)
+// takes the list's version. It writes the record and the plan's audit row,
+// and no price.
 func TestApplyUpdate_RecordOnly(t *testing.T) {
 	f := newRecipeFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update the record only")
 	ctx := postgres.WithLivemode(context.Background(), false)
-	inst, err := f.svc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{Providers: []string{"anthropic"}})
+	made, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	planID := inst.CreatedObjects.PlanIDs[0]
+	planID := made.ID
 	logger := audit.NewLogger(f.db)
-	f.svc.SetAuditLogger(logger) // after the install: only the update's rows count
-	// Raw SQL: the record of a plan anthropic_style made (the 00288
-	// backfill), which no install makes now.
+	f.svc.SetAuditLogger(logger) // after the create: only the update's rows count
+	// Raw SQL: no request makes a record with an old list's version now.
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE recipe_plans SET recipe_key = 'anthropic_style', recipe_version = '11.0.0' WHERE plan_id = $1`, planID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE plan_price_lists SET list_version = '11.0.0' WHERE plan_id = $1`, planID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -455,8 +456,8 @@ func TestApplyUpdate_RecordOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !now.UpToDate || now.From.Key != "ai_models" {
-		t.Errorf("preview after the update = from %v, up to date %v; want ai_models, up to date", now.From, now.UpToDate)
+	if !now.UpToDate || now.From.Version != p.To.Version {
+		t.Errorf("preview after the update = from %v, up to date %v; want %s, up to date", now.From, now.UpToDate, p.To.Version)
 	}
 }
 
@@ -474,11 +475,11 @@ func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
 	cur, _ := current.Get("ai_models")
 	old := olderList(cur, []tokenKey{{"claude-opus-4.5", "input"}, {"claude-haiku-4.5", "output"}})
 	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.Recipe{"ai_models": old}}, f.pricingSvc, f.costs)
-	inst, err := oldSvc.Instantiate(ctx, tenantID, "ai_models", nil, InstantiateOptions{Providers: []string{"anthropic"}})
+	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	planID := inst.CreatedObjects.PlanIDs[0]
+	planID := made.ID
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		t.Fatal(err)

@@ -26,11 +26,12 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldSvc := NewService(f.db, f.store, old, f.pricingSvc, f.costs)
-	inst, err := oldSvc.Instantiate(ctx, tenantID, "ai_models", map[string]any{"markup_percent": jsonNumber("30")}, InstantiateOptions{Providers: []string{"openai"}})
+	thirty := decimal.NewFromInt(30)
+	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", CreatePlanInput{Name: "AI API", Code: "ai_api_pro", MarkupPercent: &thirty, Providers: []string{"openai"}})
 	if err != nil {
-		t.Fatalf("install list 1.0.0: %v", err)
+		t.Fatalf("make a plan from list 1.0.0: %v", err)
 	}
-	planID := inst.CreatedObjects.PlanIDs[0]
+	planID := made.ID
 
 	current, err := Load()
 	if err != nil {
@@ -41,8 +42,8 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.From.Version != "1.0.0" || p.To.Version != "2.0.0" {
-		t.Errorf("preview from %v to %v, want 1.0.0 to 2.0.0", p.From, p.To)
+	if p.From.Version != "1.0.0" || p.To.Version != "2.1.0" {
+		t.Errorf("preview from %v to %v, want 1.0.0 to 2.1.0", p.From, p.To)
 	}
 	adds, long, rates := 0, 0, []string{}
 	for _, l := range p.Prices.Changes {

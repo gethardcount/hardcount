@@ -65,31 +65,18 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	ctx := baseCtx
 	authCtx := auth.WithTenantID(baseCtx, tenantID)
 
-	// 1. Install the ai_models list's anthropic prices → one `tokens` meter,
+	// 1. Make a plan from the ai_models list's anthropic prices → one `tokens` meter,
 	//    the per-{model, token_type} prices, and the ai_api_pro plan.
 	registry, err := recipe.Load()
 	if err != nil {
 		t.Fatalf("load recipe registry: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc, usageStore)
-	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: []string{"anthropic"}}); err != nil {
-		t.Fatalf("instantiate ai_models: %v", err)
-	}
-
-	// Find the recipe's plan (default code ai_api_pro).
-	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)
+	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(), registry, pricingSvc, usageStore)
+	made, err := recipeSvc.CreatePlan(ctx, tenantID, "ai_models", recipe.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: []string{"anthropic"}})
 	if err != nil {
-		t.Fatalf("list plans: %v", err)
+		t.Fatalf("make a plan from ai_models: %v", err)
 	}
-	var plan domain.Plan
-	for _, p := range plans {
-		if p.Code == "ai_api_pro" {
-			plan = p
-		}
-	}
-	if plan.ID == "" {
-		t.Fatal("recipe did not create the ai_api_pro plan")
-	}
+	plan := made.Plan
 
 	// 2. Customer + subscription on the recipe plan, over an ELAPSED period in
 	//    the past (so RunCycle bills it and event timestamps aren't future).

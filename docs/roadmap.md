@@ -51,7 +51,7 @@ In this order:
    ([how](ops/runbook/litellm-spend-gap.md)).
 4. **A price that follows your own provider cost, for any model.** Today a
    markup counts only when a price list writes the prices, for Anthropic's
-   and OpenAI's models ([how](ai-pricing.md#ready-made-recipes)).
+   and OpenAI's models ([how](ai-pricing.md#price-lists)).
 5. **Billed or not, on each usage event.** The Usage page shows whether an
    invoice billed each event and, if not, why, with a filter. Hardcount records
    it when it invoices the period, so it says what the invoice did. Today
@@ -141,7 +141,7 @@ December 2026, v0.13.0 (see the [changelog](../CHANGELOG.md)):
 - **Usage invoices are paid from prepaid credit only, and the tax is on the credit purchase** ([upgrade notes](upgrades.md#upgrade-to-v0130)).
 - **Customers buy credit on their credit page,** which shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)).
 - **A gate your gateway asks before each call,** and a LiteLLM plugin that asks it and refuses a customer whose credit has run out ([how](stop-usage-when-credit-runs-out.md)).
-- **Prices at your markup over the Anthropic and OpenAI price lists,** updated from the list on the plan's page ([how](ai-pricing.md#ready-made-recipes)).
+- **Prices at your markup over the Anthropic and OpenAI price lists,** updated from the list on the plan's page ([how](ai-pricing.md#price-lists)).
 - **The low-credit warning counts usage not yet invoiced** ([events](api/webhook-events.md)).
 - **Usage that no price bills,** listed on Home and reported by the `usage.unpriced` webhook.
 - **A customer has one plan, which bills its usage at the end of each calendar month.** What only a general subscription product needs is removed: base fees, yearly plans, scheduled plan changes and cancels, customer price overrides, graduated and package prices, automatic payment retries, write-offs and hand-made credit notes.

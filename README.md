@@ -181,7 +181,7 @@ For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENG
 - **Revenue recognition or accounting reports.** Export the data to your own warehouse.
 - **Quotes or multi-phase contracts** for sales-led deals.
 
-**Before you start,** read what the [ready-made price lists leave out](docs/ai-pricing.md#ready-made-recipes), what Hardcount [does not do when credit runs low](docs/guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out), and [which invoices it emails](docs/concepts/payments.md#usage-invoices).
+**Before you start,** read what the [ready-made price lists leave out](docs/ai-pricing.md#price-lists), what Hardcount [does not do when credit runs low](docs/guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out), and [which invoices it emails](docs/concepts/payments.md#usage-invoices).
 
 [How it compares](docs/comparison.md) with LiteLLM alone, Flexprice, Lago, OpenMeter and Stripe's token billing, and where they are ahead.
 

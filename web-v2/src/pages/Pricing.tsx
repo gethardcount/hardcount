@@ -37,12 +37,12 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton'
 import { Plus, Loader2, Package, Gauge } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 import { ProviderCostsTab } from '@/components/ProviderCostsTab'
-import { RecipesTab } from '@/components/RecipesTab'
+import { PriceListsTab } from '@/components/PriceListsTab'
 
 // The Pricing tabs, in ?tab= (Plans has none). Setting prices, recording what
-// providers charge and installing a recipe are one step of setting up, so
+// providers charge and making a plan from a price list are one step of setting up, so
 // they share this page.
-const PRICING_TABS = ['plans', 'meters', 'provider-costs', 'recipes'] as const
+const PRICING_TABS = ['plans', 'meters', 'provider-costs', 'price-lists'] as const
 type PricingTab = (typeof PRICING_TABS)[number]
 
 export default function PricingPage() {
@@ -93,8 +93,8 @@ export default function PricingPage() {
           </p>
           {tab === 'plans' && (
             <p className="text-sm text-muted-foreground mt-2">
-              New here? Start with a plan, or install a{' '}
-              <Link to="/pricing?tab=recipes" className="text-primary hover:underline">ready-made recipe</Link>.
+              New here? Start with a plan, or make one from a{' '}
+              <Link to="/pricing?tab=price-lists" className="text-primary hover:underline">built-in price list</Link>.
             </p>
           )}
           {(tab === 'plans' || tab === 'meters') && (
@@ -123,7 +123,7 @@ export default function PricingPage() {
           <TabsTrigger value="plans">Plans{showCounts ? ` (${plans.length})` : ''}</TabsTrigger>
           <TabsTrigger value="meters">Meters{showCounts ? ` (${meters.length})` : ''}</TabsTrigger>
           <TabsTrigger value="provider-costs">Provider costs</TabsTrigger>
-          <TabsTrigger value="recipes">Recipes</TabsTrigger>
+          <TabsTrigger value="price-lists">Price lists</TabsTrigger>
         </TabsList>
         </div>
 
@@ -265,8 +265,8 @@ export default function PricingPage() {
         <TabsContent value="provider-costs">
           <ProviderCostsTab />
         </TabsContent>
-        <TabsContent value="recipes">
-          <RecipesTab />
+        <TabsContent value="price-lists">
+          <PriceListsTab />
         </TabsContent>
       </Tabs>
 

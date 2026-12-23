@@ -209,6 +209,7 @@ export const DEFAULT_RESOURCE_TYPES = [
   // /filters — these only matter as the empty-log fallback.) Historical rows
   // from the retired catch-all used the hyphenated 'provider-cost'; the
   // snake_case form is the one every writer emits now.
+  // 'recipe': only on rows from releases that installed price lists as recipes.
   'provider_cost', 'recipe', 'tenant', 'user',
   // 'setting' — tenant settings saves (tenant/settings.go).
   'setting',

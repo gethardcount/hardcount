@@ -11,23 +11,16 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { RecipePrice } from './recipePrice';
 
 /**
- * A plan a recipe creates, with its usage prices. An install always
- * creates a new plan.
+ * A meter of a price list. Making a plan from the list creates it, or
+ * uses yours when you have one with the same `event_name`.
  */
-export interface RecipePlan {
-  /**
-     * The plan's code. When a plan with this code exists, the install
-     * gives the new plan the first free code with `_2`, `_3` and so
-     * on added.
-     */
-  code: string;
-  /** The plan's name. */
+export interface PriceListMeter {
+  /** The `event_name` usage events send for the meter. */
+  event_name: string;
+  /** The meter's display name. */
   name: string;
-  /** The plan's currency, such as `USD`. */
-  currency: string;
-  /** The plan's usage prices. Each takes the plan's currency. */
-  prices: RecipePrice[];
+  /** The unit of the quantity, such as `tokens`. */
+  unit: string;
 }

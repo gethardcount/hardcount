@@ -723,8 +723,8 @@ test("a EUR-plan customer's credit balance reads in euros", async ({ page }) => 
 test("Margin shows no margin without a provider cost, and each model's margin with one", async ({ page }) => {
   // The card used to read "Provider cost $0.0000" here instead of a dash.
   // The "not configured" sentence is for an account with no provider cost
-  // at all. This account has some: installing the price list saves them,
-  // and the recipe spec installs it here. So the card gets the server's
+  // at all. This account has some: making a plan from the price list
+  // saves them, and account-setup.spec.ts makes one here. So the card gets the server's
   // answer with cost_rates_configured false, as for such an account.
   const { customer } = await subscribedCustomer()
   await page.route(url => url.pathname === `/v1/customers/${customer.id}/margin`, async route => {
@@ -999,7 +999,7 @@ test('a new account: Home welcomes the operator with the setup list open, in ord
     /^Sell a customer credit/,
     /^Send usage from your gateway/,
   ])
-  await expect(list.getByRole('link', { name: 'Start from a recipe' })).toHaveAttribute('href', '/pricing?tab=recipes')
+  await expect(list.getByRole('link', { name: 'Start from a price list' })).toHaveAttribute('href', '/pricing?tab=price-lists')
   await expect(list.getByRole('link', { name: 'Set them yourself' })).toHaveAttribute('href', '/pricing')
   await expect(list.getByRole('link', { name: 'add a webhook endpoint' })).toHaveAttribute('href', '/webhooks')
 
