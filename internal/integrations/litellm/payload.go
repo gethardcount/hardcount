@@ -1,9 +1,7 @@
-// Package litellm adapts LiteLLM Proxy's StandardLoggingPayload to
-// Hardcount usage events. LiteLLM is the de-facto AI-API gateway for
-// self-hosted LLM stacks (Anthropic / OpenAI / Bedrock / etc.) — this
-// adapter is the wedge integration: drop a `generic_api` callback in
-// LiteLLM, get per-call token + cost tracking in Hardcount out of the
-// box. See docs/integrations/litellm.md.
+// Package litellm turns the call log of a LiteLLM Proxy, a gateway in front
+// of LLM providers, into Hardcount usage events. The proxy posts each batch
+// of calls to this package's endpoint through its generic_api callback. See
+// docs/integrations/litellm.md.
 package litellm
 
 import (
@@ -12,164 +10,104 @@ import (
 	"strings"
 )
 
-// StandardLoggingPayload mirrors LiteLLM Proxy's per-call log shape:
-// https://docs.litellm.ai/docs/proxy/logging_spec
-//
-// We deliberately accept the LiteLLM wire shape as-is rather than
-// reshape it on the partner side. Operator just configures LiteLLM's
-// generic_api callback at this endpoint with a Hardcount API key, and
-// every completion lands in Hardcount without any glue code.
-//
-// Fields are a deliberate subset of LiteLLM's spec — only what the
-// adapter actually consumes. LiteLLM's payload carries many more
-// fields (prompts, responses, raw API params, etc.); accepting them
-// in the wire shape but only using a subset keeps forward-compat
-// when LiteLLM adds new fields.
+// StandardLoggingPayload is LiteLLM's log record of one call, with only the
+// fields Hardcount reads (https://docs.litellm.ai/docs/proxy/logging_spec).
+// Unknown fields are ignored, so a new LiteLLM version that adds one still
+// works.
 type StandardLoggingPayload struct {
-	// ID is LiteLLM's per-call identifier. Used as the idempotency
-	// key prefix on every usage event derived from this payload.
-	// Replays with the same id are silently deduped by the usage
-	// store's UNIQUE (tenant_id, livemode, idempotency_key) — the
-	// dedup scope is tenant-wide, so the mapper suffixes this id
-	// with the token type to keep sibling events distinct.
+	// ID is LiteLLM's id for the call. Each event's idempotency key starts
+	// with it (keyPrefix), so a record sent again is not billed again.
 	ID string `json:"id"`
 
-	// CallType is LiteLLM's name for the operation: the proxy route type
-	// ("acompletion", "anthropic_messages", "aresponses", ...) or the SDK
-	// function name. A record bills on its token counts unless its call type
-	// is on the skip list (nonTokenCallTypes: images, audio, moderation,
-	// ...). A skipped record that carries tokens is logged and counted.
+	// CallType is LiteLLM's name for the operation, such as "acompletion" or
+	// "anthropic_messages". A type in nonTokenCallTypes is not billed.
 	CallType string `json:"call_type"`
 
-	// Model is the resolved model name LiteLLM dispatched to
-	// (e.g. "claude-3-5-sonnet-20241022", "gpt-4o-2024-08-06").
-	// Stamped as a dimension on every emitted usage event so the
-	// operator can break cost down by model in the dashboard.
+	// Model is the model LiteLLM called, such as
+	// "claude-3-5-sonnet-20241022". lookupFamily finds its name in the price
+	// list.
 	Model string `json:"model"`
 
-	// CustomLLMProvider is LiteLLM's inferred upstream provider
-	// — "anthropic", "openai", "bedrock", "vertex_ai", etc.
-	// Stamped as a dimension; lets operators slice spend by
-	// provider for procurement / multi-cloud cost attribution.
+	// CustomLLMProvider is the provider LiteLLM called, such as "anthropic"
+	// or "bedrock". It becomes the provider dimension.
 	CustomLLMProvider string `json:"custom_llm_provider"`
 
-	// User is LiteLLM's caller identity, conventionally the
-	// end-user identifier the partner passes to litellm.completion
-	// (`user="..."`). We treat this as the Hardcount external_customer_id
-	// — operators set their LiteLLM call's user= to the customer's
-	// Hardcount external_id. Missing → that row is rejected with a per-row
-	// entry in the response's errors[] (the batch still answers 200);
-	// the adapter refuses to bill "anonymous" usage to "unknown customer".
+	// User is the customer's external id in Hardcount, which the caller
+	// passes to LiteLLM as user=. Hand-built and older records have it here;
+	// callerID also looks in the other places.
 	User string `json:"user"`
 
-	// EndUser is where a real LiteLLM proxy puts the caller's `user=` value:
-	// the logged record has no "user" field at all. User above is kept for
-	// hand-built and older payloads; callerID picks whichever is set.
+	// EndUser is where a real LiteLLM proxy puts the same user= value.
 	EndUser string `json:"end_user"`
 
-	// Usage carries the token counts the mapper turns into usage events,
-	// one per token role: input, cache_read, a cache_write_* type per cache
-	// lifetime, and output. A role with no tokens gets no event (except
-	// input, when writes are split off), so an embedding call, which carries
-	// only prompt_tokens, has no output event.
+	// Usage holds the token counts of a hand-built record. A real proxy sends
+	// them in metadata.usage_object; tokenUsage looks in each place.
 	Usage *Usage `json:"usage,omitempty"`
 
-	// PromptTokens / CompletionTokens / TotalTokens are the token counts as a
-	// real LiteLLM proxy sends them: top-level, with no "usage" object. The
-	// full usage object, including cache counts, rides in
-	// metadata.usage_object. tokenUsage resolves the three places.
+	// PromptTokens, CompletionTokens and TotalTokens are the counts a real
+	// proxy sends at the top level. They leave out the cache counts.
 	PromptTokens     int64 `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64 `json:"completion_tokens,omitempty"`
 	TotalTokens      int64 `json:"total_tokens,omitempty"`
 
-	// Status is "success" or "failure". LiteLLM sends a failed call (a 429,
-	// a 5xx, a timeout) to the same callback. MapPayload skips every failure;
-	// one that carries tokens or a cost is counted as skipped with tokens.
+	// Status is "success" or "failure". LiteLLM logs a failed call through
+	// the same callback.
 	Status string `json:"status,omitempty"`
 
-	// CacheHit is true when LiteLLM answered from its own response cache
-	// (not the provider's prompt cache). The record then carries the cached
-	// response's full token counts, response_cost 0 and an id ending in
-	// "_cache_hit<time>", and the provider charged nothing. MapPayload skips
-	// it. Null and false both mean a call that reached the provider.
+	// CacheHit is true when LiteLLM answered from its own response cache,
+	// which is not the provider's prompt cache. The record still has the full
+	// token counts, though the provider charged nothing. Null and false both
+	// mean the call reached the provider.
 	CacheHit *bool `json:"cache_hit,omitempty"`
 
-	// SavedCacheCost is what a cache hit would have cost had it reached the
-	// provider. Decoded so the field is named here; it is never a cost.
+	// SavedCacheCost is what a cache hit would have cost. It is never a cost.
 	SavedCacheCost float64 `json:"saved_cache_cost,omitempty"`
 
-	// ResponseCost is LiteLLM's dollar cost for the whole call: the older
-	// single figure, where cost_breakdown splits it by part. It is logged,
-	// and a failed call that carries it is counted as a skip, as one with
-	// tokens is. It is never an event's cost: a call maps to up to five
-	// events, so a whole-call figure on each would count the cost up to
-	// five times. An event's provider cost comes from CostBreakdown
-	// (roleCosts) or from the provider_cost_rates table.
+	// ResponseCost is LiteLLM's cost for the whole call, in dollars. It is
+	// logged, but it is never an event's cost: a call has several events, and
+	// it would count once on each. roleCosts takes their costs from
+	// CostBreakdown.
 	ResponseCost float64 `json:"response_cost,omitempty"`
 
-	// CostBreakdown is LiteLLM's cost split by part. roleCosts makes each
-	// event's provider cost from it when the parts can be matched to the
-	// events' roles; otherwise the provider_cost_rates table prices the
-	// event. It never sets what a customer is billed.
+	// CostBreakdown is LiteLLM's cost for each part of the call. It gives the
+	// events' provider cost (roleCosts), never what a customer is billed.
 	CostBreakdown *CostBreakdown `json:"cost_breakdown,omitempty"`
 
-	// StartTime / EndTime are unix-seconds floats (LiteLLM's
-	// convention). EndTime is the event timestamp, else StartTime.
-	// When both are zero the mapper leaves the timestamp empty and
-	// the usage service stamps the request's instant. The event is
-	// not dropped (see mapper.go).
+	// StartTime and EndTime are unix seconds. callTime dates the call from
+	// them.
 	StartTime float64 `json:"startTime,omitempty"`
 	EndTime   float64 `json:"endTime,omitempty"`
 
-	// Metadata is the free-form map LiteLLM passes through from the
-	// caller, with LiteLLM's own keys. A few are read: team_id and
-	// request_tags become dimensions (MapPayload), and this file reads the
-	// end user, the usage object and the request route from it. The rest is
-	// not kept: a usage event has no metadata column.
+	// Metadata holds the caller's metadata and LiteLLM's own. Hardcount reads
+	// the customer, the token counts, the request route, team_id and
+	// request_tags from it, and stores nothing else.
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
-// Usage is LiteLLM's token-count subset (OpenAI-compatible shape).
-//
-// Prompt-cache fields: LiteLLM normalizes every
-// provider's cache accounting into this OpenAI-compatible shape. What the
-// mapper relies on, checked against LiteLLM 1.83.9 and, for OpenAI's
-// writes, 1.111.0:
-//   - prompt_tokens INCLUDES cached (read) tokens, so the uncached input is
-//     prompt_tokens − prompt_tokens_details.cached_tokens (additive-disjoint).
-//   - cache_creation (write) tokens are ALSO in prompt_tokens for Anthropic
-//     (llms/anthropic/chat/transformation.py adds them), and
-//     prompt_tokens_details.cache_creation_token_details carries their 5m/1h
-//     split (ephemeral_5m_input_tokens, ephemeral_1h_input_tokens), copied
-//     from Anthropic's usage.cache_creation. The mapper splits them off the
-//     input into cache_write_5m and cache_write_1h (see cacheWriteSplit).
-//   - OpenAI counts its cache writes inside prompt_tokens too. From LiteLLM
-//     1.111.0 a Responses API record carries them as cache_write_tokens,
-//     split into ephemeral_30m_input_tokens and ephemeral_12h_input_tokens
-//     (responses/utils.py, from OpenAI's ttl_30m_tokens and ttl_12h_tokens).
-//     They become cache_write_30m and cache_write_12h. LiteLLM 1.83.9 and a
-//     Chat Completions record have no split.
+// Usage is a call's token counts, in the OpenAI shape LiteLLM uses for every
+// provider. Checked against LiteLLM 1.83.9, and 1.111.0 for OpenAI's cache
+// writes:
+//   - prompt_tokens includes the cache reads and the cache writes.
+//   - The writes may be split by cache lifetime: 5m and 1h for Anthropic, 30m
+//     and 12h for OpenAI. LiteLLM sends OpenAI's split from 1.111.0, and only
+//     for the Responses API.
 type Usage struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	TotalTokens      int64 `json:"total_tokens"`
 
-	// PromptTokensDetails carries the cache-read count, the cache-write count
-	// and its split by lifetime: 5m and 1h for Anthropic, 30m and 12h for
-	// OpenAI.
+	// PromptTokensDetails holds the cache counts.
 	PromptTokensDetails *PromptTokensDetails `json:"prompt_tokens_details,omitempty"`
 
-	// CacheReadInputTokens / CacheCreationInputTokens are Anthropic's top-level
-	// cache fields, surfaced verbatim by LiteLLM. CacheReadInputTokens mirrors
-	// PromptTokensDetails.CachedTokens and CacheCreationInputTokens mirrors
-	// PromptTokensDetails.CacheCreationTokens (we take the max of each pair).
+	// CacheReadInputTokens and CacheCreationInputTokens are the same cache
+	// counts under Anthropic's names. LiteLLM may fill either place, so
+	// cachedReadTokens and cacheWriteTokens take the larger.
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens,omitempty"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
 }
 
-// callerID is the customer reference on the record: the `user=` the caller
-// passed to LiteLLM. A real proxy logs it as end_user (and again as
-// metadata.user_api_key_end_user_id); hand-built payloads use user.
+// callerID is the customer's external id: the user= value the caller passed
+// to LiteLLM, from the first place that has it. "" when none does.
 func (p *StandardLoggingPayload) callerID() string {
 	for _, v := range []string{p.User, p.EndUser} {
 		if s := strings.TrimSpace(v); s != "" {
@@ -182,17 +120,16 @@ func (p *StandardLoggingPayload) callerID() string {
 	return ""
 }
 
-// tokenUsage is the record's token counts, from the first place that has
-// them: an explicit usage object, then metadata.usage_object (what a real
-// proxy sends, and the only place it carries cache counts), then the bare
-// top-level counts. Nil when the record carries no counts at all.
+// tokenUsage returns the call's token counts from the first place that has
+// them: the usage object, metadata.usage_object, then the top-level counts. A
+// real proxy sends the last two, and only usage_object has the cache counts.
+// nil means the record has no counts.
 func (p *StandardLoggingPayload) tokenUsage() *Usage {
 	if p.Usage != nil {
 		return p.Usage
 	}
 	if obj, ok := p.Metadata["usage_object"].(map[string]any); ok {
-		// Round-trip through JSON so the nested details decode exactly as
-		// they would on the top-level usage field.
+		// Encode and decode again, so it reads as the usage field would.
 		if raw, err := json.Marshal(obj); err == nil {
 			var u Usage
 			if json.Unmarshal(raw, &u) == nil && (u.PromptTokens != 0 || u.CompletionTokens != 0) {
@@ -208,22 +145,20 @@ func (p *StandardLoggingPayload) tokenUsage() *Usage {
 
 // PromptTokensDetails is the OpenAI-compatible breakdown of prompt tokens.
 type PromptTokensDetails struct {
-	// CachedTokens is the subset of prompt_tokens served from cache (a cache
-	// hit / read). prompt_tokens already includes these.
+	// CachedTokens is how many prompt tokens were read from the provider's
+	// prompt cache.
 	CachedTokens int64 `json:"cached_tokens,omitempty"`
-	// CacheCreationTokens is the subset of prompt_tokens written to the
-	// provider's prompt cache. Mirrors cache_creation_input_tokens.
+	// CacheCreationTokens is how many prompt tokens were written to that
+	// cache.
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
-	// CacheWriteTokens is the same count under OpenAI's name, which LiteLLM
-	// 1.111.0 keeps in step with cache_creation_tokens.
+	// CacheWriteTokens is the same count under OpenAI's name.
 	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
 	// CacheCreationTokenDetails splits CacheCreationTokens by cache lifetime.
 	CacheCreationTokenDetails *CacheCreationTokenDetails `json:"cache_creation_token_details,omitempty"`
 }
 
-// CacheCreationTokenDetails is the cache-write tokens by lifetime:
-// Anthropic's 5m and 1h, OpenAI's 30m and 12h. Each is null when the
-// provider did not send it.
+// CacheCreationTokenDetails is the cache writes by lifetime. A field is nil
+// when the provider did not send it.
 type CacheCreationTokenDetails struct {
 	Ephemeral5mInputTokens  *int64 `json:"ephemeral_5m_input_tokens,omitempty"`
 	Ephemeral1hInputTokens  *int64 `json:"ephemeral_1h_input_tokens,omitempty"`
@@ -249,27 +184,25 @@ func (d *CacheCreationTokenDetails) lifetimes() []lifetimeCount {
 	}
 }
 
-// Reasons a call's cache writes could not be split by lifetime. The mapper
-// then bills them as input, as before the split existed, and counts the
-// reason on hardcount_litellm_cache_write_unsplit_total.
+// Why a call's cache writes could not be split by lifetime. MapPayload then
+// bills them as input and counts the reason in
+// hardcount_litellm_cache_write_unsplit_total.
 const (
-	// UnsplitNoSplit: the record has cache-write tokens but no split by
-	// lifetime.
+	// UnsplitNoSplit: the record counts cache writes but does not split them.
 	UnsplitNoSplit = "no_split"
 	// UnsplitSumMismatch: the split does not add up to the cache-write count.
 	UnsplitSumMismatch = "sum_mismatch"
 	// UnsplitNotInPrompt: the cache writes do not fit inside prompt_tokens
 	// minus the cache reads, so prompt_tokens cannot include them.
 	UnsplitNotInPrompt = "not_in_prompt"
-	// UnsplitNoCount: the usage counts no cache writes, but LiteLLM priced
-	// some (cost_breakdown.cache_creation_cost above zero). Seen on a bridged
-	// /v1/responses record when a post_call guardrail is configured: the
-	// Responses object LiteLLM logs drops the write count.
+	// UnsplitNoCount: the record counts no cache writes, but LiteLLM priced
+	// some. Seen on a /v1/responses call when the proxy has a post_call
+	// guardrail.
 	UnsplitNoCount = "no_count"
 )
 
 // cacheWriteTokens is the cache-write count: the largest of the places
-// LiteLLM reports it.
+// LiteLLM reports it, and never below 0.
 func (u *Usage) cacheWriteTokens() int64 {
 	w := u.CacheCreationInputTokens
 	if d := u.PromptTokensDetails; d != nil {
@@ -287,15 +220,11 @@ type cacheWrite struct {
 	tokens    int64
 }
 
-// cacheWriteSplit returns the call's cache writes by lifetime, each above
-// zero, or a reason they cannot be split off the input. uncached is
-// prompt_tokens minus the cache reads, which LiteLLM makes include the
-// writes.
-//
-// It succeeds only when a split is present, no part is negative, and the
-// parts add up to the cache-write count: a split that does not account for
-// every write token would bill some of them at the wrong price. A call with
-// no cache writes returns no writes and no reason.
+// cacheWriteSplit returns the call's cache writes by lifetime, or the reason
+// they cannot be split. The parts must add up to the cache-write count and
+// fit in uncached, which is the prompt less the cache reads; otherwise some
+// tokens would bill at the wrong price. A call with no cache writes returns
+// neither.
 func (u *Usage) cacheWriteSplit(uncached int64) (writes []cacheWrite, reason string) {
 	total := u.cacheWriteTokens()
 	var d *CacheCreationTokenDetails
@@ -310,8 +239,9 @@ func (u *Usage) cacheWriteSplit(uncached int64) (writes []cacheWrite, reason str
 				continue
 			}
 			present = true
-			// A part below 0 or above what the total leaves is a bad split.
-			// Checking before adding keeps the sum from overflowing.
+			// A negative part, or one larger than what is left of the total,
+			// is a bad split. Check before adding, so the sum cannot
+			// overflow.
 			if *l.n < 0 || *l.n > total-sum {
 				bad = true
 				continue
@@ -335,10 +265,8 @@ func (u *Usage) cacheWriteSplit(uncached int64) (writes []cacheWrite, reason str
 	return writes, ""
 }
 
-// cachedReadTokens returns the cache-read token count, taking the max of the
-// OpenAI-shape (prompt_tokens_details.cached_tokens) and Anthropic-shape
-// (cache_read_input_tokens) fields — LiteLLM may populate either depending on
-// provider/version, and they represent the same quantity.
+// cachedReadTokens is the cache-read count: the larger of the two places
+// LiteLLM reports it, and never below 0.
 func (u *Usage) cachedReadTokens() int64 {
 	read := u.CacheReadInputTokens
 	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > read {
@@ -350,48 +278,41 @@ func (u *Usage) cachedReadTokens() int64 {
 	return read
 }
 
-// CostBreakdown is LiteLLM's cost split by part, in dollars as floats, as
-// LiteLLM sends it. roleCosts turns it into each event's provider cost, in
-// micro-dollars. What a customer is billed comes from the plan's prices,
-// never from these figures.
+// CostBreakdown is LiteLLM's cost for each part of a call, in dollars. A nil
+// cost is unknown, not free.
 type CostBreakdown struct {
-	// InputCost is the cost of the whole prompt: fresh input, cache reads
-	// and cache writes. LiteLLM's logging spec reports cache_read_cost and
-	// cache_creation_cost "as a subset of input_cost".
+	// InputCost is the cost of the whole prompt, cache reads and writes
+	// included.
 	InputCost  float64 `json:"input_cost"`
 	OutputCost float64 `json:"output_cost"`
-	// CacheReadCost is the part of InputCost spent on cache reads. LiteLLM
-	// leaves it out when it is zero or when it could not price cache reads,
-	// so nil means "unknown", not "free".
+	// CacheReadCost is the part of InputCost for cache reads. LiteLLM leaves
+	// it out when it is zero or could not be priced.
 	CacheReadCost *float64 `json:"cache_read_cost,omitempty"`
-	// CacheCreationCost is LiteLLM's figure for the cache writes. LiteLLM
-	// 1.83.9 computes it as every write token at the 5-minute rate
-	// (cost_calculator.py), so it is the writes' real cost only when the call
-	// has no 1-hour writes. Nil means "unknown", as for CacheReadCost.
+	// CacheCreationCost is LiteLLM's cost for all the cache writes. 1.83.9
+	// prices every write at the 5-minute rate, so it is wrong for a call with
+	// 1-hour writes.
 	CacheCreationCost *float64 `json:"cache_creation_cost,omitempty"`
 	ToolUsageCost     float64  `json:"tool_usage_cost,omitempty"`
-	// AdditionalCosts holds LiteLLM's free-form extra charges, by name. It is
-	// kept raw so an odd value never fails the record, and read only by
-	// providerCostFactor.
+	// AdditionalCosts holds other charges by name. It is kept raw, so an odd
+	// value never refuses the record.
 	AdditionalCosts json.RawMessage `json:"additional_costs,omitempty"`
 	// OriginalCost is the call's cost before LiteLLM's discount and margin.
 	OriginalCost looseFloat `json:"original_cost,omitempty"`
-	// DiscountPercent is the provider discount LiteLLM took off the call's
-	// total (cost_discount_config): 0.2 for 20%. Absent or 0 means none.
+	// DiscountPercent is the discount LiteLLM took off the call's cost, as a
+	// fraction: 0.2 is 20%.
 	DiscountPercent looseFloat `json:"discount_percent,omitempty"`
-	// MarginTotalAmount is what LiteLLM added on top of the discounted cost
-	// (cost_margin_config): a reseller's fee, never a provider cost.
+	// MarginTotalAmount is the reseller's fee LiteLLM added. It is never a
+	// provider cost.
 	MarginTotalAmount looseFloat `json:"margin_total_amount,omitempty"`
-	// TotalCost is what LiteLLM charges for the call: OriginalCost less the
-	// discount plus the margin, and in later versions other charges too.
+	// TotalCost is OriginalCost less the discount plus the margin. Later
+	// versions of LiteLLM add other charges too.
 	TotalCost float64 `json:"total_cost"`
 }
 
-// looseFloat is a number in a cost_breakdown field that only
-// providerCostFactor reads. A value that is not a number decodes as NaN,
-// which providerCostFactor treats as unusable: the call's events take the
-// rate table, and the record is still accepted. A decode error would refuse
-// the whole batch.
+// looseFloat is a number that reads as NaN when the JSON holds something
+// else. A decode error would refuse the whole batch. providerCostFactor
+// treats NaN as not usable, so only the call's cost falls back to the
+// provider_cost_rates table.
 type looseFloat float64
 
 func (f *looseFloat) UnmarshalJSON(b []byte) error {
@@ -403,10 +324,9 @@ func (f *looseFloat) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// skipLabel reports whether the record is skipped for its kind, and the
-// label it is counted under when it carries tokens: the call type when it is
-// on the skip list, or "pass_through_endpoint:/vertex_ai/live" for Vertex AI
-// Live audio.
+// skipLabel reports whether Hardcount skips this kind of call: a type in
+// nonTokenCallTypes, or Vertex AI Live audio. The string is its label in
+// hardcount_litellm_skipped_with_tokens_total.
 func (p *StandardLoggingPayload) skipLabel() (string, bool) {
 	if _, skip := nonTokenCallTypes[p.CallType]; skip {
 		return p.CallType, true
@@ -417,16 +337,14 @@ func (p *StandardLoggingPayload) skipLabel() (string, bool) {
 	return "", false
 }
 
-// route is the proxy route the call came in on, from
-// metadata.user_api_key_request_route, or "".
+// route is the proxy route the call came in on, or "".
 func (p *StandardLoggingPayload) route() string {
 	r, _ := p.Metadata["user_api_key_request_route"].(string)
 	return r
 }
 
-// hasHiddenCacheWrites reports whether LiteLLM priced cache writes
-// (cost_breakdown.cache_creation_cost above zero). MapPayload asks only when
-// the usage counts no writes.
+// hasHiddenCacheWrites reports whether LiteLLM put a cost on cache writes.
+// MapPayload asks when the token counts show none (UnsplitNoCount).
 func (p *StandardLoggingPayload) hasHiddenCacheWrites() bool {
 	b := p.CostBreakdown
 	return b != nil && b.CacheCreationCost != nil && *b.CacheCreationCost > 0 && !math.IsInf(*b.CacheCreationCost, 1)

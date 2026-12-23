@@ -19,40 +19,33 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// CustomerLookup is the narrow surface the adapter uses to resolve
-// LiteLLM's `user` field (= external_customer_id) to a Hardcount internal
-// customer_id. Implemented by *customer.PostgresStore.
+// CustomerLookup finds a customer by the external id a call names.
+// *customer.PostgresStore implements it.
 type CustomerLookup interface {
 	GetByExternalID(ctx context.Context, tenantID, externalID string) (domain.Customer, error)
 }
 
-// MeterLookup is the narrow surface the adapter uses to resolve the event
-// name every call's events carry, `tokens` (EventNameTokens), to a Hardcount
-// meter id. Implemented by *pricing.Service.
+// MeterLookup finds a meter by its event name, here always EventNameTokens.
+// *pricing.Service implements it.
 type MeterLookup interface {
 	GetMeterByEventName(ctx context.Context, tenantID, key string) (domain.Meter, error)
 }
 
-// Ingester is the narrow surface the adapter calls to write one call's
-// events, once its customer and meter are found. Implemented by
-// *usage.Service. It writes the call whole, or nothing of it when the call
-// is already stored.
+// Ingester writes one call's events, all of them or, when the call is already
+// stored, none. *usage.Service implements it.
 type Ingester interface {
 	IngestCall(ctx context.Context, tenantID string, in usage.CallInput) (usage.CallResult, error)
 }
 
-// Handler exposes POST /v1/integrations/litellm/spend. Auth is a Bearer
-// API key holding usage:ingest: the operator creates a key that may only
-// send usage, and puts it in the proxy's callback headers as
-// `Authorization: Bearer <hc_ingest_…>`. A secret key works too.
+// Handler serves POST /v1/integrations/litellm/spend. The proxy sends an API
+// key that may write usage (usage:ingest).
 type Handler struct {
 	customers CustomerLookup
 	meters    MeterLookup
 	ingester  Ingester
 }
 
-// New constructs the LiteLLM adapter handler. All three deps are
-// required — adapter does no useful work without persistence.
+// New returns the handler. It needs all three dependencies.
 func New(customers CustomerLookup, meters MeterLookup, ingester Ingester) *Handler {
 	return &Handler{
 		customers: customers,
@@ -61,40 +54,26 @@ func New(customers CustomerLookup, meters MeterLookup, ingester Ingester) *Handl
 	}
 }
 
-// Routes returns the chi router for /v1/integrations/litellm/*.
-// Mounted by api/router.go under the standard /v1 auth-required
-// stack — LiteLLM's generic_api callback sets the Bearer header on
-// every POST, so the Hardcount auth middleware enforces the tenant.
+// Routes returns the routes under /v1/integrations/litellm. The caller must
+// mount it behind API key auth, which sets the tenant.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/spend", h.spend)
 	return r
 }
 
-// SpendResponse is the wire shape returned by POST /spend. Mirrors
-// the existing /v1/usage-events/batch response so partners using
-// both surfaces see one shape:
+// SpendResponse is the answer to POST /spend.
 //
-//	{ "accepted": N, "deduplicated": D, "skipped": M, "cache_hits": C,
-//	  "after_close": A, "no_price": P, "not_on_plan": O, "outside_subscription": S,
-//	  "errors": [{ "id": "...", "error": "..." }] }
+// Accepted and Deduplicated count events: newly stored, and already stored by
+// an earlier send. A resend is a success but not new usage, so the two are
+// kept apart.
 //
-// after_close, no_price, not_on_plan and outside_subscription count accepted
-// rows by the billing_status a single ingest would
-// answer them with (usage open_period.go). They are stored all the same. A
-// replay never counts.
+// Skipped counts calls that bill nothing (SkipReason). CacheHits is how many
+// of those LiteLLM answered from its own cache, for comparing with LiteLLM's
+// spend, which counts them as $0.
 //
-// accepted counts rows the store newly recorded. deduplicated counts the
-// rows of calls it already had: a success, since LiteLLM sending a batch
-// again is normal, but not new usage. The two are kept apart so an operator
-// reconciling spend can tell a resend from new usage: a pure resend
-// reports no accepted rows.
-//
-// skipped counts CALLS that bill nothing: a call type on the skip list
-// (image generation, moderation, ...), a call with zero tokens, a failed
-// call, and a LiteLLM response-cache hit.
-// cache_hits counts the cache hits among them, so an operator can
-// reconcile against LiteLLM's own spend, which counts a hit as $0.
+// UnbilledCounts are the accepted events that will not be billed as things
+// stand, by the billing_status a single ingest answers with.
 type SpendResponse struct {
 	Accepted     int `json:"accepted"`
 	Deduplicated int `json:"deduplicated"`
@@ -104,51 +83,27 @@ type SpendResponse struct {
 	Errors []SpendRowError `json:"errors,omitempty"`
 }
 
-// SpendRowError is one call Hardcount refused and did not store, and why: its
-// customer or the tokens meter does not exist, or the record is not valid
-// (logRefused). The adapter is intentionally permissive — one bad row
-// doesn't fail the whole batch. A per-row errors[] entry inside a 200
-// keeps the rest of the batch: LiteLLM reads any 2xx as delivered.
-// LiteLLM 1.83.9 never sends a batch again once Hardcount has answered;
-// 1.84.0 and later send it again, when max_retries is set, only after a
-// timeout, a connection error or a 5xx, never after a 4xx. So a row's
-// verdict answered as a 4xx would lose the whole batch, and one answered
-// as a 5xx would have it sent again without end.
+// SpendRowError is one call Hardcount refused and did not store: its customer
+// or the tokens meter does not exist, or the record is not valid. It sits
+// inside a 200, so the rest of the batch is kept. LiteLLM never resends a
+// batch after a 4xx, which would lose the other calls, and may resend it
+// without end after a 5xx.
 type SpendRowError struct {
 	ID    string `json:"id"`
 	Error string `json:"error"`
 }
 
-// spend handles the LiteLLM generic_api callback. Accepts each of
-// LiteLLM's log formats: a JSON array (json_array, the default), records
-// one a line (ndjson), one record (single). See decodeBody.
+// spend stores a batch of LiteLLM call records. decodeBody lists the body
+// shapes it takes.
 //
-// Flow:
-//  1. Decode body; normalize every shape to []StandardLoggingPayload
-//  2. For each payload: MapPayload → the call's events, or a skip
-//  3. Resolve external_customer_id + event_name once for the call
-//  4. Write the call in one transaction (usage.Service.IngestCall),
-//     idempotent via the usage_events UNIQUE (tenant_id, livemode,
-//     idempotency_key) — tenant-wide, NOT per customer/meter, which is why
-//     the mapper suffixes the key per token type
-//  5. Tally accepted / deduplicated / skipped / errors; return 200
+// It answers 200 once every call has a result: stored, already stored,
+// skipped, or refused in errors[]. One bad call never fails the batch.
 //
-// The status code answers one question: did Hardcount reach a verdict on
-// this batch? A verdict on one call stays 200, counted in errors[] or
-// deduplicated: a customer or meter that does not exist, a payload that
-// fails validation, a call the store already has. So
-// one misconfigured call never fails the batch, and never makes LiteLLM
-// send it again.
-//
-// When the usage store cannot be reached or cannot commit (a database
-// failover, a replica losing its pool in a rolling restart, a stalled
-// connection), there is no verdict. The batch stops at once with 503
-// api_error/ingest_unavailable, so LiteLLM's retry (max_retries > 0;
-// docs/integrations/litellm.md) sends it again. A 200 there would lose
-// the batch: LiteLLM treats any 2xx as delivered and clears its queue.
-// Sending the whole batch again is safe: the store keeps each row once
-// per (tenant_id, livemode, idempotency_key), so rows committed before
-// the stop come back as deduplicated.
+// It answers 503 and stops when the database cannot be reached or cannot
+// commit. LiteLLM then sends the batch again if its max_retries is set. A 200
+// would lose the batch, because LiteLLM drops what a 2xx took. Sending it all
+// again is safe: calls stored before the stop are found by their idempotency
+// keys and counted as deduplicated.
 func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
@@ -157,9 +112,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		var tooBig *http.MaxBytesError
 		switch {
 		case errors.As(err, &tooBig):
-			// The cap fires mid-array on valid JSON, so this is "split
-			// the batch", not "malformed JSON" (the /v1/usage-events/batch
-			// answer for the same case). Nothing was saved.
+			// The body is over the size limit, not malformed: tell the
+			// operator to send smaller batches.
 			respond.Error(w, r, http.StatusRequestEntityTooLarge, "batch_too_large",
 				fmt.Sprintf("the request body is over the %d MB limit, so the batch was not saved — send fewer records per batch (LiteLLM: lower DEFAULT_BATCH_SIZE)", tooBig.Limit>>20))
 		case errors.Is(err, errEmptyBody):
@@ -167,8 +121,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, errEventsWrapper):
 			respond.BadRequest(w, r, `the body wraps its records in "events", which this endpoint does not take; the batch was not saved. Send the records as a JSON array`)
 		default:
-			// A bad record names its line, so the operator can find it in
-			// what the proxy sent. Nothing of the batch was saved.
+			// Name the bad record's line, so the operator can find it in what
+			// the proxy sent. Nothing of the batch was saved.
 			var bad *recordError
 			if errors.As(err, &bad) {
 				respond.BadRequest(w, r, fmt.Sprintf("invalid JSON body at line %d (record %d); the batch was not saved", bad.line, bad.record))
@@ -180,7 +134,7 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := SpendResponse{Errors: []SpendRowError{}}
-	// One open-period read per customer for the whole request.
+	// Read each customer's open billing period once for the whole request.
 	ctx := usage.WithPeriodCache(r.Context())
 
 	for _, payload := range body {
@@ -194,10 +148,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 			resp.CacheHits++
 		}
 		if len(m.Events) == 0 {
-			// A call that bills nothing: a call type on the skip list (image
-			// generation, moderation, ...), zero tokens, a failed call, or a
-			// LiteLLM response-cache hit. Counted as skipped — not rejected — so
-			// the operator's spend dashboard reconciles.
+			// This call bills nothing (SkipReason). Count it, so the operator
+			// can match the batch against LiteLLM's log.
 			resp.Skipped++
 			continue
 		}
@@ -206,13 +158,13 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		case err == nil:
 			resp.Accepted += res.Inserted
 			resp.UnbilledCounts = resp.Plus(res.Unbilled)
-			// A call the store already had: a success, but not new usage,
-			// so not counted as accepted.
+			// Events of a call that was already stored: a success, not new
+			// usage.
 			resp.Deduplicated += res.Deduplicated
 		case errors.Is(err, errs.ErrUnavailable):
-			// No verdict: stop the whole batch, so LiteLLM sends it again.
-			// The log line carries the error with the counts so far; the
-			// response body never carries an internal error.
+			// The database is unavailable: stop, so LiteLLM sends the batch
+			// again. This error is logged; the client gets a message that
+			// names no cause.
 			respond.FromError(w, r, fmt.Errorf("batch aborted after %d accepted and %d deduplicated: %w", resp.Accepted, resp.Deduplicated, err), "usage_event")
 			return
 		default:
@@ -224,21 +176,19 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, resp)
 }
 
-// unknownError is the refusal of a call that names something Hardcount does
-// not have: reason is its label on refusedCalls.
+// unknownError refuses a call whose customer or meter does not exist. reason
+// is its label in refusedCalls.
 type unknownError struct{ reason, message string }
 
 func (e *unknownError) Error() string { return e.message }
 
-// persist resolves the call's customer and meter once and writes all its
-// events in one transaction. Every event of a call has the same customer
-// and the same `tokens` meter.
-// It classifies every error into a VERDICT (returned as a per-row error: an
-// unknown customer or meter, or a validation failure) or a NON-VERDICT
-// (storeUnavailable: the store could not be reached or could not commit).
-// Both lookup stores return errs.ErrNotFound only on sql.ErrNoRows and the
-// driver's error otherwise, so a database failure is never taken for a
-// customer that does not exist.
+// persist looks up the call's customer and meter, then writes all its events
+// in one transaction. The events of a call share one customer and one meter.
+//
+// Its error is either about this call or about the database, and spend treats
+// the two differently. An unknown customer or meter, or a validation failure,
+// refuses this call only. Anything else is errs.ErrUnavailable, which stops
+// the batch.
 func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usage.CallResult, error) {
 	first := m.Events[0]
 	cust, err := h.customers.GetByExternalID(ctx, tenantID, first.ExternalCustomerID)
@@ -261,23 +211,19 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usag
 		MeterID:    meter.ID,
 		Events:     callEvents(m.Events),
 	})
-	// Verdicts on the call itself stay per-row: a bad payload must never
-	// 503, or LiteLLM retries it until max_retries is spent. Classified on
-	// Kind sentinels only — a DomainError's Code is not a verdict signal (a
-	// future infra error carrying a code would be misfiled as per-row). A
-	// failed open-period read is neither, so it is a non-verdict: 503,
-	// nothing written.
+	// Refuse only this call when its data is wrong: a 503 would make LiteLLM
+	// resend the batch for nothing. Decide by the error's kind, not its code,
+	// because a database error may carry a code too.
 	if err != nil && !errors.Is(err, errs.ErrValidation) && !errors.Is(err, errs.ErrNotFound) {
 		return usage.CallResult{}, storeUnavailable("ingest", err)
 	}
 	return res, err
 }
 
-// logRefused counts one call Hardcount refused with a 200 and logs it.
-// LiteLLM never sends such a call again and Hardcount stores nothing of it,
-// so the line carries what it takes to send the call again by hand once its
-// cause is fixed (docs/ops/runbook/litellm-spend-gap.md): the counts as the
-// record gave them, and no prompt or answer text. A resend is counted again.
+// logRefused counts and logs a call refused inside a 200. LiteLLM never sends
+// it again and Hardcount stores nothing of it. So the log line holds what an
+// operator needs to send the call by hand once the cause is fixed
+// (docs/ops/runbook/litellm-spend-gap.md). It holds no prompt or answer text.
 func logRefused(ctx context.Context, p StandardLoggingPayload, err error) {
 	reason := refusedInvalid
 	var unknown *unknownError
@@ -312,8 +258,8 @@ func logRefused(ctx context.Context, p StandardLoggingPayload, err error) {
 	slog.WarnContext(ctx, "litellm: refused a call; it is not stored and not billed (hardcount_litellm_refused_calls_total)", attrs...)
 }
 
-// callEvents drops the per-event customer and meter, which persist resolved
-// once for the call.
+// callEvents converts the events for usage.Service, which takes the customer
+// and meter once for the call.
 func callEvents(in []ExternalIngest) []usage.CallEvent {
 	if in == nil {
 		return nil
@@ -321,80 +267,58 @@ func callEvents(in []ExternalIngest) []usage.CallEvent {
 	out := make([]usage.CallEvent, 0, len(in))
 	for _, e := range in {
 		out = append(out, usage.CallEvent{
-			Quantity:       e.Quantity,
-			Dimensions:     e.Dimensions,
-			IdempotencyKey: e.IdempotencyKey,
-			Timestamp:      e.Timestamp,
-			// LiteLLM's own cost of this role's tokens, where roleCosts
-			// could split it out. nil leaves the provider_cost_rates
-			// table to price the event.
+			Quantity:           e.Quantity,
+			Dimensions:         e.Dimensions,
+			IdempotencyKey:     e.IdempotencyKey,
+			Timestamp:          e.Timestamp,
 			ObservedCostMicros: e.ObservedCostMicros,
 		})
 	}
 	return out
 }
 
-// spendUnavailableMessage is the whole message of spend's 503: it names no
-// cause.
+// spendUnavailableMessage is what the client reads in spend's 503.
 const spendUnavailableMessage = "usage store temporarily unavailable — retry the whole batch; rows already recorded replay as deduplicated"
 
-// storeUnavailable is err, from step, as a NON-verdict: the usage store could
-// not be reached or could not commit. spend aborts the batch with it, and
-// respond.FromError answers 503 ingest_unavailable with Retry-After and
-// spendUnavailableMessage. err is logged, never sent: a response body
-// carries no internal error.
+// storeUnavailable wraps a database error from step so that spend stops the
+// batch and answers 503 ingest_unavailable with Retry-After. err is logged
+// and never sent to the client.
 func storeUnavailable(step string, err error) error {
 	return errs.Unavailable("ingest_unavailable", spendUnavailableMessage, fmt.Errorf("%s: %w", step, err))
 }
 
-// MaxBodyBytes is the request-body cap for POST /v1/integrations/litellm/spend:
-// 32 MiB, where every other route gets 1 MB (api/router.go limitRequestBody).
+// MaxBodyBytes is the largest body POST /v1/integrations/litellm/spend takes:
+// 32 MiB, where other routes take 1 MB (limitRequestBody in api/router.go).
 //
-// Why this route needs its own: LiteLLM's generic_api logger sends a JSON
-// array of up to DEFAULT_BATCH_SIZE records (512 in 1.83.9 and 1.84.0), or
-// what it queued in DEFAULT_FLUSH_INTERVAL_SECONDS (5). A 1.83.9 record is 7
-// to 9 KB even for a one-word prompt, and it carries the call's messages and
-// reply, so it grows with them. A full default batch is about 4 MB. LiteLLM
-// never resends a batch Hardcount answers with a 4xx, so the 1 MB cap lost
-// every whole batch from a proxy busier than about 25 to 30 calls a second.
+// LiteLLM sends up to 512 records in a batch, each 7 to 9 KB for a short
+// prompt and more for a long one, so a normal batch is about 4 MB. A batch
+// over the limit is lost, because LiteLLM does not resend after a 4xx. 32 MiB
+// leaves room for 512 records of 64 KB, and still arrives within the server's
+// 30 s ReadTimeout on a 100 Mbit/s link.
 //
-// Why 32 MiB: it holds a full default batch whose records average 64 KB —
-// seven times the short-prompt record, room for long prompts — and it reads in
-// about 3 s at 100 Mbit/s, inside the server's 30 s ReadTimeout. Memory does
-// not grow with the cap: decodeBody streams the body one record at a time,
-// and a record keeps only the fields the adapter reads, so its messages and
-// response — the part that grows with the prompt — are never held. What a
-// request holds grows with its record count (about 5 KB a record, mostly
-// metadata), not with its bytes. Measured on a 4.3 MB batch of 512 records:
-// 2.7 MB held once decoded and 4.2 MB allocated, where reading the body
-// whole first allocated 14.2 MB.
+// A large body does not need as much memory: decodeBody reads one record at a
+// time and keeps only the fields the adapter uses, not the prompts and
+// answers.
 const MaxBodyBytes = 32 << 20
 
-// errEmptyBody is decodeBody's answer to a request with no body.
+// errEmptyBody is decodeBody's error for a request with no body.
 var errEmptyBody = errors.New("empty body")
 
-// errEventsWrapper is decodeBody's answer to an object with an "events" key.
-// No LiteLLM log format sends one. Read as a record it would have no id, and
-// be answered 200 as skipped, so the calls inside it would be lost.
+// errEventsWrapper is decodeBody's error for an object with an "events" key.
+// LiteLLM never sends one. Read as a record, it would have no tokens and be
+// skipped with a 200, and the calls inside it would be lost.
 var errEventsWrapper = errors.New(`records wrapped in "events"`)
 
-// decodeBody normalizes the request body into a slice of payloads.
-// Accepts:
-//   - Bare array: [payload, payload, ...] — what LiteLLM's generic_api
-//     logger sends (log_format json_array, its default)
-//   - NDJSON: payloads one after another, one a line — log_format ndjson,
-//     any number of records. A record split over lines reads too.
-//   - LiteLLM's single-record shape: one payload as the top-level object
-//     (log_format single), the one-record case of the above
+// decodeBody reads the records from the request body. It takes LiteLLM's
+// three log formats:
+//   - json_array, the default: [record, record, ...];
+//   - ndjson: records one after another;
+//   - single: one record.
 //
-// An object with an "events" key is refused (errEventsWrapper).
-//
-// The body is decoded one record at a time from the stream, so its bytes are
-// never held whole (see MaxBodyBytes). Any error leaves nothing decoded: the
-// handler saves no row from a body it could not read to the end, and a body
-// over the router's cap fails here with its *http.MaxBytesError. A record
-// that is not valid JSON, or not a record, fails with a *recordError naming
-// it and its line.
+// It reads one record at a time, so the body is never held whole. On any
+// error it returns no records, so nothing of a body that cannot be read to
+// its end is stored. The error is a *recordError for a bad record, and an
+// *http.MaxBytesError for a body over the size limit.
 func decodeBody(r *http.Request) ([]StandardLoggingPayload, error) {
 	defer func() { _ = r.Body.Close() }()
 
@@ -406,8 +330,7 @@ func decodeBody(r *http.Request) ([]StandardLoggingPayload, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The decoder reads the first byte back, then the rest of the body
-	// through the counter; nothing else buffers it.
+	// Give the decoder the byte already read, then the rest of the body.
 	d := &bodyDecoder{lines: lines, start: lines.read - 1, dec: json.NewDecoder(io.MultiReader(bytes.NewReader([]byte{first}), lines))}
 	if first == '[' {
 		return d.array()
@@ -415,18 +338,16 @@ func decodeBody(r *http.Request) ([]StandardLoggingPayload, error) {
 	return d.objects()
 }
 
-// bodyDecoder reads a spend body record by record, and can tell which line a
-// record that fails to decode is on.
+// bodyDecoder reads the records of a body one at a time and can tell which
+// line a bad one is on.
 type bodyDecoder struct {
 	lines *lineCounter
 	start int64 // the body offset of the decoder's first byte
 	dec   *json.Decoder
 }
 
-// array reads a JSON array of payloads one element at a time. The decoder's
-// buffer holds about one record, not the whole array. When the body ends
-// before the closing ], Go 1.27's More reports true and the next Decode
-// fails, so the 400 names the record that would have come next.
+// array reads a JSON array of records. If the body ends before the closing ],
+// the error names the record that would have come next.
 func (d *bodyDecoder) array() ([]StandardLoggingPayload, error) {
 	if _, err := d.dec.Token(); err != nil { // the opening [
 		return nil, err
@@ -448,8 +369,7 @@ func (d *bodyDecoder) array() ([]StandardLoggingPayload, error) {
 	return batch, nil
 }
 
-// objects reads top-level JSON objects one after another until the body
-// ends: NDJSON, or a single record.
+// objects reads JSON objects one after another until the body ends.
 func (d *bodyDecoder) objects() ([]StandardLoggingPayload, error) {
 	batch := []StandardLoggingPayload{}
 	for record := 1; ; record++ {
@@ -468,7 +388,7 @@ func (d *bodyDecoder) objects() ([]StandardLoggingPayload, error) {
 			break
 		}
 	}
-	// More is false at the end of the body, and also before a stray ] or }:
+	// More is false at the end of the body and also before a stray ] or }.
 	// expectEnd tells the two apart.
 	if err := expectEnd(d.dec); err != nil {
 		return nil, err
@@ -476,8 +396,8 @@ func (d *bodyDecoder) objects() ([]StandardLoggingPayload, error) {
 	return batch, nil
 }
 
-// recordError is a record decodeBody could not read: its place in the body
-// (the first record is 1) and the line the fault is on.
+// recordError is a record decodeBody could not read: its place in the body,
+// from 1, and the line the fault is on.
 type recordError struct {
 	record, line int
 	err          error
@@ -489,18 +409,18 @@ func (e *recordError) Error() string {
 
 func (e *recordError) Unwrap() error { return e.err }
 
-// recordFailed wraps a record's decode error with the line it is on. The
-// line is counted from the newlines read so far, less those in the
-// decoder's buffer not yet decoded. A syntax error is placed at its
-// offending byte: the error's Offset counts the bytes the decoder read, up
-// to and including that byte. A truncated record is placed at the body's
-// end. So is a syntax error at the body's last byte, which is how Go 1.27
-// reports a body that ends between array elements ("[\n{...}\n", with or
-// without a comma after the record): "unexpected end of JSON input", with
-// Offset at the end of the body. A record whose JSON parsed but did not fit
-// (a string id given as a number) is placed on the line it ends on. A body
-// over the cap keeps its *http.MaxBytesError, which the handler answers
-// with 413.
+// recordFailed adds the record's number and line to its decode error. An
+// *http.MaxBytesError is returned as it is, for the handler's 413.
+//
+// The line depends on the fault:
+//   - a syntax error: the line of the bad byte;
+//   - a body that ends too early: the last line. Go may report this as a
+//     syntax error at the body's last byte;
+//   - valid JSON that does not fit a record, such as a number for the id: the
+//     line the record ends on.
+//
+// The decoder reads ahead, so newlines in its buffer that are past the fault
+// are not counted.
 func (d *bodyDecoder) recordFailed(record int, err error) error {
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
@@ -512,7 +432,7 @@ func (d *bodyDecoder) recordFailed(record int, err error) error {
 	var syntax *json.SyntaxError
 	switch {
 	case errors.As(err, &syntax):
-		// The offending byte, counted from where rest begins in the body.
+		// The position of the bad byte in rest.
 		at := d.start + syntax.Offset - 1 - (d.lines.read - int64(len(rest)))
 		if d.lines.eof && at == int64(len(rest))-1 {
 			upto = len(rest) // the body's last byte: placed at the body's end
@@ -527,8 +447,8 @@ func (d *bodyDecoder) recordFailed(record int, err error) error {
 
 var newline = []byte{'\n'}
 
-// lineCounter counts the bytes and newlines read through it, and records
-// when the body has ended.
+// lineCounter counts the bytes and newlines read through it, and notes when
+// the body has ended.
 type lineCounter struct {
 	r        io.Reader
 	read     int64
@@ -546,8 +466,7 @@ func (c *lineCounter) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// expectEnd refuses anything after the body's one JSON value, as
-// json.Unmarshal does.
+// expectEnd returns an error if anything but whitespace is left in the body.
 func expectEnd(dec *json.Decoder) error {
 	_, err := dec.Token()
 	switch {
@@ -560,9 +479,9 @@ func expectEnd(dec *json.Decoder) error {
 	}
 }
 
-// firstNonSpace reads the body up to its first byte that is not JSON
-// whitespace and returns that byte. It reads one byte at a time, so nothing
-// past it is taken from the body.
+// firstNonSpace reads up to the first byte that is not JSON whitespace and
+// returns it. It reads one byte at a time, so it takes nothing past that
+// byte.
 func firstNonSpace(r io.Reader) (byte, error) {
 	var b [1]byte
 	for {

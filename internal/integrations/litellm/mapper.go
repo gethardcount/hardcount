@@ -18,17 +18,15 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// EventNameTokens is the single meter every provider mapper writes to. A
-// token's role rides on the `token_type` dimension, not on the event name,
-// so the ai_models price list (and the cost dashboard) sees one
-// `tokens` meter grouped by {model, token_type}, and a new provider never
-// re-opens a meter-shape mismatch.
+// EventNameTokens is the one meter every token event goes to. What kind of
+// token it is (input, output, a cache read) is the event's token_type
+// dimension, so a price list needs one meter with a price for each model and
+// token_type.
 const EventNameTokens = "tokens"
 
-// Token-role values for the `token_type` dimension. The vocabulary is shared
-// by the price lists and every provider mapper. The LiteLLM mapper emits
-// input, cache_read, output, and a cache_write_* type per cache lifetime: 5m
-// and 1h for Anthropic, 30m and 12h for OpenAI.
+// The values of the token_type dimension: the kind of token an event counts.
+// The price lists use the same values. A cache write has one per cache
+// lifetime: 5m and 1h are Anthropic's, 30m and 12h are OpenAI's.
 const (
 	TokenTypeInput         = "input"
 	TokenTypeOutput        = "output"
@@ -39,14 +37,12 @@ const (
 	TokenTypeCacheWrite12h = "cache_write_12h"
 )
 
-// keyRole is the ending of an event's key after the call id and a colon:
-// its token type, except for OpenAI's writes, which end in write_30m and
-// write_12h. keyPrefix keeps an id whole up to maxKeyPrefix characters,
-// which leaves room for ":cache_write_5m" (15 characters) within the
-// 255-character key limit. ":cache_write_30m" and ":cache_write_12h" are 16,
-// so a whole id at the limit would not fit; ":write_30m" is 10. Lowering
-// keyPrefix's limit instead would change the keys of calls already stored,
-// and a resend of one would bill twice.
+// keyRole is the last part of an event's idempotency key, after the call id
+// and a colon. It is the token type, except that OpenAI's cache writes are
+// shortened to write_30m and write_12h: ":cache_write_30m" is 16 characters,
+// and maxKeyPrefix leaves room for 15. Do not lower maxKeyPrefix instead:
+// calls already stored would get new keys, and one sent again would bill
+// twice.
 func keyRole(tokenType string) string {
 	switch tokenType {
 	case TokenTypeCacheWrite30m:
@@ -57,22 +53,15 @@ func keyRole(tokenType string) string {
 	return tokenType
 }
 
-// nonTokenCallTypes are the LiteLLM call types Hardcount never bills as tokens:
-// images, audio, realtime, moderation, rerank, search, OCR, video, batches,
-// files, fine-tuning, assistants, vector stores, containers, evals, skills,
-// MCP, A2A, response retrieval and management, and names that never label a
-// model call. Exact strings. Any other call type, including one LiteLLM adds
-// later, bills on its token counts; a model with no price then shows as
-// unpriced usage, not a charge.
+// nonTokenCallTypes are the LiteLLM call types Hardcount never bills as
+// tokens: images, audio, moderation, batches, files, and names that are not a
+// model call. Any other call type bills on its token counts, including one
+// LiteLLM adds later. If its model has no price, it shows as unpriced usage.
 //
 // The list is every "skip" row of testdata/litellm-1.83.9-call-types.tsv,
-// the inventory of call_type strings found in the LiteLLM 1.83.9 wheel by
-// testdata/list_call_types.py (the sources it reads are listed there);
-// TestCallTypeInventory keeps the two equal. acreate and create are not on
-// it: they name a vector-store create, which carries no tokens, and a Google
-// Interactions create through the SDK, which does.
-// A skipped record that carries tokens is logged and counted, so a call
-// type that starts carrying usage is seen, not billed at a guessed price.
+// which testdata/list_call_types.py makes from the LiteLLM 1.83.9 package.
+// TestCallTypeInventory keeps the two equal. "create" and "acreate" are left
+// out on purpose: a Google Interactions call uses them and carries tokens.
 var nonTokenCallTypes = map[string]struct{}{
 	"_arealtime": {}, "_emit_acquired_lock_event": {}, "_emit_new_item_added_to_queue_event": {},
 	"_emit_released_lock_event": {}, "a_add_message": {}, "aadapter_generate_content": {}, "acancel": {},
@@ -133,46 +122,45 @@ var nonTokenCallTypes = map[string]struct{}{
 	"video_retrieve": {}, "video_retrieve_job": {}, "video_status": {},
 }
 
-// billedByIDBefore are the call types Hardcount billed before 2026-10-22. Their
-// keys are <id>:<role> for any id up to maxKeyPrefixBefore characters, so a
-// record stored before then deduplicates if it is ever sent again (see
-// keyPrefix).
+// billedByIDBefore are the call types whose keys hold an id of up to
+// maxKeyPrefixBefore characters, not maxKeyPrefix. Calls are already stored
+// under those keys, so a shorter limit would bill one again when it is sent
+// again (see keyPrefix).
 var billedByIDBefore = map[string]struct{}{
 	"completion": {}, "acompletion": {}, "chat": {}, "chat.completion": {},
 	"embedding": {}, "aembedding": {}, "text_completion": {}, "atext_completion": {},
 }
 
-// vertexLiveRoute is the proxy route of Vertex AI Live, a WebSocket
-// pass-through whose record adds text and audio tokens together under the
-// call type pass_through_endpoint. Audio is priced unlike text, so those
-// records are skipped like _arealtime.
+// vertexLiveRoute is the proxy route of Vertex AI Live, a voice WebSocket.
+// Its records add text and audio tokens together, and audio has its own
+// price, so MapPayload skips them. Their call type, pass_through_endpoint,
+// also covers calls that do bill, so the route tells them apart.
 const vertexLiveRoute = "/vertex_ai/live"
 
-// maxKeyPrefix is the longest key prefix that leaves room for the longest
-// role suffix (":cache_write_5m") within domain.MaxIdempotencyKeyLen (255).
+// maxKeyPrefix is the longest call id that still fits in a key with the
+// ending ":cache_write_5m". domain.MaxIdempotencyKeyLen is 255 characters.
 const maxKeyPrefix = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeCacheWrite5m)
 
-// maxKeyPrefixBefore is maxKeyPrefix for the types in billedByIDBefore: the
-// longest id, in characters, whose shortest key (<id>:input) fits. No key of a
-// longer id fits. Do not lower it to make room for a longer role: a call
-// already stored under its whole id would bill again when it is sent again.
+// maxKeyPrefixBefore is the limit for the call types in billedByIDBefore: the
+// longest id that fits in a key with the ending ":input". Do not lower it: a
+// call already stored under its whole id would bill again when it is sent
+// again.
 const maxKeyPrefixBefore = domain.MaxIdempotencyKeyLen - len(":"+TokenTypeInput)
 
-// SkipReason says why a record maps to no events. The handler counts every
+// SkipReason says why a record bills nothing. The handler counts every
 // skipped record in SpendResponse.Skipped.
 type SkipReason string
 
 const (
-	// SkipNotTokenBearing: a call type on the skip list (nonTokenCallTypes),
-	// or a Vertex AI Live record. Image generation, moderation, audio, ...
+	// SkipNotTokenBearing: the call type is in nonTokenCallTypes, or the call
+	// is Vertex AI Live audio.
 	SkipNotTokenBearing SkipReason = "not_token_bearing"
-	// SkipFailure: LiteLLM reports the call failed (status "failure").
-	// Hardcount bills no failed call. Most carry no tokens; one that carries
-	// tokens or a cost, such as a stream cut off part-way, is counted and
-	// logged as skipped with tokens.
+	// SkipFailure: the call failed. Hardcount bills no failed call. One that
+	// carries tokens or a cost, such as a stream cut off part-way, is also
+	// logged and counted.
 	SkipFailure SkipReason = "failure"
-	// SkipCacheHit: LiteLLM answered from its own response cache. The
-	// provider charged nothing; LiteLLM's response_cost is 0.
+	// SkipCacheHit: LiteLLM answered from its own response cache, so the
+	// provider charged nothing.
 	SkipCacheHit SkipReason = "cache_hit"
 	// SkipNoTokens: the record carries no token counts.
 	SkipNoTokens SkipReason = "no_tokens"
@@ -181,36 +169,27 @@ const (
 // Mapping is what MapPayload makes of one record: the call's events, or the
 // reason it has none.
 type Mapping struct {
-	// Events are the call's usage events: input first, at 0 when no token of
-	// the prompt was fresh, then one per other token role present.
+	// Events are the call's usage events. The input event is first and always
+	// there, at 0 when the whole prompt came from cache. Then comes one for
+	// each other token type the call used.
 	Events []ExternalIngest
-	// Skip is why Events is empty, when the record bills nothing for a
-	// reason other than zero token counts.
+	// Skip is why Events is empty. It is "" when there are events.
 	Skip SkipReason
 }
 
-// modelFamilies maps a normalized model id (lower-cased, provider-prefix
-// stripped) to the canonical family name that the price lists use in their
-// prices. The model is made canonical here, in the provider mapper, and never
-// in the matcher. LiteLLM forwards the model string verbatim — a dated
-// snapshot (claude-3-5-sonnet-20241022), a provider-prefixed string
-// (azure/gpt-4o-mini), or a friendly alias — and the matcher does exact
-// `properties @> dimension_match` (the industry-standard primitive:
-// Orb/Lago/OpenMeter/Metronome all match exact strings, none family-match).
-// So we canonicalize HERE: match the normalized id to a family, then emit the
-// family on the `model` dimension (and the raw string on `model_raw` for
-// audit).
+// modelFamilies maps a model id to the name the price lists use for that
+// model. LiteLLM sends the id as the caller wrote it, such as
+// claude-3-5-sonnet-20241022 or azure/gpt-4o-mini, but a price matches a
+// model name exactly. So the mapper puts the price list's name on the event's
+// model dimension, and keeps the id as sent on model_raw.
 //
-// Entries are id → family name. The id is in real (dashed) API form; the
-// family name is spelled as the ai_models price list's `dimension_match.model`
-// spells it (note the anthropic block keys "claude-3.5-sonnet" with a DOT).
-// Keep the two in sync.
+// Each name must be spelled as in ai_models.yaml: the id claude-3-5-sonnet
+// has dashes, and the list's claude-3.5-sonnet has a dot.
 //
-// An id matches only exactly, or with a date or version ending
-// (claudeSnapshot, openaiSnapshot). An unknown name, such as claude-opus-4-9
-// or gpt-6.1-sol-healthcare, keeps its raw name and is not priced: it is
-// never priced as another model. So every model with a price needs its own
-// entry here, and order does not matter.
+// An id matches an entry exactly, or with a date or version after it
+// (claudeSnapshot, openaiSnapshot). Any other id, such as claude-opus-4-9,
+// keeps its own name and has no price: it is never priced as another model.
+// So every model with a price needs its own entry. The order does not matter.
 var modelFamilies = []modelFamily{
 	// Current Anthropic lineup (pricing page checked 2026-11-23).
 	{"claude-fable-5-2", "claude-fable-5.2"},
@@ -232,17 +211,14 @@ var modelFamilies = []modelFamily{
 	{"claude-sonnet-4-6", "claude-sonnet-4.6"},
 	{"claude-sonnet-4-5", "claude-sonnet-4.5"},
 	{"claude-haiku-4-5", "claude-haiku-4.5"},
-	// Legacy Anthropic families — proxies mid-migration still route them;
-	// removing a detection prefix silently un-families live traffic (the
-	// model dim falls back to the raw id and no price of the list matches).
-	// claude-3-7-sonnet is deliberately ABSENT: retired 2026-02-19 with no
-	// published price, so a list price for it would carry an invented rate —
-	// its traffic keeps the raw id and surfaces as unmatched usage on the
-	// operator card instead.
+	// Older Anthropic models. Removing an entry stops its calls from being
+	// billed: the event keeps the raw id, which no price matches.
+	// claude-3-7-sonnet has no entry because Anthropic no longer publishes a
+	// price for it. Its calls show as unpriced usage.
 	{"claude-opus-4-1", "claude-opus-4.1"},
-	// claude-opus-4-0 and claude-sonnet-4-0 are Anthropic's aliases for
-	// Opus 4 and Sonnet 4. "-0" is not a snapshot ending, so each needs
-	// its own entry.
+	// claude-opus-4-0 and claude-sonnet-4-0 are Anthropic's other names for
+	// Opus 4 and Sonnet 4. "-0" is not a date or version, so each needs its
+	// own entry.
 	{"claude-opus-4-0", "claude-opus-4"},
 	{"claude-opus-4", "claude-opus-4"},
 	{"claude-sonnet-4-0", "claude-sonnet-4"},
@@ -252,10 +228,8 @@ var modelFamilies = []modelFamily{
 	{"claude-3-opus", "claude-3-opus"},
 	{"claude-3-sonnet", "claude-3-sonnet"},
 	{"claude-3-haiku", "claude-3-haiku"},
-	// OpenAI: models on OpenAI's pricing page, read 2026-12-13, then models
-	// no longer on it. An OpenAI id matches only
-	// exactly or with a date or version ending (openaiSnapshot), as a Claude
-	// id does, so every model with a price needs its own entry.
+	// OpenAI: models on its pricing page (read 2026-12-13), then models no
+	// longer on it.
 	{"gpt-6.3-astra", "gpt-6.3-astra"},
 	{"gpt-6.2-astra", "gpt-6.2-astra"},
 	{"gpt-6.2-sol", "gpt-6.2-sol"},
@@ -317,9 +291,8 @@ type modelFamily struct {
 	id, priceListModel string
 }
 
-// promptTiers lists, by price list model name, the models whose price depends
-// on the prompt's length. Their events carry context_tier; other models'
-// events never do, so no existing rule's match changes.
+// promptTiers holds the models that cost more for a long prompt, by their
+// name in the price list. Only their events carry the context_tier dimension.
 var promptTiers = map[string]promptTier{
 	// Claude Haiku 5.5: prompts up to 100,000 tokens, and over.
 	"claude-haiku-5.5": {over: 100_000, upTo: ContextTierUpTo100k, above: ContextTierOver100k},
@@ -335,37 +308,35 @@ var promptTiers = map[string]promptTier{
 
 var openaiLong = promptTier{over: 272_000, upTo: ContextTierUpTo272k, above: ContextTierOver272k}
 
-// openaiWriteFee lists, by price list model name, the OpenAI models that
-// charge for cache writes: GPT-5.6 and later (prompt-caching guide,
-// 2026-12-13). OpenAI bills the writes of its other models as input, so the
-// mapper leaves them in the input event (writesAreInput).
+// openaiWriteFee holds the OpenAI models that charge for cache writes, by
+// their name in the price list: GPT-5.6 and later (prompt-caching guide,
+// 2026-12-13). OpenAI bills the other models' writes as input.
 var openaiWriteFee = map[string]bool{
 	"gpt-6.3-astra": true, "gpt-6.2-astra": true, "gpt-6.2-sol": true, "gpt-6.1-sol": true,
 	"gpt-6.1-terra": true, "gpt-6-astra": true, "gpt-6-sol": true, "gpt-6-luna": true,
 	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
 }
 
-// writesAreInput reports whether a known family's cache writes bill as
-// input: an OpenAI model without a cache-write fee. Claude models and
-// unknown names split their writes.
+// writesAreInput reports whether the model's cache writes bill as input: a
+// known OpenAI model that charges no fee for them. A Claude model or an
+// unknown one gets separate cache-write events.
 func writesAreInput(f modelFamily, known bool) bool {
 	return known && !strings.HasPrefix(f.id, "claude-") && !openaiWriteFee[f.priceListModel]
 }
 
-// promptTier is a model's two prices by prompt length. A prompt counts
-// input, cache reads and cache writes (Anthropic's pricing page, "Long
-// context pricing"; LiteLLM compares OpenAI's prompt_tokens, which holds
-// all three). A long prompt puts every token of the call, output too, at
-// the higher price, as both providers bill it.
+// promptTier says when a call takes a model's long-prompt price. The prompt's
+// length counts input, cache reads and cache writes. A long prompt puts every
+// token of the call at the higher price, output too, as both providers bill
+// it.
 type promptTier struct {
-	// over: a prompt of more tokens than this takes the higher price.
+	// over is the longest prompt, in tokens, at the lower price.
 	over int64
 	// upTo and above are the context_tier values of the two tiers.
 	upTo, above string
 }
 
-// The context_tier dimension: set on the events of a model whose price
-// depends on the prompt's length.
+// The context_tier dimension and its values, on the events of a model in
+// promptTiers.
 const (
 	DimContextTier      = "context_tier"
 	ContextTierUpTo100k = "prompt_up_to_100k"
@@ -374,12 +345,10 @@ const (
 	ContextTierOver272k = "prompt_over_272k"
 )
 
-// providerPrefixes are stripped before family matching, repeatedly and in
-// any order, until none is left. A LiteLLM spend log carries the routing
-// provider and the route (bedrock/converse/...), the Bedrock model prefix
-// (anthropic.) and a Bedrock cross-region prefix. The cross-region list is
-// LiteLLM 1.83.9's own (llms/bedrock/common_utils.py). azure_ai/ is
-// Microsoft Foundry, which Anthropic rates at its standard prices.
+// providerPrefixes are what LiteLLM may put before a model id: the provider,
+// the route (bedrock/converse/...) and the Bedrock region. normalizeModel
+// removes them all, in any order. The regions are the ones LiteLLM 1.83.9
+// lists (llms/bedrock/common_utils.py).
 var providerPrefixes = []string{
 	"bedrock/", "converse/", "invoke/", "vertex_ai/", "azure_ai/", "azure/",
 	"openai/", "anthropic/", "anthropic.",
@@ -391,20 +360,21 @@ var providerPrefixes = []string{
 // the same way.
 var bedrockThroughput = regexp.MustCompile(`(:\d+):\d+k$`)
 
-// openaiSnapshot is the ending an OpenAI id may carry and still be that
-// model: none, a date (-2025-08-07, or -0125 on older models), or a version
-// (-v2, as in text-embedding-ada-002-v2). Any other ending names another
-// model, such as gpt-5-pro or gpt-4o-transcribe.
+// openaiSnapshot is what may follow an OpenAI id that still names the same
+// model: nothing, a date (-2025-08-07, or -0125 on older models) or a version
+// (-v2). Any other ending is another model, such as gpt-5-pro.
 var openaiSnapshot = regexp.MustCompile(`^(?:-\d{4}-\d{2}-\d{2}|-\d{4}|-v\d+)?$`)
 
-// claudeSnapshot is the ending a Claude id may carry and still be that model:
-// none, a date (-20250929), a Bedrock version (-v1, -v1:0, -20250929-v1:0), a
-// Google Cloud date or default (@20250805, @default, -v2@20241022), or the
-// old API -latest alias.
+// claudeSnapshot is what may follow a Claude id that still names the same
+// model:
+//   - nothing, or -latest;
+//   - a date: -20250929;
+//   - a Bedrock version, with or without a date: -v1, -v1:0, -20250929-v1:0;
+//   - a Google Cloud date or default: @20250805, @default, -v2@20241022.
 var claudeSnapshot = regexp.MustCompile(`^(?:(?:-\d{8})?(?:-v\d+(?::\d+)?)?|(?:-v\d+)?@(?:\d{8}|default)|-latest)$`)
 
-// normalizeModel lower-cases the raw model string and strips provider
-// prefixes and a Bedrock throughput ending.
+// normalizeModel lower-cases a model string, and removes its provider
+// prefixes and Bedrock throughput ending.
 func normalizeModel(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	for stripped := true; stripped; {
@@ -419,10 +389,9 @@ func normalizeModel(raw string) string {
 	return bedrockThroughput.ReplaceAllString(s, "$1")
 }
 
-// matchesFamily reports whether the normalized id s belongs to family f:
-// the family's id plus nothing or a snapshot ending (claudeSnapshot for a
-// Claude family, openaiSnapshot for the others, all OpenAI's).
-// So gpt-5-pro, a model with its own rates, is not priced as gpt-5.
+// matchesFamily reports whether s, an id from normalizeModel, is the model f:
+// f's id alone, or with a date or version after it. So gpt-5-pro, which has
+// its own price, is not priced as gpt-5.
 func matchesFamily(f modelFamily, s string) bool {
 	if !strings.HasPrefix(s, f.id) {
 		return false
@@ -433,9 +402,9 @@ func matchesFamily(f modelFamily, s string) bool {
 	return openaiSnapshot.MatchString(s[len(f.id):])
 }
 
-// lookupFamily resolves a raw LiteLLM model string to its family, or false
-// if no known family matches. At most one family can match a name, so the
-// order of modelFamilies does not matter (TestLookupFamily_OneFamilyPerName).
+// lookupFamily finds the modelFamilies entry for a model string as LiteLLM
+// sent it, or returns false. At most one entry matches
+// (TestLookupFamily_OneFamilyPerName).
 func lookupFamily(raw string) (modelFamily, bool) {
 	s := normalizeModel(raw)
 	for _, f := range modelFamilies {
@@ -446,45 +415,28 @@ func lookupFamily(raw string) (modelFamily, bool) {
 	return modelFamily{}, false
 }
 
-// MapPayload converts a single LiteLLM StandardLoggingPayload into the
-// call's usage events.
+// MapPayload turns one LiteLLM record into the call's usage events, all on
+// the tokens meter, one for each token type:
 //
-// The mapping, all on the `tokens` meter with the role on the token_type
-// dimension:
+//	prompt tokens − cache reads − cache writes → input
+//	cache reads                                → cache_read
+//	cache writes, by lifetime                  → cache_write_5m, _1h, _30m, _12h
+//	completion tokens                          → output
 //
-//	prompt − cache_read − cache writes → input
-//	prompt_tokens_details.cached_tokens → cache_read
-//	cache_creation_token_details.ephemeral_5m_input_tokens → cache_write_5m
-//	cache_creation_token_details.ephemeral_1h_input_tokens → cache_write_1h
-//	cache_creation_token_details.ephemeral_30m_input_tokens → cache_write_30m
-//	cache_creation_token_details.ephemeral_12h_input_tokens → cache_write_12h
-//	completion_tokens → output
+// A record bills nothing in these cases, checked in this order:
+//   - The call failed. This comes first because an error inside the proxy has
+//     a URL path as its call type.
+//   - LiteLLM answered from its own response cache.
+//   - The call type is in nonTokenCallTypes, or it is Vertex AI Live audio.
+//   - It has no token counts. This comes before the two errors below: a
+//     record with nothing to bill needs no user.
 //
-// The checks run in this order, each before the next:
-//   - status is "failure": skipped. A failed call bills nothing. If it
-//     carries tokens or a cost, as a stream cut off part-way does, a WARN
-//     and hardcount_litellm_skipped_with_tokens_total{call_type="failure"}
-//     show it. Proxy-only errors carry the URL path as their
-//     call type; they are failures, so this check must stay first.
-//   - cache_hit is true (LiteLLM's response cache answered): skipped. Its
-//     cost_breakdown holds what the call would have cost; the provider
-//     charged nothing.
-//   - call_type is on the skip list (image generation, moderation, ...), or
-//     the record is Vertex AI Live audio: skipped. If it carries tokens, a
-//     WARN names the call type and hardcount_litellm_skipped_with_tokens_total
-//     counts it.
-//   - no token counts: skipped, no events. Before the user check, so a
-//     record with nothing to bill and no user is not an error.
-//   - no user: ErrMissingUser. The adapter refuses to bill anonymous usage
-//     to an unknown customer; operators set user="<external_customer_id>".
-//   - no id: ErrMissingID
+// A failed call or a skipped call type that still carries tokens is logged
+// and counted, so an operator can see what is not billed.
 //
-// Any call type not on the skip list bills on its token counts, including
-// one LiteLLM adds later. That is the rule: skip only known non-token call
-// types.
-//
-// ExternalIngest.ExternalCustomerID carries the EXTERNAL id; the handler
-// resolves it to the internal customer_id once per call.
+// It returns ErrMissingUser when the record names no customer and
+// ErrMissingID when it has no call id. The events carry the customer's
+// external id; the handler looks up the customer.
 func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	u := p.tokenUsage()
 	hasTokens := u != nil && (u.PromptTokens > 0 || u.CompletionTokens > 0)
@@ -510,25 +462,23 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	if user == "" {
 		return Mapping{}, ErrMissingUser
 	}
-	// The customer lookup fails on a NUL character on every resend.
+	// Postgres refuses a NUL character, so the customer lookup would fail on
+	// every resend.
 	if err := usage.CheckNoNUL("user", user); err != nil {
 		return Mapping{}, err
 	}
-	// Every event key is built from the call id. Without one, every id-less
-	// call in a tenant would share the keys ":input", ":output" and
-	// ":cache_read", and all but the first would be dropped as duplicates.
+	// Every event's key starts with the call id. Without one, all such calls
+	// of a tenant would share the same keys, and all but the first would be
+	// dropped as duplicates.
 	if p.ID == "" {
 		return Mapping{}, ErrMissingID
 	}
 
 	ts := p.callTime()
 
-	// Canonical model family on `model` (what the list's prices match), raw
-	// string preserved on `model_raw` for audit and reconciliation. An
-	// unknown model keeps its raw string on `model` and is logged loudly —
-	// we never invent a family, which would mis-price; it has no price
-	// until a rule for that name exists, and shows as unpriced usage
-	// meanwhile.
+	// Put the price list's name for the model on the model dimension. An
+	// unknown model keeps the name LiteLLM sent: its usage has no price until
+	// a plan has one for that name, which is safer than guessing a price.
 	fam, known := lookupFamily(p.Model)
 	modelDim := fam.priceListModel
 	if !known {
@@ -544,20 +494,15 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	if tier, ok := promptTiers[fam.priceListModel]; known && ok {
 		dims[DimContextTier] = tier.of(u)
 	}
-	// Copy team_id and request_tags from the caller's metadata into
-	// dimensions, where a price's dimension_match can name them. LiteLLM's
-	// spend page slices spend by these two. Nothing else in the metadata is
-	// kept: a usage event has no metadata column.
+	// Copy team_id and request_tags to dimensions, so a price can match on
+	// them. The rest of the metadata is not stored.
 	if p.Metadata != nil {
 		if v, ok := p.Metadata["team_id"]; ok {
 			dims["team_id"] = v
 		}
-		// request_tags is a list on LiteLLM's wire ([]any after JSON
-		// decode), and usage ingest accepts only scalar dimension values
-		// (validateDimensions). So the list is joined, sorted, into one
-		// comma-separated string; a scalar passes through unchanged. Passed
-		// as a list, it would have every token event of a tagged call
-		// refused, and the call would go unbilled.
+		// request_tags is a list, and a dimension takes only a single value:
+		// the whole call would be refused. So join the tags, sorted, into one
+		// comma-separated string.
 		if v, ok := p.Metadata["request_tags"]; ok {
 			if tags, isList := v.([]any); isList {
 				parts := make([]string, 0, len(tags))
@@ -572,25 +517,22 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		}
 	}
 
-	// One event per present role on the single `tokens` meter, role carried as
-	// the `token_type` dimension. The roles do not overlap:
-	// prompt_tokens INCLUDES cache-read tokens and, for Anthropic, cache-write
-	// tokens, so the uncached input is the remainder. The mapper does this
-	// split (the engine never does role math).
+	// Count each prompt token once. LiteLLM's prompt_tokens includes the
+	// cache reads, and the cache writes too, so take them out to get the
+	// fresh input.
 	cacheRead := u.cachedReadTokens()
 	uncached := u.PromptTokens - cacheRead
 	if uncached < 0 {
-		// Malformed payload (cached > prompt). Don't emit a negative quantity;
-		// fall back to billing the whole prompt as uncached input.
+		// More cache reads than prompt tokens cannot be right. Bill the whole
+		// prompt as input, not a negative quantity.
 		uncached = u.PromptTokens
 		cacheRead = 0
 	}
 
-	// Cache writes: each lifetime is its own role, priced by the list at
-	// 1.25x (5m, 30m), 2x (1h) or 2.5x (12h) input. When the split cannot
-	// be trusted the writes stay inside input (1.0x), and the fallback is
-	// counted where an operator can see it.
-	// A model whose writes bill as input keeps them there, uncounted.
+	// Give the cache writes of each lifetime their own event, because each
+	// has its own price. When the record does not split them in a way that
+	// adds up, they stay in the input event, and reason says why. That bills
+	// them below the provider's price, so it is counted and logged.
 	split := !writesAreInput(fam, known)
 	var writes []cacheWrite
 	var reason string
@@ -602,10 +544,8 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		written += w.tokens
 	}
 	if split && reason == "" && written == 0 && p.hasHiddenCacheWrites() {
-		// LiteLLM priced cache writes the usage does not count: the bridged
-		// /v1/responses record a post_call guardrail makes the proxy log.
-		// The writes stay inside input, unsplit; the counter and the log
-		// line below make that visible.
+		// LiteLLM priced cache writes that the token counts leave out. They
+		// stay in the input event too.
 		reason = UnsplitNoCount
 	}
 	if reason != "" {
@@ -629,16 +569,15 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 	costs := roleCosts(p, cacheRead, writes)
 	if reason == UnsplitNoCount {
-		// LiteLLM's input_cost covers writes Hardcount cannot see or split, so
-		// it is not the input event's cost; the rate table prices it.
+		// LiteLLM's input_cost includes the uncounted writes, so it is not
+		// this event's cost. Leave it to the provider_cost_rates table.
 		costs.input = nil
 	}
 
-	// The input event comes first and is always there, at 0 when no token of
-	// the prompt was fresh. Its key is the one key every record of a call
-	// shares, however the record splits its prompt, so a second record of the
-	// call is found already stored (usage.PostgresStore.IngestCall). A
-	// malformed negative prompt counts as 0.
+	// Always send the input event, even at 0. Every record of a call has its
+	// key, however the prompt is split, so usage.PostgresStore.IngestCall can
+	// tell that a second record is the same call. A negative count is sent as
+	// 0.
 	events := make([]ExternalIngest, 0, 3+len(writes))
 	events = append(events, ev(TokenTypeInput, max(uncached-written, 0), costs.input))
 	if cacheRead > 0 {
@@ -653,10 +592,10 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	return Mapping{Events: events}, nil
 }
 
-// countSkippedWithTokens adds one to hardcount_litellm_skipped_with_tokens_total
-// under label and logs msg as a WARN with the call's tokens and cost, so
-// usage Hardcount does not bill is seen. label must come from a bounded set:
-// a skip-list key, the Vertex AI Live label from skipLabel, or "failure".
+// countSkippedWithTokens counts and logs a record that carries usage
+// Hardcount does not bill. label becomes a metric label, so it must be one of
+// a fixed set: a call type in nonTokenCallTypes, the Vertex AI Live label of
+// skipLabel, or "failure".
 func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, msg string) {
 	skippedWithTokens.WithLabelValues(label).Inc()
 	var prompt, completion int64
@@ -668,26 +607,22 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 		"prompt_tokens", prompt, "completion_tokens", completion, "response_cost", p.ResponseCost, "litellm_id", p.ID)
 }
 
-// keyPrefix is what every event key of the record starts with, before
-// ":<token_type>": LiteLLM's call id. It is also the request_id of the
-// call's row in LiteLLM's own spend log (LiteLLM_SpendLogs, where it is the
-// primary key), so a record rebuilt from that log for a replay
-// (docs/ops/runbook/litellm-spend-gap.md) gets the keys of the record Hardcount
-// already stored. Nothing else goes into the key: the spend log keeps times
-// to the millisecond only, so a key with startTime in it billed every
-// replayed call a second time.
+// keyPrefix is the start of each event's idempotency key: LiteLLM's call id.
+// The id is also the request_id in LiteLLM's own spend log, so a call
+// replayed from that log (docs/ops/runbook/litellm-spend-gap.md) gets the
+// keys it was first stored under and does not bill twice. Add nothing else to
+// the key: startTime, for one, is rounded in that log, so a replayed call
+// would get a new key.
 //
-// On a streamed /v1/messages or Gemini stream record LiteLLM 1.83.9 sets the
-// id to the client's x-litellm-call-id header, so two calls that send the
-// same header share an id. The second deduplicates, as it does in LiteLLM's
-// own spend log: Hardcount never bills one id twice.
+// An id too long to fit in a key is replaced by its SHA-256. A non-streamed
+// /v1/responses id is over 400 characters. The limit is maxKeyPrefix, or
+// maxKeyPrefixBefore for the call types in billedByIDBefore. With one of
+// those, an id between the two limits stays whole, and a call that also needs
+// a longer ending, such as :cache_write_5m, is refused.
 //
-// An id too long for its keys to fit in 255 characters (a non-streamed
-// /v1/responses id is 400+) is replaced by its SHA-256, so the call is
-// accepted and a resend or replay still deduplicates. Too long is over
-// maxKeyPrefix, or over maxKeyPrefixBefore for the types in billedByIDBefore.
-// Of those types, an id between the two limits stays whole, and a call with a
-// key that does not fit, such as <id>:cache_write_5m, is refused.
+// LiteLLM 1.83.9 takes the id of some streamed calls from the client's
+// x-litellm-call-id header. Two calls with the same header share an id, and
+// the second is not billed. LiteLLM's own log drops it too.
 func (p *StandardLoggingPayload) keyPrefix() string {
 	limit := maxKeyPrefix
 	if _, before := billedByIDBefore[p.CallType]; before {
@@ -700,16 +635,13 @@ func (p *StandardLoggingPayload) keyPrefix() string {
 	return p.ID
 }
 
-// of is the context_tier value of a call with these token counts. The prompt
-// is the larger of prompt_tokens and the cache reads plus writes: LiteLLM
-// 1.83.9 counts the cache in prompt_tokens, and on a record that does not
-// (see cacheWriteSplit), the cache alone still sets a floor. Either way the
-// value is the smallest prompt the record allows, so a call is never put in
-// the higher tier on a guess, and a long prompt is never billed at the lower
-// price because of how the record counted it. Exactly `over` tokens is the
-// lower tier ("up to 100,000"). LiteLLM puts an OpenAI call in the long
-// tier on prompt_tokens > 272,000 (llm_cost_calc/utils.py, 1.83.9 and
-// 1.111.0), the same line, so its cost and the price agree.
+// of returns the context_tier value for a call with these token counts. A
+// prompt of exactly t.over tokens is in the lower tier.
+//
+// The prompt's length is prompt_tokens, or cache reads plus writes if that is
+// larger: some records leave the cache out of prompt_tokens. Either way it is
+// the shortest prompt the record allows, so a call is never put in the higher
+// tier on a guess.
 func (t promptTier) of(u *Usage) string {
 	prompt := u.PromptTokens
 	if c := u.cachedReadTokens() + u.cacheWriteTokens(); c > prompt {
@@ -721,8 +653,8 @@ func (t promptTier) of(u *Usage) string {
 	return t.upTo
 }
 
-// dimsWithTokenType returns a copy of base with token_type set, so the two
-// per-role events don't share (and overwrite) one dimensions map.
+// dimsWithTokenType returns a copy of base with token_type set. Each event
+// needs its own map.
 func dimsWithTokenType(base map[string]any, tokenType string) map[string]any {
 	out := make(map[string]any, len(base)+1)
 	for k, v := range base {
@@ -732,19 +664,17 @@ func dimsWithTokenType(base map[string]any, tokenType string) map[string]any {
 	return out
 }
 
-// ErrMissingUser is returned by MapPayload when the LiteLLM payload
-// has no `user` field set. Operators must configure their LiteLLM
-// callers to pass user=<external_customer_id>; without it the
-// adapter has no customer to attribute the spend to.
-// ErrMissingID is returned by MapPayload when the payload has no call id,
-// which every event key is built from. Real LiteLLM proxies always send one.
+// ErrMissingID is MapPayload's error for a record with no call id. A real
+// LiteLLM proxy always sends one.
 var ErrMissingID = fmt.Errorf("litellm: payload.id is required (each event's dedup key is built from it)")
 
+// ErrMissingUser is MapPayload's error for a record that names no customer.
+// The caller of LiteLLM must pass user=<the customer's external id>.
 var ErrMissingUser = fmt.Errorf("litellm: payload.user is required (set user=<external_customer_id> on the litellm call)")
 
-// ExternalIngest is one event as the mapper makes it, with the customer's
-// external id and the event name. persist looks both up once for the call
-// and writes the events as usage.CallEvent (callEvents).
+// ExternalIngest is one event as MapPayload makes it. It names the customer
+// by external id and the meter by event name; persist looks both up once for
+// the call.
 type ExternalIngest struct {
 	ExternalCustomerID string          `json:"external_customer_id"`
 	EventName          string          `json:"event_name"`
@@ -752,15 +682,13 @@ type ExternalIngest struct {
 	Dimensions         map[string]any  `json:"dimensions,omitempty"`
 	IdempotencyKey     string          `json:"idempotency_key,omitempty"`
 	Timestamp          *time.Time      `json:"timestamp,omitempty"`
-	// ObservedCostMicros is LiteLLM's own cost of this event's tokens, in
-	// micro-dollars, set where roleCosts could split it out. nil leaves the
-	// provider_cost_rates table to price the event.
+	// ObservedCostMicros is LiteLLM's cost for this event's tokens, in
+	// micro-dollars. nil means the provider_cost_rates table prices them.
 	ObservedCostMicros *int64 `json:"observed_cost_micros,omitempty"`
 }
 
-// callTime dates the call: EndTime (when it completed), else StartTime, unix
-// seconds to the sub-second. With neither it is nil, and usage dates the call
-// at the request's instant.
+// callTime is when the call ended, or else when it started. It is nil when
+// the record has neither, and usage then takes the time of the request.
 func (p *StandardLoggingPayload) callTime() *time.Time {
 	for _, secs := range []float64{p.EndTime, p.StartTime} {
 		if secs > 0 {
@@ -777,65 +705,39 @@ func unixSecondsToTime(secs float64) time.Time {
 	return time.Unix(whole, nanos).UTC()
 }
 
-// callCosts is LiteLLM's own cost for each role of one call, in
-// micro-dollars; nil means "fall back to the rate table" (see roleCosts).
+// callCosts is LiteLLM's cost for each event of a call, in micro-dollars. nil
+// means the provider_cost_rates table prices the event.
 type callCosts struct {
-	// input is the input event's cost. It includes the cache writes when
-	// they could not be split off that event.
+	// input includes the cache writes when they stayed in the input event.
 	input             *int64
 	cacheRead, output *int64
-	// write is the cost of the writes of each cache_write_* token type.
+	// write holds the cost of each cache_write_* token type.
 	write map[string]*int64
 }
 
-// roleCosts returns LiteLLM's own cost for the tokens of each event of one
-// call, from cost_breakdown. cacheRead and writes are what the mapper split
-// off the prompt (none when it did not split).
+// roleCosts splits LiteLLM's cost_breakdown into a cost for each event of the
+// call. An event gets a cost only when the breakdown gives the cost of its
+// own tokens. Otherwise its cost is nil, and the provider_cost_rates table
+// prices it. cacheRead and writes are the tokens MapPayload took out of the
+// input.
 //
-// Every rule below is needed:
+//   - input_cost covers the whole prompt. The input event gets what is left
+//     after the cache reads and the cache writes, or their cost would count
+//     twice. If either part's cost is missing, the input event gets none.
+//   - cache_creation_cost is one figure for all the writes, so it is used
+//     only when they have one lifetime.
+//   - It is never used with 1-hour writes: LiteLLM 1.83.9 prices those at the
+//     5-minute rate and leaves them out of input_cost.
+//   - response_cost is for the whole call and is never used here: a call has
+//     several events, and it would count once on each.
+//   - A cost of 0 is kept: the call was free. That is not the same as nil, an
+//     unknown cost.
+//   - Each part is multiplied by providerCostFactor, so a discount set in
+//     LiteLLM counts and LiteLLM's own margin does not.
 //
-//   - Only CostBreakdown is eligible, and each event gets the cost of its own
-//     tokens. A single call fans out to up to five events, so stamping any
-//     whole-call figure on each would multi-count COGS.
-//   - ResponseCost is a whole-call figure and is therefore NEVER used here,
-//     however tempting it is as a fallback when CostBreakdown is absent.
-//   - input_cost covers the whole prompt, cache reads and cache writes
-//     included (LiteLLM's logging spec: cache_read_cost and
-//     cache_creation_cost are "reported as a subset of input_cost"). So the
-//     cache_read event gets cache_read_cost, the write event of a call that
-//     wrote one lifetime other than 1h gets cache_creation_cost, and the
-//     input event gets input_cost minus both. Giving the input event all of
-//     input_cost would count the cache reads twice: there, and again on
-//     the cache_read event.
-//   - When cache reads happened but cache_read_cost is absent, input_cost
-//     cannot be split, so both input-side events fall to the rate table. The
-//     same holds for split-off writes without cache_creation_cost, and for
-//     writes of two lifetimes, which cache_creation_cost adds together.
-//   - With 1-hour writes, LiteLLM 1.83.9's figures are not the provider's
-//     cost: cache_creation_cost prices every write at the 5-minute rate
-//     (cost_calculator.py), and input_cost leaves the 1-hour writes out
-//     (observed: 0.153 for 1,000 fresh + 40,000 5m + 60,000 1h tokens on
-//     claude-sonnet-4-5, against 0.513). The input and write events then
-//     fall to the rate table; a stamped figure would be a made-up COGS.
-//     OpenAI's 30m and 12h writes come only from LiteLLM 1.111.0 or later,
-//     which prices each lifetime at its own rate (calculate_cache_writing_cost),
-//     so a call with writes of one of them is stamped.
-//   - Non-finite or negative values are rejected rather than clamped. A NaN
-//     would otherwise become a garbage int64 and silently corrupt margin;
-//     falling back to the rate table is the honest answer.
-//   - Zero is a real answer (a free/credited call), not "absent" — it is
-//     stamped as 0 with source 'observed' rather than dropped, so the margin
-//     card can tell "cost was zero" from "we don't know the cost".
-//   - Each part is multiplied by providerCostFactor before it is rounded,
-//     so a provider discount set in LiteLLM counts and LiteLLM's margin
-//     does not. An event priced from the rate table takes no
-//     discount: the table holds the operator's own costs.
-//
-// Dollars-float to micro-dollars uses ROUND HALF UP, matching the rate-table
-// path's ROUND() in internal/usage/postgres.go so the two sources agree at
-// the boundary. The input share is the difference of the rounded figures,
-// so the events of one call add up to the rounded input_cost (times the
-// factor).
+// Amounts round half up, as the rate table's do (internal/usage/postgres.go).
+// The input cost is the difference of rounded amounts, so the events add up
+// to the rounded input_cost.
 func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) callCosts {
 	b := p.CostBreakdown
 	if b == nil {
@@ -853,7 +755,7 @@ func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) c
 		c.cacheRead = micros(*b.CacheReadCost)
 	}
 
-	// The input cost with the writes inside: input_cost minus the reads.
+	// input_cost less the cache reads: fresh input and cache writes.
 	withWrites := micros(b.InputCost)
 	if withWrites != nil && cacheRead > 0 {
 		withWrites = minus(withWrites, c.cacheRead)
@@ -874,34 +776,26 @@ func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) c
 	return c
 }
 
-// partsTolerance is how far apart, in dollars, two sums of LiteLLM's figures
-// may be and still count as equal: a thousandth of the micro-dollar a stamp
-// keeps. Float error on a sum of a few costs under $10,000 is below 1e-11.
+// partsTolerance is how far apart, in dollars, two sums may be and still
+// count as equal. It is far below a micro-dollar, and far above the rounding
+// error of adding a few floats.
 const partsTolerance = 1e-9
 
-// providerCostFactor returns the factor that turns LiteLLM's parts of a call
-// into what the provider charged, after a discount set in LiteLLM
-// (cost_discount_config). ok is false when the parts are not a provider
-// cost; the call's events then take the rate table.
+// providerCostFactor returns what to multiply LiteLLM's cost parts by to get
+// what the provider charged. ok is false when they cannot give that, and the
+// provider_cost_rates table then prices the call's events.
 //
-// LiteLLM takes the discount off the call's total, then adds its margin
-// (cost_margin_config), a reseller's fee. So the factor is never
-// total_cost / original_cost. With a discount or a margin, it checks what
-// the parts add up to (input + output + tool + additional costs, as LiteLLM
-// sums original_cost in 1.83.9 and 1.112.3):
-//
-//   - No discount and no margin: 1, unchecked, so such a record stamps as
-//     it always has.
-//   - original_cost: the parts are before the discount and the margin, as
-//     LiteLLM logs a call it prices. → 1 − discount.
-//   - total_cost, no margin: LiteLLM split its discounted total into them
-//     (_adjusted_provider_billed_cost, from 1.109, for an upstream that
-//     reports usage.cost). → 1.
-//   - total_cost, with a margin: they hold the margin. → not usable.
-//   - Anything else: → 1 without a discount, so other charges LiteLLM adds
-//     to total_cost leave today's figures alone; not usable with one.
-//   - A discount below 0 or above 1, or a field that is not a number:
-//     → not usable.
+// LiteLLM can take a discount off a call's cost (cost_discount_config) and
+// add a margin, a reseller's fee (cost_margin_config). The parts it logs may
+// be from before or after either one, so compare their sum with the two
+// totals it logs:
+//   - No discount and no margin: 1, with nothing to compare.
+//   - A discount outside 0 to 1, or a field that is not a number: not usable.
+//   - The sum is original_cost: the parts are from before both, so 1 −
+//     discount.
+//   - The sum is total_cost: the discount is already in them, so 1. With a
+//     margin they hold that too: not usable.
+//   - The sum is neither: 1 without a discount, not usable with one.
 func providerCostFactor(b *CostBreakdown) (float64, bool) {
 	d, margin := float64(b.DiscountPercent), float64(b.MarginTotalAmount)
 	if d == 0 && margin == 0 {
@@ -932,8 +826,8 @@ func providerCostFactor(b *CostBreakdown) (float64, bool) {
 	return 0, false
 }
 
-// minus is a − b, or nil when either is unknown or b exceeds a (the figures
-// do not nest, so neither is trustworthy).
+// minus is a − b. It is nil when either is unknown, or when b is more than a:
+// a part cannot cost more than the whole, so neither can be trusted.
 func minus(a, b *int64) *int64 {
 	if a == nil || b == nil || *b > *a {
 		return nil
@@ -942,8 +836,8 @@ func minus(a, b *int64) *int64 {
 	return &d
 }
 
-// dollarsToMicros converts LiteLLM's dollars-as-float to micro-dollars,
-// rounding half up, or returns nil for a value that is not a real cost.
+// dollarsToMicros converts dollars to micro-dollars, rounding half up. It
+// returns nil for a negative or non-finite value, which is not a cost.
 func dollarsToMicros(dollars float64) *int64 {
 	if math.IsNaN(dollars) || math.IsInf(dollars, 0) || dollars < 0 {
 		return nil
