@@ -34,7 +34,7 @@ func TestSpend_CachedCallCostOnRealStore(t *testing.T) {
 	prices := pricing.NewPostgresStore(db)
 	if _, err := prices.CreateMeter(ctx, tenantID, domain.Meter{
 		EventName: EventNameTokens, Name: "Tokens", Unit: "tokens",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("meter: %v", err)
 	}
 	store := usage.NewPostgresStore(db)

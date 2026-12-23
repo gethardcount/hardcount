@@ -1,7 +1,6 @@
 package pricing
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -14,25 +13,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// AuditWriter is the narrow audit surface the pricing handler uses.
-type AuditWriter interface {
-	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
-}
-
 type Handler struct {
-	svc         *Service
-	auditLogger AuditWriter
+	svc *Service
 }
 
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
-}
-
-// SetAuditLogger wires audit on the pricing mutations the handler records
-// (plan and meter create, plan PATCH). Price writes and
-// meter PATCH record theirs on their own transaction (Service.SetAuditLogger).
-func (h *Handler) SetAuditLogger(a AuditWriter) {
-	h.auditLogger = a
 }
 
 func (h *Handler) MeterRoutes() chi.Router {
@@ -72,9 +58,6 @@ func (h *Handler) createMeter(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respond.FromError(w, r, err, "meter")
 		return
-	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "meter", meter.ID, meter.Name, nil)
 	}
 	respond.JSON(w, r, http.StatusCreated, meter)
 }
@@ -176,9 +159,6 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "plan", plan.ID, plan.Name, map[string]any{"prices": len(prices)})
-	}
 	respond.JSON(w, r, http.StatusCreated, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices)}})
 }
 
@@ -259,23 +239,10 @@ func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {
 	if !respond.DecodeStrict(w, r, &input) {
 		return
 	}
-	plan, lostDefault, err := h.svc.UpdatePlan(r.Context(), tenantID, id, input)
+	plan, err := h.svc.UpdatePlan(r.Context(), tenantID, id, input)
 	if err != nil {
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "plan")
 		return
-	}
-	if h.auditLogger != nil {
-		var meta map[string]any
-		if input.DefaultForNewCustomers != nil {
-			meta = map[string]any{"default_for_new_customers": plan.DefaultForNewCustomers}
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "plan", plan.ID, plan.Name, meta)
-		// The plan that lost the default role gets its own line, so its
-		// history says when new customers stopped starting on it.
-		if lostDefault != nil {
-			_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "plan", lostDefault.ID, lostDefault.Name,
-				map[string]any{"default_for_new_customers": false, "default_moved_to": plan.ID})
-		}
 	}
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }

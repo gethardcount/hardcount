@@ -21,6 +21,8 @@ original text.
 
 ### Changed
 
+- **Making a plan from the price list answers `409` `concurrent_change` when a provider cost of the list changes while the request runs.** Nothing is made; send it again, and a cost you set at a rate of your own is left alone. Before, the plan was made without the cost you saved ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
+- **Creating a plan or a meter, or changing a plan, fails when its audit row cannot be saved,** as a price change already did. Before, the change was saved with no trace in the audit log. ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **A LiteLLM call is stored once, by its first record.** A second record of the call that splits the prompt differently adds nothing. Before, its cache tokens could be billed twice. A call whose prompt was all cached now also has an `input` event of 0. ([#2204](https://github.com/gethardcount/hardcount/pull/2204))
 - **Refunding the unused credit of a top-up whose charge is still running answers `409` `invalid_state`,** as for any unpaid top-up. It was `payment_in_flight`. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
 - **Breaking for API callers: `GET /v1/invoices/{id}/unused-credit` no longer returns `room_cents` and `card_cents`.** The dashboard used neither. `refund_cents` is what the refund would return, and `paid_out_of_band` says where it goes. No refund changes. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))
@@ -38,6 +40,7 @@ original text.
 
 ### Removed
 
+- **Breaking for API callers: `follows_list` in the answers of `POST /v1/plans/{id}/update-prices` and its preview,** and in the dashboard's dialog. An update still records the prices and costs already at the list's rate as the list's, and `up_to_date` stays `false` until it has. The audit rows no longer have `marked_price_ids` and `marked_provider_cost_ids` ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **Breaking for API callers: `POST /v1/usage-events/backfill` and an event's `origin`.** Send past usage to `POST /v1/usage-events`, which takes any past `timestamp`. The usage CSV loses its `origin` column, and `hardcount_usage_unbilled_total` that label ([upgrade notes](docs/upgrades.md#the-backfill-route-and-an-events-origin-are-removed)). ([#2205](https://github.com/gethardcount/hardcount/pull/2205))
 - **Breaking: a LiteLLM body that wraps its records in `{"events": [...]}`** is refused with `400`. No LiteLLM log format sends it; send a JSON array. ([#2205](https://github.com/gethardcount/hardcount/pull/2205))
 - **The metric `hardcount_usage_late_event_total`.** It counted events over 24 hours old, not events that missed an invoice. If you alert on it, use `hardcount_usage_unbilled_total{reason="after_close"}`. ([#2205](https://github.com/gethardcount/hardcount/pull/2205))

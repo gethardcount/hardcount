@@ -41,8 +41,8 @@ interface UpdateCostLine { kind: string; model: string; token_type: string; list
 interface UpdatePreview {
   to: { version: string }
   effective: 'now' | 'next_period'
-  prices: { changes: UpdateLine[]; left_alone: UpdateLine[]; follows_list: UpdateLine[] }
-  costs: { left_alone: UpdateCostLine[]; follows_list: UpdateCostLine[] }
+  prices: { changes: UpdateLine[]; left_alone: UpdateLine[] }
+  costs: { left_alone: UpdateCostLine[] }
   up_to_date: boolean
   fingerprint: string
 }
@@ -524,11 +524,6 @@ test('update the installed plan from its price list: the dialog lists what chang
     /\/update-prices\/preview$/.test(new URL(r.url()).pathname) && r.request().postDataJSON()?.markup_percent === m)
   const updates: Response[] = []
   page.on('response', r => { if (r.request().method() === 'POST' && /\/update-prices$/.test(new URL(r.url()).pathname)) updates.push(r) })
-  const followsSentence = (p: UpdatePreview) => {
-    const [n, m] = [p.prices.follows_list.length, p.costs.follows_list.length]
-    const what = [n && `${n} price${n === 1 ? '' : 's'}`, m && `${m} cost${m === 1 ? '' : 's'}`].filter(Boolean).join(' and ')
-    return `${what} already ${n + m === 1 ? 'matches' : 'match'} the list and will follow it again.`
-  }
 
   // The plan's page names the list, version, markup and providers.
   await page.goto(`/plans/${planId}`)
@@ -560,7 +555,7 @@ test('update the installed plan from its price list: the dialog lists what chang
   const second = (await (await again).json()) as UpdatePreview
   expect(updates.map(r => r.status())).toEqual([409])
   await expect(dialog.getByText('The preview changed', { exact: true })).toBeVisible()
-  await expect(dialog.getByText(followsSentence(second), { exact: true })).toBeVisible()
+  expect(second.prices.changes.length, 'the typed price has no line').toBe(first.prices.changes.length - 1)
   await expect(dialog.getByText(`Prices to change (${second.prices.changes.length})`, { exact: true })).toBeVisible()
 
   // The update sends the preview on screen and writes it.
@@ -575,8 +570,9 @@ test('update the installed plan from its price list: the dialog lists what chang
   for (const l of second.prices.changes) expect(rate(l.dimension_match), JSON.stringify(l.dimension_match)).toBe(l.list_unit_amount_cents)
 
   // With the edited price typed to the list's rate and the cost put back,
-  // the price that follows the list again is the plan's only difference:
-  // the dialog says that one sentence and still offers the update.
+  // no price or cost differs from the list. The dialog says so and still
+  // offers the update, which records the typed price as the list's: the plan
+  // is up to date only after it.
   const editedLine = second.prices.left_alone.find(l => l.price_id === edited.id)!
   const costLine = second.costs.left_alone.find(l => l.model === haikuIn.model && l.token_type === haikuIn.token_type)!
   await api('PATCH', `/plans/${planId}/prices/${edited.id}`, { unit_amount_cents: editedLine.list_unit_amount_cents })
@@ -584,11 +580,12 @@ test('update the installed plan from its price list: the dialog lists what chang
   const last = previewAt(markup)
   await listCard.getByRole('button', { name: 'Update prices' }).click()
   await last
-  await expect(dialog.getByText('1 price already matches the list and will follow it again.', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('No price or cost changes.', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('listitem')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Update prices' }).click()
   await expect(dialog).toBeHidden()
   expect(updates.map(r => r.status())).toEqual([409, 200, 200])
+  expect((await api<UpdatePreview>('POST', `/plans/${planId}/update-prices/preview`, {})).up_to_date).toBe(true)
 })
 
 // Another plan from the installed list, for one customer at another markup.

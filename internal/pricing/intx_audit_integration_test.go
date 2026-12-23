@@ -294,10 +294,72 @@ func TestPriceWriteAudit_SharedFate(t *testing.T) {
 	})
 }
 
-// TestMeterRoutes_AreAccountedFor: the meter PATCH and the price writes emit
-// their own in-tx row, whose self-mark accounts for the request. If a route
-// ever stops emitting, the coverage detector reports it rather than a
-// fabricated row papering over it.
+// A meter create, a plan create and a plan PATCH each write their audit row
+// on their own transaction, so when the row fails nothing of the change is
+// left. The PATCH also takes the default role from another plan, which keeps
+// it.
+func TestMeterAndPlanWrites_FailWithTheirAuditRow(t *testing.T) {
+	f := newPricingFixture(t, "Meter And Plan InTx Audit")
+	held, _ := f.seedPlan(t, "held")
+	yes := true
+	if _, err := f.auditedSvc().UpdatePlan(f.ctx, f.tenantID, held.ID, pricing.UpdatePlanInput{DefaultForNewCustomers: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	other, price := f.seedPlan(t, "other")
+
+	for _, tc := range []struct {
+		name  string
+		write func(*pricing.Service) error
+	}{
+		{"meter create", func(s *pricing.Service) error {
+			_, err := s.CreateMeter(f.ctx, f.tenantID, pricing.CreateMeterInput{EventName: "refused", Name: "Refused"})
+			return err
+		}},
+		{"plan create", func(s *pricing.Service) error {
+			_, _, err := s.CreatePlan(f.ctx, f.tenantID, pricing.CreatePlanInput{Code: "refused", Name: "Refused", Currency: "USD",
+				Prices: []pricing.PriceInput{{MeterID: price.MeterID, PriceShape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}}})
+			return err
+		}},
+		{"plan PATCH", func(s *pricing.Service) error {
+			_, err := s.UpdatePlan(f.ctx, f.tenantID, other.ID, pricing.UpdatePlanInput{Name: "Refused", DefaultForNewCustomers: &yes})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := func() string {
+				t.Helper()
+				tx, err := f.db.BeginTx(f.ctx, postgres.TxTenant, f.tenantID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer postgres.Rollback(tx)
+				var out string
+				if err := tx.QueryRowContext(f.ctx, `SELECT jsonb_build_object(
+					'meters', (SELECT jsonb_agg(m ORDER BY id) FROM meters m),
+					'plans', (SELECT jsonb_agg(p ORDER BY id) FROM plans p),
+					'prices', (SELECT count(*) FROM plan_prices),
+					'audit', (SELECT count(*) FROM audit_log))::text`).Scan(&out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			before := state()
+			emitter := &landThenFailEmitter{logger: f.logger}
+			svc := pricing.NewService(f.store)
+			svc.SetAuditLogger(emitter)
+			if err := tc.write(svc); err == nil || emitter.calls != 1 {
+				t.Fatalf("err %v after %d audit rows, want the first row's failure to fail the write", err, emitter.calls)
+			}
+			if after := state(); after != before {
+				t.Errorf("the refused write left rows:\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+}
+
+// Each of these meter and plan routes writes its own audit row, which
+// marks the request as audited. If a route ever stops, the coverage detector
+// reports it.
 func TestMeterRoutes_AreAccountedFor(t *testing.T) {
 	f := newPricingFixture(t, "Meter Routes Accounted")
 	m := f.seedMeter(t, "markhandled")
@@ -309,6 +371,9 @@ func TestMeterRoutes_AreAccountedFor(t *testing.T) {
 		srv                      http.Handler
 		want                     int
 	}{
+		{"POST /meters", http.MethodPost, "/", `{"event_name":"made","name":"Made"}`, h.MeterRoutes(), http.StatusCreated},
+		{"POST /plans", http.MethodPost, "/", `{"code":"made","name":"Made","currency":"USD","prices":[]}`, h.PlanRoutes(), http.StatusCreated},
+		{"PATCH /plans/{id}", http.MethodPatch, "/" + plan.ID, `{"name":"Renamed"}`, h.PlanRoutes(), http.StatusOK},
 		{"PATCH /meters/{id}", http.MethodPatch, "/" + m.ID, `{"name":"Renamed"}`, h.MeterRoutes(), http.StatusOK},
 		{"PATCH /plans/{id}/prices/{price_id}", http.MethodPatch, "/" + plan.ID + "/prices/" + price.ID, `{"unit_amount_cents":"3"}`, h.PlanRoutes(), http.StatusOK},
 		{"DELETE /plans/{id}/prices/{price_id}", http.MethodDelete, "/" + plan.ID + "/prices/" + price.ID, "", h.PlanRoutes(), http.StatusOK},

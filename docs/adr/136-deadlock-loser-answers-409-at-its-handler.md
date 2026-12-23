@@ -231,7 +231,7 @@ routes call `respond.ConcurrentChangeAsConflict`:
 | Route | What can wait | Why sending it again is safe |
 |---|---|---|
 | `POST /v1/customers` | Its read of the plan (`FOR KEY SHARE`) waits while a price write, a plan update or an archive holds the plan. | The customer, its audit row and its subscription are one transaction: nothing is saved. |
-| `PATCH /v1/plans/{id}` | Its lock on the plan waits behind a price write. Giving the role also writes the plan that had it. | One transaction. Its audit rows are written after it commits. |
+| `PATCH /v1/plans/{id}` | Its lock on the plan waits behind a price write. Giving the role also writes the plan that had it. | One transaction, its audit rows included *(since 2026-12-23; before, they were written after it committed)*. |
 | `POST /v1/recipes/{key}/instantiate` | With `default_for_new_customers`, it writes the plan that had the role, which can wait behind a write to that plan. | The install is one transaction, its audit rows included. |
 
 The 2026-11-10 amendment's list of routes that keep the stored `500` named

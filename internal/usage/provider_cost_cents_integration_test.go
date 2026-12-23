@@ -61,7 +61,7 @@ func TestProviderCost_InCents(t *testing.T) {
 	}
 	meter, err := pricing.NewPostgresStore(f.db).CreateMeter(f.ctx, f.tenantID, domain.Meter{
 		EventName: "tokens", Name: "Tokens", Unit: "tokens",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}

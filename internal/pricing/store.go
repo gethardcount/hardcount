@@ -10,7 +10,10 @@ import (
 
 type Store interface {
 	// Meters
-	CreateMeter(ctx context.Context, tenantID string, m domain.Meter) (domain.Meter, error)
+	// CreateMeter creates the meter, then runs emit, on one transaction
+	// (ADR-090): the meter and its audit row are saved together or not at
+	// all. A nil emit writes no audit row.
+	CreateMeter(ctx context.Context, tenantID string, m domain.Meter, emit func(tx *sql.Tx, created domain.Meter) error) (domain.Meter, error)
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 	GetMeterByEventName(ctx context.Context, tenantID, eventName string) (domain.Meter, error)
@@ -26,10 +29,13 @@ type Store interface {
 	UpdateMeterAudited(ctx context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error)
 
 	// Plans
-	// CreatePlanWithPrices creates the plan and its prices on one
+	// CreatePlanWithPrices is CreatePlanWithPricesTx on a transaction of its
+	// own, which also runs emit: the plan and its audit row are saved
+	// together or not at all. A nil emit writes no audit row.
+	CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange, emit func(tx *sql.Tx, created domain.Plan, prices []domain.PlanPrice) error) (domain.Plan, []domain.PlanPrice, error)
+	// CreatePlanWithPricesTx creates the plan and its prices on the caller's
 	// transaction.
-	CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error)
-	CreatePlanTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error)
+	CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error)
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 	// GetPlanTx is GetPlan on the caller's transaction, which names the tenant
 	// and the mode (TxTenant).
@@ -40,10 +46,11 @@ type Store interface {
 	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)
 	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked,
-	// and writes what guard returns, all on one transaction. When guard gives
-	// the plan the default role, the plan that had it loses it on that
-	// transaction and is returned as lostDefault.
-	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (updated domain.Plan, lostDefault *domain.Plan, err error)
+	// writes what guard returns, then runs emit, all on one transaction. When
+	// guard gives the plan the default role, the plan that had it loses it,
+	// and emit gets that plan as lostDefault (else nil). A nil emit writes no
+	// audit row.
+	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error) (domain.Plan, error)
 	// MakeDefaultTx gives a plan created on tx the default role, and returns
 	// the plan that lost it, nil when none had it.
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
@@ -74,10 +81,6 @@ type PriceStore interface {
 	// makes a used plan's changes count from that instant, inside the
 	// running periods too (EffectiveFromNow).
 	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error)
-	// WritePricesTx adds prices to a plan created on tx (POST /v1/plans, the
-	// recipe install). The plan is new, so it is never used: every price
-	// takes one version from the beginning of time.
-	WritePricesTx(ctx context.Context, tx *sql.Tx, planID string, adds []PriceChange) ([]domain.PlanPrice, error)
 	// ListPrices returns the prices of the plans that take part from now on,
 	// each with its latest content, by plan id.
 	ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error)

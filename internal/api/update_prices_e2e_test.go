@@ -66,11 +66,8 @@ func TestUpdatePricesPreview(t *testing.T) {
 			t.Errorf("cost %s %s: want %s, written by the list %q", c.model, c.tokenType, c.rate, c.written)
 		}
 	}
-	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved-1 {
-		t.Errorf("the install's audit row lists %d costs saved, want %d", n, saved-1)
-	}
-	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'marked_provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != 1 {
-		t.Errorf("the install's audit row lists %d costs recorded as the list's, want the typed opus-4.5 input", n)
+	if n := flowCount(t, r.db, `SELECT jsonb_array_length(metadata->'provider_cost_ids') FROM audit_log WHERE tenant_id = $1 AND resource_type = 'recipe'`, r.tenantID); n != saved {
+		t.Errorf("the install's audit row lists %d costs saved, want %d, the typed opus-4.5 input included", n, saved)
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices/preview"
@@ -230,7 +227,7 @@ func costKinds(lines []recipe.CostLine) []string {
 // with the preview's fingerprint: each listed price takes the list's rate
 // and gets its audit row, a cost the list wrote at an older rate takes the
 // new one with a row of its own, a price typed at the list's rate is
-// recorded as the list's, and the plan gets one row naming them. A stale or
+// recorded as the list's, and the plan gets one row naming the prices. A stale or
 // missing fingerprint writes nothing, and so does an update of an
 // up-to-date plan.
 func TestUpdatePrices(t *testing.T) {
@@ -268,9 +265,13 @@ func TestUpdatePrices(t *testing.T) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Prices.FollowsList) != 1 || p.Prices.FollowsList[0].PriceID != opus["output"] ||
-		!slices.Equal(costKinds(p.Costs.Changes), []string{"rate claude-opus-4.5 cache_read"}) {
-		t.Fatalf("preview follows %+v and cost changes %v, want the typed opus-4.5 output price and the opus-4.5 cache_read cost", p.Prices.FollowsList, costKinds(p.Costs.Changes))
+	for _, l := range append(p.Prices.Changes, p.Prices.LeftAlone...) {
+		if l.PriceID == opus["output"] {
+			t.Errorf("the opus-4.5 output price, typed at the list's rate, has a line: %+v", l)
+		}
+	}
+	if !slices.Equal(costKinds(p.Costs.Changes), []string{"rate claude-opus-4.5 cache_read"}) {
+		t.Fatalf("cost changes %v, want the opus-4.5 cache_read cost", costKinds(p.Costs.Changes))
 	}
 
 	path := "/v1/plans/" + planID + "/update-prices"
@@ -324,9 +325,12 @@ func TestUpdatePrices(t *testing.T) {
 		t.Errorf("rewritten cost's audit rows %d, want 1 with the rate before", n)
 	}
 	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND resource_type = 'plan' AND resource_id = $2
-		AND jsonb_array_length(metadata->'price_ids') = $3 AND metadata->'marked_price_ids' = jsonb_build_array($4::text)
-		AND metadata->>'markup_percent' = '30'`, r.tenantID, planID, len(p.Prices.Changes), opus["output"]); n != 1 {
-		t.Errorf("the plan's update rows %d, want 1 naming %d prices written and the opus-4.5 output price recorded", n, len(p.Prices.Changes))
+		AND jsonb_array_length(metadata->'price_ids') = $3
+		AND metadata->>'markup_percent' = '30'`, r.tenantID, planID, len(p.Prices.Changes)); n != 1 {
+		t.Errorf("the plan's update rows %d, want 1 naming %d prices written", n, len(p.Prices.Changes))
+	}
+	if n := flowCount(t, r.db, `SELECT count(*) FROM recipe_plans WHERE plan_id = $1 AND written_rates->>$2 = '0.00325'`, planID, opus["output"]); n != 1 {
+		t.Error("the opus-4.5 output price typed at the list's rate is not recorded as the list's")
 	}
 
 	// The plan now takes a markup of 30 and is up to date; an update writes
@@ -340,5 +344,22 @@ func TestUpdatePrices(t *testing.T) {
 	r.must(http.MethodPost, path, at, map[string]any{"fingerprint": now.Fingerprint}, http.StatusOK)
 	if n := writes(); n != before {
 		t.Errorf("rows after updating an up-to-date plan: %d, want %d", n, before)
+	}
+
+	// The edited price typed back to the list's rate has no line, but the
+	// plan is not up to date until an update records it.
+	r.must(http.MethodPatch, "/v1/plans/"+planID+"/prices/"+opus["input"], at, map[string]any{"unit_amount_cents": "0.00065"}, http.StatusOK)
+	for _, upToDate := range []bool{false, true} {
+		code, raw = r.do(http.MethodPost, "/v1/plans/"+planID+"/update-prices/preview", at, nil)
+		var typed recipe.UpdatePreview
+		if err := json.Unmarshal(raw, &typed); code != http.StatusOK || err != nil {
+			t.Fatalf("preview of the typed price: %d %s", code, raw)
+		}
+		if n := len(typed.Prices.Changes) + len(typed.Prices.LeftAlone) + len(typed.Costs.Changes); typed.UpToDate != upToDate || n != 0 {
+			t.Errorf("preview of the typed price: up to date %v with %d lines, want %v and none", typed.UpToDate, n, upToDate)
+		}
+		if !upToDate {
+			r.must(http.MethodPost, path, at, map[string]any{"fingerprint": typed.Fingerprint}, http.StatusOK)
+		}
 	}
 }

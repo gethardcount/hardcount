@@ -25,9 +25,9 @@ import (
 //
 //   - On a plan no subscription has used, a write applies at once: the price
 //     keeps one version, from the beginning of time ('-infinity'), and the
-//     write replaces every earlier version. Every other price of the plan
-//     keeps only its latest version, from the beginning of time too
-//     (settleNeverUsedTx).
+//     write replaces every earlier version. A used plan never becomes
+//     never-used again: nothing deletes a subscription or a billing
+//     interval, or moves one to another plan.
 //   - On a used plan, a write appends a version that takes effect when it
 //     commits: valid_from is clock_timestamp() read after the plan lock, and
 //     at least 1 microsecond after the plan's latest valid_from, so versions
@@ -430,8 +430,6 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 			return nil, err
 		}
 		at = &t
-	} else if err := settleNeverUsedTx(ctx, tx, planID); err != nil {
-		return nil, err
 	}
 
 	out := make([]PriceWrite, 0, len(changes))
@@ -723,49 +721,6 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 	return p, nil
 }
 
-// settleNeverUsedTx puts every price of a never-used plan at its latest
-// version, from the beginning of time, and clears the plan's from_now
-// instant (latest_from_now_at).
-//
-// A write to a never-used plan applies at once, so no older version may
-// stay in force at an earlier pin. Otherwise a price removed while the plan
-// was used would still take events at those pins, beside a price added now
-// that ties with it.
-//
-// Older versions exist only on a plan that was used and is never-used
-// again. Before v0.13.0 a plan change scheduled onto a plan made it used;
-// when the change was canceled or replaced before it applied, or its
-// subscription ended first, the plan was never-used again, with the
-// versions written meanwhile. Migration 00260
-// (v0.12.0), which deleted billing intervals and scheduled changes, did the
-// same. Since v0.13.0 nothing makes a used plan never-used again.
-//
-// No period of the plan has been priced, so nothing billed read the
-// versions it drops. A version it keeps loses from_now: from the beginning
-// of time, it counts everywhere, so the plan has no from_now instant
-// either.
-func settleNeverUsedTx(ctx context.Context, tx *sql.Tx, planID string) error {
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM plan_price_versions v
-		USING plan_prices p
-		WHERE p.id = v.price_id AND p.plan_id = $1
-		  AND v.id <> (SELECT l.id FROM plan_price_versions l WHERE l.price_id = v.price_id ORDER BY l.valid_from DESC LIMIT 1)`,
-		planID); err != nil {
-		return fmt.Errorf("drop the older price versions of plan %s: %w", planID, err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE plan_price_versions v SET valid_from = '-infinity', from_now = false
-		FROM plan_prices p
-		WHERE p.id = v.price_id AND p.plan_id = $1 AND v.valid_from <> '-infinity'`,
-		planID); err != nil {
-		return fmt.Errorf("put the prices of plan %s from the beginning of time: %w", planID, err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = NULL WHERE id = $1 AND latest_from_now_at IS NOT NULL`, planID); err != nil {
-		return fmt.Errorf("clear the from_now instant of plan %s: %w", planID, err)
-	}
-	return nil
-}
-
 // nextVersionInstantTx returns when a version written now on the used plan
 // takes effect. It reads clock_timestamp(), not now(): now() is the
 // transaction's start, so of two racing writes the one saved last could get
@@ -818,15 +773,11 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, a
 	return v, nil
 }
 
-// WritePricesTx adds prices to a plan created on tx. The plan has never
-// been used, so each price takes one version from the beginning of time.
-// The adds are checked against each other as WritePrice checks one add
+// newPlanPricesTx adds the first prices of a plan created on tx. The plan
+// has never been used, so each price takes one version from the beginning of
+// time. The adds are checked against each other as WritePrice checks one add
 // against the plan's prices.
-func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID string, adds []PriceChange) ([]domain.PlanPrice, error) {
-	var tenantID string
-	if err := tx.QueryRowContext(ctx, `SELECT tenant_id FROM plans WHERE id = $1`, planID).Scan(&tenantID); err != nil {
-		return nil, fmt.Errorf("read plan %s: %w", planID, err)
-	}
+func (s *PostgresStore) newPlanPricesTx(ctx context.Context, tx *sql.Tx, plan domain.Plan, adds []PriceChange) ([]domain.PlanPrice, error) {
 	out := make([]domain.PlanPrice, 0, len(adds))
 	byMeter := map[string][]priceRow{}
 	for i, ch := range adds {
@@ -845,11 +796,11 @@ func (s *PostgresStore) WritePricesTx(ctx context.Context, tx *sql.Tx, planID st
 			}
 			return nil, err
 		}
-		p, err := insertPriceTx(ctx, tx, tenantID, planID, ch.MeterID, ch.Match)
+		p, err := insertPriceTx(ctx, tx, plan.TenantID, plan.ID, ch.MeterID, ch.Match)
 		if err != nil {
 			return nil, err
 		}
-		v, err := writeVersionTx(ctx, tx, tenantID, p.ID, nil, false, false, ch.Shape)
+		v, err := writeVersionTx(ctx, tx, plan.TenantID, p.ID, nil, false, false, ch.Shape)
 		if err != nil {
 			return nil, err
 		}

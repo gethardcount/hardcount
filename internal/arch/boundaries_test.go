@@ -47,7 +47,7 @@ var allowedCrossDomainImports = map[string][]string{
 	"invoice":        {"audit", "auth", "tax"},                 // audit = in-tx Void and finalize emission (ADR-090 PR4; the finalize row in finalizeHook, ADR-017); the payment edge went with the finalize decline arm (collection moved to the billing engine's one collector)
 	"payment":        {"audit", "auth", "tax", "tenantstripe"}, // audit = in-tx emissions: checkout PM flip, token consume/restore (ADR-090 PR4)
 	"paymentmethods": {"auth", "payment"},                      // audit edge GONE with MarkHandled (ADR-090 uninstall): the service emits through its own narrow interface
-	"pricing":        {"audit", "auth"},                        // audit = in-tx emissions: meter PATCH, meter-pricing-rule DELETE (ADR-090 PR5)
+	"pricing":        {"audit", "auth"},                        // audit = in-tx emissions: every meter, plan and price write (ADR-090)
 	"recipe":         {"audit", "auth"},
 	"session":        {"auth"},
 	"subscription":   {"audit", "auth"},

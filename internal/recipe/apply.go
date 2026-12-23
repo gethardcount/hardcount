@@ -26,13 +26,13 @@ func errPriceListChanged() error {
 }
 
 // ApplyUpdate updates the plan from its price list as the preview with this
-// fingerprint lists: each change is written, each follows_list line is
-// recorded as the list's, and the plan's record takes the list version,
-// markup and providers. It works the preview out again under the plan's
-// lock and returns it. It refuses with 409 price_list_changed when the
-// fingerprint differs or a cost moved before it was written, 404 for an
-// unknown plan, and 409 plan_not_from_price_list as the preview does. An
-// up-to-date plan writes nothing.
+// fingerprint lists. It writes each change, records each price or cost
+// already at the list's rate as the list's, and the plan's record takes the
+// list version, markup and providers. It works the preview out again under
+// the plan's lock and returns it. It refuses with 409 price_list_changed
+// when the fingerprint differs or a cost moved before it was written, 404
+// for an unknown plan, and 409 plan_not_from_price_list as the preview does.
+// An up-to-date plan writes nothing.
 func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fromNow bool, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -49,10 +49,11 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 	if err != nil {
 		return UpdatePreview{}, err
 	}
-	preview, err := s.previewUpdateTx(ctx, tx, planID, opts)
+	u, err := s.planUpdateTx(ctx, tx, planID, opts)
 	if err != nil {
 		return UpdatePreview{}, err
 	}
+	preview := &u.preview
 	if preview.Fingerprint != fingerprint {
 		return UpdatePreview{}, errPriceListChanged()
 	}
@@ -60,7 +61,7 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 		// It writes nothing: the declaration keeps the audit-coverage
 		// detector from reporting this 200 as a change with no audit row.
 		audit.MarkSkip(ctx)
-		return preview, nil
+		return *preview, nil
 	}
 	// On a used plan, fromNow makes the prices count from now, inside the
 	// running periods; the answer and the audit row say so. A plan no
@@ -68,26 +69,22 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 	if fromNow && preview.Effective == "next_period" {
 		preview.Effective = "from_now"
 	}
-	if err := s.applyTx(ctx, tx, tenantID, plan, preview); err != nil {
+	if err := s.applyTx(ctx, tx, tenantID, plan, u); err != nil {
 		return UpdatePreview{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return UpdatePreview{}, err
 	}
-	return preview, nil
+	return *preview, nil
 }
 
-// applyTx writes what the preview lists, on the caller's transaction, which
-// holds the plan's lock: the prices, the costs, the record and the audit
-// rows.
-func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, p UpdatePreview) error {
-	rec, err := s.store.GetPlanRecordTx(ctx, tx, p.PlanID)
-	if err != nil {
-		return err
-	}
-	list, _ := s.registry.ListFor(rec.RecipeKey) // previewUpdateTx found it
-	written := make(map[string]decimal.Decimal, len(rec.WrittenRates)+len(p.Prices.Changes))
-	maps.Copy(written, rec.WrittenRates)
+// applyTx writes the update on the caller's transaction, which holds the
+// plan's lock: the prices, the costs, the record and the audit rows.
+func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, u planUpdate) error {
+	p := u.preview
+	written := make(map[string]decimal.Decimal, len(u.record.WrittenRates)+len(p.Prices.Changes))
+	maps.Copy(written, u.record.WrittenRates)
+	maps.Copy(written, u.atListRate)
 
 	prices := make([]domain.PlanPrice, 0, len(p.Prices.Changes))
 	for _, l := range p.Prices.Changes {
@@ -95,8 +92,9 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 		if meterID == "" {
 			// Creates the list's meter for an add on it, when the account
 			// lacks it.
-			for _, m := range list.Meters {
+			for _, m := range u.list.Meters {
 				if m.EventName == l.eventName {
+					var err error
 					if meterID, err = s.meterTx(ctx, tx, tenantID, m); err != nil {
 						return err
 					}
@@ -118,13 +116,8 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 		written[sp.ID] = sp.UnitAmountCents
 		priceIDs = append(priceIDs, sp.ID)
 	}
-	markedPriceIDs := make([]string, 0, len(p.Prices.FollowsList))
-	for _, l := range p.Prices.FollowsList {
-		written[l.PriceID] = *l.ListUnitAmountCents
-		markedPriceIDs = append(markedPriceIDs, l.PriceID)
-	}
 
-	costs, err := s.writeCostsTx(ctx, tx, tenantID, p.Costs, true)
+	costs, err := s.writeCostsTx(ctx, tx, tenantID, u.costs, errPriceListChanged())
 	if err != nil {
 		return err
 	}
@@ -134,21 +127,31 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 	}); err != nil {
 		return err
 	}
-	return s.emitUpdated(ctx, tx, plan, p, priceIDs, markedPriceIDs, costs)
+	return s.emitUpdated(ctx, tx, plan, u, priceIDs, costs)
 }
 
 // emitUpdated writes the update's audit rows: one for each cost that took a
 // new rate, with the rate before, as a hand PUT of the cost writes one; and
 // one for the plan, naming what the update wrote. Each price write has
-// already written its own row (WritePricesLockedTx). Added costs and the
-// prices and costs whose rate was recorded as the list's are listed in the
-// plan's row, as the install lists the costs it saves.
-func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan, p UpdatePreview, priceIDs, markedPriceIDs []string, costs costWrites) error {
+// already written its own row (WritePricesLockedTx). Added costs are listed
+// in the plan's row. A cost already at the list's rate gets no row and is
+// not listed, because its rate did not change. costs holds the saved costs,
+// in the order of u.costs.
+func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan, u planUpdate, priceIDs []string, costs []domain.ProviderCostRate) error {
 	if s.auditLogger == nil {
 		return nil
 	}
-	for _, r := range costs.rewritten {
-		c := r.saved
+	p := u.preview
+	addedCostIDs := []string{} // never null, like price_ids
+	for i, c := range costs {
+		before := u.costs[i].before
+		if before == nil {
+			addedCostIDs = append(addedCostIDs, c.ID)
+			continue
+		}
+		if before.UnitCostCents.Equal(c.UnitCostCents) {
+			continue
+		}
 		if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionUpdate,
 			ResourceType:  "provider_cost",
@@ -160,7 +163,7 @@ func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan,
 				"token_type":             c.TokenType,
 				"unit_cost_cents":        c.UnitCostCents.String(),
 				"currency":               c.Currency,
-				"before_unit_cost_cents": r.before.String(),
+				"before_unit_cost_cents": before.UnitCostCents.String(),
 				"plan_id":                p.PlanID,
 			},
 		}); err != nil {
@@ -173,17 +176,15 @@ func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan,
 		ResourceID:    plan.ID,
 		ResourceLabel: plan.Name,
 		Metadata: map[string]any{
-			"from":                     p.From,
-			"to":                       p.To,
-			"markup_percent_from":      p.MarkupPercentFrom.String(),
-			"markup_percent":           p.MarkupPercent.String(),
-			"providers_from":           p.ProvidersFrom,
-			"providers":                p.Providers,
-			"effective":                p.Effective,
-			"price_ids":                priceIDs,
-			"marked_price_ids":         markedPriceIDs,
-			"provider_cost_ids":        append([]string{}, costs.added...), // never null, like price_ids
-			"marked_provider_cost_ids": append([]string{}, costs.marked...),
+			"from":                p.From,
+			"to":                  p.To,
+			"markup_percent_from": p.MarkupPercentFrom.String(),
+			"markup_percent":      p.MarkupPercent.String(),
+			"providers_from":      p.ProvidersFrom,
+			"providers":           p.Providers,
+			"effective":           p.Effective,
+			"price_ids":           priceIDs,
+			"provider_cost_ids":   addedCostIDs,
 		},
 	}); err != nil {
 		return fmt.Errorf("audit emission: %w", err)

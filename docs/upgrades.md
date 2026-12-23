@@ -71,6 +71,29 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+### Updating a plan from its price list
+
+These matter only if your code calls these routes or reads their audit rows.
+
+- **`follows_list` is gone** from `prices` and `costs` in the answers of
+  `POST /v1/plans/{id}/update-prices` and its `/preview`. It listed the
+  prices and costs already at the list's rate that an update would only
+  record as the list's. An update still records them. To know whether an
+  update has anything to write, read `up_to_date`: it stays `false` until
+  they are recorded.
+- **Making a plan from the list can answer `409` `concurrent_change`** when
+  one of the list's provider costs changes while the request runs. Nothing
+  is made. The change can be yours, or come from another request that makes
+  or updates a plan from the list. Send the request again: a cost you set at
+  a rate of your own is left alone. Before, the plan was made without the
+  cost you saved. This holds for `POST /v1/recipes/{key}/plans` and
+  `POST /v1/recipes/{key}/instantiate`.
+- **`marked_price_ids` and `marked_provider_cost_ids` are gone** from the
+  audit rows. The row of a new plan or an install lists those costs in
+  `provider_cost_ids`. The row of an update does not name a price or cost
+  whose rate did not change. Recording a cost as the list's now moves its
+  `updated_at`.
+
 ### Lost disputes on a top-up with no credit note
 
 From this release a lost dispute on a top-up is recorded with its credit note
@@ -1133,8 +1156,7 @@ Applying `ai_models` now also saves your provider costs: the list price of
 each model, without the markup. Nothing to do. The upgrade changes no
 cost. A cost you saved before counts as yours, unless it is exactly the
 list price: applying the recipe or updating a plan from the list records
-that one as the list's (`follows_list` in
-`POST /v1/plans/{id}/update-prices/preview`), so a later list changes it.
+that one as the list's, so a later list changes it.
 Any other cost you saved is left alone, and the preview lists it as
 yours. A plan's price at exactly the list's rate counts the same way.
 

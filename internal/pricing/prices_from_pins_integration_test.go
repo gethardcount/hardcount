@@ -31,7 +31,7 @@ func TestPostgresStore_PricesFromPinsAnswersEachPin(t *testing.T) {
 
 	var meters []string
 	for _, ev := range []string{"m1", "m2", "m3"} {
-		m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: ev, Name: ev, Unit: "units"})
+		m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: ev, Name: ev, Unit: "units"}, nil)
 		if err != nil {
 			t.Fatalf("meter: %v", err)
 		}
@@ -45,7 +45,7 @@ func TestPostgresStore_PricesFromPinsAnswersEachPin(t *testing.T) {
 		{Op: pricing.PriceAdd, MeterID: m1, Shape: perUnit},
 		{Op: pricing.PriceAdd, MeterID: m1, Match: map[string]string{"model": "x", "tier": "1"}, Shape: perUnit},
 		{Op: pricing.PriceAdd, MeterID: m2, Shape: perUnit},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
@@ -134,12 +134,12 @@ func TestPostgresStore_LatestFromNowTxWaitsForAPriceWrite(t *testing.T) {
 	store := pricing.NewPostgresStore(db)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Latest from now")
-	m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "m", Name: "m", Unit: "units"})
+	m, err := store.CreateMeter(ctx, tenantID, domain.Meter{EventName: "m", Name: "m", Unit: "units"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plan, prices, err := store.CreatePlanWithPrices(ctx, tenantID, domain.Plan{Code: "lfn", Name: "lfn", Currency: "USD", Status: domain.PlanActive},
-		[]pricing.PriceChange{{Op: pricing.PriceAdd, MeterID: m.ID, Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}})
+		[]pricing.PriceChange{{Op: pricing.PriceAdd, MeterID: m.ID, Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func createPlanPricing(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 		adds = append(adds, pricing.PriceChange{Op: pricing.PriceAdd, MeterID: id,
 			Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(1)}})
 	}
-	created, _, err := pricing.NewPostgresStore(db).CreatePlanWithPrices(ctx, tenantID, plan, adds)
+	created, _, err := pricing.NewPostgresStore(db).CreatePlanWithPrices(ctx, tenantID, plan, adds, nil)
 	if err != nil {
 		t.Fatalf("create plan %s: %v", plan.Code, err)
 	}

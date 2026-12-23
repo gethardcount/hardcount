@@ -5702,10 +5702,10 @@ export const getUpdatePlanPricesUrl = (id: string,) => {
 /**
  * Makes the update a preview listed: send the preview's
  * `fingerprint`, with the `markup_percent` and `providers` it was
- * made with. Each line in `changes` is written, each `follows_list`
- * line is recorded as the list's, and the plan takes the list's
- * version, markup and providers. What the preview leaves alone stays
- * as it is. You never send a price.
+ * made with. Each line in `changes` is written, and the plan takes
+ * the list's version, markup and providers. A price or cost already at
+ * the list's rate is recorded as the list's. What the preview leaves
+ * alone stays as it is. You never send a price.
  *
  * The update works the preview out again while it holds the plan.
  * When anything moved since your preview, such as a price, a provider
@@ -5719,7 +5719,7 @@ export const getUpdatePlanPricesUrl = (id: string,) => {
  * used plan, or from now with `effective: from_now`. Each price written gets the audit row a hand
  * edit gets. A provider cost that takes a new rate gets its own row,
  * with the rate before. The plan gets one row that names the prices
- * written, the costs added and the lines recorded as the list's.
+ * written and the costs added.
  * @summary Update a plan from its price list
  */
 export const updatePlanPrices = async (id: string,
@@ -5802,8 +5802,8 @@ export const getPreviewPlanPriceUpdateUrl = (id: string,) => {
  * you edited, added, removed or that ties with yours is listed and left
  * alone, as is one the list no longer has. A price change counts as a
  * price edited by hand does (`effective`). A price at the list's rate
- * counts as the list's, typed by hand or not: updating records it so
- * (`follows_list`), and the next list change updates it.
+ * counts as the list's, typed by hand or not. It has no line, and once
+ * an update has recorded it, the next list change updates it.
  *
  * Provider costs are compared the same way: for each model and token
  * type of the providers compared, the list's rate without the markup,

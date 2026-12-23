@@ -34,7 +34,7 @@ func newMemStore() *memStore {
 	}
 }
 
-func (m *memStore) CreateMeter(_ context.Context, tenantID string, meter domain.Meter) (domain.Meter, error) {
+func (m *memStore) CreateMeter(_ context.Context, tenantID string, meter domain.Meter, emit func(*sql.Tx, domain.Meter) error) (domain.Meter, error) {
 	for _, existing := range m.meters {
 		if existing.TenantID == tenantID && existing.EventName == meter.EventName {
 			return domain.Meter{}, fmt.Errorf("%w: meter event_name %q", errs.ErrAlreadyExists, meter.EventName)
@@ -43,11 +43,14 @@ func (m *memStore) CreateMeter(_ context.Context, tenantID string, meter domain.
 	meter.ID = fmt.Sprintf("hc_mtr_%d", len(m.meters)+1)
 	meter.TenantID = tenantID
 	m.meters[meter.ID] = meter
+	if emit != nil {
+		return meter, emit(nil, meter)
+	}
 	return meter, nil
 }
 
 func (m *memStore) CreateMeterTx(ctx context.Context, _ *sql.Tx, tenantID string, meter domain.Meter) (domain.Meter, error) {
-	return m.CreateMeter(ctx, tenantID, meter)
+	return m.CreateMeter(ctx, tenantID, meter, nil)
 }
 
 func (m *memStore) GetMeter(_ context.Context, tenantID, id string) (domain.Meter, error) {
@@ -131,7 +134,15 @@ func (m *memStore) createPlan(tenantID string, p domain.Plan) (domain.Plan, erro
 	return p, nil
 }
 
-func (m *memStore) CreatePlanWithPrices(_ context.Context, tenantID string, p domain.Plan, adds []PriceChange) (domain.Plan, []domain.PlanPrice, error) {
+func (m *memStore) CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, adds []PriceChange, emit func(*sql.Tx, domain.Plan, []domain.PlanPrice) error) (domain.Plan, []domain.PlanPrice, error) {
+	created, prices, err := m.CreatePlanWithPricesTx(ctx, nil, tenantID, p, adds)
+	if err == nil && emit != nil {
+		err = emit(nil, created, prices)
+	}
+	return created, prices, err
+}
+
+func (m *memStore) CreatePlanWithPricesTx(_ context.Context, _ *sql.Tx, tenantID string, p domain.Plan, adds []PriceChange) (domain.Plan, []domain.PlanPrice, error) {
 	created, err := m.createPlan(tenantID, p)
 	if err != nil {
 		return domain.Plan{}, nil, err
@@ -141,10 +152,6 @@ func (m *memStore) CreatePlanWithPrices(_ context.Context, tenantID string, p do
 		out = append(out, m.insertPrice(tenantID, created.ID, ch))
 	}
 	return created, out, nil
-}
-
-func (m *memStore) CreatePlanTx(_ context.Context, _ *sql.Tx, tenantID string, p domain.Plan) (domain.Plan, error) {
-	return m.createPlan(tenantID, p)
 }
 
 func (m *memStore) GetPlan(_ context.Context, tenantID, id string) (domain.Plan, error) {
@@ -180,21 +187,24 @@ func (m *memStore) ListPlansPage(_ context.Context, tenantID string, limit, offs
 	return window(all, limit, offset), len(all), nil
 }
 
-func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error)) (domain.Plan, *domain.Plan, error) {
+func (m *memStore) UpdatePlan(_ context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(*sql.Tx, domain.Plan, *domain.Plan) error) (domain.Plan, error) {
 	p, ok := m.plans[id]
 	if !ok || p.TenantID != tenantID {
-		return domain.Plan{}, nil, errs.ErrNotFound
+		return domain.Plan{}, errs.ErrNotFound
 	}
 	next, err := guard(p)
 	if err != nil {
-		return domain.Plan{}, nil, err
+		return domain.Plan{}, err
 	}
 	var lost *domain.Plan
 	if next.DefaultForNewCustomers && !p.DefaultForNewCustomers {
 		lost = m.clearDefault(tenantID)
 	}
 	m.plans[id] = next
-	return next, lost, nil
+	if emit != nil {
+		return next, emit(nil, next, lost)
+	}
+	return next, nil
 }
 
 func (m *memStore) MakeDefaultTx(_ context.Context, _ *sql.Tx, planID string) (*domain.Plan, error) {
@@ -304,18 +314,6 @@ func (m *memStore) WritePricesLockedTx(context.Context, *sql.Tx, string, string,
 	return nil, errs.ErrNotFound
 }
 
-func (m *memStore) WritePricesTx(_ context.Context, _ *sql.Tx, planID string, adds []PriceChange) ([]domain.PlanPrice, error) {
-	p, ok := m.plans[planID]
-	if !ok {
-		return nil, errs.ErrNotFound
-	}
-	out := make([]domain.PlanPrice, 0, len(adds))
-	for _, ch := range adds {
-		out = append(out, m.insertPrice(p.TenantID, planID, ch))
-	}
-	return out, nil
-}
-
 func (m *memStore) ListPrices(_ context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error) {
 	want := map[string]bool{}
 	for _, id := range planIDs {
@@ -350,7 +348,7 @@ func (m *memStore) LatestFromNowTx(context.Context, *sql.Tx, string, time.Time) 
 // seedPlanWithPrice is a plan and one per_unit price on a fresh meter of the
 // tenant, for tests that need a price to point at.
 func seedPlanWithPrice(m *memStore, tenantID string) (domain.Plan, domain.PlanPrice) {
-	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M"})
+	meter, _ := m.CreateMeter(context.Background(), tenantID, domain.Meter{EventName: fmt.Sprintf("m%d", len(m.meters)+1), Name: "M"}, nil)
 	plan, _ := m.createPlan(tenantID, domain.Plan{Code: fmt.Sprintf("p%d", len(m.plans)+1), Name: "P", Currency: "USD", Status: domain.PlanActive})
 	price := m.insertPrice(tenantID, plan.ID, PriceChange{Op: PriceAdd, MeterID: meter.ID, Shape: domain.PriceShape{}})
 	return plan, price
