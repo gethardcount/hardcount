@@ -1428,6 +1428,24 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 }
 
+// TestBillSubscription_StopsWithoutProgress: a subscription canceled after a
+// run read it is skipped, so its ended period never moves. The loop stops
+// there: without that check it would run until the deadline.
+func TestBillSubscription_StopsWithoutProgress(t *testing.T) {
+	engine, subs, _, _, invoices := setupEngine()
+	sub := subs.subs["sub_1"]
+	canceled := sub
+	canceled.Status = domain.SubscriptionCanceled
+	subs.subs["sub_1"] = canceled
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), true), 2*time.Second)
+	defer cancel()
+	ctx = clock.WithEffectiveNow(ctx, sub.CurrentBillingPeriodEnd.Add(time.Hour))
+	n, err := engine.billSubscription(ctx, sub, 0, time.Minute, nil)
+	if err != nil || n != 0 || len(invoices.invoices) != 0 {
+		t.Fatalf("billed %d (%d stored), %v; want nothing, and no error", n, len(invoices.invoices), err)
+	}
+}
+
 // TestBillSubscription_PeriodMoved_RetriesOnce (ADR-115): when the closer's
 // CAS misses because another writer moved the period between this close's
 // read and its write, billSubscription wrote nothing, re-reads ONCE and

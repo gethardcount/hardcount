@@ -13,8 +13,7 @@ import (
 
 // TestMeterSum_EveryPathUnchanged: every rating path bills a meter's sum, and
 // bills exactly what it billed while a meter could count, take the highest or
-// the latest instead: the preview (close mirror and flat window), the live
-// balance, and the period close or an immediate cancel. Each case records
+// the latest instead: the preview, the live balance, and the period close or an immediate cancel. Each case records
 // every output of those paths as text, once with the first six events and
 // once with all twelve. The two pricing rules of the recording are two prices
 // for model=a and model=b, and the meter's own price is the plan's catch-all

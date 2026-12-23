@@ -78,8 +78,7 @@ type Engine struct {
 // here (not imported from internal/audit) so billing doesn't gain a
 // reverse import of the audit package — production wires
 // *audit.Logger via SetAuditLogger in wire.go. Required: MustValidate and
-// audit.MustWired refuse to boot without it; only a test's partial engine
-// has none.
+// audit.MustWired refuse to boot without it.
 type AuditWriter interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx writes the row on the caller's transaction (ADR-090 shared fate):
@@ -1039,9 +1038,9 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 // Usage left unpriced is added to unpriced, which the caller records once
 // its transaction commits. Usage below zero bills 0 (noteLeftOut).
 func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, from, to time.Time, currency string, cancel bool, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Read the period (readPeriod), then every meter its plan prices. A
-	// cancel reads before its transaction closes the open billing interval;
-	// readPeriod cuts that at to either way.
+	// Read the period, then every meter its plan prices. A cancel runs this
+	// before its transaction ends the billing interval, so the interval may
+	// still be open; readPeriod stops at `to` in both cases.
 	rd, err := e.readPeriod(ctx, sub, from, to)
 	if err != nil {
 		return nil, 0, err

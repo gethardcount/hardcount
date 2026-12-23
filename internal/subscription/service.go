@@ -15,10 +15,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// SettingsReader is the narrow surface this service uses to resolve
-// the tenant's timezone for period-boundary snapping. Optional —
-// nil-safe, falls back to UTC. Avoids importing internal/tenant
-// directly so the dependency graph stays acyclic.
+// SettingsReader reads the account's settings, for the timezone its periods
+// start and end in. Implemented by *tenant.SettingsStore.
 type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }

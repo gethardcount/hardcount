@@ -37,16 +37,17 @@ It does not carry the negative amount into a later period.
 ## Check
 
 1. **Read the log line.** It has `meter_id`, `meter` (the event name),
-   `quantity`, `subscription_id`, `customer_id`, and the window as `from`
-   and `to`.
+   `price_id`, `quantity`, `subscription_id`, `customer_id`, and the window
+   as `from` and `to`.
 
    No log line at hand? Ask for the customer's usage over the period. Its
-   warnings name each meter below zero, with the quantity:
+   warnings name each meter below zero, with the quantity, and `meters` gives
+   the `meter_id` of each name. Use the period as the window in step 2:
 
    ```bash
    CUSTOMER=<customer id>; FROM=<period start>; TO=<period end>
    curl -sS -G "$API/v1/customers/$CUSTOMER/usage" -H "Authorization: Bearer $KEY" \
-     --data-urlencode "from=$FROM" --data-urlencode "to=$TO" | jq '.warnings'
+     --data-urlencode "from=$FROM" --data-urlencode "to=$TO" | jq '.warnings, (.meters[] | {meter_id, event_name})'
    ```
 
    A release up to v0.15.0 also wrote an audit log row, with action

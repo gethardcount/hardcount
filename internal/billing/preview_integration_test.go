@@ -130,8 +130,8 @@ func (f *previewFixture) seedSubscription(
 	}
 
 	// The subscription's billing_intervals row, which every real writer
-	// opens in the same tx (ADR-101). The default-window preview mirrors
-	// the cycle close and reads it (M-SUB-1).
+	// opens in the same tx (ADR-101). The preview reads it, as the
+	// period close does.
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO billing_intervals (tenant_id, subscription_id, plan_id, starts_at, source)
 		VALUES ($1, $2, $3, $4, 'create')

@@ -88,14 +88,21 @@ func TestUsageBelowZero_BillsZero(t *testing.T) {
 			if tc.cancel != (sub.Status == domain.SubscriptionCanceled) || (!tc.cancel && !sub.CurrentBillingPeriodStart.After(f.cycleStart)) {
 				t.Errorf("status %s, period from %v: the bill did not finish", sub.Status, sub.CurrentBillingPeriodStart)
 			}
+			// The window ends at the period's end, which starts the next one, or
+			// where the plan ended.
+			to := sub.CurrentBillingPeriodStart
+			if tc.cancel {
+				to = sub.CanceledAt
+			}
 			for meterID, qty := range map[string]string{f.meterID: "-7", tokens.ID: "-100"} {
 				found := false
 				for _, l := range strings.Split(logs.String(), "\n") {
 					found = found || strings.Contains(l, prefix+": usage below zero") && strings.Contains(l, "meter_id="+meterID) &&
-						strings.Contains(l, "quantity="+qty+" ") && strings.Contains(l, "from="+f.cycleStart.Format("2006-01-02T15:04:05"))
+						strings.Contains(l, "quantity="+qty+" ") && strings.Contains(l, "price_id=hc_") &&
+						strings.Contains(l, "from="+f.cycleStart.UTC().Format("2006-01-02T15:04:05")) && strings.Contains(l, "to="+to.UTC().Format("2006-01-02T15:04:05"))
 				}
 				if !found {
-					t.Errorf("no log of meter %s at %s from %v in:\n%s", meterID, qty, f.cycleStart, logs.String())
+					t.Errorf("no log of meter %s at %s from %v to %v in:\n%s", meterID, qty, f.cycleStart, to, logs.String())
 				}
 			}
 		})

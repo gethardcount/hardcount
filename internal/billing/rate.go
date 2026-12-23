@@ -499,8 +499,8 @@ func (b ratedBucket) noteLeftOut(prefix string, sub domain.Subscription, unprice
 	qty := b.agg.Quantity
 	if qty.IsNegative() {
 		slog.Warn(prefix+": usage below zero after corrections — billed as 0",
-			"meter_id", b.w.meterID, "meter", b.meter.EventName, "quantity", qty.String(), "subscription_id", sub.ID,
-			"customer_id", sub.CustomerID, "from", b.w.iv.start.UTC(), "to", b.w.iv.end.UTC())
+			"meter_id", b.w.meterID, "meter", b.meter.EventName, "price_id", b.agg.PriceID, "quantity", qty.String(),
+			"subscription_id", sub.ID, "customer_id", sub.CustomerID, "from", b.w.iv.start.UTC(), "to", b.w.iv.end.UTC())
 		return
 	}
 	slog.Warn(prefix+": usage matched no price of its plan — not billed",

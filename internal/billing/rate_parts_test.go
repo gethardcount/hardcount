@@ -265,6 +265,12 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			want:    []string{"m calls@1 x3 = 3 [1T00, 10T00)", "m calls@2 x4 = 8 [10T00, 20T00)", "m calls@1 x5 = 5 [20T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 		},
 		{
+			name:   "corrections that take usage to exactly zero: no line",
+			atPin:  []domain.PlanPrice{calls, other},
+			events: []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: -20}},
+			want:   []string{"m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
 			name:      "no from_now version: one window read and one line per price",
 			atPin:     []domain.PlanPrice{calls, other},
 			events:    []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: 30}},
