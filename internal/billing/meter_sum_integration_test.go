@@ -173,9 +173,9 @@ later preview:
   total {Currency:USD AmountCents:99}
 later live: unbilled=99
 invoice subscription_cancel: subtotal=99 total=99
-  line usage "Calls (a) - canceled mid-period" qty=12 unit=2 amount=24 mode=per_unit rule=model_a
-  line usage "Calls (b) - canceled mid-period" qty=22 unit=2 amount=55 mode=per_unit rule=model_b
-  line usage "Calls (calls) - canceled mid-period" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat
+  line usage "Calls (a) - plan ended mid-period" qty=12 unit=2 amount=24 mode=per_unit rule=model_a
+  line usage "Calls (b) - plan ended mid-period" qty=22 unit=2 amount=55 mode=per_unit rule=model_b
+  line usage "Calls (calls) - plan ended mid-period" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat
 `,
 	"the meter's own price only, period close": `open preview:
   line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=

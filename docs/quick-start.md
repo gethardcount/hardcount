@@ -227,22 +227,22 @@ says what went wrong. So a finished run means each step below worked. The IDs (t
 
     ```text
       HC-000002  total $5.73 USD  status paid
-        Tokens (claude-sonnet-4.5 · input) - canceled mid-period  → $1.20
-        Tokens (claude-sonnet-4.5 · output) - canceled mid-period  → $2.62
-        Tokens (claude-sonnet-4.5 · cache_read) - canceled mid-period  → $0.06
-        Tokens (claude-haiku-4.5 · input) - canceled mid-period  → $0.60
-        Tokens (claude-haiku-4.5 · output) - canceled mid-period  → $1.25
+        Tokens (claude-sonnet-4.5 · input) - plan ended mid-period  → $1.20
+        Tokens (claude-sonnet-4.5 · output) - plan ended mid-period  → $2.62
+        Tokens (claude-sonnet-4.5 · cache_read) - plan ended mid-period  → $0.06
+        Tokens (claude-haiku-4.5 · input) - plan ended mid-period  → $0.60
+        Tokens (claude-haiku-4.5 · output) - plan ended mid-period  → $1.25
       paid from credit $5.73  amount due $0.00
     ✓ The invoice bills what the preview showed, and the PDF renders (34417 bytes)
     ✓ Credit paid the invoice: ACME Corp's credit went from $50.00 to $44.27
     ```
 
-    Each line says "canceled mid-period" because the plan's end ended the
-    month early. Each run makes two invoices, the top-up and this one, so the
-    invoice numbers go up by two on each run.
+    Each line says "plan ended mid-period" because the demo ends the plan
+    before the month is over. Each run makes two invoices, the top-up and
+    this one, so the invoice numbers go up by two on each run.
 
     A real customer's invoice is issued by itself when its month ends, and
-    its lines have no "canceled mid-period". Ending a real customer's plan
+    its lines have no "plan ended mid-period". Ending a real customer's plan
     issues their final invoice at once.
 
 At the end, the demo prints two links:

@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **The final invoice of a plan ended or moved mid-month now says "plan ended mid-period" on its lines.** It said "canceled mid-period", also to a customer who only moved to another plan. Invoices already issued keep their text. ([#2222](https://github.com/gethardcount/hardcount/pull/2222))
 - **`hardcount-doctor` finds more broken money records:** an invoice whose lines or applied credit do not add up, an old credit note without its grant, and a credit balance below its grants as well as above. `balance_exceeds_block_capacity` is now `balance_matches_block_capacity`. ([#2220](https://github.com/gethardcount/hardcount/pull/2220))
 - **A subscription that could not be billed is tried again on every billing run.** Before, it waited longer after each failure and stopped after eight. The first run after the upgrade also tries the ones v0.15.0 had stopped, and bills them if the cause is fixed. A plan can be moved or ended as soon as the cause is fixed ([upgrade notes](docs/upgrades.md#failed-billing-is-retried-on-every-run)). ([#2217](https://github.com/gethardcount/hardcount/pull/2217))
 - **The LiteLLM guide now recommends LiteLLM 1.112.0; it was 1.83.9.** When you upgrade LiteLLM, Claude cache writes on streamed calls, and on Bedrock Converse, bill at your plan's cache-write price instead of its input price. A stream whose client disconnects bills the tokens used so far; it billed nothing. So those invoices are higher. First check that your plan has prices for `cache_write_5m` and `cache_write_1h` ([what is different](docs/integrations/litellm.md#older-litellm-versions)). ([#2216](https://github.com/gethardcount/hardcount/pull/2216))
@@ -64,6 +65,7 @@ original text.
 
 ### Fixed
 
+- **The log no longer warns of "credit ledger drift" when a customer's credit has only just expired.** The warning now means that credit was taken without being recorded against a grant. No amount changes. ([#2222](https://github.com/gethardcount/hardcount/pull/2222))
 - **A streamed Gemini call from LiteLLM 1.112.0 no longer has a provider cost of 0.** Your provider costs price it, so set them for Gemini, or the margin report counts it as unresolved. No charge changes. ([#2216](https://github.com/gethardcount/hardcount/pull/2216))
 - **A plan refused because two of its prices clash names the other price by its place in the request,** such as `prices[0]`. Before, the error named the ID of a price that was never saved. ([#2215](https://github.com/gethardcount/hardcount/pull/2215))
 - **Three dashboard texts are right:** the count of meters in a customer's usage, the note under the margin of the last invoiced period, and Home's line about low credit, which goes away once a webhook endpoint and a low-balance level are set. ([#2215](https://github.com/gethardcount/hardcount/pull/2215))

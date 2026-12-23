@@ -635,10 +635,12 @@ func (s *PostgresStore) AdjustAtomicAudited(
 // own currency, never converted.
 //
 // The caller holds the customer's credit lock (LockCustomerCreditTx).
-// In a clean ledger `available` equals the SUM(amount_cents) balance of the
-// currency (every negative ledger entry attributes via this path).
-// ApplyToInvoiceAtomic compares the two to detect drift and caps its drain at
-// the balance.
+// `available` is never above the SUM(amount_cents) balance of the currency in
+// a clean ledger, because every negative entry also uses up blocks by the
+// same amount: here, or in the expiry sweep and the top-up take-back. It is
+// below the balance while an expired grant waits for the sweep.
+// ApplyToInvoiceAtomic warns when it is above, and caps its drain at the
+// balance.
 func (s *PostgresStore) drainPositiveBlocks(
 	ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, wantDrain int64, liveAt time.Time,
 ) (int64, int64, []drainedBlock, error) {
@@ -879,16 +881,13 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// invoice, for the customer's next credit purchase. Negative balance was
 	// short-circuited above.
 	//
-	// Cap the drain at the authoritative balance, NOT the sum of blocks'
-	// remaining-to-drain. In a clean ledger these are equal: every negative
-	// entry (clawback via AdjustAtomicAudited, expiry) attributes to a block by
-	// bumping consumed_cents, so block-remaining stays in lockstep with the
-	// SUM(amount_cents) balance, and this cap is a no-op. The cap is a loud
-	// defensive guard against a *future* path that adds a negative entry
-	// WITHOUT attributing it: that drift would leave blocks with more
-	// remaining than the balance, and an uncapped drain would write a negative
-	// balance_after — silent money corruption. We cap (balance can't go
-	// negative) AND warn (the drift is surfaced, never absorbed).
+	// Cap the drain at the ledger balance, SUM(amount_cents), not at what the
+	// blocks have left. In a clean ledger the blocks never have more than the
+	// balance: every negative entry (a deduction, an expiry) is also taken
+	// from a block, in its consumed_cents. An entry that was not would leave
+	// them with more, and a drain without the cap would write a negative
+	// balance_after. So cap, and warn below.
+	//
 	// Drain against the IN-TX re-read amount_due, never the caller's stale
 	// invoiceAmountCents (ADR-078: the pre-read may predate a concurrent
 	// settle or credit note).
@@ -897,13 +896,13 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	if err != nil {
 		return 0, fmt.Errorf("drain credits for invoice: %w", err)
 	}
-	if drainable != currentBalance {
-		// Drift: the positive blocks' total remaining capacity disagrees with
-		// the authoritative SUM(amount_cents) balance — a negative entry was
-		// not attributed to a block, or a block's expiry is out of sync. The
-		// drain above stayed capped at the balance so the ledger can't go
-		// negative; surface the drift so it's reconciled, never absorbed.
-		slog.WarnContext(ctx, "credit ledger drift: drainable block capacity != balance",
+	if drainable > currentBalance {
+		// Warn that a negative entry was not taken from any block. Below the
+		// balance gets no warning, because a grant that expired and is not
+		// swept yet is in the balance and not drainable. Such a grant can
+		// also hide a fault here. hardcount-doctor compares every block, so it
+		// finds drift in both directions.
+		slog.WarnContext(ctx, "credit ledger drift: drainable block capacity > balance",
 			"customer_id", customerID,
 			"currency", currency,
 			"balance_cents", currentBalance,
