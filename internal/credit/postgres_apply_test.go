@@ -1,8 +1,11 @@
 package credit_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,12 +257,16 @@ func TestApplyToInvoiceAtomic_DriftIsCappedNotNegative(t *testing.T) {
 		t.Fatalf("create invoice: %v", err)
 	}
 
+	logs := captureLog(t)
 	applied, err := svc.ApplyToInvoice(ctx, tenantID, cust.ID, inv.ID, 8000)
 	if err != nil {
 		t.Fatalf("ApplyToInvoice: %v", err)
 	}
 	if applied != 3000 {
 		t.Errorf("applied: got %d, want 3000 (capped at balance, NOT the $100 block remaining)", applied)
+	}
+	if !strings.Contains(logs.String(), "credit ledger drift") {
+		t.Error("the drift was not logged")
 	}
 
 	postBal, err := testutil.BalanceUSD(svc.GetBalance(ctx, tenantID, cust.ID))
@@ -279,6 +286,40 @@ func TestApplyToInvoiceAtomic_DriftIsCappedNotNegative(t *testing.T) {
 	}
 	if postInv.AmountDueCents != 5000 {
 		t.Errorf("invoice amount_due after apply: got %d, want 5000 ($80 - $30 capped credit)", postInv.AmountDueCents)
+	}
+}
+
+// captureLog sends the default logger to the returned buffer until t ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return logs
+}
+
+// TestApplyToInvoiceAtomic_ExpiredGrantIsNotDrift: a grant that expired and
+// that the expiry job has not written off yet still counts in the ledger sum,
+// and no draw takes it. That is normal, so the live grant beside it pays the
+// invoice and no drift warning is logged.
+func TestApplyToInvoiceAtomic_ExpiredGrantIsNotDrift(t *testing.T) {
+	db, ctx, tenantID, cust, store, svc, invoices := expirySetup(t, "expired_not_drift")
+	seedExpiredGrant(t, db, ctx, svc, tenantID, cust.ID, 2000, time.Now().UTC().Add(-time.Hour))
+	if _, err := svc.Grant(ctx, tenantID, credit.GrantInput{
+		Currency: "USD", CustomerID: cust.ID, AmountCents: 5000, Description: "live",
+	}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	inv := createOpenInvoice(t, ctx, invoices, tenantID, cust.ID, 3000)
+
+	logs := captureLog(t)
+	applied, err := store.ApplyToInvoiceAtomic(ctx, tenantID, cust.ID, inv.ID, "apply", 3000, time.Now().UTC())
+	if err != nil || applied != 3000 {
+		t.Fatalf("applied %d, err %v; want 3000, nil", applied, err)
+	}
+	if strings.Contains(logs.String(), "credit ledger drift") {
+		t.Errorf("an expired grant was reported as drift:\n%s", logs.String())
 	}
 }
 

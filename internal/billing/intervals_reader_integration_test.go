@@ -228,7 +228,7 @@ func intervalCorpus() []intervalScenario {
 			return f.splitSub(t, "sub-ma", day(10), pB.ID)
 		}},
 		{name: "cancel-mid-period", want: []string{
-			"usage|Calls (calls) - canceled mid-period|20|20|2026-05-01T00:00:00Z|2026-05-21T00:00:00Z",
+			"usage|Calls (calls) - plan ended mid-period|20|20|2026-05-01T00:00:00Z|2026-05-21T00:00:00Z",
 		}, cancelDay: 20, build: func(t *testing.T, f *parityFixture) domain.Subscription {
 			p := f.plan(t, "cx", 1)
 			return f.activeSub(t, "sub-cx", parityPS, p.ID)

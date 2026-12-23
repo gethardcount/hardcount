@@ -1049,7 +1049,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 	}
 	suffix, logPrefix := "", "cycle"
 	if cancel {
-		suffix, logPrefix = cancelUsageSuffix, "cancel"
+		suffix, logPrefix = planEndedSuffix, "cancel"
 	}
 	return e.rateCloseUsage(ctx, sub, rd, meters, currency, suffix, logPrefix, unpriced)
 }
@@ -1302,9 +1302,9 @@ func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscri
 	)
 }
 
-// cancelUsageSuffix ends each usage line of a final invoice: the plan's end
-// or move ended its window early.
-const cancelUsageSuffix = " - canceled mid-period"
+// planEndedSuffix ends each usage line of a final invoice, which a plan's end
+// or move makes before the period is over.
+const planEndedSuffix = " - plan ended mid-period"
 
 // finalOnCancelKind is what pricing a cancel's final invoice decided.
 type finalOnCancelKind int

@@ -101,8 +101,8 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 		t.Errorf("input line QuantityDecimal: got %s, want 1000000", in.QuantityDecimal)
 	}
 	for _, li := range invoices.lineItems {
-		if !strings.Contains(li.Description, "canceled mid-period") {
-			t.Errorf("line description %q: want the '- canceled mid-period' suffix (cancel-path parity)", li.Description)
+		if !strings.Contains(li.Description, "plan ended mid-period") {
+			t.Errorf("line description %q: want the '- plan ended mid-period' suffix (cancel-path parity)", li.Description)
 		}
 		if li.LineType != domain.LineTypeUsage {
 			t.Errorf("line type: got %q, want usage", li.LineType)

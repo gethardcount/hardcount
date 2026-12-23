@@ -299,11 +299,11 @@ variable into the JSON for you.
      "total_cents": 600,
      "lines": [
        {
-         "description": "Tokens (claude-sonnet-4.5 · input) - canceled mid-period",
+         "description": "Tokens (claude-sonnet-4.5 · input) - plan ended mid-period",
          "amount_cents": 300
        },
        {
-         "description": "Tokens (claude-sonnet-4.5 · output) - canceled mid-period",
+         "description": "Tokens (claude-sonnet-4.5 · output) - plan ended mid-period",
          "amount_cents": 300
        }
      ]
@@ -312,7 +312,7 @@ variable into the JSON for you.
 
    The lines are 1,000,000 input tokens at $3.00 per million, and 200,000
    output tokens at $15.00 per million, the same as the preview. Each line
-   says "canceled mid-period" because ending the plan ended the month early; an
+   says "plan ended mid-period" because ending the plan ended the month early; an
    invoice issued at the end of a month has no such words. "Finalized"
    means issued and no longer a draft. Nothing is charged: an invoice for
    usage is paid from the customer's prepaid credit, and ACME Corp has none.
