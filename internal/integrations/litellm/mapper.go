@@ -524,12 +524,15 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	cacheRead := u.cachedReadTokens()
 	uncached := u.PromptTokens - cacheRead
 	if uncached < 0 {
-		// The prompt cannot include these reads. Bill the prompt as input,
-		// and do not bill the reads.
-		cacheReadNotInPrompt.WithLabelValues(metricProvider(p.CustomLLMProvider)).Inc()
-		slog.Warn("litellm: cache reads do not fit in prompt_tokens; they are not billed (hardcount_litellm_cache_read_not_in_prompt_total)",
-			"cache_read_tokens", cacheRead, "prompt_tokens", u.PromptTokens,
-			"model", modelDim, "litellm_id", p.ID)
+		// The prompt cannot include these reads. Bill the prompt without
+		// them, and do not bill the reads. A negative prompt_tokens also gets
+		// here, with no reads to report.
+		if cacheRead > 0 {
+			cacheReadNotInPrompt.WithLabelValues(metricProvider(p.CustomLLMProvider)).Inc()
+			slog.Warn("litellm: cache reads do not fit in prompt_tokens; they are not billed (hardcount_litellm_cache_read_not_in_prompt_total)",
+				"cache_read_tokens", cacheRead, "prompt_tokens", u.PromptTokens,
+				"model", modelDim, "litellm_id", p.ID)
+		}
 		uncached = u.PromptTokens
 		cacheRead = 0
 	}
@@ -558,10 +561,11 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		cacheWriteUnsplit.WithLabelValues(metricProvider(p.CustomLLMProvider), reason).Inc()
 		msg := "litellm: cache-write tokens have no usable split by lifetime; those in prompt_tokens are billed as input, below the provider's cache-write price (hardcount_litellm_cache_write_unsplit_total)"
 		if u.cacheWriteTokens() > uncached {
-			msg = "litellm: cache writes do not fit in prompt_tokens; those outside it are not billed (hardcount_litellm_cache_write_unsplit_total)"
+			msg = "litellm: cache writes do not fit in prompt_tokens beside the cache reads; those outside it are not billed (hardcount_litellm_cache_write_unsplit_total)"
 		}
 		slog.Warn(msg,
-			"reason", reason, "cache_creation_tokens", u.cacheWriteTokens(), "prompt_tokens", u.PromptTokens,
+			"reason", reason, "cache_creation_tokens", u.cacheWriteTokens(),
+			"cache_read_tokens", cacheRead, "prompt_tokens", u.PromptTokens,
 			"model", modelDim, "litellm_id", p.ID)
 	}
 

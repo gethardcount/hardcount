@@ -662,8 +662,9 @@ streamed Claude call can arrive without them, and are then billed too little:
 When the cached tokens do not fit in `prompt_tokens`, Hardcount logs a WARN
 with the call's ID and counts the call: reads in
 `hardcount_litellm_cache_read_not_in_prompt_total`, writes in
-`hardcount_litellm_cache_write_unsplit_total`. When they happen to fit,
-nothing shows it.
+`hardcount_litellm_cache_write_unsplit_total`. Nothing shows it when they
+happen to fit, or when the record has no cache counts, as with such a
+gateway.
 
 ### Calls and tokens that bill nothing
 

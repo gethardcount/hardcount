@@ -193,7 +193,7 @@ function WebhookLine({ onNavigate }: { onNavigate?: () => void }) {
   const hint = lowCreditHint(endpoints?.data, settings && (settings.credit_balance_low_threshold_cents ?? null))
   if (!hint) return null
   const [to, text] = hint === 'add-endpoint'
-    ? ['/webhooks', 'add a webhook endpoint']
+    ? ['/webhooks', 'set up a webhook endpoint']
     : ['/settings?tab=invoicing', 'set the low-balance level']
   return (
     <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">

@@ -1001,7 +1001,7 @@ test('a new account: Home welcomes the operator with the setup list open, in ord
   ])
   await expect(list.getByRole('link', { name: 'Start from a price list' })).toHaveAttribute('href', '/pricing?tab=price-lists')
   await expect(list.getByRole('link', { name: 'Set them yourself' })).toHaveAttribute('href', '/pricing')
-  await expect(list.getByRole('link', { name: 'add a webhook endpoint' })).toHaveAttribute('href', '/webhooks')
+  await expect(list.getByRole('link', { name: 'set up a webhook endpoint' })).toHaveAttribute('href', '/webhooks')
 
   // Hidden, it leaves the welcome, which offers it again.
   await list.getByRole('button', { name: 'Hide setup checklist' }).click()

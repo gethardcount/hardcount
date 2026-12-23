@@ -1,6 +1,8 @@
 package litellm
 
 import (
+	"slices"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
@@ -58,18 +60,22 @@ func init() {
 
 	cacheReadNotInPrompt = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_cache_read_not_in_prompt_total",
-		Help: "LiteLLM calls whose cache reads do not fit in prompt_tokens. The prompt is billed as input tokens and the reads are not billed.",
+		Help: "LiteLLM calls whose cache reads do not fit in prompt_tokens. The reads are not billed; the prompt is billed without them.",
 	}, []string{"provider"}))
+	for _, p := range append([]string{"other"}, meteredProviders...) {
+		cacheReadNotInPrompt.WithLabelValues(p) // start at 0, as refusedCalls
+	}
 }
+
+// meteredProviders are the providers with a metric label of their own.
+var meteredProviders = []string{"anthropic", "bedrock", "bedrock_converse", "vertex_ai", "vertex_ai_beta", "openai", "azure"}
 
 // metricProvider returns the provider as a metric label. The value comes from
 // the caller's record, so an unknown one becomes "other" to keep the number
 // of series bounded.
 func metricProvider(p string) string {
-	switch p {
-	case "anthropic", "bedrock", "bedrock_converse", "vertex_ai", "vertex_ai_beta", "openai", "azure":
+	if slices.Contains(meteredProviders, p) {
 		return p
-	default:
-		return "other"
 	}
+	return "other"
 }
