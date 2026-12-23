@@ -68,7 +68,7 @@ cp .env.example .env
    cd web-v2 && npm install && npm run dev
    ```
 
-   **You see:** Vite prints `http://localhost:5173/`. Sign in there with step 2's email and password.
+   **You see:** Vite prints `http://127.0.0.1:5173/`. Open `http://localhost:5173/`, and sign in with step 2's email and password.
 
 5. **Bill a test customer end to end** (optional), in a third terminal.
 

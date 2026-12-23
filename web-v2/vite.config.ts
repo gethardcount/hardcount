@@ -48,11 +48,11 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
   },
   server: {
-    // Bind all interfaces so `localhost`, 127.0.0.1, ::1, and the LAN IP all
-    // reach the dev server (the default `localhost`-only bind resolves to an
-    // IPv6-only socket on macOS, which a browser hitting 127.0.0.1 can't
-    // reach). Access the dashboard at http://localhost:5173.
-    host: true,
+    // Only this machine can open the dev server: it can read the source and
+    // run code. The default, `localhost`, binds IPv6 alone on macOS, so
+    // http://127.0.0.1 would not open. To use another device on a network you
+    // trust, run `npm run dev -- --host`.
+    host: '127.0.0.1',
     port: Number(process.env.HARDCOUNT_DEV_PORT ?? 5173),
     proxy: {
       // Bounded + error-handled so a stalled/reset upstream surfaces as a 502
