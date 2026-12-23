@@ -437,20 +437,6 @@ func mockIntervalKey(meterID string, from, to time.Time) string {
 	return meterID + "|" + from.UTC().Format(time.RFC3339Nano) + "|" + to.UTC().Format(time.RFC3339Nano)
 }
 
-func (m *mockUsage) AggregateForBillingPeriod(_ context.Context, _, _ string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	result := make(map[string]decimal.Decimal)
-	for _, id := range meterIDs {
-		if qty, ok := m.perInterval[mockIntervalKey(id, from, to)]; ok {
-			result[id] = decimal.NewFromInt(qty)
-			continue
-		}
-		if qty, ok := m.totals[id]; ok {
-			result[id] = decimal.NewFromInt(qty)
-		}
-	}
-	return result, nil
-}
-
 // AggregateClaims answers the stubbed buckets, else the meter's total
 // (perInterval, then totals) as the real store answers events with no
 // labels: the catch-all price of the claims takes them, and with none they

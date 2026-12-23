@@ -7,6 +7,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -21,6 +22,9 @@ import (
 //   - the claim: the first matching claim in rank order wins, no double-count
 //   - subset-match: extra dimensions on the event do not disqualify it
 //   - unclaimed: events matching no claim become the unclaimed bucket
+//   - the window takes its start and leaves its end
+//   - a sum below zero is returned as it is
+//   - no other account's events, and no other meter's
 //   - decimal precision: NUMERIC(38,12) round-trips losslessly
 //
 // The same Postgres schema is shared across sub-tests, but each writes a
@@ -144,6 +148,38 @@ func TestAggregateClaims(t *testing.T) {
 		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{c}, from, to), map[string]decimal.Decimal{
 			rrvID: decimal.NewFromInt(110),
 		})
+	})
+
+	// #1193: billing charges 0 for a sum below zero and warns, so the store
+	// returns it as it is.
+	t.Run("corrections larger than the usage give a sum below zero", func(t *testing.T) {
+		ctx := auth.WithCaller(ctx, auth.Caller{KeyID: "key_test", KeyType: auth.KeyTypeSecret})
+		tenantID := testutil.CreateTestTenant(t, db, "Agg Below Zero")
+		customerID := insertTestCustomer(t, db, tenantID, "cus_below")
+		meterID := insertTestMeter(t, db, tenantID, "mtr_below", "tokens_below")
+		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(3), nil)
+		ingest(t, ctx, store, tenantID, customerID, meterID, decimal.NewFromInt(-10), nil)
+		assertRuleAggregations(t, aggregate(t, tenantID, customerID, meterID, []domain.UsageClaim{{PriceID: "all", Match: map[string]string{}}},
+			time.Now().Add(-time.Hour), time.Now().Add(time.Hour)), map[string]decimal.Decimal{"all": decimal.NewFromInt(-7)})
+	})
+
+	// The query names tenant_id for the index; row-level security is what
+	// keeps accounts apart.
+	t.Run("another account's events and another meter's never appear", func(t *testing.T) {
+		from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+		tenantA := testutil.CreateTestTenant(t, db, "Agg Tenant A")
+		custA := insertTestCustomer(t, db, tenantA, "cus_a")
+		meterA := insertTestMeter(t, db, tenantA, "mtr_a", "k_a")
+		otherA := insertTestMeter(t, db, tenantA, "mtr_a2", "k_a2")
+		tenantB := testutil.CreateTestTenant(t, db, "Agg Tenant B")
+		custB := insertTestCustomer(t, db, tenantB, "cus_b")
+		meterB := insertTestMeter(t, db, tenantB, "mtr_b", "k_b")
+		ingest(t, ctx, store, tenantA, custA, meterA, decimal.NewFromInt(11), nil)
+		ingest(t, ctx, store, tenantA, custA, otherA, decimal.NewFromInt(7), nil)
+		ingest(t, ctx, store, tenantB, custB, meterB, decimal.NewFromInt(22), nil)
+
+		assertRuleAggregations(t, aggregate(t, tenantA, custA, meterA, nil, from, to), map[string]decimal.Decimal{"": decimal.NewFromInt(11)})
+		assertRuleAggregations(t, aggregate(t, tenantA, custB, meterB, nil, from, to), map[string]decimal.Decimal{})
 	})
 
 	t.Run("decimal precision round-trips through aggregation", func(t *testing.T) {

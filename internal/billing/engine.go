@@ -270,15 +270,9 @@ type SubscriptionReader interface {
 //     Each price is a claim (domain.UsageClaim): an event goes to the first
 //     price whose labels (Match) it carries, the prices with the most labels
 //     first (ADR-130 §4); an event no price takes is the unclaimed bucket.
-//     Each bucket is summed. The previews, the live balance and customer usage read every
-//     meter this way; the period close and the cancel read every meter not
-//     priced by one catch-all price this way.
-//   - AggregateForBillingPeriod is the period close's and the cancel's read
-//     for meters priced by one catch-all price (one that takes every event):
-//     one query sums all of them for the window, as AggregateClaims would.
-//     So a preview and the invoice agree.
+//     Each bucket is summed. Every figure reads usage this way: the
+//     invoices, the previews, the live balance and customer usage.
 type UsageAggregator interface {
-	AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error)
 	AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
 }
 
@@ -1060,7 +1054,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 	if cancel {
 		suffix, logPrefix = cancelUsageSuffix, "cancel"
 	}
-	return e.rateCloseUsage(ctx, sub, rd, newWindowUsage(e, sub, meters), currency, suffix, logPrefix, unpriced)
+	return e.rateCloseUsage(ctx, sub, rd, meters, currency, suffix, logPrefix, unpriced)
 }
 
 // billOnePeriod generates an invoice for ONE billing period of a

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -327,54 +325,6 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	return agg, nil
 }
 
-// AggregateForBillingPeriod sums a customer's events by meter (Store).
-func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	result := make(map[string]decimal.Decimal)
-	if len(meterIDs) == 0 {
-		return result, nil
-	}
-
-	// Name tenant_id even though row-level security already limits the read.
-	// Postgres cannot use the security rule to search an index, and every
-	// index on usage_events starts with tenant_id. Without this, the query
-	// reads every tenant's events.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT meter_id, COALESCE(SUM(quantity), 0)
-		FROM usage_events
-		WHERE tenant_id = $1 AND customer_id = $2
-		  AND timestamp >= $3 AND timestamp < $4
-		  AND meter_id = ANY($5::text[])
-		GROUP BY meter_id
-	`, tenantID, customerID, from, to, meterIDs)
-	if err != nil {
-		return nil, fmt.Errorf("aggregate meters: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var meterID string
-		var total decimal.Decimal
-		if err := rows.Scan(&meterID, &total); err != nil {
-			return nil, fmt.Errorf("aggregate meters: %w", err)
-		}
-		// Keep a sum below zero, from corrections larger than the usage:
-		// billing charges 0 for it and records it.
-		if !total.IsZero() {
-			result[meterID] = total
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("aggregate meters: %w", err)
-	}
-	return result, nil
-}
-
 // AggregateDailyBuckets sums a customer's events by UTC day and meter
 // (Store).
 func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) ([]DailyBucketRow, error) {
@@ -388,7 +338,7 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		return nil, nil
 	}
 
-	// tenant_id is named for the index, as in AggregateForBillingPeriod.
+	// tenant_id is named for the index, as in aggregateClaims.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT date_trunc('day', timestamp AT TIME ZONE 'UTC') AS bucket_start,
 		       meter_id,
@@ -459,6 +409,11 @@ func (s *PostgresStore) aggregateClaims(
 
 	// WITH ORDINALITY keeps the claims in the order given. The result comes
 	// back in that order too, with the events no claim took last.
+	//
+	// Name tenant_id even though row-level security already limits the read.
+	// Postgres cannot use the security rule to search an index, and every
+	// index on usage_events starts with tenant_id. Without this, the query
+	// reads every tenant's events.
 	rows, err := tx.QueryContext(ctx, `
 		WITH claims AS (
 			SELECT c->>'price_id' AS price_id,
@@ -508,7 +463,7 @@ func buildUsageWhere(f ListFilter) (string, []any) {
 	var args []any
 	idx := 1
 
-	// tenant_id is named for the index, as in AggregateForBillingPeriod.
+	// tenant_id is named for the index, as in aggregateClaims.
 	if f.TenantID != "" {
 		clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", idx))
 		args = append(args, f.TenantID)

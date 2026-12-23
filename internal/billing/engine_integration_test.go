@@ -95,10 +95,6 @@ type usageStoreAdapter struct {
 	store *usage.PostgresStore
 }
 
-func (a *usageStoreAdapter) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	return a.store.AggregateForBillingPeriod(ctx, tenantID, customerID, meterIDs, from, to)
-}
-
 func (a *usageStoreAdapter) AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
 	return a.store.AggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 }

@@ -24,10 +24,6 @@ type Store interface {
 	GetByIdempotencyKey(ctx context.Context, tenantID, key string) (domain.UsageEvent, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.UsageEvent, int, error)
 	Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error)
-	// AggregateForBillingPeriod sums a customer's events of each meter in
-	// [from, to). A meter whose sum is zero is left out.
-	AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error)
-
 	// AggregateClaims sums a customer's events of one meter in [from, to),
 	// one quantity for each claim. A claim is a price and the labels it
 	// matches. An event goes to the first claim, in the order given, whose

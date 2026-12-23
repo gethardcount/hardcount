@@ -26,12 +26,9 @@ type ActiveSubscriptionLookup interface {
 // docs/dev/design/create-preview.md.
 //
 // It checks the customer exists, reads their active subscription, and asks
-// the engine for the lines (previewCycle). It rates nothing itself. The engine prices with the rater that prices the
-// invoice (rateUsageWindows, rate.go) and domain.ComputeAmountCents. A
-// preview reads every meter's usage per price through usage.AggregateClaims;
-// the invoice reads a meter priced by one catch-all price as a meter total
-// (AggregateForBillingPeriod). So the two agree only while those reads
-// agree.
+// the engine for the lines (previewCycle). It rates nothing itself: the
+// engine reads and prices usage as it does for the invoice
+// (rateUsageWindows, rate.go).
 type PreviewService struct {
 	engine        *Engine
 	customers     CustomerLookup

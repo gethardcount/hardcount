@@ -257,7 +257,7 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	}
 	r := rater{
 		prices: closeMeters{PriceSource: rd.src, meters: meters},
-		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
+		usage:  e.usage, customerID: sub.CustomerID,
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
