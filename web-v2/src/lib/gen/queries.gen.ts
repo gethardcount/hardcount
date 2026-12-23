@@ -6844,13 +6844,9 @@ export const getCreateInvoicePreviewUrl = () => {
  * recorded so far. Nothing is saved, charged or sent. A usage invoice
  * carries no tax, so neither does the preview.
  *
- * Without `period`, the preview mirrors the invoice the subscription's
- * current period will close with: each meter's usage counts only while
- * a plan carrying it was on the subscription. With an explicit `period`, it is a flat
- * estimate over that window, at today's prices.
- *
- * Without `subscription_id`, Hardcount uses the customer's active
- * subscription whose current period started last.
+ * It estimates the invoice the customer's current period will close
+ * with. To price the usage of another window, use
+ * `GET /v1/customers/{id}/usage` with `from` and `to`.
  * @summary Preview a customer's next invoice
  */
 export const createInvoicePreview = async (createInvoicePreviewBody: CreateInvoicePreviewBody, options?: RequestInit): Promise<InvoicePreview> => {

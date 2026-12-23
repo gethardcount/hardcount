@@ -69,7 +69,6 @@ export * from './createCustomerPaymentSetupSession201';
 export * from './createCustomerPaymentSetupSessionBody';
 export * from './createHostedInvoiceCheckout200';
 export * from './createInvoicePreviewBody';
-export * from './createInvoicePreviewBodyPeriod';
 export * from './createMeterBody';
 export * from './createPlanBody';
 export * from './createPlanBodyStatus';

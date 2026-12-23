@@ -400,7 +400,7 @@ export const api = {
   // current cycle. Pass {customer_id, subscription_id} to preview a
   // specific sub. Pass {customer_id, period: {from, to}} to preview an
   // explicit window. See docs/dev/design/create-preview.md.
-  createInvoicePreview: (data: { customer_id: string; subscription_id?: string; period?: { from: string; to: string } }) =>
+  createInvoicePreview: (data: { customer_id: string }) =>
     apiRequest<InvoicePreview>('POST', '/invoices/create_preview', data),
 
   // Billing profile

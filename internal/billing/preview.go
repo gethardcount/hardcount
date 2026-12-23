@@ -66,103 +66,48 @@ type PreviewResult struct {
 }
 
 // previewCycle estimates the invoice the period close will issue for sub's
-// current period: the estimate the subscription page and create_preview
-// with no period show. It builds the lines as the close does: usage over the
-// close's window (readPeriod).
+// current period, from the usage recorded so far. It reads what the close
+// reads: the period (readPeriod) and the invoice currency. So the two agree.
+//
+// A rating error fails the whole preview: a partial preview built from a
+// failed read would show a wrong total. Only two cases are warnings instead
+// (ratePreviewUsage):
+//   - usage no price takes;
+//   - a usage bucket below zero after corrections.
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
-	periodStart := *sub.CurrentBillingPeriodStart
-	periodEnd := *sub.CurrentBillingPeriodEnd
-	return e.previewWindow(ctx, sub, periodStart, periodEnd, true)
-}
-
-// previewWithWindow is the explicit-period variant, used by the
-// create_preview service when the caller passes a custom window. Both
-// variants converge in previewWindow so the per-line composition stays in
-// one place.
-func (e *Engine) previewWithWindow(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time) (PreviewResult, error) {
-	return e.previewWindow(ctx, sub, periodStart, periodEnd, false)
-}
-
-// previewWindow composes the preview. asClose=true mirrors the cycle close
-// for [periodStart, periodEnd] (previewCycle); asClose=false is the flat
-// window estimate (previewWithWindow).
-func (e *Engine) previewWindow(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, asClose bool) (PreviewResult, error) {
 	plan, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return PreviewResult{}, err
 	}
-
-	result := PreviewResult{
+	currency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	periodStart, periodEnd := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
+	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
+	if err != nil {
+		return PreviewResult{}, fmt.Errorf("preview: %w", err)
+	}
+	lines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pin, currency)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	totals, err := computePreviewTotals(lines)
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	return PreviewResult{
 		CustomerID:         sub.CustomerID,
 		SubscriptionID:     sub.ID,
 		PlanName:           plan.Name,
 		BillingPeriodStart: periodStart,
 		BillingPeriodEnd:   periodEnd,
-		Lines:              []PreviewLine{},
-		Warnings:           []string{},
-		GeneratedAt:        e.clock.Now(ctx),
-	}
-
-	if asClose {
-		return e.previewAsClose(ctx, sub, plan, periodStart, periodEnd, result)
-	}
-
-	// Usage lines, one per (window, price), priced by the rater (rate.go)
-	// that prices the invoice. readEstimate reads the plan's prices at its
-	// pin of the current period, so the window is priced at the current
-	// period's prices, from_now versions included (ADR-130 §10).
-	//
-	// A rating error fails the whole preview: a partial preview built from a
-	// failed read would show a wrong total. Only two cases are warnings
-	// instead (ratePreviewUsage):
-	//   - usage no price takes;
-	//   - a usage bucket below zero after corrections.
-	rd, err := e.readEstimate(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, fmt.Errorf("preview: %w", err)
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pin, plan.Currency)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	result.Lines = append(result.Lines, usageLines...)
-	result.Warnings = append(result.Warnings, warnings...)
-	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil &&
-		(periodStart.Before(*sub.CurrentBillingPeriodStart) || periodEnd.After(*sub.CurrentBillingPeriodEnd)) {
-		result.Warnings = append(result.Warnings,
-			"Estimate at the current period's prices: usage outside the current billing period is priced as if it were billed now.")
-	}
-
-	if result.Totals, err = computePreviewTotals(result.Lines); err != nil {
-		return PreviewResult{}, err
-	}
-	return result, nil
-}
-
-// previewAsClose builds, for previewCycle, the lines the period close would
-// build for [periodStart, periodEnd] from the usage recorded so far. It
-// reads what the close reads: the period (readPeriod) and the invoice
-// currency.
-func (e *Engine) previewAsClose(ctx context.Context, sub domain.Subscription, plan domain.Plan, periodStart, periodEnd time.Time, result PreviewResult) (PreviewResult, error) {
-	currency, err := e.invoiceCurrency(ctx, sub, plan.Currency)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
-	if err != nil {
-		return PreviewResult{}, fmt.Errorf("preview: %w", err)
-	}
-	usageLines, warnings, err := e.ratePreviewUsage(ctx, sub, rd.src, rd.windows, rd.pin, currency)
-	if err != nil {
-		return PreviewResult{}, err
-	}
-	result.Lines = append(result.Lines, usageLines...)
-	result.Warnings = append(result.Warnings, warnings...)
-
-	if result.Totals, err = computePreviewTotals(result.Lines); err != nil {
-		return PreviewResult{}, err
-	}
-	return result, nil
+		// Append to an empty list, so the JSON has [] and never null.
+		Lines:       append([]PreviewLine{}, lines...),
+		Totals:      totals,
+		Warnings:    append([]string{}, warnings...),
+		GeneratedAt: e.clock.Now(ctx),
+	}, nil
 }
 
 // computePreviewTotals groups each line's amount by currency and emits

@@ -55,19 +55,11 @@ func runPriceStory(t *testing.T, lf *liveFixture, keys map[string]string, events
 	}
 	readAll := func(stage string) {
 		t.Helper()
-		p, err := previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{CustomerID: lf.customerID, SubscriptionID: lf.subID})
+		p, err := previews.CreatePreview(ctx, lf.tenantID, lf.customerID)
 		if err != nil {
 			t.Fatalf("preview: %v", err)
 		}
 		writePreviewLines(stage+" preview", p)
-		p, err = previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{
-			CustomerID: lf.customerID, SubscriptionID: lf.subID,
-			Period: billing.CreatePreviewPeriod{From: lf.cycleStart, To: time.Now().UTC()},
-		})
-		if err != nil {
-			t.Fatalf("preview, explicit window: %v", err)
-		}
-		writePreviewLines(stage+" window preview", p)
 		fmt.Fprintf(&out, "%s live: unbilled=%d\n", stage, lf.live(t).UnbilledUsageCents)
 	}
 	readAll("open")
@@ -103,8 +95,8 @@ func runPriceStory(t *testing.T, lf *liveFixture, keys map[string]string, events
 }
 
 // TestPriceShapes_ExpressibleBeforeBillUnchanged runs a price through every
-// rating path, against real Postgres: the preview (close mirror and flat
-// window) and the live balance, with part of the period's usage and with
+// rating path, against real Postgres: the preview and the live balance, with
+// part of the period's usage and with
 // all of it, and the period close. A price that could be written before
 // bills exactly what it billed before: the expected text was recorded on
 // main (7b110a6c), when prices were rating rules on the meter, so the same
@@ -128,16 +120,8 @@ const shapesUnchangedGolden = `open preview:
   line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a match=model=a
   line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat match=
   total {Currency:USD AmountCents:3537}
-open window preview:
-  line usage "Calls (a)" qty=1001233.875 unit=0 amount=3504 rule=model_a match=model=a
-  line usage "Calls (calls)" qty=33 unit=1 amount=33 rule=calls_flat match=
-  total {Currency:USD AmountCents:3537}
 open live: unbilled=3537
 later preview:
-  line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a match=model=a
-  line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat match=
-  total {Currency:USD AmountCents:7075}
-later window preview:
   line usage "Calls (a)" qty=2002467.75 unit=0 amount=7009 rule=model_a match=model=a
   line usage "Calls (calls)" qty=66 unit=1 amount=66 rule=calls_flat match=
   total {Currency:USD AmountCents:7075}

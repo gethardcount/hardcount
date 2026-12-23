@@ -27,7 +27,7 @@ import (
 //
 // Mirrors customerUsageFixture (see internal/usage/customer_usage_integration_test.go)
 // but stops short of running RunCycle — preview composes off the engine's
-// previewWithWindow path which is read-only by construction.
+// previewCycle, which writes nothing.
 type previewFixture struct {
 	db          *postgres.DB
 	tenantID    string
@@ -205,9 +205,7 @@ func TestCreatePreview_SingleMeterFlatParity(t *testing.T) {
 		}
 	}
 
-	res, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{
-		CustomerID: custID,
-	})
+	res, err := f.preview.CreatePreview(ctx, f.tenantID, custID)
 	if err != nil {
 		t.Fatalf("CreatePreview: %v", err)
 	}
@@ -285,9 +283,7 @@ func TestCreatePreview_MultiDimDimensionMatchEcho(t *testing.T) {
 		}
 	}
 
-	res, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{
-		CustomerID: custID,
-	})
+	res, err := f.preview.CreatePreview(ctx, f.tenantID, custID)
 	if err != nil {
 		t.Fatalf("CreatePreview: %v", err)
 	}
@@ -352,7 +348,7 @@ func TestCreatePreview_NoWrites(t *testing.T) {
 
 	beforeInvoices, beforeLineItems := f.countInvoiceRows(t, ctx)
 
-	if _, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: custID}); err != nil {
+	if _, err := f.preview.CreatePreview(ctx, f.tenantID, custID); err != nil {
 		t.Fatalf("CreatePreview: %v", err)
 	}
 
@@ -385,7 +381,7 @@ func TestCreatePreview_CrossTenantIsolation(t *testing.T) {
 	custA, _, _ := f.seedSubscription(t, ctx, "cus_xtenA", "pln_a", oneCent(meter.ID), cycleStart, cycleEnd)
 
 	tenantB := testutil.CreateTestTenant(t, f.db, "Create Preview Cross Tenant B")
-	_, err = f.preview.CreatePreview(ctx, tenantB, billing.CreatePreviewRequest{CustomerID: custA})
+	_, err = f.preview.CreatePreview(ctx, tenantB, custA)
 	if err == nil {
 		t.Fatal("expected not-found error for cross-tenant lookup")
 	}
@@ -407,46 +403,12 @@ func TestCreatePreview_CustomerHasNoPlan(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	_, err = f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: cust.ID})
+	_, err = f.preview.CreatePreview(ctx, f.tenantID, cust.ID)
 	if err == nil {
 		t.Fatal("expected error when customer has no subscription")
 	}
 	if errs.Code(err) != "customer_has_no_plan" {
 		t.Errorf("error code: got %q want customer_has_no_plan", errs.Code(err))
-	}
-}
-
-// TestCreatePreview_ExplicitSubscriptionWrongCustomer is the cross-customer
-// safety check: passing an ID that belongs to a different customer in the
-// same tenant surfaces as 422 invalid_request, not as a silent preview of
-// the wrong sub.
-func TestCreatePreview_ExplicitSubscriptionWrongCustomer(t *testing.T) {
-	f := newPreviewFixture(t, "Create Preview Wrong Customer")
-	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
-	defer cancel()
-
-	meter, err := f.pricingSvc.CreateMeter(ctx, f.tenantID, pricing.CreateMeterInput{
-		EventName: "x", Name: "x", Unit: "u",
-	})
-	if err != nil {
-		t.Fatalf("create meter: %v", err)
-	}
-	cycleStart := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
-	cycleEnd := cycleStart.Add(30 * 24 * time.Hour)
-
-	_, _, subA := f.seedSubscription(t, ctx, "cus_wrong_a", "pln_wrong_a", oneCent(meter.ID), cycleStart, cycleEnd)
-	custB, _, _ := f.seedSubscription(t, ctx, "cus_wrong_b", "pln_wrong_b", oneCent(meter.ID), cycleStart, cycleEnd)
-
-	// Customer B asking for Customer A's subscription — must reject.
-	_, err = f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{
-		CustomerID:     custB,
-		SubscriptionID: subA,
-	})
-	if err == nil {
-		t.Fatal("expected error when subscription does not belong to customer")
-	}
-	if got := errs.Field(err); got != "subscription_id" {
-		t.Errorf("field: got %q want subscription_id", got)
 	}
 }
 
@@ -482,7 +444,7 @@ func TestCreatePreview_EstimateScopeWarnings(t *testing.T) {
 	}
 	preview := func(custID string) billing.PreviewResult {
 		t.Helper()
-		res, err := f.preview.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: custID})
+		res, err := f.preview.CreatePreview(ctx, f.tenantID, custID)
 		if err != nil {
 			t.Fatalf("CreatePreview: %v", err)
 		}

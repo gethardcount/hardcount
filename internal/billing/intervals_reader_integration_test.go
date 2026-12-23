@@ -148,7 +148,7 @@ func (f *parityFixture) engine(t *testing.T, now time.Time) *billing.Engine {
 func (f *parityFixture) createPreview(t *testing.T, now time.Time, sub domain.Subscription) billing.PreviewResult {
 	t.Helper()
 	svc := billing.NewPreviewService(f.engine(t, now), customer.NewPostgresStore(f.db), f.subs)
-	pv, err := svc.CreatePreview(f.ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: sub.CustomerID, SubscriptionID: sub.ID})
+	pv, err := svc.CreatePreview(f.ctx, f.tenantID, sub.CustomerID)
 	if err != nil {
 		t.Fatalf("create preview: %v", err)
 	}

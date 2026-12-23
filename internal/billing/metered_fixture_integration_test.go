@@ -219,7 +219,7 @@ func (f *meteredFixture) listInvoices(t *testing.T, ctx context.Context) []domai
 func (f *meteredFixture) createPreview(t *testing.T, ctx context.Context, customerID, subID string) billing.PreviewResult {
 	t.Helper()
 	svc := billing.NewPreviewService(f.engine, customer.NewPostgresStore(f.db), f.subStore)
-	preview, err := svc.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: customerID, SubscriptionID: subID})
+	preview, err := svc.CreatePreview(ctx, f.tenantID, customerID)
 	if err != nil {
 		t.Fatalf("create preview: %v", err)
 	}

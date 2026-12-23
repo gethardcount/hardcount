@@ -78,12 +78,11 @@ func (r *lagRig) previewUsage(at time.Time) int64 {
 	return r.previewSum(at, "usage")
 }
 
-// previewSum sums the amounts of the default-window preview's lines of one
-// line type.
+// previewSum sums the amounts of the preview's lines of one line type.
 func (r *lagRig) previewSum(at time.Time, lineType string) int64 {
 	r.t.Helper()
 	out := r.must(http.MethodPost, "/v1/invoices/create_preview", at,
-		map[string]any{"customer_id": r.custID, "subscription_id": r.subID}, http.StatusOK)
+		map[string]any{"customer_id": r.custID}, http.StatusOK)
 	lines, _ := out["lines"].([]any)
 	var n int64
 	for _, raw := range lines {

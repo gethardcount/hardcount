@@ -15,7 +15,7 @@ import (
 // This file prices a subscription period's usage, one way for every caller:
 //   - the period close (buildLineItems) and a cancel's final invoice
 //     (buildCancelLineItems);
-//   - the previews (previewWindow, previewAsClose);
+//   - the invoice preview (previewCycle);
 //   - the live credit balance (unbilledUsageCents);
 //   - customer usage (RateCurrentPeriod, RateWindow).
 //

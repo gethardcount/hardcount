@@ -244,8 +244,7 @@ the credit ledger, and report it if the state looks wrong:
 | `validation_error` | A field failed a rule, such as a missing `external_id`, a bad `limit`, a list `sort` or `dir` the list does not take, a field the operation does not take, or a query parameter it does not take. A list filter that takes a fixed set of values got another, such as `status` on the invoice list. `param` names it. | Fix the field |
 | `batch_rejected` | At least one event of a usage batch failed. Nothing was stored. The body lists each failure in `errors`. | Fix the events named, then send the whole batch again |
 | `idempotency_error` | An `Idempotency-Key` was first used by another caller (another API key or dashboard user) or with a different method, path, query string or body | Use a new key for a new request |
-| `customer_has_no_plan` | An invoice preview or a usage summary for a customer with no plan | Send `subscription_id`, or a period with `from` and `to` |
-| `subscription_has_no_cycle` | An invoice preview for a subscription with no current billing period | Send a period |
+| `customer_has_no_plan` | An invoice preview or a usage summary for a customer with no plan | Put the customer on a plan. For a usage summary, you can send `from` and `to` instead |
 | `missing_email` | You asked to email a payment-method link to a customer with no email | Add an email |
 | `note_too_long` | That email's note is over 2,000 characters | Shorten it |
 | `invalid_state` | You asked to rotate the public link of a draft invoice | Finalize the invoice first |

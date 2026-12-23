@@ -11,21 +11,8 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
-import type { CreateInvoicePreviewBodyPeriod } from './createInvoicePreviewBodyPeriod';
 
 export type CreateInvoicePreviewBody = {
   /** Customer to preview the invoice for. */
   customer_id: string;
-  /**
-     * Optional. The subscription to preview; it must belong to
-     * `customer_id`. Defaults to the customer's active
-     * subscription whose current period started last.
-     */
-  subscription_id?: string;
-  /**
-     * Optional explicit window, `from` before `to`. Both bounds
-     * must be supplied together; partial windows are rejected.
-     * Defaults to the subscription's current period.
-     */
-  period?: CreateInvoicePreviewBodyPeriod;
 };
