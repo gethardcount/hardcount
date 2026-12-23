@@ -49,6 +49,9 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Verify modules
+        run: go mod verify
+
       - name: Unit Tests (with race detector)
         run: go test ./... -race -short -count=1 -coverprofile=coverage.out
 
@@ -58,22 +61,22 @@ jobs:
           files: coverage.out
         continue-on-error: true
 
-  test:
+  # The database tests, in parts that run at the same time, each on its own
+  # Postgres. scripts/ci/test-part.sh says which packages are in which part.
+  # The test and test-pgbouncer jobs below say whether every part passed.
+  test-parts:
+    strategy:
+      # Finish the other parts when one fails, to show every failure at once.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     # Pinned, not ubuntu-latest: the jobs rely on tools preinstalled on the
     # image (psql, jq, docker). Move every job to the next image in its own PR.
     runs-on: ubuntu-24.04
-    # 35, not 20: measured 2026-08-31 across 12 runs, this job takes 7-10
-    # minutes normally — but a slow runner stretches everything uniformly
-    # (~3.35x observed across unrelated packages, 323s -> 1060s of package
-    # time for identical code), which pushes 9 minutes past a 20-minute cap.
-    # Both jobs were cancelled that way on the same day, each costing a
-    # diagnosis and a re-run of green code. The cap is here to bound a HANG —
-    # which would sit forever regardless — not to police runner variance, so
-    # it buys headroom above the observed variance instead of tracking the
-    # median. If a job ever legitimately approaches 35 minutes, split the
-    # suite rather than raising this again.
-    timeout-minutes: 35
-    services:
+    # This limit only stops a hang: a slow runner can take three times as long
+    # as usual. If a part nears it, move packages or add a part, not minutes.
+    timeout-minutes: &db-timeout 35
+    services: &db-services
       postgres:
         image: postgres:16-alpine
         env:
@@ -89,16 +92,16 @@ jobs:
           --health-retries 15
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
-      - name: Verify modules
-        run: go mod verify
-
-      - name: Create test database and app user
+      - &db-setup
+        name: Create test database and app user
         run: |
           # docker/init.sql is the one definition of the roles, the test
           # database and its grants; local dev mounts the same file.
@@ -113,14 +116,29 @@ jobs:
             -c "SELECT pg_reload_conf()"
 
       - name: Integration Tests
-        run: go test -p 1 ./... -count=1 -short=false
+        run: |
+          packages="$(scripts/ci/test-part.sh ${{ matrix.part }})"
+          # shellcheck disable=SC2086 # one argument per package
+          go test -p 1 $packages -count=1 -short=false
         env:
           TEST_ADMIN_DATABASE_URL: postgres://hardcount:hardcount@localhost:5432/hardcount_test?sslmode=disable
           TEST_DATABASE_URL: postgres://hardcount_test_app:hardcount_test_app@localhost:5432/hardcount_test?sslmode=disable
 
+  # Passes only when every part passed. Without always(), GitHub would skip
+  # this job when a part fails or is cancelled, and a skipped required check
+  # does not block a merge.
+  test:
+    needs: test-parts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.test-parts.result }}" = success
+
   # The pricing-shapes suite (ADR-130): each common way to price with
   # Hardcount, billed end to end and checked to the cent, plus the goldens of
-  # each price shape on every rating path. The test job runs these too;
+  # each price shape on every rating path. The test-parts jobs run these too;
   # this job gives them a check of their own, so a branch rule can require
   # it.
   pricing-shapes:
@@ -183,53 +201,36 @@ jobs:
   # statement; what this job proves is that the whole suite still passes
   # through it. Admin/migration traffic stays direct, as
   # production migrations do (docs/ops/postgres-requirements.md).
-  test-pgbouncer:
+  test-pgbouncer-parts:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
-    # 35, not 20: measured 2026-08-31 across 12 runs, this job takes 7-10
-    # minutes normally — but a slow runner stretches everything uniformly
-    # (~3.35x observed across unrelated packages, 323s -> 1060s of package
-    # time for identical code), which pushes 9 minutes past a 20-minute cap.
-    # Both jobs were cancelled that way on the same day, each costing a
-    # diagnosis and a re-run of green code. The cap is here to bound a HANG —
-    # which would sit forever regardless — not to police runner variance, so
-    # it buys headroom above the observed variance instead of tracking the
-    # median. If a job ever legitimately approaches 35 minutes, split the
-    # suite rather than raising this again.
-    timeout-minutes: 35
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: hardcount
-          POSTGRES_USER: hardcount
-          POSTGRES_PASSWORD: hardcount
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U hardcount -d hardcount"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 15
-
+    timeout-minutes: *db-timeout
+    services: *db-services
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+      - *setup-go
 
-      - name: Create test database and app user
-        run: |
-          # Same setup as the test job above.
-          PGPASSWORD=hardcount psql -v ON_ERROR_STOP=1 -h localhost -U hardcount -d hardcount -f docker/init.sql
-          PGPASSWORD=hardcount psql -v ON_ERROR_STOP=1 -h localhost -U hardcount -d hardcount \
-            -c "ALTER SYSTEM SET fsync = off" \
-            -c "ALTER SYSTEM SET synchronous_commit = off" \
-            -c "ALTER SYSTEM SET full_page_writes = off" \
-            -c "SELECT pg_reload_conf()"
+      - *db-setup
 
       - name: Integration Tests through PgBouncer (transaction mode)
-        run: PGB_MODE=ci scripts/pgbouncer-test.sh
+        run: |
+          PGB_PACKAGES="$(scripts/ci/test-part.sh ${{ matrix.part }})"
+          PGB_MODE=ci PGB_PACKAGES="$PGB_PACKAGES" scripts/pgbouncer-test.sh
+
+  # Passes only when every PgBouncer part passed. It needs always() for the
+  # same reason as the test job above.
+  test-pgbouncer:
+    needs: test-pgbouncer-parts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.test-pgbouncer-parts.result }}" = success
 
   # A fresh install of HEAD under three role setups (Compose, managed
   # Postgres, the CI test database): every migration applies to an empty

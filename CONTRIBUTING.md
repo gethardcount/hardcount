@@ -119,9 +119,9 @@ All but `upgrade`, `doc-links` and `doc-style` must pass to merge, on a branch u
 
 | CI job | Checks | Run locally |
 |---|---|---|
-| `unit` | Unit tests, with the race detector | `go test ./... -race -short -count=1` |
-| `test` | Integration tests on real Postgres, and module checksums | `go test -p 1 ./... -count=1 -short=false` |
-| `test-pgbouncer` | The same tests through PgBouncer, a connection pooler | `scripts/pgbouncer-test.sh` |
+| `unit` | Unit tests, with the race detector, and module checksums | `go test ./... -race -short -count=1` |
+| `test` | Integration tests on real Postgres, run in three parts. If it is red, open the `test-parts` job that failed | `go test -p 1 ./... -count=1 -short=false` |
+| `test-pgbouncer` | The same tests through PgBouncer, a connection pooler. If it is red, open the `test-pgbouncer-parts` job that failed | `scripts/pgbouncer-test.sh` |
 | `pricing-shapes` | Each common way to price, billed and checked to the cent | This job's `go test` lines in `.github/workflows/ci.yml` |
 | `migrations` | A fresh install under each database role setup, a backup restore, and Postgres 15 and 18 | `scripts/ci/migrations-fresh-install.sh` |
 | `golden-path` | The [first-invoice tutorial](docs/first-invoice.md) and the demo on a real server, then [hardcount-doctor](docs/dev/glossary.md) over the rows | Steps 2, 3 and 5 of [Development setup](#development-setup), then `DATABASE_URL=postgres://hardcount:hardcount@localhost:5432/hardcount?sslmode=disable go run ./cmd/hardcount-doctor` |
