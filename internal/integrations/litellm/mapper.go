@@ -635,9 +635,10 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 // ids. It leaves room only for ":input", so a call with a longer id that also
 // needs ":cache_write_5m" is refused.
 //
-// LiteLLM 1.83.9 takes the id of some streamed calls from the client's
-// x-litellm-call-id header. Two calls with the same header share an id, and
-// the second is not billed. LiteLLM's own log drops it too.
+// LiteLLM takes an embedding call's id from the client's x-litellm-call-id
+// header, and 1.83.9 a streamed /v1/messages call's too. Two such calls with
+// the same header share an id, and the second is not billed. LiteLLM's own
+// log drops it too.
 func (p *StandardLoggingPayload) keyPrefix() string {
 	limit := maxKeyPrefix
 	if _, before := billedByIDBefore[p.CallType]; before {

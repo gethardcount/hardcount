@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **The LiteLLM guide now recommends LiteLLM 1.112.0; it was 1.83.9.** When you upgrade LiteLLM, Claude cache writes on streamed calls, and on Bedrock Converse, bill at your plan's cache-write price instead of its input price, so those invoices are higher. First check that your plan has prices for `cache_write_5m` and `cache_write_1h` ([what is different](docs/integrations/litellm.md#older-litellm-versions)). ([#2216](https://github.com/gethardcount/hardcount/pull/2216))
 - **LiteLLM calls whose cache reads do not fit in `prompt_tokens` are now logged and counted,** in `hardcount_litellm_cache_read_not_in_prompt_total`. The reads are not billed, as before. For Claude on Bedrock, use LiteLLM 1.99.0 or later ([why](docs/integrations/litellm.md#cached-tokens-that-are-not-billed)). ([#2215](https://github.com/gethardcount/hardcount/pull/2215))
 - **The margin report takes plain dates.** `from` and `to` of `GET /v1/customers/{id}/margin` accept `YYYY-MM-DD`, as customer usage does: from the start of the first day to the end of the last, in UTC. ([#2213](https://github.com/gethardcount/hardcount/pull/2213))
 - **Breaking for API callers: recipes are now price lists.** `GET /v1/price-lists` and `POST /v1/price-lists/{key}/plans` replace every `/v1/recipes` route, which now answer `404`. Make as many plans from a list as you need; nothing is installed first. The dashboard's tab is **Price lists**, with one button, **New plan**. Your plans do not change ([upgrade notes](docs/upgrades.md#recipes-are-now-price-lists)). ([#2208](https://github.com/gethardcount/hardcount/pull/2208))
@@ -58,6 +59,7 @@ original text.
 
 ### Fixed
 
+- **A streamed Gemini call from LiteLLM 1.112.0 no longer has a provider cost of 0.** Your provider costs price it, so set them for Gemini, or the margin report counts it as unresolved. No charge changes. ([#2216](https://github.com/gethardcount/hardcount/pull/2216))
 - **A plan refused because two of its prices clash names the other price by its place in the request,** such as `prices[0]`. Before, the error named the ID of a price that was never saved. ([#2215](https://github.com/gethardcount/hardcount/pull/2215))
 - **Three dashboard texts are right:** the count of meters in a customer's usage, the note under the margin of the last invoiced period, and Home's line about low credit, which goes away once a webhook endpoint and a low-balance level are set. ([#2215](https://github.com/gethardcount/hardcount/pull/2215))
 - **A lost dispute's credit note says the customer's bank returned the money** on the invoice PDF, the credit note PDF and the dashboard. They said it was returned another way. A credit note in the API has a new field, `returned_by_bank`. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))

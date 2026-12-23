@@ -308,6 +308,15 @@ func TestMapPayload_KeyShape(t *testing.T) {
 			t.Fatalf("keys %q and %q, want one key: LiteLLM's id", a[0], b[0])
 		}
 	})
+	t.Run("from 1.112.0 those two calls have their own ids, so both bill", func(t *testing.T) {
+		recs := proxyRecords(t, "1.112.0/messages-same-call-id")
+		if len(recs) != 2 {
+			t.Fatalf("fixture: want two records, got %d", len(recs))
+		}
+		if a, b := keys(t, recs[0]), keys(t, recs[1]); a[0] == b[0] {
+			t.Errorf("both calls key as %q, so the second would not bill", a[0])
+		}
+	})
 	t.Run("two copies of one record dedup", func(t *testing.T) {
 		recs := proxyRecords(t, "responses-bridged-logging-hook")
 		if len(recs) != 2 {
@@ -417,6 +426,14 @@ func TestMapPayload_ProxyFixtures(t *testing.T) {
 		{"generate-content", "cus_f8-generate-content", "gemini/gemini-2.5-flash", "gemini", "", responses},
 		{"generate-content-stream", "cus_f8b-generate-content-stream", "gemini/gemini-2.5-flash", "vertex_ai", "", responses},
 		{"passthrough-messages", "cus_f9-passthrough-messages", "claude-sonnet-4.5", "anthropic", "", split},
+		// From 1.112.0, the calls whose writes above have no usable split.
+		{"1.112.0/messages-stream-delta-output-only", "cus_f2-messages-stream-delta-output-only", "claude-sonnet-4.5", "anthropic", "", split},
+		{"1.112.0/messages-stream-delta-cumulative", "cus_f3-messages-stream-delta-cumulative", "claude-sonnet-4.5", "anthropic", "", split},
+		{"1.112.0/responses-bridged-post-call-guardrail", "cus_f7-postcall-00", "claude-sonnet-4.5", "anthropic", "", split},
+		{"1.112.0/chat-stream", "cus_f3c-chat-stream", "claude-sonnet-4.5", "anthropic", "", split},
+		// 1.83.9 logs no tokens for this one.
+		{"1.112.0/passthrough-messages-stream", "cus_f9b-passthrough-messages-stream", "claude-sonnet-4.5", "anthropic", "", split},
+		{"1.112.0/generate-content-stream", "cus_f8b-generate-content-stream", "gemini/gemini-2.5-flash", "gemini", "", responses},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -517,7 +534,7 @@ func TestSpend_SkippedRecordWithTokensIsLogged(t *testing.T) {
 // Each must reach its own model, never an older one (Opus 4 is 3 times the
 // Opus 4.5 price), and a version Hardcount does not know keeps its raw name and
 // is unpriced (decision 2 of 2026-10-22). The expected values agree with
-// #1351's golden list (testdata/litellm-1.83.9-claude-model-ids.tsv there).
+// #1351's golden list (testdata/litellm-1.112.0-claude-model-ids.tsv here).
 func TestMapPayload_ClaudeOnNewCallTypes(t *testing.T) {
 	cases := map[string]string{
 		"vertex_ai/claude-opus-4-5@20251101":            "claude-opus-4.5",

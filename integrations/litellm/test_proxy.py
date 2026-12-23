@@ -269,12 +269,11 @@ def test_a_customer_at_zero_is_refused_and_nothing_is_sent(proxy, route):
     ("/vllm/v1/chat/completions", {"model": "vllm-gpt", "messages": MESSAGES}),
 ])
 def test_the_pass_through_of_a_model_in_the_config(proxy, path, body):
-    """1.83.9 names no customer here, and so does not bill the one the call names. A later version names it."""
-    asked = len(Hardcount.asked)
+    """The customer the call names decides. LiteLLM 1.83.9 names none here, and every such call is refused."""
     status, text = proxy.call(path, body, "good")
-    assert (status, set(Hardcount.asked[asked:])) in ((200, {"good"}), (200, set())) or (status == 403 and "names no customer" in text), text
+    assert status == 200, text
     before = len(Provider.calls)
-    assert {proxy.call(path, body, customer)[0] for customer in ("zero", None)} <= {402, 403} and Provider.calls[before:] == []
+    assert [proxy.call(path, body, customer)[0] for customer in ("zero", None)] == [402, 403] and Provider.calls[before:] == []
 
 
 def test_a_run_is_not_gated(proxy):
@@ -410,13 +409,12 @@ def test_an_outage_serves_by_the_last_answer(tmp_path):
             Hardcount.status = 503
             time.sleep(5.2)  # the answers are no longer fresh
             assert [running.call(path, body, c)[0] for c in ("good", "zero", "good-new")] == [200, 402, 503]
-            # Each refused call asks once and is answered at once, on every route. 1.83.9
-            # answers 424 on generateContent; a later version gates it before and answers 503.
+            # Each refused call asks once and is answered at once, on every route.
             rotation = [("/v1beta/models/gemini:generateContent", CONTENTS), ("/v1beta/models/gemini:streamGenerateContent", CONTENTS),
                         ("/v1/chat/completions", {"model": "gemini", "messages": MESSAGES})]
             asked, sent, start = len(Hardcount.asked), len(Provider.calls), time.monotonic()
             codes = [running.call(*route, "good-outage-%d" % i)[0] for i, route in enumerate(rotation * 3)]
-            assert set(codes) <= {424, 503} and Provider.calls[sent:] == []
+            assert set(codes) == {503} and Provider.calls[sent:] == []
             assert len(Hardcount.asked) - asked == 9 and time.monotonic() - start < 20
             # What is not the gate's answer never serves, whatever the last answer was.
             for status in (401, 301, "html"):
