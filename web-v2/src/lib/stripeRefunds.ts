@@ -42,7 +42,7 @@ export interface StripeRefundChoices {
 
 // Refunds the operator still has to act on, oldest first as the API sends
 // them, except that one whose credit note is not written yet comes first:
-// no credit note has taken back the credit it paid for, and the notice shows
+// no credit note has revoked the credit it paid for, and the notice shows
 // it before a newer refund flagged for another reason.
 export function flaggedStripeRefunds<T extends StripeRefundRow>(refunds: readonly T[] | undefined): T[] {
   const flagged = (refunds ?? []).filter(r => r.outcome === 'needs_review')
@@ -66,7 +66,7 @@ export function primaryRefundId(
 // exceeds_creditable is more than the invoice has left to credit, and
 // currency_mismatch fails the currency check. credit_note_not_written is a
 // refund whose note Hardcount has not written yet: recording it writes it,
-// and on a top-up takes back the credit the refund paid for.
+// and on a top-up revokes the credit the refund paid for.
 const RECORDABLE_REASONS = new Set(['seen_late', 'invoice_not_paid', 'credit_note_refund_failed', 'credit_note_not_written'])
 
 // stripeRefundChoices is what the notice offers for one flagged refund. Record
@@ -94,20 +94,20 @@ export function stripeRefundChoices(
 }
 
 // recordConsequences is what the Record dialog says follows: the customer is
-// not refunded again, on a top-up the note takes back the credit the refund
+// not refunded again, on a top-up the note revokes the credit the refund
 // paid for, and the note is final.
 export function recordConsequences(billingReason: string | undefined): string[] {
   const lines = ['The customer is not refunded again.']
-  if (billingReason === 'topup') lines.push('On this top-up it also takes back the unused credit this refund paid for.')
+  if (billingReason === 'topup') lines.push('On this top-up it also removes the unused credit this refund paid for.')
   lines.push('The credit note is issued at once and can\u2019t be undone.')
   return lines
 }
 
 // dismissConsequences is what the Dismiss dialog adds on a top-up: dismissing
-// writes no note, so Hardcount takes back none of the top-up's credit. Some of
+// writes no note, so Hardcount revokes none of the top-up's credit. Some of
 // it may be spent already, so the line does not say the customer keeps it.
 export function dismissConsequences(billingReason: string | undefined): string[] {
-  return billingReason === 'topup' ? ['Hardcount does not take back the credit this refund paid for.'] : []
+  return billingReason === 'topup' ? ['Hardcount does not remove the credit this refund paid for.'] : []
 }
 
 // The most a dismissal note may be, as the server checks it.

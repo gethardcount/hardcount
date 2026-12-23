@@ -75,7 +75,7 @@ them to use Hardcount.
 
 - **leg (of a note's issue)**: One of the two calls to Stripe made after a
   credit note's issue commits: the card refund and the tax reversal
-  (`runPostIssueExternalLegs` in `internal/creditnote/service.go`). The
+  (`callStripeAfterIssue` in `internal/creditnote/service.go`). The
   issue leg is the first of them, the note's first refund request.
 - **press (of Retry refund)**: One run of Retry refund on a credit note, from
   the dashboard's button or the API (`retryPress`).
@@ -88,12 +88,12 @@ them to use Hardcount.
   no answer. Recording an answer, or a refund the search at Stripe found,
   moves `refund_attempt_seq`, so the next request goes under a new
   idempotency key.
-- **room**: What can still go back on an invoice's payment. The invoice's
-  room is its total less what its credit notes, and the refunds made in
-  Stripe that no note holds, already returned (`documentsRoom`).
-- **take back (credit)**: What a credit note on a paid top-up does to unused
+- **left to return**: What can still go back on an invoice's payment: its
+  total less what its credit notes, and the refunds made in Stripe that no
+  note holds, already returned (`amountLeftToReturn`).
+- **revoke (credit)**: What a credit note on a paid top-up does to unused
   credit: the credit leaves the customer's balance on the note's transaction.
-  An unused credit refund takes the credit asked for (`creditToTakeBack`).
-  Money returned outside Hardcount takes the credit it paid for
-  (`topupHold.takesBackFor`). A note that returns the last of the payment
-  takes all of it.
+  An unused credit refund revokes the credit asked for (`creditToRevoke`).
+  Money returned outside Hardcount revokes the credit it paid for
+  (`paidTopup.creditToRevokeFor`). A note that returns the last of the payment
+  revokes all of it.

@@ -12,15 +12,15 @@ export interface CreditTotals {
   total_granted: number
   total_used: number
   total_expired: number
-  // Commit credit taken back with its refunded invoice, and credit an
+  // Commit credit revoked with its refunded invoice, and credit an
   // operator deducted.
-  total_taken_back?: number
+  total_revoked?: number
   total_deducted?: number
 }
 
 // creditTotalsLine is "Granted $500.00 · Used by invoices $500.00", plus
-// "· Expired $x", "· Taken back $x" and "· Deducted $x" for the parts that are
-// above zero, so Granted = Used + Expired + Taken back + Deducted + the
+// "· Expired $x", "· Removed $x" and "· Deducted $x" for the parts that are
+// above zero, so Granted = Used + Expired + Removed + Deducted + the
 // balance. "Used by invoices" is what invoices have drawn: usage is drawn
 // when its period's invoice is issued, not as it arrives. Null when nothing
 // was ever granted.
@@ -28,7 +28,7 @@ export function creditTotalsLine(t: CreditTotals, currency: string): string | nu
   if (t.total_granted <= 0) return null
   const parts = [`Granted ${formatCents(t.total_granted, currency)}`, `Used by invoices ${formatCents(t.total_used, currency)}`]
   if (t.total_expired > 0) parts.push(`Expired ${formatCents(t.total_expired, currency)}`)
-  if ((t.total_taken_back ?? 0) > 0) parts.push(`Taken back ${formatCents(t.total_taken_back ?? 0, currency)}`)
+  if ((t.total_revoked ?? 0) > 0) parts.push(`Removed ${formatCents(t.total_revoked ?? 0, currency)}`)
   if ((t.total_deducted ?? 0) > 0) parts.push(`Deducted ${formatCents(t.total_deducted ?? 0, currency)}`)
   return parts.join(' · ')
 }
@@ -39,22 +39,22 @@ export interface GrantRow {
   remaining_cents: number
   // consumed_cents also counts credit no invoice used, which the server names:
   // expired_cents, what ran out of time unused (the expiry sweep sets consumed
-  // to the full amount); taken_back_cents, bought credit taken back by a
+  // to the full amount); revoked_cents, bought credit revoked by a
   // credit note (a refund of the top-up, or a lost dispute); and
   // deducted_cents, what an operator deducted from this grant.
   expired_cents?: number
-  taken_back_cents?: number
+  revoked_cents?: number
   deducted_cents?: number
   expires_at?: string
 }
 
-export type GrantState = 'active' | 'used_up' | 'expired' | 'taken_back' | 'deducted'
+export type GrantState = 'active' | 'used_up' | 'expired' | 'revoked' | 'deducted'
 
 // grantState: a grant with nothing left is "expired" when some of it ran out
-// of time unused, "taken back" when a credit note took the rest back (a
+// of time unused, "revoked" when a credit note revoked the rest (a
 // refund of the top-up, or a lost dispute), "deducted" when an operator
 // deducted all of it, and "used up" when invoices drew some of it. Expiry
-// wins over taken back: the sweep takes whatever is left, so it is the last
+// wins over revoked: the sweep takes whatever is left, so it is the last
 // thing that can happen to a grant. A grant past its expiry that the sweep
 // has not written off yet is "expired" too. A credit is live up to and
 // including its expires_at, the rule the server draws by. While nowMs is not
@@ -64,24 +64,24 @@ export function grantState(g: GrantRow, nowMs: number | undefined): GrantState {
     return nowMs !== undefined && g.expires_at && Date.parse(g.expires_at) < nowMs ? 'expired' : 'active'
   }
   if ((g.expired_cents ?? 0) > 0) return 'expired'
-  if ((g.taken_back_cents ?? 0) > 0) return 'taken_back'
+  if ((g.revoked_cents ?? 0) > 0) return 'revoked'
   if ((g.deducted_cents ?? 0) > 0 && grantUsedCents(g) <= 0) return 'deducted'
   return 'used_up'
 }
 
 // grantUsedCents is what invoices really used: consumed less the expired,
-// taken-back and deducted parts.
+// revoked and deducted parts.
 export function grantUsedCents(g: GrantRow): number {
-  return g.consumed_cents - (g.expired_cents ?? 0) - (g.taken_back_cents ?? 0) - (g.deducted_cents ?? 0)
+  return g.consumed_cents - (g.expired_cents ?? 0) - (g.revoked_cents ?? 0) - (g.deducted_cents ?? 0)
 }
 
-// grantTakenBackLine is the line a grant's row adds when a credit note took
-// back part of it: "Taken back $60.00". Null when nothing was taken back, or
-// all of it was, which the row's "Taken back" badge says.
-export function grantTakenBackLine(g: GrantRow & { currency: string }): string | null {
-  const taken = g.taken_back_cents ?? 0
-  if (taken <= 0 || grantState(g, undefined) === 'taken_back') return null
-  return `Taken back ${formatCents(taken, g.currency)}`
+// grantRevokedLine is the line a grant's row adds when a credit note
+// revoked part of it: "Removed $60.00". Null when nothing was revoked, or
+// all of it was, which the row's "Removed" badge says.
+export function grantRevokedLine(g: GrantRow & { currency: string }): string | null {
+  const revoked = g.revoked_cents ?? 0
+  if (revoked <= 0 || grantState(g, undefined) === 'revoked') return null
+  return `Removed ${formatCents(revoked, g.currency)}`
 }
 
 // splitGrants keeps the order the server sent and separates the grants that

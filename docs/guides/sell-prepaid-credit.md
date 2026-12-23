@@ -457,14 +457,14 @@ withdrawn one ends in `"Top-up withdrawn"`.
 
 ## Refund unused credit
 
-`POST /v1/invoices/{id}/unused-credit/refund` takes back the credit a
+`POST /v1/invoices/{id}/unused-credit/refund` revokes the credit a
 customer has not used on a paid top-up, and refunds what they paid for it,
 at the price they paid, with a credit note. $60.00 of credit from a $90
 top-up of $100 refunds $54.00.
 
 Send an `Idempotency-Key`. A retry with the same key answers what the first
 call answered and never refunds twice. Without one, a retried partial refund
-(`credit_cents`) takes back more credit and refunds it again
+(`credit_cents`) revokes more credit and refunds it again
 ([idempotency](../api/idempotency.md)).
 
 ```bash
@@ -473,12 +473,12 @@ curl -s -X POST "$HARDCOUNT/v1/invoices/$TOPUP_ID/unused-credit/refund" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{"all_unused_credit": true}' \
-  | jq -c '{status, total_cents, credit_taken_back_cents, refund_amount_cents, out_of_band_amount_cents}'
+  | jq -c '{status, total_cents, revoked_credit_cents, refund_amount_cents, out_of_band_amount_cents}'
 ```
 
 **You see** (the top-up paid by bank transfer in step 2, with no credit used
 and no usage reported):
-`{"status":"issued","total_cents":9000,"credit_taken_back_cents":10000,"refund_amount_cents":0,"out_of_band_amount_cents":9000}`
+`{"status":"issued","total_cents":9000,"revoked_credit_cents":10000,"refund_amount_cents":0,"out_of_band_amount_cents":9000}`
 
 - **Unused credit** is what is left of the top-up's credit now, but no more
   than the customer's balance less the usage not invoiced yet, which has
@@ -512,7 +512,7 @@ and no usage reported):
   connected for the mode and the refund goes to the card; connect Stripe
   under Settings, or pay it back yourself with `paid_out_of_band`.
 - **After the bank won a dispute,** Hardcount has already recorded the loss
-  and taken back the credit that money paid for
+  and revoked the credit that money paid for
   ([Card disputes](../ops/runbook/card-disputes.md)). A refund of what is
   left cannot go to the card: it answers `422` and says to send
   `paid_out_of_band` if you pay it back another way. Hardcount does not
@@ -531,12 +531,12 @@ and no usage reported):
   make later in the Stripe dashboard is recorded as a refund made in Stripe,
   apart from this credit note.
 
-### Money returned in Stripe takes the credit back
+### Money returned in Stripe revokes the credit
 
 A refund of a top-up's payment made in the Stripe dashboard is recorded as a
-credit note for its amount, as on any invoice, and the note takes back the
+credit note for its amount, as on any invoice, and the note revokes the
 unused credit that amount paid for, at the price paid. $45.00 refunded on a
-$90 top-up of $100 takes back $50.00 of credit, or less if less is unused.
+$90 top-up of $100 revokes $50.00 of credit, or less if less is unused.
 Each refund stands alone; a refund for credit already used takes none. A
 dispute the customer's bank wins on the payment does the same, with the
 money recorded as returned by the bank.
@@ -586,13 +586,13 @@ threshold.
   the threshold sends nothing.
 - `credit.balance_depleted` fires when a currency's settled balance reaches
   zero or less, with or without a threshold: when an invoice draws the
-  credit, or credit expires, is deducted or is taken back. After a low warning whose top-up was not paid, it is
+  credit, or credit expires, is deducted or is revoked. After a low warning whose top-up was not paid, it is
   the next event that comes, so the handler below takes both.
 - **`data.reason` says why it fell:** `refund`, `usage`, `expiry` or
-  `adjustment`. On `credit.balance_low` it is `refund` when a refund took
-  credit back since the last check, and otherwise `usage` when the customer
+  `adjustment`. On `credit.balance_low` it is `refund` when a refund
+  revoked credit since the last check, and otherwise `usage` when the customer
   sent usage. Top up only on `usage`. `refund` is credit a
-  top-up bought, taken back because its money went back to the customer: a
+  top-up bought, revoked because its money went back to the customer: a
   refund, or a dispute the bank won. Pausing the customer's key is right
   whatever the reason.
 
@@ -632,7 +632,7 @@ def on_webhook(raw: bytes, signature: str) -> int:
     data = event["data"]
     if event["event_type"] not in ("credit.balance_low", "credit.balance_depleted") or event["id"] in handled:
         return 200
-    if data["reason"] != "usage":  # never top up for credit taken back
+    if data["reason"] != "usage":  # never top up for revoked credit
         return 200
     cus, cur = data["credit_balance"]["customer_id"], data["credit_balance"]["currency"]
     enough = data.get("threshold_cents", 1)  # balance_depleted has no threshold: any credit is enough

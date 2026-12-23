@@ -26,7 +26,6 @@ type fakeRefunder struct {
 	getCalls    []string
 	getStatus   domain.RefundStatus            // empty → succeeded
 	getStatusOf map[string]domain.RefundStatus // per refund id; wins over getStatus
-	getReason   string
 	getErr      error
 	findCalls   []fakeFindCall
 	foundID     string
@@ -120,22 +119,22 @@ func (f *fakeRefunder) CreateRefund(ctx context.Context, paymentIntentID string,
 	return id, status, nil
 }
 
-func (f *fakeRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, string, error) {
+func (f *fakeRefunder) GetRefund(_ context.Context, refundID string) (domain.RefundStatus, error) {
 	f.getCalls = append(f.getCalls, refundID)
 	if f.duringGet != nil {
 		f.duringGet()
 	}
 	if f.getErr != nil {
-		return "", "", f.getErr
+		return "", f.getErr
 	}
 	if status, ok := f.getStatusOf[refundID]; ok {
-		return status, f.getReason, nil
+		return status, nil
 	}
 	status := f.getStatus
 	if status == "" {
 		status = domain.RefundSucceeded
 	}
-	return status, f.getReason, nil
+	return status, nil
 }
 
 func (f *fakeRefunder) FindRefundForCreditNote(_ context.Context, paymentIntentID, creditNoteID string) (string, domain.RefundStatus, error) {
@@ -179,7 +178,7 @@ func setupRefundSvc(t *testing.T) (*Service, *memStore, *memInvoiceReader, *fake
 
 // issueNote stores cn as issued on inv, as the transaction of an unused
 // credit refund or of a note recording a refund made in Stripe leaves it,
-// then runs the legs after that commit (runPostIssueExternalLegs): the card
+// then runs the legs after that commit (callStripeAfterIssue): the card
 // refund, when it has not run, and the tax reversal. It returns the note as
 // the legs leave it.
 func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditNote) domain.CreditNote {
@@ -200,7 +199,7 @@ func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditN
 	if _, err := store.transition(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
 		t.Fatalf("issue note: %v", err)
 	}
-	out, err := svc.runPostIssueExternalLegs(ctx, inv.TenantID, store.notes[created.ID], inv)
+	out, err := svc.callStripeAfterIssue(ctx, inv.TenantID, store.notes[created.ID], inv)
 	if err != nil {
 		t.Fatalf("legs after the issue: %v", err)
 	}
@@ -430,7 +429,6 @@ func TestRetryRefund(t *testing.T) {
 	t.Run("provider-confirmed-failed id → live-only search finds nothing, creates anew", func(t *testing.T) {
 		svc, store, _, refunder := setupRefundSvc(t)
 		refunder.getStatusOf = map[string]domain.RefundStatus{"re_dead_1": domain.RefundFailed}
-		refunder.getReason = "expired_or_canceled_card"
 		cn, _ := store.insert(context.Background(), "t1", domain.CreditNote{
 			TenantID: "t1", InvoiceID: "inv_paid", CustomerID: "cus_1",
 			CreditNoteNumber: "CN-DEAD-REDRIVE", Status: domain.CreditNoteDraft,

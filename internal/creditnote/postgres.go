@@ -50,7 +50,7 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	currency, issued_at, voided_at, refund_status, COALESCE(stripe_refund_id,''),
 	COALESCE(refund_unknown_key,''), refund_attempt_seq, recorded_from_stripe,
 	COALESCE(tax_transaction_id,''),
-	tax_reversal_pending, commit_retired_cents, returned_another_way_at,
+	tax_reversal_pending, revoked_credit_cents, returned_another_way_at,
 	metadata, created_at, updated_at, recorded_at,
 	bill_to_snapshot, supplier_snapshot, tax_lines,
 	COALESCE(tax_reversal_error,''), tax_reversal_next_try_at,
@@ -65,9 +65,7 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 		&cn.Currency, &cn.IssuedAt, &cn.VoidedAt, &cn.RefundStatus, &cn.StripeRefundID,
 		&cn.RefundUnknownKey, &cn.RefundAttemptSeq, &cn.RecordedFromStripe,
 		&cn.TaxTransactionID,
-		// CreditTakenBackCents is read from the column commit_retired_cents,
-		// whose "retired" means taken back.
-		&cn.TaxReversalPending, &cn.CreditTakenBackCents, &cn.ReturnedAnotherWayAt,
+		&cn.TaxReversalPending, &cn.RevokedCreditCents, &cn.ReturnedAnotherWayAt,
 		jsonScanner[map[string]any]{"metadata", &cn.Metadata}, &cn.CreatedAt, &cn.UpdatedAt, &cn.RecordedAt,
 		domain.SnapshotScanner[domain.DocumentBillTo]{Dst: &cn.BillToSnapshot, Open: func(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
 			return b.Open(s.enc)
@@ -124,9 +122,9 @@ func taxLinesValue(lines []domain.CreditNoteTaxLine) ([]byte, error) {
 	return json.Marshal(lines)
 }
 
-// lockInvoiceTx takes the per-invoice credit-note lock on tx. It is held to
+// lockCreditNotesTx takes the per-invoice credit-note lock on tx. It is held to
 // commit and is reentrant within the transaction.
-func lockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
+func lockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, tenantID+":"+invoiceID,
 	); err != nil {
@@ -160,11 +158,11 @@ func (s *PostgresStore) InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invo
 	return rec, nil
 }
 
-// LockInvoiceTx takes the per-invoice credit-note lock on the caller's
+// LockCreditNotesTx takes the per-invoice credit-note lock on the caller's
 // transaction, held to commit: the lock every writer of the invoice's notes
 // takes first.
-func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
-	return lockInvoiceTx(ctx, tx, tenantID, invoiceID)
+func (s *PostgresStore) LockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
+	return lockCreditNotesTx(ctx, tx, tenantID, invoiceID)
 }
 
 // LockNotesTx takes the per-invoice credit-note lock, then the invoice's row
@@ -180,7 +178,7 @@ func (s *PostgresStore) LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 // and the dispute recorder take (ADR-061 amendment 2026-11-09). A missing
 // row is left to the insert's foreign-key check.
 func (s *PostgresStore) LockNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (LockedNotes, error) {
-	if err := lockInvoiceTx(ctx, tx, tenantID, invoiceID); err != nil {
+	if err := lockCreditNotesTx(ctx, tx, tenantID, invoiceID); err != nil {
 		return LockedNotes{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -261,14 +259,14 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 		INSERT INTO credit_notes (id, tenant_id, invoice_id, customer_id, credit_note_number,
 			status, reason, subtotal_cents, tax_amount_cents, total_cents,
 			refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
-			currency, refund_status, commit_retired_cents, metadata, created_at, updated_at, recorded_at,
+			currency, refund_status, revoked_credit_cents, metadata, created_at, updated_at, recorded_at,
 			stripe_refund_id, recorded_from_stripe, tax_lines)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,now(),NULLIF($19,''),$20,$21)
 		RETURNING `+cnReadCols,
 		id, tenantID, cn.InvoiceID, cn.CustomerID, cn.CreditNoteNumber,
 		cn.Status, cn.Reason, cn.SubtotalCents, cn.TaxAmountCents, cn.TotalCents,
 		cn.RefundAmountCents, cn.CreditAmountCents, cn.OutOfBandAmountCents,
-		cn.Currency, cn.RefundStatus, cn.CreditTakenBackCents, metaJSON, now,
+		cn.Currency, cn.RefundStatus, cn.RevokedCreditCents, metaJSON, now,
 		cn.StripeRefundID, cn.RecordedFromStripe, taxLines,
 	).Scan(s.cnScanDest(&cn)...)
 	if err != nil {
@@ -361,25 +359,25 @@ func (s *PostgresStore) ListIssuedByInvoice(ctx context.Context, tenantID, invoi
 	return s.scanNotes(rows)
 }
 
-// InvoiceSums adds up the issued credit notes on the invoice in one
+// IssuedNotesCents adds up the issued credit notes on the invoice in one
 // RLS-scoped query (tenant and mode). No LIMIT: a sum over a page of notes
 // is short. A sum past int64 fails the cast instead of wrapping.
-func (s *PostgresStore) InvoiceSums(ctx context.Context, tenantID, invoiceID string) (InvoiceSums, error) {
+func (s *PostgresStore) IssuedNotesCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
-		return InvoiceSums{}, err
+		return 0, err
 	}
 	defer postgres.Rollback(tx)
 
-	var sums InvoiceSums
+	var issuedCents int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(total_cents), 0)::bigint
 		FROM credit_notes
 		WHERE invoice_id = $1 AND status = 'issued'
-	`, invoiceID).Scan(&sums.IssuedCents); err != nil {
-		return InvoiceSums{}, fmt.Errorf("sum the credit notes on invoice %s: %w", invoiceID, err)
+	`, invoiceID).Scan(&issuedCents); err != nil {
+		return 0, fmt.Errorf("sum the credit notes on invoice %s: %w", invoiceID, err)
 	}
-	return sums, nil
+	return issuedCents, nil
 }
 
 // creditNoteWhere is the WHERE clause of the list and its count, from the
@@ -534,7 +532,7 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 	// by the write that stores the reversal (SetTaxTransaction). It is set
 	// even when the invoice's own tax transaction has not been recorded yet:
 	// the sweep lists the note once it has. It is never set when reverseTax
-	// is false: a lost dispute's note reverses no tax (TakeBackForLostDisputeTx).
+	// is false: a lost dispute's note reverses no tax (RevokeForLostDisputeTx).
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at), updated_at=$3,

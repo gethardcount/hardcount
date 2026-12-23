@@ -24,10 +24,10 @@ export type CreateCreditNoteBody = {
      * invoice has left to credit. A refund Hardcount flagged on the invoice
      * (`refunded_in_stripe`) is then marked recorded. It may
      * be a refund made before the customer's bank won a
-     * dispute on the payment. On a top-up the note also takes
-     * back the unused credit the refund paid for, at the price
+     * dispute on the payment. On a top-up the note also
+     * revokes the unused credit the refund paid for, at the price
      * paid, and all of it when the refund returns the last of
-     * the payment (`credit_taken_back_cents`).
+     * the payment (`revoked_credit_cents`).
      */
   stripe_refund_id: string;
   /**

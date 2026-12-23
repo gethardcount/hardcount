@@ -154,20 +154,20 @@ func (m *memStore) ListIssuedByInvoice(_ context.Context, tenantID, invoiceID st
 	return result, nil
 }
 
-// InvoiceSums mirrors the store's filters over the double's notes. The
+// IssuedNotesCents mirrors the store's filters over the double's notes. The
 // filters themselves are checked against Postgres in
 // invoice_sums_differential_integration_test.go.
-func (m *memStore) InvoiceSums(_ context.Context, tenantID, invoiceID string) (InvoiceSums, error) {
-	var sums InvoiceSums
+func (m *memStore) IssuedNotesCents(_ context.Context, tenantID, invoiceID string) (int64, error) {
+	var issuedCents int64
 	for _, cn := range m.notes {
 		if cn.TenantID != tenantID || cn.InvoiceID != invoiceID {
 			continue
 		}
 		if cn.Status == domain.CreditNoteIssued {
-			sums.IssuedCents += cn.TotalCents
+			issuedCents += cn.TotalCents
 		}
 	}
-	return sums, nil
+	return issuedCents, nil
 }
 
 // NOTE: no UpdateStatus on the double — the unguarded status writer was deleted
@@ -312,8 +312,8 @@ func (m *memStore) ListLineItems(_ context.Context, _, creditNoteID string) ([]d
 	return m.lineItems[creditNoteID], nil
 }
 
-// LockInvoiceTx takes no lock: the in-memory double is single-threaded.
-func (m *memStore) LockInvoiceTx(context.Context, *sql.Tx, string, string) error { return nil }
+// LockCreditNotesTx takes no lock: the in-memory double is single-threaded.
+func (m *memStore) LockCreditNotesTx(context.Context, *sql.Tx, string, string) error { return nil }
 
 // ClaimRefundForRetry mirrors the real store's CAS: status to unknown with
 // key, while the status, refund id and counter are the ones read.

@@ -49,7 +49,7 @@ func scanDisputeDest(d *domain.InvoiceDispute) []any {
 //     arrives late changes nothing and queues nothing;
 //   - on the move into lost of a dispute on a top-up's own payment, the
 //     loss's credit note is written in this transaction (recordLossTx): money
-//     returned by the bank, taking back the unused credit it paid for. When
+//     returned by the bank, revoking the unused credit it paid for. When
 //     the note cannot be written, nothing is: the call fails, and Stripe
 //     sends the event again;
 //   - payment.dispute_opened is queued when this call creates the row, and
@@ -233,7 +233,7 @@ func (s *PostgresStore) disputedInvoice(ctx context.Context, tenantID string, sn
 // It fails, so that nothing is recorded and Stripe sends the event again,
 // when the note cannot be written yet: the top-up's payment is not recorded
 // (LossWaitsForPayment), or the usage not invoiced yet was not read (unread).
-// Zero is no default for that usage: it would take back credit the usage has
+// Zero is no default for that usage: it would revoke credit the usage has
 // used. The caller holds the dispute's invoice row and read d after that lock
 // (the rule at RecordStripeDispute).
 func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64, unread error) (domain.InvoiceDispute, error) {
@@ -249,7 +249,7 @@ func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID s
 	if unread != nil {
 		return d, fmt.Errorf("the usage not invoiced yet was not read: %w", unread)
 	}
-	noteID, err := s.disputeLoss.TakeBackForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
+	noteID, err := s.disputeLoss.RevokeForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
 	if err != nil || noteID == "" {
 		return d, err
 	}

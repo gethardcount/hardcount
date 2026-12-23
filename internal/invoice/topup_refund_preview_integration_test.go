@@ -157,7 +157,7 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			if pv.PaidOutOfBand {
 				card = 0
 			}
-			if cn.TotalCents != pv.RefundCents || cn.CreditTakenBackCents != taken || cn.RefundAmountCents != card || cn.OutOfBandAmountCents != pv.RefundCents-card {
+			if cn.TotalCents != pv.RefundCents || cn.RevokedCreditCents != taken || cn.RefundAmountCents != card || cn.OutOfBandAmountCents != pv.RefundCents-card {
 				t.Errorf("refund %+v; preview %+v; want a note of refund_cents taking %d, all of it to the card or all of it another way", cn, pv, taken)
 			}
 			if want := tc.name == "paid outside Stripe" || strings.Contains(tc.name, "lost"); pv.PaidOutOfBand != want {

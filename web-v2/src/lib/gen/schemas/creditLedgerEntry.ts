@@ -37,7 +37,7 @@ export interface CreditLedgerEntry {
      * - `expiry`: the unused rest of a grant, written off once its
      *   `expires_at` passed.
      * - `adjustment`: credit added or removed with
-     *   `POST /v1/credits/adjust`, or commit credit taken back when its
+     *   `POST /v1/credits/adjust`, or commit credit revoked when its
      *   invoice was refunded by a credit note.
      */
   entry_type: CreditLedgerEntryEntryType;
@@ -64,8 +64,8 @@ export interface CreditLedgerEntry {
      * The invoice the entry comes from: the invoice a `usage` entry
      * was drawn by, the voided or credited invoice that gave credit
      * back, or the top-up that funded a grant. Absent when no invoice
-     * caused the entry, and on the `adjustment` that takes commit
-     * credit back after its invoice was refunded: that invoice is in
+     * caused the entry, and on the `adjustment` that revokes
+     * commit credit after its invoice was refunded: that invoice is in
      * `metadata.funding_invoice_id`.
      */
   invoice_id?: string;
@@ -93,7 +93,7 @@ export interface CreditLedgerEntry {
   /**
      * For entries that add credit, how much of it is gone, in the
      * currency's minor unit: drawn by invoices, expired, removed by a
-     * negative adjustment, or, for commit credit, taken back when its
+     * negative adjustment, or, for commit credit, revoked when its
      * invoice was refunded by a credit note. Absent when nothing is.
      */
   consumed_cents?: number;

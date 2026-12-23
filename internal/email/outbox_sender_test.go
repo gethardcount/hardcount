@@ -56,9 +56,9 @@ func TestOutboxMessage_EveryPayloadKeyIsClassified(t *testing.T) {
 		"tenant_name": true, "invoice_written_off": true, "invoice_paid_from_credit": true,
 		"invitee_has_account": true,
 		// A top-up's credit amount and validity, the credit a note on a
-		// top-up took back, and whether the bank returned the note's money:
+		// top-up revoked, and whether the bank returned the note's money:
 		// facts, no link or token.
-		"credit_cents": true, "credit_valid_days": true, "credit_taken_back_cents": true,
+		"credit_cents": true, "credit_valid_days": true, "revoked_credit_cents": true,
 		"returned_by_bank": true,
 		// The tax in a top-up offer's amount: a fact, no link or token.
 		"tax_cents": true, "tax_name": true,

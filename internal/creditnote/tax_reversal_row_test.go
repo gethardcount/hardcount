@@ -75,7 +75,7 @@ func TestIssue_ReversalAnsweredAsTheRequestEnds_IsSaved(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	svc.SetTaxReverser(endsTheRequest{cancel})
-	if _, err := svc.runPostIssueExternalLegs(ctx, "t1", store.notes["cn_1"], inv); err != nil {
+	if _, err := svc.callStripeAfterIssue(ctx, "t1", store.notes["cn_1"], inv); err != nil {
 		t.Fatalf("legs after the issue: %v", err)
 	}
 	if got := store.notes["cn_1"]; got.TaxTransactionID != "tx_reversal_cn_1" || got.TaxReversalPending {

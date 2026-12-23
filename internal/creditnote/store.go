@@ -46,9 +46,9 @@ type Store interface {
 	// caller's tx, under its credit-note lock: a note's split is worked out
 	// from it (splitNote).
 	InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error)
-	// LockInvoiceTx takes the invoice's credit-note lock on the caller's tx,
+	// LockCreditNotesTx takes the invoice's credit-note lock on the caller's tx,
 	// held to commit.
-	LockInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error
+	LockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error
 	// StripeRefundsWithNoNoteTx sums the refunds made in Stripe of the
 	// invoice's payment that no note holds, leaving out exceptRefundID, on the
 	// caller's tx under its credit-note lock.
@@ -66,9 +66,9 @@ type Store interface {
 	BeginTx(ctx context.Context, tenantID string) (*sql.Tx, error)
 	Get(ctx context.Context, tenantID, id string) (domain.CreditNote, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.CreditNote, error)
-	// InvoiceSums adds up the issued credit notes on one invoice, in one query
-	// with no page limit.
-	InvoiceSums(ctx context.Context, tenantID, invoiceID string) (InvoiceSums, error)
+	// IssuedNotesCents adds up the issued credit notes on one invoice, in one
+	// query with no page limit.
+	IssuedNotesCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
 	// ListIssuedByInvoice returns every issued credit note on one invoice,
 	// newest first, with no page limit: the invoice PDF prints each one.
 	ListIssuedByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
@@ -184,14 +184,6 @@ type CurrencyStats struct {
 	RefundFailedCents  int64 `json:"refund_failed_cents"`
 	CreditedCents      int64 `json:"credited_cents"`
 	OutOfBandCents     int64 `json:"out_of_band_cents"`
-}
-
-// InvoiceSums is what the credit notes on one invoice add up to, in minor
-// units of the invoice's currency.
-type InvoiceSums struct {
-	// IssuedCents is the total of the issued notes, each of which reversed
-	// its own share of the invoice's tax.
-	IssuedCents int64
 }
 
 // RefundNeedsAttention is the list's refund_status value for the notes whose

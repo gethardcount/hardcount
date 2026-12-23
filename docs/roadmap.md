@@ -154,7 +154,7 @@ November 2026, v0.12.0:
 
 November 2026, v0.11.0:
 
-- **Prepaid credit is sold as a top-up.** An invoice for credit that the customer pays by card on its page, issued when it is paid. Unused credit can be refunded, and money returned in Stripe takes its credit back ([guide](guides/sell-prepaid-credit.md)).
+- **Prepaid credit is sold as a top-up.** An invoice for credit that the customer pays by card on its page, issued when it is paid. Unused credit can be refunded, and money returned in Stripe revokes its credit ([guide](guides/sell-prepaid-credit.md)).
 - **A gateway's usage-only key reads a customer's live credit balance,** so one key reports usage and tells the gateway when to stop serving ([how](stop-usage-when-credit-runs-out.md)).
 - **What only a general subscription product needs is removed:** test clocks, trials, pausing collection, a cancel on a chosen date, item changes in the middle of a period, item quantities and spend thresholds ([upgrade notes](upgrades.md)).
 - **The dashboard's first steps follow the path:** connect Stripe, make a gateway key, set prices, put a customer on a plan, sell credit. The demo sells credit too.

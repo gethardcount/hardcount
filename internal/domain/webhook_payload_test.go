@@ -162,7 +162,7 @@ func goldenPaymentMethod() PaymentMethodView {
 func goldenCreditBalance() CreditBalance {
 	return CreditBalance{
 		CustomerID: "hc_cus_golden", Currency: "USD", BalanceCents: 900,
-		TotalGranted: 10000, TotalUsed: 8000, TotalExpired: 100, TotalTakenBack: 500, TotalDeducted: 500,
+		TotalGranted: 10000, TotalUsed: 8000, TotalExpired: 100, TotalRevoked: 500, TotalDeducted: 500,
 	}
 }
 
@@ -250,10 +250,10 @@ func goldenWebhookData(t *testing.T, eventType string) map[string]any {
 		b.BalanceCents, b.TotalUsed = 2000, 6900
 		live := CreditLiveCurrency{Currency: "USD", BalanceCents: 2000, UnbilledUsageCents: 1200, EstimatedRemainingCents: 800}
 		return CreditBalanceWebhookData(b, map[string]any{"live_balance": live, "reason": string(CreditBalanceUsage), "threshold_cents": int64(1000)})
-	case EventCreditCommitRetired:
+	case EventCreditRevoked:
 		return CreditBalanceWebhookData(goldenCreditBalance(), map[string]any{
 			"grant_id": "hc_ccl_golden", "funding_invoice_id": "hc_inv_commit", "credit_note_id": "hc_cn_golden",
-			"retired_cents": int64(500), "refunded_gross_cents": int64(500), "remaining_after_cents": int64(0),
+			"revoked_cents": int64(500), "refunded_gross_cents": int64(500), "remaining_after_cents": int64(0),
 		})
 	case EventUsageUnpriced:
 		return UnpricedUsageWebhookData(NewUnpricedUsageReport(goldenAt.Add(-time.Hour), goldenAt, []UnpricedUsageLine{{

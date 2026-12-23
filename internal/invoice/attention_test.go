@@ -887,7 +887,7 @@ func TestClassifyDisputeLost(t *testing.T) {
 		}
 		checkShape(t, att.Message)
 		if !strings.Contains(att.Message, domain.FormatMoneyMinor(4500, "USD")) {
-			t.Errorf("message %q does not state the amount taken back", att.Message)
+			t.Errorf("message %q does not state the amount removed", att.Message)
 		}
 		if !strings.Contains(att.Message, "record the loss in your own books") || !strings.Contains(att.Detail, "du_lost_1") {
 			t.Errorf("message %q must say to record the loss in the operator's own books, and detail %q name the Stripe dispute", att.Message, att.Detail)
@@ -961,11 +961,11 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 		d.AmountCents, d.Currency, d.CreditNoteID = cents, currency, noteID
 		return d
 	}
-	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, CreditTakenBackCents: 5555}
+	refundNote := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 5000, RefundAmountCents: 5000, RevokedCreditCents: 5555}
 	lossNote := func(total, taken int64) domain.CreditNote {
-		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, CreditTakenBackCents: taken}
+		return domain.CreditNote{ID: "cn_l", CreditNoteNumber: "CN-2", Status: domain.CreditNoteIssued, TotalCents: total, OutOfBandAmountCents: total, RevokedCreditCents: taken}
 	}
-	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, CreditTakenBackCents: 2500}
+	taxedRefund := domain.CreditNote{ID: "cn_r", CreditNoteNumber: "CN-1", Status: domain.CreditNoteIssued, TotalCents: 3000, TaxAmountCents: 500, RefundAmountCents: 3000, RevokedCreditCents: 2500}
 	room := func(c int64) *int64 { return &c }
 	twice := func(c int64) string { return "paid " + domain.FormatMoneyMinor(c, "USD") + " twice" }
 	for _, tc := range []struct {
@@ -1002,7 +1002,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 			if tc.taxCents > 0 {
 				inv.TaxAmountCents, inv.TaxName = tc.taxCents, "VAT"
 			}
-			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LossRoomCents: tc.room})
+			att := classifyInvoiceAttention(inv, attentionContext{LostDispute: tc.dispute, TopupNotes: tc.notes, LeftToReturnCents: tc.room})
 			severity := domain.AttentionSeverityWarning
 			if tc.room != nil && *tc.room > 0 {
 				severity = domain.AttentionSeverityCritical
@@ -1038,7 +1038,7 @@ func TestClassifyDisputeLost_OnATopup(t *testing.T) {
 // Hardcount holds none of it. The notice is Critical: what Stripe took, the
 // date and time to respond by in the invoice's zone and the unused credit,
 // or that none is left, with the recipe to pause the customer's key. A
-// dispute in another currency takes back no credit if the bank wins, and the
+// dispute in another currency revokes no credit if the bank wins, and the
 // notice says so. An inquiry raises none, and it clears when the dispute
 // closes. A lost one is the lost notice.
 func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
@@ -1087,8 +1087,8 @@ func TestClassifyOpenChargeback_OnATopup(t *testing.T) {
 		d := open(domain.DisputeNeedsResponse)
 		d.Currency = "EUR"
 		att := classifyInvoiceAttention(topup, attentionContext{OpenChargeback: d, UnusedCreditCents: &unused, Location: time.UTC})
-		if att == nil || strings.Contains(att.Detail, "takes back the unused credit") || !strings.Contains(att.Detail, "takes back no credit") {
-			t.Errorf("attention %+v, want a detail saying a win takes back no credit", att)
+		if att == nil || strings.Contains(att.Detail, "removes the unused credit") || !strings.Contains(att.Detail, "removes no credit") {
+			t.Errorf("attention %+v, want a detail saying a win removes no credit", att)
 		}
 	})
 	for _, tc := range []struct {
@@ -1130,7 +1130,7 @@ func TestClassifyInvoiceAttention_TopupNoticeOrder(t *testing.T) {
 	}{
 		{"before a lost dispute's Warning", attentionContext{LostDispute: recorded, StripeRefundReview: flagged}, domain.AttentionReasonRefundedInStripe},
 		{"before an open chargeback", attentionContext{OpenChargeback: open, UnusedCreditCents: &unused, StripeRefundReview: flagged, Location: time.UTC}, domain.AttentionReasonRefundedInStripe},
-		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LossRoomCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
+		{"after a lost dispute's Critical notice", attentionContext{LostDispute: unrecorded, LeftToReturnCents: &room, StripeRefundReview: flagged}, domain.AttentionReasonDisputeLost},
 	} {
 		if att := classifyInvoiceAttention(topup, tc.atc); att == nil || att.Reason != tc.want || att.Severity != domain.AttentionSeverityCritical {
 			t.Errorf("%s: attention %+v, want a Critical %s", tc.name, att, tc.want)
@@ -1176,7 +1176,7 @@ func TestClassifyRefundedInStripe(t *testing.T) {
 		}
 		if reason == domain.StripeRefundReviewCreditNoteNotWritten {
 			// The notice's action records it; no API route in the words.
-			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to take back the credit this refund paid for."; att.Detail != want {
+			if want := "Stripe refund re_1 on payment pi_1. Record it as a credit note to remove the credit this refund paid for."; att.Detail != want {
 				t.Errorf("%s: detail %q, want %q", reason, att.Detail, want)
 			}
 		} else if !strings.Contains(att.Detail, "re_1") || !strings.Contains(att.Detail, "/v1/invoices/inv_1/stripe-refunds/re_1/dismiss") {

@@ -13,10 +13,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// T5 (unused credit refund): the take-back row and its credit.commit_retired
+// T5 (unused credit refund): the revocation row and its credit.revoked
 // event carry the commit grant's currency, which is the funding invoice's
 // (ADR-129).
-func TestUnusedCreditRefund_TakeBackCarriesTheGrantCurrency(t *testing.T) {
+func TestUnusedCreditRefund_RevocationCarriesTheGrantCurrency(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Currency")
 	inv := h.createTopup(t, ctx, "EUR", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
@@ -47,17 +47,17 @@ func TestUnusedCreditRefund_TakeBackCarriesTheGrantCurrency(t *testing.T) {
 	defer postgres.Rollback(tx)
 	var rowCcy, eventCcy string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(currency, '') FROM customer_credit_ledger
-		WHERE metadata->>'reason' = 'commit_refund_retire' AND metadata->>'funding_invoice_id' = $1`, inv.ID).Scan(&rowCcy); err != nil {
+		WHERE metadata->>'reason' = 'credit_revoked' AND metadata->>'funding_invoice_id' = $1`, inv.ID).Scan(&rowCcy); err != nil {
 		t.Fatalf("read the take-back row: %v", err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(payload->'credit_balance'->>'currency', '') FROM webhook_outbox
-		WHERE tenant_id = $1 AND event_type = $2`, h.tenantID, domain.EventCreditCommitRetired).Scan(&eventCcy); err != nil {
-		t.Fatalf("read commit_retired event: %v", err)
+		WHERE tenant_id = $1 AND event_type = $2`, h.tenantID, domain.EventCreditRevoked).Scan(&eventCcy); err != nil {
+		t.Fatalf("read the credit.revoked event: %v", err)
 	}
 	if rowCcy != "EUR" {
 		t.Errorf("take-back row currency %q, want EUR", rowCcy)
 	}
 	if eventCcy != "EUR" {
-		t.Errorf("credit.commit_retired payload currency %q, want EUR", eventCcy)
+		t.Errorf("credit.revoked payload currency %q, want EUR", eventCcy)
 	}
 }

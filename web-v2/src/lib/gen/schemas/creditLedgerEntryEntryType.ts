@@ -20,7 +20,7 @@
  * - `expiry`: the unused rest of a grant, written off once its
  *   `expires_at` passed.
  * - `adjustment`: credit added or removed with
- *   `POST /v1/credits/adjust`, or commit credit taken back when its
+ *   `POST /v1/credits/adjust`, or commit credit revoked when its
  *   invoice was refunded by a credit note.
  */
 export type CreditLedgerEntryEntryType = typeof CreditLedgerEntryEntryType[keyof typeof CreditLedgerEntryEntryType];

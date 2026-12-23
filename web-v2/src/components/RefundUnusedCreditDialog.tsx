@@ -147,7 +147,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
             </div>
 
             <fieldset className="space-y-2">
-              <legend className="sr-only">How much credit to take back</legend>
+              <legend className="sr-only">How much credit to remove</legend>
               <label className="flex items-center gap-2 text-sm cursor-pointer">
                 <input
                   type="radio"
@@ -170,7 +170,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
               </label>
               {choice === 'part' && (
                 <div className="space-y-1 pl-6">
-                  <Label htmlFor="refund-part">Credit to take back ({getCurrencySymbol(invoice.currency)})</Label>
+                  <Label htmlFor="refund-part">Credit to remove ({getCurrencySymbol(invoice.currency)})</Label>
                   <Input
                     id="refund-part"
                     type="text"

@@ -294,7 +294,7 @@ func (i Invoice) PaidAndSucceeded() bool {
 //
 // except is a placeholder for a refund made in Stripe to leave out (the one a
 // caller is recording), or NULL. The doctor check reads both columns, and a
-// credit note's cap (creditnote's documentsRoom) reads stripe_cents.
+// credit note's cap (creditnote's amountLeftToReturn) reads stripe_cents.
 func CardRefundsSQL(inv, except string) string {
 	return `(SELECT COALESCE(SUM(cn.refund_amount_cents), 0) FROM credit_notes cn
 		WHERE cn.tenant_id = ` + inv + `.tenant_id AND cn.invoice_id = ` + inv + `.id AND cn.status IN ('draft', 'issued')) AS notes_cents,

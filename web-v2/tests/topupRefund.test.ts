@@ -49,7 +49,7 @@ test('the first lines say what the customer can still spend, with usage kept bac
 
 // The cash and the credit can differ for a discount or for money already
 // returned on the payment, so the line gives both figures and no cause.
-test('the refund line gives the cash and, when it differs, the credit it takes back', () => {
+test('the refund line gives the cash and, when it differs, the credit it removes', () => {
   assert.equal(refundLine(preview(), 'all', 0), 'Refund: $54.00 for $60.00 of credit.')
   assert.equal(refundLine(preview({ unused_credit_cents: 5400 }), 'all', 0), 'Refund: $54.00')
   assert.equal(refundLine(preview({ refund_cents: 2700 }), 'part', 3000), 'Refund: $27.00 for $30.00 of credit.')
@@ -115,22 +115,22 @@ test('the refund is sent the preview’s destination, with all_unused_credit or 
 
 const note = (over: Record<string, unknown> = {}) => ({
   credit_note_number: 'CN-0007', currency: 'USD', refund_amount_cents: 5400, out_of_band_amount_cents: 0,
-  refund_status: 'pending', credit_taken_back_cents: 6000, ...over,
+  refund_status: 'pending', revoked_credit_cents: 6000, ...over,
 })
 
 test('the toast says what the refund did, read from its credit note', () => {
   assert.deepEqual(refundOutcome(note()), {
-    tone: 'info', title: 'Refund on its way', description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 is with Stripe.',
+    tone: 'info', title: 'Refund on its way', description: '$60.00 of credit removed on CN-0007. The card refund of $54.00 is with Stripe.',
   })
   assert.deepEqual(refundOutcome(note({ refund_status: 'succeeded' })), {
-    tone: 'success', title: 'Refunded $54.00', description: '$60.00 of credit taken back on CN-0007.',
+    tone: 'success', title: 'Refunded $54.00', description: '$60.00 of credit removed on CN-0007.',
   })
   assert.deepEqual(refundOutcome(note({ refund_amount_cents: 0, out_of_band_amount_cents: 5400, refund_status: 'none' })), {
-    tone: 'success', title: 'Refund recorded', description: 'CN-0007 records $54.00 as returned another way and takes back $60.00 of credit.',
+    tone: 'success', title: 'Refund recorded', description: 'CN-0007 records $54.00 as returned another way and removes $60.00 of credit.',
   })
   assert.deepEqual(refundOutcome(note({ refund_status: 'failed' })), {
     tone: 'warning', title: 'Card refund failed',
-    description: '$60.00 of credit taken back on CN-0007. The card refund of $54.00 failed: retry it, or mark it as returned another way, on the credit note.',
+    description: '$60.00 of credit removed on CN-0007. The card refund of $54.00 failed: retry it, or mark it as returned another way, on the credit note.',
   })
 })
 

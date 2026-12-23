@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/stripe/stripe-go/v82"
+
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/stripe/stripe-go/v82"
 )
 
 // RefundError is a refund create that returned no refund. Unknown is the
@@ -184,20 +185,20 @@ func (r *StripeRefunder) CreateRefund(ctx context.Context, paymentIntentID strin
 // GetRefund reads a refund's CURRENT provider state. This is a plain read —
 // unlike an idempotency-key replay of the create call, it can never return a
 // stale saved response, which is what makes it safe to consult before a
-// retry. The second return is Stripe's failure_reason (empty unless failed).
-func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain.RefundStatus, string, error) {
+// retry.
+func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain.RefundStatus, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
-		return "", "", fmt.Errorf("stripe get refund: read Stripe credentials: %w", err)
+		return "", fmt.Errorf("stripe get refund: read Stripe credentials: %w", err)
 	}
 	if sc == nil {
-		return "", "", ErrStripeNotConfigured
+		return "", ErrStripeNotConfigured
 	}
 	ref, err := sc.V1Refunds.Retrieve(ctx, refundID, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("stripe get refund: %s", stripeErrorMessage(err))
+		return "", fmt.Errorf("stripe get refund: %s", stripeErrorMessage(err))
 	}
-	return domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), string(ref.FailureReason), nil
+	return domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), nil
 }
 
 // ReadRefund reads one refund's current state at Stripe: its PaymentIntent,

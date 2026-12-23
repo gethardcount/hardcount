@@ -771,10 +771,10 @@ export interface CreditBalance {
   total_granted: number
   total_used: number
   total_expired: number
-  // Commit credit taken back with its refunded invoice, and credit an
+  // Commit credit revoked with its refunded invoice, and credit an
   // operator deducted.
-  // granted = used + expired + taken back + deducted + balance.
-  total_taken_back: number
+  // granted = used + expired + revoked + deducted + balance.
+  total_revoked: number
   total_deducted: number
   // The currency of this balance. Each ledger row stores its own currency,
   // and a customer with credit in two currencies has two balances (ADR-129).
@@ -792,11 +792,11 @@ export interface CreditGrantSummary {
   consumed_cents: number
   remaining_cents: number
   // Parts of consumed_cents no invoice used: expired_cents ran out of time;
-  // taken_back_cents was commit credit taken back when its invoice was
+  // revoked_cents was commit credit revoked when its invoice was
   // refunded by a credit note; deducted_cents an operator deducted.
-  // used = consumed - expired - taken back - deducted.
+  // used = consumed - expired - revoked - deducted.
   expired_cents: number
-  taken_back_cents: number
+  revoked_cents: number
   deducted_cents: number
   expires_at?: string
   source_invoice_id?: string

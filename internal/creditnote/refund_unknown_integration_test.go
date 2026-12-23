@@ -64,11 +64,11 @@ func (r *keyRecordingRefunder) CreateRefund(ctx context.Context, _ string, _ int
 }
 
 // GetRefund: the refund this fake made has succeeded; any other is dead.
-func (r *keyRecordingRefunder) GetRefund(_ context.Context, id string) (domain.RefundStatus, string, error) {
+func (r *keyRecordingRefunder) GetRefund(_ context.Context, id string) (domain.RefundStatus, error) {
 	if r.refundID != "" && id == r.refundID {
-		return domain.RefundSucceeded, "", nil
+		return domain.RefundSucceeded, nil
 	}
-	return domain.RefundFailed, "", nil
+	return domain.RefundFailed, nil
 }
 
 func (r *keyRecordingRefunder) FindRefundForCreditNote(context.Context, string, string) (string, domain.RefundStatus, error) {

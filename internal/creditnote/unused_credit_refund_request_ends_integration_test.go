@@ -29,7 +29,7 @@ import (
 
 // TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent: a
 // refund of a top-up's unused credit commits its credit note, with the credit
-// taken back, then asks Stripe for the refund. The request can end in
+// revoked, then asks Stripe for the refund. The request can end in
 // between: its client hangs up (a request with no Idempotency-Key gets the
 // cancel), or the route's time limit passes. The refund still reaches Stripe,
 // once, and the note records it as succeeded. On the request's context, the

@@ -486,11 +486,11 @@ func TestBalanceCrossingEvents(t *testing.T) {
 	if _, err := svc.GrantCommitForInvoiceTx(ctx, tx, tenantID, custID, topup, "HC-CROSS-TOPUP", "USD", 1000, nil); err != nil {
 		t.Fatalf("top-up grant: %v", err)
 	}
-	if err := svc.TakeBackForTopupNoteTx(ctx, tx, tenantID, domain.TopupTakeBack{
+	if err := svc.RevokeForTopupNoteTx(ctx, tx, tenantID, domain.TopupRevocation{
 		InvoiceID: topup, CreditNoteID: "hc_cn_cross", CreditNoteNumber: "CN-CROSS",
 		CreditCents: 1000, RefundedGrossCents: 900, GrossPaidCents: 900,
 	}); err != nil {
-		t.Fatalf("take back: %v", err)
+		t.Fatalf("remove: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)

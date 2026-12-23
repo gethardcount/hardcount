@@ -1553,10 +1553,10 @@ components:
           their bank, and the dispute closed as `lost`, so the bank took the
           money back. The invoice stays paid. On an ordinary invoice you
           record the loss in your own books. On a top-up whose own payment was disputed,
-          Hardcount records it as a credit note that takes back the unused
+          Hardcount records it as a credit note that revokes the unused
           credit the money paid for, and the notice is a warning with the
           figures. It is critical when no credit note records the loss though
-          the payment has money left to return; then take the credit back by
+          the payment has money left to return; then remove the credit by
           hand (`POST /v1/credits/adjust`). Shown even on paid invoices, which is where disputes land.
           When the invoice also has `payment_anomaly`, that reason stays and
           its message asks you to check Stripe before any refund. The
@@ -2774,9 +2774,9 @@ components:
         A customer's credit balance in one currency and where that credit
         went. Every cent granted is either still in the balance or in one of
         the totals: total_granted = total_used + total_expired +
-        total_taken_back + total_deducted + balance_cents. All amounts are in
+        total_revoked + total_deducted + balance_cents. All amounts are in
         the currency's minor unit (cents for USD).
-      required: [customer_id, balance_cents, total_granted, total_used, total_expired, total_taken_back, total_deducted, currency]
+      required: [customer_id, balance_cents, total_granted, total_used, total_expired, total_revoked, total_deducted, currency]
       properties:
         customer_id:
           type: string
@@ -2814,11 +2814,11 @@ components:
           type: integer
           format: int64
           description: Credit written off by expiry, in the currency's minor unit.
-        total_taken_back:
+        total_revoked:
           type: integer
           format: int64
           description: >
-            Prepaid commit credit taken back because the invoice that funded
+            Prepaid commit credit revoked because the invoice that funded
             it was refunded by a credit note, in the currency's minor unit.
         total_deducted:
           type: integer
@@ -2831,7 +2831,7 @@ components:
         total_granted: 5000
         total_used: 0
         total_expired: 0
-        total_taken_back: 0
+        total_revoked: 0
         total_deducted: 0
 
     CreditLiveBalance:
@@ -4050,7 +4050,7 @@ components:
             - `expiry`: the unused rest of a grant, written off once its
               `expires_at` passed.
             - `adjustment`: credit added or removed with
-              `POST /v1/credits/adjust`, or commit credit taken back when its
+              `POST /v1/credits/adjust`, or commit credit revoked when its
               invoice was refunded by a credit note.
         currency:
           type: string
@@ -4082,8 +4082,8 @@ components:
             The invoice the entry comes from: the invoice a `usage` entry
             was drawn by, the voided or credited invoice that gave credit
             back, or the top-up that funded a grant. Absent when no invoice
-            caused the entry, and on the `adjustment` that takes commit
-            credit back after its invoice was refunded: that invoice is in
+            caused the entry, and on the `adjustment` that revokes
+            commit credit after its invoice was refunded: that invoice is in
             `metadata.funding_invoice_id`.
         expires_at:
           type: string
@@ -4115,7 +4115,7 @@ components:
           description: |
             For entries that add credit, how much of it is gone, in the
             currency's minor unit: drawn by invoices, expired, removed by a
-            negative adjustment, or, for commit credit, taken back when its
+            negative adjustment, or, for commit credit, revoked when its
             invoice was refunded by a credit note. Absent when nothing is.
         grant_kind:
           type: string
@@ -4667,10 +4667,10 @@ components:
             When the note's failed card refund was marked as returned another
             way (`POST /v1/credit-notes/{id}/mark-returned-another-way`), which
             moved it to `out_of_band_amount_cents`. Absent on every other note.
-        credit_taken_back_cents:
+        revoked_credit_cents:
           type: integer
           format: int64
-          description: Prepaid commit credit this note took back, in the currency's minor unit (cents for USD). Absent on other notes.
+          description: Prepaid commit credit this note revoked, in the currency's minor unit (cents for USD). Absent on other notes.
         currency:
           type: string
           description: The invoice's currency, uppercase.
@@ -5048,7 +5048,7 @@ components:
         `.updated` and `.closed` webhook events. It holds the dispute as the
         newest of those events showed it, whatever order they arrived in.
         The invoice stays paid. A dispute lost on a top-up's own payment is
-        recorded as a credit note that takes back the unused credit the money
+        recorded as a credit note that revokes the unused credit the money
         paid for (`credit_note_id`); any other lost dispute is yours to
         record.
       required:
@@ -5132,7 +5132,7 @@ components:
           description: |
             The credit note that records this dispute's loss on a top-up's
             own payment: money returned by the customer's bank (out of band),
-            with the unused credit it paid for taken back. Absent unless the
+            and the unused credit it paid for is revoked. Absent unless the
             dispute was lost, and when the payment's credit notes and refunds
             had already returned all of it. A dispute lost again after an
             appeal keeps its one note.
@@ -5284,7 +5284,7 @@ components:
             a dashboard user or an API key records one with a credit note.
             `credit_note_not_written`: Hardcount has not written this
             refund's credit note yet; record it as a credit note. On a top-up
-            the note takes back the unused credit the refund paid for, which
+            the note revokes the unused credit the refund paid for, which
             Hardcount could not work out when the refund arrived.
         credit_note_id:
           type: string
@@ -7362,7 +7362,7 @@ components:
         One grant on a customer's credit balance (made by a grant or a
         positive adjustment) and how much of it is left. Amounts are in the
         currency's minor unit (cents for USD).
-      required: [id, entry_type, currency, description, amount_cents, consumed_cents, remaining_cents, expired_cents, taken_back_cents, deducted_cents, created_at]
+      required: [id, entry_type, currency, description, amount_cents, consumed_cents, remaining_cents, expired_cents, revoked_cents, deducted_cents, created_at]
       properties:
         id:
           type: string
@@ -7389,7 +7389,7 @@ components:
           format: int64
           description: |
             Everything drawn from the grant, in the currency's minor unit:
-            used by invoices, expired, taken back and deducted.
+            used by invoices, expired, revoked and deducted.
         remaining_cents:
           type: integer
           format: int64
@@ -7398,11 +7398,11 @@ components:
           type: integer
           format: int64
           description: The part that expired unused, in the currency's minor unit.
-        taken_back_cents:
+        revoked_cents:
           type: integer
           format: int64
           description: |
-            Commit credit taken back when the invoice that funded it was
+            Commit credit revoked when the invoice that funded it was
             refunded by a credit note, in the currency's minor unit.
         deducted_cents:
           type: integer
@@ -7433,7 +7433,7 @@ components:
         consumed_cents: 0
         remaining_cents: 5000
         expired_cents: 0
-        taken_back_cents: 0
+        revoked_cents: 0
         deducted_cents: 0
         expires_at: "2027-01-01T00:00:00Z"
         created_at: "2026-10-01T09:00:00Z"
@@ -7486,7 +7486,7 @@ components:
             consumed_cents: 0
             remaining_cents: 5000
             expired_cents: 0
-            taken_back_cents: 0
+            revoked_cents: 0
             deducted_cents: 0
             expires_at: "2027-01-01T00:00:00Z"
             created_at: "2026-10-01T09:00:00Z"
@@ -7616,7 +7616,7 @@ components:
             total_granted: 5000
             total_used: 5000
             total_expired: 0
-            total_taken_back: 0
+            total_revoked: 0
             total_deducted: 0
         created_at: "2026-11-01T00:05:00Z"
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
@@ -10879,10 +10879,10 @@ paths:
                     invoice has left to credit. A refund Hardcount flagged on the invoice
                     (`refunded_in_stripe`) is then marked recorded. It may
                     be a refund made before the customer's bank won a
-                    dispute on the payment. On a top-up the note also takes
-                    back the unused credit the refund paid for, at the price
+                    dispute on the payment. On a top-up the note also
+                    revokes the unused credit the refund paid for, at the price
                     paid, and all of it when the refund returns the last of
-                    the payment (`credit_taken_back_cents`).
+                    the payment (`revoked_credit_cents`).
                 reason:
                   type: string
                   description: |
@@ -11167,11 +11167,11 @@ paths:
         `include_exhausted=true` to also list grants with nothing left, for
         history. Each grant's `consumed_cents`
         also counts credit no invoice used: `expired_cents`, the part that
-        expired unused; `taken_back_cents`, commit credit taken back when the
+        expired unused; `revoked_cents`, commit credit revoked when the
         invoice that funded it was refunded by a credit note; and
         `deducted_cents`, the part a deduction (a negative adjustment by a
         dashboard user or an API key) drew from this grant. The credit invoices actually used
-        is `consumed_cents - expired_cents - taken_back_cents - deducted_cents`.
+        is `consumed_cents - expired_cents - revoked_cents - deducted_cents`.
       parameters:
         - name: customer_id
           in: path
@@ -11183,7 +11183,7 @@ paths:
           in: query
           description: |
             `true` also lists the grants with nothing left (used up,
-            expired, taken back or deducted). Any other value leaves them out.
+            expired, revoked or deducted). Any other value leaves them out.
           schema:
             type: boolean
       responses:
@@ -11204,7 +11204,7 @@ paths:
                     consumed_cents: 0
                     remaining_cents: 5000
                     expired_cents: 0
-                    taken_back_cents: 0
+                    revoked_cents: 0
                     deducted_cents: 0
                     expires_at: "2027-01-01T00:00:00Z"
                     created_at: "2026-10-01T09:00:00Z"
@@ -11396,7 +11396,7 @@ paths:
                     total_granted: 5000
                     total_used: 0
                     total_expired: 0
-                    total_taken_back: 0
+                    total_revoked: 0
                     total_deducted: 0
                 total: 1
         "401":
@@ -12188,7 +12188,7 @@ paths:
                         total_granted: 5000
                         total_used: 5000
                         total_expired: 0
-                        total_taken_back: 0
+                        total_revoked: 0
                         total_deducted: 0
                     created_at: "2026-11-01T00:05:00Z"
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
@@ -16212,7 +16212,7 @@ paths:
           in: query
           required: false
           description: |
-            Credit to take back, in the currency's minor unit (cents for
+            Credit to revoke, in the currency's minor unit (cents for
             USD), a whole number from 1. Absent: all of the unused credit
             (`all_unused_credit` in the refund).
           schema:
@@ -16272,12 +16272,12 @@ paths:
       summary: Refund a top-up's unused credit
       operationId: refundInvoiceUnusedCredit
       description: |
-        Takes back the credit a customer has not used on a paid top-up
+        Revokes the credit a customer has not used on a paid top-up
         (`billing_reason` `topup`) and gives back its cash, with a credit note
         issued at once. Unused credit is what is left of the top-up's credit
         now (usable up to its expiry instant), but no more than the customer's
         balance in its currency less the usage not invoiced yet. Hardcount
-        takes the credit back and works out the cash to give back at the price
+        revokes the credit and works out the cash to give back at the price
         the customer paid for it, so a discounted top-up is refunded at the
         discounted rate, never at face value. It gives back no more than the
         payment has left to return. All of the cash goes to the card
@@ -16290,7 +16290,7 @@ paths:
 
         `GET /v1/invoices/{id}/unused-credit` says what this would do, and
         the `paid_out_of_band` to send. Send an `Idempotency-Key`: without one, a retried
-        `credit_cents` takes back more credit and refunds it again. Nothing
+        `credit_cents` revokes more credit and refunds it again. Nothing
         is emailed; send the note with `POST /v1/credit-notes/{id}/send`.
       parameters:
         - name: id
@@ -16306,7 +16306,7 @@ paths:
           application/json:
             schema:
               type: object
-              description: How much credit to take back, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
+              description: How much credit to revoke, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
               properties:
                 credit_cents:
                   type: integer
@@ -16354,7 +16354,7 @@ paths:
                 refund_amount_cents: 0
                 credit_amount_cents: 0
                 out_of_band_amount_cents: 5400
-                credit_taken_back_cents: 6000
+                revoked_credit_cents: 6000
                 currency: USD
                 refund_status: none
                 recorded_from_stripe: false
@@ -17237,7 +17237,7 @@ paths:
                 refund_amount_cents: 0
                 credit_amount_cents: 0
                 out_of_band_amount_cents: 5400
-                credit_taken_back_cents: 6000
+                revoked_credit_cents: 6000
                 currency: USD
                 issued_at: "2026-11-03T10:15:00Z"
                 refund_status: none
@@ -19384,7 +19384,7 @@ paths:
                     total_granted: 5000
                     total_used: 0
                     total_expired: 0
-                    total_taken_back: 0
+                    total_revoked: 0
                     total_deducted: 0
         "401":
           $ref: "#/components/responses/Unauthorized"

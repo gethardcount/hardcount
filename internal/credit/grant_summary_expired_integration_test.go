@@ -56,8 +56,8 @@ func TestGrantSummary_SplitsExpiredFromUsed(t *testing.T) {
 	if g.ConsumedCents != 10000 || g.RemainingCents != 0 {
 		t.Errorf("expired grant consumed=%d remaining=%d, want 10000 0 (the sweep retires the block)", g.ConsumedCents, g.RemainingCents)
 	}
-	if g.ExpiredCents != 7000 || g.TakenBackCents != 0 {
-		t.Errorf("expired grant expired_cents=%d taken_back_cents=%d, want 7000 0", g.ExpiredCents, g.TakenBackCents)
+	if g.ExpiredCents != 7000 || g.RevokedCents != 0 {
+		t.Errorf("expired grant expired_cents=%d revoked_cents=%d, want 7000 0", g.ExpiredCents, g.RevokedCents)
 	}
 	if usedCents := g.ConsumedCents - g.ExpiredCents; usedCents != 3000 {
 		t.Errorf("expired grant used = %d, want 3000 (the part applied to the invoice)", usedCents)
@@ -67,7 +67,7 @@ func TestGrantSummary_SplitsExpiredFromUsed(t *testing.T) {
 	if !ok {
 		t.Fatalf("used-up grant %s missing from the summary", used.ID)
 	}
-	if c.ConsumedCents != 2000 || c.ExpiredCents != 0 || c.TakenBackCents != 0 {
-		t.Errorf("used-up grant consumed=%d expired=%d taken back=%d, want 2000 0 0", c.ConsumedCents, c.ExpiredCents, c.TakenBackCents)
+	if c.ConsumedCents != 2000 || c.ExpiredCents != 0 || c.RevokedCents != 0 {
+		t.Errorf("used-up grant consumed=%d expired=%d removed=%d, want 2000 0 0", c.ConsumedCents, c.ExpiredCents, c.RevokedCents)
 	}
 }

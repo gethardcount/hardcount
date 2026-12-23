@@ -15,7 +15,7 @@
 export type GetCreditGrantsParams = {
 /**
  * `true` also lists the grants with nothing left (used up,
- * expired, taken back or deducted). Any other value leaves them out.
+ * expired, revoked or deducted). Any other value leaves them out.
  */
 include_exhausted?: boolean;
 };

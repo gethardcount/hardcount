@@ -13,7 +13,7 @@
  */
 
 /**
- * How much credit to take back, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
+ * How much credit to revoke, and where its cash goes. Send `credit_cents` or `all_unused_credit`, not both.
  */
 export type RefundInvoiceUnusedCreditBody = {
   /**

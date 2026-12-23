@@ -71,6 +71,39 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+### Credit a credit note removes is "revoked"
+
+A credit note on a paid top-up removes the unused credit its money paid for.
+The API, the webhooks and the database called that credit "retired"; they now
+say "revoked". No amount changes. Change the code that reads these names when
+you upgrade: the old ones are gone.
+
+| Where | v0.15.0 | Now |
+|---|---|---|
+| Webhook event | `credit.commit_retired` | `credit.revoked` |
+| That event's `data` | `retired_cents` | `revoked_cents` |
+| Credit balance, in the API and in every `credit.*` event | `total_retired` | `total_revoked` |
+| Credit grant (`GET /v1/credits/grants/{customer_id}`) | `retired_cents` | `revoked_cents` |
+| Credit note | `commit_retired_cents` | `revoked_credit_cents` |
+| Metadata of the audit row `credit_note.issued`, and of the `create` row of a lost dispute's credit note | `credit_taken_back_cents` | `revoked_credit_cents` |
+| Column of `credit_notes` | `commit_retired_cents` | `revoked_credit_cents` |
+| Column of `customer_credit_ledger` | `cn_retired_cents` | `revoked_cents` |
+| `reason` in a ledger entry's metadata | `commit_refund_retire` | `credit_revoked` |
+
+In the API, a build of `main` made after v0.15.0 may say "taken back" instead:
+`total_taken_back`, `taken_back_cents` and `credit_taken_back_cents`.
+
+Migration 00327 renames what is stored, so you have no database step:
+
+- **Webhook endpoints** that list `credit.commit_retired` list
+  `credit.revoked` instead, and keep getting the event.
+- **Stored events,** sent or waiting, get the new names. One sent or replayed
+  after the upgrade arrives as `credit.revoked`, with its ID unchanged.
+- **Old audit rows and the text of old ledger entries stay as written.** Read
+  both names in audit rows from before the upgrade.
+- **A request repeated with an `Idempotency-Key` from before the upgrade**
+  gets its stored reply, with the old names.
+
 ### Recipes are now price lists
 
 What the API and the dashboard called a recipe is now a price list, and you

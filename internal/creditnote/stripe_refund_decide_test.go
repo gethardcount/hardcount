@@ -152,7 +152,7 @@ func TestDecideStripeRefund(t *testing.T) {
 			if tc.firstSeen != nil {
 				firstSeen = tc.firstSeen(snap)
 			}
-			room, err := documentsRoom(inv, tc.existing, 0)
+			room, err := amountLeftToReturn(inv, tc.existing, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

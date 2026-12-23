@@ -112,19 +112,19 @@ func TestTopupEmails_SayWhatIsBought(t *testing.T) {
 	}
 }
 
-// An unused credit refund's note refunds money for credit taken back, and its
+// An unused credit refund's note refunds money for credit revoked, and its
 // email says both. "Amount credited" would tell the customer they hold credit
 // they no longer have. The refund is named without a tense: the email is sent
 // at any time after the note is issued, whatever its card refund's state, and
 // the attached PDF says that state. An ordinary note's email is unchanged.
-func TestCreditNoteEmail_UnusedCreditRefundSaysRefundAndCreditTakenBack(t *testing.T) {
+func TestCreditNoteEmail_UnusedCreditRefundSaysRefundAndCreditRemoved(t *testing.T) {
 	_, rawHTML := renderCreditNoteHTML("Ada", "CN-0007", "INV-0042", 5400, 6000, false, "usd", "Acme")
 	text := creditNoteTextBody("Ada", "CN-0007", "INV-0042", 5400, 6000, false, "usd")
-	if !strings.Contains(text, "Refund: USD 54.00\nCredit taken back: USD 60.00\n") {
+	if !strings.Contains(text, "Refund: USD 54.00\nCredit removed: USD 60.00\n") {
 		t.Errorf("refund text part:\n%s", text)
 	}
 	html := stdhtml.UnescapeString(rawHTML)
-	for _, want := range []string{">Refund<", ">USD 54.00<", ">Credit taken back<", ">USD 60.00<"} {
+	for _, want := range []string{">Refund<", ">USD 54.00<", ">Credit removed<", ">USD 60.00<"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("refund HTML part has no %q:\n%s", want, html)
 		}
@@ -136,16 +136,16 @@ func TestCreditNoteEmail_UnusedCreditRefundSaysRefundAndCreditTakenBack(t *testi
 			}
 		}
 	}
-	if text := creditNoteTextBody("Ada", "CN-0008", "INV-0042", 5000, 0, false, "usd"); !strings.Contains(text, "Amount credited: USD 50.00\n") || strings.Contains(text, "taken back") {
+	if text := creditNoteTextBody("Ada", "CN-0008", "INV-0042", 5000, 0, false, "usd"); !strings.Contains(text, "Amount credited: USD 50.00\n") || strings.Contains(text, "removed") {
 		t.Errorf("ordinary text part:\n%s", text)
 	}
 }
 
 // The note of a dispute the customer's bank won says the bank returned the
-// money, and the credit taken back: never a refund, nor an amount credited.
+// money, and the credit revoked: never a refund, nor an amount credited.
 func TestCreditNoteEmail_ALostDisputeSaysTheBankReturnedIt(t *testing.T) {
 	text := creditNoteTextBody("Ada", "CN-0009", "INV-0042", 9000, 7000, true, "usd")
-	if !strings.Contains(text, "Returned by your bank in a dispute: USD 90.00\nCredit taken back: USD 70.00\n") || strings.Contains(text, "Refund") || strings.Contains(text, "credited") {
+	if !strings.Contains(text, "Returned by your bank in a dispute: USD 90.00\nCredit removed: USD 70.00\n") || strings.Contains(text, "Refund") || strings.Contains(text, "credited") {
 		t.Errorf("lost dispute text part:\n%s", text)
 	}
 }

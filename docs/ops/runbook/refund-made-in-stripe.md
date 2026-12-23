@@ -12,7 +12,7 @@ One of these:
 - An invoice shows the notice "A refund of … was made in Stripe and not
   recorded here". On a paid top-up the notice is critical whatever its
   reason, and the home page counts the invoice in "N top-ups have a refund
-  made in Stripe not recorded yet": no credit note has taken back the credit
+  made in Stripe not recorded yet": no credit note has revoked the credit
   the refund paid for.
 - Your system receives the webhook event `payment.refunded_in_stripe`.
 - You refunded a payment in the Stripe dashboard and want to know what
@@ -36,8 +36,8 @@ One of these:
   tax ([how](../tax-calculation.md#a-refunds-tax-at-stripe-tax)). The note carries `recorded_from_stripe: true` and names the refund in
   `stripe_refund_id`; its row on the invoice's Activity list reads "Refunded
   in Stripe".
-- **On a top-up, the note also takes back credit:** the unused credit the
-  refund's amount paid for, at the price paid (`credit_taken_back_cents`).
+- **On a top-up, the note also revokes credit:** the unused credit the
+  refund's amount paid for, at the price paid (`revoked_credit_cents`).
   Each refund stands alone, at its own amount; two partial refunds take what
   one of their sum would. A refund for credit already used takes none, and its
   note is still written. A note that, with the earlier ones, returns the whole
@@ -117,7 +117,7 @@ The same steps through the API follow. Act on a `needs_review` refund by its
 | `seen_late` | If no credit note on the invoice records it yet, record it (step 1). If you already recorded it by hand, dismiss it (step 2). |
 | `invoice_not_paid` | Check the invoice's payments in Stripe. Once the invoice is paid, record it (step 1); otherwise dismiss it. |
 | `exceeds_creditable` | The refund is more than the invoice had left to credit after its credit notes and the other refunds made in Stripe that no credit note holds, dismissed ones and ones still in flight included. An earlier credit note already gave part of the invoice back another way: money returned outside Stripe or, before migration 00281, account credit. If an earlier refund made in Stripe has failed since this one was flagged, record this one (step 1). Otherwise, if what that note gave back was not meant as well, take it back from the customer, for account credit with `POST /v1/credits/adjust`. Then dismiss it. |
-| `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it takes back what is left unused of the credit the refund paid for; no credit note has done so yet, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
+| `credit_note_not_written` | Hardcount has not written this refund's credit note yet; record it as a credit note (step 1). On a top-up it revokes what is left unused of the credit the refund paid for; no credit note has done so yet, so the notice is critical. It happens when Hardcount could not read the customer's usage not invoiced yet as the refund arrived (the log line `refund made in Stripe on a top-up recorded without its credit note`). A refund of a top-up is otherwise recorded by Hardcount itself. |
 | `currency_mismatch` | Record it in your own books and dismiss it. |
 
 1. **Record it with a credit note that names the refund.** Send the invoice
@@ -138,8 +138,8 @@ The same steps through the API follow. Act on a `needs_review` refund by its
    The refund must be of this invoice's payment, not made by Hardcount, and
    succeeded, and it must fit what the invoice and its card payment have
    left. Nothing goes to the credit balance on this note. On a top-up the
-   note takes back the unused credit the refund paid for
-   (`credit_taken_back_cents`), as Hardcount's own recording does. A refund
+   note revokes the unused credit the refund paid for
+   (`revoked_credit_cents`), as Hardcount's own recording does. A refund
    made before the customer's bank won a dispute on the payment is
    recorded the same way: it moved its money before the dispute.
 
@@ -209,8 +209,8 @@ the [webhook events](../../api/webhook-events.md#paymentrefunded_in_stripe), and
 ## On a top-up: two cases to know
 
 - **A refund for credit already used, then a void.** You refund in Stripe
-  money for credit the customer already used, so the note takes little or
-  no credit back. If you then void the usage invoice that used it, the
+  money for credit the customer already used, so the note revokes little or
+  no credit. If you then void the usage invoice that used it, the
   credit comes back to the top-up, on a payment already refunded. Both are
   your own acts; no more money can go back by card than was paid, and a
   later refund of the unused credit is bounded by what the credit notes
@@ -223,7 +223,7 @@ the [webhook events](../../api/webhook-events.md#paymentrefunded_in_stripe), and
   the customer's credit in the order invoices do, promotional credit first.
 - **A partial refund meant as goodwill takes credit.** Hardcount cannot
   tell a goodwill refund from a refund of credit, so every refund of a
-  top-up's payment takes back what is left unused of the credit it paid
+  top-up's payment revokes what is left unused of the credit it paid
   for. For goodwill, grant credit (`POST /v1/credits/grant`) or pay the
   customer another way; don't refund the top-up's payment. If you did,
   grant the credit again.

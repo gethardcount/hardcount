@@ -23,7 +23,7 @@ const defaultPage = 50
 // and issue stamp, on several invoices, so the filters are checked against
 // each other on shapes the service does not produce today too (a voided note
 // that was issued).
-func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
+func TestIssuedNotesCents_MatchThePagedSumsUnderAPage(t *testing.T) {
 	r := newSumsRig(t, "CN Sums Differential")
 	seed := time.Now().UnixNano()
 	rng := rand.New(rand.NewSource(seed))
@@ -99,7 +99,7 @@ func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
 			}
 		}
 
-		sums, err := store.InvoiceSums(r.ctx, r.tenantID, id)
+		stored, err := store.IssuedNotesCents(r.ctx, r.tenantID, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,9 +107,9 @@ func TestInvoiceSums_MatchThePagedSumsUnderAPage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sums.IssuedCents != oldIssued || issued != oldIssued {
+		if stored != oldIssued || issued != oldIssued {
 			t.Errorf("invoice %s (%d notes): issued %d (store) %d (service)/%d (new/old)",
-				id, len(notes), sums.IssuedCents, issued, oldIssued)
+				id, len(notes), stored, issued, oldIssued)
 		}
 	}
 }

@@ -36,7 +36,7 @@ func TestPoolConnections_OneRefundMarkedManyTimesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = held.Rollback() })
-	if err := store.LockInvoiceTx(ctx, held, tenantID, inv.ID); err != nil {
+	if err := store.LockCreditNotesTx(ctx, held, tenantID, inv.ID); err != nil {
 		t.Fatal(err)
 	}
 	answers := make(chan error, marks)

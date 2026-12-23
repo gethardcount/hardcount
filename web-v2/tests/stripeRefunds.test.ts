@@ -112,16 +112,16 @@ test('the dismissal note is required and at most 1000 characters, as the server 
   assert.equal(dismissNoteError('😀'.repeat(1000)), '')
 })
 
-// On a top-up the Record dialog says the note takes back the credit the
+// On a top-up the Record dialog says the note revokes the credit the
 // refund paid for, and Dismiss that the customer keeps it; on any other
 // invoice neither says anything of credit.
 test('the Record and Dismiss dialogs say what happens to a top-up\'s credit', () => {
   assert.deepEqual(recordConsequences('topup'), [
     'The customer is not refunded again.',
-    'On this top-up it also takes back the unused credit this refund paid for.',
+    'On this top-up it also removes the unused credit this refund paid for.',
     'The credit note is issued at once and can\u2019t be undone.',
   ])
   assert.ok(!recordConsequences('manual').some(l => l.includes('unused credit')))
-  assert.deepEqual(dismissConsequences('topup'), ['Hardcount does not take back the credit this refund paid for.'])
+  assert.deepEqual(dismissConsequences('topup'), ['Hardcount does not remove the credit this refund paid for.'])
   assert.deepEqual(dismissConsequences('manual'), [])
 })

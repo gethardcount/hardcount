@@ -89,8 +89,8 @@ func (s DisputeStatus) stage() int {
 // InvoiceDispute is a card dispute (chargeback) Stripe reported against one
 // of the invoice's payments (#979). Hardcount never changes the invoice's
 // payment status because of it. The operator answers the dispute in Stripe.
-// A loss on a top-up's own payment is recorded as a credit note that takes
-// the credit back (LossTakesCredit); what any other loss means for the
+// A loss on a top-up's own payment is recorded as a credit note that
+// revokes the credit (LossTakesCredit); what any other loss means for the
 // invoice is the operator's to decide.
 //
 // There is one row per Stripe dispute. Each charge.dispute.* event carries
@@ -140,7 +140,7 @@ func (d InvoiceDispute) OnTopupPayment(inv Invoice) bool {
 }
 
 // LossTakesCredit reports whether losing d is recorded as a credit note that
-// takes inv's credit back: d is on the top-up's own payment, in its
+// revokes inv's credit: d is on the top-up's own payment, in its
 // currency. A dispute in another currency writes no note: its amount cannot
 // be set against what the top-up was paid.
 func (d InvoiceDispute) LossTakesCredit(inv Invoice) bool {
@@ -148,9 +148,9 @@ func (d InvoiceDispute) LossTakesCredit(inv Invoice) bool {
 }
 
 // LossWaitsForPayment reports whether d is on a payment Hardcount made for
-// inv, a top-up whose payment is not recorded yet: once it is, losing d takes
-// the top-up's credit back (LossTakesCredit). d was matched to inv by its
-// payment. A dispute in another currency never takes credit back, so it waits
+// inv, a top-up whose payment is not recorded yet: once it is, losing d
+// revokes the top-up's credit (LossTakesCredit). d was matched to inv by its
+// payment. A dispute in another currency never revokes credit, so it waits
 // for nothing.
 func (d InvoiceDispute) LossWaitsForPayment(inv Invoice) bool {
 	return inv.UnpaidTopup() && strings.EqualFold(d.Currency, inv.Currency)
