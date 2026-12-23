@@ -3,6 +3,7 @@
 // these plain functions turn them into steps, so the unit tests can check
 // each one.
 import type { StripeKeyState } from '@/lib/stripeVerify'
+import { isAllEvents } from '@/lib/webhookNotices'
 
 export type SetupStepKey = 'stripe' | 'key' | 'prices' | 'costs' | 'subscription' | 'usage' | 'credit'
 
@@ -127,4 +128,23 @@ export const GATEWAY_KEY_LINK = '/api-keys?create=ingest'
 
 export function createKeyFromLink(params: URLSearchParams): 'ingest' | null {
   return params.get('create') === 'ingest' ? 'ingest' : null
+}
+
+// LowCreditHint is what is still missing before Hardcount can tell the
+// operator's app that a customer's credit runs low: an endpoint that receives
+// the credit.balance_low event, then the level that sends it.
+export type LowCreditHint = 'add-endpoint' | 'set-level'
+
+// lowCreditHint returns null when nothing is missing, and while either answer
+// is loading (undefined).
+export function lowCreditHint(
+  endpoints: readonly { active: boolean; events: readonly string[] | null }[] | undefined,
+  thresholdCents: number | null | undefined,
+): LowCreditHint | null {
+  if (endpoints === undefined || thresholdCents === undefined) return null
+  // The three forms the server matches: every event, a group, or the event.
+  const listens = endpoints.some(e =>
+    e.active && (isAllEvents(e.events) || e.events?.some(ev => ev === 'credit.*' || ev === 'credit.balance_low')))
+  if (!listens) return 'add-endpoint'
+  return thresholdCents === null ? 'set-level' : null
 }

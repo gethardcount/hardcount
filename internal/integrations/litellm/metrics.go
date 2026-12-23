@@ -7,8 +7,13 @@ import (
 )
 
 // cacheWriteUnsplit counts calls whose cache writes could not be split by
-// lifetime. They bill as input, below what the provider charges.
+// lifetime. Those that prompt_tokens includes bill as input, below what the
+// provider charges. The others are not billed.
 var cacheWriteUnsplit *prometheus.CounterVec
+
+// cacheReadNotInPrompt counts calls whose cache reads do not fit in
+// prompt_tokens. The reads are not billed.
+var cacheReadNotInPrompt *prometheus.CounterVec
 
 // skippedWithTokens counts calls that carry usage but are not billed: a call
 // type in nonTokenCallTypes, Vertex AI Live audio, or a failed call. Its
@@ -47,9 +52,14 @@ func init() {
 
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_cache_write_unsplit_total",
-		Help: "LiteLLM calls whose cache-write tokens had no usable 5m/1h split and were billed as input tokens. reason: no_split, sum_mismatch, not_in_prompt or no_count.",
+		Help: "LiteLLM calls whose cache-write tokens had no usable split by lifetime: billed as input tokens, or not billed when prompt_tokens does not include them. reason: no_split, sum_mismatch, not_in_prompt or no_count.",
 	}, []string{"provider", "reason"})
 	cacheWriteUnsplit = telemetry.RegisterCounterVec(c)
+
+	cacheReadNotInPrompt = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "hardcount_litellm_cache_read_not_in_prompt_total",
+		Help: "LiteLLM calls whose cache reads do not fit in prompt_tokens. The prompt is billed as input tokens and the reads are not billed.",
+	}, []string{"provider"}))
 }
 
 // metricProvider returns the provider as a metric label. The value comes from

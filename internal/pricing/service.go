@@ -263,7 +263,8 @@ func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan
 }
 
 // PlanUsed reports whether the plan is used. A price change on a used plan
-// applies from each subscriber's next period.
+// applies from each subscriber's next period, or from now when the request
+// asks for that.
 func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
 	return s.store.PlanUsed(ctx, tenantID, planID)
 }

@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/table'
 import { formatCents, formatDate, getCurrencySymbol, type Customer } from '@/lib/api'
 import { formatCivilPeriod } from '@/lib/dates'
-import { USAGE_ESTIMATE_NOTE } from '@/lib/activityPeriod'
+import { INVOICED_PERIOD_NOTE, USAGE_ESTIMATE_NOTE } from '@/lib/activityPeriod'
 import { marginCardView } from '@/lib/actionOutcomes'
 import { formatMarginBps, marginCostNote, marginCostState } from '@/lib/marginCost'
 import {
@@ -129,7 +129,9 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
             {/* The card always sends a window, Current period included, so
                 its "Usage billed" is an estimate of every plan in it, one
                 that ended included (ADR-130 §10). */}
-            <p className="text-xs text-muted-foreground mt-1">{USAGE_ESTIMATE_NOTE}</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {preset === 'last_invoiced' ? INVOICED_PERIOD_NOTE : USAGE_ESTIMATE_NOTE}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select

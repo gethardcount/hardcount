@@ -31,6 +31,8 @@ export function activityCyclePeriodLabel(
 //   - the Activity card's Cycle (no window) is the current plan's period as
 //     its invoices bill it, so a plan that ended this period is not in it.
 export const USAGE_ESTIMATE_NOTE = "Estimate of each plan's usage in this window, including a plan that ended in it, at its latest period's prices. Past invoices may differ."
+// The Margin card's last invoiced period: the figures are not the invoice's.
+export const INVOICED_PERIOD_NOTE = "These figures use today's prices. The period's invoice has what was billed."
 export const USAGE_CYCLE_NOTE = 'What the current plan bills for this period so far.'
 
 // activityTotalLabel heads the Activity card's total. The Cycle total is this

@@ -2,7 +2,7 @@
 // from one fact the hook reads.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { createKeyFromLink, hasPricedPlan, isGatewayKey, setupProgress, setupSteps, type SetupFacts } from '../src/lib/setupSteps.ts'
+import { createKeyFromLink, hasPricedPlan, isGatewayKey, lowCreditHint, setupProgress, setupSteps, type SetupFacts } from '../src/lib/setupSteps.ts'
 
 const NONE: SetupFacts = {
   stripe: 'none',
@@ -94,4 +94,18 @@ test('the key step opens Create API key on Usage only', () => {
   assert.equal(createKeyFromLink(new URLSearchParams('create=ingest')), 'ingest')
   assert.equal(createKeyFromLink(new URLSearchParams('')), null)
   assert.equal(createKeyFromLink(new URLSearchParams('create=secret')), null)
+})
+
+test('the low-credit line asks for an endpoint, then a level, then goes', () => {
+  const all = { active: true, events: ['*'] }
+  assert.equal(lowCreditHint([], null), 'add-endpoint')
+  assert.equal(lowCreditHint([{ ...all, active: false }], 500), 'add-endpoint')
+  assert.equal(lowCreditHint([{ active: true, events: ['invoice.paid'] }], 500), 'add-endpoint')
+  assert.equal(lowCreditHint([all], null), 'set-level')
+  assert.equal(lowCreditHint([all], 500), null)
+  assert.equal(lowCreditHint([{ active: true, events: ['credit.balance_low'] }], 500), null)
+  assert.equal(lowCreditHint([{ active: true, events: ['credit.*'] }], 500), null)
+  // Loading: say nothing yet.
+  assert.equal(lowCreditHint(undefined, 500), null)
+  assert.equal(lowCreditHint([], undefined), null)
 })
