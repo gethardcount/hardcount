@@ -33,9 +33,9 @@ the screen, and that the main things an operator does work end to end.
   collect. It creates a meter and a plan, then adds the plan's price for the
   meter, which applies at once while no one has subscribed. It checks that
   the price and plan forms refuse "9,50", two labels with one name and a
-  blank plan name, each under its box, and send nothing. It previews and
-  installs a recipe, which creates only a meter, a plan and its prices and
-  saves the provider's costs at list rates, then installs it again. On a
+  blank plan name, each under its box, and send nothing. It makes
+  a plan from the price list, whose form refuses a bad field and a taken
+  code, and checks its prices and the provider costs saved at list rates. On a
   plan with a subscriber, the price dialogs ask when a change counts, from
   the next period first. A change or a list update from now sends
   `effective: from_now`, and a removal sends `?effective=from_now`. A new

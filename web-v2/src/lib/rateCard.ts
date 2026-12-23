@@ -11,7 +11,7 @@
 // can't be the columns. With none left there is no card, and the caller lists
 // the prices one per row. So does a meter that would give a single row (two
 // or three prices read fine as a list). Orders follow the prices' own order,
-// so a recipe's model order is kept.
+// so a price list's model order is kept.
 
 export interface RateCardRow<P> {
   labels: Record<string, string>

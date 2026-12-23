@@ -3,9 +3,6 @@ package recipe
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -18,10 +15,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Handler serves the recipes HTTP routes. It is thin: it decodes path and
-// body parameters, calls Service, and translates errors with
-// respond.FromError. All business logic lives in Service, so the handlers
-// stay safe to refactor.
+// Handler serves the price list routes: it reads the request, calls Service
+// and turns its errors into answers.
 type Handler struct {
 	svc *Service
 }
@@ -31,29 +26,13 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Routes returns the chi sub-router rooted at /v1/recipes (the parent
-// router mounts it). Endpoints:
+// Routes returns the sub-router mounted at /v1/price-lists:
 //
-//	GET    /                           — list recipes + per-tenant install state
-//	GET    /{key}                      — get one recipe (registry only)
-//	POST   /{key}/preview              — render with overrides, no DB
-//	POST   /{key}/instantiate          — idempotent apply under one tx
-//	POST   /{key}/plans                — one more plan from the list
-//	GET    /instances                  — list installed recipes for tenant
-//
-// There is no uninstall. A recipe is an instantiation event, and the
-// objects it creates belong to the operator: plans carry live
-// subscriptions, and the catalog is shared reference data. So there is
-// nothing an uninstall could safely take back (ADR-085). To retire the
-// generated plan, archive it. The badge stays as a true record of what was
-// applied, and at which version.
+//	GET  /             — the price lists, with their rates
+//	POST /{key}/plans  — make a plan from a list
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.list)
-	r.Get("/instances", h.listInstances)
-	r.Get("/{key}", h.get)
-	r.Post("/{key}/preview", h.preview)
-	r.Post("/{key}/instantiate", h.instantiate)
 	r.Post("/{key}/plans", h.createPlan)
 	return r
 }
@@ -70,173 +49,54 @@ func (h *Handler) PlanRoutes() chi.Router {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
 	page, ok := respond.ParsePage(w, r)
 	if !ok {
 		return
 	}
-	// The catalog is built into the binary, read whole and paged here.
-	items, err := h.svc.ListRecipes(r.Context(), tenantID)
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "list recipes", "error", err)
-		return
-	}
-	respond.List(w, r, respond.Window(items, page), len(items))
+	// The lists are built into the binary, read whole and paged here.
+	lists := h.svc.Lists()
+	respond.List(w, r, respond.Window(lists, page), len(lists))
 }
 
-func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
-	key := chi.URLParam(r, "key")
-	rec, err := h.svc.GetRecipe(key)
-	if errors.Is(err, errs.ErrNotFound) {
-		respond.NotFound(w, r, "recipe")
-		return
-	}
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "get recipe", "error", err, "key", key)
-		return
-	}
-	respond.JSON(w, r, http.StatusOK, rec)
-}
-
-// PreviewRequest is the POST /preview body. Overrides is open-ended JSON,
-// and the recipe's overridable schema limits its values. The service
-// validates it against the recipe before rendering. Each value is kept as
-// sent, for readOverrides. Providers names the provider blocks to take;
-// none named takes them all.
-type PreviewRequest struct {
-	Overrides map[string]jsontext.Value `json:"overrides"`
-	Providers []string                  `json:"providers,omitempty"`
-}
-
-// readOverrides decodes the overrides for the service. A JSON number is
-// kept as the text it was written in, not read as a float64, so a markup of
-// 12.3 prices at 12.3; the service reads it (overrideDecimal).
-func readOverrides(raw map[string]jsontext.Value) (map[string]any, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	out := make(map[string]any, len(raw))
-	for k, v := range raw {
-		if v.Kind() == '0' {
-			out[k] = jsonNumber(v)
-			continue
-		}
-		var x any
-		if err := json.Unmarshal(v, &x); err != nil {
-			return nil, errs.Invalid("overrides", fmt.Sprintf("override %q cannot be read: %v", k, err))
-		}
-		out[k] = x
-	}
-	return out, nil
-}
-
-func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
-	// Read-only: this renders the recipe with overrides and writes nothing.
-	// MarkSkip declares that this 2xx changed nothing, so the audit-coverage
-	// detector does not report a preview as an uncovered mutation. The
-	// route is also exempt(non_mutating_preview) in the registry, so the
-	// detector already skips it. The declaration is still required: it is
-	// the local declaration that the registry note cites, and the two agree.
-	// If the exemption is ever lifted, this call keeps the route from being
-	// reported as an uncovered mutation.
-	audit.MarkSkip(r.Context())
-
-	key := chi.URLParam(r, "key")
-	var req PreviewRequest
-	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
-		return
-	}
-	overrides, err := readOverrides(req.Overrides)
-	if err != nil {
-		respond.FromError(w, r, err, "recipe")
-		return
-	}
-	rec, err := h.svc.Preview(r.Context(), key, req.Providers, overrides)
-	if err != nil {
-		respond.FromError(w, r, err, "recipe")
-		return
-	}
-	respond.JSON(w, r, http.StatusOK, rec)
-}
-
-// InstantiateRequest is the POST /instantiate body. Apply is idempotent
-// (ADR-085). Posting an installed recipe again returns the existing
-// instance, so there is no force or overwrite option.
-// DefaultForNewCustomers gives the recipe's plan the default role.
-// Providers names the provider blocks whose prices the plan takes; none
-// named takes them all.
-type InstantiateRequest struct {
-	Overrides              map[string]jsontext.Value `json:"overrides"`
-	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
-	Providers              []string                  `json:"providers,omitempty"`
-}
-
-func (h *Handler) instantiate(w http.ResponseWriter, r *http.Request) {
-	c := auth.CallerOf(r.Context())
-	_, installer := c.Actor()
-	key := chi.URLParam(r, "key")
-	var req InstantiateRequest
-	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
-		return
-	}
-	overrides, err := readOverrides(req.Overrides)
-	if err != nil {
-		respond.FromError(w, r, err, "recipe")
-		return
-	}
-	inst, err := h.svc.Instantiate(r.Context(), c.TenantID, key, overrides, InstantiateOptions{
-		CreatedBy:              installer,
-		DefaultForNewCustomers: req.DefaultForNewCustomers,
-		Providers:              req.Providers,
-	})
-	if err != nil {
-		// Answers a lost deadlock or an ended lock wait with 409: taking the
-		// default role writes the plan that had it, which can wait behind a
-		// write to that plan. The install is one transaction, so nothing was
-		// saved (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
-		return
-	}
-	// An install writes its audit row inside the service's coordinator
-	// transaction (ADR-090), and that row accounts for the request. An
-	// idempotent re-apply installs nothing and emits nothing, because a
-	// no-op deserves no record. Service.Instantiate declares that itself,
-	// with audit.MarkSkip on the branch where the badge exists.
-	respond.JSON(w, r, http.StatusCreated, inst)
-}
-
-// PlanRequest is the POST /{key}/plans body: the install's choices, for one
-// more plan. Providers left out takes every provider of the list; an empty
-// list is refused.
-type PlanRequest struct {
-	Overrides              map[string]jsontext.Value `json:"overrides"`
-	Providers              []string                  `json:"providers"`
-	DefaultForNewCustomers bool                      `json:"default_for_new_customers,omitempty"`
+// CreatePlanRequest is the body of POST /v1/price-lists/{key}/plans.
+// markup_percent is a number or a string holding one, read exactly.
+// Providers left out takes every provider of the list; an empty list is
+// refused.
+type CreatePlanRequest struct {
+	Name                   string         `json:"name"`
+	Code                   string         `json:"code"`
+	Currency               string         `json:"currency"`
+	MarkupPercent          jsontext.Value `json:"markup_percent,omitzero"`
+	Providers              []string       `json:"providers"`
+	DefaultForNewCustomers bool           `json:"default_for_new_customers"`
 }
 
 func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
-	var req PlanRequest
+	var req CreatePlanRequest
 	if !respond.DecodeStrict(w, r, &req) {
 		return
 	}
-	overrides, err := readOverrides(req.Overrides)
+	markup, err := readMarkup(req.MarkupPercent)
 	if err != nil {
-		respond.FromError(w, r, err, "recipe")
+		respond.FromError(w, r, err, "price list")
 		return
 	}
 	// The plan's audit row is written inside the service's transaction
 	// (ADR-090), and accounts for the request.
-	plan, err := h.svc.CreatePlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "key"), overrides, PlanOptions{
+	plan, err := h.svc.CreatePlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "key"), CreatePlanInput{
+		Name:                   req.Name,
+		Code:                   req.Code,
+		Currency:               req.Currency,
+		MarkupPercent:          markup,
 		Providers:              req.Providers,
 		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
-		// Answers a lost deadlock or an ended lock wait with 409, as at
-		// install: taking the default role writes the plan that had it. It
-		// is one transaction, so nothing was saved (ADR-136).
-		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "recipe")
+		// Answers a lost deadlock or an ended lock wait with 409: taking the
+		// default role writes the plan that had it, which can wait behind a
+		// write to that plan. It is one transaction, so nothing was saved
+		// (ADR-136).
+		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "price list")
 		return
 	}
 	respond.JSON(w, r, http.StatusCreated, plan)
@@ -337,26 +197,10 @@ func readMarkup(v jsontext.Value) (*decimal.Decimal, error) {
 	}
 	d, err := domain.ParseDecimalString(markupKey, text)
 	if err == nil {
-		d, err = domain.CheckDecimal(markupKey, d, decimalChoiceLimits)
+		d, err = domain.CheckDecimal(markupKey, d, markupLimits)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &d, nil
-}
-
-func (h *Handler) listInstances(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	page, ok := respond.ParsePage(w, r)
-	if !ok {
-		return
-	}
-	// At most one instance per catalog recipe, read whole and paged here.
-	instances, err := h.svc.ListInstances(r.Context(), tenantID)
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "list recipe instances", "error", err)
-		return
-	}
-	respond.List(w, r, respond.Window(instances, page), len(instances))
 }

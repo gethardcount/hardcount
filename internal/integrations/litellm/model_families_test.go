@@ -121,15 +121,13 @@ var litellmPriceExceptions = map[string]string{
 	"vertex_ai/claude-3-5-haiku@20241022": "Google Cloud's price",
 }
 
-// recipeDoc is the part of a recipe YAML these tests read: each plan's
-// prices, by provider (ADR-130 §15).
+// recipeDoc is the part of a price list's YAML these tests read: its prices,
+// by provider.
 type recipeDoc struct {
-	Plans []struct {
-		Providers []struct {
-			Name   string        `yaml:"name"`
-			Prices []recipePrice `yaml:"prices"`
-		} `yaml:"providers"`
-	} `yaml:"plans"`
+	Providers []struct {
+		Name   string        `yaml:"name"`
+		Prices []recipePrice `yaml:"prices"`
+	} `yaml:"providers"`
 }
 
 type recipePrice struct {
@@ -137,14 +135,12 @@ type recipePrice struct {
 	UnitAmountCents string            `yaml:"unit_amount_cents"`
 }
 
-// prices lists the provider's prices in every plan.
+// prices lists the provider's prices.
 func (d recipeDoc) prices(provider string) []recipePrice {
 	var out []recipePrice
-	for _, p := range d.Plans {
-		for _, b := range p.Providers {
-			if b.Name == provider {
-				out = append(out, b.Prices...)
-			}
+	for _, b := range d.Providers {
+		if b.Name == provider {
+			out = append(out, b.Prices...)
 		}
 	}
 	return out

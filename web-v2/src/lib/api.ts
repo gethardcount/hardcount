@@ -6,21 +6,16 @@ import { reportUnauthorized } from './sessionEnd'
 import { getCurrencySymbol } from './money'
 import { parseRetryAfter } from './rateLimitRetry'
 import type { EmailSettingsStatus } from './emailSettings'
-// Recipe wire types are GENERATED from api/openapi.yaml (single source of
-// truth) — the hand-written versions drifted from the server (`key` vs
-// `recipe_key`, a phantom `products` role) until the 2026-07-26 recipe
-// review. Type-only imports, so no runtime cycle with gen/ (whose client
-// delegates back to apiRequest here).
-import type { ListRecipes200 } from './gen/schemas/listRecipes200'
+// These wire types are GENERATED from api/openapi.yaml, so they cannot
+// drift from the server. Type-only imports, so no runtime cycle with gen/
+// (whose client delegates back to apiRequest here).
+import type { PriceList } from './gen/schemas/priceList'
 import type { APIKey } from './gen/schemas/aPIKey'
 import type { APIKeyCreated } from './gen/schemas/aPIKeyCreated'
 import type { APIKeyRotation } from './gen/schemas/aPIKeyRotation'
-import type { RecipeDetail } from './gen/schemas/recipeDetail'
 import type { PaymentMethod } from './gen/schemas/paymentMethod'
 import type { ListCreditBalancesBalance } from './gen/schemas/listCreditBalancesBalance'
-import type { RecipePreviewResult } from './gen/schemas/recipePreviewResult'
-import type { RecipeInstance } from './gen/schemas/recipeInstance'
-import type { CreateRecipePlanBody } from './gen/schemas/createRecipePlanBody'
+import type { CreatePlanFromPriceListBody } from './gen/schemas/createPlanFromPriceListBody'
 import type { PlanPriceList } from './gen/schemas/planPriceList'
 import type { UpdatePricesPreview } from './gen/schemas/updatePricesPreview'
 import type { ActivityLine } from './gen/schemas/activityLine'
@@ -440,26 +435,10 @@ export const api = {
   }, idempotencyKey: string) => apiRequest<CreditNote>('POST', '/credit-notes', data, { idempotencyKey }),
   retryCreditNoteRefund: (id: string) => apiRequest<CreditNote>('POST', `/credit-notes/${id}/retry-refund`),
 
-  // Recipes (pricing templates) — see docs/dev/design/recipes.md
-  listRecipes: () => listAll<ListRecipes200['data'][number]>('/recipes'),
-  getRecipe: (key: string) => apiRequest<RecipeDetail>('GET', `/recipes/${key}`),
-  // providers left out means every provider's prices.
-  previewRecipe: (key: string, overrides: Record<string, string | number>, providers?: string[]) =>
-    apiRequest<RecipePreviewResult>('POST', `/recipes/${key}/preview`, { overrides, providers }),
-  instantiateRecipe: (data: {
-    key: string
-    overrides?: Record<string, string | number>
-    providers?: string[]
-    default_for_new_customers?: boolean
-  }) => apiRequest<RecipeInstance>('POST', `/recipes/${data.key}/instantiate`, {
-    overrides: data.overrides,
-    providers: data.providers,
-    default_for_new_customers: data.default_for_new_customers,
-  }),
-  // One more plan from a list, with the install's choices; a taken plan
-  // code is refused.
-  createRecipePlan: (key: string, body: CreateRecipePlanBody) =>
-    apiRequest<PlanDetail>('POST', `/recipes/${key}/plans`, body),
+  // Built-in price lists, and plans made from them.
+  listPriceLists: () => listAll<PriceList>('/price-lists'),
+  createPlanFromPriceList: (key: string, body: CreatePlanFromPriceListBody) =>
+    apiRequest<PlanDetail>('POST', `/price-lists/${key}/plans`, body),
 
   // Update prices: the preview writes nothing; the update applies the
   // preview whose fingerprint it sends.

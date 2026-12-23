@@ -221,15 +221,15 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	settingsH := tenant.NewSettingsHandler(settingsStore)
 	settingsH.SetAuditLogger(auditLogger)
 
-	// Recipes.
 	stripeClient := payment.NewLiveStripeClient(stripeClients)
-	// The recipes are embedded and TestLoad checks them, so a load error is a
-	// broken build.
+
+	// The price lists are embedded and TestLoad checks them, so a load error
+	// is a broken build.
 	recipeRegistry, err := recipe.Load()
 	if err != nil {
-		panic(fmt.Sprintf("load recipe registry: %v", err))
+		panic(fmt.Sprintf("load price lists: %v", err))
 	}
-	recipeStore := recipe.NewPostgresStore(db)
+	recipeStore := recipe.NewPostgresStore()
 	recipeSvc := recipe.NewService(db, recipeStore, recipeRegistry, pricingSvc, usageStore)
 	recipeH := recipe.NewHandler(recipeSvc)
 

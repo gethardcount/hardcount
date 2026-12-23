@@ -22,7 +22,7 @@ const routes: Route[] = [
   { name: 'customer detail', path: s => `/customers/${s.customer.id}`, heading: s => s.customer.display_name },
   { name: 'pricing', path: () => '/pricing', heading: () => 'Pricing' },
   { name: 'pricing provider costs', path: () => '/pricing?tab=provider-costs', heading: () => 'Pricing' },
-  { name: 'pricing recipes', path: () => '/pricing?tab=recipes', heading: () => 'Pricing' },
+  { name: 'pricing price lists', path: () => '/pricing?tab=price-lists', heading: () => 'Pricing' },
   { name: 'plan detail', path: s => `/plans/${s.plan.id}`, heading: s => s.plan.name },
   { name: 'meter detail', path: s => `/meters/${s.meter.id}`, heading: s => s.meter.name },
   { name: 'invoices', path: () => '/invoices', heading: () => 'Invoices' },

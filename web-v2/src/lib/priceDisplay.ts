@@ -1,5 +1,4 @@
-// Shared price-display helpers (extracted from the recipe preview, PR #608;
-// promoted for the whole Pricing section, ADR-100 follow-up).
+// Shared price-display helpers for the whole Pricing section.
 //
 // Rates are exact decimal-string cents per unit. Display does decimal-point
 // arithmetic on the STRING — never parseFloat — so sub-cent rates render
@@ -15,8 +14,8 @@
 
 import { getCurrencySymbol } from './api'
 
-// PricedRule is the structural shape a plan price and a recipe price both
-// satisfy.
+// PricedRule is the structural shape a plan price and a price list's price
+// both satisfy.
 export interface PricedRule {
   currency?: string
   unit_amount_cents?: string

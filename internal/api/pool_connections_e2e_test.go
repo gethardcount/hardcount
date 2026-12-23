@@ -85,38 +85,38 @@ func TestE2E_PoolConnections_AsManyRequestsAtOnceAsConnections(t *testing.T) {
 	}
 }
 
-// The same for installing a recipe, one in each account.
-func TestE2E_PoolConnections_AsManyInstallsAtOnceAsConnections(t *testing.T) {
-	const installs = 4
+// The same for making a plan from a price list, one in each account.
+func TestE2E_PoolConnections_AsManyListPlansAtOnceAsConnections(t *testing.T) {
+	const creates = 4
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
 	r := startPoolRig(t, db)
 	var tenants []string
 	var auths []string
-	for i := range installs {
-		tenantID := testutil.CreateTestTenant(t, db, fmt.Sprintf("Pool Recipe %d", i))
+	for i := range creates {
+		tenantID := testutil.CreateTestTenant(t, db, fmt.Sprintf("Pool List Plan %d", i))
 		tenants = append(tenants, tenantID)
 		auths = append(auths, "Bearer "+createAPIKeyWithMode(t, db, tenantID, false))
 	}
 	held := hold(t, admin, `SELECT 1 FROM tenants WHERE id = ANY($1) FOR UPDATE`, tenants)
-	r.capPool(installs)
-	codes := make(chan int, installs)
+	r.capPool(creates)
+	codes := make(chan int, creates)
 	for _, auth := range auths {
 		r.running.Go(func() {
-			code, _ := serveJSON(r.srv, auth, http.MethodPost, "/v1/recipes/ai_models/instantiate", context.Background(), map[string]any{})
+			code, _ := serveJSON(r.srv, auth, http.MethodPost, "/v1/price-lists/ai_models/plans", context.Background(), map[string]any{"name": "AI API", "code": "ai_api_pro"})
 			codes <- code
 		})
 	}
-	testutil.WaitForLockWaiters(t, context.Background(), admin, "INSERT INTO meters", installs)
+	testutil.WaitForLockWaiters(t, context.Background(), admin, "INSERT INTO meters", creates)
 	held.release()
-	for i := range installs {
+	for i := range creates {
 		select {
 		case code := <-codes:
 			if code != http.StatusCreated {
-				t.Errorf("install answered %d, want 201", code)
+				t.Errorf("create answered %d, want 201", code)
 			}
 		case <-time.After(10 * time.Second):
-			t.Fatalf("%d of %d installs answered in 10 s", i, installs)
+			t.Fatalf("%d of %d creates answered in 10 s", i, creates)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 
 // pinnedCatalog maps "<key>@<version>" to the SHA-256 of that recipe's YAML
 // bytes. A recipe's version string is its cache-buster for operators ("is
-// this the template I installed?") — but nothing structural forces a bump
+// this the list my plan was made from?") — but nothing structural forces a bump
 // when the YAML moves, and the openai/anthropic catalogs each shipped
 // content changes under an unmoved version before this guard existed
 // (found by the 2026-07-26 recipe e2e review). Editing a recipe now fails
@@ -66,8 +66,12 @@ import (
 // GPT-5.6 and later, two GPT-5.6 rates corrected, and seven models priced
 // as gpt-5 or gpt-5.1 before. A MAJOR bump because an install of 1.0.0 does
 // not get them on re-apply.
+// ai_models 2.1.0 on 2026-12-23: the file holds the list alone. Its plan,
+// choices (overridable) and replaced lists are gone, parseRecipe refuses
+// those keys, and the description says how to use the list now. A MINOR
+// bump: no rate changed.
 var pinnedCatalog = map[string]string{
-	"ai_models@2.0.0": "fd2de2f55a1f79547f4d154a9549685ee98da0e56a5b6ed8b157dc8769c8be1c",
+	"ai_models@2.1.0": "3c7f3ba310cebe00262d2b51eac13f003acc907441bc0967a6af488867a13604",
 }
 
 // TestRecipeCatalog_VersionMovesWithContent asserts every embedded recipe's
@@ -101,7 +105,7 @@ func TestRecipeCatalog_VersionMovesWithContent(t *testing.T) {
 			continue
 		}
 		if want != got {
-			t.Errorf("%s: content changed but version is still %s — bump `version:` and re-pin (new hash %s). A moved template under an unmoved version lies to operators about what they installed.",
+			t.Errorf("%s: content changed but version is still %s — bump `version:` and re-pin (new hash %s). A moved template under an unmoved version lies to operators about which rates their plan has.",
 				e.Name(), rec.Version, got)
 		}
 	}

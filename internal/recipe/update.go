@@ -19,7 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CostWriter is the part of the provider cost store the recipe service
+// CostWriter is the part of the provider cost store this package
 // needs, on the caller's transaction: reading the account's costs, and
 // saving the rate a price list gives one.
 type CostWriter interface {
@@ -73,8 +73,7 @@ const (
 // rates without it, in USD.
 type UpdatePreview struct {
 	PlanID string `json:"plan_id"`
-	// From is the list and version the plan last took, as its record names
-	// them: a plan made before ai_models names the list it was made from.
+	// From is the list and version the plan last took, from its record.
 	From ListVersion `json:"from"`
 	// To is the list the plan would take now.
 	To                ListVersion     `json:"to"`
@@ -202,32 +201,22 @@ func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 	if err != nil {
 		return planUpdate{}, err
 	}
-	list, ok := s.registry.ListFor(rec.RecipeKey)
+	list, ok := s.registry.Get(rec.ListKey)
 	if !ok {
-		return planUpdate{}, errs.InvalidState(fmt.Sprintf("This plan was made from the price list %s, which this release no longer has.", rec.RecipeKey)).WithCode(CodePlanNotFromPriceList)
+		return planUpdate{}, errs.InvalidState(fmt.Sprintf("This plan was made from the price list %s, which this release no longer has.", rec.ListKey)).WithCode(CodePlanNotFromPriceList)
 	}
 
 	markup := rec.MarkupPercent
 	if opts.MarkupPercent != nil {
 		markup = *opts.MarkupPercent
 	}
-	if markup.IsNegative() || markup.GreaterThan(maxMarkupPercent) {
-		return planUpdate{}, errs.Invalid(markupKey, fmt.Sprintf("must be from 0 to %s", maxMarkupPercent))
-	}
 	providers := rec.Providers
 	if opts.Providers != nil {
-		if len(opts.Providers) == 0 {
-			return planUpdate{}, errs.Invalid("providers", "name at least one provider, or leave providers out to keep the plan's")
-		}
 		providers = opts.Providers
 	}
-	chosen, err := chooseProviders(list, providers)
+	taken, listPrices, err := takeFromList(list, providers, markup)
 	if err != nil {
-		return planUpdate{}, errs.Invalid("providers", err.Error())
-	}
-	listPrices, err := markUp(chosen.Plans[0].Prices, markup)
-	if err != nil {
-		return planUpdate{}, errs.Invalid(markupKey, err.Error())
+		return planUpdate{}, err
 	}
 
 	meterIDs := make(map[string]string, len(list.Meters))
@@ -256,16 +245,16 @@ func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 		return planUpdate{}, err
 	}
 
-	prices, atListRate := priceUpdates(list.Plans[0].Prices, listPrices, meterIDs, planPrices, rec.WrittenRates)
-	costLines, writes := costUpdates(listCosts(chosen.Plans[0].Prices), costs)
+	prices, atListRate := priceUpdates(list.Prices, listPrices, meterIDs, planPrices, rec.WrittenRates)
+	costLines, writes := costUpdates(listCosts(taken.Prices), costs)
 	preview := UpdatePreview{
 		PlanID:            planID,
-		From:              ListVersion{Key: rec.RecipeKey, Version: rec.RecipeVersion},
+		From:              ListVersion{Key: rec.ListKey, Version: rec.ListVersion},
 		To:                ListVersion{Key: list.Key, Version: list.Version},
 		MarkupPercentFrom: rec.MarkupPercent,
 		MarkupPercent:     markup,
 		ProvidersFrom:     rec.Providers,
-		Providers:         chosen.Providers,
+		Providers:         taken.Providers,
 		Effective:         "now",
 		Prices:            prices,
 		Costs:             costLines,

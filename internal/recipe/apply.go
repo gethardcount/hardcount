@@ -122,7 +122,7 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 		return err
 	}
 	if err := s.store.UpdatePlanRecordTx(ctx, tx, domain.RecipePlanRecord{
-		PlanID: p.PlanID, RecipeKey: p.To.Key, RecipeVersion: p.To.Version,
+		PlanID: p.PlanID, ListKey: p.To.Key, ListVersion: p.To.Version,
 		MarkupPercent: p.MarkupPercent, Providers: p.Providers, WrittenRates: written,
 	}); err != nil {
 		return err

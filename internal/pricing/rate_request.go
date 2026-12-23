@@ -11,8 +11,8 @@ import (
 // The price and plan bodies keep their rate raw, so a bad rate is a 422
 // naming the field (domain.ParseDecimal) rather than a 400 for the whole
 // body, and an exponent too large to read has its own message. The limits
-// are the service's (checkShape), so a Go caller such as the recipe
-// installer gets the same ones.
+// are the service's (checkShape), so a Go caller such as the price
+// lists gets the same ones.
 
 // shapeRequest is a price's content on the wire: its rate.
 type shapeRequest struct {

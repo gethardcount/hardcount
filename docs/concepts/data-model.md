@@ -51,9 +51,9 @@ stores the IDs they point to.
 | Object | What it is | Who creates it | ID starts with |
 |---|---|---|---|
 | Customer | A person or company you bill. `external_id` is your own ID for it. | You | `hc_cus_` |
-| Meter | Adds up one kind of usage, such as tokens. Its `event_name` is the name usage events send. | You, or a recipe (a ready-made pricing setup that one API call applies) | `hc_mtr_` |
-| Plan | What you sell: a currency and prices, billed each month. | You, or a recipe | `hc_pln_` |
-| Price | One usage rate of a plan: a meter, the labels an event must carry, and the rate. | You, or a recipe | `hc_prc_` |
+| Meter | Adds up one kind of usage, such as tokens. Its `event_name` is the name usage events send. | You, or Hardcount when you make a plan from a [price list](../ai-pricing.md#price-lists) | `hc_mtr_` |
+| Plan | What you sell: a currency and prices, billed each month. | You | `hc_pln_` |
+| Price | One usage rate of a plan: a meter, the labels an event must carry, and the rate. | You, or a price list you make a plan from | `hc_prc_` |
 | Subscription | Puts a customer on a plan, one plan at a time. | You | `hc_sub_` |
 | Usage event | One "this customer used this much" record, sent by your app or a LiteLLM proxy. | You | `hc_evt_` |
 | Invoice | A bill for one customer. Its lines say what each part costs. | Hardcount, at each period end and at a cancel. You, for a one-off invoice. | `hc_inv_` |
@@ -72,8 +72,8 @@ Two more objects stand apart from the chain:
 
 You create the setup and send the usage:
 
-1. Meters, plans and prices. One recipe call can create all three for AI
-   tokens.
+1. Meters, plans and prices. One call makes all three for AI tokens
+   from a price list.
 2. A customer, with your `external_id`.
 3. A subscription that puts the customer on a plan.
 4. A top-up, when you sell the customer credit. Its payment adds the

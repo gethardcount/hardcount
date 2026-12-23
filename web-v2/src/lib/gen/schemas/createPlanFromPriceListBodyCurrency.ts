@@ -13,7 +13,16 @@
  */
 
 /**
- * The labels an event must carry for the price to take it. `{}`
- * takes every event of the meter.
+ * The plan's currency. The list's figures are US dollar
+ * amounts and are taken unchanged: a $3.00 price is €3.00
+ * on a EUR plan. For another currency, create the plan
+ * and its prices by hand with `POST /v1/plans`.
  */
-export type RecipePriceDimensionMatch = {[key: string]: string};
+export type CreatePlanFromPriceListBodyCurrency = typeof CreatePlanFromPriceListBodyCurrency[keyof typeof CreatePlanFromPriceListBodyCurrency];
+
+
+export const CreatePlanFromPriceListBodyCurrency = {
+  USD: 'USD',
+  EUR: 'EUR',
+  GBP: 'GBP',
+} as const;

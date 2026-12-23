@@ -9,7 +9,7 @@
 > Each meter row names the meter by `event_name` (it was `meter_key`), and each rule bills the sum of its events ([ADR-130](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-01-a-meter-sums-its-events)).
 > Since 2026-12-07 there are no graduated or package prices: every price bills quantity × `unit_amount_cents` ([ADR-130 amendment](../../adr/130-usage-prices-belong-to-the-plan.md#amendment-2026-12-07-graduated-and-package-prices-are-removed)).
 > There is no customer portal, no spend threshold (removed in v0.11.0) and no dunning (removed in v0.13.0): where the body names them, it is out of date.
-> Related designs: `docs/dev/design/multi-dim-meters.md`, `docs/dev/design/recipes.md`.
+> Related design: `docs/dev/design/multi-dim-meters.md`.
 
 ## Motivation
 
@@ -52,7 +52,7 @@ This endpoint is **composition, not new aggregation logic**. The hard SQL alread
 
 ## API surface
 
-> **Wire-contract conventions** (consistent with `/v1/*`, see `docs/dev/design/recipes.md` § wire-contract):
+> **Wire-contract conventions** (consistent with `/v1/*`):
 >
 > - **Snake-case JSON keys**, struct-tag enforced. Picker-side TS types match.
 > - **Customer identity is the customer ID** (`hc_cus_…`), not the external ID (the identifier the tenant's own system uses for the customer). Use `?external_id=` if you need external-ID lookup; defer for v2 or wrap as a separate endpoint.

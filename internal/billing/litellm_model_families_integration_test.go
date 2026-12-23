@@ -71,25 +71,17 @@ func newRecipeTenantFor(t *testing.T, db *postgres.DB, name string, providers []
 	if err != nil {
 		t.Fatalf("load recipes: %v", err)
 	}
-	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(db), registry, pricingSvc, usageStore)
-	if _, err := recipeSvc.Instantiate(ctx, tenantID, "ai_models", nil, recipe.InstantiateOptions{Providers: providers}); err != nil {
-		t.Fatalf("instantiate ai_models: %v", err)
-	}
-	plans, _, err := pricingStore.ListPlansPage(ctx, tenantID, 100, 0)
+	recipeSvc := recipe.NewService(db, recipe.NewPostgresStore(), registry, pricingSvc, usageStore)
+	made, err := recipeSvc.CreatePlan(ctx, tenantID, "ai_models", recipe.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: providers})
 	if err != nil {
-		t.Fatalf("list plans: %v", err)
+		t.Fatalf("make a plan from ai_models: %v", err)
 	}
-	var plan domain.Plan
-	for _, p := range plans {
-		if p.Code == "ai_api_pro" {
-			plan = p
-		}
-	}
+	plan := made.Plan
 	now := time.Now()
 	pp, err := pricingStore.PlanPricesFrom(ctx, tenantID, plan.ID, now, now)
 	prices := pp.AtPin
-	if plan.ID == "" || err != nil || len(prices) == 0 || slices.ContainsFunc(prices, func(p domain.PlanPrice) bool { return p.MeterID != prices[0].MeterID }) {
-		t.Fatalf("recipe plan not found or not on one meter: %+v (prices %v, %v)", plan, prices, err)
+	if err != nil || len(prices) == 0 || slices.ContainsFunc(prices, func(p domain.PlanPrice) bool { return p.MeterID != prices[0].MeterID }) {
+		t.Fatalf("the list plan is not on one meter: %+v (prices %v, %v)", plan, prices, err)
 	}
 	cust, err := customerStore.Create(ctx, tenantID, domain.Customer{ExternalID: "cus_fam", DisplayName: "Families"})
 	if err != nil {
@@ -350,12 +342,12 @@ func TestLiteLLM_DatedNameBillsAtItsModelsPrice(t *testing.T) {
 }
 
 // TestLiteLLM_ProviderCostIsPerModelName pins what the docs say about
-// provider costs. A cost names one model: the install's cost for an older
+// provider costs. A cost names one model: the list's cost for an older
 // model, claude-opus-5, does not cover Opus 5.5 calls, which arrive as
 // claude-opus-5.5, so once Opus 5.5's cost is deleted those calls have no
 // cost and the period's margin is not measured for them. A cost saved for
 // claude-opus-5.5 covers the calls that arrive after it, never earlier
-// ones. And provider costs have no context_tier: the install's one Haiku
+// ones. And provider costs have no context_tier: the list's one Haiku
 // 5.5 cost, its price for prompts up to 100,000 tokens, is stamped on both
 // prompt tiers.
 func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
@@ -389,7 +381,7 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 		return n
 	}
 
-	// The install saved claude-opus-5's costs; Opus 5.5's are deleted.
+	// The create saved claude-opus-5's costs; Opus 5.5's are deleted.
 	rates, err := rt.usageStore.ListProviderCostRates(rt.ctx, rt.tenantID)
 	if err != nil {
 		t.Fatal(err)
@@ -424,7 +416,7 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 		t.Errorf("unresolved events = %d, want still 2: a cost applies only to events that arrive after it", n)
 	}
 
-	// The install's one Haiku 5.5 cost, the standard tier's, is stamped on
+	// The list's one Haiku 5.5 cost, the standard tier's, is stamped on
 	// a long prompt too, which bills at the higher price.
 	rt.spend("pc_haiku_long", "claude-haiku-5-5", 200_000, 0, 0)
 	for _, e := range events("claude-haiku-5-5") {
@@ -441,8 +433,8 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	}
 }
 
-// TestLiteLLM_RawNamesOnAFreshInstall: the ai_models list prices
-// Claude by the family the LiteLLM mapper puts in `model`, so a fresh install
+// TestLiteLLM_RawNamesOnAFreshPlan: the ai_models list prices
+// Claude by the family the LiteLLM mapper puts in `model`, so a fresh plan
 // bills platform names (a Foundry azure_ai/ name, a Google Cloud @date name, a
 // Bedrock cross-region name) at their model's list price, and a name the
 // mapper does not know keeps itself and has no price (ADR-130 §15, design
@@ -450,7 +442,7 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 // the recipe's price it refines: `model_raw` beside the recipe's labels. For
 // Haiku 5.5, whose recipe prices carry context_tier, that is four labels; a
 // three-label price there ties the recipe's and is refused.
-func TestLiteLLM_RawNamesOnAFreshInstall(t *testing.T) {
+func TestLiteLLM_RawNamesOnAFreshPlan(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	rt := newRecipeTenant(t, db, "Raw Names Corp")
 	const vertexOpus46 = "vertex_ai/claude-opus-4-6@default"

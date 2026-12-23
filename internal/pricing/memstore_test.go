@@ -168,15 +168,6 @@ func (m *memStore) GetPlanTx(_ context.Context, _ *sql.Tx, id string) (domain.Pl
 	return m.GetPlan(context.Background(), m.plans[id].TenantID, id)
 }
 
-// PlanCodesTx returns every tenant's, for the same reason.
-func (m *memStore) PlanCodesTx(context.Context, *sql.Tx) ([]string, error) {
-	var out []string
-	for _, p := range m.plans {
-		out = append(out, p.Code)
-	}
-	return out, nil
-}
-
 func (m *memStore) ListPlansPage(_ context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error) {
 	var all []domain.Plan
 	for _, p := range m.plans {
@@ -234,7 +225,7 @@ func (m *memStore) PlanUsed(_ context.Context, _, planID string) (bool, error) {
 	return m.used[planID], nil
 }
 
-// PlanPriceList returns nil: no recipe makes a plan in the memory store.
+// PlanPriceList returns nil: no price list makes a plan in the memory store.
 func (m *memStore) PlanPriceList(context.Context, string, string) (*domain.PlanPriceList, error) {
 	return nil, nil
 }

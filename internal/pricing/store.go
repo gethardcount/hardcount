@@ -17,8 +17,8 @@ type Store interface {
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 	GetMeterByEventName(ctx context.Context, tenantID, eventName string) (domain.Meter, error)
-	// GetMeterByEventNameTx reads the meter on tx: the recipe install's
-	// adoption read.
+	// GetMeterByEventNameTx reads the meter on tx, for a plan made from a
+	// price list.
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
 	// ListMetersPage returns one page of the meters and the count.
 	ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error)
@@ -40,9 +40,6 @@ type Store interface {
 	// GetPlanTx is GetPlan on the caller's transaction, which names the tenant
 	// and the mode (TxTenant).
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
-	// PlanCodesTx returns the codes of the plans the caller's transaction sees:
-	// one tenant's, in one mode (TxTenant).
-	PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error)
 	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)
 	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked,

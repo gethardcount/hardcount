@@ -30,7 +30,7 @@ func TestRouteTable_MatchesLiveRoutes(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	if len(walked) < 150 {
+	if len(walked) < 140 {
 		t.Fatalf("walked %d routes: the walk is broken, not the table", len(walked))
 	}
 	var undeclared, stale, unaudited, unauditedExports, strayAudits []string
@@ -274,7 +274,7 @@ func TestRouteTable_ExemptionsStaySmall(t *testing.T) {
 	want := map[exemptReason]int{
 		reasonSystemEndpoint:     4, // /metrics: POST, PUT, PATCH, DELETE
 		reasonMachineIngest:      3, // usage events, their batch, the LiteLLM callback
-		reasonNonMutatingPreview: 3, // invoice create_preview, recipe preview, a plan's update-prices preview
+		reasonNonMutatingPreview: 2, // invoice create_preview, a plan's update-prices preview
 		reasonWebhookOwned:       1, // Stripe
 	}
 	for reason, n := range want {

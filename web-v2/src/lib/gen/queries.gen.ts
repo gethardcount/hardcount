@@ -61,9 +61,9 @@ import type {
   CreateInvoicePreviewBody,
   CreateMeterBody,
   CreatePlanBody,
+  CreatePlanFromPriceListBody,
   CreatePublicCostDashboardTopup201,
   CreatePublicCostDashboardTopupBody,
-  CreateRecipePlanBody,
   CreateUsageEventBatch422,
   CreateUsageEventBatchBodyItem,
   CreateUsageEventBody,
@@ -108,7 +108,6 @@ import type {
   GetWhoami200,
   GrantCreditsBody,
   HostedInvoice,
-  InstantiateRecipeBody,
   InvalidBodyResponse,
   InvalidPageResponse,
   InviteMemberBody,
@@ -149,12 +148,10 @@ import type {
   ListPlanPricesParams,
   ListPlans200,
   ListPlansParams,
+  ListPriceLists200,
+  ListPriceListsParams,
   ListProviderCosts200,
   ListProviderCostsParams,
-  ListRecipeInstances200,
-  ListRecipeInstancesParams,
-  ListRecipes200,
-  ListRecipesParams,
   ListStripeConnections200,
   ListSubscriptions200,
   ListSubscriptionsParams,
@@ -180,16 +177,12 @@ import type {
   PaymentMethod,
   PlanDetail,
   PreviewPlanPriceUpdateBody,
-  PreviewRecipeBody,
   PriceWrite,
   ProviderCostRate,
   RateLimitedResponse,
   ReadinessReport,
   ReceiveStripeWebhook200,
   ReceiveStripeWebhookBody,
-  RecipeDetail,
-  RecipeInstance,
-  RecipePreviewResult,
   RecordInvoicePaymentBody,
   RefundInvoiceUnusedCreditBody,
   RemovePlanPriceParams,
@@ -11323,7 +11316,7 @@ export function useAskGate<TData = Awaited<ReturnType<typeof askGate>>, TError =
 
 
 
-export const getListRecipesUrl = (params?: ListRecipesParams,) => {
+export const getListPriceListsUrl = (params?: ListPriceListsParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -11335,19 +11328,17 @@ export const getListRecipesUrl = (params?: ListRecipesParams,) => {
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/v1/recipes?${stringifiedParams}` : `/v1/recipes`
+  return stringifiedParams.length > 0 ? `/v1/price-lists?${stringifiedParams}` : `/v1/price-lists`
 }
 
 /**
- * Every recipe built into Hardcount, with its values at their defaults.
- * A recipe installed in this account and mode carries its install record
- * in `instantiated`: its own, or the record of a recipe it replaces.
- * Installing again changes nothing, and there is no uninstall.
- * @summary List recipes
+ * Every price list built into Hardcount, with its rates. They change
+ * only with a release.
+ * @summary List price lists
  */
-export const listRecipes = async (params?: ListRecipesParams, options?: RequestInit): Promise<ListRecipes200> => {
+export const listPriceLists = async (params?: ListPriceListsParams, options?: RequestInit): Promise<ListPriceLists200> => {
 
-  return orvalClient<ListRecipes200>(getListRecipesUrl(params),
+  return orvalClient<ListPriceLists200>(getListPriceListsUrl(params),
   {
     ...options,
     method: 'GET'
@@ -11360,69 +11351,69 @@ export const listRecipes = async (params?: ListRecipesParams, options?: RequestI
 
 
 
-export const getListRecipesQueryKey = (params?: ListRecipesParams,) => {
+export const getListPriceListsQueryKey = (params?: ListPriceListsParams,) => {
     return [
-    `/v1/recipes`, ...(params ? [params] : [])
+    `/v1/price-lists`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListRecipesQueryOptions = <TData = Awaited<ReturnType<typeof listRecipes>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(params?: ListRecipesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+export const getListPriceListsQueryOptions = <TData = Awaited<ReturnType<typeof listPriceLists>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(params?: ListPriceListsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListRecipesQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getListPriceListsQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listRecipes>>> = () => listRecipes(params, requestOptions);
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listPriceLists>>> = () => listPriceLists(params, requestOptions);
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type ListRecipesQueryResult = NonNullable<Awaited<ReturnType<typeof listRecipes>>>
-export type ListRecipesQueryError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse
+export type ListPriceListsQueryResult = NonNullable<Awaited<ReturnType<typeof listPriceLists>>>
+export type ListPriceListsQueryError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse
 
 
-export function useListRecipes<TData = Awaited<ReturnType<typeof listRecipes>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params: undefined |  ListRecipesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData>> & Pick<
+export function useListPriceLists<TData = Awaited<ReturnType<typeof listPriceLists>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
+ params: undefined |  ListPriceListsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listRecipes>>,
+          Awaited<ReturnType<typeof listPriceLists>>,
           TError,
-          Awaited<ReturnType<typeof listRecipes>>
+          Awaited<ReturnType<typeof listPriceLists>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListRecipes<TData = Awaited<ReturnType<typeof listRecipes>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData>> & Pick<
+export function useListPriceLists<TData = Awaited<ReturnType<typeof listPriceLists>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
+ params?: ListPriceListsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listRecipes>>,
+          Awaited<ReturnType<typeof listPriceLists>>,
           TError,
-          Awaited<ReturnType<typeof listRecipes>>
+          Awaited<ReturnType<typeof listPriceLists>>
         > , 'initialData'
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListRecipes<TData = Awaited<ReturnType<typeof listRecipes>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+export function useListPriceLists<TData = Awaited<ReturnType<typeof listPriceLists>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
+ params?: ListPriceListsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary List recipes
+ * @summary List price lists
  */
 
-export function useListRecipes<TData = Awaited<ReturnType<typeof listRecipes>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipes>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+export function useListPriceLists<TData = Awaited<ReturnType<typeof listPriceLists>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
+ params?: ListPriceListsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPriceLists>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListRecipesQueryOptions(params,options)
+  const queryOptions = getListPriceListsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -11435,243 +11426,45 @@ export function useListRecipes<TData = Awaited<ReturnType<typeof listRecipes>>, 
 
 
 
-export const getListRecipeInstancesUrl = (params?: ListRecipeInstancesParams,) => {
-  const normalizedParams = new URLSearchParams();
+export const getCreatePlanFromPriceListUrl = (key: string,) => {
 
-  Object.entries(params || {}).forEach(([key, value]) => {
 
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
 
-  const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/v1/recipes/instances?${stringifiedParams}` : `/v1/recipes/instances`
+  return `/v1/price-lists/${key}/plans`
 }
 
 /**
- * The install records of the recipes installed in this account and mode,
- * one per recipe. A record keeps the key it was installed under, also
- * when that recipe was replaced or no longer ships.
- * @summary List installed recipes
+ * Makes a plan with the list's prices, at your markup, for the
+ * providers you name. Make as many as you need: a second tier, or a
+ * plan for one customer on a negotiated rate. In one transaction it:
+ *
+ * - uses your meter with the list's `event_name`, or creates it. Other
+ *   plans with prices on that meter do not change;
+ * - creates the plan with the list's prices;
+ * - saves the list's rates, without the markup, as your provider
+ *   costs. A cost you set at a rate of your own is left alone;
+ * - writes one audit row, which names all of these. With
+ *   `default_for_new_customers`, the plan that had the role gets a row
+ *   too.
+ *
+ * The plan then follows the list. When a later release changes the
+ * list, `POST /v1/plans/{id}/update-prices/preview` shows what an
+ * update would change.
+ *
+ * A repeat without an `Idempotency-Key` is refused, because the plan
+ * `code` is taken.
+ * @summary Make a plan from a price list
  */
-export const listRecipeInstances = async (params?: ListRecipeInstancesParams, options?: RequestInit): Promise<ListRecipeInstances200> => {
+export const createPlanFromPriceList = async (key: string,
+    createPlanFromPriceListBody: CreatePlanFromPriceListBody, options?: RequestInit): Promise<PlanDetail> => {
 
-  return orvalClient<ListRecipeInstances200>(getListRecipeInstancesUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListRecipeInstancesQueryKey = (params?: ListRecipeInstancesParams,) => {
-    return [
-    `/v1/recipes/instances`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getListRecipeInstancesQueryOptions = <TData = Awaited<ReturnType<typeof listRecipeInstances>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(params?: ListRecipeInstancesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getListRecipeInstancesQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listRecipeInstances>>> = () => listRecipeInstances(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ListRecipeInstancesQueryResult = NonNullable<Awaited<ReturnType<typeof listRecipeInstances>>>
-export type ListRecipeInstancesQueryError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse
-
-
-export function useListRecipeInstances<TData = Awaited<ReturnType<typeof listRecipeInstances>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params: undefined |  ListRecipeInstancesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listRecipeInstances>>,
-          TError,
-          Awaited<ReturnType<typeof listRecipeInstances>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListRecipeInstances<TData = Awaited<ReturnType<typeof listRecipeInstances>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipeInstancesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listRecipeInstances>>,
-          TError,
-          Awaited<ReturnType<typeof listRecipeInstances>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListRecipeInstances<TData = Awaited<ReturnType<typeof listRecipeInstances>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipeInstancesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List installed recipes
- */
-
-export function useListRecipeInstances<TData = Awaited<ReturnType<typeof listRecipeInstances>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse | RateLimitedResponse>(
- params?: ListRecipeInstancesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecipeInstances>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getListRecipeInstancesQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetRecipeUrl = (key: string,) => {
-
-
-
-
-  return `/v1/recipes/${key}`
-}
-
-/**
- * One recipe, with its values at their defaults. It does not say whether
- * the recipe is installed: the list does.
- * @summary Get a recipe
- */
-export const getRecipe = async (key: string, options?: RequestInit): Promise<RecipeDetail> => {
-
-  return orvalClient<RecipeDetail>(getGetRecipeUrl(key),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetRecipeQueryKey = (key: string,) => {
-    return [
-    `/v1/recipes/${key}`
-    ] as const;
-    }
-
-
-export const getGetRecipeQueryOptions = <TData = Awaited<ReturnType<typeof getRecipe>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetRecipeQueryKey(key);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRecipe>>> = () => getRecipe(key, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: key !== null && key !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetRecipeQueryResult = NonNullable<Awaited<ReturnType<typeof getRecipe>>>
-export type GetRecipeQueryError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse
-
-
-export function useGetRecipe<TData = Awaited<ReturnType<typeof getRecipe>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- key: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRecipe>>,
-          TError,
-          Awaited<ReturnType<typeof getRecipe>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetRecipe<TData = Awaited<ReturnType<typeof getRecipe>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRecipe>>,
-          TError,
-          Awaited<ReturnType<typeof getRecipe>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetRecipe<TData = Awaited<ReturnType<typeof getRecipe>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get a recipe
- */
-
-export function useGetRecipe<TData = Awaited<ReturnType<typeof getRecipe>>, TError = UnauthorizedResponse | ForbiddenResponse | Error | RateLimitedResponse>(
- key: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecipe>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetRecipeQueryOptions(key,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getPreviewRecipeUrl = (key: string,) => {
-
-
-
-
-  return `/v1/recipes/${key}/preview`
-}
-
-/**
- * Shows what installing the recipe with your overrides would create: its
- * meters and plans with their prices. Nothing is written, and nothing
- * goes to the audit log. The body is optional.
- * @summary Preview a recipe
- */
-export const previewRecipe = async (key: string,
-    previewRecipeBody?: PreviewRecipeBody, options?: RequestInit): Promise<RecipePreviewResult> => {
-
-  return orvalClient<RecipePreviewResult>(getPreviewRecipeUrl(key),
+  return orvalClient<PlanDetail>(getCreatePlanFromPriceListUrl(key),
   {
     ...options,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(previewRecipeBody)
+    body: JSON.stringify(createPlanFromPriceListBody)
   }
 );}
 
@@ -11679,11 +11472,11 @@ export const previewRecipe = async (key: string,
 
 
 
-export const getPreviewRecipeMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewRecipe>>, TError,{key: string;data?: PreviewRecipeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof previewRecipe>>, TError,{key: string;data?: PreviewRecipeBody}, TContext> => {
+export const getCreatePlanFromPriceListMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPlanFromPriceList>>, TError,{key: string;data: CreatePlanFromPriceListBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+): UseMutationOptions<Awaited<ReturnType<typeof createPlanFromPriceList>>, TError,{key: string;data: CreatePlanFromPriceListBody}, TContext> => {
 
-const mutationKey = ['previewRecipe'];
+const mutationKey = ['createPlanFromPriceList'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -11693,10 +11486,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewRecipe>>, {key: string;data?: PreviewRecipeBody}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createPlanFromPriceList>>, {key: string;data: CreatePlanFromPriceListBody}> = (props) => {
           const {key,data} = props ?? {};
 
-          return  previewRecipe(key,data,requestOptions)
+          return  createPlanFromPriceList(key,data,requestOptions)
         }
 
 
@@ -11706,202 +11499,22 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type PreviewRecipeMutationResult = NonNullable<Awaited<ReturnType<typeof previewRecipe>>>
-    export type PreviewRecipeMutationBody = PreviewRecipeBody | undefined
-    export type PreviewRecipeMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
+    export type CreatePlanFromPriceListMutationResult = NonNullable<Awaited<ReturnType<typeof createPlanFromPriceList>>>
+    export type CreatePlanFromPriceListMutationBody = CreatePlanFromPriceListBody
+    export type CreatePlanFromPriceListMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
 
     /**
- * @summary Preview a recipe
+ * @summary Make a plan from a price list
  */
-export const usePreviewRecipe = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewRecipe>>, TError,{key: string;data?: PreviewRecipeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
+export const useCreatePlanFromPriceList = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createPlanFromPriceList>>, TError,{key: string;data: CreatePlanFromPriceListBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof previewRecipe>>,
+        Awaited<ReturnType<typeof createPlanFromPriceList>>,
         TError,
-        {key: string;data?: PreviewRecipeBody},
+        {key: string;data: CreatePlanFromPriceListBody},
         TContext
       > => {
-      return useMutation(getPreviewRecipeMutationOptions(options), queryClient);
-    }
-
-export const getInstantiateRecipeUrl = (key: string,) => {
-
-
-
-
-  return `/v1/recipes/${key}/instantiate`
-}
-
-/**
- * Installs the recipe in one transaction: it creates the recipe's
- * meters, reusing a meter that has the same `event_name`, then a new plan with the recipe's prices, then the
- * install record. With `providers`, the plan gets only those
- * providers' prices. If a step fails, nothing is installed. It creates
- * nothing else: no webhook endpoint. Reusing a
- * meter that other plans price changes none of their prices. When the
- * plan's code is taken, the new plan gets the first free code with `_2`,
- * `_3` and so on added.
- *
- * Installing a recipe that is already installed in this account and mode,
- * or one that replaces a recipe installed there, returns the existing
- * record with 201 and creates nothing. Two installs
- * that run at the same time can conflict: the second gets a 409 and
- * installs nothing. A retry returns the first install, or, for another
- * recipe, reuses the meter it made. An install is written to the audit
- * log; a repeat that installs nothing is not. The body is optional.
- *
- * An install also saves your provider costs for the providers taken:
- * the list's rates without the markup, as
- * `POST /v1/plans/{id}/update-prices/preview` describes. A cost you
- * already have is left alone.
- * @summary Install a recipe
- */
-export const instantiateRecipe = async (key: string,
-    instantiateRecipeBody?: InstantiateRecipeBody, options?: RequestInit): Promise<RecipeInstance> => {
-
-  return orvalClient<RecipeInstance>(getInstantiateRecipeUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(instantiateRecipeBody)
-  }
-);}
-
-
-
-
-
-export const getInstantiateRecipeMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof instantiateRecipe>>, TError,{key: string;data?: InstantiateRecipeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof instantiateRecipe>>, TError,{key: string;data?: InstantiateRecipeBody}, TContext> => {
-
-const mutationKey = ['instantiateRecipe'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof instantiateRecipe>>, {key: string;data?: InstantiateRecipeBody}> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  instantiateRecipe(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type InstantiateRecipeMutationResult = NonNullable<Awaited<ReturnType<typeof instantiateRecipe>>>
-    export type InstantiateRecipeMutationBody = InstantiateRecipeBody | undefined
-    export type InstantiateRecipeMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Install a recipe
- */
-export const useInstantiateRecipe = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof instantiateRecipe>>, TError,{key: string;data?: InstantiateRecipeBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof instantiateRecipe>>,
-        TError,
-        {key: string;data?: InstantiateRecipeBody},
-        TContext
-      > => {
-      return useMutation(getInstantiateRecipeMutationOptions(options), queryClient);
-    }
-
-export const getCreateRecipePlanUrl = (key: string,) => {
-
-
-
-
-  return `/v1/recipes/${key}/plans`
-}
-
-/**
- * Makes one more plan from the list, with its own name, code,
- * currency, markup and providers: for a second tier, or for one
- * customer on a negotiated rate. It takes the same choices as an
- * install, in one transaction: it reuses the list's meters or creates
- * them, creates the plan with the list's prices at the markup, and
- * saves your provider costs as an install does. It writes no install
- * record, so it works whether or not the list is installed.
- *
- * The plan follows the list as an installed plan does:
- * `POST /v1/plans/{id}/update-prices/preview` previews it, and right
- * after it is made that preview is up to date.
- *
- * Unlike an install, a `plan_code` another plan holds is refused, not
- * changed, and nothing is made. Leave `plan_code` out only when no
- * plan holds the list's default code.
- * @summary Make another plan from a price list
- */
-export const createRecipePlan = async (key: string,
-    createRecipePlanBody: CreateRecipePlanBody, options?: RequestInit): Promise<PlanDetail> => {
-
-  return orvalClient<PlanDetail>(getCreateRecipePlanUrl(key),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(createRecipePlanBody)
-  }
-);}
-
-
-
-
-
-export const getCreateRecipePlanMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext> => {
-
-const mutationKey = ['createRecipePlan'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createRecipePlan>>, {key: string;data: CreateRecipePlanBody}> = (props) => {
-          const {key,data} = props ?? {};
-
-          return  createRecipePlan(key,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type CreateRecipePlanMutationResult = NonNullable<Awaited<ReturnType<typeof createRecipePlan>>>
-    export type CreateRecipePlanMutationBody = CreateRecipePlanBody
-    export type CreateRecipePlanMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Make another plan from a price list
- */
-export const useCreateRecipePlan = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRecipePlan>>, TError,{key: string;data: CreateRecipePlanBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof createRecipePlan>>,
-        TError,
-        {key: string;data: CreateRecipePlanBody},
-        TContext
-      > => {
-      return useMutation(getCreateRecipePlanMutationOptions(options), queryClient);
+      return useMutation(getCreatePlanFromPriceListMutationOptions(options), queryClient);
     }
 
 export const getExportCustomersCsvUrl = (params?: ExportCustomersCsvParams,) => {

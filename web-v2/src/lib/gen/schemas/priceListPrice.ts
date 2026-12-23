@@ -11,20 +11,20 @@
  *
  * OpenAPI spec version: 2026-04-07
  */
+import type { PriceListPriceDimensionMatch } from './priceListPriceDimensionMatch';
 import type { PriceShape } from './priceShape';
-import type { RecipePriceDimensionMatch } from './recipePriceDimensionMatch';
 
 /**
- * One usage price of a recipe plan. It takes the plan's currency.
+ * One rate of a price list, in US cents, without a markup.
  */
-export type RecipePrice = PriceShape & {
-  /** The `event_name` of the recipe meter the price is on. */
+export type PriceListPrice = PriceShape & {
+  /** The `event_name` of the list's meter the price is on. */
   meter: string;
-  /** The provider whose list rate the price is, one of the recipe's `providers`. */
+  /** The provider whose list rate the price is, one of the list's `providers`. */
   provider: string;
   /**
      * The labels an event must carry for the price to take it. `{}`
      * takes every event of the meter.
      */
-  dimension_match: RecipePriceDimensionMatch;
+  dimension_match: PriceListPriceDimensionMatch;
 };

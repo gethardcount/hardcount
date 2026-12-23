@@ -51,10 +51,10 @@ test('a key Stripe refused, or no answer yet, does not connect Stripe', () => {
   assert.equal(setupSteps({ ...NONE, stripe: undefined })[0].done, false)
 })
 
-test('prices offer a recipe or your own, each on its Pricing tab', () => {
+test('prices offer a price list or your own, each on its Pricing tab', () => {
   const prices = setupSteps(NONE).find(s => s.key === 'prices')!
   assert.deepEqual(prices.actions, [
-    { label: 'Start from a recipe', to: '/pricing?tab=recipes' },
+    { label: 'Start from a price list', to: '/pricing?tab=price-lists' },
     { label: 'Set them yourself', to: '/pricing' },
   ])
   const costs = setupSteps(NONE).find(s => s.key === 'costs')!

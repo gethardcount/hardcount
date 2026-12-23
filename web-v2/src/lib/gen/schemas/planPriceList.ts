@@ -14,16 +14,12 @@
 
 /**
  * The price list a plan follows: the list and version it last took,
- * at what markup, for which providers. Installing a recipe sets it,
- * and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
+ * at what markup, for which providers. Making the plan from the list
+ * sets it, and `POST /v1/plans/{id}/update-prices` updates it. A plan no list
  * made has no `price_list`.
  */
 export interface PlanPriceList {
-  /**
-     * The list's key, such as `ai_models`. A plan made before
-     * `ai_models` and not updated since names the list it was made
-     * from, such as `anthropic_style`.
-     */
+  /** The list's key, such as `ai_models`. */
   key: string;
   /** The list's version the plan last took. */
   version: string;

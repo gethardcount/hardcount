@@ -69,8 +69,8 @@ func (s *Service) emit(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
 	return s.auditLogger.LogInTx(ctx, tx, e)
 }
 
-// CreateMeterTx is CreateMeter on the caller's transaction (the recipe
-// install), with the same checks.
+// CreateMeterTx is CreateMeter on the caller's transaction (a plan
+// made from a price list), with the same checks.
 func (s *Service) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
 	checked, err := meterFromInput(CreateMeterInput{EventName: m.EventName, Name: m.Name, Unit: m.Unit})
 	if err != nil {
@@ -168,8 +168,8 @@ func (s *Service) GetMeterByEventName(ctx context.Context, tenantID, eventName s
 	return s.store.GetMeterByEventName(ctx, tenantID, eventName)
 }
 
-// GetMeterByEventNameTx reads the meter on tx (the recipe install's adoption
-// read).
+// GetMeterByEventNameTx reads the meter on tx, for a plan made from a price
+// list.
 func (s *Service) GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error) {
 	return s.store.GetMeterByEventNameTx(ctx, tx, eventName)
 }
@@ -302,12 +302,6 @@ func (s *Service) PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bo
 // each with its latest version, on the caller's transaction.
 func (s *Service) LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error) {
 	return s.store.LatestPricesTx(ctx, tx, planID)
-}
-
-// PlanCodesTx returns the codes of the plans the caller's transaction sees
-// (TxTenant): one tenant's, in one mode.
-func (s *Service) PlanCodesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	return s.store.PlanCodesTx(ctx, tx)
 }
 
 // ListPlansPage is one page of the plans, and how many there are.

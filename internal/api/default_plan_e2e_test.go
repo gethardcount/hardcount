@@ -87,7 +87,7 @@ func TestCustomerCreate_StartsOnAPlan(t *testing.T) {
 
 // The default role moves with one write: giving it to a plan takes it from
 // the plan that had it, and each plan gets an audit line. An archived plan
-// can neither hold it nor take it. Installing a recipe can give it too.
+// can neither hold it nor take it. A plan made from a price list can take it too.
 func TestDefaultPlan_RoleMoves(t *testing.T) {
 	r := newLagRigBare(t, 0)
 	at := lagP0.Add(time.Hour)
@@ -111,21 +111,21 @@ func TestDefaultPlan_RoleMoves(t *testing.T) {
 	r.must(http.MethodPatch, "/v1/plans/"+r.planC, at, map[string]any{"status": "archived"}, http.StatusOK)
 	setDefault(r.planC, true, http.StatusConflict)
 
-	inst := r.must(http.MethodPost, "/v1/recipes/ai_models/instantiate", at, map[string]any{"default_for_new_customers": true}, http.StatusCreated)
-	recipePlan := inst["created_objects"].(map[string]any)["plan_ids"].([]any)[0].(string)
-	if p := r.must(http.MethodGet, "/v1/plans/"+recipePlan, at, nil, http.StatusOK); p["default_for_new_customers"] != true {
-		t.Errorf("recipe plan installed with the flag: default_for_new_customers %v, want true", p["default_for_new_customers"])
+	made := r.must(http.MethodPost, "/v1/price-lists/ai_models/plans", at, map[string]any{"name": "AI API", "code": "ai_api_pro", "default_for_new_customers": true}, http.StatusCreated)
+	listPlan := made["id"].(string)
+	if p := r.must(http.MethodGet, "/v1/plans/"+listPlan, at, nil, http.StatusOK); made["default_for_new_customers"] != true || p["default_for_new_customers"] != true {
+		t.Errorf("list plan made with the flag: default_for_new_customers %v, want true", p["default_for_new_customers"])
 	}
 	if b := r.must(http.MethodGet, "/v1/plans/"+r.planB, at, nil, http.StatusOK); b["default_for_new_customers"] != false {
-		t.Errorf("B after the recipe took the role: default_for_new_customers %v, want false", b["default_for_new_customers"])
+		t.Errorf("B after the list plan took the role: default_for_new_customers %v, want false", b["default_for_new_customers"])
 	}
 	if n := flowCount(t, r.db, `SELECT count(*) FROM audit_log WHERE resource_type = 'plan' AND resource_id = $1
-		AND metadata->>'default_moved_to' = $2`, r.planB, recipePlan); n != 1 {
-		t.Errorf("audit lines saying B lost the role to the recipe's plan: %d, want 1", n)
+		AND metadata->>'default_moved_to' = $2`, r.planB, listPlan); n != 1 {
+		t.Errorf("audit lines saying B lost the role to the list plan: %d, want 1", n)
 	}
 
 	// false leaves the mode with no default: a new customer starts with none.
-	setDefault(recipePlan, false, http.StatusOK)
+	setDefault(listPlan, false, http.StatusOK)
 	if c := r.must(http.MethodPost, "/v1/customers", at, map[string]any{"external_id": "c2", "display_name": "C2"}, http.StatusCreated); c["plan_id"] != nil {
 		t.Errorf("create with no default plan: plan_id %v, want null", c["plan_id"])
 	}

@@ -71,6 +71,46 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+### Recipes are now price lists
+
+What the API and the dashboard called a recipe is now a price list, and you
+make plans from it. Nothing is installed any more: the first plan and the
+tenth are the same call. These steps matter only if your code calls
+`/v1/recipes`. Every route under it now answers `404`.
+
+| Before | Now |
+|---|---|
+| `GET /v1/recipes`, `GET /v1/recipes/{key}` | `GET /v1/price-lists` |
+| `POST /v1/recipes/{key}/instantiate`, `POST /v1/recipes/{key}/plans` | `POST /v1/price-lists/{key}/plans` |
+| `POST /v1/recipes/{key}/preview` | None. The list has every rate; make the plan and read it. |
+| `GET /v1/recipes/instances` | `GET /v1/plans/{id}`: `price_list` names the list a plan was made from. No route lists them all: read each plan of `GET /v1/plans`. |
+
+- **The choices are top-level fields.** `overrides.plan_name` is `name`,
+  `overrides.plan_code` is `code`, and `currency` and `markup_percent` move
+  up beside `providers` and `default_for_new_customers`. `name` and `code`
+  are now required, and `overrides` is an unknown field (`422`). If you sent
+  neither, you got `AI API` and `ai_api_pro`: send your own.
+- **The answer is the plan,** as `GET /v1/plans/{id}` gives it, not an install
+  record.
+- **A repeat is refused.** `instantiate` returned the first install again.
+  Now a code another plan has answers `409` `already_exists`, and nothing is
+  made. To send a call twice safely, use an
+  [`Idempotency-Key`](api/idempotency.md).
+- **An empty `providers` is refused** with `422`. `instantiate` took it as
+  every provider: leave the field out for that.
+- **`GET /v1/price-lists` has the prices at the top level:** `prices`, not
+  `plans[0].prices`. `overridable`, `replaces`, `creates` and `instantiated`
+  are gone.
+
+The upgrade (migration 00324) changes no plan, price or cost. It deletes the
+install records, whose plans keep their own record of the list. A plan made
+from `anthropic_style` or `openai_style` now names `ai_models` as its list,
+with the version it was made at, until you
+[update it](ai-pricing.md#update-a-plan-from-the-list). In the audit log, a
+plan made from a list is a row on the plan, whose metadata has `price_list`
+and `price_list_version` where it had `recipe_key` and `recipe_version`.
+Rows of old installs stay.
+
 ### Updating a plan from its price list
 
 These matter only if your code calls these routes or reads their audit rows.
@@ -86,10 +126,9 @@ These matter only if your code calls these routes or reads their audit rows.
   is made. The change can be yours, or come from another request that makes
   or updates a plan from the list. Send the request again: a cost you set at
   a rate of your own is left alone. Before, the plan was made without the
-  cost you saved. This holds for `POST /v1/recipes/{key}/plans` and
-  `POST /v1/recipes/{key}/instantiate`.
+  cost you saved.
 - **`marked_price_ids` and `marked_provider_cost_ids` are gone** from the
-  audit rows. The row of a new plan or an install lists those costs in
+  audit rows. The row of a new plan lists those costs in
   `provider_cost_ids`. The row of an update does not name a price or cost
   whose rate did not change. Recording a cost as the list's now moves its
   `updated_at`.
@@ -772,7 +811,7 @@ hand:
 
 Some OpenAI names are no longer priced as the model their name starts
 with. They have no price in the list, and none until you add one
-([how](ai-pricing.md#price-a-model-a-recipe-does-not-cover)):
+([how](ai-pricing.md#price-a-model-the-list-does-not-cover)):
 
 - **Names that were billed at the wrong rate,** such as `gpt-5-pro`
   (billed as `gpt-5`), `gpt-5.5-cyber`, and the
@@ -1161,6 +1200,9 @@ Any other cost you saved is left alone, and the preview lists it as
 yours. A plan's price at exactly the list's rate counts the same way.
 
 ### Migration 00288: one recipe for Anthropic and OpenAI
+
+This describes the release that made the change. In a later one, recipes
+[are price lists](#recipes-are-now-price-lists).
 
 The recipes `anthropic_style` and `openai_style` are now one, `ai_models`,
 with a block of prices for each provider. When you apply it, you choose

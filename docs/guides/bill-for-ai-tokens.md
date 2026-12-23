@@ -12,7 +12,7 @@ Using a LiteLLM proxy? It sends the events for you: follow
 
 | Word | Meaning |
 |---|---|
-| Recipe | A ready-made pricing setup that one API call creates: a meter, a plan and its prices. |
+| Price list | The rates of AI models, built into Hardcount, by provider. One API call makes a plan from it. |
 | `token_type` | The kind of token: `input`, `output`, `cache_read`, `cache_write_5m` or `cache_write_1h`. Each has its own price. |
 | Cache read and cache write | Prompt caching: tokens the provider reads from its cache cost less than input, and tokens it writes to the cache cost more. |
 
@@ -25,26 +25,32 @@ also create a customer and its subscription (see the end of step 1 below).
 This guide uses the `CUSTOMER_REF` (the customer's external ID) and
 `CUSTOMER_ID` they set.
 
-## 1. Load ready-made prices
+## 1. Make a plan with ready-made prices
 
-Apply the `ai_models` recipe with your provider's prices. `anthropic`
+Make a plan from the built-in price list, `ai_models`, with your provider's prices. `anthropic`
 prices every Claude model; `openai` prices the GPT, o-series and embedding
 models. Name yours in `providers`, or leave it out for both.
 
+If you did the first invoice page, your customer is already on a plan with
+Anthropic's prices, "Claude API". To use it, go on to step 2.
+
 ```bash
-PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/recipes/ai_models/instantiate" \
+PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
   -H "Authorization: Bearer $HARDCOUNT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"providers": ["anthropic"]}' | jq -r '.created_objects.plan_ids[0]')
+  -d '{"name": "AI tokens", "code": "ai_tokens", "providers": ["anthropic"]}' | jq -r '.id')
 echo "$PLAN_ID"
 ```
 
 **You see:** the plan ID, such as `hc_pln_…`.
 
-The recipe creates a `tokens` meter, if you have none, and a monthly plan
-named "AI API". The plan has one price for each model and kind of token, at the provider's list prices, plus your markup if you send `markup_percent`. Applying it again returns the
-same setup. The models, and how to set the plan's name, currency and markup:
-[Ready-made recipes](../ai-pricing.md#ready-made-recipes).
+The call creates a `tokens` meter, if you have none, and a monthly plan
+named "AI tokens". The plan has one price for each model and kind of token, at
+the provider's list prices, plus your markup if you send `markup_percent`.
+If it prints `null`, the call was refused: run it without the `jq` part to
+see why. A code another plan has is refused, so use another.
+The models, the currency and the markup:
+[Price lists](../ai-pricing.md#price-lists).
 
 A customer must be on the plan before their usage is billed. The [first
 invoice page](../first-invoice.md#steps), steps 2 and 3, creates the
@@ -71,7 +77,7 @@ Providers report their counts differently, so map them with care:
 | OpenAI `usage.prompt_tokens_details.cached_tokens` | `cache_read` | |
 | OpenAI `usage.completion_tokens` | `output` | |
 
-Send the model name exactly as the recipe prices it, such as
+Send the model name exactly as the list has it, such as
 `claude-sonnet-4.5` or `gpt-4o`, not the dated API name.
 
 This shell function sends one event. It needs `CUSTOMER_REF` from the first
@@ -120,7 +126,7 @@ send_tokens call-1 output 1500
 {"quantity":"1500","token_type":"output"}
 ```
 
-`provider` is not used by the recipe's prices, but your margin needs it to
+`provider` is not used by the list's prices, but your margin needs it to
 find your cost ([Margin](../concepts/margin.md)).
 
 ## 3. Claude Haiku 5.5: the prompt-length price
@@ -129,7 +135,7 @@ Claude Haiku 5.5 has two prices. A call whose prompt is over 100,000 tokens
 pays the higher one, for every token of the call, output included. The
 prompt counts input, cache reads and cache writes.
 
-The recipe's Haiku 5.5 prices pick events by one more label,
+The list's Haiku 5.5 prices pick events by one more label,
 `context_tier`. Work it out once per call, and put it on every event of
 that call:
 
@@ -140,7 +146,7 @@ that call:
 For example, a call with 90,000 input tokens and 20,000 cache reads has a
 prompt of 110,000 tokens. All its events, its output too, carry
 `prompt_over_100k`. A Haiku 5.5 event without `context_tier` fits no
-recipe price, so it is not billed.
+price of the list, so it is not billed.
 
 A LiteLLM proxy adds `context_tier` for you.
 
@@ -151,7 +157,7 @@ line, such as "Tokens (claude-sonnet-4.5 · input)". Its quantity is the
 period's total for that kind; the amount is rounded to whole cents once.
 
 Say the customer made 1,000 calls like the one in step 2 in June. With the
-recipe's Claude Sonnet 4.5 prices and no markup:
+list's Claude Sonnet 4.5 prices and no markup:
 
 | Line | Quantity | Price per million | Amount |
 |---|---|---|---|
@@ -165,7 +171,7 @@ tax, before credit. Until the period ends, the preview shows it, as in [first
 invoice](../first-invoice.md#steps) step 5; for a test customer, steps 6
 and 7 issue it now.
 
-## 5. Price a model the recipe does not cover
+## 5. Price a model the list does not cover
 
 Usage of a model with no price is stored and not billed: the event's answer
 carries `billing_status: "no_price"`, and Home's **Usage no price bills**
@@ -174,17 +180,17 @@ card lists it. Add a price for it to the plan with
 each subscriber's next billing period, or from now with
 `"effective": "from_now"`.
 
-Every call: [Price a model a recipe does not
-cover](../ai-pricing.md#price-a-model-a-recipe-does-not-cover).
+Every call: [Price a model the list does not
+cover](../ai-pricing.md#price-a-model-the-list-does-not-cover).
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
-| `meter "tokens" not found` | Step 1 did not run. Apply the recipe. |
+| `meter "tokens" not found` | Step 1 did not run. Make the plan. |
 | `customer "…" not found` | `CUSTOMER_REF` is not a customer's `external_id`. Create the customer first. |
-| `billing_status: "no_price"` on an event | No price takes its `model` and `token_type`. Check the model name against the recipe, or add a price (step 5). |
-| `billing_status: "not_on_plan"` | The customer's plan has no price on the `tokens` meter. Put the customer on the recipe's plan. |
+| `billing_status: "no_price"` on an event | No price takes its `model` and `token_type`. Check the model name against the list, or add a price (step 5). |
+| `billing_status: "not_on_plan"` | The customer's plan has no price on the `tokens` meter. Put the customer on the plan from step 1. |
 | `billing_status: "outside_subscription"` | The customer has no subscription that bills the event's time. |
 
 **Next:** see what the usage cost you: [Margin](../concepts/margin.md).

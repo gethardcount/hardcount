@@ -232,7 +232,7 @@ routes call `respond.ConcurrentChangeAsConflict`:
 |---|---|---|
 | `POST /v1/customers` | Its read of the plan (`FOR KEY SHARE`) waits while a price write, a plan update or an archive holds the plan. | The customer, its audit row and its subscription are one transaction: nothing is saved. |
 | `PATCH /v1/plans/{id}` | Its lock on the plan waits behind a price write. Giving the role also writes the plan that had it. | One transaction, its audit rows included *(since 2026-12-23; before, they were written after it committed)*. |
-| `POST /v1/recipes/{key}/instantiate` | With `default_for_new_customers`, it writes the plan that had the role, which can wait behind a write to that plan. | The install is one transaction, its audit rows included. |
+| `POST /v1/recipes/{key}/instantiate` *(gone since 2026-12-23: [ADR-085](085-recipe-idempotent-apply.md#amendment-2026-12-23-a-plan-from-a-price-list-nothing-is-installed))* | With `default_for_new_customers`, it writes the plan that had the role, which can wait behind a write to that plan. | The install is one transaction, its audit rows included. |
 
 The 2026-11-10 amendment's list of routes that keep the stored `500` named
 "the plan and meter writes". The plan update leaves that list. The meter
@@ -266,7 +266,7 @@ wait.
 
 ## Amendment 2026-12-08 (later): another plan from a price list converts
 
-`POST /v1/recipes/{key}/plans` makes another plan from a list. With
+`POST /v1/recipes/{key}/plans` (since 2026-12-23 `POST /v1/price-lists/{key}/plans`) makes another plan from a list. With
 `default_for_new_customers`, it writes the plan that had the role, as the
 install does, so it calls `respond.ConcurrentChangeAsConflict` too. The
 plan, its prices and record, the costs and its audit rows are one

@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **Breaking for API callers: recipes are now price lists.** `GET /v1/price-lists` and `POST /v1/price-lists/{key}/plans` replace every `/v1/recipes` route, which now answer `404`. Make as many plans from a list as you need; nothing is installed first. The dashboard's tab is **Price lists**, with one button, **New plan**. Your plans do not change ([upgrade notes](docs/upgrades.md#recipes-are-now-price-lists)). ([#2208](https://github.com/gethardcount/hardcount/pull/2208))
 - **Making a plan from the price list answers `409` `concurrent_change` when a provider cost of the list changes while the request runs.** Nothing is made; send it again, and a cost you set at a rate of your own is left alone. Before, the plan was made without the cost you saved ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **Creating a plan or a meter, or changing a plan, fails when its audit row cannot be saved,** as a price change already did. Before, the change was saved with no trace in the audit log. ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **A LiteLLM call is stored once, by its first record.** A second record of the call that splits the prompt differently adds nothing. Before, its cache tokens could be billed twice. A call whose prompt was all cached now also has an `input` event of 0. ([#2204](https://github.com/gethardcount/hardcount/pull/2204))
@@ -344,7 +345,7 @@ This upgrade cannot be done one copy at a time: its migrations drop columns that
 - **Installing `ai_models` saves your provider costs:** the list's rates without the markup, for the providers taken, so the margin report needs no cost typed for direct Anthropic and OpenAI calls. A cost you saved is left alone, unless it is exactly the list's rate.
 - **Home lists usage no price bills,** from the last 30 days: one line per plan, meter and labels, with the quantity, customers, since when and the provider cost. **Add price** opens the plan's price dialog filled in, from now. `GET /v1/usage/unpriced` answers the same list. It starts empty at the upgrade ([why](docs/upgrades.md#migrations-00300-to-00302-usage-keeps-what-hardcount-found)).
 - **The `usage.unpriced` webhook** reports, once an hour, the usage no price bills that arrived since the last event: one event per account and mode, with Home's lines for that usage (at most 100, and 256 KiB) and the totals. It repeats while the usage keeps coming and stops when a price takes it. To silence it for a model you give away, add a price of 0, which puts a $0 line on the invoice ([event](docs/api/webhook-events.md#usageunpriced)).
-- **A recipe takes a markup.** Set `markup_percent` (0 to 1000) and each price the recipe writes is the list price plus that percentage, exact; a price that would need more than 12 decimal places is refused, naming it (`anthropic_style` 14.1.0, `openai_style` 12.1.0) ([how](docs/ai-pricing.md#ready-made-recipes)).
+- **A recipe takes a markup.** Set `markup_percent` (0 to 1000) and each price the recipe writes is the list price plus that percentage, exact; a price that would need more than 12 decimal places is refused, naming it (`anthropic_style` 14.1.0, `openai_style` 12.1.0) ([how](docs/ai-pricing.md#price-lists)).
 
 ### Changed
 

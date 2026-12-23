@@ -79,20 +79,21 @@ curl -sf "$BASE/health" >/dev/null || {
 green "✓ Hardcount is up at ${HARDCOUNT_PUBLIC_URL:-$BASE}"
 
 step "2. Load ready-made prices for Claude tokens (one call)"
-# One recipe = the tokens meter + a per-{model, token_type} price matrix
-# (input / output / cache_read, sub-cent decimal rates) + a monthly plan.
-# Rerun-friendly: apply is idempotent (ADR-085) — a re-run returns the
-# already-installed instance with 2xx, never a 409.
-INST_RAW=$(curl -sS -X POST "$BASE/v1/recipes/ai_models/instantiate" \
-  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{"providers":["anthropic"]}' -w '\n%{http_code}')
-INST_STATUS=$(echo "$INST_RAW" | tail -1)
-INST=$(echo "$INST_RAW" | sed '$d')
-if [ "${INST_STATUS:0:1}" = "2" ]; then
-  PLAN_ID=$(echo "$INST" | jq -r '.created_objects.plan_ids[0]')
-else
-  echo "✗ recipe instantiate → HTTP $INST_STATUS"; echo "$INST" | jq . 2>/dev/null || echo "$INST"; exit 1
-fi
-[ -n "$PLAN_ID" ] && [ "$PLAN_ID" != "null" ] || { echo "✗ no plan found for the recipe"; exit 1; }
+# One call makes the tokens meter, a plan with a price for each model and
+# token type, and the provider costs. On a re-run the code is taken (409),
+# and the demo uses the plan that has it.
+MADE_RAW=$(curl -sS -X POST "$BASE/v1/price-lists/ai_models/plans" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"AI API","code":"ai_api_pro","providers":["anthropic"]}' -w '\n%{http_code}')
+MADE_STATUS=$(echo "$MADE_RAW" | tail -1)
+MADE=$(echo "$MADE_RAW" | sed '$d')
+case "$MADE_STATUS" in
+  201) PLAN_ID=$(echo "$MADE" | jq -r '.id') ;;
+  409) PLAN_ID=$(curl -sS "$BASE/v1/plans?limit=100" -H "Authorization: Bearer $API_KEY" \
+         | jq -r '.data[] | select(.code == "ai_api_pro") | .id') ;;
+  *) echo "✗ make a plan from the price list → HTTP $MADE_STATUS"; echo "$MADE" | jq . 2>/dev/null || echo "$MADE"; exit 1 ;;
+esac
+[ -n "$PLAN_ID" ] && [ "$PLAN_ID" != "null" ] || { echo "✗ no plan with the code ai_api_pro"; echo "$MADE"; exit 1; }
 green "✓ Prices loaded: a tokens meter, a price for each model and token type, and plan $PLAN_ID"
 
 step "3. Create a demo customer on the plan"
@@ -114,7 +115,7 @@ CUST_ID=$(echo "$CUST" | jq -r '.id')
 green "✓ Customer ACME Corp ($CUST_ID), on plan $PLAN_ID from today"
 
 step "4. Save what the AI provider charges you per token"
-# Made-up costs, below the list prices the recipe bills at. Haiku's sit
+# Made-up costs, below the list prices the plan bills at. Haiku's sit
 # closer to its price than Sonnet's, so the two models earn different margins.
 for rate in \
   '{"provider": "anthropic", "model": "claude-sonnet-4.5", "token_type": "input",      "unit_cost_cents": "0.00012"}' \

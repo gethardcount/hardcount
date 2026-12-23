@@ -60,7 +60,7 @@ export function setupSteps(f: SetupFacts): SetupStep[] {
       desc: 'What you charge for each model and token type, on a plan',
       optional: false,
       actions: [
-        { label: 'Start from a recipe', to: '/pricing?tab=recipes' },
+        { label: 'Start from a price list', to: '/pricing?tab=price-lists' },
         { label: 'Set them yourself', to: '/pricing' },
       ],
       done: f.pricedPlan,

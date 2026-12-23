@@ -14,7 +14,7 @@
 import type { LimitParameter } from './limitParameter';
 import type { OffsetParameter } from './offsetParameter';
 
-export type ListRecipeInstancesParams = {
+export type ListPriceListsParams = {
 /**
  * Rows per page, from 1 to 100. Default 50. Any other value, one that
  * is not a whole number, or `limit` sent twice is a 422 with
