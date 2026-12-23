@@ -152,11 +152,11 @@ func TestDecideStripeRefund(t *testing.T) {
 			if tc.firstSeen != nil {
 				firstSeen = tc.firstSeen(snap)
 			}
-			got, err := decideStripeRefund(inv, snap, firstSeen, tc.existing, 0, tc.unread)
+			room, err := documentsRoom(inv, tc.existing, 0)
 			if err != nil {
-				t.Fatalf("decide: %v", err)
+				t.Fatal(err)
 			}
-			if got != tc.want {
+			if got := decideStripeRefund(inv, snap, firstSeen, tc.existing, room, tc.unread); got != tc.want {
 				t.Errorf("decide = %+v, want %+v", got, tc.want)
 			}
 		})

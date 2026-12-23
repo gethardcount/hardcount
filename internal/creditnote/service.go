@@ -672,8 +672,8 @@ func unusedCredit(g domain.TopupGrant, spendableCents, unbilledCents int64) int6
 // after an hour, and only Retry refund sends it. A job retries a failed tax
 // reversal (RetryPendingCreditNoteTaxReversal).
 //
-// It takes back the unused credit, but no more than the payment's room pays
-// for (creditToTakeBack). The usage not invoiced yet is read before the
+// It refunds what the credit cost, but no more than the payment has left to
+// return (creditToTakeBack). The usage not invoiced yet is read before the
 // transaction. The grant, the spendable balance and whether an issued
 // invoice is still to draw on the grant (TopupGrant.PendingDrawInvoice) are read
 // under the customer's credit lock. The cash goes to one place, all of it to
@@ -905,7 +905,7 @@ func (s *Service) PreviewUnusedCreditRefund(ctx context.Context, tenantID string
 	if plan.haveRoom {
 		p.AlreadyReturnedCents = inv.TotalAmountCents - plan.room
 		// cash is 0 when the refund refused before working out the cash.
-		p.TakesAll = plan.cash > 0 && usesUpRoom(plan.cash, plan.room)
+		p.TakesAll = plan.cash > 0 && plan.cash == plan.room
 	}
 	// A refund to the card is refused while Stripe is not connected, as the
 	// refund refuses it. Asked once the transaction has ended,
@@ -957,12 +957,14 @@ func (s *Service) unusedCreditRefundMayRunTx(ctx context.Context, tx *sql.Tx, te
 }
 
 // creditToTakeBack works out the credit an unused credit refund takes back
-// and the cash it refunds. It takes the credit asked for, or with
-// all_unused_credit the most it can: the smaller of the unused credit and the
-// credit that room pays for. room is the cash the payment has left to return
-// (documentsRoom). A note that returns the last of room takes all the unused
-// credit (topupHold.takes), so a credit_cents that would take more than it
-// asked for is refused, and the operator sends all_unused_credit instead.
+// and the cash it refunds. The credit is what was asked for, or with
+// all_unused_credit all the unused credit. The cash is what that credit cost,
+// but no more than room, the cash the payment has left to return
+// (documentsRoom).
+//
+// A refund that returns all of room must take all the unused credit, so no
+// credit outlives a payment returned in full. A smaller credit_cents is then
+// refused, and the operator sends all_unused_credit instead.
 func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64, currency string) (credit, cash int64, err error) {
 	amount := func(cents int64) string { return moneyText(cents, currency) }
 	if room <= 0 {
@@ -971,22 +973,16 @@ func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64,
 	if hold.unused <= 0 {
 		return 0, 0, errs.InvalidState("This top-up has no unused credit: it is used, expired or already refunded.")
 	}
-	most := min(hold.unused, hold.creditFor(room))
 	credit = input.CreditCents
 	if input.AllUnusedCredit {
-		credit = most
+		credit = hold.unused
 	}
-	switch {
-	case credit > hold.unused:
+	if credit > hold.unused {
 		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
 			"Only %s of the %s of credit asked for is unused (usage not invoiced yet counts as used), refundable for %s; ask for that much or less.",
-			amount(hold.unused), amount(credit), amount(hold.cashFor(most))))
-	case credit > most:
-		return 0, 0, errs.Invalid("credit_cents", fmt.Sprintf(
-			"This payment has %s left to return after the money that already went back, which pays for %s of credit; ask for that much or less.",
-			amount(hold.cashFor(most)), amount(most)))
+			amount(hold.unused), amount(credit), amount(min(hold.cashFor(hold.unused), room))))
 	}
-	cash = hold.cashFor(credit)
+	cash = min(hold.cashFor(credit), room)
 	if cash == 0 {
 		// Refuse credit worth less than a cent at the price paid: a note with
 		// a zero total would take the credit for nothing. Asking for more
@@ -994,14 +990,13 @@ func creditToTakeBack(input UnusedCreditRefundInput, hold topupHold, room int64,
 		// (topupNoteCash).
 		return 0, 0, errs.Invalid("credit_cents", "That much credit refunds less than one cent at the price paid; refund more credit at once.")
 	}
-	taken := hold.takes(credit, cash, room)
-	if !input.AllUnusedCredit && taken > credit {
+	if cash == room && credit < hold.unused {
 		// The figures go with the refusal, so the preview can answer
 		// takes_all and the cash (refund_cents) all_unused_credit would refund.
-		return taken, cash, errs.Invalid("credit_cents", fmt.Sprintf(
-			"This refund returns the last of the payment, so it takes all %s of unused credit; send all_unused_credit.", amount(taken)))
+		return hold.unused, cash, errs.Invalid("credit_cents", fmt.Sprintf(
+			"This refund returns the last of the payment, so it takes all %s of unused credit; send all_unused_credit.", amount(hold.unused)))
 	}
-	return taken, cash, nil
+	return credit, cash, nil
 }
 
 // failedCardRefunds names the notes whose card refund failed and still

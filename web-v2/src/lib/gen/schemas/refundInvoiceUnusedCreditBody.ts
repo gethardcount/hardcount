@@ -18,11 +18,10 @@
 export type RefundInvoiceUnusedCreditBody = {
   /**
      * The unused credit to refund, in the currency's minor unit
-     * (cents for USD), from 1 to the unused credit, and no more
-     * than the cash the payment has left to return pays for.
-     * Above either is a 422 that names the figure. An amount
-     * whose cash returns the last of the payment is a 422
-     * asking for `all_unused_credit`.
+     * (cents for USD), from 1 to the unused credit. Above it is a
+     * 422 that names the figure. A smaller amount whose cash
+     * would return the last of the payment is a 422 asking for
+     * `all_unused_credit`.
      */
   credit_cents?: number;
   /** Refund all the unused credit at the moment the refund runs, so credit the customer spends meanwhile is not counted. */

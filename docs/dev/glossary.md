@@ -93,4 +93,5 @@ them to use Hardcount.
   Stripe that no note holds, already returned (`documentsRoom`).
 - **take back (credit)**: What a credit note on a paid top-up does to the
   unused credit the returned money paid for: the credit leaves the
-  customer's balance on the note's transaction (`topupHold.takes`).
+  customer's balance on the note's transaction (`creditToTakeBack`, or `topupHold.takesBackFor` for money returned outside
+  Hardcount).

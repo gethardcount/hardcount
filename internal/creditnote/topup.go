@@ -104,28 +104,15 @@ func (h topupHold) creditFor(cash int64) int64 {
 	return lo
 }
 
-// takes is the credit a note of total takes back when it would take r and
-// the payment's documents allow room: a note that uses up what they allow
-// takes all the unused credit, whatever the price says, so no credit
-// outlives a payment returned in full.
-func (h topupHold) takes(r, total, room int64) int64 {
-	if usesUpRoom(total, room) {
+// takesBackFor is the credit a note for money returned outside Hardcount
+// takes back: what amount buys at the price paid, but no more than is unused.
+// An amount that uses up room, what the payment's documents still allow, takes
+// all the unused credit, so no credit outlives a payment returned in full.
+func (h topupHold) takesBackFor(amount, room int64) int64 {
+	if amount >= room {
 		return h.unused
 	}
-	return min(r, h.unused)
-}
-
-// usesUpRoom says a note of total returns all of room, what the payment's
-// documents still allow: such a note takes all the unused credit (takes).
-func usesUpRoom(total, room int64) bool {
-	return total >= room
-}
-
-// takesBackFor is the credit a note for money returned outside Hardcount
-// takes back: what amount buys at the price paid, or all the unused credit
-// when amount uses up room, what the payment's documents still allow.
-func (h topupHold) takesBackFor(amount, room int64) int64 {
-	return h.takes(h.creditFor(amount), amount, room)
+	return min(h.creditFor(amount), h.unused)
 }
 
 // issueNoteTx numbers, inserts and issues note with its lines on tx, and

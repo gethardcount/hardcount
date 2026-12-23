@@ -490,12 +490,13 @@ and no usage reported):
 - **While an invoice is waiting to use the credit,** such as the invoice of
   a period that has just closed, the refund answers `409` and names it. Try
   again after the next collection pass.
-- **How much:** `all_unused_credit` takes all the unused credit, but no more
-  than the payment has left once money went back another way: a refund made
-  in Stripe, or a dispute the customer's bank won. `credit_cents` takes part
-  of it; more answers `422` with the figure. A `credit_cents` whose money is
-  the rest of the payment answers `422` asking for `all_unused_credit`,
-  since that refund takes all the unused credit, so none outlives the money.
+- **How much:** the refund is what the credit cost, but no more than the
+  payment has left once money went back another way: a refund made in Stripe,
+  or a dispute the customer's bank won. `all_unused_credit` takes all the
+  unused credit. `credit_cents` takes part of it; more than is unused answers
+  `422` with the figure. A part whose money would be the rest of the payment
+  answers `422` asking for `all_unused_credit`, so no credit outlives the
+  money.
   With nothing left, it answers `409` "This payment has already been returned
   in full."
 - **Where the money goes:** all of it to the card that paid. To pay all of it

@@ -10,6 +10,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 // refundUnusedCredit posts body to the refund of a top-up's unused credit,
@@ -72,5 +74,41 @@ func TestRefundUnusedCredit_AmountAndAllRefused(t *testing.T) {
 	rr := refundUnusedCredit(t, `{"credit_cents":3000,"all_unused_credit":true}`)
 	if got := errorParam(t, rr); got != "credit_cents" || !strings.Contains(rr.Body.String(), "not both") {
 		t.Errorf("param %q, body %s; want a 422 on credit_cents saying not both", got, rr.Body.String())
+	}
+}
+
+// The refund takes the credit asked for, or all the unused credit, and refunds
+// what that credit cost, never more than room. A part that returns all of room
+// is refused, with the figures of all_unused_credit.
+func TestCreditToTakeBack(t *testing.T) {
+	above := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 11000, unused: 10000}
+	below := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 9000, unused: 10000}
+	for _, tc := range []struct {
+		name         string
+		hold         topupHold
+		room         int64
+		ask          int64 // credit_cents; 0 asks for all_unused_credit
+		credit, cash int64
+		refusal      string // in the refusal's message; "" when it goes ahead
+	}{
+		{"all, worth more than room", above, 4009, 0, 10000, 4009, ""},
+		{"credit_cents of all the unused credit, worth more than room", above, 4009, 10000, 10000, 4009, ""},
+		{"a part worth more than room", above, 4009, 5000, 10000, 4009, "returns the last of the payment, so it takes all $100.00 of unused credit; send all_unused_credit"},
+		{"all, at a discount", below, 4000, 0, 10000, 4000, ""},
+		{"a part, at a discount", below, 9000, 3000, 3000, 2700, ""},
+		{"more than is unused", below, 4000, 10001, 0, 0, "Only $100.00 of the $100.01 of credit asked for is unused (usage not invoiced yet counts as used), refundable for $40.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credit, cash, err := creditToTakeBack(UnusedCreditRefundInput{CreditCents: tc.ask, AllUnusedCredit: tc.ask == 0}, tc.hold, tc.room, "USD")
+			if credit != tc.credit || cash != tc.cash {
+				t.Errorf("credit %d for cash %d, want %d for %d", credit, cash, tc.credit, tc.cash)
+			}
+			if tc.refusal == "" && err != nil {
+				t.Errorf("refused: %v", err)
+			}
+			if tc.refusal != "" && (errs.Field(err) != "credit_cents" || !strings.Contains(err.Error(), tc.refusal)) {
+				t.Errorf("err = %v, want refused on credit_cents with %q", err, tc.refusal)
+			}
+		})
 	}
 }
