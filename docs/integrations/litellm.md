@@ -966,12 +966,13 @@ stored but not billed, and you charge them by hand
     take no LiteLLM discount.
     - Every event of the call: when the record has no `cost_breakdown`, or
       every figure in it is 0 although the call cost something, as on
-      streamed Gemini calls; when its figures hold LiteLLM's margin, and with a discount that its
-      figures do not match or that is below 0 or above 1.
+      streamed Gemini calls; when its figures hold LiteLLM's margin; and
+      with a discount that its figures do not match or that is below 0 or
+      above 1.
     - `input` and `cache_read`: there were cache reads but no
       `cache_read_cost`.
-    - `input` and the cache writes: there were 1-hour writes; or there is no `cache_creation_cost`, or it is
-      more than the rest of `input_cost`.
+    - `input` and the cache writes: there were 1-hour writes; or there is no
+      `cache_creation_cost`, or it is more than the rest of `input_cost`.
     - `input`: LiteLLM priced cache writes the record does not count.
     - Any event whose figure is below zero.
 - **A Bedrock application inference-profile ARN, a `bedrock/<region>/`
