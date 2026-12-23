@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -57,10 +58,11 @@ func TestE2E_CreditPaysSeveralMonths(t *testing.T) {
 		start        time.Time
 		credits, due int64
 		status, row  string
+		used         map[int64]int64 // by each grant's amount
 	}{
-		{day(time.January, 1), 5000, 0, "paid", "usage -5000 -> 7000"},
-		{day(time.February, 1), 5000, 0, "paid", "usage -5000 -> 2000"},
-		{day(time.March, 1), 2000, 3000, "finalized", "usage -2000 -> 0"},
+		{day(time.January, 1), 5000, 0, "paid", "usage -5000 -> 7000", map[int64]int64{7000: 5000, 5000: 0}},
+		{day(time.February, 1), 5000, 0, "paid", "usage -5000 -> 2000", map[int64]int64{7000: 7000, 5000: 3000}},
+		{day(time.March, 1), 2000, 3000, "finalized", "usage -2000 -> 0", map[int64]int64{7000: 7000, 5000: 5000}},
 	} {
 		do(201, "POST", "/v1/usage-events", map[string]any{
 			"external_customer_id": "months", "event_name": "calls", "quantity": 50, "idempotency_key": fmt.Sprintf("m%d", i),
@@ -89,6 +91,13 @@ func TestE2E_CreditPaysSeveralMonths(t *testing.T) {
 		slices.Reverse(rows) // the API lists the newest first
 		if !slices.Equal(rows, ledger) {
 			t.Errorf("%s: ledger %v, want %v", m.start.Format("January"), rows, ledger)
+		}
+		used := map[int64]int64{}
+		for _, g := range flowList(do(200, "GET", "/v1/credits/grants/"+cust+"?include_exhausted=true", nil), "grants") {
+			used[flowInt(g, "amount_cents")] = flowInt(g, "consumed_cents")
+		}
+		if !maps.Equal(used, m.used) {
+			t.Errorf("%s: used of each grant %v, want %v", m.start.Format("January"), used, m.used)
 		}
 
 		before := written()

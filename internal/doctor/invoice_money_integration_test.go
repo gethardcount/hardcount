@@ -59,6 +59,10 @@ func TestDoctor_InvoiceLinesCreditAndNoteGrants(t *testing.T) {
 	}
 
 	invoice("im_draft", "draft", 4000, 0) // a draft may still change
+	// Tax included: the line keeps the price entered, the subtotal is the net.
+	invoice("im_inclusive", "finalized", 5900, 0)
+	seed(`UPDATE invoices SET tax_inclusive = true, tax_amount_cents = 900, total_amount_cents = 5900, amount_due_cents = 5900
+		WHERE tenant_id = $1 AND id = 'im_inclusive'`)
 	invoice("im_bad_lines", "finalized", 4000, 0)
 	invoice("im_bad_credit", "finalized", 5000, 2000)
 	ledger("im_bad_credit", "usage", -1500, "", "")

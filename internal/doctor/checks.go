@@ -27,12 +27,14 @@ var Checks = []Check{
 	{
 		Name:   "invoice_lines_sum_to_subtotal",
 		Domain: "invoices",
-		Why:    "an issued invoice's lines must add up to its subtotal; a difference means the customer is asked for an amount the lines do not explain",
+		Why:    "an issued invoice's lines must add up to its subtotal; a difference means the customer is asked for an amount the lines do not explain. Invoices with tax included in their prices are left out",
+		// With tax included, an operator's invoice keeps the prices entered on
+		// its lines and the net in its subtotal (billing.keepEnteredAmounts).
 		SQL: `SELECT i.id, i.tenant_id, i.invoice_number, i.status, i.subtotal_cents, l.lines_cents
 FROM invoices i
 CROSS JOIN LATERAL (
   SELECT COALESCE(SUM(amount_cents), 0) AS lines_cents FROM invoice_line_items WHERE invoice_id = i.id) l
-WHERE i.status <> 'draft' AND i.subtotal_cents <> l.lines_cents`,
+WHERE i.status <> 'draft' AND NOT i.tax_inclusive AND i.subtotal_cents <> l.lines_cents`,
 	},
 	{
 		Name:   "invoice_due_conservation",
