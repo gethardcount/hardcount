@@ -548,9 +548,10 @@ LiteLLM's spend log, so a replay from that log counts each call once.
 When the ID is longer than 240 characters (a `/v1/responses` ID can be
 over 400), `<call>` is `sha256-` followed by the ID's SHA-256 in hex. For
 chat completions, text completions and embeddings, that starts at 250
-characters. On an embedding call LiteLLM uses the client's
-`x-litellm-call-id` header as the call ID. Two that send the same value count
-once in Hardcount, as in LiteLLM's spend log, so don't reuse that header.
+characters. On an embedding call and a Gemini `streamGenerateContent` call,
+LiteLLM uses the client's `x-litellm-call-id` header as the call ID. Two that
+send the same value count once in Hardcount, as in LiteLLM's spend log, so
+don't reuse that header.
 
 Each event also carries these labels (dimensions):
 
@@ -653,10 +654,12 @@ A call LiteLLM reports as failed (`status` `failure`) is skipped too. Most
 cost nothing, but a provider can bill a call that timed out or was
 cancelled after it reached the provider. LiteLLM reports that call as
 failed, so Hardcount bills nothing for it. A stream
-cut off part-way arrives as failed with its tokens and a cost. Hardcount
+the provider cuts off arrives as failed with its tokens and a cost. Hardcount
 bills nothing for it either, and counts it in
 `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a
 WARN. A failed call with no tokens and no cost is not counted.
+When it is the client that disconnects, LiteLLM reports the call as a success
+with the tokens used so far, and Hardcount bills those.
 Prompt-cache reads (`cache_read`) are a different thing, and are billed.
 
 ### Which LiteLLM calls bill
@@ -776,14 +779,19 @@ The rows that do arrive are counted once: a call sent twice comes back as
 ### Calls lost when the proxy stops
 
 The calls LiteLLM has not sent yet when it stops never reach Hardcount, even
-with a normal stop. They are in its spend log, so compare after each restart
-([how](../ops/runbook/litellm-spend-gap.md)). To have none to send again,
-stop new calls and wait 15 seconds before you stop the proxy.
+with a normal stop. After a normal stop they are in its spend log, if the
+proxy has a database, so compare after each restart
+([how](../ops/runbook/litellm-spend-gap.md)). A proxy that is killed or
+crashes can lose its last calls from the log too.
+
+To have none to send again, stop new calls and wait 15 seconds before you stop
+the proxy. If its log shows `retrying request`, wait until that ends.
 
 ### Older LiteLLM versions
 
-Upgrade to 1.112.0 if you can. Below it, this is different. Where a line
-names no version, it was seen on 1.83.9, and later ones were not checked.
+Upgrade to 1.112.0 if you can. Older versions differ as follows. Where a line
+names no version, it was seen on 1.83.9, and the versions between were not
+checked.
 
 **Billed too little:**
 
@@ -800,6 +808,8 @@ names no version, it was seen on 1.83.9, and later ones were not checked.
   `/v1/messages`.
 - **Two streamed `/v1/messages` calls with the same `x-litellm-call-id`
   header** share a call ID, and the second does not bill.
+- **A stream whose client disconnects** sends Hardcount no record, and bills
+  nothing.
 - **`/azure/*` and `/vllm/*` pass-through calls** name no customer. The
   plugin answers `403`, and without the plugin Hardcount refuses their usage.
 
@@ -812,10 +822,11 @@ names no version, it was seen on 1.83.9, and later ones were not checked.
 - **Calls made just before the proxy stops** are not in the spend log either,
   so no comparison finds them. Always wait the 15 seconds.
 
-**After you upgrade,** Claude cache writes bill at the cache-write price in
-your plan, not the input price, so those customers' next invoices are higher.
-If no price in the plan takes `cache_write_5m` and `cache_write_1h`, they bill
-nothing: add those prices first.
+**After you upgrade,** the calls under "Billed too little" bill in full, so
+those customers' next invoices are higher. Claude cache writes then bill at
+the cache-write price in your plan, not the input price. If no price in the
+plan takes `cache_write_5m` and `cache_write_1h`, they bill nothing: add those
+prices first.
 
 ## Response
 
@@ -954,8 +965,8 @@ stored but not billed, and you charge them by hand
     /v1/provider-costs`) are used where LiteLLM's figure cannot be. They
     take no LiteLLM discount.
     - Every event of the call: when the record has no `cost_breakdown`, or
-      one of zeros for a call that cost something (LiteLLM logs streamed
-      Gemini calls so), when its figures hold LiteLLM's margin, and with a discount that its
+      every figure in it is 0 although the call cost something, as on
+      streamed Gemini calls; when its figures hold LiteLLM's margin, and with a discount that its
       figures do not match or that is below 0 or above 1.
     - `input` and `cache_read`: there were cache reads but no
       `cache_read_cost`.

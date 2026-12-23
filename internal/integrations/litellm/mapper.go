@@ -635,10 +635,10 @@ func (p *StandardLoggingPayload) countSkippedWithTokens(label string, u *Usage, 
 // ids. It leaves room only for ":input", so a call with a longer id that also
 // needs ":cache_write_5m" is refused.
 //
-// LiteLLM takes an embedding call's id from the client's x-litellm-call-id
-// header, and 1.83.9 a streamed /v1/messages call's too. Two such calls with
-// the same header share an id, and the second is not billed. LiteLLM's own
-// log drops it too.
+// LiteLLM takes the id of an embedding call and of a streamed Gemini call
+// from the client's x-litellm-call-id header, and 1.83.9 a streamed
+// /v1/messages call's too. Two such calls with the same header share an id,
+// and the second is not billed. LiteLLM's own log drops it too.
 func (p *StandardLoggingPayload) keyPrefix() string {
 	limit := maxKeyPrefix
 	if _, before := billedByIDBefore[p.CallType]; before {
@@ -794,9 +794,13 @@ func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) c
 // breakdownMissing reports whether the call cost something but every part of
 // its breakdown is 0, so the parts were never filled in. LiteLLM's own margin
 // is in responseCost too, and is left out: a free call with a margin is free.
+// A guardrail's cost is also in responseCost but not in the breakdown, so a
+// free call with a paid guardrail reads as missing.
 func breakdownMissing(b *CostBreakdown, responseCost float64) bool {
+	zero := func(c *float64) bool { return c == nil || *c == 0 }
 	parts, ok := partsSum(b)
 	return ok && parts == 0 && b.InputCost == 0 && b.OutputCost == 0 &&
+		zero(b.CacheReadCost) && zero(b.CacheCreationCost) &&
 		responseCost-float64(b.MarginTotalAmount) > partsTolerance
 }
 

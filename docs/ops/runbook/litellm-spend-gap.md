@@ -32,7 +32,7 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
 Hardcount answers 503 while it cannot reach its database, and refuses
 connections while it restarts. LiteLLM sends such a batch again only in some
 cases, and only for a short time
-([what each version sends again](../../integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)).
+([what LiteLLM sends again](../../integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)).
 A batch it does not send again is lost, with every call in it.
 
 ## Check
