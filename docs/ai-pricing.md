@@ -91,10 +91,9 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   price. The list bills some calls below what OpenAI charges you:
   - **Cache writes on GPT-5.6 and later** cost 1.25x input for the
     30-minute lifetime, or 2.5x for the 12-hour one. The list prices both,
-    as `cache_write_30m` and `cache_write_12h`. LiteLLM 1.111.0 and later
-    report them on a `/v1/responses` call. LiteLLM 1.83.9, and a
-    `/v1/chat/completions` call, give no split by lifetime: those writes
-    bill as `input`, at 1x
+    as `cache_write_30m` and `cache_write_12h`. LiteLLM reports them on a
+    `/v1/responses` call. On a `/v1/chat/completions` call it gives no split
+    by lifetime: those writes bill as `input`, at 1x
     ([how](integrations/litellm.md#what-lands-in-hardcount)).
   - **Fast mode and regional processing** cost more than the standard
     rate: regional processing adds 10% for models released on or after

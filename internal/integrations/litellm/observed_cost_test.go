@@ -136,6 +136,44 @@ func TestObservedCost_ZeroIsARealAnswer(t *testing.T) {
 	}
 }
 
+// TestObservedCost_EmptyBreakdownIsUnknown: LiteLLM 1.112.0 gives a streamed
+// Gemini call its cost in response_cost, and 0 in every part of the
+// breakdown. Read as a free call, it made the margin too good. A call that
+// was free, with a margin or without, keeps its 0.
+// Mutation: drop breakdownMissing from roleCosts, and the output costs 0.
+func TestObservedCost_EmptyBreakdownIsUnknown(t *testing.T) {
+	t.Parallel()
+	stream := proxyRecord(t, "1.112.0/generate-content-stream")
+	if stream.ResponseCost == 0 || stream.CostBreakdown == nil {
+		t.Fatalf("fixture: want a response_cost and a breakdown, got %v and %v", stream.ResponseCost, stream.CostBreakdown)
+	}
+	evs, err := mapEvents(stream)
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	for _, e := range evs {
+		if e.ObservedCostMicros != nil {
+			t.Errorf("%s: cost %d, want none", e.Dimensions["token_type"], *e.ObservedCostMicros)
+		}
+	}
+
+	free := stream
+	free.ResponseCost = 0
+	withMargin := stream
+	b := *stream.CostBreakdown
+	b.MarginTotalAmount, b.TotalCost = 0.0005, 0.0005
+	withMargin.CostBreakdown, withMargin.ResponseCost = &b, 0.0005
+	for name, p := range map[string]StandardLoggingPayload{"free": free, "free with a margin": withMargin} {
+		evs, err := mapEvents(p)
+		if err != nil {
+			t.Fatalf("%s: map: %v", name, err)
+		}
+		if out := costOf(t, evs, TokenTypeOutput); out == nil || *out != 0 {
+			t.Errorf("%s: output cost %v, want 0", name, out)
+		}
+	}
+}
+
 // TestObservedCost_RoundsHalfUp matches the rate-table path's ROUND() in
 // internal/usage/postgres.go, so the two cost sources agree at the boundary
 // instead of differing by a micro.

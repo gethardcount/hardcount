@@ -25,12 +25,9 @@ Steps 1 to 5 send usage, and Hardcount bills it. The stop at zero is step 6,
 and it needs steps 1 to 4 too: the credit goes down only as usage arrives.
 After step 6 the page is reference, and you can stop there.
 
-**LiteLLM versions:** tested with 1.83.9 on each change, and with 1.111.0 and 1.112.0.
-From 1.84.0 the callback's retry settings take effect (step 3). From 1.109.1,
-install LiteLLM's database client too, or a refused batch call answers `500`
-([below](#before-you-start)). For Claude on Bedrock, use 1.99.0 or later:
-before it, some streamed calls are billed too little
-([why](#cached-tokens-that-are-not-billed)).
+**LiteLLM version:** this page is written for 1.112.0, which each change is
+tested with. An older LiteLLM loses more calls, and bills some Claude calls
+too little: [what is different](#older-litellm-versions).
 
 **The plugin serves when Hardcount cannot answer,** by default
 (`HARDCOUNT_ON_ERROR` is `serve`): a customer with no recent answer is served,
@@ -52,17 +49,17 @@ you bill real customers ([step 6](#6-stop-a-customer-whose-credit-has-run-out)).
    The proxy gets a different key, a usage-only one (step 3).
 
 2. **A LiteLLM proxy that can reach Hardcount.** This page was tested with
-   LiteLLM 1.83.9 on Python 3.13. Install LiteLLM's database client in the
+   LiteLLM 1.112.0 on Python 3.13. Install LiteLLM's database client in the
    same Python environment:
 
    ```bash
-   pip install 'litellm[proxy]==1.83.9' prisma==0.11.0
+   pip install 'litellm[proxy]==1.112.0' prisma==0.11.0
    ```
 
-   Install the client even with no database. Without it, LiteLLM 1.109.1
-   and later answer a batch or fine-tuning call that Hardcount refuses with
-   `500`, not `402` or `403`; the call is still not sent. LiteLLM's Docker
-   image `ghcr.io/berriai/litellm:1.111.0` has the client already.
+   Install the client even with no database. Without it, LiteLLM answers a
+   batch or fine-tuning call that Hardcount refuses with `500`, not `402` or
+   `403`; the call is still not sent. LiteLLM's Docker image
+   `ghcr.io/berriai/litellm:1.112.0` has the client already.
 
    The proxy needs your provider's API key and a `model_list` entry for each
    model (step 3 shows one). If the proxy runs in Docker, it reaches a
@@ -195,7 +192,7 @@ callback_settings:
     endpoint: "http://localhost:8080/v1/integrations/litellm/spend"   # your Hardcount address
     headers:
       Authorization: Bearer hc_ingest_test_…   # the usage-only key
-    # LiteLLM 1.84.0 and later read these three; 1.83.9 ignores them.
+    # These three make LiteLLM send a failed batch again.
     # They do not make delivery safe: see "What LiteLLM can lose".
     max_retries: 4
     retry_delay: 5
@@ -225,16 +222,15 @@ litellm --config litellm_config.yaml
   work.
 - **`Authorization`:** the usage-only key you just created. A secret key
   also works, but it can do everything in the account.
-- **`max_retries`, `retry_delay` and `timeout`:** on 1.83.9 they do
-  nothing. On later versions they cover only some failures: see
+- **`max_retries`, `retry_delay` and `timeout`:** they cover only some
+  failures: see
   [What LiteLLM sends again, and what is lost](#what-litellm-sends-again-and-what-is-lost).
 
 The older form is `success_callback: ["generic_api"]`, with the address in
 the `GENERIC_LOGGER_ENDPOINT` environment variable and the header in
 `GENERIC_LOGGER_HEADERS` (`Authorization=Bearer hc_ingest_test_…`). It
-takes no retry settings, so in every LiteLLM version it behaves like 1.83.9
-below: only a refused or dropped connection is tried once more. Use the
-form above.
+takes no retry settings, so a send that fails is lost, except that a refused
+or dropped connection is tried once more. Use the form above.
 With either form, Hardcount accepts a single record, a list of records
 (`json_array`, the default), or records one a line (`log_format: ndjson`, any
 number of them).
@@ -480,7 +476,7 @@ What a caller gets:
 |---|---|
 | `402` | The credit is used up |
 | `403` | No active subscription, an unknown customer, one archived with `PATCH /v1/customers/{id}` (`"status": "archived"`), or no customer named |
-| `503`, or `424` on the routes gated through LiteLLM's deployment hook (below; a LiteLLM later than 1.83.9 gates `generateContent` earlier and answers `503`) | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
+| `503`, or `424` on the routes gated through LiteLLM's deployment hook (below) | Hardcount cannot answer and `HARDCOUNT_ON_ERROR` is `refuse`. Or the answer is not the gate's (the key was revoked, something else answers), or the plugin fails: these never serve. |
 
 The text is in `error.message`, or in `detail` on `generateContent`, RAG and speech.
 
@@ -510,8 +506,6 @@ Limits:
   customers named inside its file are not read.
 - Token counting, MCP tool calls and an assistant's runs
   (`POST /v1/threads/{id}/runs`) are not gated.
-- On 1.83.9 an `/azure` or `/vllm` call of a model in your config names no customer,
-  so it is refused as one (`403`).
 
 Not tested:
 
@@ -519,7 +513,7 @@ Not tested:
 - A proxy with several workers.
 - Python below 3.13.
 
-Tested with LiteLLM 1.83.9, on each change, and with 1.111.0 and 1.112.0, all on Python 3.13.
+Tested with LiteLLM 1.112.0 on each change, and once with 1.83.9 and 1.111.0, all on Python 3.13.
 
 ---
 
@@ -554,10 +548,10 @@ LiteLLM's spend log, so a replay from that log counts each call once.
 When the ID is longer than 240 characters (a `/v1/responses` ID can be
 over 400), `<call>` is `sha256-` followed by the ID's SHA-256 in hex. For
 chat completions, text completions and embeddings, that starts at 250
-characters. On a
-streamed `/v1/messages` call LiteLLM uses the client's `x-litellm-call-id`
-header as the call ID. Two calls that send the same value count once in
-Hardcount, as in LiteLLM's spend log, so don't reuse that header.
+characters. On an embedding call and a Gemini `streamGenerateContent` call,
+LiteLLM uses the client's `x-litellm-call-id` header as the call ID. Two that
+send the same value count once in Hardcount, as in LiteLLM's spend log, so
+don't reuse that header.
 
 Each event also carries these labels (dimensions):
 
@@ -630,41 +624,27 @@ For the cost side (your margin), a call with writes of one lifetime takes
 LiteLLM's own cost figures. A call with 1-hour writes, or with writes of
 two lifetimes, takes its input and write costs from your
 [provider cost rates](../ai-pricing.md#see-your-margin) instead:
-LiteLLM 1.83.9's figures do not price the 1-hour writes correctly, and
-LiteLLM gives one figure for all of a call's writes.
+LiteLLM gives one figure for all of a call's writes, and an older LiteLLM
+prices the 1-hour ones wrong.
 
-A streamed Claude call (Claude Code streams) usually arrives without the
-split: LiteLLM 1.83.9 keeps only the usage of the last streamed event,
-which carries no split. Its cache writes bill as `input` and count in
-`hardcount_litellm_cache_write_unsplit_total`. The same happens to a
-`/v1/responses` call to a Claude model when the proxy has a `post_call`
-guardrail. LiteLLM's record then has a cache-write cost but no cache-write
-count, and the call counts under `reason="no_count"`.
-
-OpenAI's split arrives only from LiteLLM 1.111.0, on a `/v1/responses`
-call. With LiteLLM 1.83.9, or on a `/v1/chat/completions` call, OpenAI's
-cache writes have no split: they bill as `input`, and count in
-`hardcount_litellm_cache_write_unsplit_total` when the record counts them.
+OpenAI's split arrives only on a `/v1/responses` call. On a
+`/v1/chat/completions` call OpenAI's cache writes have no split: they bill as
+`input`, and count in `hardcount_litellm_cache_write_unsplit_total` when the
+record counts them.
 
 ### Cached tokens that are not billed
 
-Hardcount expects `prompt_tokens` to include the cached tokens. Two kinds of
-streamed Claude call can arrive without them, and are then billed too little:
+If you run a gateway of your own between LiteLLM and Claude, have it repeat
+the cache counts in the last event of a stream. LiteLLM drops the counts when
+that event has `null` or `0` for them, and the cached tokens go unbilled.
+Nothing in Hardcount shows it.
 
-- **Claude on Bedrock through `/v1/messages`, with LiteLLM before 1.99.0.**
-  Cached tokens go unbilled, or some of the input does. Use LiteLLM 1.99.0
-  or later, or the `bedrock/converse/` route
-  (`model: bedrock/converse/anthropic.claude-…`).
-- **Claude behind a gateway of your own that ends the stream with no cache
-  counts** (`null` or `0`). Its cached tokens go unbilled with every LiteLLM
-  version.
-
-When the cached tokens do not fit in `prompt_tokens`, Hardcount logs a WARN
+Hardcount expects `prompt_tokens` to include the cached tokens. An older
+LiteLLM leaves them out for some Claude calls on Bedrock
+([below](#older-litellm-versions)). When the cached tokens do not fit in `prompt_tokens`, Hardcount logs a WARN
 with the call's ID and counts the call: reads in
 `hardcount_litellm_cache_read_not_in_prompt_total`, writes in
-`hardcount_litellm_cache_write_unsplit_total`. Nothing shows it when they
-happen to fit, or when the record has no cache counts, as with such a
-gateway.
+`hardcount_litellm_cache_write_unsplit_total`.
 
 ### Calls and tokens that bill nothing
 
@@ -673,11 +653,13 @@ cache (`cache_hit` `true`) is skipped: the provider charged nothing for it.
 A call LiteLLM reports as failed (`status` `failure`) is skipped too. Most
 cost nothing, but a provider can bill a call that timed out or was
 cancelled after it reached the provider. LiteLLM reports that call as
-failed, so Hardcount bills nothing for it. On LiteLLM 1.111.0, a stream
-cut off part-way arrives as failed with its tokens and a cost. Hardcount
+failed, so Hardcount bills nothing for it. A stream
+the provider cuts off arrives as failed with its tokens and a cost. Hardcount
 bills nothing for it either, and counts it in
 `hardcount_litellm_skipped_with_tokens_total{call_type="failure"}` with a
 WARN. A failed call with no tokens and no cost is not counted.
+When it is the client that disconnects, LiteLLM reports the call as a success
+with the tokens used so far, and Hardcount bills those.
 Prompt-cache reads (`cache_read`) are a different thing, and are billed.
 
 ### Which LiteLLM calls bill
@@ -709,13 +691,8 @@ with no price. Gemini models have no ready-made prices, so Gemini usage
 shows that way until you price it. But if the plan has a price on the
 `tokens` meter that does not name a `model`, that price charges it.
 
-Known limits:
+Known limit:
 
-- LiteLLM 1.83.9's code does not pass a customer on `/vllm/*` and
-  `/azure/*` pass-through calls, so Hardcount refuses them.
-- LiteLLM 1.83.9 reports no tokens for a streamed `/anthropic/*`
-  pass-through call when `ANTHROPIC_API_BASE` is not Anthropic's own address,
-  so Hardcount bills nothing for it. Use `/v1/messages` instead.
 - A `/v1/responses` call that uses `file_search` on a provider without it
   makes two model calls, and LiteLLM reports the tokens of the second only.
 
@@ -727,9 +704,8 @@ regularly, for example once a day. Send any missing calls again from the
 spend log before the period's invoice is built:
 [LiteLLM spend gap after an outage](../ops/runbook/litellm-spend-gap.md).
 
-What is lost, and when, depends on LiteLLM's version, on the size of each
-send, and on what else is in its queue. The three parts below give the
-settings that keep losses small.
+What is lost, and when, depends on the size of each send and on how it
+started. The parts below give the settings that keep losses small.
 
 ### Keep each send under the size limit
 
@@ -748,8 +724,8 @@ proxies default to far less.
 LiteLLM sends the calls it has queued when the queue reaches
 `DEFAULT_BATCH_SIZE` calls (512 unless you set it), or every
 `DEFAULT_FLUSH_INTERVAL_SECONDS` (5 seconds). Each call's record carries
-the prompt and the reply. Even with a one-word prompt, a 1.83.9 record is
-7 to 9 KB, so a full default batch is about 4 MB.
+the prompt and the reply. Even with a one-word prompt, a record is 15 to
+17 KB, so a full default batch is about 9 MB.
 
 A full default batch fits while its records average under 64 KB
 (32 MB ÷ 512). With longer prompts, use one of the settings below.
@@ -757,9 +733,9 @@ A full default batch fits while its records average under 64 KB
 Two settings keep a send smaller:
 
 - **Set `DEFAULT_BATCH_SIZE`** in the proxy's environment. With 50, a send
-  of short-prompt records is at most about 450 KB (50 × 9 KB) when no send
-  is waiting to retry. A send waiting to retry lets the queue grow past that (see
-  [Calls lost when nothing failed](#calls-lost-when-nothing-failed)). A
+  of short-prompt records is about 850 KB (50 × 17 KB) when no send is
+  waiting to retry. While one waits, new calls queue behind it, and the next
+  send carries all of them, so it can still pass the limit. A
   smaller batch size has a cost: more sends start from a full queue, which
   LiteLLM retries for a shorter time
   ([What LiteLLM sends again](#what-litellm-sends-again-and-what-is-lost)).
@@ -779,13 +755,13 @@ proxy's log.
 
 LiteLLM starts a send in two ways: every 5 seconds from a timer, or at
 once when its queue reaches `DEFAULT_BATCH_SIZE`. What it does after a
-failed send depends on its version and on how the send started.
+failed send depends on how the send started. With `max_retries: 4` and
+`retry_delay: 5`:
 
-| LiteLLM | A timeout, a connection error, or a 5xx such as 503 | A 4xx: 400, 401, 413, 429 |
+| The send | A timeout, a connection error, or a 5xx such as 503 | A 4xx: 400, 401, 413, 429 |
 |---|---|---|
-| 1.83.9 (tested) | Lost. A refused or dropped connection is tried once more at once; nothing else is sent again. | Lost. |
-| 1.84.0 and later, with `max_retries: 4` and `retry_delay: 5`: a send from the 5-second timer | Sent again up to 4 times, after 5, 10, 20 and 40 seconds (`retry_delay` doubles each time). Lost if the last try fails. | Lost. Never sent again. |
-| 1.84.0 and later: a send started because the queue reached `DEFAULT_BATCH_SIZE` | Sent again after 5 and 15 seconds at most, then lost. This send runs as LiteLLM logging work, which LiteLLM stops after 20 seconds (`LOGGING_WORKER_MAX_TIME_PER_COROUTINE`). | Lost. Never sent again. |
+| From the 5-second timer | Sent again up to 4 times, after 5, 10, 20 and 40 seconds (`retry_delay` doubles each time). Lost if the last try fails. | Lost. Never sent again. |
+| Started because the queue reached `DEFAULT_BATCH_SIZE` | Sent again after 5 and 15 seconds at most, then lost. This send runs as LiteLLM logging work, which LiteLLM stops after 20 seconds (`LOGGING_WORKER_MAX_TIME_PER_COROUTINE`). | Lost. Never sent again. |
 
 The queue reaches the batch size within the 5 seconds once the proxy
 handles more than about 100 calls a second with the default 512 (512
@@ -797,31 +773,60 @@ never sees those calls. While Hardcount restarts, it refuses connections.
 It answers 503 while its database is out of reach, such as during a
 failover, and when a send runs past the route's 30-second limit.
 
-The 1.84.0 rows come from LiteLLM's source, which is the same up to
-1.106.6, the newest release on 2026-10-31. Hardcount's own tests use
-records from a 1.83.9 proxy.
-
-### Calls lost when nothing failed
-
-In every version, LiteLLM empties its whole queue when a send ends, and
-keeps no copy of the calls that were not in that send:
-
-- **A call queued while a send is in flight, or waiting to retry, can be
-  dropped,** even when the send succeeds. The send's end empties the queue
-  with that call still in it, unless a later send already carried it.
-- **While a send waits to retry,** each new call past `DEFAULT_BATCH_SIZE`
-  starts another send of the whole queue, which keeps growing. Such a send
-  can pass the size limit and be refused, and a refused send is never sent
-  again.
-
-**Stopping the proxy loses the last calls,** even with a normal stop: they
-reach neither Hardcount nor the spend log, so no comparison finds them. Send
-the proxy no new calls, wait 15 seconds, then stop it. LiteLLM sends usage
-every 5 seconds and writes its spend log every 10, unless you changed that.
-
 The rows that do arrive are counted once: a call sent twice comes back as
-`deduplicated`. The calls LiteLLM dropped are found only by comparing with
-its spend log, as above.
+`deduplicated`.
+
+### Calls lost when the proxy stops
+
+The calls LiteLLM has not sent yet when it stops never reach Hardcount, even
+with a normal stop. After a normal stop they are in its spend log, if the
+proxy has a database, so compare after each restart
+([how](../ops/runbook/litellm-spend-gap.md)). A proxy that is killed or
+crashes can lose its last calls from the log too.
+
+To have none to send again, stop new calls and wait 15 seconds before you stop
+the proxy. If its log shows `retrying request`, wait until that ends.
+
+### Older LiteLLM versions
+
+Upgrade to 1.112.0 if you can. Older versions differ as follows. Where a line
+names no version, it was seen on 1.83.9, and the versions between were not
+checked.
+
+**Billed too little:**
+
+- **Claude cache writes on a streamed call** (Claude Code streams), and on
+  every Claude call through Bedrock Converse, arrive without the split. They
+  bill as `input`. So does a `/v1/responses` call to a Claude model when the
+  proxy has a `post_call` guardrail. OpenAI's split arrives from 1.111.0.
+- **Claude on Bedrock, streamed through `/v1/messages`, before 1.99.0:** the
+  cached tokens go unbilled, or some of the input does. If you cannot
+  upgrade, use the `bedrock/converse/` route
+  (`model: bedrock/converse/anthropic.claude-…`).
+- **A streamed `/anthropic/*` pass-through call** reports no tokens when
+  `ANTHROPIC_API_BASE` is not Anthropic's own address, and bills nothing. Use
+  `/v1/messages`.
+- **Two streamed `/v1/messages` calls with the same `x-litellm-call-id`
+  header** share a call ID, and the second does not bill.
+- **A stream whose client disconnects** sends Hardcount no record, and bills
+  nothing.
+- **`/azure/*` and `/vllm/*` pass-through calls** name no customer. The
+  plugin answers `403`, and without the plugin Hardcount refuses their usage.
+
+**Lost:**
+
+- **Before 1.84.0 no failed send is sent again,** whatever `max_retries`
+  says, except that a refused or dropped connection is tried once more.
+- **A call queued while a send is in flight can be dropped,** even when the
+  send succeeds: LiteLLM empties its whole queue when a send ends.
+- **Calls made just before the proxy stops** are not in the spend log either,
+  so no comparison finds them. Always wait the 15 seconds.
+
+**After you upgrade,** the calls under "Billed too little" bill in full, so
+those customers' next invoices are higher. Claude cache writes then bill at
+the cache-write price in your plan, not the input price. If no price in the
+plan takes `cache_write_5m` and `cache_write_1h`, they bill nothing: add those
+prices first.
 
 ## Response
 
@@ -895,8 +900,7 @@ at all?
 When you send a batch again, rows that were saved before the failure come
 back as `deduplicated`. LiteLLM sends a batch again only in the cases in
 [What LiteLLM sends again, and what is lost](#what-litellm-sends-again-and-what-is-lost):
-never after a 4xx, and on 1.83.9 only after a refused or dropped
-connection.
+never after a 4xx.
 
 ## Usage for a customer Hardcount does not know yet
 
@@ -960,14 +964,15 @@ stored but not billed, and you charge them by hand
   - Your [provider costs](../ai-pricing.md#see-your-margin) (`PUT
     /v1/provider-costs`) are used where LiteLLM's figure cannot be. They
     take no LiteLLM discount.
-    - Every event of the call: when the record has no `cost_breakdown`,
-      when its figures hold LiteLLM's margin, and with a discount that its
-      figures do not match or that is below 0 or above 1.
+    - Every event of the call: when the record has no `cost_breakdown`, or
+      every figure in it is 0 although the call cost something, as on
+      streamed Gemini calls; when its figures hold LiteLLM's margin; and
+      with a discount that its figures do not match or that is below 0 or
+      above 1.
     - `input` and `cache_read`: there were cache reads but no
       `cache_read_cost`.
-    - `input` and the cache writes: there were 1-hour writes, which LiteLLM
-      1.83.9 prices wrong; or there is no `cache_creation_cost`, or it is
-      more than the rest of `input_cost`.
+    - `input` and the cache writes: there were 1-hour writes; or there is no
+      `cache_creation_cost`, or it is more than the rest of `input_cost`.
     - `input`: LiteLLM priced cache writes the record does not count.
     - Any event whose figure is below zero.
 - **A Bedrock application inference-profile ARN, a `bedrock/<region>/`

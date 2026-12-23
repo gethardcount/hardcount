@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// goldenRow is one line of testdata/litellm-1.83.9-claude-model-ids.tsv.
+// goldenRow is one line of testdata/litellm-1.112.0-claude-model-ids.tsv.
 type goldenRow struct {
 	source, form, want string
 	// litellmKey is the LiteLLM price-JSON key the form comes from, and
@@ -28,7 +28,7 @@ const regenerate = "if you added a model, add it to FAMILIES and PAGE in testdat
 
 func readGolden(t *testing.T) []goldenRow {
 	t.Helper()
-	f, err := os.Open("testdata/litellm-1.83.9-claude-model-ids.tsv")
+	f, err := os.Open("testdata/litellm-1.112.0-claude-model-ids.tsv")
 	if err != nil {
 		t.Fatalf("open golden list: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestLookupFamily_OneFamilyPerName(t *testing.T) {
 	}
 }
 
-// TestLookupFamily_ClaudeIDs runs every Claude model name a LiteLLM 1.83.9
+// TestLookupFamily_ClaudeIDs runs every Claude model name a LiteLLM 1.112.0
 // spend log can carry, the pricing page's ids in each platform's form, and
 // probes, against the expected family in the golden list. The list is
 // written by testdata/list_claude_model_ids.py from the reviewed rule in the
@@ -110,12 +110,10 @@ func TestLookupFamily_ClaudeIDs(t *testing.T) {
 	}
 }
 
-// litellmPriceExceptions are LiteLLM 1.83.9 keys whose own price is not the
+// litellmPriceExceptions are LiteLLM 1.112.0 keys whose own price is not the
 // Anthropic list price of the model they name. Each is LiteLLM's data, not a
 // wrong match: the name is that model's id, or the id plus a snapshot ending.
 var litellmPriceExceptions = map[string]string{
-	// LiteLLM prices this key as Claude 3 Haiku ($0.25 / $1.25).
-	"eu.anthropic.claude-3-5-haiku-20241022-v1:0": "LiteLLM lists Claude 3 Haiku's price",
 	// Google Cloud's own price for Claude 3.5 Haiku, $1 / $5.
 	"vertex_ai/claude-3-5-haiku":          "Google Cloud's price",
 	"vertex_ai/claude-3-5-haiku@20241022": "Google Cloud's price",
@@ -186,16 +184,18 @@ func anthropicListRates(t *testing.T) map[string]map[string]decimal.Decimal {
 // TestLookupFamily_LiteLLMPricesAgree checks the matching rule against data
 // it was not written from: LiteLLM's own price for each key. A key that maps
 // to a family must have that family's list price for input and output, or
-// 1.1 times it (Bedrock and Google Cloud regional endpoints). A name folded
+// 1.1 times it (Bedrock and Google Cloud regional endpoints), or 1.2 times it
+// on Bedrock in AWS GovCloud (a us-gov. key). A name folded
 // into the wrong family shows here as a price that does not match, such as
 // vertex_ai/claude-opus-4-6@default at Claude Opus 4's $15 / $75 against
 // LiteLLM's $5 / $25.
 func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
 	rates := anthropicListRates(t)
-	regional := decimal.RequireFromString("1.1")
-	agrees := func(litellm string, list decimal.Decimal) bool {
+	regional, govCloud := decimal.RequireFromString("1.1"), decimal.RequireFromString("1.2")
+	agrees := func(key, litellm string, list decimal.Decimal) bool {
 		p := decimal.RequireFromString(litellm)
-		return p.Equal(list) || p.Equal(list.Mul(regional))
+		return p.Equal(list) || p.Equal(list.Mul(regional)) ||
+			strings.Contains(key, "us-gov.") && p.Equal(list.Mul(govCloud))
 	}
 	checked := 0
 	for _, r := range readGolden(t) {
@@ -207,7 +207,7 @@ func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
 			t.Errorf("%q maps to %q, which the list's anthropic prices do not price", r.form, r.want)
 			continue
 		}
-		ok = agrees(r.litellmIn, list["input"]) && agrees(r.litellmOut, list["output"])
+		ok = agrees(r.litellmKey, r.litellmIn, list["input"]) && agrees(r.litellmKey, r.litellmOut, list["output"])
 		if _, exempt := litellmPriceExceptions[r.litellmKey]; exempt {
 			if ok {
 				t.Errorf("%q is in litellmPriceExceptions but its LiteLLM price now matches %q: remove it", r.litellmKey, r.want)

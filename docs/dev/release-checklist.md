@@ -100,12 +100,12 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
   - In `internal/integrations/litellm/testdata/list_claude_model_ids.py`, add it to `FAMILIES` and `PAGE`, and remove it from `PROBES` if it is there. Then regenerate the list (do not edit it by hand):
 
     ```bash
-    pip download litellm==1.83.9 --no-deps -d /tmp/litellm-1.83.9
-    unzip -o /tmp/litellm-1.83.9/litellm-1.83.9-py3-none-any.whl \
-      litellm/model_prices_and_context_window_backup.json -d /tmp/litellm-1.83.9
+    pip download litellm==1.112.0 --no-deps -d /tmp/litellm-1.112.0
+    unzip -o /tmp/litellm-1.112.0/litellm-1.112.0-*.whl \
+      litellm/model_prices_and_context_window_backup.json -d /tmp/litellm-1.112.0
     python3 -I internal/integrations/litellm/testdata/list_claude_model_ids.py \
-      /tmp/litellm-1.83.9/litellm/model_prices_and_context_window_backup.json \
-      > internal/integrations/litellm/testdata/litellm-1.83.9-claude-model-ids.tsv
+      /tmp/litellm-1.112.0/litellm/model_prices_and_context_window_backup.json \
+      > internal/integrations/litellm/testdata/litellm-1.112.0-claude-model-ids.tsv
     ```
 
   Then run `go test ./internal/pricelist/ ./internal/integrations/litellm/`.

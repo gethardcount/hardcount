@@ -17,10 +17,11 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
   error for a batch Hardcount did not take. While Hardcount restarts, its
   own counter shows nothing: it refuses the connection.
 - Hardcount's usage for a customer is short of LiteLLM's. This can happen
-  with no outage at all: LiteLLM can drop calls when nothing failed
-  ([why](../../integrations/litellm.md#calls-lost-when-nothing-failed)).
-  Calls made just before the proxy was stopped are not in its spend log
-  either, so this page cannot find them.
+  with no outage at all: LiteLLM does not send the calls it still holds when
+  the proxy stops
+  ([why](../../integrations/litellm.md#calls-lost-when-the-proxy-stops)).
+  LiteLLM 1.83.9 does not write those to its spend log either, so this page
+  cannot find them.
 
 - `hardcount_litellm_refused_calls_total` rose: Hardcount refused single
   calls, such as those of a customer it does not know. Go to
@@ -31,7 +32,7 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
 Hardcount answers 503 while it cannot reach its database, and refuses
 connections while it restarts. LiteLLM sends such a batch again only in some
 cases, and only for a short time
-([what each version sends again](../../integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)).
+([what LiteLLM sends again](../../integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)).
 A batch it does not send again is lost, with every call in it.
 
 ## Check
