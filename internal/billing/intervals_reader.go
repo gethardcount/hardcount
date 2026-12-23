@@ -44,8 +44,8 @@ func (e *Engine) SetCoverageReader(r CoverageReader) {
 //     subscription in the same transaction.
 //
 // Both are writer bugs, with one exception: a cancel at exactly the period
-// start ends the coverage there, so a read of sub from before it is refused
-// once, and the next read sees the cancel. A coverage that ends inside the
+// start ends the coverage there. If sub was read before that cancel, this
+// read fails once, and the next one sees the cancel. A coverage that ends inside the
 // current period is a cancel that committed after sub was read; the
 // caller's compare-and-set, or its next read, sees the cancel. A coverage
 // outside a window is a legitimate zero.
@@ -71,12 +71,13 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 //   - meters are the meters the plan prices over the window, in id order:
 //     those priced at the pin and those a from_now version after it adds
 //     (PricesFromPin.Meters);
-//   - windows are the subscription's one window, given to each meter.
+//   - windows holds one entry per meter, each over the subscription's one
+//     window.
 type periodRead struct {
 	src     *planPrices
 	pin     Pin
 	meters  []string
-	windows []rateWindow
+	windows []meterWindow
 }
 
 // readPeriod reads what rating sub's usage over [start, end) needs, the way
@@ -112,8 +113,9 @@ func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from
 }
 
 // readPlanAt reads the meters sub's plan prices over w from pin
-// (PricesFromPin.Meters), and gives each the window w. Its price cache is new, so each rating reads its own prices. A
-// subscription with no plan reads nothing.
+// (PricesFromPin.Meters), and gives each the window w. Its price cache is
+// new, so each rating reads its own prices. A subscription with no plan reads
+// nothing.
 func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
 	rd := periodRead{
 		src: &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}},

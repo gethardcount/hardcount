@@ -2634,9 +2634,9 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id, tax
 
 // ListAutoChargePending returns one page of invoices queued for the
 // auto-charge sweep, after the cursor `after`, oldest first. The engine pages
-// through the whole queue every tick, because invoices with no card stay
-// queued (so a card added later is charged on the next visit): enough of them
-// fill one page for good, and nothing newer would be read.
+// through the whole queue every tick, because some invoices stay queued: a
+// usage invoice until credit covers it, an operator's until there is a card.
+// Enough of them would fill the first page for good, and hide newer ones.
 func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {

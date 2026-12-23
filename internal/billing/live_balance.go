@@ -56,9 +56,9 @@ func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveS
 // the credit that invoice can draw. The result lists the ledger's currencies,
 // those a usage invoice waits in, and that one, sorted.
 //
-// It leaves out a grant that expires before the period closes (spendable now,
-// but gone when the close draws credit), so the figure can read high. Tax is
-// not left out: a usage invoice carries none.
+// It counts a grant that expires before the period closes (spendable now,
+// but gone when the close draws credit), so the figure can read high. No tax
+// is subtracted: a usage invoice carries none.
 //
 // The reads are separate transactions: the balance, the subscription, then
 // its billing intervals and per meter its usage. A period
@@ -258,7 +258,7 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	r := rater{
 		prices: closeMeters{PriceSource: rd.src, meters: meters},
 		usage:  e.usage, customerID: sub.CustomerID,
-		site: rateSite{preview: func(w rateWindow, err error) error {
+		site: rateSite{estimate: func(w meterWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
 		pin:      rd.pin,

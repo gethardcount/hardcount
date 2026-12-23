@@ -123,7 +123,7 @@ func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([
 	reads := &eventReads{events: events}
 	r := rater{prices: fixedPrices{pp: pp}, usage: reads, pin: Pin{At: partsDay(1, 0)}, tenantID: "t"}
 	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
-	buckets, err := r.rateUsageWindows(context.Background(), []rateWindow{
+	buckets, err := r.rateUsageWindows(context.Background(), []meterWindow{
 		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
 	})
 	if err != nil {

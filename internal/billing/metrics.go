@@ -110,8 +110,9 @@ func recordBillingCycleError() {
 }
 
 // recordAutoChargeRetry counts one invoice of the auto-charge sweep:
-// "succeeded" when it came back paid, "failed" when an error stopped it. A
-// charge with no result yet is counted as neither.
+// "succeeded" when it came back paid, from credit or a card, "failed" when an
+// error stopped it. One still owed, or a charge with no result yet, is
+// counted as neither.
 func recordAutoChargeRetry(result string) {
 	autoChargeRetries.WithLabelValues(result).Inc()
 }

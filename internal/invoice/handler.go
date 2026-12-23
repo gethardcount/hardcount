@@ -96,12 +96,12 @@ type SubscriptionLabeler interface {
 }
 
 // Collector collects one finalized invoice now: credit for a usage invoice,
-// the saved card for any other, or the invoice email when no card pays it. Satisfied by the billing
-// engine's CollectInvoice, which is the same collector the auto-charge sweep
-// runs. Declared here so the invoice package doesn't import billing. at nil
-// means the instant bound on ctx.
+// the saved card for any other, or the invoice email when no card pays it.
+// Satisfied by the billing engine's CollectInvoice, which is the same
+// collector the auto-charge sweep runs. Declared here so the invoice package
+// doesn't import billing. A nil asOf means the instant bound on ctx.
 type Collector interface {
-	CollectInvoice(ctx context.Context, tenantID, invoiceID string, at *time.Time)
+	CollectInvoice(ctx context.Context, tenantID, invoiceID string, asOf *time.Time)
 }
 
 // PaymentCanceler stops an invoice from being payable at Stripe. Satisfied by

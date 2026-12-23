@@ -14,7 +14,7 @@ import (
 func TestRatedRows_ShowsThePriceRate(t *testing.T) {
 	rate := decimal.RequireFromString("0.0015")
 	rows := ratedRows([]ratedBucket{{
-		w:      rateWindow{planID: "pln_1", meterID: "mtr_1"},
+		w:      meterWindow{planID: "pln_1", meterID: "mtr_1"},
 		agg:    domain.ClaimedUsage{Quantity: decimal.NewFromInt(1750)},
 		priced: true,
 		price:  domain.PlanPrice{ID: "prc_1", PriceShape: domain.PriceShape{UnitAmountCents: rate}},

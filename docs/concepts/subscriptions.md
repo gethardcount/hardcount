@@ -95,8 +95,9 @@ Usage stamped before a move, an end or an archive that arrives after it is
 recorded and billed on no invoice: the final invoice was written at the
 change, and a new plan bills from when it started. Its answer says
 `outside_subscription`. A gateway that reports every few seconds, as
-LiteLLM does, can leave the last seconds of calls this way. To charge
-for them, see [late usage](usage-events.md#late-usage).
+LiteLLM does, can leave the last seconds of calls this way. To avoid it,
+make the change while the customer is quiet. To charge for such calls, see
+[late usage](usage-events.md#late-usage).
 
 ## End a plan
 

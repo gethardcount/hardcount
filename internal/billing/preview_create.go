@@ -16,12 +16,6 @@ type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// ActiveSubscriptionLookup reads a customer's active subscription, which a
-// preview is for. Implemented by *subscription.PostgresStore.
-type ActiveSubscriptionLookup interface {
-	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (domain.Subscription, bool, error)
-}
-
 // PreviewService answers POST /v1/invoices/create_preview. See
 // docs/dev/design/create-preview.md.
 //
@@ -32,12 +26,12 @@ type ActiveSubscriptionLookup interface {
 type PreviewService struct {
 	engine        *Engine
 	customers     CustomerLookup
-	subscriptions ActiveSubscriptionLookup
+	subscriptions ActiveSubscriptionReader
 }
 
 // NewPreviewService wires the composition. All three collaborators are
 // required.
-func NewPreviewService(engine *Engine, customers CustomerLookup, subscriptions ActiveSubscriptionLookup) *PreviewService {
+func NewPreviewService(engine *Engine, customers CustomerLookup, subscriptions ActiveSubscriptionReader) *PreviewService {
 	return &PreviewService{
 		engine:        engine,
 		customers:     customers,

@@ -143,9 +143,10 @@ func (e *Engine) readMeters(ctx context.Context, tenantID string, meterIDs []str
 	return meters, nil
 }
 
-// rateWindow is the window (UsageWindow) of one meter, over which the
-// plan's prices for the meter price its usage (meterWindows).
-type rateWindow struct {
+// meterWindow is the subscription's window (UsageWindow) for one of the
+// meters its plan prices. meterWindows gives every meter the same span; a
+// ratedBucket's is narrowed to the parts its price version was in force.
+type meterWindow struct {
 	planID  string
 	meterID string
 	iv      usageInterval
@@ -171,17 +172,18 @@ func (c closeMeters) Meter(_ context.Context, _, meterID string) (domain.Meter, 
 	return m, nil
 }
 
-// rateSite is who rates, for the wording of a failure: an invoice's builder
-// (the zero value), or a preview, which names its window.
+// rateSite is how the caller of a rating words a failure. An invoice's
+// builder leaves estimate nil, and gets the error unchanged. A preview, the
+// live balance and customer usage set it, to name the meter that failed.
 type rateSite struct {
-	preview func(w rateWindow, err error) error
+	estimate func(w meterWindow, err error) error
 }
 
 // fail returns err as a failure inside window w is reported: wrapped by
-// s.preview when it is set, unchanged otherwise.
-func (s rateSite) fail(w rateWindow, err error) error {
-	if s.preview != nil {
-		return s.preview(w, err)
+// s.estimate when it is set, unchanged otherwise.
+func (s rateSite) fail(w meterWindow, err error) error {
+	if s.estimate != nil {
+		return s.estimate(w, err)
 	}
 	return err
 }
@@ -204,7 +206,7 @@ type rater struct {
 //   - it is below zero after corrections (negative usage events, which
 //     ingest accepts to correct earlier usage).
 type ratedBucket struct {
-	w      rateWindow
+	w      meterWindow
 	meter  domain.Meter
 	agg    domain.ClaimedUsage
 	priced bool
@@ -218,7 +220,7 @@ type ratedBucket struct {
 // It returns the buckets in order. On a failure it also returns the buckets
 // before the failure, so the period close and the cancel log what they left
 // out up to there.
-func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ratedBucket, error) {
+func (r rater) rateUsageWindows(ctx context.Context, windows []meterWindow) ([]ratedBucket, error) {
 	var out []ratedBucket
 	meters := map[string]domain.Meter{}
 	for _, w := range windows {
@@ -226,7 +228,7 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 		if !ok {
 			var err error
 			if meter, err = r.prices.Meter(ctx, r.tenantID, w.meterID); err != nil {
-				if r.site.preview != nil {
+				if r.site.estimate != nil {
 					return out, r.site.fail(w, fmt.Errorf("get meter: %w", err))
 				}
 				return out, fmt.Errorf("get meter %s: %w", w.meterID, err)
@@ -263,7 +265,7 @@ type part struct {
 // (PricesFromPin.PartStarts) and reads each part's buckets. A part in which
 // the plan has no price on the meter is not read: the plan does not bill
 // the meter then. A window with no from_now version inside it is one part.
-func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFromPin) ([]part, error) {
+func (r rater) readParts(ctx context.Context, w meterWindow, pp domain.PricesFromPin) ([]part, error) {
 	starts := append([]time.Time{w.iv.start}, pp.PartStarts(w.meterID, w.iv.start, w.iv.end)...)
 	var out []part
 	for i, at := range starts {
@@ -289,22 +291,18 @@ func (r rater) readParts(ctx context.Context, w rateWindow, pp domain.PricesFrom
 // (readParts). It works in three steps:
 //  1. qty: each price's quantity in each part. A part in which the price
 //     was not in force has none.
-//  2. For each price, in the order it was first read: runs are the parts in a
-//     row in which one version of it was in force, and q is its quantity in
-//     each of those parts, in run order. q and runs are built in one pass over
-//     the parts in which the price is in force, so each run's parts are the
-//     next run.parts entries of q. takeNegatives moves corrections between the
-//     parts, so the price bills max(0, its net), as with one part. If the net
-//     is below zero, one bucket over the whole span records it. Otherwise each
-//     run takes its own parts' quantities from the front of q and bills one
-//     line, priced and rounded once. So a price no from_now version changed
-//     keeps one line, and a window of one part bills each bucket as it was
-//     read.
+//  2. For each price, in the order it was first read: q is its quantity in
+//     each part it was in force, and a run (versionRun) is the parts in a row
+//     with the same version of it. takeNegatives moves corrections between
+//     the parts, so the price bills max(0, its net). A net below zero gives
+//     one bucket over the whole span. Otherwise each run with usage gives one
+//     bucket, priced and rounded once, so a price that did not change keeps
+//     one line.
 //  3. The usage no price took is added over the parts into one bucket.
 //
 // Buckets come in the order their prices were first read, versions in
 // time order, the usage no price took last.
-func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]ratedBucket, error) {
+func (r rater) rateParts(w meterWindow, meter domain.Meter, parts []part) ([]ratedBucket, error) {
 	if len(parts) == 0 {
 		return nil, nil
 	}
@@ -328,7 +326,7 @@ func (r rater) rateParts(w rateWindow, meter domain.Meter, parts []part) ([]rate
 	}
 	var out []ratedBucket
 	add := func(iv usageInterval, price domain.PlanPrice, agg domain.ClaimedUsage) error {
-		b, ok, err := r.rateBucket(rateWindow{planID: w.planID, meterID: w.meterID, iv: iv}, meter, price, agg)
+		b, ok, err := r.rateBucket(meterWindow{planID: w.planID, meterID: w.meterID, iv: iv}, meter, price, agg)
 		if ok {
 			out = append(out, b)
 		}
@@ -394,8 +392,8 @@ type versionRun struct {
 // (corrections larger than its usage) takes from the same price's nearest
 // earlier part, then its nearest later one, until it is at zero. The total
 // is unchanged, so when it is not below zero no part is left below zero, and
-// the price bills its net over the window, as with no part; only the rates
-// of the parts differ.
+// the price bills its net, as if the window were not split; only the rates of
+// the parts differ.
 func takeNegatives(q []decimal.Decimal) decimal.Decimal {
 	take := func(i, j int) {
 		if !q[j].IsPositive() {
@@ -421,7 +419,7 @@ func takeNegatives(q []decimal.Decimal) decimal.Decimal {
 
 // rateBucket prices one bucket of window w at price, the version that took
 // it (unused for the usage no price took). ok is false for an empty bucket.
-func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
+func (r rater) rateBucket(w meterWindow, meter domain.Meter, price domain.PlanPrice, agg domain.ClaimedUsage) (ratedBucket, bool, error) {
 	qty := agg.Quantity
 	if qty.IsZero() {
 		return ratedBucket{}, false, nil
@@ -441,7 +439,7 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPri
 	}
 	amount, err := domain.ComputeAmountCents(price.PriceShape, qty)
 	if err != nil {
-		if r.site.preview != nil {
+		if r.site.estimate != nil {
 			return ratedBucket{}, false, fmt.Errorf("compute amount for meter %q price %s: %w", meter.EventName, price.ID, err)
 		}
 		return ratedBucket{}, false, fmt.Errorf("compute amount for meter %s price %s: %w", w.meterID, price.ID, err)
@@ -545,13 +543,13 @@ func (b ratedBucket) previewWarning() string {
 
 // meterWindows is window w of each of meters, in the order given: the
 // windows a rating prices.
-func meterWindows(w UsageWindow, meters []string) []rateWindow {
+func meterWindows(w UsageWindow, meters []string) []meterWindow {
 	if w.empty() {
 		return nil
 	}
-	out := make([]rateWindow, 0, len(meters))
+	out := make([]meterWindow, 0, len(meters))
 	for _, m := range meters {
-		out = append(out, rateWindow{planID: w.PlanID, meterID: m, iv: usageInterval{start: w.From, end: w.To}})
+		out = append(out, meterWindow{planID: w.PlanID, meterID: m, iv: usageInterval{start: w.From, end: w.To}})
 	}
 	return out
 }
@@ -589,8 +587,8 @@ func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, rd
 // ratePreviewUsage prices a preview's windows at the plan's pin (the instant
 // its prices are read at for the period). Each line is in currency, and each
 // bucket left out becomes a warning. A failure names the window's meter.
-func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows []rateWindow, pin Pin, currency string) ([]PreviewLine, []string, error) {
-	site := rateSite{preview: func(w rateWindow, err error) error {
+func (e *Engine) ratePreviewUsage(ctx context.Context, sub domain.Subscription, src PriceSource, windows []meterWindow, pin Pin, currency string) ([]PreviewLine, []string, error) {
+	site := rateSite{estimate: func(w meterWindow, err error) error {
 		return fmt.Errorf("preview meter %q: %w", w.meterID, err)
 	}}
 	r := rater{prices: src, usage: e.usage, site: site, pin: pin, tenantID: sub.TenantID, customerID: sub.CustomerID}

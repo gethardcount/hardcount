@@ -27,16 +27,16 @@ const collectBudget = 5 * time.Minute
 // tick and finishes the job. Errors are logged, never returned, for the same
 // reason.
 //
-// at is the instant credits are applied at, and the paid_at of an invoice
+// asOf is the instant credits are applied at, and the paid_at of an invoice
 // settled with nothing owed (born at $0, or brought to $0 by credits). A
-// period close passes its period's end, so paid_at lands there. A nil at
+// period close passes its period's end, so paid_at lands there. A nil asOf
 // uses the instant bound on ctx (a request's, or a job's row's). The credit
-// ledger's entry is dated when it is written, whatever at is.
+// ledger's entry is dated when it is written, whatever asOf is.
 //
-// The draw tests only each grant's expiry, so credit bought after at is
+// The draw tests only each grant's expiry, so credit bought after asOf is
 // drawn too. A period close's invoice and a cancel's final invoice test
 // expiry at their issued_at (the period end, or the cancel), however late
-// they are collected; any other invoice tests it at at
+// they are collected; any other invoice tests it at asOf
 // (domain.DrawsCreditAsOfIssue).
 //
 // A draft (an operator's, or a usage draft an earlier release left) is not
@@ -48,7 +48,7 @@ const collectBudget = 5 * time.Minute
 // callers would otherwise abort the Stripe call at its most ambiguous moment
 // on a client disconnect, along with the charger's 'unknown' outcome write.
 // The collect has collectBudget, and the charge in it chargeLimit.
-func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, at *time.Time) {
+func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, asOf *time.Time) {
 	ctx, cancel := run.Detach(ctx, collectBudget)
 	defer cancel()
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
@@ -60,7 +60,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 	if inv.Status != domain.InvoiceFinalized {
 		return
 	}
-	_, err = e.collectOne(ctx, inv, at)
+	_, err = e.collectOne(ctx, inv, asOf)
 	switch {
 	case err == nil:
 	case refusedClaim(err):

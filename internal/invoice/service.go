@@ -940,10 +940,10 @@ func (s *Service) SetCreditApplier(c CreditApplier) {
 	s.creditApplier = c
 }
 
-// CollectFromCredit collects a usage invoice from its customer's credit at
-// at, or settles any invoice with nothing due. When money is due, it applies
-// the credit (the credit store applies it only to a finalized usage invoice)
-// and reads the invoice again. If nothing is due after that, it marks the
+// CollectFromCredit collects a usage invoice from its customer's credit as
+// of asOf, or settles any invoice with nothing due. When money is due, it
+// applies the credit (the credit store applies it only to a finalized usage
+// invoice) and reads the invoice again. If nothing is due after that, it marks the
 // invoice paid through the store's SettleZeroDue. It returns:
 //   - the paid row, when this call paid it;
 //   - the row, when money is still due;
@@ -954,13 +954,13 @@ func (s *Service) SetCreditApplier(c CreditApplier) {
 // from a refusal.
 //
 // The caller may hold the charge claim or not: the settle reads no hold.
-func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, asOf time.Time) (domain.Invoice, error) {
 	inv, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	if inv.AmountDueCents > 0 && s.creditApplier != nil {
-		if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
+		if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, asOf, inv.InvoiceNumber); err != nil {
 			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
 		}
 		if inv, err = s.store.Get(ctx, tenantID, id); err != nil {
@@ -970,7 +970,7 @@ func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, at
 	if inv.AmountDueCents > 0 {
 		return inv, nil
 	}
-	return s.store.SettleZeroDue(ctx, tenantID, id, at)
+	return s.store.SettleZeroDue(ctx, tenantID, id, asOf)
 }
 
 // ClaimManualCollect takes the per-invoice charge hold for the

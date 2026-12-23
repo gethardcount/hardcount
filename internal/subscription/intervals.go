@@ -12,7 +12,8 @@ import (
 // The functions below write billing_intervals (ADR-101): the time
 // [starts_at, ends_at) a subscription's plan bills. Only two writes touch
 // it, each in the same transaction as its subscription write:
-//   - a create opens the subscription's first row (intervalOpen);
+//   - a create opens the subscription's only row (intervalOpen); one from an
+//     earlier release can have several;
 //   - a cancel closes the open row (intervalCloseForCancel).
 //
 // The billing reader reads only this table, and nothing rebuilds it. Every
@@ -26,7 +27,7 @@ import (
 // into a transaction error instead of a wrong bill. Lock order everywhere is
 // subscription row, then interval rows.
 
-// intervalOpen opens the subscription's first interval, on its plan, for a
+// intervalOpen opens the subscription's interval, on its plan, for a
 // create. The row starts when the plan starts: at started_at, not at the
 // period start, 00:00 that day (ADR-012, amended 2026-12-14). So no usage
 // window of the subscription opens before its plan started, and usage from

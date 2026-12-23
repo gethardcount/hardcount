@@ -180,7 +180,7 @@ func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (Pla
 // new record's first period runs from 00:00 today to the 1st, as a create's
 // does, and it bills usage from its start, where the old record's ended
 // (intervalOpen). A customer already on planID is left as they are, even
-// when it is archived.
+// when that plan is archived.
 //
 // Refused: an archived customer, an unknown or archived plan, and a plan
 // whose currency is not the billing profile's. CreateOnPlanTx reads the plan

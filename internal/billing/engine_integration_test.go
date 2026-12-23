@@ -63,10 +63,6 @@ type pricingStoreAdapter struct {
 	onPricing func(ctx context.Context)
 }
 
-func (a *pricingStoreAdapter) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
-	return a.store.GetPlanTx(ctx, tx, id)
-}
-
 func (a *pricingStoreAdapter) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error) {
 	return a.store.GetPlan(ctx, tenantID, id)
 }

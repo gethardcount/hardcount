@@ -34,8 +34,9 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 // subscription with no current period is priced as if its period started
 // at `from`.
 //
-// A canceled subscription is rated up to its cancel. A scheduled cancel of
-// v0.10.x ended only the open row, so an earlier row can end after it.
+// A canceled subscription is rated up to its cancel. Its billing_intervals
+// rows alone do not say where that is: a scheduled cancel of v0.10.x ended
+// only the open row, and an earlier one can end after canceled_at.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
 	if sub.CanceledAt != nil && sub.CanceledAt.Before(to) {
 		to = *sub.CanceledAt
@@ -47,7 +48,7 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	r := rater{
 		prices: rd.src,
 		usage:  e.usage, customerID: sub.CustomerID,
-		site: rateSite{preview: func(w rateWindow, err error) error {
+		site: rateSite{estimate: func(w meterWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},
 		pin:      rd.pin,
