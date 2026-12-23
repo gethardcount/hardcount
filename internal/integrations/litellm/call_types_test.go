@@ -14,15 +14,22 @@ import (
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// The litellm-1.83.9-proxy-*.json records were built by LiteLLM 1.83.9's own
+// The litellm-VERSION-proxy-*.json records were built by that LiteLLM's own
 // proxy against a mock upstream (testdata/capture_mock_proxy.py): the route
 // type that becomes call_type, the end user from the request headers, the
 // provider transformations and the record the generic_api callback posts
 // are LiteLLM's. Only the upstream HTTP answers are mocked, so these are not
 // captures from the providers.
+//
+// A name is a 1.83.9 record's, or a 1.112.0 one's when it starts with
+// "1.112.0/".
 func proxyRecords(t *testing.T, name string) []StandardLoggingPayload {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/litellm-1.83.9-proxy-" + name + ".json")
+	version := "1.83.9"
+	if v, n, ok := strings.Cut(name, "/"); ok {
+		version, name = v, n
+	}
+	raw, err := os.ReadFile("testdata/litellm-" + version + "-proxy-" + name + ".json")
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}

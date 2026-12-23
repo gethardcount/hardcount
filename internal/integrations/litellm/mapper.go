@@ -744,7 +744,8 @@ type callCosts struct {
 //     1.83.9 prices those at the 5-minute rate and leaves them out of
 //     input_cost.
 //   - A cost of 0 is kept: the call was free. That is not the same as nil, an
-//     unknown cost.
+//     unknown cost. But when every part is 0 and response_cost is not, no
+//     event gets a cost: LiteLLM 1.112.0 logs a streamed Gemini call so.
 //   - Each part is multiplied by providerCostFactor, so a discount set in
 //     LiteLLM counts and LiteLLM's own margin does not.
 //
@@ -753,7 +754,7 @@ type callCosts struct {
 // to the rounded input_cost.
 func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) callCosts {
 	b := p.CostBreakdown
-	if b == nil {
+	if b == nil || breakdownMissing(b, p.ResponseCost) {
 		return callCosts{}
 	}
 	scale, ok := providerCostFactor(b)
@@ -789,6 +790,31 @@ func roleCosts(p StandardLoggingPayload, cacheRead int64, writes []cacheWrite) c
 	return c
 }
 
+// breakdownMissing reports whether the call cost something but every part of
+// its breakdown is 0, so the parts were never filled in. LiteLLM's own margin
+// is in responseCost too, and is left out: a free call with a margin is free.
+func breakdownMissing(b *CostBreakdown, responseCost float64) bool {
+	parts, ok := partsSum(b)
+	return ok && parts == 0 && b.InputCost == 0 && b.OutputCost == 0 &&
+		responseCost-float64(b.MarginTotalAmount) > partsTolerance
+}
+
+// partsSum adds up the breakdown's parts. ok is false when additional_costs
+// cannot be read.
+func partsSum(b *CostBreakdown) (sum float64, ok bool) {
+	sum = b.InputCost + b.OutputCost + b.ToolUsageCost
+	if len(b.AdditionalCosts) > 0 {
+		var extra map[string]float64
+		if err := json.Unmarshal(b.AdditionalCosts, &extra); err != nil {
+			return 0, false
+		}
+		for _, v := range extra {
+			sum += v
+		}
+	}
+	return sum, true
+}
+
 // partsTolerance is how far apart, in dollars, two sums may be and still
 // count as equal. It is far below a micro-dollar, and far above the rounding
 // error of adding a few floats.
@@ -817,15 +843,9 @@ func providerCostFactor(b *CostBreakdown) (float64, bool) {
 	if !(d >= 0 && d <= 1) || math.IsNaN(margin) || math.IsNaN(float64(b.OriginalCost)) {
 		return 0, false
 	}
-	parts := b.InputCost + b.OutputCost + b.ToolUsageCost
-	if len(b.AdditionalCosts) > 0 {
-		var extra map[string]float64
-		if err := json.Unmarshal(b.AdditionalCosts, &extra); err != nil {
-			return 0, false
-		}
-		for _, v := range extra {
-			parts += v
-		}
+	parts, ok := partsSum(b)
+	if !ok {
+		return 0, false
 	}
 	near := func(x, y float64) bool { return math.Abs(x-y) <= partsTolerance }
 	switch {

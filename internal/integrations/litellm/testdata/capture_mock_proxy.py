@@ -1,13 +1,13 @@
-"""Produce the litellm-1.83.9-proxy-*.json fixtures.
+"""Produce the litellm-VERSION-proxy-*.json fixtures.
 
-LiteLLM 1.83.9's own proxy builds every record: the route type that becomes
+LiteLLM's own proxy builds every record: the route type that becomes
 the record's call_type, the end user from the request headers, the
 provider transformations, and the standard_logging_object that the
 generic_api callback posts. Only the upstream HTTP responses are mocked, so
 these are not captures from the providers. The upstream bodies follow each
 provider's documented shape.
 
-    python3 -m venv venv && ./venv/bin/pip install 'litellm[proxy]==1.83.9'
+    python3 -m venv venv && ./venv/bin/pip install 'litellm[proxy]==1.112.0'
     LITELLM_LOCAL_MODEL_COST_MAP=True ./venv/bin/python capture_mock_proxy.py OUTDIR VARIANT
 
 VARIANT is one of:
@@ -378,6 +378,9 @@ def main():
                              ("KW_DCUMSPLIT", "f3b-messages-stream-delta-cumulative-split")):
                 run(name, "/v1/messages", {"model": "claude-sonnet-4-5", "max_tokens": 100, "stream": True,
                                            "messages": msgs(kw)})
+            # F3c: the same split through streamed chat completions.
+            run("f3c-chat-stream", "/v1/chat/completions",
+                {"model": "claude-sonnet-4-5", "stream": True, "messages": msgs("KW_SPLIT")})
             # R1: two streamed calls with the same x-litellm-call-id.
             for i in (1, 2):
                 run("r1-same-call-id-%d" % i, "/v1/messages",
