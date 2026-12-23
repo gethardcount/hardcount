@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"encoding/json/jsontext"

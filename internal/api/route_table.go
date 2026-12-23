@@ -332,15 +332,15 @@ var routeTable = map[routeKey]routeDecl{
 	{"PATCH", "/v1/plans/{id}/prices/{price_id}"}:  needs(pricingWrite).withAudit(explicit("pricing.Service.EditPrice (LogInTx)")),
 	{"DELETE", "/v1/plans/{id}/prices/{price_id}"}: needs(pricingWrite).withQuery("effective").withAudit(explicit("pricing.Service.RemovePrice (LogInTx)")),
 
-	{"POST", "/v1/plans/{id}/update-prices"}:         needs(pricingWrite).withAudit(explicit("recipe.Service.ApplyUpdate (LogInTx)")),
-	{"POST", "/v1/plans/{id}/update-prices/preview"}: needs(pricingWrite).withAudit(exempt(reasonNonMutatingPreview, "Works out what updating the plan from its price list would change, and writes nothing (recipe.Handler calls audit.MarkSkip).")),
+	{"POST", "/v1/plans/{id}/update-prices"}:         needs(pricingWrite).withAudit(explicit("pricelist.Service.ApplyUpdate (LogInTx)")),
+	{"POST", "/v1/plans/{id}/update-prices/preview"}: needs(pricingWrite).withAudit(exempt(reasonNonMutatingPreview, "Works out what updating the plan from its price list would change, and writes nothing (pricelist.Handler calls audit.MarkSkip).")),
 	// Provider costs.
 	{"GET", "/v1/provider-costs"}:         needs(usageRead).withPaging(),
 	{"PUT", "/v1/provider-costs"}:         needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.upsert (LogInTx)")),
 	{"DELETE", "/v1/provider-costs/{id}"}: needs(usageWrite).withAudit(explicit("usage.ProviderCostHandler.delete (LogInTx)")),
 	// Price lists.
 	{"GET", "/v1/price-lists"}:              needs(pricingWrite).withPaging(),
-	{"POST", "/v1/price-lists/{key}/plans"}: needs(pricingWrite).withAudit(explicit("recipe.Service.CreatePlan (LogInTx)")),
+	{"POST", "/v1/price-lists/{key}/plans"}: needs(pricingWrite).withAudit(explicit("pricelist.Service.CreatePlan (LogInTx)")),
 	// Settings.
 	{"GET", "/v1/settings"}:                         needs(apikeyWrite),
 	{"PUT", "/v1/settings"}:                         needs(settingsSession).withAudit(explicit("tenant.SettingsHandler.upsert (Log)")),

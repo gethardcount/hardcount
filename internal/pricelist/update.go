@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -176,8 +176,8 @@ type planUpdate struct {
 	preview UpdatePreview
 	// record is the plan's record as read. list is the price list in this
 	// release.
-	record domain.RecipePlanRecord
-	list   domain.Recipe
+	record domain.PlanPriceListRecord
+	list   domain.PriceList
 	// atListRate holds the prices to record, by price id: each is already
 	// at the list's rate, but the record does not say the list wrote it.
 	atListRate map[string]decimal.Decimal
@@ -286,7 +286,7 @@ const CodePlanNotFromPriceList = "plan_not_from_price_list"
 // A price at the list's rate has no line. If the record does not say the
 // list wrote that rate, the price goes in atListRate, by price id, so the
 // update can record it.
-func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) (out PriceUpdates, atListRate map[string]decimal.Decimal) {
+func priceUpdates(all, taken []domain.PriceListPrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) (out PriceUpdates, atListRate map[string]decimal.Decimal) {
 	out = PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}}
 	atListRate = map[string]decimal.Decimal{}
 	onPlan := make(map[string]domain.PlanPriceLatest, len(plan))
@@ -384,7 +384,7 @@ type listCost struct {
 //   - A price with no token_type (an embedding model's) stands for the
 //     input cost: the LiteLLM mapper sends an embedding call's tokens as
 //     input.
-func listCosts(prices []domain.RecipePrice) []listCost {
+func listCosts(prices []domain.PriceListPrice) []listCost {
 	var out []listCost
 	for _, p := range prices {
 		if strings.HasPrefix(p.DimensionMatch[contextTierLabel], longTierPrefix) {
@@ -460,7 +460,7 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) (out CostUpdat
 // a person's cost is left alone. It returns the ids of the costs it saved.
 // It refuses with 409 concurrent_change when a cost it would save changed
 // after it read the costs.
-func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) ([]string, error) {
+func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.PriceListPrice) ([]string, error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
 		return nil, err

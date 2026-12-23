@@ -14,7 +14,7 @@ import (
 // spendResponses posts one /v1/responses record as LiteLLM 1.111.0 logs it:
 // prompt_tokens holds the cache reads and writes, and the writes are split
 // into 30-minute and 12-hour (responses/utils.py). It returns the answer.
-func (rt *recipeTenant) spendResponses(id, model string, prompt, read, w30m, w12h, output int64) string {
+func (rt *priceListTenant) spendResponses(id, model string, prompt, read, w30m, w12h, output int64) string {
 	rt.t.Helper()
 	body := fmt.Sprintf(`{
 		"id":%q,"call_type":"aresponses","status":"success","model":%q,"custom_llm_provider":"openai",
@@ -37,7 +37,7 @@ func (rt *recipeTenant) spendResponses(id, model string, prompt, read, w30m, w12
 }
 
 // checkLines compares the period's invoice with want, line by line.
-func (rt *recipeTenant) checkLines(want map[string]int64) {
+func (rt *priceListTenant) checkLines(want map[string]int64) {
 	rt.t.Helper()
 	subtotal, lines := rt.close()
 	var wantTotal int64
@@ -60,7 +60,7 @@ func (rt *recipeTenant) checkLines(want map[string]int64) {
 // name priced as gpt-5 before has its own price.
 func TestLiteLLM_OpenAILongPromptsAndCacheWrites(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	rt := newRecipeTenantFor(t, db, "OpenAI Long Prompts Corp", []string{"openai"})
+	rt := newPriceListTenantFor(t, db, "OpenAI Long Prompts Corp", []string{"openai"})
 	rt.spendResponses("oa_short", "gpt-5.6-sol", 272_000, 100_000, 80_000, 40_000, 100_000)
 	rt.spendResponses("oa_long", "openai/gpt-5.6-sol-2026-09-30", 272_001, 100_000, 80_000, 40_000, 100_000)
 	rt.spendResponses("oa_codex", "gpt-5-codex", 1_000_000, 0, 0, 0, 0)
@@ -86,7 +86,7 @@ func TestLiteLLM_OpenAILongPromptsAndCacheWrites(t *testing.T) {
 // (the upgrade notes' exception).
 func TestLiteLLM_OpenAIOnAPlanBeforeTheUpdate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	rt := newRecipeTenant(t, db, "OpenAI Before Update Corp")
+	rt := newPriceListTenant(t, db, "OpenAI Before Update Corp")
 	for tokenType, cents := range map[string]string{"input": "0.0005", "cache_read": "0.00005", "output": "0.003"} {
 		rt.priceRule(cents, map[string]string{"model": "gpt-5.6-sol", "token_type": tokenType})
 	}

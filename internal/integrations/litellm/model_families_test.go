@@ -92,8 +92,8 @@ func TestLookupFamily_OneFamilyPerName(t *testing.T) {
 func TestLookupFamily_ClaudeIDs(t *testing.T) {
 	for _, r := range readGolden(t) {
 		form := r.form
-		if got, _ := lookupFamily(form); got.recipeToken != r.want {
-			t.Errorf("lookupFamily(%q) = %q, want %q (%s); %s", form, got.recipeToken, r.want, r.source, regenerate)
+		if got, _ := lookupFamily(form); got.priceListModel != r.want {
+			t.Errorf("lookupFamily(%q) = %q, want %q (%s); %s", form, got.priceListModel, r.want, r.source, regenerate)
 		}
 		// No name may match two Claude families: with strict endings the
 		// match is unique, so the family list's order cannot matter.
@@ -101,7 +101,7 @@ func TestLookupFamily_ClaudeIDs(t *testing.T) {
 		s := normalizeModel(form)
 		for _, fam := range modelFamilies {
 			if strings.HasPrefix(fam.id, "claude-") && matchesFamily(fam, s) {
-				hits = append(hits, fam.recipeToken)
+				hits = append(hits, fam.priceListModel)
 			}
 		}
 		if len(hits) > 1 {
@@ -121,23 +121,23 @@ var litellmPriceExceptions = map[string]string{
 	"vertex_ai/claude-3-5-haiku@20241022": "Google Cloud's price",
 }
 
-// recipeDoc is the part of a price list's YAML these tests read: its prices,
+// listDoc is the part of a price list's YAML these tests read: its prices,
 // by provider.
-type recipeDoc struct {
+type listDoc struct {
 	Providers []struct {
-		Name   string        `yaml:"name"`
-		Prices []recipePrice `yaml:"prices"`
+		Name   string         `yaml:"name"`
+		Prices []listDocPrice `yaml:"prices"`
 	} `yaml:"providers"`
 }
 
-type recipePrice struct {
+type listDocPrice struct {
 	DimensionMatch  map[string]string `yaml:"dimension_match"`
 	UnitAmountCents string            `yaml:"unit_amount_cents"`
 }
 
 // prices lists the provider's prices.
-func (d recipeDoc) prices(provider string) []recipePrice {
-	var out []recipePrice
+func (d listDoc) prices(provider string) []listDocPrice {
+	var out []listDocPrice
 	for _, b := range d.Providers {
 		if b.Name == provider {
 			out = append(out, b.Prices...)
@@ -146,27 +146,27 @@ func (d recipeDoc) prices(provider string) []recipePrice {
 	return out
 }
 
-// readRecipeDoc reads the built-in list, ai_models.yaml.
-func readRecipeDoc(t *testing.T) recipeDoc {
+// readListDoc reads the built-in list, ai_models.yaml.
+func readListDoc(t *testing.T) listDoc {
 	t.Helper()
-	raw, err := os.ReadFile("../../recipe/recipes/ai_models.yaml")
+	raw, err := os.ReadFile("../../pricelist/lists/ai_models.yaml")
 	if err != nil {
-		t.Fatalf("read recipe: %v", err)
+		t.Fatalf("read list: %v", err)
 	}
-	var doc recipeDoc
+	var doc listDoc
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("parse recipe: %v", err)
+		t.Fatalf("parse list: %v", err)
 	}
 	return doc
 }
 
-// recipeListPrices reads the list's anthropic prices into model -> token
+// anthropicListRates reads the list's anthropic prices into model -> token
 // type -> dollars per million tokens. For a model priced by prompt length it
 // keeps the lower tier's price.
-func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
+func anthropicListRates(t *testing.T) map[string]map[string]decimal.Decimal {
 	t.Helper()
 	out := map[string]map[string]decimal.Decimal{}
-	for _, p := range readRecipeDoc(t).prices("anthropic") {
+	for _, p := range readListDoc(t).prices("anthropic") {
 		m := p.DimensionMatch
 		if tier := m[DimContextTier]; tier != "" && tier != ContextTierUpTo100k {
 			continue
@@ -178,20 +178,20 @@ func recipeListPrices(t *testing.T) map[string]map[string]decimal.Decimal {
 		out[m["model"]][m["token_type"]] = decimal.RequireFromString(p.UnitAmountCents).Mul(decimal.NewFromInt(10_000))
 	}
 	if len(out) == 0 {
-		t.Fatal("read no anthropic prices from ai_models.yaml: has the recipe format changed?")
+		t.Fatal("read no anthropic prices from ai_models.yaml: has the list format changed?")
 	}
 	return out
 }
 
 // TestLookupFamily_LiteLLMPricesAgree checks the matching rule against data
 // it was not written from: LiteLLM's own price for each key. A key that maps
-// to a family must have that family's recipe price for input and output, or
+// to a family must have that family's list price for input and output, or
 // 1.1 times it (Bedrock and Google Cloud regional endpoints). A name folded
 // into the wrong family shows here as a price that does not match, such as
 // vertex_ai/claude-opus-4-6@default at Claude Opus 4's $15 / $75 against
 // LiteLLM's $5 / $25.
 func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
-	recipe := recipeListPrices(t)
+	rates := anthropicListRates(t)
 	regional := decimal.RequireFromString("1.1")
 	agrees := func(litellm string, list decimal.Decimal) bool {
 		p := decimal.RequireFromString(litellm)
@@ -202,7 +202,7 @@ func TestLookupFamily_LiteLLMPricesAgree(t *testing.T) {
 		if r.source != "litellm" || r.want == "" || r.litellmIn == "" || r.litellmOut == "" {
 			continue
 		}
-		list, ok := recipe[r.want]
+		list, ok := rates[r.want]
 		if !ok {
 			t.Errorf("%q maps to %q, which the list's anthropic prices do not price", r.form, r.want)
 			continue
@@ -254,15 +254,15 @@ func TestLookupFamily_EndingGrammar(t *testing.T) {
 		}
 		for _, end := range snapshotEndings {
 			for _, form := range []string{f.id + end, "bedrock/us.anthropic." + f.id + end, "vertex_ai/" + f.id + end} {
-				if got, _ := lookupFamily(form); got.recipeToken != f.recipeToken {
-					t.Errorf("lookupFamily(%q) = %q, want %q: %q is a snapshot ending", form, got.recipeToken, f.recipeToken, end)
+				if got, _ := lookupFamily(form); got.priceListModel != f.priceListModel {
+					t.Errorf("lookupFamily(%q) = %q, want %q: %q is a snapshot ending", form, got.priceListModel, f.priceListModel, end)
 				}
 			}
 		}
 		for _, end := range notSnapshotEndings {
 			for _, form := range []string{f.id + end, "anthropic/" + f.id + end, "bedrock/global.anthropic." + f.id + end} {
-				if got, _ := lookupFamily(form); got.recipeToken != "" {
-					t.Errorf("lookupFamily(%q) = %q, want no family: %q is not a snapshot ending, so the name is a model Hardcount does not know (decision 2)", form, got.recipeToken, end)
+				if got, _ := lookupFamily(form); got.priceListModel != "" {
+					t.Errorf("lookupFamily(%q) = %q, want no family: %q is not a snapshot ending, so the name is a model Hardcount does not know (decision 2)", form, got.priceListModel, end)
 				}
 			}
 		}
@@ -288,7 +288,7 @@ func TestLookupFamily_GoldenScriptFamilies(t *testing.T) {
 	code := map[string]string{}
 	for _, f := range modelFamilies {
 		if strings.HasPrefix(f.id, "claude-") {
-			code[f.id] = f.recipeToken
+			code[f.id] = f.priceListModel
 		}
 	}
 	for id, tok := range code {
@@ -356,8 +356,8 @@ func TestLookupFamily_PricingPageIDs(t *testing.T) {
 			"vertex_ai/" + vertex,
 			"azure_ai/" + id,
 		} {
-			if got, _ := lookupFamily(form); got.recipeToken != want {
-				t.Errorf("lookupFamily(%q) = %q, want %q", form, got.recipeToken, want)
+			if got, _ := lookupFamily(form); got.priceListModel != want {
+				t.Errorf("lookupFamily(%q) = %q, want %q", form, got.priceListModel, want)
 			}
 		}
 	}
@@ -384,8 +384,8 @@ var mustStayRaw = []string{
 
 func TestLookupFamily_UnknownVersionsStayRaw(t *testing.T) {
 	for _, raw := range mustStayRaw {
-		if got, _ := lookupFamily(raw); got.recipeToken != "" {
-			t.Errorf("lookupFamily(%q) = %q, want no family (decision 2: an unknown version is never priced as an older model)", raw, got.recipeToken)
+		if got, _ := lookupFamily(raw); got.priceListModel != "" {
+			t.Errorf("lookupFamily(%q) = %q, want no family (decision 2: an unknown version is never priced as an older model)", raw, got.priceListModel)
 		}
 	}
 }

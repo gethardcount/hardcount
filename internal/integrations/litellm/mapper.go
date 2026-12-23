@@ -26,9 +26,9 @@ import (
 const EventNameTokens = "tokens"
 
 // Token-role values for the `token_type` dimension. The vocabulary is shared
-// by the recipes and every provider mapper. The LiteLLM mapper emits input,
-// cache_read, output, and a cache_write_* type per cache lifetime: 5m and 1h
-// for Anthropic, 30m and 12h for OpenAI.
+// by the price lists and every provider mapper. The LiteLLM mapper emits
+// input, cache_read, output, and a cache_write_* type per cache lifetime: 5m
+// and 1h for Anthropic, 30m and 12h for OpenAI.
 const (
 	TokenTypeInput         = "input"
 	TokenTypeOutput        = "output"
@@ -190,21 +190,21 @@ type Mapping struct {
 }
 
 // modelFamilies maps a normalized model id (lower-cased, provider-prefix
-// stripped) to the canonical FAMILY token that the pricing recipes key their
-// rules on. The model is made canonical here, in the provider mapper, and
-// never in the matcher. LiteLLM forwards the model string verbatim — a dated
+// stripped) to the canonical family name that the price lists use in their
+// prices. The model is made canonical here, in the provider mapper, and never
+// in the matcher. LiteLLM forwards the model string verbatim — a dated
 // snapshot (claude-3-5-sonnet-20241022), a provider-prefixed string
 // (azure/gpt-4o-mini), or a friendly alias — and the matcher does exact
 // `properties @> dimension_match` (the industry-standard primitive:
-// Orb/Lago/OpenMeter/Metronome all match exact strings, none family-match). So
-// we canonicalize HERE: match the normalized id to a family, then emit the
+// Orb/Lago/OpenMeter/Metronome all match exact strings, none family-match).
+// So we canonicalize HERE: match the normalized id to a family, then emit the
 // family on the `model` dimension (and the raw string on `model_raw` for
 // audit).
 //
-// Entries are id → recipe-token. The id is in real (dashed) API form; the
-// recipe token is whatever the list's price uses (note the anthropic block
-// keys "claude-3.5-sonnet" with a DOT). Keep in sync with the ai_models
-// list's `dimension_match.model` values.
+// Entries are id → family name. The id is in real (dashed) API form; the
+// family name is spelled as the ai_models price list's `dimension_match.model`
+// spells it (note the anthropic block keys "claude-3.5-sonnet" with a DOT).
+// Keep the two in sync.
 //
 // An id matches only exactly, or with a date or version ending
 // (claudeSnapshot, openaiSnapshot). An unknown name, such as claude-opus-4-9
@@ -232,13 +232,13 @@ var modelFamilies = []modelFamily{
 	{"claude-sonnet-4-6", "claude-sonnet-4.6"},
 	{"claude-sonnet-4-5", "claude-sonnet-4.5"},
 	{"claude-haiku-4-5", "claude-haiku-4.5"},
-	// Legacy Anthropic families — proxies mid-migration still route
-	// them; removing a detection prefix silently un-families live
-	// traffic (the model dim falls back to the raw id and no recipe
-	// rule matches). claude-3-7-sonnet is deliberately ABSENT: retired
-	// 2026-02-19 with no published price, so a recipe rule for it would
-	// carry an invented rate — its traffic keeps the raw id and surfaces
-	// as unmatched usage on the operator card instead.
+	// Legacy Anthropic families — proxies mid-migration still route them;
+	// removing a detection prefix silently un-families live traffic (the
+	// model dim falls back to the raw id and no price of the list matches).
+	// claude-3-7-sonnet is deliberately ABSENT: retired 2026-02-19 with no
+	// published price, so a list price for it would carry an invented rate —
+	// its traffic keeps the raw id and surfaces as unmatched usage on the
+	// operator card instead.
 	{"claude-opus-4-1", "claude-opus-4.1"},
 	// claude-opus-4-0 and claude-sonnet-4-0 are Anthropic's aliases for
 	// Opus 4 and Sonnet 4. "-0" is not a snapshot ending, so each needs
@@ -312,14 +312,14 @@ var modelFamilies = []modelFamily{
 }
 
 // modelFamily is one entry of modelFamilies: the model's id in API form and
-// the token the recipes key their rules on.
+// the model name the price lists use for it.
 type modelFamily struct {
-	id, recipeToken string
+	id, priceListModel string
 }
 
-// promptTiers lists, by recipe token, the models whose price depends on the
-// prompt's length. Their events carry context_tier; other models' events
-// never do, so no existing rule's match changes.
+// promptTiers lists, by price list model name, the models whose price depends
+// on the prompt's length. Their events carry context_tier; other models'
+// events never do, so no existing rule's match changes.
 var promptTiers = map[string]promptTier{
 	// Claude Haiku 5.5: prompts up to 100,000 tokens, and over.
 	"claude-haiku-5.5": {over: 100_000, upTo: ContextTierUpTo100k, above: ContextTierOver100k},
@@ -335,10 +335,10 @@ var promptTiers = map[string]promptTier{
 
 var openaiLong = promptTier{over: 272_000, upTo: ContextTierUpTo272k, above: ContextTierOver272k}
 
-// openaiWriteFee lists, by recipe token, the OpenAI models that charge for
-// cache writes: GPT-5.6 and later (prompt-caching guide, 2026-12-13).
-// OpenAI bills the writes of its other models as input, so the mapper
-// leaves them in the input event (writesAreInput).
+// openaiWriteFee lists, by price list model name, the OpenAI models that
+// charge for cache writes: GPT-5.6 and later (prompt-caching guide,
+// 2026-12-13). OpenAI bills the writes of its other models as input, so the
+// mapper leaves them in the input event (writesAreInput).
 var openaiWriteFee = map[string]bool{
 	"gpt-6.3-astra": true, "gpt-6.2-astra": true, "gpt-6.2-sol": true, "gpt-6.1-sol": true,
 	"gpt-6.1-terra": true, "gpt-6-astra": true, "gpt-6-sol": true, "gpt-6-luna": true,
@@ -349,7 +349,7 @@ var openaiWriteFee = map[string]bool{
 // input: an OpenAI model without a cache-write fee. Claude models and
 // unknown names split their writes.
 func writesAreInput(f modelFamily, known bool) bool {
-	return known && !strings.HasPrefix(f.id, "claude-") && !openaiWriteFee[f.recipeToken]
+	return known && !strings.HasPrefix(f.id, "claude-") && !openaiWriteFee[f.priceListModel]
 }
 
 // promptTier is a model's two prices by prompt length. A prompt counts
@@ -523,14 +523,14 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 
 	ts := p.callTime()
 
-	// Canonical model family on `model` (what recipe rules match), raw
+	// Canonical model family on `model` (what the list's prices match), raw
 	// string preserved on `model_raw` for audit and reconciliation. An
 	// unknown model keeps its raw string on `model` and is logged loudly —
 	// we never invent a family, which would mis-price; it has no price
 	// until a rule for that name exists, and shows as unpriced usage
 	// meanwhile.
 	fam, known := lookupFamily(p.Model)
-	modelDim := fam.recipeToken
+	modelDim := fam.priceListModel
 	if !known {
 		modelDim = p.Model
 		slog.Warn("litellm: unknown model, kept under its raw name; its usage has no price until a plan has a price for that name (an unknown version is never priced as an older model)",
@@ -541,7 +541,7 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 		"model_raw": p.Model,
 		"provider":  p.CustomLLMProvider,
 	}
-	if tier, ok := promptTiers[fam.recipeToken]; known && ok {
+	if tier, ok := promptTiers[fam.priceListModel]; known && ok {
 		dims[DimContextTier] = tier.of(u)
 	}
 	// Copy team_id and request_tags from the caller's metadata into

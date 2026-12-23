@@ -25,8 +25,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/integrations/litellm"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -78,11 +78,11 @@ var responseTypes = map[string][]any{
 	"PlanPrice":                   {domain.PlanPrice{}},
 	"PriceWrite":                  {pricing.PriceWriteResponse{}},
 	"ProviderCostRate":            {domain.ProviderCostRate{}},
-	"PriceList":                   {domain.Recipe{}},
-	"UpdatePricesPreview":         {recipe.UpdatePreview{}},
-	"PriceListVersion":            {recipe.ListVersion{}},
-	"UpdatePricesPriceLine":       {recipe.PriceLine{}},
-	"UpdatePricesCostLine":        {recipe.CostLine{}},
+	"PriceList":                   {domain.PriceList{}},
+	"UpdatePricesPreview":         {pricelist.UpdatePreview{}},
+	"PriceListVersion":            {pricelist.ListVersion{}},
+	"UpdatePricesPriceLine":       {pricelist.PriceLine{}},
+	"UpdatePricesCostLine":        {pricelist.CostLine{}},
 	"SentEmail":                   {customer.SentEmailRow{}},
 	"StripeConnection":            {domain.StripeProviderCredentials{}},
 	"Subscription":                {domain.Subscription{}},

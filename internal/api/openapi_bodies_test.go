@@ -21,8 +21,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
+	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/recipe"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
@@ -104,9 +104,9 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/auth/password-reset/confirm":                              {body: user.ConfirmResetReq{}},
 	"POST /v1/auth/accept-invite":                                       {body: dashmembers.AcceptInviteReq{}},
 	"POST /v1/members/invite":                                           {body: dashmembers.InviteReq{}},
-	"POST /v1/price-lists/{key}/plans":                                  {body: recipe.CreatePlanRequest{}},
-	"POST /v1/plans/{id}/update-prices":                                 {body: recipe.ApplyUpdatePricesRequest{}},
-	"POST /v1/plans/{id}/update-prices/preview":                         {body: recipe.UpdatePricesRequest{}},
+	"POST /v1/price-lists/{key}/plans":                                  {body: pricelist.CreatePlanRequest{}},
+	"POST /v1/plans/{id}/update-prices":                                 {body: pricelist.ApplyUpdatePricesRequest{}},
+	"POST /v1/plans/{id}/update-prices/preview":                         {body: pricelist.UpdatePricesRequest{}},
 	"POST /v1/api-keys":                                                 {body: auth.CreateKeyInput{}},
 	"POST /v1/api-keys/{id}/rotate":                                     {body: auth.RotateKeyInput{}},
 	"PUT /v1/settings":                                                  {body: domain.TenantSettings{}, undocumented: readOnly("tenant_id", "created_at", "updated_at")},

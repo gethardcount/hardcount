@@ -50,7 +50,7 @@ func TestMapPayload_RealProxyRecord(t *testing.T) {
 	}
 	// The proxy prefixes the provider ("anthropic/claude-sonnet-4-5-20250929").
 	if in.Dimensions["model"] != "claude-sonnet-4.5" {
-		t.Errorf("model: got %v, want the recipe family claude-sonnet-4.5", in.Dimensions["model"])
+		t.Errorf("model: got %v, want the list's family claude-sonnet-4.5", in.Dimensions["model"])
 	}
 	if in.Dimensions["team_id"] != "team_engineering" {
 		t.Errorf("team_id: got %v, want team_engineering", in.Dimensions["team_id"])

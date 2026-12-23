@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"slices"
@@ -13,7 +13,7 @@ import (
 // Taking a list at a markup of 10 twice gives × 1.1 both times, and the
 // registry's list keeps its rate.
 func TestTakeFromList_RaisesTheRate(t *testing.T) {
-	list, err := parseRecipe([]byte(catalogRecipe))
+	list, err := parseList([]byte(catalogList))
 	if err != nil {
 		t.Fatal(err)
 	}

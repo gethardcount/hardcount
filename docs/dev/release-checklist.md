@@ -93,7 +93,7 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
 - [ ] With the same proxy, send one completion on a model the customer's plan has no price for → `hardcount_usage_unbilled_total{reason="no_price"}` on `/metrics` goes up by the call's events. Home's **Usage no price bills** lists them, one line per model and token type.
 - [ ] On one of those lines, **Add price** → the plan's price dialog opens filled in, counting from now; saved, the line leaves Home. Leave another model's calls unpriced → `usage.unpriced` arrives on the first 5-minute run after the hour ends, with Home's lines for that hour.
 - [ ] With the plugin in the proxy and `HARDCOUNT_TOP_UP_URL` set, use up a customer's credit → their next call answers `402` with "Your prepaid credit is used up. Top up at <your URL>." in `error.message`. After they buy credit, the next call is served.
-- [ ] Open [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) and the models overview. Update `anthropicListPrices` and `anthropicPricesChecked` in `internal/recipe/anthropic_prices_test.go`. If a price moved, fix it in the `anthropic` block of `ai_models.yaml`, bump its version, and add a CHANGELOG line telling existing installs to update that price. If a model was added, also:
+- [ ] Open [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) and the models overview. Update `anthropicListPrices` and `anthropicPricesChecked` in `internal/pricelist/anthropic_prices_test.go`. If a price moved, fix it in the `anthropic` block of `ai_models.yaml`, bump its version, and add a CHANGELOG line telling existing installs to update that price. If a model was added, also:
   - Add its id to `modelFamilies` in `internal/integrations/litellm/mapper.go`. If its price depends on the prompt's length, add it to `promptTiers` too.
   - Add its prices to the `anthropic` block in `ai_models.yaml`, bump the version, and add a CHANGELOG line telling existing installs to add its prices.
   - In `internal/integrations/litellm/model_families_test.go`, add it to `pricingPageClaudeIDs`, and remove it from `mustStayRaw` if it is there.
@@ -108,7 +108,7 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
       > internal/integrations/litellm/testdata/litellm-1.83.9-claude-model-ids.tsv
     ```
 
-  Then run `go test ./internal/recipe/ ./internal/integrations/litellm/`.
+  Then run `go test ./internal/pricelist/ ./internal/integrations/litellm/`.
 
 ## The release commit
 

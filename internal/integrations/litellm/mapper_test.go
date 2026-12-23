@@ -52,7 +52,7 @@ func TestMapPayload_HappyPath(t *testing.T) {
 	if in.IdempotencyKey != "litellm_call_abc123:input" {
 		t.Errorf("input idempotency: got %q", in.IdempotencyKey)
 	}
-	// ADR-044 model normalization: dated API string → canonical recipe family
+	// ADR-044 model normalization: dated API string → the price list's model name
 	// on `model`; raw string preserved on `model_raw`.
 	if in.Dimensions["model"] != "claude-3.5-sonnet" {
 		t.Errorf("input dim model: got %v, want canonical family claude-3.5-sonnet", in.Dimensions["model"])
@@ -89,9 +89,9 @@ func TestMapPayload_HappyPath(t *testing.T) {
 	}
 }
 
-// TestLookupFamily pins the model-normalization table (ADR-044): real
-// LiteLLM model strings (dated snapshots, provider-prefixed, aliases) resolve
-// to the recipe family token; unknown models resolve to "" (caller keeps raw).
+// TestLookupFamily pins the model-normalization table (ADR-044): real LiteLLM
+// model strings (dated snapshots, provider-prefixed, aliases) resolve to the
+// price list's model name; unknown models resolve to "" (caller keeps raw).
 func TestLookupFamily(t *testing.T) {
 	cases := map[string]string{
 		"claude-3-5-sonnet-20241022":         "claude-3.5-sonnet",
@@ -138,8 +138,8 @@ func TestLookupFamily(t *testing.T) {
 		"text-embedding-ada-002-v2":      "text-embedding-ada-002",
 	}
 	for raw, want := range cases {
-		if got, _ := lookupFamily(raw); got.recipeToken != want {
-			t.Errorf("lookupFamily(%q) = %q, want %q", raw, got.recipeToken, want)
+		if got, _ := lookupFamily(raw); got.priceListModel != want {
+			t.Errorf("lookupFamily(%q) = %q, want %q", raw, got.priceListModel, want)
 		}
 	}
 }

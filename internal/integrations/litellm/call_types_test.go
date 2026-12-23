@@ -528,8 +528,8 @@ func TestMapPayload_ClaudeOnNewCallTypes(t *testing.T) {
 		"claude-sonnet-4-5-thinking":         "",
 	}
 	for model, want := range cases {
-		if got, _ := lookupFamily(model); got.recipeToken != want {
-			t.Errorf("lookupFamily(%q) = %q, want %q", model, got.recipeToken, want)
+		if got, _ := lookupFamily(model); got.priceListModel != want {
+			t.Errorf("lookupFamily(%q) = %q, want %q", model, got.priceListModel, want)
 		}
 		p := StandardLoggingPayload{ID: "msg_1", CallType: "anthropic_messages", Model: model, EndUser: "cus_x",
 			PromptTokens: 10, CompletionTokens: 5}

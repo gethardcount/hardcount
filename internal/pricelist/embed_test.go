@@ -1,8 +1,8 @@
-package recipe
+package pricelist
 
 import "testing"
 
-// TestLoad asserts that all bundled recipes parse and validate cleanly at
+// TestLoad asserts that all built-in lists parse and validate cleanly at
 // process start. A regression here is a boot-time fatal in production —
 // catching it in CI keeps the binary buildable.
 func TestLoad(t *testing.T) {
@@ -12,10 +12,10 @@ func TestLoad(t *testing.T) {
 	}
 	keys := reg.Keys()
 	if len(keys) == 0 {
-		t.Fatal("registry is empty: expected at least one bundled recipe")
+		t.Fatal("registry is empty: expected at least one built-in list")
 	}
 	for _, k := range keys {
-		t.Logf("loaded recipe: %s", k)
+		t.Logf("loaded list: %s", k)
 	}
 }
 

@@ -1,4 +1,4 @@
-package recipe
+package pricelist
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 // tying: the update adds the long-prompt, cache-write and new models'
 // prices, and moves the two GPT-5.6 rates OpenAI lowered.
 func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
-	f := newRecipeFixture(t)
+	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "openai from list 1.0.0")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	old, err := load(os.DirFS("testdata"), "ai_models-1.0.0")
