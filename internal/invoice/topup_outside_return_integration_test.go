@@ -452,8 +452,8 @@ func TestTopupLostDispute_NoteNamedFirstFailsTheEvent(t *testing.T) {
 }
 
 // TestUnusedCreditRefund_BoundedByTheDocumentCap: once money went back
-// outside Hardcount, an unused credit refund refunds the smaller of the
-// unused credit and what the payment's documents still allow. "Already
+// outside Hardcount, an unused credit refund refunds what the credit
+// cost, but no more than the payment's documents still allow. "Already
 // returned in full" is only for a payment with no room left. After a lost
 // dispute nothing can go back to the card, so the refund says how to record
 // the rest another way.
@@ -484,14 +484,11 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 	})
 	// The reviewer's case: 80.00 of credit used, 50.00 refunded in Stripe
 	// (which took back the 20.00 then unused), then the usage invoice voided,
-	// which gave the 80.00 back. The documents allow 40.00 more, worth 44.45
-	// of credit at the price paid (f rounds half to even: f(64.45) = 58.00).
-	// 44.46 is refused; 44.45 and 44.44 return the last 40.00, so each would
-	// take all 80.00 and the operator is told to send all_unused_credit; 44.43
-	// returns 39.99. all_unused_credit refunds the 40.00, and is not refused for
-	// the 72.00 the 80.00 unused would be worth. A note that uses up what the
-	// documents allow takes all the unused credit: none may outlive a payment
-	// returned in full.
+	// which gave the 80.00 back. The documents allow 40.00 more, and the 80.00
+	// unused cost 72.00. 44.44 of credit cost 40.00 (f rounds half to even), so
+	// it and any larger part would return the last of the payment and leave
+	// credit behind: the operator is told to send all_unused_credit. 44.43
+	// returns 39.99. all_unused_credit refunds the 40.00 and takes all 80.00.
 	reviewerCase := func(t *testing.T, name string) (*outsideRig, domain.Invoice) {
 		r := newOutsideRig(t, name)
 		inv, pi := r.topup(t, 9000, 10000, 0)
@@ -510,10 +507,7 @@ func TestUnusedCreditRefund_BoundedByTheDocumentCap(t *testing.T) {
 	}
 	t.Run("after a refund made in Stripe, then a void that returned credit", func(t *testing.T) {
 		r, inv := reviewerCase(t, "Cap Reviewer Case")
-		if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: 4446}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "credit_cents" {
-			t.Errorf("take back 44.46 of credit: %v, want 422 on credit_cents: the documents allow 44.45", err)
-		}
-		for _, cents := range []int64{4445, 4444} {
+		for _, cents := range []int64{7999, 4444} {
 			if _, err := r.refundUnusedCredit(creditnote.UnusedCreditRefundInput{InvoiceID: inv.ID, CreditCents: cents}); !errors.Is(err, errs.ErrValidation) || errs.Field(err) != "credit_cents" || !strings.Contains(err.Error(), "all_unused_credit") {
 				t.Errorf("take back %d of credit, the last of the payment: %v, want 422 on credit_cents naming all_unused_credit", cents, err)
 			}

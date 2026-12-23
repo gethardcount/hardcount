@@ -22,7 +22,7 @@ export interface UnusedCreditRefundPreview {
   currency: string;
   /** The credit the customer can still spend from the top-up, less the usage not invoiced yet, which counts as used. */
   unused_credit_cents: number;
-  /** The cash for all of the unused credit, or for `credit_cents`, at the price paid for the credit. */
+  /** The cash for all of the unused credit, or for `credit_cents`, at the price paid for the credit, but no more than the payment has left to return. */
   refund_cents: number;
   /** True when that refund returns the last of the payment, so it takes all of the unused credit. */
   takes_all: boolean;

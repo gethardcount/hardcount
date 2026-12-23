@@ -269,7 +269,7 @@ type UnusedCreditRefundPreview struct {
 	// top-up: what is left of its grant, less the usage not invoiced yet.
 	UnusedCreditCents int64 `json:"unused_credit_cents"`
 	// RefundCents is the cash for all the unused credit, or for the credit
-	// asked for, at the price paid.
+	// asked for, at the price paid, but no more than the payment has left.
 	RefundCents int64 `json:"refund_cents"`
 	// TakesAll is true when that refund returns the last of the payment, so
 	// it takes all the unused credit.

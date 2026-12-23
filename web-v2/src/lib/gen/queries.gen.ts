@@ -7861,7 +7861,8 @@ export const getRefundInvoiceUnusedCreditUrl = (id: string,) => {
  * balance in its currency less the usage not invoiced yet. Hardcount
  * takes the credit back and works out the cash to give back at the price
  * the customer paid for it, so a discounted top-up is refunded at the
- * discounted rate, never at face value. All of the cash goes to the card
+ * discounted rate, never at face value. It gives back no more than the
+ * payment has left to return. All of the cash goes to the card
  * that paid or, with `paid_out_of_band`, you pay all of it back outside
  * Stripe. None goes to the credit balance. The refund is refused while
  * the customer's bank holds a chargeback on the payment (an appeal

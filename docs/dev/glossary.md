@@ -91,6 +91,9 @@ them to use Hardcount.
 - **room**: What can still go back on an invoice's payment. The invoice's
   room is its total less what its credit notes, and the refunds made in
   Stripe that no note holds, already returned (`documentsRoom`).
-- **take back (credit)**: What a credit note on a paid top-up does to the
-  unused credit the returned money paid for: the credit leaves the
-  customer's balance on the note's transaction (`topupHold.takes`).
+- **take back (credit)**: What a credit note on a paid top-up does to unused
+  credit: the credit leaves the customer's balance on the note's transaction.
+  An unused credit refund takes the credit asked for (`creditToTakeBack`).
+  Money returned outside Hardcount takes the credit it paid for
+  (`topupHold.takesBackFor`). A note that returns the last of the payment
+  takes all of it.

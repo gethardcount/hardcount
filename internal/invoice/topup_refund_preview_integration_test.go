@@ -63,8 +63,8 @@ func TestUnusedCreditRefundPreview_IsWhatTheRefundDoes(t *testing.T) {
 			return inv.ID
 		}, all, "", true, 3000},
 		// The reviewer's case of TestUnusedCreditRefund_BoundedByTheDocumentCap:
-		// 40.00 left to return, worth 44.45 of the 80.00 unused; 44.44 of credit
-		// returns the last of it.
+		// 40.00 left to return and 80.00 unused; 44.44 of credit cost 40.00, so
+		// it returns the last of the payment.
 		{"part of it that returns the last of the payment", func(t *testing.T, r *outsideRig) string {
 			inv, pi := r.topup(t, 9000, 10000, 0)
 			r.n++
