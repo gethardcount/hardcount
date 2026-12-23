@@ -84,7 +84,7 @@ func createOpenInvoice(t *testing.T, ctx context.Context, invoiceStore *invoice.
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonThreshold,
 		InvoiceNumber:      fmt.Sprintf("EXP-%d", invoiceSeq.Add(1)),
 		CustomerID:         customerID,

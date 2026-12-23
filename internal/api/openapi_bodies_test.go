@@ -93,7 +93,6 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/invoices":                                                 {body: invoice.CreateInput{}},
 	"POST /v1/invoices/create_preview":                                  {body: billing.CreatePreviewWireRequest{}},
 	"POST /v1/invoices/{id}/send":                                       {body: invoice.SendEmailInput{}},
-	"POST /v1/invoices/{id}/line-items":                                 {body: invoice.AddLineItemInput{}},
 	"POST /v1/invoices/{id}/record-payment":                             {body: invoice.RecordPaymentInput{}},
 	"POST /v1/invoices/{id}/unused-credit/refund":                       {body: creditnote.UnusedCreditRefundRequest{}},
 	"POST /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss":  {body: invoice.DismissStripeRefundRequest{}},

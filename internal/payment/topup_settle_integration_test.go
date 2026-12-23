@@ -122,7 +122,7 @@ func (r *topupRig) create(t *testing.T) domain.Invoice {
 	grant := topupGrant
 	inv, err := r.invSvc.Create(r.ctx, r.tenantID, invoice.CreateInput{
 		CustomerID: r.custID, Currency: "USD",
-		LineItems: []invoice.AddLineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: topupPrice, CommitGrantedCents: &grant}},
+		LineItems: []invoice.LineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: topupPrice, CommitGrantedCents: &grant}},
 	})
 	if err != nil {
 		t.Fatalf("create top-up: %v", err)

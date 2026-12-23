@@ -37,7 +37,7 @@ func TestManualInvoice_NetTermsDueDate_UsesTenantCalendarAcrossDST(t *testing.T)
 
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)

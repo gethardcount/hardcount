@@ -37,7 +37,7 @@ func seedVoidableInvoice(t *testing.T, db *postgres.DB, tenantID, suffix string)
 
 	now := time.Now().UTC()
 	issued := now
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID:         cust.ID,
 		InvoiceNumber:      "INV-PRIOR-" + suffix,
 		Status:             domain.InvoiceFinalized,

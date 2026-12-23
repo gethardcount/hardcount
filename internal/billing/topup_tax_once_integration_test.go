@@ -41,7 +41,7 @@ func buyTopup(t *testing.T, ctx context.Context, svc *invoice.Service, tenantID,
 	draft, err := svc.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: customerID,
 		Currency:   "USD",
-		LineItems: []invoice.AddLineItemInput{{
+		LineItems: []invoice.LineItemInput{{
 			Description: "Prepaid credit", Quantity: 1,
 			UnitAmountCents: priceCents, CommitGrantedCents: &grantCents,
 		}},

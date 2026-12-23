@@ -62,7 +62,7 @@ test.describe('the customer, with no sign-in', () => {
     const topup = await api<Invoice>('POST', '/invoices', {
       customer_id: customer.id,
       currency: 'USD',
-      line_items: [{ description: 'Prepaid credit', line_type: 'add_on', quantity: 1, unit_amount_cents: 2000, commit_granted_cents: 2000 }],
+      line_items: [{ description: 'Prepaid credit', quantity: 1, unit_amount_cents: 2000, commit_granted_cents: 2000 }],
     })
     let sent: unknown
     await page.route(`**/v1/public/cost-dashboard/${token}/topups`, async route => {

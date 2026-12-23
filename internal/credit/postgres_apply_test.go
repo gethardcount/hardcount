@@ -25,7 +25,7 @@ func TestApplyToInvoiceAtomic_DrawsNothingFromADraft(t *testing.T) {
 	cust := r.customer("apply_draft")
 	r.grant(cust, 5000, nil, "")
 	now := time.Now().UTC()
-	inv, err := r.invoices.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, r.invoices, r.tenantID, domain.Invoice{
 		BillingReason: domain.BillingReasonSubscriptionCycle,
 		CustomerID:    cust, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: 3000, TotalAmountCents: 3000, AmountDueCents: 3000,
@@ -103,7 +103,7 @@ func TestApplyToInvoiceAtomic_CapsAtCurrentBalance(t *testing.T) {
 	now := time.Now().UTC()
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
 		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),
@@ -238,7 +238,7 @@ func TestApplyToInvoiceAtomic_DriftIsCappedNotNegative(t *testing.T) {
 	now := time.Now().UTC()
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
 		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),
@@ -449,7 +449,7 @@ func TestApplyToInvoiceAtomic_DrainsPositiveAdjustments(t *testing.T) {
 	now := time.Now().UTC()
 	dueAt := now.Add(7 * 24 * time.Hour)
 	issuedAt := now
-	inv, err := invoiceStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoiceStore, tenantID, domain.Invoice{
 		BillingReason:      domain.BillingReasonSubscriptionCancel,
 		CustomerID:         cust.ID,
 		InvoiceNumber:      fmt.Sprintf("APPLY-%d", invoiceSeq.Add(1)),

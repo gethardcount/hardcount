@@ -125,7 +125,7 @@ func seedPaidInvoiceIn(t *testing.T, db *postgres.DB, ctx context.Context, tenan
 		t.Fatalf("create customer: %v", err)
 	}
 	now := time.Now().UTC()
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-ONE-" + suffix, Status: domain.InvoicePaid,
 		PaymentStatus: domain.PaymentSucceeded, Currency: "USD", SubtotalCents: 10000, TotalAmountCents: 10000,
 		AmountPaidCents: 10000, BillingPeriodStart: now.Add(-30 * 24 * time.Hour), BillingPeriodEnd: now, IssuedAt: &now,

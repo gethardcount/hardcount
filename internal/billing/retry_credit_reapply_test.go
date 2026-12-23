@@ -171,11 +171,11 @@ func TestCollectQueuedInvoices_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 	}
 }
 
-// An invoice that owes nothing, settled by the sweep, is paid at the
+// A usage invoice that owes nothing, settled by the sweep, is paid at the
 // engine's clock (fixed here), never at a zero instant.
 func TestCollect_LiveZeroDueInvoiceIsPaidNow(t *testing.T) {
 	inv, _, engine := retryHarness(t, nil)
-	inv.invoices[0].AmountDueCents = 0
+	inv.invoices[0].AmountDueCents, inv.invoices[0].BillingReason = 0, domain.BillingReasonSubscriptionCycle
 	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)

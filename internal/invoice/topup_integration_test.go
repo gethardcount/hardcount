@@ -52,15 +52,15 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 		invSvc: invSvc, creditSvc: creditSvc}
 }
 
-func (h *topupHarness) create(t *testing.T, ctx context.Context, item invoice.AddLineItemInput) (domain.Invoice, error) {
+func (h *topupHarness) create(t *testing.T, ctx context.Context, item invoice.LineItemInput) (domain.Invoice, error) {
 	t.Helper()
-	return h.invSvc.Create(ctx, h.tenantID, invoice.CreateInput{CustomerID: h.custID, Currency: "USD", LineItems: []invoice.AddLineItemInput{item}})
+	return h.invSvc.Create(ctx, h.tenantID, invoice.CreateInput{CustomerID: h.custID, Currency: "USD", LineItems: []invoice.LineItemInput{item}})
 }
 
 func (h *topupHarness) topup(t *testing.T) domain.Invoice {
 	t.Helper()
 	grant := int64(10000)
-	draft, err := h.create(t, h.ctx, invoice.AddLineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant})
+	draft, err := h.create(t, h.ctx, invoice.LineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant})
 	if err != nil {
 		t.Fatalf("create top-up: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestTopup_CreateFailsWhenItsCalculationCannotBeLinked(t *testing.T) {
 	h := newTopupHarness(t, "Topup Calc Link")
 	h.invSvc.SetTopupTaxer(missingCalcTopups{})
 	grant := int64(10000)
-	if _, err := h.create(t, h.ctx, invoice.AddLineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil {
+	if _, err := h.create(t, h.ctx, invoice.LineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil {
 		t.Fatal("create: no error, want the calculation link to refuse")
 	}
 	invs, _, err := h.store.List(h.ctx, invoice.ListFilter{TenantID: h.tenantID})
@@ -114,12 +114,6 @@ func TestTopup_DatabaseKeepsItsTaxOk(t *testing.T) {
 func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 	h := newTopupHarness(t, "Topup Not Finalized")
 	draft := h.topup(t)
-	lines, err := h.store.ListLineItems(h.ctx, h.tenantID, draft.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The ids Finalize would have taxed, so only the top-up rule refuses.
-	lineIDs := []string{lines[0].ID}
 	now := time.Now()
 	for name, finalize := range map[string]func() error{
 		"op nil": func() error {
@@ -127,7 +121,7 @@ func TestTopup_OnlyItsPaymentIssuesIt(t *testing.T) {
 			return err
 		},
 		"with op": func() error {
-			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now, TaxedLineIDs: lineIDs}, nil)
+			_, err := h.store.Finalize(h.ctx, h.tenantID, draft.ID, &invoice.OperatorFinalize{IssuedAt: now, DueAt: now}, nil)
 			return err
 		},
 	} {
@@ -241,7 +235,7 @@ func TestTopup_SettleTakesTheCustomerLockBeforeTheNumber(t *testing.T) {
 	// next number at once.
 	createCtx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
 	defer cancel()
-	if _, err := h.create(t, createCtx, invoice.AddLineItemInput{Description: "Setup", Quantity: 1, UnitAmountCents: 1000}); err != nil {
+	if _, err := h.create(t, createCtx, invoice.LineItemInput{Description: "Setup", Quantity: 1, UnitAmountCents: 1000}); err != nil {
 		t.Fatalf("an invoice created while the settle waits for the customer lock: %v (the settle holds the number row)", err)
 	}
 

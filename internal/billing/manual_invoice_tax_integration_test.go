@@ -79,7 +79,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 	inv, err := invoiceSvc.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID,
 		Currency:   "USD",
-		LineItems: []invoice.AddLineItemInput{
+		LineItems: []invoice.LineItemInput{
 			{Description: "Consulting — part 1", Quantity: 1, UnitAmountCents: 3333},
 			{Description: "Consulting — part 2", Quantity: 1, UnitAmountCents: 3333},
 			{Description: "Consulting — part 3", Quantity: 1, UnitAmountCents: 3334},
@@ -200,7 +200,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 	inv, err := invoiceSvc.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID,
 		Currency:   "USD",
-		LineItems: []invoice.AddLineItemInput{
+		LineItems: []invoice.LineItemInput{
 			{Description: "All-inclusive service", Quantity: 1, UnitAmountCents: 11800},
 		},
 	})

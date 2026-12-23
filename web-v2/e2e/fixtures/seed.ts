@@ -107,7 +107,7 @@ export async function openHandMadeInvoice() {
   const draft = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
+    line_items: [{ description: 'E2E setup fee', quantity: 1, unit_amount_cents: 4900 }],
   })
   await api('POST', `/invoices/${draft.id}/finalize`)
   const invoice = await api<{ invoice: Invoice }>('GET', `/invoices/${draft.id}`)

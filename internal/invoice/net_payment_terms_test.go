@@ -48,6 +48,7 @@ func TestCreate_NetPaymentTermResolution(t *testing.T) {
 			inv, err := svc.Create(ctx, "t1", CreateInput{
 				CustomerID:         "cus_1",
 				NetPaymentTermDays: tc.input,
+				LineItems:          oneLine,
 			})
 			if err != nil {
 				t.Fatalf("create: %v", err)
@@ -74,7 +75,7 @@ func TestCreate_NetTermsUnreadableFailsCreate(t *testing.T) {
 	numberer := newMemNumberer()
 	svc := NewService(newMemStore(), nil, numberer.withSettings(fakeSettingsReader{err: errors.New("settings read: connection reset")}))
 
-	if _, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1"}); err == nil {
+	if _, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", LineItems: oneLine}); err == nil {
 		t.Fatal("create succeeded with unreadable tenant settings; want an error")
 	}
 	if numberer.next != 0 {

@@ -124,7 +124,7 @@ func TestList_IDsFilterTakesALongList(t *testing.T) {
 	}
 	create := func(num string) string {
 		t.Helper()
-		inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num,
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 			Currency: "USD", SubtotalCents: 1000, TotalAmountCents: 1000, AmountDueCents: 1000,

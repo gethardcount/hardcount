@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
 type memStore struct {
@@ -195,8 +195,7 @@ func (m *memStore) SettleZeroDue(ctx context.Context, tenantID, id string, paidA
 }
 
 // Finalize makes the Postgres store's refusals except the status check,
-// which the service runs: an unpaid top-up, an operator's draft whose lines
-// are not the ones taxed (#1298), and a tax that is not ok.
+// which the service runs: an unpaid top-up, and a tax that is not ok.
 func (m *memStore) Finalize(_ context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	inv, ok := m.invoices[id]
 	if !ok || inv.TenantID != tenantID {
@@ -206,14 +205,6 @@ func (m *memStore) Finalize(_ context.Context, tenantID, id string, op *Operator
 		return domain.Invoice{}, errTopupFinalize()
 	}
 	if op != nil {
-		have := m.lineItems[id]
-		same := len(have) == len(op.TaxedLineIDs)
-		for i := 0; same && i < len(have); i++ {
-			same = slices.Contains(op.TaxedLineIDs, have[i].ID)
-		}
-		if !same {
-			return domain.Invoice{}, errLinesChanged()
-		}
 		inv.IssuedAt, inv.DueAt = &op.IssuedAt, &op.DueAt
 	}
 	if err := memTaxOK(inv); err != nil {
@@ -402,50 +393,6 @@ func (m *memStore) CreateNumberedAudited(ctx context.Context, tenantID string, i
 	return out, nil
 }
 
-func (m *memStore) AddLineItemAtomicAudited(_ context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error) {
-	inv, ok := m.invoices[invoiceID]
-	if !ok || inv.TenantID != tenantID {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, errs.ErrNotFound
-	}
-	if inv.Status != domain.InvoiceDraft {
-		return domain.InvoiceLineItem{}, domain.Invoice{},
-			errs.Invalid("", fmt.Sprintf("can only add line items to draft invoices, current status: %s", inv.Status))
-	}
-	before := inv
-	beforeItems := len(m.lineItems[invoiceID])
-
-	item.InvoiceID = invoiceID
-	item.TenantID = tenantID
-	item.Currency = inv.Currency
-	item.ID = fmt.Sprintf("hc_ili_%d", len(m.lineItems[invoiceID])+1)
-	m.lineItems[invoiceID] = append(m.lineItems[invoiceID], item)
-
-	var subtotal int64
-	for _, li := range m.lineItems[invoiceID] {
-		subtotal += li.AmountCents
-	}
-	total := subtotal + inv.TaxAmountCents - inv.DiscountCents
-	amountDue := total - inv.AmountPaidCents - inv.CreditsAppliedCents
-	if amountDue < 0 {
-		amountDue = 0
-	}
-	inv.SubtotalCents = subtotal
-	inv.TotalAmountCents = total
-	inv.AmountDueCents = amountDue
-	inv.UpdatedAt = time.Now().UTC()
-	m.invoices[invoiceID] = inv
-
-	if emit != nil {
-		if err := emit(nil, item, inv); err != nil {
-			// shared fate: undo the line insert AND the totals rewrite
-			m.lineItems[invoiceID] = m.lineItems[invoiceID][:beforeItems]
-			m.invoices[invoiceID] = before
-			return domain.InvoiceLineItem{}, domain.Invoice{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-	return item, inv, nil
-}
-
 // memHold is the token memStore's claims hand out: the fake does not model
 // the hold itself, only whether the claim's predicate admitted the invoice.
 var memHold = domain.ChargeHold{Until: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -515,6 +462,9 @@ func TestNewService_RefusesNilSettings(t *testing.T) {
 	t.Fatal("NewService(nil settings) returned")
 }
 
+// oneLine is the line of a new invoice in a test about something else.
+var oneLine = []LineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 5000}}
+
 func TestCreate(t *testing.T) {
 	svc := NewService(newMemStore(), nil, newMemNumberer())
 	ctx := context.Background()
@@ -522,7 +472,7 @@ func TestCreate(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
 		inv, err := svc.Create(ctx, "t1", CreateInput{
 			CustomerID:         "cus_1",
-			SubscriptionID:     "sub_1",
+			LineItems:          oneLine,
 			BillingPeriodStart: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
 			BillingPeriodEnd:   time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
 		})
@@ -555,23 +505,17 @@ func TestCreate(t *testing.T) {
 	})
 
 	t.Run("missing customer_id", func(t *testing.T) {
-		_, err := svc.Create(ctx, "t1", CreateInput{SubscriptionID: "s"})
+		_, err := svc.Create(ctx, "t1", CreateInput{LineItems: oneLine})
 		if err == nil {
 			t.Fatal("expected error")
 		}
 	})
 
-	t.Run("one-off invoice — subscription_id optional", func(t *testing.T) {
-		// Operator-issued one-off invoices (composer on the customer page)
-		// have no parent subscription. Create must succeed, persist an empty
-		// SubscriptionID, and default the billing window to the clock so the
-		// NOT NULL period columns get sane values.
-		inv, err := svc.Create(ctx, "t1", CreateInput{CustomerID: "c", Currency: "USD"})
+	t.Run("one-off invoice with no billing window", func(t *testing.T) {
+		// The period columns are NOT NULL, so an omitted window is now.
+		inv, err := svc.Create(ctx, "t1", CreateInput{CustomerID: "c", Currency: "USD", LineItems: oneLine})
 		if err != nil {
 			t.Fatalf("expected one-off create to succeed, got %v", err)
-		}
-		if inv.SubscriptionID != "" {
-			t.Errorf("subscription_id: got %q, want empty", inv.SubscriptionID)
 		}
 		if inv.BillingPeriodStart.IsZero() || inv.BillingPeriodEnd.IsZero() {
 			t.Errorf("billing period must default to clock now when omitted")
@@ -579,12 +523,32 @@ func TestCreate(t *testing.T) {
 	})
 }
 
+// A draft from an earlier release can have no lines. Finalize refuses it, and
+// it can still be voided.
+func TestFinalize_ADraftWithNoLinesIsRefused(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store, nil, newMemNumberer())
+	ctx := context.Background()
+	inv, err := testutil.CreateInvoice(ctx, store, "t1", domain.Invoice{
+		CustomerID: "c", Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual, BillingTimezone: "UTC",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Finalize(ctx, "t1", inv.ID); !errors.Is(err, errs.ErrInvalidState) || !strings.Contains(err.Error(), "Void it") {
+		t.Errorf("finalize: %v, want a refusal that says to void it", err)
+	}
+	if voided, err := svc.Void(ctx, "t1", inv.ID); err != nil || voided.Status != domain.InvoiceVoided {
+		t.Errorf("void: %s, %v", voided.Status, err)
+	}
+}
+
 func TestFinalizeAndVoid(t *testing.T) {
 	svc := NewService(newMemStore(), nil, newMemNumberer())
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
+		CustomerID: "c", LineItems: oneLine,
 		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 	})
 
@@ -619,7 +583,7 @@ func TestFinalizeAndVoid(t *testing.T) {
 
 	t.Run("draft has no public_token", func(t *testing.T) {
 		draft, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s2",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if draft.PublicToken != "" {
@@ -650,7 +614,7 @@ func TestFinalizeAndVoid(t *testing.T) {
 
 	t.Run("rotate rejected on draft invoice", func(t *testing.T) {
 		draft, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s3",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		err := svc.SetPublicToken(ctx, "t1", draft.ID, "hc_pinv_abc")
@@ -708,7 +672,7 @@ func TestVoid_ReversesUpstreamTaxTransaction(t *testing.T) {
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
+		CustomerID: "c", LineItems: oneLine,
 		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 	})
 	if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
@@ -746,7 +710,7 @@ func TestVoid_ReversesUpstreamTaxTransaction(t *testing.T) {
 
 	t.Run("upstream failure still voids locally (best-effort)", func(t *testing.T) {
 		inv2, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s2",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if _, err := svc.Finalize(ctx, "t1", inv2.ID); err != nil {
@@ -770,7 +734,7 @@ func TestVoid_ReversesUpstreamTaxTransaction(t *testing.T) {
 	t.Run("no upstream call when invoice has no tax transaction", func(t *testing.T) {
 		// Manual / none provider: TaxTransactionID empty → reversal skipped.
 		inv3, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s3",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if _, err := svc.Finalize(ctx, "t1", inv3.ID); err != nil {
@@ -832,7 +796,7 @@ func TestVoid_PartialTaxReversalAfterPriorCreditNote(t *testing.T) {
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
+		CustomerID: "c", LineItems: oneLine,
 		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 	})
 	if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
@@ -889,7 +853,7 @@ func TestVoid_CreditApplied_TaxNotUnderReversed(t *testing.T) {
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
+		CustomerID: "c", LineItems: oneLine,
 		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 	})
 	if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
@@ -931,7 +895,7 @@ func TestVoid_WrittenOffInvoice_ReversesTaxOnce(t *testing.T) {
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
-		CustomerID: "c", SubscriptionID: "s",
+		CustomerID: "c", LineItems: oneLine,
 		BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 	})
 	if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
@@ -975,7 +939,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 	ctx := context.Background()
 	mkFinalized := func(svc *Service) domain.Invoice {
 		inv, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		final, _ := svc.Finalize(ctx, "t1", inv.ID)
@@ -1050,7 +1014,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 	t.Run("rejects draft", func(t *testing.T) {
 		svc, _ := mkSvc()
 		inv, _ := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", SubscriptionID: "s",
+			CustomerID: "c", LineItems: oneLine,
 			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
 		})
 		if _, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, ""); err == nil {

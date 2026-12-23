@@ -15,7 +15,7 @@ async function paidTopup(): Promise<{ customer: Customer; invoice: Invoice }> {
   const draft = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: 'Prepaid credit', line_type: 'add_on', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
+    line_items: [{ description: 'Prepaid credit', quantity: 1, unit_amount_cents: 9000, commit_granted_cents: 10000 }],
   })
   const invoice = await api<Invoice>('POST', `/invoices/${draft.id}/record-payment`, { note: 'Wire E2E' })
   return { customer, invoice }

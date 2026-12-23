@@ -108,7 +108,7 @@ func (e ccyEnv) invoice(t *testing.T, customerID, currency string, cents int64) 
 	t.Helper()
 	body := map[string]any{
 		"customer_id": customerID,
-		"line_items":  []map[string]any{{"description": "Setup", "line_type": "add_on", "quantity": 1, "unit_amount_cents": cents}},
+		"line_items":  []map[string]any{{"description": "Setup", "quantity": 1, "unit_amount_cents": cents}},
 	}
 	if currency != "" {
 		body["currency"] = currency
@@ -362,7 +362,7 @@ func TestCreditCurrency_DerivedRowsTakeTheInvoiceCurrency(t *testing.T) {
 		cust := e.customer(t, "ccy-derived-commit")
 		inv := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
 			"customer_id": cust, "currency": "EUR", "line_items": []map[string]any{{
-				"description": "Prepaid commit", "line_type": "add_on", "quantity": 1,
+				"description": "Prepaid commit", "quantity": 1,
 				"unit_amount_cents": 9000, "commit_granted_cents": 10000,
 			}},
 		}).want(t, 201, "create EUR top-up").body, "id")
@@ -417,7 +417,7 @@ func TestCreditCurrency_CostDashboardCommitAndPromoPerCurrency(t *testing.T) {
 	cust := e.customer(t, "ccy-dash-kinds")
 	commitInv := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
 		"customer_id": cust, "currency": "EUR", "line_items": []map[string]any{{
-			"description": "Prepaid commit", "line_type": "add_on", "quantity": 1,
+			"description": "Prepaid commit", "quantity": 1,
 			"unit_amount_cents": 9000, "commit_granted_cents": 10000,
 		}},
 	}).want(t, 201, "create EUR top-up").body, "id")

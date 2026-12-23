@@ -516,11 +516,6 @@ type OperatorFinalize struct {
 	// IssuedAt and DueAt replace the dates the draft was made with: an
 	// operator's invoice is issued when it is finalized.
 	IssuedAt, DueAt time.Time
-	// TaxedLineIDs are the lines Service.Finalize read before it worked out
-	// the tax.
-	// Finalize refuses if the draft's lines differ, since a line added later
-	// would be issued untaxed (#1298).
-	TaxedLineIDs []string
 }
 
 // Finalize issues a draft in one transaction. It locks the row, flips the
@@ -544,8 +539,6 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *O
 	}
 	defer postgres.Rollback(tx)
 
-	// AddLineItemAtomicAudited takes this row lock too, so a line is either
-	// added first and seen by the line check, or finds the invoice finalized.
 	var locked domain.Invoice
 	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE`, id).
 		Scan(&locked.Status, &locked.BillingReason)
@@ -578,15 +571,6 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *O
 	}
 	if err != nil {
 		return domain.Invoice{}, err
-	}
-	if op != nil {
-		same, err := lineIDsMatchTx(ctx, tx, id, op.TaxedLineIDs)
-		if err != nil {
-			return domain.Invoice{}, err
-		}
-		if !same {
-			return domain.Invoice{}, errLinesChanged()
-		}
 	}
 	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
 		return domain.Invoice{}, err
@@ -1383,7 +1367,7 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 			quantity, unit_amount_cents, amount_cents, tax_rate, tax_amount_cents,
 			total_amount_cents, currency, COALESCE(pricing_mode,''),
 			COALESCE(price_id,''), billing_period_start, billing_period_end,
-			metadata, created_at, tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
+			created_at, tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
 			commit_granted_cents, nominal_unit_amount_decimal, COALESCE(meter_unit,''), dimension_match,
 			credit_valid_days
 		FROM invoice_line_items WHERE invoice_id = $1
@@ -1397,13 +1381,13 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 	var items []domain.InvoiceLineItem
 	for rows.Next() {
 		var item domain.InvoiceLineItem
-		var metaJSON, match []byte
+		var match []byte
 		var nominal decimal.NullDecimal
 		if err := rows.Scan(&item.ID, &item.InvoiceID, &item.TenantID, &item.LineType,
 			&item.MeterID, &item.Description, &item.Quantity, &item.UnitAmountCents,
 			&item.AmountCents, &item.TaxRate, &item.TaxAmountCents, &item.TotalAmountCents,
 			&item.Currency, &item.PricingMode, &item.PriceID,
-			&item.BillingPeriodStart, &item.BillingPeriodEnd, &metaJSON, &item.CreatedAt,
+			&item.BillingPeriodStart, &item.BillingPeriodEnd, &item.CreatedAt,
 			&item.TaxJurisdiction, &item.TaxCode, &item.TaxabilityReason, &item.QuantityDecimal,
 			&item.CommitGrantedCents, &nominal, &item.MeterUnit, &match, &item.CreditValidDays); err != nil {
 			return nil, err
@@ -1414,7 +1398,6 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 				return nil, fmt.Errorf("decode dimension_match of line %s: %w", item.ID, err)
 			}
 		}
-		_ = json.Unmarshal(metaJSON, &item.Metadata)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -1469,227 +1452,13 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	return out, nil
 }
 
-// AddLineItemAtomicAudited inserts a line item and recomputes invoice totals
-// in a single transaction, locking the invoice row FOR UPDATE so concurrent
-// AddLineItem calls serialize on that row and subtotal reflects every
-// committed line item. Fails if the invoice isn't in draft status, or if
-// billing made it for a subscription (invoice_not_manual).
-//
-// emit is the in-tx audit emission (ADR-090): it runs on the SAME
-// transaction, after the line INSERT and the totals recompute have both
-// landed and BEFORE commit. It receives the persisted line AND the rewritten
-// invoice (for the invoice number the audit row is labelled with — read
-// inside the tx, not from a pre-tx snapshot). An emission error rolls the
-// line item and the totals back together. nil emit = unaudited write.
-func (s *PostgresStore) AddLineItemAtomicAudited(
-	ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem,
-	emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error,
-) (domain.InvoiceLineItem, domain.Invoice, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var (
-		status        domain.InvoiceStatus
-		currency      string
-		billingReason sql.NullString
-	)
-	err = tx.QueryRowContext(ctx,
-		`SELECT status, currency, billing_reason FROM invoices WHERE id = $1 FOR UPDATE`,
-		invoiceID,
-	).Scan(&status, &currency, &billingReason)
-	if err == sql.ErrNoRows {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, err
-	}
-	if status != domain.InvoiceDraft {
-		return domain.InvoiceLineItem{}, domain.Invoice{},
-			errs.Invalid("", fmt.Sprintf("can only add line items to draft invoices, current status: %s", status))
-	}
-	// Lines are added only to an invoice the operator made (POST
-	// /v1/invoices). A draft billing made for a subscription (one whose tax
-	// could not be worked out yet) keeps billing's lines: its finalize does not work the tax out
-	// again, so an added line went out untaxed, and a Stripe Tax calculation
-	// committed when the draft was built left it out of the tax reported.
-	// Checked under the row lock, against the stored reason. The engine
-	// writes its lines when it creates the invoice, never through here.
-	// A top-up is frozen: its one commit line is what the customer buys, and
-	// its hosted page may already be open.
-	switch reason := domain.InvoiceBillingReason(billingReason.String); {
-	case reason == domain.BillingReasonTopup:
-		return domain.InvoiceLineItem{}, domain.Invoice{}, errLinesOnTopup()
-	case reason != "" && reason != domain.BillingReasonManual:
-		return domain.InvoiceLineItem{}, domain.Invoice{}, errLinesOnBillingDraft()
-	}
-
-	// Refuse a commit line: one lives only on a top-up, created with it, and
-	// a top-up takes no line (refused above). The per-invoice fund-once index
-	// depends on one commit line (ADR-078).
-	if item.IsCommitLine() {
-		return domain.InvoiceLineItem{}, domain.Invoice{},
-			errs.Invalid("commit_granted_cents", "commit purchase lines are only supported on top-up invoices: create the top-up with its one commit line")
-	}
-	// Refuse any line beside a commit line. A release before v0.11.0 sold
-	// credit on a manual draft with one commit line, and an install upgraded
-	// from v0.10.0 can still hold one open. Read under the row lock above.
-	var hasCommit bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM invoice_line_items WHERE invoice_id = $1 AND tenant_id = $2 AND commit_granted_cents IS NOT NULL)
-	`, invoiceID, tenantID).Scan(&hasCommit); err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, fmt.Errorf("check existing lines: %w", err)
-	}
-	if hasCommit {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, errCommitLineAlone()
-	}
-
-	item.InvoiceID = invoiceID
-	item.TenantID = tenantID
-	item.Currency = currency
-
-	itemID := postgres.NewID("hc_ili")
-	now := clock.Now(ctx)
-	metaJSON, _ := json.Marshal(item.Metadata)
-	if item.Metadata == nil {
-		metaJSON = []byte("{}")
-	}
-
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO invoice_line_items (id, invoice_id, tenant_id, line_type, meter_id,
-			description, quantity, unit_amount_cents, amount_cents, tax_rate, tax_amount_cents,
-			total_amount_cents, currency, pricing_mode, price_id,
-			billing_period_start, billing_period_end, metadata, created_at,
-			tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
-			commit_granted_cents, nominal_unit_amount_decimal, meter_unit, dimension_match)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
-		RETURNING id, invoice_id, tenant_id, line_type, COALESCE(meter_id,''), description,
-			quantity, unit_amount_cents, amount_cents, tax_rate, tax_amount_cents,
-			total_amount_cents, currency, COALESCE(pricing_mode,''),
-			COALESCE(price_id,''), billing_period_start, billing_period_end,
-			metadata, created_at, tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
-			commit_granted_cents
-	`, itemID, invoiceID, tenantID, item.LineType, postgres.NullableString(item.MeterID),
-		item.Description, item.Quantity, item.UnitAmountCents, item.AmountCents,
-		item.TaxRate, item.TaxAmountCents, item.TotalAmountCents, currency,
-		postgres.NullableString(item.PricingMode), postgres.NullableString(item.PriceID),
-		postgres.NullableTime(item.BillingPeriodStart), postgres.NullableTime(item.BillingPeriodEnd),
-		metaJSON, now, item.TaxJurisdiction, item.TaxCode, item.TaxabilityReason, item.QuantityDecimal,
-		item.CommitGrantedCents,
-		nominalRateArg(item.NominalUnitAmountDecimal), postgres.NullableString(item.MeterUnit), matchArg(item.DimensionMatch),
-	).Scan(&item.ID, &item.InvoiceID, &item.TenantID, &item.LineType, &item.MeterID,
-		&item.Description, &item.Quantity, &item.UnitAmountCents, &item.AmountCents,
-		&item.TaxRate, &item.TaxAmountCents, &item.TotalAmountCents, &item.Currency,
-		&item.PricingMode, &item.PriceID,
-		&item.BillingPeriodStart, &item.BillingPeriodEnd, &metaJSON, &item.CreatedAt,
-		&item.TaxJurisdiction, &item.TaxCode, &item.TaxabilityReason, &item.QuantityDecimal,
-		&item.CommitGrantedCents)
-	if err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, err
-	}
-	_ = json.Unmarshal(metaJSON, &item.Metadata)
-
-	// Recompute subtotal from ALL line items now in the tx (including the one
-	// just inserted), then rewrite derived totals. Using a correlated subquery
-	// in one UPDATE so the read and write stay in the same snapshot.
-	var inv domain.Invoice
-	err = tx.QueryRowContext(ctx, `
-		UPDATE invoices i SET
-			subtotal_cents = sub.subtotal,
-			total_amount_cents = sub.subtotal + i.tax_amount_cents - i.discount_cents,
-			amount_due_cents = GREATEST(
-				sub.subtotal + i.tax_amount_cents - i.discount_cents
-					- i.amount_paid_cents - i.credits_applied_cents, 0),
-			updated_at = $2
-		FROM (
-			SELECT COALESCE(SUM(amount_cents), 0)::BIGINT AS subtotal
-			FROM invoice_line_items WHERE invoice_id = $1
-		) sub
-		WHERE i.id = $1
-		RETURNING `+invCols,
-		invoiceID, now,
-	).Scan(s.scanInvDest(&inv)...)
-	if err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, err
-	}
-
-	// Both writes landed (the RETURNING scans above would have errored
-	// otherwise) — this is a genuinely mutated path, so the row is evidence
-	// of a mutation that actually happened.
-	if emit != nil {
-		if err := emit(tx, item, inv); err != nil {
-			return domain.InvoiceLineItem{}, domain.Invoice{}, fmt.Errorf("audit emission: %w", err)
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return domain.InvoiceLineItem{}, domain.Invoice{}, err
-	}
-	return item, inv, nil
-}
-
-// lineIDsMatchTx reports whether the invoice's lines, read in tx under the
-// invoice row lock, are exactly want. A draft's lines are only ever added
-// (nothing deletes or re-prices one), so the ids name the line set.
-func lineIDsMatchTx(ctx context.Context, tx *sql.Tx, invoiceID string, want []string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM invoice_line_items WHERE invoice_id = $1`, invoiceID)
-	if err != nil {
-		return false, fmt.Errorf("read invoice lines: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	have := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return false, err
-		}
-		have[id] = true
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	if len(have) != len(want) {
-		return false, nil
-	}
-	for _, id := range want {
-		if !have[id] {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// errLinesOnBillingDraft refuses a line added to a draft billing made for a
-// subscription (AddLineItemAtomicAudited).
-func errLinesOnBillingDraft() error {
-	return errs.InvalidState("Lines can be added only to an invoice you create. This draft was made by billing for a subscription, so it keeps billing's lines and tax. For a one-off charge, create a separate invoice.").
-		WithCode("invoice_not_manual")
-}
-
-// errLinesOnTopup refuses a line added to a top-up (AddLineItemAtomicAudited).
-func errLinesOnTopup() error {
-	return errs.InvalidState("A top-up is created whole and takes no other line. To sell a different amount, withdraw it and create another.").
-		WithCode("invoice_not_manual")
-}
-
-// errLinesChanged: a line was added between reading an invoice and writing
-// its tax or finalizing it. Nothing was written; doing it again reads the
-// new line.
-func errLinesChanged() error {
-	return errs.InvalidState("a line was added to this invoice while its total was being calculated; try again").
-		WithCode("invoice_lines_changed")
-}
-
 // UpdateTaxAtomic re-stamps an invoice's tax decision at finalize. It locks
 // the invoice row and refuses unless the invoice is a draft. It rewrites each
 // line's amount and tax stamps and the invoice-level tax columns, and
 // recomputes total + amount_due. The engine passes the amount each line
 // keeps: the amount the operator entered. Returns errs.InvalidState when the
-// invoice is not a draft (caller surfaces 409), invoice_lines_changed when a
-// line was added after the computation read the invoice, and
-// errs.ErrNotFound when the invoice doesn't exist (caller surfaces 404).
+// invoice is not a draft (caller surfaces 409), and errs.ErrNotFound when it
+// doesn't exist (caller surfaces 404).
 func (s *PostgresStore) UpdateTaxAtomic(
 	ctx context.Context, tenantID, invoiceID string,
 	update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem,
@@ -1700,15 +1469,8 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	}
 	defer postgres.Rollback(tx)
 
-	var (
-		status   domain.InvoiceStatus
-		subtotal int64
-		discount int64
-	)
-	err = tx.QueryRowContext(ctx,
-		`SELECT status, subtotal_cents, discount_cents FROM invoices WHERE id = $1 FOR UPDATE`,
-		invoiceID,
-	).Scan(&status, &subtotal, &discount)
+	var status domain.InvoiceStatus
+	err = tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1 FOR UPDATE`, invoiceID).Scan(&status)
 	if err == sql.ErrNoRows {
 		return domain.Invoice{}, errs.ErrNotFound
 	}
@@ -1723,25 +1485,6 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	if status != domain.InvoiceDraft {
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
 			"invoice tax is only mutable on draft invoices (current: %s)", status))
-	}
-
-	// The computation read the header and the lines before calling the tax
-	// provider. A line added since then changed both, and this write would
-	// put back the older subtotal, leaving the line outside the total
-	// (#1298). Refuse; the caller computes again.
-	if subtotal != update.BasisSubtotalCents || discount != update.BasisDiscountCents {
-		return domain.Invoice{}, errLinesChanged()
-	}
-	taxed := make([]string, 0, len(lineItems))
-	for _, li := range lineItems {
-		taxed = append(taxed, li.ID)
-	}
-	same, err := lineIDsMatchTx(ctx, tx, invoiceID, taxed)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if !same {
-		return domain.Invoice{}, errLinesChanged()
 	}
 
 	now := clock.Now(ctx)
@@ -1817,27 +1560,6 @@ func (s *PostgresStore) UpdateTaxAtomic(
 	return inv, nil
 }
 
-// CreateWithLineItems creates an invoice and its line items in one
-// transaction, unaudited. Only tests call it: Service.Create inserts through
-// CreateNumberedAudited, and billing through CreateWithLineItemsTx. The
-// unique index on (tenant_id, subscription_id, billing_period_start,
-// billing_period_end), idx_invoices_billing_period_dedup, refuses a second
-// invoice for one subscription period, except manual, subscription_update
-// and voided ones.
-func (s *PostgresStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return s.CreateWithLineItemsAudited(ctx, tenantID, inv, items, nil)
-}
-
-// CreateWithLineItemsAudited is CreateNumberedAudited with no numbering step:
-// inv already carries its invoice number. nil emit means an unaudited write.
-// Only tests call it, directly or through CreateWithLineItems.
-func (s *PostgresStore) CreateWithLineItemsAudited(
-	ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem,
-	emit func(tx *sql.Tx, out domain.Invoice) error,
-) (domain.Invoice, error) {
-	return s.CreateNumberedAudited(ctx, tenantID, inv, items, nil, emit)
-}
-
 // CreateNumberedAudited numbers an invoice and inserts it with its lines, on
 // one transaction it opens and commits. number runs first, on that
 // transaction, and its result becomes inv.InvoiceNumber. emit is the in-tx
@@ -1846,10 +1568,6 @@ func (s *PostgresStore) CreateWithLineItemsAudited(
 // insert, a line, emit, the commit) rolls the number back with the invoice,
 // so the tenant's numbers keep no gap. nil number keeps the number inv
 // carries. nil emit means an unaudited write.
-//
-// Both manual-create shapes (a bare header, with no items, and
-// create-with-lines) come through here with the same emission, so a draft
-// created either way leaves exactly one 'create' row.
 //
 // number locks the tenant's number row until the commit, and every writer
 // that numbers an invoice or a credit note for the tenant waits for that
@@ -2031,26 +1749,22 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	for i := range items {
 		items[i].InvoiceID = inv.ID
 		itemID := postgres.NewID("hc_ili")
-		itemMetaJSON, _ := json.Marshal(items[i].Metadata)
-		if items[i].Metadata == nil {
-			itemMetaJSON = []byte("{}")
-		}
 
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO invoice_line_items (id, invoice_id, tenant_id, line_type, meter_id,
 				description, quantity, unit_amount_cents, amount_cents, tax_rate,
 				tax_amount_cents, total_amount_cents, currency, pricing_mode,
-				price_id, billing_period_start, billing_period_end, metadata, created_at,
+				price_id, billing_period_start, billing_period_end, created_at,
 				tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
 				commit_granted_cents, nominal_unit_amount_decimal, meter_unit, dimension_match, credit_valid_days)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 		`, itemID, inv.ID, tenantID, items[i].LineType, postgres.NullableString(items[i].MeterID),
 			items[i].Description, items[i].Quantity, items[i].UnitAmountCents, items[i].AmountCents,
 			items[i].TaxRate, items[i].TaxAmountCents, items[i].TotalAmountCents,
 			items[i].Currency, postgres.NullableString(items[i].PricingMode),
 			postgres.NullableString(items[i].PriceID),
 			postgres.NullableTime(items[i].BillingPeriodStart), postgres.NullableTime(items[i].BillingPeriodEnd),
-			itemMetaJSON, now, items[i].TaxJurisdiction, items[i].TaxCode, items[i].TaxabilityReason, items[i].QuantityDecimal,
+			now, items[i].TaxJurisdiction, items[i].TaxCode, items[i].TaxabilityReason, items[i].QuantityDecimal,
 			items[i].CommitGrantedCents,
 			nominalRateArg(items[i].NominalUnitAmountDecimal), postgres.NullableString(items[i].MeterUnit), matchArg(items[i].DimensionMatch),
 			items[i].CreditValidDays,
@@ -2073,8 +1787,8 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 // not after the commit, is what makes collection crash-safe: an invoice
 // can't be finalized and unpaid without the auto-charge sweep seeing it.
 //
-// The amount is deliberately not part of the rule. A $0 invoice is queued too,
-// and the collector settles it as paid with no charge.
+// The amount is deliberately not part of the rule. A usage invoice for $0 is
+// queued too, and the collector settles it as paid (CollectFromCredit).
 func collectionQueuedAtFinalize(status domain.InvoiceStatus, paymentStatus domain.InvoicePaymentStatus) bool {
 	return status == domain.InvoiceFinalized && paymentStatus == domain.PaymentPending
 }
@@ -3690,8 +3404,8 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 //   - A write that changes the status or payment status of an invoice a card
 //     can pay clears the hold or moves the counter in the same transaction.
 //   - Nothing changes the amount due of an invoice a card is charging but the
-//     write that pays it. Lines and finalize-time tax are written only on an
-//     operator's draft: Service.Finalize goes by the billing reason, which
+//     write that pays it. Lines are written with the invoice, and
+//     finalize-time tax only on an operator's draft: Service.Finalize goes by the billing reason, which
 //     only the insert writes. Credit is drawn only on a usage invoice, and no
 //     card charge is started for one (PaidFromCreditOnly, in the engine's
 //     collect and in Collect payment). A later writer of the amount due must

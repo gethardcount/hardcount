@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -12,8 +11,8 @@ import (
 )
 
 // Operator invoice writes through the real router and database: what a
-// line may be, which subscription an invoice may name, and that a refused
-// create does not use up an invoice number.
+// new invoice takes, and that a refused create does not use up an invoice
+// number.
 
 type invoiceGuardEnv struct {
 	ts  *httptest.Server
@@ -86,57 +85,6 @@ func wantInvalid(t *testing.T, r flowResp, param, what string) {
 	}
 }
 
-func TestInvoiceCreate_RefusesAnotherCustomersSubscription(t *testing.T) {
-	e := newInvoiceGuardEnv(t, "Invoice Sub Ownership Co")
-	custA, custB := e.customer(t, "owner-a"), e.customer(t, "owner-b")
-	planID := flowStr(e.call(t, "POST", "/v1/plans", map[string]any{
-		"code": "guards-plan", "name": "Guards Plan", "currency": "USD",
-	}).want(t, 201, "create plan").body, "id")
-	e.call(t, "POST", "/v1/customers/"+custA+"/plan", map[string]any{"plan_id": planID}).want(t, 200, "set A's plan")
-	subA := flowStr(flowList(e.call(t, "GET", "/v1/subscriptions?customer_id="+custA+"&status=active", nil).want(t, 200, "list A's subscriptions").body, "data")[0], "id")
-	addOn := []map[string]any{{"description": "Add-on", "line_type": "add_on", "quantity": 1, "unit_amount_cents": 4900}}
-
-	first := e.addOnInvoice(t, custB)
-	bad := e.call(t, "POST", "/v1/invoices", map[string]any{
-		"customer_id": custB, "subscription_id": subA, "line_items": addOn,
-	})
-	wantInvalid(t, bad, "subscription_id", "B's invoice naming A's subscription")
-	if n := e.invoiceCount(t, custB); n != 1 {
-		t.Errorf("customer B has %d invoices, want only the first", n)
-	}
-	e.wantNextNumber(t, custB, first)
-
-	// Control: the owner of the subscription may name it.
-	ok := e.call(t, "POST", "/v1/invoices", map[string]any{
-		"customer_id": custA, "subscription_id": subA, "line_items": addOn,
-	}).want(t, 201, "A's invoice naming A's subscription").body
-	if got := flowStr(ok, "subscription_id"); got != subA {
-		t.Errorf("control invoice subscription_id %q, want %q", got, subA)
-	}
-}
-
-func TestInvoiceCreate_RefusesDiscountAndTaxLines(t *testing.T) {
-	e := newInvoiceGuardEnv(t, "Invoice Line Types Co")
-	for _, lt := range []string{"discount", "tax"} {
-		t.Run(lt, func(t *testing.T) {
-			cust := e.customer(t, "create-"+lt)
-			first := e.addOnInvoice(t, cust)
-			r := e.call(t, "POST", "/v1/invoices", map[string]any{
-				"customer_id": cust,
-				"line_items": []map[string]any{
-					{"description": "Setup", "quantity": 1, "unit_amount_cents": 4900},
-					{"description": "Operator " + lt, "line_type": lt, "quantity": 1, "unit_amount_cents": 300},
-				},
-			})
-			wantInvalid(t, r, "line_type", "create with a "+lt+" line")
-			if n := e.invoiceCount(t, cust); n != 1 {
-				t.Errorf("customer has %d invoices, want only the first", n)
-			}
-			e.wantNextNumber(t, cust, first)
-		})
-	}
-}
-
 // Each line passes the per-line rules; only the invoice-level rule (a commit
 // line is alone on its invoice) refuses the pair, and it must do so before
 // the number is taken.
@@ -162,68 +110,36 @@ func TestInvoiceCreate_CommitLineBesideAnotherUsesNoNumber(t *testing.T) {
 	e.wantNextNumber(t, cust, first)
 }
 
-// A commit line is not added to a draft: only a new top-up carries one
-// (an invoice that buys credit takes no line at all: TestAddLineItem_TopupIsFrozen).
-func TestAddLineItem_CommitLineStaysAlone(t *testing.T) {
-	e := newInvoiceGuardEnv(t, "Invoice Add Commit Co")
-	cust := e.customer(t, "add-commit")
-	commit := map[string]any{"description": "Commit", "quantity": 1, "unit_amount_cents": 10000, "commit_granted_cents": 10000}
-	setup := map[string]any{"description": "Setup", "quantity": 1, "unit_amount_cents": 1000}
-	id := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
-		"customer_id": cust, "line_items": []map[string]any{setup},
-	}).want(t, 201, "create draft").body, "id")
-	wantInvalid(t, e.call(t, "POST", "/v1/invoices/"+id+"/line-items", commit), "commit_granted_cents", "add a commit line after a charge")
-}
-
-func TestAddLineItem_RefusesDiscountAndTaxLines(t *testing.T) {
-	e := newInvoiceGuardEnv(t, "Invoice Add Line Co")
-	cust := e.customer(t, "add-line")
-	for _, lt := range []string{"discount", "tax"} {
-		t.Run(lt, func(t *testing.T) {
-			id := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
-				"customer_id": cust,
-				"line_items":  []map[string]any{{"description": "Setup", "quantity": 1, "unit_amount_cents": 1000}},
-			}).want(t, 201, "create draft").body, "id")
-			r := e.call(t, "POST", "/v1/invoices/"+id+"/line-items", map[string]any{
-				"description": "Operator " + lt, "line_type": lt, "quantity": 1, "unit_amount_cents": 300,
-			})
-			wantInvalid(t, r, "line_type", "add a "+lt+" line")
-			got := e.call(t, "GET", "/v1/invoices/"+id, nil).want(t, 200, "get invoice").body
-			if sub := flowInt(got, "invoice", "subtotal_cents"); sub != 1000 {
-				t.Errorf("subtotal_cents %d after the refused %s line, want 1000", sub, lt)
-			}
-			if n := len(flowList(got, "line_items")); n != 1 {
-				t.Errorf("%d lines after the refused %s line, want 1", n, lt)
-			}
-		})
+// A new invoice needs a line, names no subscription, and takes no line type:
+// each of its lines is stored as add_on.
+func TestInvoiceCreate_TakesLinesOnly(t *testing.T) {
+	e := newInvoiceGuardEnv(t, "Invoice Lines Only Co")
+	cust := e.customer(t, "lines-only")
+	first := e.addOnInvoice(t, cust)
+	line := func(extra string) map[string]any {
+		l := map[string]any{"description": "Setup", "quantity": 1, "unit_amount_cents": 700}
+		if extra != "" {
+			l[extra] = "usage"
+		}
+		return l
 	}
-}
-
-// Positive control for the two refusals above: the types an operator may
-// add are accepted on both writes and stored as sent; an omitted type is
-// an add-on.
-func TestInvoiceLines_AcceptOperatorLineTypes(t *testing.T) {
-	e := newInvoiceGuardEnv(t, "Invoice Line Accept Co")
-	cust := e.customer(t, "accept")
-	for _, c := range []struct{ send, want string }{
-		{"add_on", "add_on"}, {"base_fee", "base_fee"}, {"usage", "usage"}, {"", "add_on"},
+	for param, body := range map[string]map[string]any{
+		"line_items":      {"customer_id": cust},
+		"subscription_id": {"customer_id": cust, "subscription_id": "hc_sub_x", "line_items": []any{line("")}},
+		"line_type":       {"customer_id": cust, "line_items": []any{line("line_type")}},
 	} {
-		t.Run(fmt.Sprintf("type=%q", c.send), func(t *testing.T) {
-			line := map[string]any{"description": "Line", "quantity": 1, "unit_amount_cents": 700}
-			if c.send != "" {
-				line["line_type"] = c.send
-			}
-			id := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
-				"customer_id": cust, "line_items": []map[string]any{line},
-			}).want(t, 201, "create with line").body, "id")
-			lines := flowList(e.call(t, "GET", "/v1/invoices/"+id, nil).want(t, 200, "get invoice").body, "line_items")
-			if len(lines) != 1 || flowStr(lines[0], "line_type") != c.want {
-				t.Errorf("create: lines %v, want one %s line", lines, c.want)
-			}
-			added := e.call(t, "POST", "/v1/invoices/"+id+"/line-items", line).want(t, 201, "add line").body
-			if got := flowStr(added, "line_type"); got != c.want {
-				t.Errorf("add line: line_type %q, want %q", got, c.want)
-			}
-		})
+		wantInvalid(t, e.call(t, "POST", "/v1/invoices", body), param, "create refused on "+param)
+	}
+	if n := e.invoiceCount(t, cust); n != 1 {
+		t.Errorf("customer has %d invoices, want only the first", n)
+	}
+	e.wantNextNumber(t, cust, first)
+
+	id := flowStr(e.call(t, "POST", "/v1/invoices", map[string]any{
+		"customer_id": cust, "line_items": []any{line("")},
+	}).want(t, 201, "create").body, "id")
+	lines := flowList(e.call(t, "GET", "/v1/invoices/"+id, nil).want(t, 200, "get invoice").body, "line_items")
+	if len(lines) != 1 || flowStr(lines[0], "line_type") != "add_on" {
+		t.Errorf("lines %v, want one add_on line", lines)
 	}
 }

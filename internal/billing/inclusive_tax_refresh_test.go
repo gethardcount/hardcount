@@ -95,9 +95,9 @@ func operatorDraft(lines ...domain.InvoiceLineItem) draftBuild {
 	}
 }
 
-// operatorDraftWithLaterLine is operatorDraft(first) plus a line the
-// operator adds after that finalize. The header is then what
-// AddLineItemAtomicAudited writes: the subtotal is the sum of the line
+// operatorDraftWithLaterLine is operatorDraft(first) plus a line an operator
+// added after that finalize, on a release that allowed it. In the header
+// that release wrote, the subtotal is the sum of the line
 // amounts, and the total that sum plus the stored tax.
 func operatorDraftWithLaterLine(first, later domain.InvoiceLineItem) draftBuild {
 	build := operatorDraft(first)

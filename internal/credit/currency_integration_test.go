@@ -62,7 +62,7 @@ func (r *ccyRig) block(customerID, currency string, cents int64) domain.CreditLe
 // invoiceIn is a finalized invoice in the currency, due cents.
 func (r *ccyRig) invoiceIn(customerID, currency string, cents int64, number string) string {
 	r.t.Helper()
-	inv, err := invoice.NewPostgresStore(r.db).CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, invoice.NewPostgresStore(r.db), r.tenantID, domain.Invoice{
 		BillingReason: domain.BillingReasonSubscriptionCancel,
 		CustomerID:    customerID, InvoiceNumber: number,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: currency,

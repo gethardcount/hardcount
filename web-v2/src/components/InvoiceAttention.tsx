@@ -113,9 +113,6 @@ export function InvoiceAttention({
             />
           ))}
           {extraActions}
-          {/* att.doc_url is not rendered: the pages it points at are not
-              published yet, so a "Learn more" button would open a dead
-              link. Restore the button when they exist. */}
         </fieldset>
       ) : undefined}
       // Details (ADR-025): Hardcount's own framing (att.detail) as plain text,

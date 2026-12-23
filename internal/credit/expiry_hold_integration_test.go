@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -99,7 +101,7 @@ func expireAll(t *testing.T, ctx context.Context, svc *credit.Service) {
 func seedPeriodInvoice(t *testing.T, ctx context.Context, store *invoice.PostgresStore, tenantID, customerID, subID string, reason domain.InvoiceBillingReason, status domain.InvoiceStatus, taxStatus domain.InvoiceTaxStatus, issued time.Time) domain.Invoice {
 	t.Helper()
 	due := issued.Add(7 * 24 * time.Hour)
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		InvoiceNumber:      fmt.Sprintf("HOLD-%d", invoiceSeq.Add(1)),
 		CustomerID:         customerID,
 		SubscriptionID:     subID,

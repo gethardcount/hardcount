@@ -40,9 +40,9 @@ func (c *amountCharger) ChargeInvoice(_ context.Context, _ string, inv domain.In
 // TestManualFinalize_CollectsThroughTheEngine_E2E drives the operator's
 // POST /invoices/{id}/finalize end to end against Postgres, with the real
 // billing engine wired as the handler's collector the way the router wires it.
-// It proves the request collects through the one collector: a $0 invoice comes
-// back paid, and a credit-holding customer's card is charged the whole amount
-// with their credit left alone, as credit pays only a usage invoice (ADR-088's
+// It proves the request collects through the one collector:
+// a credit-holding customer's card is charged the whole amount with their
+// credit left alone, as credit pays only a usage invoice (ADR-088's
 // 2026-12-09 amendment).
 //
 // Mutation: send every invoice to collectFromCredit in collectOne;
@@ -95,21 +95,6 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		return c.ID
 	}
 
-	t.Run("$0 manual invoice → paid in the response", func(t *testing.T) {
-		draft, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: newCustomer(t, "cus_mf_zero")})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		out := finalize(t, draft.ID)
-		if out.Status != domain.InvoicePaid {
-			t.Errorf("response status = %s, want paid (zero-due settles through the collector)", out.Status)
-		}
-		stored, _ := invoiceStore.Get(ctx, tenantID, draft.ID)
-		if stored.Status != domain.InvoicePaid || stored.AutoChargePending {
-			t.Errorf("stored = %s queued=%v, want paid and dequeued", stored.Status, stored.AutoChargePending)
-		}
-	})
-
 	t.Run("credit-holding customer → credit untouched, card charged the whole amount", func(t *testing.T) {
 		cusID := newCustomer(t, "cus_mf_credit")
 		if _, err := creditSvc.Grant(clock.WithEffectiveNow(ctx, time.Now().UTC().Add(-time.Hour)), tenantID, credit.GrantInput{
@@ -118,14 +103,12 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("grant: %v", err)
 		}
-		draft, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cusID})
+		draft, err := svc.Create(ctx, tenantID, invoice.CreateInput{
+			CustomerID: cusID,
+			LineItems:  []invoice.LineItemInput{{Description: "Onboarding", Quantity: 1, UnitAmountCents: 5000}},
+		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
-		}
-		if _, err := svc.AddLineItem(ctx, tenantID, draft.ID, invoice.AddLineItemInput{
-			Description: "Onboarding", Quantity: 1, UnitAmountCents: 5000,
-		}); err != nil {
-			t.Fatalf("add line: %v", err)
 		}
 		before := len(charger.got)
 		finalize(t, draft.ID)

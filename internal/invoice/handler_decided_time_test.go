@@ -79,7 +79,7 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 		svc := NewService(store, clock.Real(), newMemNumberer())
 		draft, err := svc.Create(atDecidedTime(), "t1", CreateInput{
 			CustomerID: "cus_1",
-			LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+			LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)

@@ -114,8 +114,6 @@ import type {
   Invoice,
   InvoiceCreateRequest,
   InvoiceDisputeList,
-  InvoiceLineItem,
-  InvoiceLineItemInput,
   InvoicePaymentTimeline,
   InvoicePreview,
   InvoiceStripeRefund,
@@ -6730,9 +6728,8 @@ export const getCreateInvoiceUrl = () => {
 
 /**
  * Creates a one-off invoice in `draft` status with billing reason
- * `manual`. Send `line_items` to create the invoice and its lines in
- * one transaction, or omit them and add lines later with
- * `POST /v1/invoices/{id}/line-items`. Nothing is charged or emailed
+ * `manual`, with its lines in `line_items`. The lines do not change
+ * after: to correct a draft, void it and create another. Nothing is charged or emailed
  * until you finalize it with `POST /v1/invoices/{id}/finalize`.
  *
  * A manual invoice uses the customer's currency. A `currency` that
@@ -6755,8 +6752,8 @@ export const getCreateInvoiceUrl = () => {
  * totals equal the subtotal until then.
  *
  * A top-up: send one line with `commit_granted_cents` and nothing else
- * (no `subscription_id`; `net_payment_term_days` does not apply). The invoice gets
- * billing reason `topup` and stays a draft that takes no other line,
+ * (`net_payment_term_days` does not apply). The invoice gets
+ * billing reason `topup` and stays a draft,
  * with no number and no due date. Its tax is worked out now, on the
  * price paid and added on top (never included, whatever the account's
  * `tax_inclusive`): buying credit carries the tax, and the usage
@@ -7216,86 +7213,6 @@ export const useSendInvoice = <TError = InvalidBodyResponse | UnauthorizedRespon
       return useMutation(getSendInvoiceMutationOptions(options), queryClient);
     }
 
-export const getAddInvoiceLineItemUrl = (id: string,) => {
-
-
-
-
-  return `/v1/invoices/${id}/line-items`
-}
-
-/**
- * Adds one line to a `draft` invoice and recomputes its subtotal,
- * total and amount due. `amount_cents` is `quantity` ×
- * `unit_amount_cents`, and the line takes the invoice's currency. Only
- * draft invoices you created (`billing_reason` `manual`) accept new
- * lines; their tax is calculated at finalize. A top-up is created
- * whole: a line added to it answers 409 `invoice_not_manual`, as does
- * one added to a usage invoice still a draft from v0.12.0 or earlier.
- * Bill a one-off charge on its own invoice (`POST /v1/invoices`).
- * @summary Add a line item to a draft invoice
- */
-export const addInvoiceLineItem = async (id: string,
-    invoiceLineItemInput: InvoiceLineItemInput, options?: RequestInit): Promise<InvoiceLineItem> => {
-
-  return orvalClient<InvoiceLineItem>(getAddInvoiceLineItemUrl(id),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(invoiceLineItemInput)
-  }
-);}
-
-
-
-
-
-export const getAddInvoiceLineItemMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addInvoiceLineItem>>, TError,{id: string;data: InvoiceLineItemInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof addInvoiceLineItem>>, TError,{id: string;data: InvoiceLineItemInput}, TContext> => {
-
-const mutationKey = ['addInvoiceLineItem'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addInvoiceLineItem>>, {id: string;data: InvoiceLineItemInput}> = (props) => {
-          const {id,data} = props ?? {};
-
-          return  addInvoiceLineItem(id,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AddInvoiceLineItemMutationResult = NonNullable<Awaited<ReturnType<typeof addInvoiceLineItem>>>
-    export type AddInvoiceLineItemMutationBody = InvoiceLineItemInput
-    export type AddInvoiceLineItemMutationError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Add a line item to a draft invoice
- */
-export const useAddInvoiceLineItem = <TError = InvalidBodyResponse | UnauthorizedResponse | ForbiddenResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addInvoiceLineItem>>, TError,{id: string;data: InvoiceLineItemInput}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof addInvoiceLineItem>>,
-        TError,
-        {id: string;data: InvoiceLineItemInput},
-        TContext
-      > => {
-      return useMutation(getAddInvoiceLineItemMutationOptions(options), queryClient);
-    }
-
 export const getVoidInvoiceUrl = (id: string,) => {
 
 
@@ -7420,10 +7337,6 @@ export const getRecordInvoicePaymentUrl = (id: string,) => {
  * On a top-up still a draft, the payment numbers it, issues it, marks
  * it paid and grants its credit, all at once; `recovered_from` is
  * `draft`.
- *
- * On a written-off invoice, read its `recovery_warning` first: it says
- * when the payment will not reconcile on its own. The payment is still
- * recorded.
  *
  * An invoice whose payment is `unknown` (a card charge Stripe has not
  * answered), other than an unpaid top-up, takes a payment once that

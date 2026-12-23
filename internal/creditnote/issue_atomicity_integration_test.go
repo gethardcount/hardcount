@@ -69,7 +69,7 @@ func (f *reversalFixture) uncalculatedInvoice(num string) domain.Invoice {
 func (f *reversalFixture) invoiceWith(num, provider string, taxCents int64, calc, taxTx string) domain.Invoice {
 	f.t.Helper()
 	now := time.Now().UTC()
-	inv, err := f.invoices.CreateWithLineItems(f.ctx, f.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(f.ctx, f.invoices, f.tenantID, domain.Invoice{
 		CustomerID: f.custID, InvoiceNumber: num,
 		Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
 		Currency: "USD", SubtotalCents: 10000,

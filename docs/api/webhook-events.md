@@ -27,8 +27,8 @@ Terms: [glossary](../glossary.md).
 ## Invoices: `data.invoice`
 
 `data.invoice` is the invoice as `GET /v1/invoices/{id}` returns it under
-`invoice`. Three fields the API works out when you read it are left out:
-`attention`, `recovery_warning` and `billing_period_display`. Line items
+`invoice`. Two fields the API works out when you read it are left out:
+`attention` and `billing_period_display`. Line items
 are not included; `GET /v1/invoices/{id}` returns them.
 
 ### `invoice.finalized`

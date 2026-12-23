@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/stripe/stripe-go/v82"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -81,7 +83,7 @@ func switchedTenant(t *testing.T, name, now string) (f *meteredFixture, ctx cont
 	}
 
 	issued := time.Now().UTC()
-	inv, err := f.invStore.CreateWithLineItems(ctx, f.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, f.invStore, f.tenantID, domain.Invoice{
 		CustomerID: f.customerID, InvoiceNumber: "INV-SWITCHED-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents:    10000,

@@ -112,11 +112,10 @@ var webhookEventExtras = map[string][]string{
 
 // InvoiceWebhookData is the data of an invoice.* or payment.* event: the
 // invoice as GET /v1/invoices/{id} returns it under "invoice", plus the
-// event's extras. Left out: attention, recovery_warning and
-// billing_period_display, which the API works out per read.
+// event's extras. Left out: attention and billing_period_display, which the
+// API works out per read.
 func InvoiceWebhookData(inv Invoice, extra map[string]any) map[string]any {
 	inv.Attention = nil
-	inv.RecoveryWarning = nil
 	inv.BillingPeriodDisplay = ""
 	return webhookData(WebhookResourceInvoice, inv, extra)
 }

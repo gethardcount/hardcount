@@ -40,7 +40,7 @@ var (
 func TestCreate_DueDateInTheZoneItRead_ASecondReadCannotFail(t *testing.T) {
 	settings := &flakySettings{failFrom: 2}
 	svc := NewService(newMemStore(), clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
-	inv, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1"})
+	inv, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 	ctx := context.Background()
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -111,7 +111,7 @@ func TestFinalize_ZonedDraft_DueInItsOwnZone_WithoutReadingSettings(t *testing.T
 	ctx := context.Background()
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)

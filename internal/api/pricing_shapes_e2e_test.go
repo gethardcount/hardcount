@@ -189,7 +189,7 @@ func TestPricingShapes_6_PrepaidCommit(t *testing.T) {
 	commit := r.must(time.Time{}, http.MethodPost, "/v1/invoices", map[string]any{
 		"customer_id": cust,
 		"line_items": []map[string]any{{
-			"description": "Commit", "line_type": "add_on", "quantity": 1,
+			"description": "Commit", "quantity": 1,
 			"unit_amount_cents": 900, "commit_granted_cents": 1000,
 		}},
 	}, http.StatusCreated)

@@ -51,7 +51,7 @@ func (r *hardDeclineStoreRig) card(custID, pm string) paymentmethods.PaymentMeth
 
 func (r *hardDeclineStoreRig) invoice(custID, num string) string {
 	r.t.Helper()
-	inv, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, domain.Invoice{
 		CustomerID: custID, InvoiceNumber: num, Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
 		BillingPeriodStart: time.Now().UTC().Add(-30 * 24 * time.Hour), BillingPeriodEnd: time.Now().UTC(),

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -18,7 +20,7 @@ func TestUnusedCreditRefund_TakeBackCarriesTheGrantCurrency(t *testing.T) {
 	h, ctx := newCommitHarness(t, "Unused Credit Refund Currency")
 	inv := h.createTopup(t, ctx, "EUR", 9000, 10000)
 	payOffline(t, h, ctx, inv.ID)
-	target, err := invoice.NewPostgresStore(h.db).CreateWithLineItems(ctx, h.tenantID, domain.Invoice{
+	target, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(h.db), h.tenantID, domain.Invoice{
 		CustomerID: h.custID, InvoiceNumber: "HC-REFUND-EUR-DRAIN", BillingReason: domain.BillingReasonThreshold,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "EUR", SubtotalCents: 4000, TotalAmountCents: 4000, AmountDueCents: 4000,

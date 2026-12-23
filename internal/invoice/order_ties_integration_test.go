@@ -34,7 +34,7 @@ func TestInvoiceLineItems_ATieOnCreatedAtSortsByID(t *testing.T) {
 		return domain.InvoiceLineItem{LineType: domain.LineTypeBaseFee, Description: desc, Quantity: 1,
 			UnitAmountCents: 1000, AmountCents: 1000, TotalAmountCents: 1000, Currency: "USD"}
 	}
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "HC-LINE-TIES", Status: domain.InvoiceDraft,
 		PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: 2000, TotalAmountCents: 2000, AmountDueCents: 2000,

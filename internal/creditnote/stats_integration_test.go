@@ -46,7 +46,7 @@ func TestStats_CountsEveryNoteAndKeepsCurrenciesApart(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	mkInvoice := func(num, currency string) domain.Invoice {
-		inv, err := invStore.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, invStore, tenantID, domain.Invoice{
 			CustomerID:         cust.ID,
 			InvoiceNumber:      num,
 			Status:             domain.InvoicePaid,

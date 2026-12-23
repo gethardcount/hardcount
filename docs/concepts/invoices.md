@@ -27,7 +27,7 @@ prepaid credit and
 [stop usage when credit runs out](../stop-usage-when-credit-runs-out.md).
 
 You make one-off invoices yourself, for a customer who pays in money:
-`POST /v1/invoices`, then add lines and finalize it. Late usage of a
+`POST /v1/invoices` with its lines, then finalize it. Late usage of a
 prepaid customer can instead come off their credit
 ([late usage](usage-events.md#late-usage)). A top-up, the invoice
 that sells prepaid credit, is made with the same call and one credit line.
@@ -38,7 +38,7 @@ Its payment issues it, so you never finalize it
 
 | Status | What it means |
 |---|---|
-| `draft` | Not issued. Nothing is charged or emailed. You can add lines to a one-off draft. |
+| `draft` | Not issued. Nothing is charged or emailed. Its lines do not change: void it and make another to correct it. |
 | `finalized` | Issued and owed. The dashboard shows it as **Open** while money is due. |
 | `paid` | Settled, by card, by credit, or by a payment you recorded. Before migration 00281, also by a credit note that left nothing due. |
 | `voided` | Canceled, as if it never existed. |

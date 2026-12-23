@@ -33,9 +33,8 @@ async function creditBalance(customerId: string): Promise<number> {
 // its way back to the browser, as when a slow request outlasts the browser's
 // wait. serverStatus is what the server answered. keys
 // is the Idempotency-Key of each POST to the path from then on, the dropped
-// one first. With `hold`, the dropped request waits for it before it goes to
-// the server, so the test can act while the request is still out.
-async function dropNextAnswer(page: Page, pathname: string, hold?: Promise<void>) {
+// one first.
+async function dropNextAnswer(page: Page, pathname: string) {
   let settle!: (status: number) => void
   const serverStatus = new Promise<number>(resolve => { settle = resolve })
   const keys: (string | undefined)[] = []
@@ -45,7 +44,6 @@ async function dropNextAnswer(page: Page, pathname: string, hold?: Promise<void>
     keys.push(route.request().headers()['idempotency-key'])
     if (dropped) return route.fallback()
     dropped = true
-    await hold
     // route.fetch sends the request from outside the page, without the
     // Sec-Fetch-Site header Chrome adds. The server's CSRF check would then
     // look up the Origin in its allowed list, empty on the test server, and
@@ -94,7 +92,7 @@ async function invoicePaidPartlyByCredit(creditCents: number) {
   return { customer: billed.customer, invoice }
 }
 
-test('a one-off invoice: save a draft from the customer page, add a line, finalize; Save & send finalizes even without email', async ({ page }) => {
+test('a one-off invoice: save a draft from the customer page, finalize; Save & send finalizes even without email', async ({ page }) => {
   const customer = await createCustomer()
   const id = uniq()
   await page.goto(`/customers/${customer.id}`)
@@ -123,24 +121,11 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   await expect(recent).toContainText('Draft')
   await expect(recent).toContainText(usd(draft.invoice.total_amount_cents))
 
-  // Add a line on the draft: the API holds both lines, and the page shows
-  // the new line and the API's subtotal.
+  // The page shows the line and the API's subtotal.
   await recent.click()
   await expect(page.getByRole('heading', { level: 1, name: number, exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Add line item' }).click()
-  const addLine = await openedDialog(page, 'Add line item')
-  await addLine.getByLabel('Description').fill(`E2E support hours ${id}`)
-  await addLine.getByLabel('Quantity').fill('3')
-  await addLine.getByLabel(/^Unit price/).fill('40.00')
-  await addLine.getByRole('button', { name: 'Add line item' }).click()
-  await expect(addLine).toBeHidden()
-
-  const twoLines = await getInvoice(draft.invoice.id)
-  expect(twoLines.line_items).toHaveLength(2)
-  const added = twoLines.line_items.find(l => l.description === `E2E support hours ${id}`)
-  expect(added && [added.quantity, added.unit_amount_decimal]).toEqual(['3', '4000'])
-  await expect(page.getByRole('row').filter({ hasText: `E2E support hours ${id}` })).toContainText(usd(added!.amount_cents))
-  await expect(figure(page, 'Subtotal')).toContainText(usd(twoLines.invoice.subtotal_cents))
+  await expect(page.getByRole('row').filter({ hasText: `E2E onboarding ${id}` })).toContainText(usd(draft.line_items[0].amount_cents))
+  await expect(figure(page, 'Subtotal')).toContainText(usd(draft.invoice.subtotal_cents))
 
   // A draft isn't issued yet, so it can't be emailed: the email asks the
   // customer to pay. The menu doesn't offer it (and the API refuses it).
@@ -160,7 +145,7 @@ test('a one-off invoice: save a draft from the customer page, add a line, finali
   const stripeConnected = (await api<{ data: { livemode: boolean }[] }>('GET', '/settings/stripe')).data.some(c => !c.livemode)
   await page.getByRole('button', { name: 'Finalize', exact: true }).click()
   const confirm = page.getByRole('alertdialog', { name: `Finalize invoice ${number}?` })
-  await expect(confirm).toContainText(`${usd(twoLines.invoice.total_amount_cents)} to ${customer.display_name}.`)
+  await expect(confirm).toContainText(`${usd(draft.invoice.total_amount_cents)} to ${customer.display_name}.`)
   await expect(confirm).toContainText("You can't edit it afterwards, and the only way to cancel it is to void it.")
   await expect(confirm).toContainText('Tax is worked out now, so the total may change.')
   if (!stripeConnected) {
@@ -248,7 +233,7 @@ test('finalize confirmation with Stripe connected: the no-card email is promised
   const draft = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: 'E2E finalize copy', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
+    line_items: [{ description: 'E2E finalize copy', quantity: 1, unit_amount_cents: 4900 }],
   })
   await page.route(url => url.pathname === '/v1/settings/stripe', route => route.request().method() === 'GET'
     ? route.fulfill({ json: { data: [{ id: 'e2e_stripe_test', livemode: false, secret_key_last4: '0000', publishable_key: 'pk_test_e2e', has_webhook_secret: true }] } })
@@ -378,7 +363,7 @@ test('a voided invoice in euros owes €0.00 on its page', async ({ page }) => {
   const draft = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'EUR',
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
+    line_items: [{ description: 'E2E setup fee', quantity: 1, unit_amount_cents: 4900 }],
   })
   await api('POST', `/invoices/${draft.id}/finalize`)
   await api('POST', `/invoices/${draft.id}/void`)
@@ -473,63 +458,6 @@ test('New invoice: Save draft again after a lost answer makes one invoice, and t
   expect(drop.keys[2], 'the next opening sends a key').toBeTruthy()
   expect(drop.keys[2], 'the next opening sends a new key').not.toBe(drop.keys[0])
   expect(await invoicesFor(customer.id), 'the next opening makes a second invoice').toHaveLength(2)
-})
-
-// Add line item sends one Idempotency-Key per opening, and reads the invoice
-// again when a try fails, so the page shows a line that landed. There is no
-// way to remove a line from a draft, so a second one would stay. While a try
-// is out, the dialog cannot be closed: a new opening makes a new key, and
-// before the line lands the page cannot show it. The next opening makes a
-// new key: the same line added again on purpose is a second line.
-test('Add line item: adding again after a lost answer adds the line once, and the page shows it before the retry', async ({ page }) => {
-  const customer = await createCustomer()
-  const id = uniq()
-  const draft = await api<Invoice>('POST', '/invoices', {
-    customer_id: customer.id,
-    currency: 'USD',
-    line_items: [{ description: `E2E first line ${id}`, line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
-  })
-  let release!: () => void
-  const held = new Promise<void>(resolve => { release = resolve })
-  const drop = await dropNextAnswer(page, `/v1/invoices/${draft.id}/line-items`, held)
-  await page.goto(`/invoices/${draft.id}`)
-  await expect(page.getByRole('heading', { level: 1, name: draft.invoice_number, exact: true })).toBeVisible()
-  const description = `E2E setup fee ${id}`
-  const openAddLine = async () => {
-    await page.getByRole('button', { name: 'Add line item' }).click()
-    const dialog = await openedDialog(page, 'Add line item')
-    await dialog.getByLabel('Description').fill(description)
-    await dialog.getByLabel(/^Unit price/).fill('500.00')
-    return dialog
-  }
-  let addLine = await openAddLine()
-  const add = addLine.getByRole('button', { name: 'Add line item' })
-  await add.click()
-  await page.keyboard.press('Escape')
-  await expect(addLine.getByRole('button', { name: 'Cancel' }), 'Cancel waits for the try').toBeDisabled()
-  await expect(addLine, 'Escape does not close the dialog while the try is out').toBeVisible()
-  release()
-  expect(await drop.serverStatus, 'the first try reached the server and added the line').toBe(201)
-  // The open dialog hides the page from role queries, so find the row by tag.
-  const addedRow = page.locator('tr').filter({ hasText: description })
-  await expect(addedRow).toHaveCount(1)
-  await add.click()
-  await expect(addLine).toBeHidden()
-
-  const after = await getInvoice(draft.id)
-  expect(after.line_items.filter(l => l.description === description)).toHaveLength(1)
-  await expect(addedRow).toHaveCount(1)
-  expect(drop.keys[0], 'the first try sends a key').toBeTruthy()
-  expect(drop.keys, 'the second try sends the same key').toEqual([drop.keys[0], drop.keys[0]])
-
-  addLine = await openAddLine()
-  await addLine.getByRole('button', { name: 'Add line item' }).click()
-  await expect(addLine).toBeHidden()
-  expect(drop.keys, 'the next opening sends one request').toHaveLength(3)
-  expect(drop.keys[2], 'the next opening sends a key').toBeTruthy()
-  expect(drop.keys[2], 'the next opening sends a new key').not.toBe(drop.keys[0])
-  expect((await getInvoice(draft.id)).line_items.filter(l => l.description === description), 'the next opening adds a second line').toHaveLength(2)
-  await expect(addedRow).toHaveCount(2)
 })
 
 // Collect payment charges the customer's card at once, so it asks first,
@@ -669,7 +597,7 @@ async function finalizedOneOff() {
   const draft = await api<Invoice>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: 'E2E setup fee', line_type: 'add_on', quantity: 1, unit_amount_cents: 4900 }],
+    line_items: [{ description: 'E2E setup fee', quantity: 1, unit_amount_cents: 4900 }],
   })
   await api('POST', `/invoices/${draft.id}/finalize`)
   return { customer, invoice: (await getInvoice(draft.id)).invoice }
@@ -868,18 +796,17 @@ test('a credit note recorded from Stripe is tagged, with its refund, on the cred
 
 // An invoice says whether its prices include tax, in the terms fixed when it
 // was created, so its amounts stay readable after the account switches the
-// setting. A draft shows it in the summary and under the price in Add line
-// item, where an operator types amounts; a finalized invoice that carries tax
+// setting. A draft shows it in the summary; a finalized invoice that carries tax
 // shows it in the summary. The first view is the API's real answer; the other
 // wording comes from the invoice answer with tax_inclusive flipped in the
 // browser (the account's setting is shared by tests running in parallel, so
 // it is not switched).
-test('an invoice shows whether its prices include tax: on a draft and in Add line item, and on a finalized invoice that carries tax', async ({ page }) => {
+test('an invoice shows whether its prices include tax: on a draft, and on a finalized invoice that carries tax', async ({ page }) => {
   const customer = await createCustomer()
   const draft = await api<Invoice & { tax_inclusive: boolean }>('POST', '/invoices', {
     customer_id: customer.id,
     currency: 'USD',
-    line_items: [{ description: `E2E tax terms ${uniq()}`, line_type: 'add_on', quantity: 1, unit_amount_cents: 3000 }],
+    line_items: [{ description: `E2E tax terms ${uniq()}`, quantity: 1, unit_amount_cents: 3000 }],
   })
   const wording = (inclusive: boolean) => (inclusive ? 'Prices include tax' : 'Prices exclude tax')
   const terms = (scope: Page | Locator, inclusive: boolean) => scope.getByText(wording(inclusive), { exact: true })
@@ -892,11 +819,6 @@ test('an invoice shows whether its prices include tax: on a draft and in Add lin
   await expect(anyTerms(page)).toHaveCount(1)
   await terms(page, draft.tax_inclusive).scrollIntoViewIfNeeded()
   await page.screenshot({ path: test.info().outputPath('tax-terms-draft.png') })
-  await page.getByRole('button', { name: 'Add line item' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add line item' })
-  await expect(terms(dialog, draft.tax_inclusive)).toBeVisible()
-  await page.screenshot({ path: test.info().outputPath('tax-terms-draft-dialog.png') })
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   // The other terms.
   const invoiceRead = (url: URL) => url.pathname === `/v1/invoices/${draft.id}`
@@ -910,9 +832,6 @@ test('an invoice shows whether its prices include tax: on a draft and in Add lin
   await page.reload()
   await expect(terms(page, !draft.tax_inclusive)).toBeVisible()
   await expect(anyTerms(page)).toHaveCount(1)
-  await page.getByRole('button', { name: 'Add line item' }).click()
-  await expect(terms(page.getByRole('dialog', { name: 'Add line item' }), !draft.tax_inclusive)).toBeVisible()
-  await page.getByRole('dialog', { name: 'Add line item' }).getByRole('button', { name: 'Cancel' }).click()
   await page.unroute(invoiceRead)
 
   // Finalized. This account is on the default manual 0% and charges no tax,
@@ -921,7 +840,7 @@ test('an invoice shows whether its prices include tax: on a draft and in Add lin
   await api('POST', `/invoices/${draft.id}/finalize`)
   await page.reload()
   await expect(page.getByRole('heading', { level: 1, name: draft.invoice_number, exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add line item' }), 'the page shows the finalized invoice').toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Finalize' }), 'the page shows the finalized invoice').toHaveCount(0)
   await expect(anyTerms(page)).toHaveCount(0)
   // 3000 at 20% in the flipped terms, so the figures on screen add up.
   const taxed = !draft.tax_inclusive

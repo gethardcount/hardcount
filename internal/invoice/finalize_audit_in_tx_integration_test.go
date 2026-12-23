@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 )
@@ -30,7 +32,7 @@ func (failingInTxAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error {
 func TestFinalize_AuditFailureRollsTheFinalizeBack(t *testing.T) {
 	r := newSnapRig(t, "P129 Audit Finalize Corp")
 	p := r.protoInvoice("P129-AUD-1", domain.InvoiceDraft, domain.BillingReasonSubscriptionCycle)
-	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, p, nil)
+	d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

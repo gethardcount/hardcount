@@ -101,7 +101,7 @@ func takeNextInvoiceNumber(t *testing.T, ctx context.Context, db *postgres.DB, i
 	t.Helper()
 	num := allocateInvoiceNumber(t, ctx, db, tenant.NewSettingsStore(db), tenantID)
 	now := time.Now().UTC()
-	if _, err := invoices.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	if _, err := testutil.CreateInvoice(ctx, invoices, tenantID, domain.Invoice{
 		CustomerID: customerID, InvoiceNumber: num, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		BillingReason: domain.BillingReasonManual, Currency: "USD", BillingPeriodStart: now, BillingPeriodEnd: now,
 	}, nil); err != nil {

@@ -89,7 +89,7 @@ func (h *commitHarness) seedUsage(t *testing.T, ctx context.Context, custID stri
 
 func (h *commitHarness) seedInvoice(t *testing.T, ctx context.Context, custID string, reason domain.InvoiceBillingReason, dueCents int64, round int) string {
 	t.Helper()
-	inv, err := invoice.NewPostgresStore(h.db).CreateWithLineItems(ctx, h.tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(h.db), h.tenantID, domain.Invoice{
 		CustomerID: custID, InvoiceNumber: fmt.Sprintf("HC-CONC-%d", round), BillingReason: reason,
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 		Currency: "USD", SubtotalCents: dueCents, TotalAmountCents: dueCents, AmountDueCents: dueCents,
@@ -129,7 +129,7 @@ func (h *commitHarness) createTopup(t *testing.T, ctx context.Context, currency 
 	inv, err := h.invSvc.Create(ctx, h.tenantID, invoice.CreateInput{
 		CustomerID: h.custID,
 		Currency:   currency,
-		LineItems: []invoice.AddLineItemInput{{
+		LineItems: []invoice.LineItemInput{{
 			Description:        "Prepaid credit",
 			Quantity:           1,
 			UnitAmountCents:    priceCents,

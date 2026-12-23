@@ -90,10 +90,6 @@ func TestClassifyInvoiceAttention_TaxFailedSubcodes(t *testing.T) {
 			if primary != tc.wantPrimAct {
 				t.Errorf("primary action = %q, want %q", primary, tc.wantPrimAct)
 			}
-			// No doc pages are published yet; a set DocURL would be a dead link.
-			if att.DocURL != "" {
-				t.Errorf("DocURL = %q, want empty until the doc pages exist", att.DocURL)
-			}
 			// ADR-025: upstream provider responses go in ProviderResponse,
 			// not Detail. Every code in this test fixture except
 			// provider_not_configured (not exercised here) is post-flight
@@ -327,55 +323,6 @@ func TestClassifyInvoiceAttention_NoPaymentMethod_BeatsScheduled(t *testing.T) {
 	}
 }
 
-func TestClassifyInvoiceAttention_AwaitingPayment(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentPending
-	// AutoChargePending = false (default) — no scheduler queue, no charge yet.
-	inv.UpdatedAt = time.Now()
-
-	// HasPaymentMethod=true: PM is on file but engine hasn't run yet.
-	// This is the race-window case; classifier should pick awaiting_
-	// payment (generic info), not no_payment_method.
-	att := classifyInvoiceAttention(inv, attentionContext{HasPaymentMethod: true})
-	if att == nil {
-		t.Fatalf("expected attention")
-	}
-	if att.Severity != domain.AttentionSeverityInfo {
-		t.Errorf("severity = %s, want info", att.Severity)
-	}
-	if att.Reason != domain.AttentionReasonAwaitingPayment {
-		t.Errorf("reason = %s, want %s", att.Reason, domain.AttentionReasonAwaitingPayment)
-	}
-	codes := make(map[domain.AttentionAction]bool)
-	for _, a := range att.Actions {
-		codes[a.Code] = true
-	}
-	if !codes[domain.AttentionActionChargeNow] || !codes[domain.AttentionActionSendReminder] {
-		t.Errorf("awaiting_payment should offer charge_now + send_reminder, got %+v", att.Actions)
-	}
-}
-
-// TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment: an invoice that
-// is not queued for the automatic charge is charged by nothing when a card
-// is added, so with no card on file it reads as awaiting payment, never as
-// "charged automatically once the customer adds a card". Migration 00257
-// leaves such invoices.
-func TestClassifyInvoiceAttention_UnqueuedNoCardAwaitsPayment(t *testing.T) {
-	inv := draft()
-	inv.Status = domain.InvoiceFinalized
-	inv.PaymentStatus = domain.PaymentPending
-	inv.UpdatedAt = time.Now()
-
-	att := classifyInvoiceAttention(inv, attentionContext{CustomerHasEmail: true, StripeConnected: true})
-	if att == nil || att.Reason != domain.AttentionReasonAwaitingPayment {
-		t.Fatalf("attention = %+v, want %s", att, domain.AttentionReasonAwaitingPayment)
-	}
-	if strings.Contains(att.Message, "charged automatically") {
-		t.Errorf("message promises an automatic charge: %q", att.Message)
-	}
-}
-
 func TestClassifyInvoiceAttention_DraftSuppressesAttention(t *testing.T) {
 	inv := draft()
 	// Status=draft, payment_status=pending — should NOT raise attention
@@ -428,6 +375,7 @@ func TestClassifyInvoiceAttention_SinceIsUpdatedAt(t *testing.T) {
 	inv := draft()
 	inv.Status = domain.InvoiceFinalized
 	inv.PaymentStatus = domain.PaymentPending
+	inv.AutoChargePending = true
 	inv.AmountDueCents = 4300
 	inv.IssuedAt = &issued
 	inv.UpdatedAt = updated
@@ -606,10 +554,6 @@ func TestPaymentStateCopy_EveryBranch(t *testing.T) {
 		}(), withCard, domain.AttentionReasonPaidFromCredit, domain.AttentionSeverityInfo,
 			"The customer's credit does not cover this invoice yet: the amount due is taken from their next credit purchase.",
 			"No card is charged for a usage invoice", nil},
-		{"awaiting (not queued)", func() domain.Invoice { i := queued(); i.AutoChargePending = false; return i }(), withCard,
-			domain.AttentionReasonAwaitingPayment, domain.AttentionSeverityInfo,
-			"This invoice hasn't been charged yet; use Charge now, or email the customer a payment link.",
-			"", []domain.AttentionAction{domain.AttentionActionChargeNow, domain.AttentionActionSendReminder}},
 		{"payment page open", queued(), attentionContext{HasPaymentMethod: true, PaymentPageOpen: true},
 			domain.AttentionReasonPaymentProcessing, domain.AttentionSeverityInfo,
 			"The customer has the payment page open or just paid on it, so Hardcount holds charges until that finishes, usually within an hour.",

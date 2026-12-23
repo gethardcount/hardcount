@@ -72,8 +72,7 @@ const stepsBudget = 5 * time.Minute
 type TaxComputer interface {
 	// ComputeTaxForInvoice computes tax for a draft invoice regardless of
 	// tax_status. Finalize calls this for manual / operator-composed
-	// invoices, which accrue line items incrementally and have no tax until
-	// finalize (Stripe-parity: tax is calculated when the invoice finalizes).
+	// invoices, which have no tax until then, as at Stripe.
 	ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error)
 }
 
@@ -87,8 +86,8 @@ type TopupTaxer interface {
 }
 
 // PaymentMethodReader is the narrow lookup the attention classifier
-// uses to decide between no_payment_method (operator-actionable) and
-// awaiting_payment (engine race window). Satisfied by the api package's
+// uses to decide between no_payment_method (the operator can act on it) and
+// payment_scheduled. Satisfied by the api package's
 // composite payment-setup store — kept as a local interface so this
 // package doesn't import internal/payment.
 //
@@ -176,7 +175,6 @@ type Service struct {
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
 	customerReader CustomerReader
-	subReader      SubscriptionReader
 	customerSearch CustomerSearcher
 	topupCredit    TopupCreditReader
 	paymentPages   PaymentPageReader
@@ -366,26 +364,10 @@ func (s *Service) SetTopupTaxer(t TopupTaxer) {
 }
 
 // SetPaymentMethodReader wires the customer payment-setup lookup used
-// by the attention classifier to surface no_payment_method distinctly
-// from generic awaiting_payment. Optional — when nil, the classifier
-// falls back to the awaiting_payment branch (less specific but still
-// correct for healthy/transient cases).
+// by the attention classifier to tell no_payment_method from
+// payment_scheduled. Without it every customer reads as having no card.
 func (s *Service) SetPaymentMethodReader(r PaymentMethodReader) {
 	s.paymentMethods = r
-}
-
-// SubscriptionReader is the narrow subscription lookup Create uses to
-// confirm an operator-supplied subscription id is the caller's. The read is
-// tenant- and mode-scoped. Satisfied by *subscription.PostgresStore.
-type SubscriptionReader interface {
-	Get(ctx context.Context, tenantID, id string) (domain.Subscription, error)
-}
-
-// SetSubscriptionReader wires the subscription lookup (see
-// SubscriptionReader). Optional: when nil, Create does not check the
-// subscription id.
-func (s *Service) SetSubscriptionReader(r SubscriptionReader) {
-	s.subReader = r
 }
 
 // CustomerSearcher finds the customers an invoice search names: the ids of
@@ -598,32 +580,6 @@ func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID stri
 	return nil
 }
 
-// requireSubscription confirms an operator-supplied subscription id exists in
-// the caller's tenant and mode, and that it belongs to this customer. Same
-// reason as the customer read above: the foreign key on
-// invoices.subscription_id is on the id alone, so it says nothing about
-// tenant, mode or owner. The cycle slot acts on the invoice's
-// subscription, so another
-// customer's id would make this invoice act on that customer's account.
-// Both columns are write-once, so checking here at create closes it.
-// Unwired reader (narrow unit tests) skips the read.
-func (s *Service) requireSubscription(ctx context.Context, tenantID, customerID, subscriptionID string) error {
-	if s.subReader == nil || subscriptionID == "" {
-		return nil
-	}
-	sub, err := s.subReader.Get(ctx, tenantID, subscriptionID)
-	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			return errs.NotFound("subscription")
-		}
-		return fmt.Errorf("get subscription: %w", err)
-	}
-	if sub.CustomerID != customerID {
-		return errs.Invalid("subscription_id", "subscription does not belong to the requested customer")
-	}
-	return nil
-}
-
 // SetStripeChecker wires the StripeChecker. Production always wires it
 // (api/wire.go), and Collect's answers need it (stripeKeyStored).
 func (s *Service) SetStripeChecker(c StripeChecker) {
@@ -632,7 +588,6 @@ func (s *Service) SetStripeChecker(c StripeChecker) {
 
 type CreateInput struct {
 	CustomerID         string    `json:"customer_id"`
-	SubscriptionID     string    `json:"subscription_id"`
 	Currency           string    `json:"currency"`
 	BillingPeriodStart time.Time `json:"billing_period_start"`
 	BillingPeriodEnd   time.Time `json:"billing_period_end"`
@@ -643,12 +598,9 @@ type CreateInput struct {
 	// into Net 30.
 	NetPaymentTermDays *int   `json:"net_payment_term_days,omitempty"`
 	Memo               string `json:"memo,omitempty"`
-	// LineItems, when present, are created atomically with the invoice
-	// header in a single transaction. The operator composer sends them
-	// this way so a network failure mid-compose can't leave a draft with
-	// a partial set of lines. Omitted (nil) keeps the bare-header create
-	// for callers that add lines incrementally afterwards.
-	LineItems []AddLineItemInput `json:"line_items,omitempty"`
+	// LineItems are the invoice's lines, at least one. They are saved with the
+	// invoice in one transaction and never change after it.
+	LineItems []LineItemInput `json:"line_items"`
 	// customerStarted marks a top-up the customer started from their cost
 	// link (StartCustomerTopup). Unexported, so no request body can set it.
 	customerStarted bool
@@ -660,19 +612,12 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	if input.CustomerID == "" {
 		return domain.Invoice{}, errs.Required("customer_id")
 	}
-	// Both references are read in the caller's tenant and mode before
-	// anything is written.
 	if err := s.requireCustomer(ctx, tenantID, input.CustomerID); err != nil {
 		return domain.Invoice{}, err
 	}
-	if err := s.requireSubscription(ctx, tenantID, input.CustomerID, input.SubscriptionID); err != nil {
-		return domain.Invoice{}, err
+	if len(input.LineItems) == 0 {
+		return domain.Invoice{}, errs.Invalid("line_items", "an invoice needs at least one line")
 	}
-	// SubscriptionID is optional: an invoice made here may name one of the
-	// customer's subscriptions (requireSubscription, above) or none. Billing's
-	// own invoices are not made here. No invoice made here meets
-	// idx_invoices_billing_period_dedup: the index leaves out billing_reason
-	// 'manual', and a top-up names no subscription.
 
 	// Uppercase ISO-4217 — the canonical case across the system: the tenant
 	// default currency is "USD" (tenant.DefaultSettings) and the analytics
@@ -780,7 +725,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 
 	inv := domain.Invoice{
 		CustomerID:         input.CustomerID,
-		SubscriptionID:     input.SubscriptionID,
 		BillingTimezone:    billingLoc.String(),
 		Status:             domain.InvoiceDraft,
 		PaymentStatus:      domain.PaymentPending,
@@ -791,7 +735,7 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		DueAt:              &dueAt,
 		NetPaymentTermDays: netDays,
 		// The operator types this invoice's amounts under the tenant's setting
-		// now, and lines added later are in the invoice's terms.
+		// now, so a later switch of the setting does not change them.
 		TaxInclusive: ts.TaxInclusive,
 		Memo:         strings.TrimSpace(input.Memo),
 		// Operator-composed invoices are billing_reason='manual', mirroring
@@ -807,18 +751,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return s.settings.NextInvoiceNumberTx(ctx, tx, tenantID)
 	}
 
-	// Bare-header create — caller adds line items incrementally afterwards.
-	if len(input.LineItems) == 0 {
-		return s.store.CreateNumberedAudited(ctx, tenantID, inv, nil, number, s.createEmission(ctx, 0))
-	}
-
-	// Atomic create-with-lines: header + items persist in one transaction
-	// (lines were validated above). This closes the partial-failure window
-	// the old create-then-loop-AddLineItem flow had (a network drop mid-loop
-	// left a draft with some-but-not-all lines). Tax stays 0 here by design —
-	// it's computed at finalize for manual invoices (see Finalize →
-	// ComputeTaxForInvoice). Totals therefore equal the subtotal; finalize
-	// rewrites them once tax is known.
+	// Tax is worked out at finalize (ComputeTaxForInvoice), so until then the
+	// totals equal the subtotal.
 	inv.SubtotalCents = subtotal
 	inv.TotalAmountCents = subtotal
 	inv.AmountDueCents = subtotal
@@ -839,12 +773,9 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // the top-up on the create's transaction, so the top-up's own calculation
 // can be found later.
 //
-// It takes no subscription: it bills no period. Payment terms do not apply:
-// nothing is owed until it is paid, so it is stored with none.
+// Payment terms do not apply: nothing is owed until it is paid, so it is
+// stored with none.
 func (s *Service) createTopup(ctx context.Context, tenantID string, input CreateInput, ts domain.TenantSettings, billingLoc *time.Location, periodStart, periodEnd time.Time, line domain.InvoiceLineItem) (domain.Invoice, error) {
-	if input.SubscriptionID != "" {
-		return domain.Invoice{}, errs.Invalid("subscription_id", "a top-up buys credit for the customer, so it takes no subscription_id")
-	}
 	line.CreditValidDays = ts.TopupCreditValidDays
 	if s.topupTaxer == nil {
 		return domain.Invoice{}, fmt.Errorf("invoice: top-up taxer not wired (SetTopupTaxer), so a top-up's tax cannot be worked out")
@@ -887,11 +818,7 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 }
 
 // createEmission builds the in-tx audit emission for an operator/API invoice
-// create (POST /v1/invoices). Both request shapes, a bare header with no
-// lines and a create with lines, go through one store method,
-// CreateNumberedAudited, with this emission. So the audit row does not
-// depend on which shape the composer sent; lineItemCount is the only
-// difference in content. Engine/cycle invoices reach the store through the
+// create (POST /v1/invoices). Engine/cycle invoices reach the store through the
 // un-audited variants: their canonical evidence is the finalize row, and
 // double-emitting a 'create' there would fabricate an operator action.
 //
@@ -1304,8 +1231,8 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 	}
 }
 
-// decorateInvoice sets one invoice's Attention, RecoveryWarning and
-// BillingPeriodDisplay from its row and the page's facts. tenantLoc caches
+// decorateInvoice sets one invoice's Attention and BillingPeriodDisplay
+// from its row and the page's facts. tenantLoc caches
 // the tenant timezone across the page.
 func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f attentionFacts, tenantLoc **time.Location) domain.Invoice {
 	atc := attentionContext{HasPaymentMethod: inv.CustomerID != "" && f.paymentReady[inv.CustomerID]}
@@ -1335,13 +1262,6 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.HostedPayOff = s.hostedPayOff
 	atc.SetupLinkCopyOff = s.setupLinkCopyOff
 	inv.Attention = classifyInvoiceAttention(inv, atc)
-
-	// What an operator must know BEFORE recording a wire against a
-	// written-off invoice (tax already reported as uncollected). Not a
-	// refusal — the money arrived, and refusing to record it would only make
-	// the books wrong too — but the consequence goes unreconciled and nothing
-	// downstream will flag it.
-	inv.RecoveryWarning = domain.RecoveryWarnsOnOfflinePayment(inv)
 
 	inv.BillingPeriodDisplay = s.periodDisplay(ctx, inv, tenantLoc)
 	return inv
@@ -1435,8 +1355,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", inv.Status))
 	}
 	// Compute tax for operator-composed (manual) invoices at finalize.
-	// Usage invoices carry no tax (ADR-078, 2026-12-09 amendment); manual
-	// invoices accrue line items in the composer and have none until now.
+	// Usage invoices carry no tax (ADR-078, 2026-12-09 amendment).
 	// This mirrors Stripe, which calculates tax when an invoice is finalized
 	// rather than at draft-create. The tenant's provider decides:
 	//
@@ -1446,10 +1365,6 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	//     saved as pending and the store refuses the finalize (requireTaxOK).
 	//
 	// Skipped when no tax computer is wired (isolated unit-test fixtures).
-	//
-	// The lines are read first: finalize refuses if any line is added from
-	// here on, since the tax below covers only these (#1298).
-	var taxedLineIDs []string
 	var dueLoc *time.Location
 	if inv.OperatorComposed() {
 		// The due date is worked out in the invoice's zone, resolved before
@@ -1460,13 +1375,14 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 			return domain.Invoice{}, errs.Unavailable("settings_unavailable",
 				"could not read the account's time zone to set the due date, so the invoice was not finalized — please retry", err)
 		}
+		// A draft from an earlier release can have no lines. Issued, it would
+		// be an invoice for nothing that no one can pay.
 		lines, lerr := s.store.ListLineItems(ctx, tenantID, id)
 		if lerr != nil {
 			return domain.Invoice{}, fmt.Errorf("read lines at finalize: %w", lerr)
 		}
-		taxedLineIDs = make([]string, 0, len(lines))
-		for _, l := range lines {
-			taxedLineIDs = append(taxedLineIDs, l.ID)
+		if len(lines) == 0 {
+			return domain.Invoice{}, errs.InvalidState("This draft has no lines, so there is nothing to bill. Void it, and create a new invoice with its lines.")
 		}
 	}
 	if s.taxComputer != nil && inv.OperatorComposed() {
@@ -1483,9 +1399,8 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 	if inv.OperatorComposed() {
 		issuedAt := s.clock.Now(ctx)
 		op = &OperatorFinalize{
-			IssuedAt:     issuedAt,
-			DueAt:        domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc),
-			TaxedLineIDs: taxedLineIDs,
+			IssuedAt: issuedAt,
+			DueAt:    domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc),
 		}
 	}
 	finalized, err := s.store.Finalize(ctx, tenantID, id, op, s.finalizeHook(ctx, tenantID))
@@ -1915,15 +1830,6 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	if err := s.TopupPayRefusal(ctx, inv); err != nil {
 		return domain.Invoice{}, err
 	}
-	// Warn, and record the payment, when the write-off had reversed the
-	// invoice's tax: nothing reports that tax again, so the payment does not
-	// match what the tax authority was told. Refusing would not help, as the
-	// money has arrived (domain.RecoveryWarnsOnOfflinePayment).
-	if w := domain.RecoveryWarnsOnOfflinePayment(inv); w != nil {
-		slog.WarnContext(ctx, "offline payment recorded on a written-off invoice with an unreconciled consequence — "+w.Message,
-			"invoice_id", inv.ID, "invoice_number", inv.InvoiceNumber, "code", w.Code,
-			"amount_cents", inv.AmountDueCents, "currency", inv.Currency)
-	}
 	now := s.clock.Now(ctx)
 	// MarkPaidOffline leaves the invoice as a card payment would, so reports
 	// and the customer balance treat both alike, and marks it
@@ -2043,67 +1949,25 @@ func (s *Service) SetPublicToken(ctx context.Context, tenantID, invoiceID, token
 	return s.store.SetPublicToken(ctx, tenantID, invoiceID, token)
 }
 
-type AddLineItemInput struct {
+// LineItemInput is one line of a new invoice. Its amount is Quantity times
+// UnitAmountCents.
+type LineItemInput struct {
 	Description     string `json:"description"`
-	LineType        string `json:"line_type"`
 	Quantity        int64  `json:"quantity"`
 	UnitAmountCents int64  `json:"unit_amount_cents"`
 
 	// CommitGrantedCents marks the line as a prepaid-commit purchase
 	// (ADR-078). An invoice created with this line alone is a top-up: when
 	// it is paid, a credit block of this many cents is granted (may differ
-	// from the line price — discounted commits). An add_on line, alone on
-	// its invoice (invoice-level rules enforced in the store, in-tx).
+	// from the line price — discounted commits). It must be alone on its
+	// invoice (checked in the store).
 	CommitGrantedCents *int64 `json:"commit_granted_cents,omitempty"`
 }
 
-func (s *Service) AddLineItem(ctx context.Context, tenantID, invoiceID string, input AddLineItemInput) (domain.InvoiceLineItem, error) {
-	// Currency is left empty here — AddLineItemAtomicAudited stamps it from the
-	// invoice row it locks. The atomic-create path passes the resolved
-	// currency instead, since the header isn't persisted yet.
-	li, err := buildLineItem(input, "")
-	if err != nil {
-		return domain.InvoiceLineItem{}, err
-	}
-	item, _, err := s.store.AddLineItemAtomicAudited(ctx, tenantID, invoiceID, li, s.lineItemAddedEmission(ctx))
-	return item, err
-}
-
-// lineItemAddedEmission builds the in-tx audit emission for POST
-// /v1/invoices/{id}/line-items. The event is a MUTATION of the invoice (its
-// totals are rewritten), so it rides the frozen action vocabulary as
-// action=update on resource_type="invoice" with a metadata "action"
-// discriminator — inventing a top-level "line_item_added" action string would
-// break the dashboard's filter/badge maps, which key on the existing set.
-// nil when no logger is wired (unit tests): the store then skips emission.
-func (s *Service) lineItemAddedEmission(ctx context.Context) func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error {
-	if s.audit == nil {
-		return nil
-	}
-	return func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error {
-		return s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "invoice",
-			ResourceID:    inv.ID,
-			ResourceLabel: inv.InvoiceNumber,
-			Metadata: map[string]any{
-				"action":       "line_item_added",
-				"description":  item.Description,
-				"amount_cents": item.AmountCents,
-				"quantity":     item.Quantity,
-			},
-		})
-	}
-}
-
-// buildLineItem validates an AddLineItemInput and returns the domain line
-// item with its amount computed. Shared by AddLineItem (incremental add) and
-// Create (atomic create-with-lines) so both paths apply identical rules:
-// description required, quantity > 0, unit_amount > 0, line_type one of
-// add_on (the default), base_fee, usage. currency stamps the per-line currency column the store
-// persists; pass "" when a downstream store call derives it from the
-// invoice.
-func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineItem, error) {
+// buildLineItem checks one line of a new invoice and works out its amount.
+// Every such line is an add_on line: usage and base fee lines are billing's,
+// and the overview counts usage lines as usage billed.
+func buildLineItem(input LineItemInput, currency string) (domain.InvoiceLineItem, error) {
 	desc := strings.TrimSpace(input.Description)
 	if desc == "" {
 		return domain.InvoiceLineItem{}, errs.Required("description")
@@ -2113,19 +1977,6 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 	}
 	if input.UnitAmountCents <= 0 {
 		return domain.InvoiceLineItem{}, errs.Invalid("unit_amount_cents", "must be greater than 0")
-	}
-
-	lineType := strings.TrimSpace(input.LineType)
-	if lineType == "" {
-		// add_on is the default for operator-added line items (one-off invoice
-		// composer, ad-hoc charges).
-		lineType = string(domain.LineTypeAddOn)
-	}
-	switch domain.InvoiceLineItemType(lineType) {
-	case domain.LineTypeBaseFee, domain.LineTypeUsage, domain.LineTypeAddOn:
-		// Quantity and unit amount are positive, so every line adds money.
-	default:
-		return domain.InvoiceLineItem{}, errs.Invalid("line_type", "must be one of: add_on, base_fee, usage")
 	}
 
 	amountCents := input.Quantity * input.UnitAmountCents
@@ -2139,8 +1990,8 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 
 	// A line that buys credit (CommitGrantedCents set, ADR-078): its own
 	// rules are checked here. The rules about its invoice (a top-up only,
-	// and the line alone on it) are checked in the store under the invoice
-	// row lock, by AddLineItemAtomicAudited and CreateNumberedAudited.
+	// and the line alone on it) are checked in the store, which every new
+	// invoice goes through (createWithLineItemsInTx).
 	if input.CommitGrantedCents != nil {
 		if *input.CommitGrantedCents <= 0 {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "must be greater than 0")
@@ -2148,13 +1999,10 @@ func buildLineItem(input AddLineItemInput, currency string) (domain.InvoiceLineI
 		if *input.CommitGrantedCents > domain.MaxCreditGrantCents {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "cannot exceed 100000000 (1,000,000.00 in that currency)")
 		}
-		if domain.InvoiceLineItemType(lineType) != domain.LineTypeAddOn {
-			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "commit purchase lines must be add_on lines")
-		}
 	}
 
 	return domain.InvoiceLineItem{
-		LineType:           domain.InvoiceLineItemType(lineType),
+		LineType:           domain.LineTypeAddOn,
 		Description:        desc,
 		Quantity:           input.Quantity,
 		UnitAmountCents:    input.UnitAmountCents,

@@ -31,7 +31,7 @@ func TestSucceededAndFailed_AtOnce_PaidOnce(t *testing.T) {
 	ordinary := func(t *testing.T) domain.Invoice {
 		inv, err := r.invSvc.Create(r.ctx, r.tenantID, invoice.CreateInput{
 			CustomerID: r.custID, Currency: "USD",
-			LineItems: []invoice.AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: topupPrice}},
+			LineItems: []invoice.LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: topupPrice}},
 		})
 		if err == nil {
 			inv, err = r.invSvc.Finalize(r.ctx, r.tenantID, inv.ID)

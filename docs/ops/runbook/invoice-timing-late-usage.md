@@ -256,7 +256,7 @@ curl -sS "$API/metrics" -H "Authorization: Bearer $METRICS_TOKEN" | grep '^hardc
      ```bash
      jq -n --arg c "$CUSTOMER" --arg cur "$CURRENCY" --arg m "$MEMO" \
        --argjson cents "$CENTS" '{customer_id: $c, currency: $cur, memo: $m, line_items: [{description: $m,
-         line_type: "usage", quantity: 1, unit_amount_cents: $cents}]}' > late.json
+         quantity: 1, unit_amount_cents: $cents}]}' > late.json
      curl -sS -X POST "$API/v1/invoices" -H "Authorization: Bearer $KEY" \
        -H "Content-Type: application/json" -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
        -d @late.json | jq '{id, status, currency, total_amount_cents}'

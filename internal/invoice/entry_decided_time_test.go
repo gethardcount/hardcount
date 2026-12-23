@@ -89,7 +89,7 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		composed := clock.WithEffectiveNow(postgres.WithLivemode(context.Background(), false), entryDecidedAt.Add(-48*time.Hour))
 		draft, err := svc.Create(composed, "t1", CreateInput{
 			CustomerID: "cus_1",
-			LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+			LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)
@@ -107,17 +107,6 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 		// The fake settings' Net 30, counted from the issue date.
 		if want := domain.AddDaysIn(entryDecidedAt, 30, time.UTC); final.DueAt == nil || !final.DueAt.Equal(want) {
 			t.Errorf("due_at %v; want %v, 30 days from the issue date", final.DueAt, want)
-		}
-	})
-
-	t.Run("an added line is written at the decided time", func(t *testing.T) {
-		svc, store, res := newSvc()
-		inv := seed(t, store, domain.Invoice{Status: domain.InvoiceDraft})
-		if _, err := svc.AddLineItem(atDecidedTime(), "t1", inv.ID, AddLineItemInput{Description: "Extra", Quantity: 1, UnitAmountCents: 500}); err != nil {
-			t.Fatalf("AddLineItem: %v", err)
-		}
-		if !store.at.Equal(entryDecidedAt) || res.reads != 0 {
-			t.Errorf("the line's write at %v, clock reads %d; want %v, none", store.at, res.reads, entryDecidedAt)
 		}
 	})
 
@@ -178,9 +167,4 @@ func (s *instantStore) SettleZeroDue(ctx context.Context, tenantID, id string, p
 func (s *instantStore) MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error) {
 	s.at, _ = clock.EffectiveNow(ctx)
 	return s.memStore.MarkPaidOffline(ctx, tenantID, id, paidAt, check, record)
-}
-
-func (s *instantStore) AddLineItemAtomicAudited(ctx context.Context, tenantID, invoiceID string, item domain.InvoiceLineItem, emit func(tx *sql.Tx, item domain.InvoiceLineItem, inv domain.Invoice) error) (domain.InvoiceLineItem, domain.Invoice, error) {
-	s.at, _ = clock.EffectiveNow(ctx)
-	return s.memStore.AddLineItemAtomicAudited(ctx, tenantID, invoiceID, item, emit)
 }

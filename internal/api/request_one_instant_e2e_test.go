@@ -228,10 +228,9 @@ func TestCancel_TheCloseAndTheCancelShareOneInstant(t *testing.T) {
 }
 
 // Finalize collects right after it finalizes. An invoice's route runs on one
-// instant, and the finalize and the settle both read it, so an invoice that
-// owes nothing is issued and paid at that one time: one read of the server's
-// clock, in both modes.
-func TestFinalize_AnInvoiceOwingNothingIsIssuedAndPaidAtOneInstant(t *testing.T) {
+// instant, so both read the server's clock once, and the invoice is issued at
+// that time, in both modes.
+func TestFinalize_TheIssueAndTheCollectShareOneInstant(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(map[bool]string{false: "test mode", true: "live"}[live], func(t *testing.T) {
 			r := newInstantRig(t, live)
@@ -240,6 +239,7 @@ func TestFinalize_AnInvoiceOwingNothingIsIssuedAndPaidAtOneInstant(t *testing.T)
 			}, http.StatusCreated)
 			inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 				"customer_id": cust["id"], "currency": "USD",
+				"line_items": []map[string]any{{"description": "Setup", "quantity": 1, "unit_amount_cents": 100}},
 			}, http.StatusCreated)
 			id := inv["id"].(string)
 			start := lagP0.Add(time.Hour)
@@ -249,10 +249,8 @@ func TestFinalize_AnInvoiceOwingNothingIsIssuedAndPaidAtOneInstant(t *testing.T)
 			want := start.Add(time.Second) // the request's read
 			got := r.must(http.MethodGet, "/v1/invoices/"+id, lagP0, nil, http.StatusOK)
 			issued, _ := time.Parse(time.RFC3339Nano, flowStr(got, "invoice", "issued_at"))
-			paid, _ := time.Parse(time.RFC3339Nano, flowStr(got, "invoice", "paid_at"))
-			if reads != 1 || flowStr(got, "invoice", "status") != "paid" || !issued.Equal(want) || !paid.Equal(want) {
-				t.Errorf("%d server reads; status %v, issued %v, paid %v; want one read, paid, both at %v",
-					reads, flowStr(got, "invoice", "status"), issued, paid, want)
+			if reads != 1 || !issued.Equal(want) {
+				t.Errorf("%d server reads, issued %v; want one read, issued at %v", reads, issued, want)
 			}
 		})
 	}

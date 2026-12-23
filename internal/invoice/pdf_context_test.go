@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/auth"
@@ -183,7 +185,7 @@ func TestBuildPDFContext_FailedCreditNoteReadRefusesDownloadAndEmail(t *testing.
 func TestEmailInvoice_TopupOfferReadsNoCreditNotes(t *testing.T) {
 	store := newMemStore()
 	credit := int64(25000)
-	inv, err := store.CreateWithLineItems(context.Background(), "t1", domain.Invoice{
+	inv, err := testutil.CreateInvoice(context.Background(), store, "t1", domain.Invoice{
 		Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonTopup, PublicToken: "tok_topup",
 		CustomerID: "cus_cc", Currency: "USD", TotalAmountCents: 20000, AmountDueCents: 20000,
 	}, []domain.InvoiceLineItem{{Description: "Prepaid credit", Quantity: 1, AmountCents: 20000, CommitGrantedCents: &credit}})
@@ -202,31 +204,25 @@ func TestEmailInvoice_TopupOfferReadsNoCreditNotes(t *testing.T) {
 	}
 }
 
-// TestBuildLineItem_OverflowAndLineType: quantity × unit price can wrap
-// int64 negative and PERSIST a corrupted money document; unknown
-// line_type values used to surface as raw DB CHECK violations (500s).
+// TestBuildLineItem_Overflow: a quantity × unit price past int64 is refused,
+// so a wrapped, negative amount is never stored.
 //
 // Mutation-verify: remove the division check — the overflow case
 // passes validation and this test fails.
-func TestBuildLineItem_OverflowAndLineType(t *testing.T) {
-	if _, err := buildLineItem(AddLineItemInput{
+func TestBuildLineItem_Overflow(t *testing.T) {
+	if _, err := buildLineItem(LineItemInput{
 		Description: "big", Quantity: 3, UnitAmountCents: math.MaxInt64 / 2,
 	}, "USD"); err == nil {
 		t.Error("overflowing quantity × unit accepted; want 422")
 	}
 	// Boundary: exactly representable product passes.
-	li, err := buildLineItem(AddLineItemInput{
+	li, err := buildLineItem(LineItemInput{
 		Description: "max", Quantity: 1, UnitAmountCents: math.MaxInt64,
 	}, "USD")
 	if err != nil {
 		t.Errorf("boundary product rejected: %v", err)
 	} else if li.AmountCents != math.MaxInt64 {
 		t.Errorf("boundary amount: got %d", li.AmountCents)
-	}
-	if _, err := buildLineItem(AddLineItemInput{
-		Description: "weird", Quantity: 1, UnitAmountCents: 100, LineType: "manual",
-	}, "USD"); err == nil {
-		t.Error("unknown line_type accepted; want 422 (DB CHECK would 500)")
 	}
 }
 

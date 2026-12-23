@@ -39,7 +39,7 @@ func newTieRig(t *testing.T, name string) *tieRig {
 	r := &tieRig{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, store: creditnote.NewPostgresStore(db)}
 	ps := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for i, num := range []string{"INV-TIES-1", "INV-TIES-2"} {
-		inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num, Status: domain.InvoicePaid,
 			PaymentStatus: domain.PaymentSucceeded, Currency: "USD",
 			SubtotalCents: 10000, TotalAmountCents: 10000, AmountPaidCents: 10000,

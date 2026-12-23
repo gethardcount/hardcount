@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/testutil"
+
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -305,7 +307,7 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		x.backdatedGrant(t, cust, 2000, expires)
 		issued := tc.issued
 		due := issued.Add(30 * 24 * time.Hour)
-		inv, err := x.invoices.CreateWithLineItems(x.ctx, x.tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(x.ctx, x.invoices, x.tenantID, domain.Invoice{
 			InvoiceNumber: fmt.Sprintf("SWEEP-%d", i), CustomerID: cust,
 			Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 			SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,

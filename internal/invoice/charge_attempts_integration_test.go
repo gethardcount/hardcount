@@ -56,7 +56,7 @@ func TestRecordChargeAttempt_UpsertContract(t *testing.T) {
 		t.Fatalf("create subscription: %v", err)
 	}
 	due := ps.AddDate(0, 0, 30)
-	inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, SubscriptionID: sub.ID,
 		InvoiceNumber: "HC-ATTEMPT-001",
 		Status:        domain.InvoiceDraft, PaymentStatus: domain.PaymentPending, Currency: "USD",
@@ -173,7 +173,7 @@ func TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically(t *testing.T) {
 	due := ps.AddDate(0, 0, 30)
 	mk := func(number string) domain.Invoice {
 		t.Helper()
-		inv, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+		inv, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: number,
 			Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending, Currency: "USD",
 			BillingPeriodStart: ps, BillingPeriodEnd: ps.AddDate(0, 1, 0),

@@ -28,7 +28,7 @@ const collectBudget = 5 * time.Minute
 // reason.
 //
 // asOf is the instant credits are applied at, and the paid_at of an invoice
-// settled with nothing owed (born at $0, or brought to $0 by credits). A
+// settled with nothing owed, as when credit covers it. A
 // period close passes its period's end, so paid_at lands there. A nil asOf
 // uses the instant bound on ctx (a request's, or a job's row's). The credit
 // ledger's entry is dated when it is written, whatever asOf is.

@@ -124,10 +124,8 @@ func storedTaxBasis(inv domain.Invoice, items []domain.InvoiceLineItem) ([]domai
 
 // keepEnteredAmounts sets each computed line's amount back to the stored
 // one, the price the operator entered: with tax included the calculation
-// returned the net there. The
-// subtotal of a line added later sums these amounts
-// (AddLineItemAtomicAudited), and commitInvoiceSubtotal and storedTaxBasis
-// read them. In tax-exclusive mode the calculation returns every amount as
+// returned the net there. commitInvoiceSubtotal and storedTaxBasis read these
+// amounts. In tax-exclusive mode the calculation returns every amount as
 // stored, so nothing changes there.
 func keepEnteredAmounts(computed, stored []domain.InvoiceLineItem) {
 	for i := range computed {

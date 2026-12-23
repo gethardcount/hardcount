@@ -562,7 +562,7 @@ export default function HostedInvoicePage() {
                       }
                     : undefined,
                 )}</p>
-                {invoice.tax_reverse_charge && <p>Reverse charge — customer self-assesses VAT/GST.</p>}
+                {invoice.tax_reverse_charge && <p>Reverse charge: no tax is added here. You report and pay the VAT or GST to your own tax office.</p>}
                 {invoice.tax_exempt_reason && !invoice.tax_reverse_charge && <p>Tax-exempt — {invoice.tax_exempt_reason}</p>}
                 <p>{unpaidTopup.validity}</p>
               </section>
@@ -640,7 +640,7 @@ export default function HostedInvoicePage() {
                 )}
                 {invoice.tax_reverse_charge && (
                   <p className="text-xs text-muted-foreground">
-                    Reverse charge — customer self-assesses VAT/GST.
+                    Reverse charge: no tax is added here. You report and pay the VAT or GST to your own tax office.
                   </p>
                 )}
                 {invoice.tax_exempt_reason && !invoice.tax_reverse_charge && (

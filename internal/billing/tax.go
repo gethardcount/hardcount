@@ -767,11 +767,6 @@ func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invo
 		// none is dropped on the way to the row.
 		TaxFacts:         taxApp.TaxFacts,
 		TotalAmountCents: totalWithTax,
-		// Send the subtotal and discount this computation read.
-		// UpdateTaxAtomic refuses the write (invoice_lines_changed) if a line
-		// added since changed them.
-		BasisSubtotalCents: inv.SubtotalCents,
-		BasisDiscountCents: inv.DiscountCents,
 	}
 
 	if err := ctx.Err(); err != nil {

@@ -133,7 +133,7 @@ step "5. Sell ACME Corp \$50.00 of prepaid credit"
 # transfer is recorded. The payment issues the invoice and adds the credit.
 TOPUP=$(req POST "/v1/invoices" "{
   \"customer_id\": \"$CUST_ID\",
-  \"line_items\": [{\"description\": \"Prepaid credit\", \"line_type\": \"add_on\", \"quantity\": 1,
+  \"line_items\": [{\"description\": \"Prepaid credit\", \"quantity\": 1,
     \"unit_amount_cents\": 5000, \"commit_granted_cents\": 5000}]
 }")
 PAID=$(req POST "/v1/invoices/$(echo "$TOPUP" | jq -r '.id')/record-payment" '{"note": "Demo: paid by bank transfer"}')

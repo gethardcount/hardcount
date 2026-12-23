@@ -21,7 +21,7 @@ func TestFinalize_ConcurrentDoubleFinalize(t *testing.T) {
 	inv, err := h.invSvc.Create(ctx, h.tenantID, invoice.CreateInput{
 		CustomerID: h.custID,
 		Currency:   "USD",
-		LineItems:  []invoice.AddLineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 9000}},
+		LineItems:  []invoice.LineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 9000}},
 	})
 	if err != nil {
 		t.Fatalf("create draft: %v", err)

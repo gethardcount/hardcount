@@ -56,7 +56,7 @@ func TestCreate_CustomerReadErrorFails(t *testing.T) {
 	svc.SetCustomerReader(&spyCustomerReader{err: errBlip})
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		CustomerID: "cus_1",
-		LineItems:  []AddLineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
+		LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
 	})
 	if !errors.Is(err, errBlip) {
 		t.Fatalf("err = %v, want the customer read error", err)

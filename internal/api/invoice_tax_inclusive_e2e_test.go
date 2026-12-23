@@ -182,10 +182,10 @@ func TestInvoiceTaxInclusive_RecordedWhenTheTaxIsLeftPending(t *testing.T) {
 }
 
 // The flag is written once, by the invoice's insert, and nothing after it
-// changes it: not a line added to a draft, not finalize, even with the
-// tenant's setting switched in between.
+// changes it: not finalize, even with the tenant's
+// setting switched in between.
 func TestInvoiceTaxInclusive_WrittenOnceAndNeverUpdated(t *testing.T) {
-	t.Run("a manual invoice, a line added and finalized after the switch", func(t *testing.T) {
+	t.Run("a manual invoice, finalized after the switch", func(t *testing.T) {
 		r := newTaxFlagRig(t, true)
 		inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
 			"customer_id": r.custID,
@@ -193,11 +193,6 @@ func TestInvoiceTaxInclusive_WrittenOnceAndNeverUpdated(t *testing.T) {
 		}, http.StatusCreated)
 		id := inv["id"].(string)
 		r.setTaxInclusive(false)
-		r.must(http.MethodPost, "/v1/invoices/"+id+"/line-items", lagP0,
-			map[string]any{"description": "extra", "quantity": 1, "unit_amount_cents": 1000}, http.StatusCreated)
-		if !r.taxInclusiveOf(id) {
-			t.Fatal("adding a line changed tax_inclusive")
-		}
 		r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 		if !r.taxInclusiveOf(id) {
 			t.Error("finalize changed tax_inclusive")

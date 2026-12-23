@@ -130,7 +130,7 @@ func newOneTxRig(t *testing.T, name string) *oneTxRig {
 func (r *oneTxRig) draft(num string) domain.Invoice {
 	r.t.Helper()
 	now := time.Now().UTC()
-	d, err := r.store.CreateWithLineItems(r.ctx, r.tenantID, domain.Invoice{
+	d, err := testutil.CreateInvoice(r.ctx, r.store, r.tenantID, domain.Invoice{
 		CustomerID: r.custID, InvoiceNumber: num, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		BillingReason: domain.BillingReasonManual, Currency: "USD",
 		SubtotalCents: 10000, TotalAmountCents: 10000, AmountDueCents: 10000,

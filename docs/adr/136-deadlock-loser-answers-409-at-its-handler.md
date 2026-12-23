@@ -280,7 +280,9 @@ engine's collector for a usage invoice, now make one call:
 customer's credit, then reads the invoice again. When nothing is due, it marks
 the invoice paid through the store's `SettleZeroDue`. The collector's settle
 of any other invoice with nothing due (an operator's invoice made at $0) calls
-the store's `SettleZeroDue` too, where it called `MarkPaid`.
+the store's `SettleZeroDue` too, where it called `MarkPaid`. (Since
+2026-12-23 the collector has no such settle: every invoice an operator makes
+owes something. Collect still settles an old one made at $0.)
 `Service.SettleZeroDue`, `Service.SettleZeroDueWithoutClaim`,
 `Service.ApplyCreditBalance` and the store's `MarkPaid` are gone.
 

@@ -37,7 +37,7 @@ func seedInvoice(t *testing.T, db *postgres.DB, tenantID, custID string, s seede
 		total += s.lines[i].AmountCents
 	}
 	now := time.Now().UTC()
-	inv, err := invoice.NewPostgresStore(db).CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	inv, err := testutil.CreateInvoice(ctx, invoice.NewPostgresStore(db), tenantID, domain.Invoice{
 		CustomerID:         custID,
 		InvoiceNumber:      postgres.NewID("INV"),
 		Status:             domain.InvoiceFinalized,

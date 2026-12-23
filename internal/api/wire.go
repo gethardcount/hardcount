@@ -357,7 +357,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// An unused credit refund counts usage not invoiced yet as used credit.
 	creditNoteSvc.SetUnbilledUsageReader(unbilledUsageAdapter{engine: engine})
 	invoiceSvc.SetCustomerReader(customerStore)
-	invoiceSvc.SetSubscriptionReader(subStore)
 	invoiceSvc.SetCustomerSearcher(customerStore)
 	invoiceSvc.SetTopupCreditReader(creditNoteSvc)
 	invoiceSvc.SetPaymentPageReader(invoiceStore)

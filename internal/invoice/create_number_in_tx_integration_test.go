@@ -50,7 +50,7 @@ func TestCreate_FailedCreateUsesNoNumber(t *testing.T) {
 	}
 
 	svc := invoice.NewService(store, nil, settings)
-	first, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD"})
+	first, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("first create: %v", err)
 	}
@@ -62,35 +62,25 @@ func TestCreate_FailedCreateUsesNoNumber(t *testing.T) {
 	emitter := &failingEmitter{}
 	failing := invoice.NewService(store, nil, settings)
 	failing.SetAuditLogger(emitter)
-	for _, tc := range []struct {
-		name  string
-		input invoice.CreateInput
-	}{
-		{"bare header", invoice.CreateInput{CustomerID: cust.ID, Currency: "USD"}},
-		{"with lines", invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: []invoice.AddLineItemInput{
-			{Description: "Setup fee", Quantity: 1, UnitAmountCents: 5000},
-		}}},
-	} {
-		if _, err := failing.Create(ctx, tenantID, tc.input); !errors.Is(err, errEmitBoom) {
-			t.Fatalf("%s: want the injected audit failure; got %v", tc.name, err)
-		}
+	if _, err := failing.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine}); !errors.Is(err, errEmitBoom) {
+		t.Fatalf("want the injected audit failure; got %v", err)
 	}
-	if emitter.calls != 2 {
-		t.Fatalf("audit emission ran %d times, want 2 (the test proves nothing otherwise)", emitter.calls)
+	if emitter.calls != 1 {
+		t.Fatalf("audit emission ran %d times, want 1 (the test proves nothing otherwise)", emitter.calls)
 	}
 	if n := countInvoices(); n != 1 {
-		t.Fatalf("tenant has %d invoices after two failed creates, want 1", n)
+		t.Fatalf("tenant has %d invoices after a failed create, want 1", n)
 	}
 	if got := nextSeq(); got != seqBefore {
-		t.Fatalf("next invoice sequence after two failed creates: got %d, want %d (each failed create used up a number)", got, seqBefore)
+		t.Fatalf("next invoice sequence after a failed create: got %d, want %d (the failed create used up a number)", got, seqBefore)
 	}
 
-	next, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD"})
+	next, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine})
 	if err != nil {
-		t.Fatalf("create after the failures: %v", err)
+		t.Fatalf("create after the failure: %v", err)
 	}
 	if want := fmt.Sprintf("HC-%06d", seqBefore); next.InvoiceNumber != want {
-		t.Fatalf("invoice after the failures: got %q, want %q, the number the failed creates would have had", next.InvoiceNumber, want)
+		t.Fatalf("invoice after the failure: got %q, want %q, the number the failed create would have had", next.InvoiceNumber, want)
 	}
 }
 
@@ -133,7 +123,7 @@ func TestCreate_TwoAtOnceTakeConsecutiveNumbers(t *testing.T) {
 	for range burst {
 		go func() {
 			<-start
-			_, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD"})
+			_, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine})
 			errsOut <- err
 		}()
 	}
@@ -171,9 +161,9 @@ func TestCreate_TwoAtOnceTakeConsecutiveNumbers(t *testing.T) {
 }
 
 // createTwoAtOnce runs two manual creates that overlap and returns both.
-// Create A, a bare header, pauses inside its transaction after it has taken
+// Create A pauses inside its transaction after it has taken
 // its number (its in-transaction audit emission blocks), so it holds the
-// tenant's number row. Create B, with a line, then starts, and the test waits
+// tenant's number row. Create B then starts, and the test waits
 // until pg_stat_activity shows B's number statement blocked by A's backend:
 // the two really overlap. Released, A commits and B goes on. Either create
 // failing fails the test, so a deadlock loser (SQLSTATE 40P01) fails it.
@@ -196,7 +186,7 @@ func createTwoAtOnce(t *testing.T, ctx context.Context, db *postgres.DB, newServ
 	}
 	aDone := make(chan result, 1)
 	go func() {
-		inv, err := svcA.Create(ctx, tenantID, invoice.CreateInput{CustomerID: customerID, Currency: "USD"})
+		inv, err := svcA.Create(ctx, tenantID, invoice.CreateInput{CustomerID: customerID, Currency: "USD", LineItems: oneLine})
 		aDone <- result{inv, err}
 	}()
 	var aPID int
@@ -210,9 +200,7 @@ func createTwoAtOnce(t *testing.T, ctx context.Context, db *postgres.DB, newServ
 
 	bDone := make(chan result, 1)
 	go func() {
-		inv, err := svcB.Create(ctx, tenantID, invoice.CreateInput{CustomerID: customerID, Currency: "USD", LineItems: []invoice.AddLineItemInput{
-			{Description: "Setup fee", Quantity: 1, UnitAmountCents: 5000},
-		}})
+		inv, err := svcB.Create(ctx, tenantID, invoice.CreateInput{CustomerID: customerID, Currency: "USD", LineItems: oneLine})
 		bDone <- result{inv, err}
 	}()
 	if q := waitForBackendBlockedBy(t, ctx, db.Pool, aPID); !strings.Contains(q, "tenant_settings") {

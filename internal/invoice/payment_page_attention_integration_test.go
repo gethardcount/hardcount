@@ -86,7 +86,7 @@ func TestGet_PaymentPageOpenBanner_RealStore(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	credit := int64(5000)
-	topup, err := store.CreateWithLineItems(ctx, tenantID, domain.Invoice{
+	topup, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 		CustomerID: cust.ID, Status: domain.InvoiceDraft, PaymentStatus: domain.PaymentPending,
 		BillingReason: domain.BillingReasonTopup, Currency: "USD",
 		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,

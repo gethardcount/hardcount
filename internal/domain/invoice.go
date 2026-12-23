@@ -112,8 +112,8 @@ func (i Invoice) PaymentInFlight() bool {
 // OperatorComposed reports whether an operator made the invoice (POST
 // /v1/invoices), not billing for a subscription. BillingReasonManual is the
 // stamp Create writes; an empty reason is a draft written before the stamp
-// existed, and counts as an operator's too. An operator's draft takes lines
-// and computes its tax at finalize, and its lines keep the amounts entered.
+// existed, and counts as an operator's too. An operator's draft
+// computes its tax at finalize, and its lines keep the amounts entered.
 func (i Invoice) OperatorComposed() bool {
 	return i.BillingReason == "" || i.BillingReason == BillingReasonManual
 }
@@ -368,10 +368,9 @@ type Invoice struct {
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
 	// TaxInclusive is whether the invoice's prices include tax. A subscription
 	// invoice records the setting its lines were priced under; a manual
-	// invoice records the setting at create, and lines added later are in its
-	// terms. The one INSERT writes it and nothing updates it after. Finalize
-	// computes the invoice's tax in these terms. Read-only on
-	// the API, and in the invoice and payment webhooks.
+	// invoice records the setting at create. Nothing updates it after.
+	// Finalize computes the invoice's tax in these terms. Read-only on the
+	// API, and in the invoice and payment webhooks.
 	TaxInclusive bool `json:"tax_inclusive"`
 
 	// The PaymentAnomaly* fields are the durable marker of an anomaly on the
@@ -412,18 +411,13 @@ type Invoice struct {
 	// payment_status, last_payment_error) plus due_at. It is nil when the
 	// invoice is healthy (terminal, or no failure mode active).
 	// docs/adr/009-invoice-attention.md has the wire-shape contract.
-	Attention *Attention `json:"attention,omitempty"`
-	// RecoveryWarning is what an operator must know before recording an
-	// offline payment on a written-off invoice. It names a consequence that
-	// will go unreconciled, and it is not a refusal. It is nil when there is
-	// nothing to say.
-	RecoveryWarning     *PaymentBlock `json:"recovery_warning,omitempty"`
-	TotalAmountCents    int64         `json:"total_amount_cents"`
-	AmountDueCents      int64         `json:"amount_due_cents"`
-	AmountPaidCents     int64         `json:"amount_paid_cents"`
-	CreditsAppliedCents int64         `json:"credits_applied_cents"`
-	BillingPeriodStart  time.Time     `json:"billing_period_start"`
-	BillingPeriodEnd    time.Time     `json:"billing_period_end"`
+	Attention           *Attention `json:"attention,omitempty"`
+	TotalAmountCents    int64      `json:"total_amount_cents"`
+	AmountDueCents      int64      `json:"amount_due_cents"`
+	AmountPaidCents     int64      `json:"amount_paid_cents"`
+	CreditsAppliedCents int64      `json:"credits_applied_cents"`
+	BillingPeriodStart  time.Time  `json:"billing_period_start"`
+	BillingPeriodEnd    time.Time  `json:"billing_period_end"`
 	// BillingTimezone is the IANA timezone the invoice's dates are shown in,
 	// normally the one whose midnights bound its period. It is copied from the
 	// subscription's snapshot (ADR-077) when the invoice is created, and it
@@ -563,13 +557,6 @@ type InvoiceTaxUpdate struct {
 	// TaxFacts is the shared 13-field calculation bundle (see tax_facts.go).
 	TaxFacts
 	TotalAmountCents int64
-	// BasisSubtotalCents and BasisDiscountCents are the invoice header the
-	// computation started from. UpdateTaxAtomic refuses the write when,
-	// under its lock, the header no longer holds them or the invoice's lines
-	// are not the ones taxed. Otherwise a line added during the computation
-	// would be left out of the total the write replaces (#1298).
-	BasisSubtotalCents int64
-	BasisDiscountCents int64
 }
 
 // InvoiceLineItem is one line of an invoice: what it bills, its quantity
@@ -647,7 +634,6 @@ type InvoiceLineItem struct {
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 	BillingPeriodStart       *time.Time       `json:"billing_period_start,omitempty"`
 	BillingPeriodEnd         *time.Time       `json:"billing_period_end,omitempty"`
-	Metadata                 map[string]any   `json:"metadata,omitempty"`
 	CreatedAt                time.Time        `json:"created_at"`
 
 	// CommitGrantedCents marks this line as a prepaid-commit purchase

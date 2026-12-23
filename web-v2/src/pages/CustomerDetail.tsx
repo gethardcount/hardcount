@@ -1100,8 +1100,8 @@ export default function CustomerDetailPage() {
       )}
 
       {/* One-off Invoice Composer (Week 7). Drawer-styled dialog —
-          create a draft invoice, attach line items, optionally finalize+send.
-          Backed by POST /v1/invoices, POST /v1/invoices/{id}/line-items,
+          create a draft invoice with its lines, optionally finalize+send.
+          Backed by POST /v1/invoices,
           POST /v1/invoices/{id}/finalize, POST /v1/invoices/{id}/send. */}
       {showNewInvoice && id && customer && customerCurrency && (
         <NewInvoiceDialog
@@ -1507,27 +1507,16 @@ function EditBillingProfileDialog({ customerId, customer, profile, onClose, onSa
 
 /* ─── One-off Invoice Composer ────────────────────────────────── */
 
-// Fixed catalog of line types the operator can pick from: the only line
-// types the API accepts. Tax is computed at finalize, so it is never a line
-// an operator adds.
-const COMPOSER_LINE_TYPES: { value: string; label: string }[] = [
-  { value: 'add_on', label: 'Add-on' },
-  { value: 'base_fee', label: 'Base fee' },
-  { value: 'usage', label: 'Usage' },
-]
-
 type ComposerLine = {
   description: string
   quantity: string         // string-bound input; coerced at submit time
   unitAmount: string       // typed in currency units ("25.50"); dollarsToWholeCents
-  line_type: string
 }
 
 const blankLine = (): ComposerLine => ({
   description: '',
   quantity: '1',
   unitAmount: '',
-  line_type: 'add_on',
 })
 
 // What New invoice says when the create's answer is lost. The dialog sends
@@ -1632,9 +1621,9 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
   // validate returns sanitized lines suitable for the API. Returns null on
   // any validation failure (errors are surfaced via setErrors).
-  const validate = (): { description: string; line_type: string; quantity: number; unit_amount_cents: number }[] | null => {
+  const validate = (): { description: string; quantity: number; unit_amount_cents: number }[] | null => {
     const lineErrors: Record<number, { description?: string; quantity?: string; unitAmount?: string }> = {}
-    const cleaned: { description: string; line_type: string; quantity: number; unit_amount_cents: number }[] = []
+    const cleaned: { description: string; quantity: number; unit_amount_cents: number }[] = []
     if (lines.length === 0) {
       setErrors({ form: 'Add at least one line item.' })
       return null
@@ -1660,7 +1649,6 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
       } else {
         cleaned.push({
           description: desc,
-          line_type: l.line_type || 'add_on',
           quantity: qty,
           unit_amount_cents: unit,
         })
@@ -1879,11 +1867,10 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
             <div className="rounded-md border border-border overflow-hidden">
               {/* Columns from sm up; on a phone each line stacks (description
-                  and type full width, quantity and unit side by side) with
+                  full width, quantity and unit side by side) with
                   its own field labels, so the dialog never scrolls sideways. */}
-              <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_150px_140px_160px_44px] gap-0 bg-muted/40 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_160px_44px] gap-0 bg-muted/40 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                 <div className="px-3 py-2">Description</div>
-                <div className="px-3 py-2">Type</div>
                 <div className="px-3 py-2">Qty</div>
                 <div className="px-3 py-2">Unit price ({currencySymbol.trim() || currency})</div>
                 <div className="px-3 py-2"></div>
@@ -1896,7 +1883,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
                   const totalCents = qty !== null && unit !== null ? qty * unit : 0
                   return (
                     <div key={idx}>
-                    <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_150px_140px_160px_44px] items-start gap-0">
+                    <div className="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_140px_160px_44px] items-start gap-0">
                       <div className="col-span-2 sm:col-span-1 px-3 py-2 space-y-1">
                         <span className="text-xs text-muted-foreground sm:hidden">Description</span>
                         <Input
@@ -1908,19 +1895,6 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
                           disabled={isBusy}
                         />
                         {lineErrs.description && <p className="text-xs text-destructive">{lineErrs.description}</p>}
-                      </div>
-                      <div className="col-span-2 sm:col-span-1 px-3 py-2 space-y-1">
-                        <span className="text-xs text-muted-foreground sm:hidden">Type</span>
-                        <Select items={COMPOSER_LINE_TYPES} value={line.line_type} onValueChange={v => updateLine(idx, { line_type: v ?? 'add_on' })}>
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {COMPOSER_LINE_TYPES.map(t => (
-                              <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
                       </div>
                       <div className="px-3 py-2 space-y-1">
                         <span className="text-xs text-muted-foreground sm:hidden">Qty</span>

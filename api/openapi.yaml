@@ -1502,7 +1502,6 @@ components:
         - payment_anomaly
         - payment_processing
         - payment_scheduled
-        - awaiting_payment
         - topup_awaiting_payment
         - no_payment_method
         - dispute_lost
@@ -1545,13 +1544,6 @@ components:
           Stripe key is set in this mode, so nothing is charged, and
           `payment.stripe_key_refused` when Stripe refused the key: each run
           tries again, and charges the card once Stripe takes the key.
-        - `awaiting_payment`: the invoice is unpaid and not queued for an
-          automatic charge, so the automatic charge skips it. Collect it
-          with Charge now (`POST /v1/invoices/{id}/collect`), or email the
-          customer a payment link. Every invoice is queued when it is finalized, so
-          only an invoice taken out of the queue reaches this state: one an
-          older release wrote, or one held by paused collection when the
-          upgrade that removed it ran.
         - `topup_awaiting_payment`: a top-up nobody has paid yet, with
           nothing charged. Nothing collects it on its own. The actions are
           what can work on this server and mode: `copy_payment_link` and
@@ -1610,40 +1602,6 @@ components:
           what is left is taken from their next credit purchase. Money the
           customer sent another way is recorded as a payment on a top-up,
           whose credit then pays this invoice. Or void it.
-
-    RecoveryWarning:
-      type: object
-      required: [blocked]
-      properties:
-        blocked:
-          type: boolean
-          description: Always false. This object only warns; it never refuses.
-        code:
-          type: string
-          enum:
-            - tax_reversed_unrecoverable
-          description: |
-            What will not reconcile.
-            `tax_reversed_unrecoverable`: the invoice's Stripe Tax
-            transaction was reversed, and recording the payment does not
-            report it again, so the tax collected will not appear in your
-            tax provider's records.
-        message:
-          type: string
-          description: |
-            One sentence for the operator naming the consequence and what to
-            do about it.
-      description: |
-        What you should know before you record an offline payment on a
-        written-off invoice (`status` `uncollectible`): a consequence that
-        will not reconcile on its own. It never refuses the payment, because
-        the money already arrived. A written-off invoice is never charged by
-        card. It is settled only by recording a payment: an offline payment,
-        or a card payment Stripe shows succeeded.
-      example:
-        blocked: false
-        code: tax_reversed_unrecoverable
-        message: This invoice's tax was reversed with the tax provider when it was written off. Recording this payment does not re-report it, so the tax collected here will not appear in your provider's records — correct it with your provider.
 
     AttentionAction:
       type: string
@@ -1753,11 +1711,6 @@ components:
             Open, dotted code naming the exact cause, for example
             `tax.customer_data_invalid` or `payment.declined`. New codes can
             appear in any release, as with Stripe's error codes.
-        doc_url:
-          type: string
-          description: |
-            A link to documentation about this reason. No such pages are
-            published yet, so this release always leaves it out.
         param:
           type: string
           description: |
@@ -1843,10 +1796,10 @@ components:
       enum: [base_fee, usage, add_on]
       description: |
         What an invoice line charges for. `base_fee`: a flat fee for the
-        period, on an invoice an earlier release made, or a line you add.
+        period, on an invoice an earlier release made.
         `usage`: metered usage, priced by a plan price.
-        `add_on`: any other charge, such as a line you add to a draft (the
-        default for those).
+        `add_on`: any other charge, such as every line of an invoice
+        you create.
 
     Invoice:
       type: object
@@ -1903,8 +1856,8 @@ components:
           type: string
           description: |
             The subscription the invoice bills. An empty string when the
-            invoice bills no subscription. An invoice you create with
-            `POST /v1/invoices` carries the `subscription_id` you sent.
+            invoice bills no subscription, as on every invoice you create
+            with `POST /v1/invoices`.
         invoice_number:
           type: string
           description: |
@@ -2067,15 +2020,6 @@ components:
           description: Last four digits of the saved card that paid the invoice. Absent when the card is unknown.
         attention:
           $ref: "#/components/schemas/Attention"
-        recovery_warning:
-          allOf:
-            - $ref: "#/components/schemas/RecoveryWarning"
-          description: |
-            What you should know before you record an offline payment on a
-            written-off invoice: a consequence that will not reconcile on
-            its own, never a refusal. Sent only on `uncollectible` invoices,
-            by the same responses that carry `attention`. Absent when there
-            is nothing to say.
         total_amount_cents:
           type: integer
           format: int64
@@ -2346,8 +2290,7 @@ components:
       description: |
         One line on an invoice: a usage charge, a base fee or another
         charge. Amounts are whole numbers in the currency's minor unit
-        (cents for USD). `GET /v1/invoices/{id}` returns the lines, and
-        `POST /v1/invoices/{id}/line-items` returns the line it added.
+        (cents for USD). `GET /v1/invoices/{id}` returns the lines.
       required:
         - id
         - invoice_id
@@ -2459,15 +2402,11 @@ components:
         billing_period_start:
           type: string
           format: date-time
-          description: Start of the time the line bills for (included). Absent on lines with no period of their own, such as lines you add to a draft.
+          description: Start of the time the line bills for (included). Absent on lines with no period of their own, such as those of an invoice you create.
         billing_period_end:
           type: string
           format: date-time
           description: End of the time the line bills for (not included). Absent on lines with no period of their own.
-        metadata:
-          type: object
-          additionalProperties: true
-          description: Extra key-value data stored with the line. No API request sets it; it is absent when empty.
         created_at:
           type: string
           format: date-time
@@ -4522,18 +4461,13 @@ components:
     InvoiceLineItemInput:
       type: object
       description: |
-        A line to add to a draft invoice, with `POST /v1/invoices` or
-        `POST /v1/invoices/{id}/line-items`. Its amount is `quantity` ×
-        `unit_amount_cents`.
+        A line of an invoice you create with `POST /v1/invoices`. Its amount
+        is `quantity` × `unit_amount_cents`, and its `line_type` is `add_on`.
       required: [description, quantity, unit_amount_cents]
       properties:
         description:
           type: string
           description: The text printed on the line. Must not be blank.
-        line_type:
-          type: string
-          enum: [base_fee, usage, add_on]
-          description: What the line charges for. Defaults to `add_on`.
         quantity:
           type: integer
           format: int64
@@ -4559,26 +4493,21 @@ components:
             draft with no number and no due date, frozen, with its hosted
             page link. When it is paid, the customer gets this many cents of
             credit, valid for the account's `topup_credit_valid_days` as set
-            at create (never expiring when unset). Only on an `add_on` line,
-            alone on its invoice, and only when creating it: a draft takes no
-            commit line later. At most 100,000,000 ($1,000,000).
+            at create (never expiring when unset). It must be the only line
+            of its invoice. At most 100,000,000 ($1,000,000).
       example:
         description: Onboarding and setup
-        line_type: add_on
         quantity: 1
         unit_amount_cents: 25000
 
     InvoiceCreateRequest:
       type: object
       description: The body of `POST /v1/invoices`, which creates a one-off draft invoice.
-      required: [customer_id]
+      required: [customer_id, line_items]
       properties:
         customer_id:
           type: string
           description: The customer to bill. Must exist in this account and mode.
-        subscription_id:
-          type: string
-          description: Optional. Must belong to `customer_id`. Leave out for a one-off invoice. The subscription's own cycle invoices are still billed, also for the same period.
         currency:
           type: string
           description: |
@@ -4606,7 +4535,8 @@ components:
           description: A note printed on the invoice. Leading and trailing spaces are removed.
         line_items:
           type: array
-          description: Lines created in the same transaction as the invoice. Leave out to create an invoice with no lines and add them later.
+          minItems: 1
+          description: The invoice's lines, at least one, saved with it. They do not change after; to change one, void the draft and create another.
           items:
             $ref: "#/components/schemas/InvoiceLineItemInput"
       example:
@@ -4616,7 +4546,6 @@ components:
         memo: Onboarding for the Acme rollout
         line_items:
           - description: Onboarding and setup
-            line_type: add_on
             quantity: 1
             unit_amount_cents: 25000
 
@@ -5502,9 +5431,8 @@ components:
         The `data` of the outbound webhook event `payment.refunded_in_stripe`
         ([Webhook events](https://gethardcount.com/docs/api/webhook-events/)): the invoice the refunded payment
         belongs to, as it stood (a refund never changes it), and the refund
-        as the API returns it. The invoice leaves out `attention`,
-        `recovery_warning` and `billing_period_display`, which are worked
-        out per read. Sent once per refund, when its
+        as the API returns it. The invoice leaves out `attention` and
+        `billing_period_display`, which are worked out per read. Sent once per refund, when its
         outcome is decided: when Hardcount first sees it, or, for a refund
         first seen in flight, when it succeeds, fails or is canceled. Saved
         in the same transaction that records it. A later change to the
@@ -5593,7 +5521,7 @@ components:
         and `payment.dispute_closed`
         ([Webhook events](https://gethardcount.com/docs/api/webhook-events/)): the
         invoice the disputed payment paid and the dispute, each as the API
-        returns it. The invoice leaves out `attention`, `recovery_warning`
+        returns it. The invoice leaves out `attention`
         and `billing_period_display`, which are worked out per read. Both
         events are saved in the same transaction that records
         the dispute, so a crash cannot drop them. `payment.dispute_opened`
@@ -14911,9 +14839,8 @@ paths:
       operationId: createInvoice
       description: |
         Creates a one-off invoice in `draft` status with billing reason
-        `manual`. Send `line_items` to create the invoice and its lines in
-        one transaction, or omit them and add lines later with
-        `POST /v1/invoices/{id}/line-items`. Nothing is charged or emailed
+        `manual`, with its lines in `line_items`. The lines do not change
+        after: to correct a draft, void it and create another. Nothing is charged or emailed
         until you finalize it with `POST /v1/invoices/{id}/finalize`.
 
         A manual invoice uses the customer's currency. A `currency` that
@@ -14936,8 +14863,8 @@ paths:
         totals equal the subtotal until then.
 
         A top-up: send one line with `commit_granted_cents` and nothing else
-        (no `subscription_id`; `net_payment_term_days` does not apply). The invoice gets
-        billing reason `topup` and stays a draft that takes no other line,
+        (`net_payment_term_days` does not apply). The invoice gets
+        billing reason `topup` and stays a draft,
         with no number and no due date. Its tax is worked out now, on the
         price paid and added on top (never included, whatever the account's
         `tax_inclusive`): buying credit carries the tax, and the usage
@@ -14965,7 +14892,6 @@ paths:
               memo: Onboarding for the Acme rollout
               line_items:
                 - description: Onboarding and setup
-                  line_type: add_on
                   quantity: 1
                   unit_amount_cents: 25000
       responses:
@@ -15013,7 +14939,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
-          description: No customer, or no subscription, with this id in this account and mode (code `not_found`).
+          description: No customer with this id in this account and mode (code `not_found`).
           content:
             application/json:
               schema:
@@ -15028,10 +14954,10 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Validation error: missing `customer_id`, an unsupported currency,
-            a subscription of another customer, an invalid line item (the
+            Validation error: missing `customer_id`, no `line_items`, an unsupported
+            currency, an invalid line item (the
             message names the line number, `param` the field), a commit line
-            beside another line, a top-up with a `subscription_id`, line items whose
+            beside another line, line items whose
             total does not fit 64-bit cents (`param` is `line_items`), an
             unknown field (`param` names it; the body must use only the
             fields listed here), or a top-up whose customer the tax provider
@@ -15514,114 +15440,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/invoices/{id}/line-items:
-    post:
-      tags: [Invoices]
-      summary: Add a line item to a draft invoice
-      operationId: addInvoiceLineItem
-      description: |
-        Adds one line to a `draft` invoice and recomputes its subtotal,
-        total and amount due. `amount_cents` is `quantity` ×
-        `unit_amount_cents`, and the line takes the invoice's currency. Only
-        draft invoices you created (`billing_reason` `manual`) accept new
-        lines; their tax is calculated at finalize. A top-up is created
-        whole: a line added to it answers 409 `invoice_not_manual`, as does
-        one added to a usage invoice still a draft from v0.12.0 or earlier.
-        Bill a one-off charge on its own invoice (`POST /v1/invoices`).
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The draft invoice's id (`hc_inv_…`).
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/InvoiceLineItemInput"
-            example:
-              description: Onboarding and setup
-              line_type: add_on
-              quantity: 1
-              unit_amount_cents: 25000
-      responses:
-        "201":
-          description: Line item created.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InvoiceLineItem"
-              example:
-                id: hc_ili_dbj84baq3gpgqfoq5c52
-                invoice_id: hc_inv_dbj84b2q3gpgqfoq5c41
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                line_type: add_on
-                description: Onboarding and setup
-                quantity: "1"
-                unit_amount_decimal: "25000"
-                amount_cents: 25000
-                tax_rate: 0
-                tax_amount_cents: 0
-                total_amount_cents: 25000
-                currency: USD
-                created_at: "2026-11-02T15:30:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No invoice with this id in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: invoice not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            `invoice_not_manual`: the draft is a top-up, which is created
-            whole, or a usage invoice still a draft from v0.12.0 or earlier,
-            which keeps billing's lines and tax. Create a separate invoice.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invoice_not_manual
-                  message: A top-up is created whole and takes no other line. To sell a different amount, withdraw it and create another.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            Validation error: the invoice is not a draft, a line field is
-            invalid (for example a quantity of 0, `param` names the field),
-            a commit line (only a new top-up takes one), or the body has an unknown field (`param`
-            names it; the body must use only the fields listed here).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: "can only add line items to draft invoices, current status: finalized"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/void:
     post:
       tags: [Invoices]
@@ -15796,10 +15614,6 @@ paths:
         On a top-up still a draft, the payment numbers it, issues it, marks
         it paid and grants its credit, all at once; `recovered_from` is
         `draft`.
-
-        On a written-off invoice, read its `recovery_warning` first: it says
-        when the payment will not reconcile on its own. The payment is still
-        recorded.
 
         An invoice whose payment is `unknown` (a card charge Stripe has not
         answered), other than an unpaid top-up, takes a payment once that
@@ -17753,7 +17567,8 @@ paths:
         "409":
           description: |
             The invoice cannot be finalized now, and its status did not
-            change. Code `invalid_state`: it is not a draft, or it is a
+            change. Code `invalid_state`: it is not a draft, it is a draft
+            from an earlier release with no lines (void it), or it is a
             top-up, which its payment issues: "A top-up is issued when it is
             paid: collect it, send it, or record a payment." A code starting
             `tax_`: tax could not be calculated. The failure is saved on the
@@ -17762,10 +17577,7 @@ paths:
             `tax_provider_not_configured`, `tax_customer_data_invalid` or
             `tax_jurisdiction_unsupported`. On `tax_provider_outage` or
             `tax_unknown`, finalize again later with your own backoff; on the
-            others, fix the cause, then finalize again. Code
-            `invoice_lines_changed`: a
-            line was added to the invoice while its tax was being
-            calculated; finalize again.
+            others, fix the cause, then finalize again.
           content:
             application/json:
               schema:
