@@ -1,8 +1,7 @@
 // Package tax defines the tenant-selectable tax calculation backend and
 // three concrete implementations: NoneProvider (skip tax), ManualProvider
 // (flat tenant-level rate), and StripeTaxProvider (Stripe Tax API; on an
-// error the invoice stays tax_status=pending until a finalize calculates
-// the tax again).
+// error the finalize or the credit purchase that asked is refused).
 //
 // Every tenant picks one Provider via tenant_settings.tax_provider.
 // Hardcount calls Calculate when an operator finalizes an invoice they

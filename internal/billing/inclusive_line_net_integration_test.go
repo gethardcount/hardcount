@@ -35,27 +35,14 @@ var inclusiveLineCases = []struct {
 	{"two lines of 0.01 at 50%", 50, []int64{1, 1}},
 }
 
-// An invoice an operator composed is taxed when it is finalized. A finalize
-// that fails after the tax is saved leaves the draft taxed, and the next
-// finalize works the tax out again from the stored lines: it must charge the
-// same.
-func TestManualInvoice_TaxInclusiveManual_FinalizeAgainChargesThePrices(t *testing.T) {
+func TestManualInvoice_TaxInclusiveManual_ChargesThePrices(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range inclusiveLineCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newComposedRig(t, db, "Inclusive Composed "+tc.name, tc.rate)
 			inv := r.create(t, tc.prices)
-
-			// The tax a first finalize saves before it fails.
-			if _, err := r.engine.ComputeTaxForInvoice(r.ctx, r.tenantID, inv.ID); err != nil {
-				t.Fatalf("compute tax: %v", err)
-			}
-			first := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices)
-
 			r.finalize(t, inv.ID)
-			if again := assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices); !slices.Equal(again, first) {
-				t.Errorf("after the finalize, lines (amount, tax, total) = %v, want %v as first taxed", again, first)
-			}
+			assertChargesThePrices(t, r.ctx, r.invoices, r.tenantID, inv.ID, tc.prices)
 		})
 	}
 }
@@ -70,8 +57,8 @@ func TestManualInvoice_TaxInclusiveManual_FinalizeAgainChargesThePrices(t *testi
 // Mutations: tax each line's stored total (storedTaxBasis reading
 // TotalAmountCents for every invoice) and the first case charges 2009 with
 // line totals 1005 and 1004, the second 2999. Carry the stored discount
-// into the write (update.DiscountCents = max(taxApp.DiscountCents,
-// inv.DiscountCents)) and the first case keeps its discount of 1.
+// into the tax written (TaxInvoice) and the first case keeps its discount
+// of 1.
 func TestManualInvoice_TaxInclusiveManual_DraftAnEarlierVersionTaxedChargesThePrices(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	for _, tc := range []struct {

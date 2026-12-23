@@ -165,9 +165,8 @@ export function InvoiceAttention({
 }
 
 // ActionButton dispatches typed action codes to the right UI element.
-// edit_billing_profile / review_registration / wait_provider /
-// rotate_api_key are link-out actions; charge_now and the others the page
-// acts on use its callbacks. Unknown codes fall through to a labeled
+// add_payment_method and connect_tax_provider are links; charge_now and the
+// others the page acts on use its callbacks. Unknown codes fall through to a labeled
 // no-op button so a server-added action doesn't render as broken.
 function ActionButton({
   action,
@@ -196,29 +195,9 @@ function ActionButton({
   const display = label ?? defaultLabel(action)
 
   switch (action) {
-    case 'edit_billing_profile':
     case 'add_payment_method':
       return (
         <Button render={<Link to={`/customers/${invoice.customer_id}`} />} variant={variant} size="sm">
-          {display}
-        </Button>
-      )
-    case 'wait_provider':
-      return (
-        <Button render={<a href="https://status.stripe.com/" target="_blank" rel="noopener noreferrer" />} variant={variant} size="sm">
-          {display}
-          <ExternalLink size={12} className="ml-1" />
-        </Button>
-      )
-    case 'rotate_api_key':
-      return (
-        <Button render={<Link to="/settings" />} variant={variant} size="sm">
-          {display}
-        </Button>
-      )
-    case 'review_registration':
-      return (
-        <Button render={<Link to="/settings" />} variant={variant} size="sm">
           {display}
         </Button>
       )
@@ -358,12 +337,8 @@ const severityIcons: Record<string, typeof Info> = {
 
 function defaultLabel(action: AttentionAction): string {
   const map: Record<AttentionAction, string> = {
-    edit_billing_profile: 'Edit billing profile',
     retry_payment: 'Retry payment',
-    wait_provider: 'Check provider status',
-    rotate_api_key: 'Rotate API key',
     reconcile_payment: 'Open in Stripe',
-    review_registration: 'Review tax registration',
     charge_now: 'Charge now',
     // send_reminder = server-side email to the customer with a
     // payment link. Verb is "Email" not "Share" — operators

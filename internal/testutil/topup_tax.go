@@ -7,7 +7,7 @@ import (
 )
 
 // UntaxedTopups prices a top-up as an account that charges no tax does: the
-// line as sent, tax 0 and status ok. It writes no calculation row, as an
+// line as sent and tax 0. It writes no calculation row, as an
 // engine with no calculation store. Tests whose subject is not the tax wire
 // it with invoice.Service.SetTopupTaxer.
 type UntaxedTopups struct{}
@@ -17,6 +17,5 @@ func (UntaxedTopups) TaxTopup(_ context.Context, _, _, _ string, line domain.Inv
 	return domain.TopupTax{
 		Line:          line,
 		SubtotalCents: line.AmountCents,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 	}, nil
 }

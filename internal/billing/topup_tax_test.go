@@ -80,8 +80,8 @@ func TestTaxTopup_TaxesThePricePaid(t *testing.T) {
 	if li.AmountCents != 9000 || li.TaxAmountCents != 1800 || li.TotalAmountCents != 10800 || *li.CommitGrantedCents != 10000 {
 		t.Errorf("line amount/tax/total/credit = %d/%d/%d/%d, want 9000/1800/10800/10000", li.AmountCents, li.TaxAmountCents, li.TotalAmountCents, *li.CommitGrantedCents)
 	}
-	if got.SubtotalCents != 9000 || got.TaxAmountCents != 1800 || got.TaxStatus != domain.InvoiceTaxOK || got.CalculationRecordID != "taxcalc_1" {
-		t.Errorf("subtotal/tax/status/record = %d/%d/%s/%q, want 9000/1800/ok/taxcalc_1", got.SubtotalCents, got.TaxAmountCents, got.TaxStatus, got.CalculationRecordID)
+	if got.SubtotalCents != 9000 || got.TaxAmountCents != 1800 || got.CalculationRecordID != "taxcalc_1" {
+		t.Errorf("subtotal/tax/record = %d/%d/%q, want 9000/1800/taxcalc_1", got.SubtotalCents, got.TaxAmountCents, got.CalculationRecordID)
 	}
 }
 
@@ -128,6 +128,8 @@ func TestTaxTopup_RefusesWhenTheProviderCannotAnswer(t *testing.T) {
 		{"customer details", errors.New("customer_details[address][postal_code] is invalid"), errs.ErrValidation, "tax_customer_data_invalid", "Fix the customer's billing details"},
 		{"jurisdiction", errors.New("stripe tax: no tax registration in this location"), errs.ErrValidation, "tax_jurisdiction_unsupported", "Add a tax registration for it in Stripe"},
 		{"outage", errors.New("stripe tax: 503 service unavailable"), errs.ErrUnavailable, "tax_provider_outage", "Try again"},
+		{"no Stripe key in this mode", errors.New("stripe tax: no Stripe credentials connected for livemode=false"), errs.ErrUnavailable, "tax_provider_not_configured", "Connect it in Settings"},
+		{"Stripe's sentence ends in a full stop", errors.New(`stripe tax: {"message":"The customer's location isn't recognized. Set a valid address."}`), errs.ErrValidation, "tax_customer_data_invalid", "Set a valid address. Fix the customer's billing details"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calcs := &recordingCalcs{}
@@ -156,7 +158,8 @@ func (*failingCalcs) Record(context.Context, string, string, tax.Request, *tax.R
 
 // A top-up stands with the calculation its tax came from, so a row that
 // can't be written refuses the create (503), even under the manual provider,
-// whose answer has no calculation id to commit.
+// whose answer has no calculation id to commit. A finalize shares this step
+// (applyTax).
 func TestTaxTopup_RefusesWhenItsCalculationIsNotSaved(t *testing.T) {
 	e, _ := newRecordingEngine(2000, false)
 	e.taxCalcStore = &failingCalcs{}

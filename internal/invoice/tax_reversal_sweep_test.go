@@ -29,7 +29,7 @@ func TestRetryPendingTaxReversal(t *testing.T) {
 		store.invoices["inv_rev"] = domain.Invoice{
 			ID: "inv_rev", TenantID: "t1", CustomerID: "c",
 			Status:           domain.InvoiceVoided,
-			TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax", TaxStatus: domain.InvoiceTaxOK},
+			TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 			TaxTransactionID: "tx_1",
 			TotalAmountCents: 1000, AmountDueCents: 1000,
 		}
@@ -132,7 +132,7 @@ func TestRetryPendingTaxCommit_AFailedCommitWaits(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), true)
 	store.invoices["failing"] = domain.Invoice{
 		ID: "failing", TenantID: "t1", Status: domain.InvoiceFinalized,
-		TaxFacts:  domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_1"},
+		TaxFacts:  domain.TaxFacts{TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_1"},
 		UpdatedAt: time.Now().Add(-3 * time.Hour),
 	}
 
@@ -165,7 +165,7 @@ func TestRetryPendingTaxReversal_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	svc.SetTaxReverser(rev)
 	for _, id := range []string{"inv_rev_1", "inv_rev_2"} {
 		store.invoices[id] = domain.Invoice{ID: id, TenantID: "t1", CustomerID: "c", Status: domain.InvoiceVoided,
-			TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax", TaxStatus: domain.InvoiceTaxOK},
+			TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 			TaxTransactionID: "tx_" + id, TotalAmountCents: 1000, AmountDueCents: 1000}
 	}
 	if _, errs := svc.RetryPendingTaxReversal(postgres.WithLivemode(context.Background(), true), 50); len(errs) != 0 {

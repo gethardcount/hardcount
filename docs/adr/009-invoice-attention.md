@@ -11,6 +11,8 @@ Accepted
 
 ## Summary
 
+**Since 2026-12-23:** the two tax reasons, `param` and the actions `edit_billing_profile`, `wait_provider`, `rotate_api_key` and `review_registration` are removed: a finalize whose tax cannot be worked out answers why and leaves the draft as it was ([ADR-041](041-tax-fallback-manual-removed.md#amendment-2026-12-23-a-failed-calculation-refuses-the-finalize)). Their mentions below are history.
+
 **Since 2026-12-15:** the `retry_tax` action, `next_attempt_at` and `POST /v1/invoices/{id}/retry-tax` are removed. The operator finalizes a draft whose tax waited, and Finalize calculates the tax again. The rest is in force; its `retry_tax` mentions are history.
 
 Every invoice in an API response carries one `attention` field that says whether the operator needs to act, and why. It holds a severity, a typed `reason`, an open dotted `code`, a message safe to show, and a short list of prescribed `actions`. The server computes it from the invoice's stored fields on each read, never stores it, and omits it when there is nothing to act on. The reason list has grown since: the current set is in `internal/domain/invoice_attention.go` (`overdue` is no longer one), and `doc_url` is removed (2026-12-23): no error pages were ever published. Status: active.

@@ -1475,15 +1475,6 @@ components:
           `failed` when a bank declined it before or it is out of the
           automatic charge's queue.
 
-    InvoiceTaxStatus:
-      type: string
-      enum: [ok, pending]
-      description: |
-        Whether tax has been calculated. `ok`: it has (a zero tax counts).
-        `pending`: the calculation failed, and `tax_error_code` says why. A
-        pending invoice stays a draft until a finalize calculates its tax, so
-        a wrong tax amount is never sent.
-
     AttentionSeverity:
       type: string
       enum: [info, warning, critical]
@@ -1495,8 +1486,6 @@ components:
     AttentionReason:
       type: string
       enum:
-        - tax_calculation_failed
-        - tax_location_required
         - payment_failed
         - payment_unconfirmed
         - payment_anomaly
@@ -1511,14 +1500,11 @@ components:
       description: |
         Why an invoice needs your attention, as a closed code. A code is never
         reused for another meaning; a retired code stays reserved
-        (`dunning_exhausted`, retired with automatic payment retries, and
-        `amount_below_minimum`, now `payment_failed`).
+        (`dunning_exhausted`, retired with automatic payment retries,
+        `amount_below_minimum`, now `payment_failed`, and
+        `tax_calculation_failed` and `tax_location_required`, now the answer
+        of the finalize that failed).
         `Attention.code` carries the open, provider-specific sub-code.
-        - `tax_calculation_failed`: the tax provider could not calculate
-          tax. The cause is in `code`.
-        - `tax_location_required`: the customer's billing address or tax ID
-          is missing or not valid for the tax provider. Edit the billing
-          profile.
         - `payment_failed`: the last charge failed. `code` is
           `payment.declined` for a decline, `payment.card_refused` when the
           bank refused the card for good, `payment.authentication_required`
@@ -1606,12 +1592,8 @@ components:
     AttentionAction:
       type: string
       enum:
-        - edit_billing_profile
         - retry_payment
-        - wait_provider
-        - rotate_api_key
         - reconcile_payment
-        - review_registration
         - charge_now
         - send_reminder
         - add_payment_method
@@ -1623,16 +1605,9 @@ components:
       description: |
         A recommended next step, as a closed code. Each code maps to an API
         route or a dashboard page.
-        - `edit_billing_profile`: fix the customer's billing address or tax
-          ID.
         - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
-        - `wait_provider`: the tax provider could not be reached; finalize
-          again once it is back.
-        - `rotate_api_key`: replace the Stripe key under Settings.
         - `reconcile_payment`: open the payment in Stripe and refund or
           correct it there. Offered on `payment_anomaly`.
-        - `review_registration`: check your tax registrations with the tax
-          provider.
         - `send_reminder`: email the customer the invoice with its payment
           link (`POST /v1/invoices/{id}/send`).
         - `add_payment_method`: add a card for the customer.
@@ -1676,7 +1651,7 @@ components:
       description: |
         Why an invoice needs your attention now, and what to do about it.
         Hardcount works it out each time the invoice is read, from the
-        invoice's tax and payment state and related facts (the customer's
+        invoice's payment state and related facts (the customer's
         card, disputes, refunds made in Stripe); it is never stored. The invoice
         leaves it out when nothing needs attention. `GET /v1/invoices`,
         `GET /v1/invoices/{id}` and the finalize and rotate-public-token
@@ -1709,15 +1684,8 @@ components:
           type: string
           description: |
             Open, dotted code naming the exact cause, for example
-            `tax.customer_data_invalid` or `payment.declined`. New codes can
+            `payment.declined`. New codes can
             appear in any release, as with Stripe's error codes.
-        param:
-          type: string
-          description: |
-            Dotted path to the field to edit to fix the cause. Today only
-            `tax_location_required` sets it, always to
-            `customer.address.postal_code`, even when the tax ID is what is
-            wrong. Absent otherwise.
         detail:
           type: string
           description: |
@@ -1730,17 +1698,15 @@ components:
         provider_response:
           type: string
           description: |
-            The provider's response as Hardcount recorded it: the Stripe Tax
-            error (cleaned of its JSON envelope and cut to 500 bytes),
-            or the invoice's `last_payment_error`. Absent when Hardcount did
+            The provider's response as Hardcount recorded it: the invoice's
+            `last_payment_error`. Absent when Hardcount did
             not call the provider or recorded no response.
         since:
           type: string
           format: date-time
           description: |
-            When the condition started, so you can sort by age. For a tax
-            reason it is when tax was deferred, for `dispute_lost` when the
-            dispute closed, for `dispute_open` when Stripe opened it, and for
+            When the condition started, so you can sort by age. For
+            `dispute_lost` it is when the dispute closed, for `dispute_open` when Stripe opened it, and for
             `refunded_in_stripe` when the refund was
             made. Otherwise it is when the invoice last changed. Absent when
             it is not known.
@@ -1925,9 +1891,9 @@ components:
           type: string
           description: |
             The tax engine that calculated the tax: `stripe_tax`, `manual` (a
-            flat rate from the account settings) or `none`. On a draft you
-            made, each finalize calculates the tax again; once the invoice is
-            finalized it no longer changes. Absent until tax is calculated.
+            flat rate from the account settings) or `none`. Absent on a
+            draft you made, whose tax finalize calculates. Once the invoice is
+            finalized it no longer changes.
         tax_calculation_id:
           type: string
           description: |
@@ -1953,35 +1919,6 @@ components:
         tax_exempt_reason:
           type: string
           description: Why the customer is exempt from tax, as recorded on the customer. Absent when they are not exempt.
-        tax_status:
-          $ref: "#/components/schemas/InvoiceTaxStatus"
-        tax_deferred_at:
-          type: string
-          format: date-time
-          description: |
-            When the tax calculation last failed and the invoice was held as
-            a draft. A later successful calculation clears it. Absent unless
-            tax is deferred.
-        tax_pending_reason:
-          type: string
-          description: |
-            Why tax could not be calculated, while `tax_status` is `pending`:
-            the provider's error, or Hardcount's own text when the provider
-            was never called (`tax_error_code` `provider_not_configured`).
-            Cut to 500 bytes. Absent otherwise.
-        tax_error_code:
-          type: string
-          enum:
-            - customer_data_invalid
-            - jurisdiction_unsupported
-            - provider_outage
-            - provider_auth
-            - provider_not_configured
-            - unknown
-          description: |
-            Why tax could not be calculated, as a code. Set while
-            `tax_status` is `pending`; `tax_pending_reason` has the
-            detail.
         tax_next_retry_at:
           type: string
           format: date-time
@@ -2247,7 +2184,6 @@ components:
         discount_cents: 0
         tax_amount_cents: 0
         tax_rate: 0
-        tax_status: ok
         tax_inclusive: false
         total_amount_cents: 8650
         amount_due_cents: 0
@@ -2756,7 +2692,6 @@ components:
           discount_cents: 0
           tax_amount_cents: 0
           tax_rate: 0
-          tax_status: ok
           tax_inclusive: false
           total_amount_cents: 8650
           amount_due_cents: 0
@@ -4000,7 +3935,6 @@ components:
             discount_cents: 0
             tax_amount_cents: 0
             tax_rate: 0
-            tax_status: ok
             tax_inclusive: false
             total_amount_cents: 8650
             amount_due_cents: 3650
@@ -5459,7 +5393,6 @@ components:
           tax_rate: 8.25
           tax_name: Sales tax
           tax_provider: manual
-          tax_status: ok
           tax_inclusive: false
           payment_card_brand: visa
           payment_card_last4: "4242"
@@ -5554,7 +5487,6 @@ components:
           tax_rate: 8.25
           tax_name: Sales tax
           tax_provider: manual
-          tax_status: ok
           tax_inclusive: false
           payment_card_brand: visa
           payment_card_last4: "4242"
@@ -9224,7 +9156,6 @@ paths:
                     discount_cents: 0
                     tax_amount_cents: 0
                     tax_rate: 0
-                    tax_status: ok
                     tax_inclusive: false
                     total_amount_cents: 8650
                     amount_due_cents: 3650
@@ -14769,7 +14700,6 @@ paths:
                     discount_cents: 0
                     tax_amount_cents: 0
                     tax_rate: 0
-                    tax_status: ok
                     tax_inclusive: false
                     total_amount_cents: 8650
                     amount_due_cents: 0
@@ -14914,7 +14844,6 @@ paths:
                 discount_cents: 0
                 tax_amount_cents: 0
                 tax_rate: 0
-                tax_status: ok
                 tax_inclusive: false
                 total_amount_cents: 25000
                 amount_due_cents: 25000
@@ -15157,7 +15086,6 @@ paths:
                   discount_cents: 0
                   tax_amount_cents: 0
                   tax_rate: 0
-                  tax_status: ok
                   tax_inclusive: false
                   total_amount_cents: 8650
                   amount_due_cents: 0
@@ -15495,7 +15423,6 @@ paths:
                 tax_amount_cents: 0
                 tax_rate: 0
                 tax_provider: manual
-                tax_status: ok
                 tax_inclusive: false
                 total_amount_cents: 25000
                 amount_due_cents: 25000
@@ -15662,7 +15589,6 @@ paths:
                 tax_amount_cents: 0
                 tax_rate: 0
                 tax_provider: manual
-                tax_status: ok
                 tax_inclusive: false
                 total_amount_cents: 25000
                 amount_due_cents: 0
@@ -15798,7 +15724,6 @@ paths:
                 discount_cents: 0
                 tax_amount_cents: 0
                 tax_rate: 0
-                tax_status: ok
                 tax_inclusive: false
                 total_amount_cents: 8650
                 amount_due_cents: 0
@@ -15947,7 +15872,6 @@ paths:
                 tax_amount_cents: 0
                 tax_rate: 0
                 tax_provider: manual
-                tax_status: ok
                 tax_inclusive: false
                 payment_card_brand: visa
                 payment_card_last4: "4242"
@@ -17436,12 +17360,12 @@ paths:
         takes no body.
 
         Finalizing:
-        - On an invoice you created with `POST /v1/invoices`, calculates tax
-          with the account's tax provider, and sets `issued_at` to now and
-          `due_at` to `net_payment_term_days` later. An invoice the billing
-          engine made keeps the tax and dates it was built with.
-        - Refuses with 409 while tax cannot be calculated: the invoice stays
-          a draft, with `tax_status` `pending`.
+        - Calculates tax with the account's tax provider, and sets
+          `issued_at` to now and `due_at` to `net_payment_term_days` later.
+          The invoice prints the customer's address and tax ID that the tax
+          was calculated for.
+        - Refuses with 422 or 503 when tax cannot be calculated: the answer
+          gives the provider's reason, and the draft does not change.
         - Refuses a top-up (`billing_reason` `topup`) with 409: its payment
           issues it.
         - Moves the invoice to `finalized`, copies the customer and company
@@ -17506,7 +17430,6 @@ paths:
                 tax_amount_cents: 0
                 tax_rate: 0
                 tax_provider: manual
-                tax_status: ok
                 tax_inclusive: false
                 payment_card_brand: visa
                 payment_card_last4: "4242"
@@ -17570,14 +17493,9 @@ paths:
             change. Code `invalid_state`: it is not a draft, it is a draft
             from an earlier release with no lines (void it), or it is a
             top-up, which its payment issues: "A top-up is issued when it is
-            paid: collect it, send it, or record a payment." A code starting
-            `tax_`: tax could not be calculated. The failure is saved on the
-            draft, and the code names the cause: `tax_provider_outage`,
-            `tax_unknown`, `tax_provider_auth`,
-            `tax_provider_not_configured`, `tax_customer_data_invalid` or
-            `tax_jurisdiction_unsupported`. On `tax_provider_outage` or
-            `tax_unknown`, finalize again later with your own backoff; on the
-            others, fix the cause, then finalize again.
+            paid: collect it, send it, or record a payment." Two requests
+            that finalize one invoice at once: one issues it, and the other
+            gets this answer.
           content:
             application/json:
               schema:
@@ -17592,8 +17510,13 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Code `validation_error`. The request has a body with a field: this
-            route takes no body (`param` names the field). Nothing changed.
+            Nothing changed. Code `validation_error`: the request has a body
+            with a field, and this route takes no body (`param` names the
+            field). Code `tax_customer_data_invalid` or
+            `tax_jurisdiction_unsupported` (`param` `customer`): the tax
+            provider cannot tax the customer, and the message has its words.
+            Fix the customer's billing details, or add the tax registration
+            in Stripe, then finalize again.
           content:
             application/json:
               schema:
@@ -17609,10 +17532,13 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: |
-            Code `settings_unavailable`: Hardcount could not read the
-            account's time zone, which sets the due date of a draft created
-            before invoices carried their own zone, so the invoice was not
-            finalized.
+            The draft did not change. A code starting `tax_`: the tax could
+            not be worked out. On `tax_provider_outage`, `tax_unknown` or
+            `tax_unavailable`, finalize again later. On `tax_provider_auth`
+            or `tax_provider_not_configured`, fix the tax provider in
+            Settings first. Code `settings_unavailable`: Hardcount could not
+            read the account's time zone, which sets the due date of a draft
+            created before invoices carried their own zone.
             This answer is not stored under the `Idempotency-Key`: send the
             same request with the same key after `Retry-After`.
           headers:

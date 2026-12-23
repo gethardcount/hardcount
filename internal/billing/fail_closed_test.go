@@ -112,26 +112,6 @@ func TestRunCycle_MeterReadBlipFailsTheClose(t *testing.T) {
 	}
 }
 
-// The tax-calculation row is required when there is a provider calculation to
-// commit (the expiry guard reads it); a manual/none result has no calculation
-// id and nothing reads its row, so a failed write stays a warning there.
-func TestApplyTax_RecordRequiredOnlyForProviderCalculations(t *testing.T) {
-	lines := func() []domain.InvoiceLineItem { return []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}} }
-	withCalc := &Engine{
-		settings:     &taxSettings{provider: "stripe_tax"},
-		taxProviders: stubResolver(&stubProvider{result: &tax.Result{Provider: "stripe_tax", CalculationID: "taxcalc_1", TotalTaxCents: 0}}),
-		taxCalcStore: &guardCalcStore{recordErr: errBlip},
-	}
-	if _, err := withCalc.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lines()); !errors.Is(err, errBlip) {
-		t.Fatalf("provider calculation, record fails: err = %v, want the record error", err)
-	}
-	manual := newManualEngine(1850, "VAT", nil)
-	manual.taxCalcStore = &guardCalcStore{recordErr: errBlip}
-	if _, err := manual.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lines()); err != nil {
-		t.Fatalf("manual tax, record fails: err = %v, want nil (audit-only)", err)
-	}
-}
-
 // A provider that cannot be resolved fails the expiry guard too.
 func TestCheckTaxCalculationUsable_ResolveErrorFails(t *testing.T) {
 	e := &Engine{

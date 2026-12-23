@@ -20,9 +20,9 @@ import (
 // same for every provider and customer.
 //
 // No invoice that reaches the tax step has such a line: a top-up has one
-// positive line, a usage invoice is not taxed, invoice.buildLineItem keeps
-// every line of an invoice an operator makes above zero, and no usage draft
-// waits for tax (migration 00299).
+// positive line, a usage invoice is not taxed, and
+// invoice.buildLineItem keeps every line of an invoice an operator makes above
+// zero.
 func taxRequestLines(lineItems []domain.InvoiceLineItem) ([]tax.RequestLine, error) {
 	reqLines := make([]tax.RequestLine, len(lineItems))
 	for i, li := range lineItems {

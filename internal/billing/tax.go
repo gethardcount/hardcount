@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/tax"
 )
@@ -47,11 +46,6 @@ type TaxCalculationWriter interface {
 // just to bounce. The expiry itself is the calculation's own: Stripe Tax's
 // expires_at, 90 days after it was made (tax.CalculationUsableUntilSQL).
 const taxCalculationExpiryMargin = time.Hour
-
-// commitBudget bounds the write of a finalize's tax: one transaction of local
-// statements on a ctx its caller cannot cancel (computeAndPersistInvoiceTax). 30s is the limit the same transaction has on
-// an API request. Inside a longer run it ends with that run if that is earlier.
-const commitBudget = 30 * time.Second
 
 // SetTaxProviderResolver wires the per-tenant tax provider resolver. It is
 // required: MustValidate refuses to boot without it. Without it a new
@@ -128,9 +122,7 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 //
 // CommitTax runs it, so an expired calculation is never sent to Stripe. No
 // finalize needs it: an operator's invoice gets a fresh calculation at
-// finalize (ComputeTaxForInvoice), and billing's invoices made now carry
-// none. Migration 00299 stops the upgrade on a live usage draft from earlier
-// that holds a calculation not recorded at Stripe.
+// finalize (TaxInvoice), and a usage invoice carries none.
 //
 // Returns nil when there is nothing to check: the store, resolver or settings
 // reader is not wired, there is no calculation, or no tax_calculations row
@@ -219,7 +211,7 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 
 // TaxApplication is the invoice-level tax summary returned by
 // applyTax. The line items passed in are mutated in place with
-// per-line TaxRateBP, TaxAmountCents, Jurisdiction, TaxCode, and
+// per-line TaxRate, TaxAmountCents, Jurisdiction, TaxCode, and
 // TotalAmountCents so caller-side sums reconcile to TaxAmountCents.
 //
 // SubtotalCents and DiscountCents are the net (ex-tax) values the caller
@@ -232,43 +224,21 @@ func settingsForTaxDocument(ts domain.TenantSettings, upstreamRef string) domain
 // TaxProvider / TaxCalculationID / TaxReverseCharge / TaxExemptReason are
 // the durable audit snapshot stamped onto the invoice header.
 //
-// TaxStatus signals whether the calculation succeeded (ok) or was deferred
-// because the provider failed under a block-on-failure policy (pending).
-// Pending invoices are persisted without tax amounts and stay drafts until a
-// finalize completes the calculation.
+// Buyer is the billing profile the tax was worked out from.
 type TaxApplication struct {
-	// TaxFacts: the shared 13-field calculation bundle (see
+	// TaxFacts: the shared calculation bundle (see
 	// domain/tax_facts.go) — writers copy it onto invoices as ONE struct
-	// assignment instead of 13 hand-mirrored fields.
+	// assignment instead of hand-mirrored fields.
 	domain.TaxFacts
 	SubtotalCents int64
 	DiscountCents int64
-	// TaxInclusive is the pricing terms applyTax was given: for a new
-	// invoice, the tenant's setting in the same read that priced it; for a
-	// stored invoice, its own TaxInclusive. Set before the provider is
-	// called, so an invoice whose tax is left pending records it too. A new
-	// invoice's writer copies it onto the invoice; on a stored invoice it is
-	// never written back.
-	TaxInclusive bool
+	Buyer         domain.CustomerBillingProfile
 	// CalculationRecordID is the tax_calculations row the provider's answer
 	// was written to; empty when none was written. A finalize's row names its
 	// invoice. A top-up's names none until the top-up's create links it
 	// (invoice.LinkTaxCalculationTx).
 	CalculationRecordID string
 }
-
-// taxOnFailure is what applyTax does when the provider cannot work out the
-// tax.
-type taxOnFailure int
-
-const (
-	// deferTax stores the invoice with its tax pending; the operator's next
-	// finalize calculates it again. Used for an operator's draft.
-	deferTax taxOnFailure = iota
-	// refuseTax returns the failure (taxRefusal), so the caller stores
-	// nothing. Used for a top-up, whose tax is always settled.
-	refuseTax
-)
 
 // displayTaxRate picks the rate to persist as invoice-level invoices.tax_rate.
 // When every taxed line shares one rate (the common single-jurisdiction case)
@@ -324,10 +294,9 @@ func domesticReverseCharge(status domain.CustomerTaxStatus, customerCountry, reg
 }
 
 // loadTaxSettings checks the tax wiring, puts the tenant on ctx and reads
-// the tenant's settings: the provider, the tax name and the failure policy.
-// Whether prices include tax is never read from them: a stored invoice's own
-// TaxInclusive decides its terms (computeAndPersistInvoiceTax), and a top-up
-// is always before tax (TaxTopup).
+// the tenant's settings: the provider and the tax name. Whether prices
+// include tax is never read from them: a stored invoice's own TaxInclusive
+// decides its terms (TaxInvoice), and a top-up is always before tax (TaxTopup).
 func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.Context, domain.TenantSettings, error) {
 	// Wiring is required, not optional. Tests that don't need tax
 	// must wire NoneProvider explicitly (e.NewResolver(nil) +
@@ -367,18 +336,15 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 // inclusive is whether these prices include tax: a stored invoice's own
 // TaxInclusive, or false for a top-up. The provider request and the net-sum
 // check read it, never ts.TaxInclusive. It serves an operator's invoice at
-// finalize (computeAndPersistInvoiceTax) and a top-up (TaxTopup).
+// finalize (TaxInvoice) and a top-up (TaxTopup).
 //
 // Flow:
 //  1. Load the customer billing profile.
 //  2. Resolve the Provider (NoneProvider / ManualProvider / StripeTaxProvider).
 //  3. Build a tax.Request from the line items, billing profile, and plan-level
 //     tax codes collected by the caller via InvoiceLineItem.TaxCode.
-//  4. Call Provider.Calculate. On a provider error, deferTax marks the tax
-//     pending (zero-tax lines and a classified reason), so the finalize is
-//     refused until a later finalize calculates it; refuseTax returns the
-//     error.
-//     Never silently charges zero tax (ADR-041).
+//  4. Call Provider.Calculate. When it fails, return the refusal (taxRefusal):
+//     the caller stores nothing, and never charges zero tax instead (ADR-041).
 //  5. Mutate line items in place with the per-line results. In inclusive
 //     mode the provider returns carved net amounts; the engine rewrites
 //     AmountCents to that net value so Subtotal - Discount + Tax == gross.
@@ -387,7 +353,7 @@ func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.
 //
 // A zero subtotal is taxed like any other: the provider is called and each
 // line it returns is stamped.
-func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusive bool, onFailure taxOnFailure, tenantID, invoiceID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
+func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusive bool, tenantID, invoiceID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
 	// Every taxed invoice passes here, so this is where its amounts are held
 	// to int64 cents: when the lines' sizes sum inside
 	// int64, no sum of them wraps, whatever the caller or the steps below
@@ -401,23 +367,17 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	}
 	app := TaxApplication{
 		SubtotalCents: subtotal,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
-		TaxInclusive:  inclusive,
+		TaxFacts:      domain.TaxFacts{TaxName: ts.TaxName},
 	}
-	app.TaxName = ts.TaxName
 
 	// The resolver fails loud (ADR-041): tax_provider=stripe_tax with no
 	// wired client, or an unrecognized provider string, returns an error
-	// rather than silently substituting manual/none. A Resolve error aborts
-	// invoice creation here — surfacing the misconfiguration instead of
-	// emitting a wrong-tax invoice.
+	// rather than silently substituting manual/none. The finalize or the
+	// top-up is refused with it, so no invoice has a wrong tax.
 	provider, err := e.taxProviders.Resolve(ctx, ts)
 	if err != nil {
-		if onFailure == refuseTax {
-			return TaxApplication{}, errs.Unavailable("tax_provider_not_configured",
-				"The tax provider in settings can't be used. Choose one that is set up, then try again.", err)
-		}
-		return TaxApplication{}, fmt.Errorf("resolve tax provider: %w", err)
+		return TaxApplication{}, errs.Unavailable("tax_provider_not_configured",
+			"The tax provider in settings can't be used. Choose one that is set up, then try again.", err)
 	}
 	app.TaxProvider = provider.Name()
 
@@ -429,6 +389,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			profile = bp
 			app.TaxCountry = bp.Country
 			app.TaxID = bp.TaxID
+			app.Buyer = bp
 		case errors.Is(err, errs.ErrNotFound):
 			// No billing profile: calculate tax with an empty profile.
 		default:
@@ -481,51 +442,8 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	}
 
 	res, err := provider.Calculate(ctx, req)
-	if err != nil && onFailure == refuseTax {
-		return TaxApplication{}, taxRefusal(err)
-	}
 	if err != nil {
-		// Defer the invoice's tax when the provider fails: zero the tax on
-		// every line and mark the tax pending. The provider returns an error
-		// rather than a guessed tax, so no invoice is charged a wrong tax. A
-		// pending invoice stays a draft and cannot be finalized while its tax
-		// is pending. The operator's next finalize calculates again.
-		slog.Warn("tax: provider calculation failed, deferring invoice",
-			"error", err, "tenant_id", tenantID, "provider", provider.Name())
-		for i := range lineItems {
-			lineItems[i].TaxRate = 0
-			lineItems[i].TaxAmountCents = 0
-			lineItems[i].TotalAmountCents = lineItems[i].AmountCents
-		}
-		app.TaxStatus = domain.InvoiceTaxPending
-		// Classify the provider error into a typed taxonomy so the
-		// dashboard banner and webhook consumers can branch on cause
-		// (fix the customer's data vs wait for the provider). The pending
-		// reason is the cleaned upstream message (Stripe Tax JSON
-		// envelope unwrapped) — preserved verbatim in tax_calculations
-		// for diagnostic depth.
-		app.TaxErrorCode = string(tax.Classify(err))
-		app.TaxPendingReason = errs.Clip(tax.CleanMessage(err.Error()), 500)
-		// Stamp tax_deferred_at with the instant bound on ctx (the request's,
-		// or the billing run's row's). The nil-clock branch serves unit tests
-		// that build an Engine without a Clock; production always wires one.
-		var deferredAt time.Time
-		if e.clock != nil {
-			deferredAt = e.clock.Now(ctx)
-		} else {
-			deferredAt = clock.Now(ctx)
-		}
-		app.TaxDeferredAt = &deferredAt
-		// Persist the failed attempt so operators can see why. Uses a nil
-		// result — the store's RecordFromResult handles that by marking the
-		// provider "none" with the marshaled request as audit material.
-		if e.taxCalcStore != nil {
-			if _, perr := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, nil); perr != nil {
-				slog.Warn("tax: failed to persist deferred tax_calculations row",
-					"error", perr, "tenant_id", tenantID)
-			}
-		}
-		return app, nil
+		return TaxApplication{}, taxRefusal(err)
 	}
 
 	app.TaxAmountCents = res.TotalTaxCents
@@ -609,18 +527,10 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	if e.taxCalcStore != nil {
 		recordID, err := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, res)
 		if err != nil {
-			// Fail when the result has a calculation id to commit, or when the
-			// caller refuses rather than defers (a top-up, which must stand
-			// with the calculation its tax came from). The expiry check
-			// (CheckTaxCalculationUsable) reads this row; with no row it
-			// passes, and a calculation too old is sent to Stripe to be refused.
-			// Otherwise a manual or none result's row is only a record, so a
-			// failed write is only logged.
-			if res.CalculationID != "" || onFailure == refuseTax {
-				return TaxApplication{}, fmt.Errorf("persist tax calculation %q: %w", res.CalculationID, err)
-			}
-			slog.Warn("tax: failed to persist tax_calculations row",
-				"error", err, "tenant_id", tenantID, "provider", provider.Name())
+			// Fail when the row cannot be written. CheckTaxCalculationUsable
+			// reads the calculation's expiry from it before the commit, and
+			// lets a calculation with no row through.
+			return TaxApplication{}, fmt.Errorf("persist tax calculation %q: %w", res.CalculationID, err)
 		}
 		app.CalculationRecordID = recordID
 	}
@@ -628,25 +538,43 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	return app, nil
 }
 
-// taxRefusal is applyTax's answer, in refuseTax mode, when the provider could
-// not work out the tax. The provider's own message names what it refused,
-// and the code is tax_ and its class (tax.Classify):
+// taxRefusal is what a finalize or a credit purchase answers when the provider
+// could not work out the tax, in the provider's own words. The code is tax_
+// and the failure's class (tax.Classify):
 //   - 422 when the provider refused the customer's details or where they
 //     are, so fixing the customer is the way on;
 //   - 503 otherwise (an outage, the provider's keys), so the same request
-//     can be sent again: the caller has stored nothing.
+//     can be sent again.
 func taxRefusal(err error) error {
 	class := tax.Classify(err)
-	msg := errs.Clip(tax.CleanMessage(err.Error()), 500)
+	code := "tax_" + string(class)
+	// The sentence around the provider's words adds the full stop.
+	msg := strings.TrimRight(errs.Clip(tax.CleanMessage(err.Error()), 500), ". ")
 	switch class {
 	case tax.ErrCodeCustomerDataInvalid:
 		return errs.Invalid("customer", "The tax provider can't tax this customer: "+msg+
-			". Fix the customer's billing details, then try again.").WithCode("tax_" + string(class))
+			". Fix the customer's billing details, then try again.").WithCode(code)
 	case tax.ErrCodeJurisdictionUnsupported:
 		return errs.Invalid("customer", "The tax provider can't tax this customer's location: "+msg+
-			". Add a tax registration for it in Stripe, or fix the customer's address, then try again.").WithCode("tax_" + string(class))
+			". Add a tax registration for it in Stripe, or fix the customer's address, then try again.").WithCode(code)
+	case tax.ErrCodeProviderAuth:
+		return errs.Unavailable(code, "The tax provider refused the account's key: "+msg+
+			". Update the Stripe key in Settings, then try again.", err)
+	case tax.ErrCodeProviderNotConfigured:
+		return errs.Unavailable(code, "Taxes are set to Stripe Tax, and Stripe is not connected in this mode. "+
+			"Connect it in Settings, or choose another tax provider, which changes both test and live, then try again.", err)
 	}
-	return errs.Unavailable("tax_"+string(class), "The tax provider could not work out the tax: "+msg+". Try again.", err)
+	return errs.Unavailable(code, "The tax provider could not work out the tax: "+msg+". Try again.", err)
+}
+
+// taxFailure turns an applyTax error into the API's answer. An error that
+// already has a status and a code is returned as it is. Any other becomes a
+// 503 tax_unavailable.
+func taxFailure(err error) error {
+	if _, ok := errors.AsType[*errs.DomainError](err); ok {
+		return err
+	}
+	return errs.Unavailable("tax_unavailable", "Could not work out the tax. Try again.", err)
 }
 
 // TaxTopup prices a top-up's one line before the top-up is stored. The
@@ -656,24 +584,18 @@ func taxRefusal(err error) error {
 // row to link to the new invoice.
 //
 // When the provider cannot work out the tax, it returns the provider's
-// refusal (taxRefusal: a 422 or a 503) and stores nothing. A top-up is never
-// stored with its tax unknown: the write that records a payment refuses an
-// invoice whose tax_status is not 'ok', so a customer who paid such a top-up
-// would get no credit. The constraint invoices_topup_tax_ok refuses one too.
-// Any other failure is a 503 unless it carries its own status, and the same
-// request can be sent again.
+// refusal (taxRefusal: a 422 or a 503) and stores nothing, so no top-up is
+// ever stored, or paid, with its tax unknown. Any other failure is a 503
+// unless it carries its own status, and the same request can be sent again.
 func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency string, line domain.InvoiceLineItem) (domain.TopupTax, error) {
 	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)
 	if err != nil {
 		return domain.TopupTax{}, errs.Unavailable("tax_unavailable", "Could not read the account's tax settings. Try again.", err)
 	}
 	lines := []domain.InvoiceLineItem{line}
-	app, err := e.applyTax(ctx, ts, false, refuseTax, tenantID, "", customerID, currency, line.AmountCents, lines)
+	app, err := e.applyTax(ctx, ts, false, tenantID, "", customerID, currency, line.AmountCents, lines)
 	if err != nil {
-		if _, ok := errors.AsType[*errs.DomainError](err); ok {
-			return domain.TopupTax{}, err
-		}
-		return domain.TopupTax{}, errs.Unavailable("tax_unavailable", "Could not work out the tax. Try again.", err)
+		return domain.TopupTax{}, taxFailure(err)
 	}
 	return domain.TopupTax{
 		Line:                lines[0],
@@ -683,96 +605,42 @@ func (e *Engine) TaxTopup(ctx context.Context, tenantID, customerID, currency st
 	}, nil
 }
 
-// ComputeTaxForInvoice computes (or recomputes) tax for a draft invoice and
-// writes it atomically, whatever its tax_status.
-//
-// The invoice service calls it at finalize for an invoice an operator made
-// (domain.Invoice.OperatorComposed: BillingReason "" or manual). An invoice
-// billing builds carries no tax (untaxedUsage). An operator's draft has no
-// tax until it is finalized, as in Stripe, which computes tax at finalize.
-// It reads every draft as an operator's: each line's amount is the price
-// entered (storedTaxBasis, keepEnteredAmounts).
-//
-// It runs on a fresh draft, whose tax_status is still the create-time
-// default ('ok'), and on a draft whose tax is pending after a finalize that
-// failed, so it checks only that the invoice is a draft.
-func (e *Engine) ComputeTaxForInvoice(ctx context.Context, tenantID, invoiceID string) (domain.Invoice, error) {
-	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if inv.Status != domain.InvoiceDraft {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"tax compute only valid on draft invoices (current: %s)", inv.Status))
-	}
-	return e.computeAndPersistInvoiceTax(ctx, tenantID, invoiceID, inv)
-}
-
 // errTotalBelowZero is the cause applyTax gives when the provider's answer
 // makes the total below zero.
 var errTotalBelowZero = errors.New("the total with tax is below zero")
 
-// computeAndPersistInvoiceTax recomputes tax on the invoice's current line
-// items and writes the decision atomically with UpdateTaxAtomic. inv is the
-// invoice ComputeTaxForInvoice loaded to check it is a draft, passed in to
-// save a second read.
+// TaxInvoice works out the tax of an operator's draft (inv, with its lines).
+// It saves the provider's answer in tax_calculations and changes nothing on
+// the invoice: the finalize that asked for it writes the tax in the
+// transaction that issues the invoice (invoice.PostgresStore.Finalize). A
+// draft carries no tax before that, as at Stripe.
 //
-// The calculation taxes the sum of the line prices (storedTaxBasis), not the
-// stored subtotal: with tax-inclusive prices that subtotal is the net after
-// an earlier calculation, and taxing it again would take the tax out twice.
+// The provider can take seconds, so this runs with no transaction open.
 //
-// The calculation runs on the caller's ctx. The write runs on a ctx the
-// caller cannot cancel, for commitBudget, or until the caller's run
-// (run.Limit) ends, if that is earlier. pgx commits on the transaction's ctx,
-// so an end while the commit is in flight can apply it and still return an
-// error. A caller canceled during the calculation writes
-// nothing (the ctx.Err check).
-func (e *Engine) computeAndPersistInvoiceTax(ctx context.Context, tenantID, invoiceID string, inv domain.Invoice) (domain.Invoice, error) {
-	items, err := e.invoices.ListLineItems(ctx, tenantID, invoiceID)
+// The tax is worked out from the line prices (storedTaxBasis) and in the terms
+// the invoice was priced in, not the tenant's setting now. A failure is the
+// provider's refusal (taxRefusal), or a 503.
+func (e *Engine) TaxInvoice(ctx context.Context, tenantID string, inv domain.Invoice, lines []domain.InvoiceLineItem) (domain.InvoiceTax, error) {
+	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)
 	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("list line items: %w", err)
+		return domain.InvoiceTax{}, taxFailure(err)
 	}
-
-	taxCtx, ts, err := e.loadTaxSettings(ctx, tenantID)
+	basis, subtotal, err := storedTaxBasis(inv, lines)
 	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
+		return domain.InvoiceTax{}, taxFailure(err)
 	}
-	// A stored invoice's tax is worked out in the terms it was priced in, not
-	// the tenant's setting now: a switch applies to invoices priced after it.
-	basis, subtotal, err := storedTaxBasis(inv, items)
+	app, err := e.applyTax(ctx, ts, inv.TaxInclusive, tenantID, inv.ID, inv.CustomerID, inv.Currency, subtotal, basis)
 	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
+		return domain.InvoiceTax{}, taxFailure(err)
 	}
-	taxApp, err := e.applyTax(taxCtx, ts, inv.TaxInclusive, deferTax, tenantID, invoiceID, inv.CustomerID, inv.Currency, subtotal, basis)
-	if err != nil {
-		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
-	}
-	keepEnteredAmounts(basis, items)
-
-	// Read the net subtotal/discount OFF the taxApp result. In tax-INCLUSIVE
-	// mode the calculation carves tax OUT of the line prices, so
-	// taxApp.SubtotalCents is the net and taxApp.TaxAmountCents is the
-	// portion already embedded in the prices — adding it onto the prices
-	// would double-count tax and overstate the total by ~one tax amount. In
-	// tax-EXCLUSIVE mode (the common case) taxApp.SubtotalCents passes
-	// through unchanged (== inv.SubtotalCents) and the discount is 0.
-	// Persisting the net subtotal/discount keeps subtotal − discount + tax
-	// == gross.
-	totalWithTax := taxApp.SubtotalCents - taxApp.DiscountCents + taxApp.TaxAmountCents
-
-	update := domain.InvoiceTaxUpdate{
-		SubtotalCents: taxApp.SubtotalCents,
-		DiscountCents: taxApp.DiscountCents,
-		// Copy every tax fact in one struct assignment (domain.TaxFacts), so
-		// none is dropped on the way to the row.
-		TaxFacts:         taxApp.TaxFacts,
-		TotalAmountCents: totalWithTax,
-	}
-
-	if err := ctx.Err(); err != nil {
-		return domain.Invoice{}, fmt.Errorf("recompute tax: %w", err)
-	}
-	writeCtx, cancel := run.Detach(ctx, commitBudget)
-	defer cancel()
-	return e.invoices.UpdateTaxAtomic(writeCtx, tenantID, invoiceID, update, basis)
+	keepEnteredAmounts(basis, lines)
+	return domain.InvoiceTax{
+		TaxFacts:      app.TaxFacts,
+		SubtotalCents: app.SubtotalCents,
+		DiscountCents: app.DiscountCents,
+		// applyTax checked that this sum fits and is not below zero.
+		TotalAmountCents: app.SubtotalCents - app.DiscountCents + app.TaxAmountCents,
+		Lines:            basis,
+		Buyer:            app.Buyer,
+	}, nil
 }

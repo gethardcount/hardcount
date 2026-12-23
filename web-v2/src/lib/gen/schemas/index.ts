@@ -207,8 +207,6 @@ export * from './invoiceStripeRefundList';
 export * from './invoiceStripeRefundOutcome';
 export * from './invoiceStripeRefundReviewReason';
 export * from './invoiceStripeRefundStatus';
-export * from './invoiceTaxErrorCode';
-export * from './invoiceTaxStatus';
 export * from './invoiceTimelineEvent';
 export * from './invoiceTimelineEventSource';
 export * from './invoiceTimelineEventStatus';

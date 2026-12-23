@@ -44,7 +44,6 @@ func goldenUsageInvoice() Invoice {
 		PaymentStatus:        PaymentPending,
 		Currency:             "USD",
 		SubtotalCents:        573,
-		TaxFacts:             TaxFacts{TaxStatus: InvoiceTaxOK},
 		TotalAmountCents:     573,
 		AmountDueCents:       573,
 		BillingPeriodStart:   goldenAt.Add(-30 * 24 * time.Hour),
@@ -87,7 +86,7 @@ func goldenTopup() Invoice {
 		SubtotalCents: 5000,
 		TaxFacts: TaxFacts{
 			TaxAmountCents: 412, TaxRate: 8.25, TaxName: "Sales tax",
-			TaxProvider: "manual", TaxStatus: InvoiceTaxOK,
+			TaxProvider: "manual",
 		},
 		TotalAmountCents:   5412,
 		AmountDueCents:     5412,

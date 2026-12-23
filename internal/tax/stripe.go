@@ -20,12 +20,12 @@ import (
 
 // stripeTaxOutcomes counts non-happy-path outcomes from StripeTaxProvider
 // by outcome class and reason. Operators alert on it to catch Stripe Tax
-// becoming unusable — the engine defers the invoice to tax_status=pending
-// and the operator finalizes it again once tax can be calculated.
+// becoming unusable: until it answers again, no invoice is finalized and no
+// credit is bought with tax.
 //
 // Labels:
 //
-//	outcome ∈ {deferred}            (post-ADR-041; legacy "fallback" cut 2026-05-30)
+//	outcome ∈ {refused}
 //	reason  ∈ {credentials_unreadable, no_client_for_mode, no_country, api_error}
 //
 // Happy-path calculations (successful Stripe Tax calls, exempt, reverse-charge)
@@ -35,7 +35,7 @@ var stripeTaxOutcomes *prometheus.CounterVec
 func init() {
 	stripeTaxOutcomes = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_tax_outcome_total",
-		Help: "Count of non-happy Stripe tax outcomes, by outcome (deferred) and reason.",
+		Help: "Count of non-happy Stripe tax outcomes, by outcome (refused) and reason.",
 	}, []string{"outcome", "reason"}))
 }
 
@@ -54,10 +54,9 @@ type StripeClientResolver interface {
 // expires_at, 90 days after it is made; transactions are permanent and show
 // up in Stripe's tax reporting).
 //
-// On any Stripe API error Calculate returns the error so the engine can
-// defer the invoice to tax_status=pending; the operator's next finalize
-// calculates again. The legacy "fallback to ManualProvider"
-// branch was cut 2026-05-30 per ADR-041 (it silently substituted zero tax
+// On any Stripe API error Calculate returns the error, and the finalize or
+// the credit purchase that asked is refused with it. The legacy
+// "fallback to ManualProvider" branch was cut 2026-05-30 per ADR-041 (it silently substituted zero tax
 // when no manual rate matched the jurisdiction, overriding operator intent).
 //
 // Multi-tenant: the Stripe client is resolved per ctx, so each tenant's
@@ -70,9 +69,8 @@ type StripeTaxProvider struct {
 
 // NewStripeTaxProvider wires a per-tenant Stripe client resolver. A nil
 // resolver, a tenant with no Stripe connected for the mode, or credentials
-// that cannot be read cause Calculate to defer the invoice — operator gets
-// an actionable signal via the invoice's Attention banner instead of a
-// silent zero-tax invoice.
+// that cannot be read make Calculate fail, so the finalize is refused with
+// the reason instead of issuing a silent zero-tax invoice.
 func NewStripeTaxProvider(clients StripeClientResolver) *StripeTaxProvider {
 	return &StripeTaxProvider{clients: clients}
 }
@@ -130,8 +128,8 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 
 	params := p.buildParams(req)
 
-	// Serialize the outbound params before the call so we can persist a
-	// faithful audit snapshot even on error. Stripe's SDK types marshal
+	// Serialize the outbound params before the call for the
+	// calculation's audit row. Stripe's SDK types marshal
 	// cleanly enough for the tax_calculations.request JSONB column.
 	reqRaw, _ := json.Marshal(params)
 
@@ -163,9 +161,8 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 }
 
 // handleFailure returns the error when Stripe Tax can't produce a real
-// calculation. The engine routes it into tax_status=pending, and the
-// operator's next finalize calculates again. Per ADR-041 (2026-05-30) this
-// is the only behavior — the legacy "fallback to ManualProvider" branch
+// calculation, and the finalize or purchase that asked is refused. Per
+// ADR-041 (2026-05-30) this is the only behavior — the legacy "fallback to ManualProvider" branch
 // was cut because it silently produced zero tax when no manual rate
 // matched the customer's jurisdiction, overriding the operator's
 // intent (charge SOME tax) with a wrong answer (charge zero).
@@ -173,11 +170,11 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 // tax_provider=manual at the tenant level; mixed Stripe+manual is no
 // longer expressible.
 func (p *StripeTaxProvider) handleFailure(ctx context.Context, live bool, reason string, failErr error) (*Result, error) {
-	slog.WarnContext(ctx, "stripe tax failed, deferring invoice for retry",
+	slog.WarnContext(ctx, "stripe tax failed, refusing the request",
 		"reason", reason, "error", failErr,
 		"livemode", live,
 	)
-	stripeTaxOutcomes.WithLabelValues("deferred", reason).Inc()
+	stripeTaxOutcomes.WithLabelValues("refused", reason).Inc()
 	return nil, failErr
 }
 

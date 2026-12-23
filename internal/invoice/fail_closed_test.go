@@ -31,7 +31,7 @@ func TestTaxReversal_CreditedTotalReadErrorFails(t *testing.T) {
 	store.invoices["inv_rev"] = domain.Invoice{
 		ID: "inv_rev", TenantID: "t1", CustomerID: "c",
 		Status:           domain.InvoiceVoided,
-		TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax", TaxStatus: domain.InvoiceTaxOK},
+		TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 		TaxTransactionID: "tx_1",
 		TotalAmountCents: 1000, AmountDueCents: 600,
 	}

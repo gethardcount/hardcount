@@ -229,24 +229,84 @@ WHERE status = 'uncollectible' AND tax_provider = 'stripe_tax'
   AND tax_amount_cents > 0 AND tax_reversed_at IS NOT NULL;
 ```
 
-### Usage drafts from before v0.13.0
+### Finalize works the tax out and issues the invoice in one step
 
-Finalize or void each usage invoice that is still a draft before you upgrade.
-After it, a draft no longer keeps a credit grant from expiring, blocks a refund
-of unused credit, or counts in `waiting_for_credit_cents` and the gate until you
-finalize it. No release since v0.13.0 makes such a draft.
+`POST /v1/invoices/{id}/finalize` now issues the invoice with its tax, or
+changes nothing. Before, a finalize that could not work the tax out saved the
+failure on the draft. This matters if your code calls the API or reads our
+webhook events or metrics.
 
-On v0.12.0 or earlier, Finalize charges the customer's saved card for what their
-credit does not cover. From v0.13.0 on, only credit pays a usage invoice.
+- **The refusal has the status a top-up's has.** It was `409` for every
+  cause. `tax_customer_data_invalid` and `tax_jurisdiction_unsupported` are
+  now `422`; `tax_provider_outage`, `tax_provider_auth`,
+  `tax_provider_not_configured` and `tax_unknown` are `503`. The codes are the
+  same. When Hardcount itself fails, the code is now `tax_unavailable`, `503`
+  ([what to do on each](ops/tax-calculation.md#when-tax-cannot-be-worked-out)).
+- **An invoice has no `tax_status`, `tax_pending_reason`, `tax_deferred_at` or
+  `tax_error_code`,** in the API and in webhook events. An issued invoice has
+  its tax; a draft you made does not yet.
+- **The tax notices are gone.** `attention.reason` is never
+  `tax_calculation_failed` or `tax_location_required`, `attention` has no
+  `param`, and the actions `edit_billing_profile`, `wait_provider`,
+  `rotate_api_key` and `review_registration` are never offered.
+- **`hardcount_tax_outcome_total` counts a failure as `outcome="refused"`;** it
+  was `deferred`. The log line is `stripe tax failed, refusing the request`.
+  Change alerts that read either.
+- **`hardcount-doctor` has no check `invoice_finalized_tax_coherence`.**
 
-Run this as the database owner to list the drafts. No rows means there is
-nothing to do:
+A draft of yours that was waiting for tax becomes an ordinary draft: finalize
+it once the cause is fixed. To list such drafts, with the cause, run the query
+in [A draft waiting for tax is no longer retried](#a-draft-waiting-for-tax-is-no-longer-retried)
+before you upgrade.
+
+### Migration 00326: usage drafts and invoices without their tax
+
+**The upgrade stops, changing nothing, while the database holds one of these:**
+
+- **a usage invoice that is still a draft.** Only a release before v0.13.0
+  made one. Finalize now issues only invoices an operator made;
+- **a finalized, paid or written-off invoice whose tax is pending.** Its total
+  lacks the tax. No release issues or pays one, so it is a row changed by
+  hand.
+
+Run this before you upgrade, in `psql` as the database owner. No rows means
+there is nothing to do:
 
 ```sql
 SET app.bypass_rls = 'on';
-SELECT tenant_id, livemode, id, invoice_number FROM invoices
-WHERE status = 'draft' AND billing_reason NOT IN ('manual', 'topup');
+SELECT tenant_id, livemode, id, invoice_number, status, tax_status,
+       total_amount_cents, currency
+FROM invoices
+WHERE (status = 'draft'
+       AND COALESCE(billing_reason, '') NOT IN ('', 'manual', 'topup'))
+   OR (status IN ('finalized', 'paid', 'uncollectible') AND tax_status = 'pending')
+ORDER BY tenant_id, invoice_number, id;
 ```
+
+**For each draft,** finalize or void it on the release you run now, before you
+upgrade. On v0.12.0 or earlier, Finalize charges the customer's saved card for
+what their credit does not cover. From v0.13.0 on, only credit pays a usage
+invoice.
+
+**For each issued invoice,** check its total. If it is what the customer
+should pay, accept it with this statement. Its amounts do not change. If the
+tax is missing and should have been charged, accept it too, and bill the tax
+on an invoice you make.
+
+```sql
+SET app.bypass_rls = 'on';
+UPDATE invoices SET tax_status = 'ok' WHERE id IN ('hc_inv_…');
+```
+
+**If the upgrade stopped here,** with `migration 00326 stops on these
+invoices`, this migration's file changed nothing and the ones before it stay
+applied. They dropped columns the release you came from reads, so that release
+does not run on this database.
+
+- For an issued invoice, run the statement above on this database and start
+  this release again.
+- For a draft, restore the backup you took before the upgrade and start the
+  release you came from. Finalize or void the draft there, then upgrade again.
 
 ### LiteLLM calls with a call ID over 249 characters
 
@@ -753,8 +813,8 @@ Hardcount no longer calculates a draft's failed tax again by itself. The
 draft waits until you finalize it: Finalize works the tax out again, and
 issues the invoice if that works.
 
-**Before or after you upgrade, run the query below** as the database owner.
-It lists the drafts waiting for tax:
+**On v0.15.0 or earlier, run the query below** as the database owner. Later
+releases do not have the columns it reads. It lists the drafts waiting for tax:
 
 ```sql
 SET app.bypass_rls = 'on';
@@ -816,8 +876,8 @@ again. Drop code that reads `retries_queued`.
 
 `POST /v1/invoices/{id}/finalize` on a draft whose tax cannot be calculated
 still answers `409`, now with a code that starts `tax_` in place of
-`invalid_state`; [Errors](api/errors.md#409-conflict) says what to do on
-each. Nothing to do before you upgrade. After it, change code that matched
+`invalid_state`; [Tax calculation](ops/tax-calculation.md#when-tax-cannot-be-worked-out)
+says what to do on each. Nothing to do before you upgrade. After it, change code that matched
 `invalid_state` for this refusal.
 
 ### A charge hold ends on its own

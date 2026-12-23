@@ -232,8 +232,7 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	created_at, updated_at,
 	tax_provider, tax_calculation_id, COALESCE(tax_transaction_id,''),
 	tax_reverse_charge, tax_exempt_reason,
-	tax_status, tax_deferred_at, tax_pending_reason,
-	COALESCE(tax_error_code,''), tax_next_retry_at,
+	tax_next_retry_at,
 	COALESCE(payment_card_brand,''), COALESCE(payment_card_last4,''),
 	COALESCE(public_token_encrypted,''), COALESCE(billing_reason,''),
 	tax_reversed_at,
@@ -510,69 +509,61 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 	return inv, nil
 }
 
-// OperatorFinalize is what Finalize needs to issue an operator's draft
-// (Invoice.OperatorComposed).
-type OperatorFinalize struct {
-	// IssuedAt and DueAt replace the dates the draft was made with: an
-	// operator's invoice is issued when it is finalized.
+// FinalizeInput is what Finalize writes on the draft it issues. An operator's
+// invoice is dated and taxed when it is finalized.
+type FinalizeInput struct {
 	IssuedAt, DueAt time.Time
+	// Tax is nil only where no tax calculation is wired: the invoice then
+	// keeps the amounts it has.
+	Tax *domain.InvoiceTax
 }
 
-// Finalize issues a draft in one transaction. It locks the row, flips the
-// invoice to finalized, queues it for collection when its payment is pending
-// (a flag already set stays set), copies its bill-to and seller
-// (stampIssuedPartiesTx), and runs onFinalized (the finalize audit row).
-// Last, finalizedTx refuses a tax that is not ok, gives the invoice its
-// hosted-page token and queues invoice.finalized. An error rolls all of it
-// back.
+// Finalize issues an operator's draft in one transaction: the status and
+// dates, the tax with its lines and totals, the copy of the buyer and seller
+// (stampIssuedPartiesTx), onFinalized (the finalize audit row), the hosted-page
+// token and invoice.finalized. It queues the invoice for collection when its
+// payment is pending. An error leaves the draft as it was.
 //
-// op is nil for a usage draft left from a release before v0.13.0, which keeps
-// the dates billing built it with. An operator's draft passes op.
-//
-// An unpaid top-up is refused: only its payment issues it
-// (payInvoice). The write names the one status a finalize may
-// come from, draft, because the caller read the status earlier.
-func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *OperatorFinalize, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
+// The UPDATE changes only a draft. The caller read the draft before the tax was
+// worked out, so another finalize or a void may have run since. The first to
+// get the row lock wins, and the other is refused.
+func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, in FinalizeInput, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	defer postgres.Rollback(tx)
 
-	var locked domain.Invoice
-	err = tx.QueryRowContext(ctx, `SELECT status, COALESCE(billing_reason, '') FROM invoices WHERE id = $1 FOR UPDATE`, id).
-		Scan(&locked.Status, &locked.BillingReason)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if locked.UnpaidTopup() {
-		return domain.Invoice{}, errTopupFinalize()
-	}
-	var issuedAt, dueAt any // NULL keeps the stored date
-	if op != nil {
-		issuedAt, dueAt = op.IssuedAt, op.DueAt
-	}
-
 	var inv domain.Invoice
 	err = tx.QueryRowContext(ctx, `
-		UPDATE invoices SET status = 'finalized', issued_at = COALESCE($1, issued_at),
-			due_at = COALESCE($2, due_at), updated_at = $3,
+		UPDATE invoices SET status = 'finalized', issued_at = $1, due_at = $2, updated_at = $3,
 			auto_charge_pending = (payment_status = 'pending' OR auto_charge_pending)
 		WHERE id = $4 AND status = 'draft'
 		RETURNING `+invCols,
-		issuedAt, dueAt, clock.Now(ctx), id,
+		in.IssuedAt, in.DueAt, clock.Now(ctx), id,
 	).Scan(s.scanInvDest(&inv)...)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"can only finalize draft invoices, current status: %s", locked.Status))
+	if errors.Is(err, sql.ErrNoRows) {
+		var status domain.InvoiceStatus
+		err = tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1`, id).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Invoice{}, errs.ErrNotFound
+		}
+		if err != nil {
+			return domain.Invoice{}, err
+		}
+		return domain.Invoice{}, errNotADraft(status)
 	}
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
+	var buyer *domain.CustomerBillingProfile
+	if in.Tax != nil {
+		buyer = &in.Tax.Buyer
+		if err := writeTaxTx(ctx, tx, id, *in.Tax); err != nil {
+			return domain.Invoice{}, err
+		}
+	}
+	if err := s.stampIssuedPartiesTx(ctx, tx, &inv, buyer); err != nil {
 		return domain.Invoice{}, err
 	}
 	if onFinalized != nil {
@@ -587,6 +578,40 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, op *O
 		return domain.Invoice{}, err
 	}
 	return inv, nil
+}
+
+// errNotADraft is the error Finalize gives for an invoice that is not a draft.
+func errNotADraft(status domain.InvoiceStatus) error {
+	return errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", status))
+}
+
+// writeTaxTx writes an invoice's tax on tx: each line's tax, and the invoice's
+// tax columns and totals. The caller holds the row lock.
+func writeTaxTx(ctx context.Context, tx *sql.Tx, invoiceID string, t domain.InvoiceTax) error {
+	for _, li := range t.Lines {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE invoice_line_items
+			SET amount_cents = $3, tax_rate = $4, tax_amount_cents = $5, total_amount_cents = $6,
+			    tax_jurisdiction = $7, tax_code = $8, tax_reason = $9
+			WHERE invoice_id = $1 AND id = $2`,
+			invoiceID, li.ID, li.AmountCents, li.TaxRate, li.TaxAmountCents, li.TotalAmountCents,
+			li.TaxJurisdiction, li.TaxCode, li.TaxabilityReason); err != nil {
+			return fmt.Errorf("write line tax: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE invoices SET
+			subtotal_cents = $2, discount_cents = $3, total_amount_cents = $4,
+			amount_due_cents = GREATEST($4 - amount_paid_cents - credits_applied_cents, 0),
+			tax_amount_cents = $5, tax_rate = $6, tax_name = $7, tax_country = $8, tax_id = $9,
+			tax_provider = $10, tax_calculation_id = $11, tax_reverse_charge = $12, tax_exempt_reason = $13
+		WHERE id = $1`,
+		invoiceID, t.SubtotalCents, t.DiscountCents, t.TotalAmountCents,
+		t.TaxAmountCents, t.TaxRate, t.TaxName, t.TaxCountry, t.TaxID,
+		t.TaxProvider, t.TaxCalculationID, t.TaxReverseCharge, t.TaxExemptReason); err != nil {
+		return fmt.Errorf("write invoice tax: %w", err)
+	}
+	return nil
 }
 
 // errTopupFinalize is the error Finalize gives for an unpaid top-up.
@@ -1033,21 +1058,12 @@ func (s *PostgresStore) payInvoice(ctx context.Context, tenantID, id string, p p
 //   - the invoice is finalized or uncollectible. An unpaid top-up is the one
 //     draft that may be paid: its amounts were decided when it was created,
 //     and its payment issues it. A voided invoice never is.
-//   - its tax is ok. With tax pending the total lacks the tax, and only a
-//     draft's tax can change, so it could never be added. Finalize refuses
-//     such a draft, so only a row changed by hand gets here.
 func payRefusal(inv domain.Invoice) error {
 	issued := inv.Status == domain.InvoiceFinalized || inv.Status == domain.InvoiceUncollectible
 	if !issued && !inv.UnpaidTopup() {
 		return errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid from status %q — finalize the invoice first (tax-pending invoices stay draft until tax resolves; voided invoices are terminal)",
+			"cannot mark invoice paid from status %q — finalize the invoice first (voided invoices are terminal)",
 			inv.Status,
-		))
-	}
-	if inv.TaxStatus != domain.InvoiceTaxOK {
-		return errs.InvalidState(fmt.Sprintf(
-			"cannot mark invoice paid with tax_status=%q: its tax was never calculated",
-			inv.TaxStatus,
 		))
 	}
 	return nil
@@ -1089,7 +1105,7 @@ func (s *PostgresStore) issueTopupTx(ctx context.Context, tx *sql.Tx, tenantID s
 	).Scan(s.scanInvDest(&inv)...); err != nil {
 		return fmt.Errorf("issue it: %w", err)
 	}
-	if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
+	if err := s.stampIssuedPartiesTx(ctx, tx, &inv, nil); err != nil {
 		return err
 	}
 	_, err = s.finalizedTx(ctx, tx, tenantID, inv)
@@ -1279,8 +1295,6 @@ func zeroDueRefusal(inv domain.Invoice) error {
 		return paymentInFlightRefusal(inv)
 	case inv.AmountDueCents != 0:
 		return errs.InvalidState("the invoice has " + domain.FormatMoneyMinor(inv.AmountDueCents, inv.Currency) + " due")
-	case inv.TaxStatus != domain.InvoiceTaxOK:
-		return errs.InvalidState(fmt.Sprintf("cannot mark invoice paid with tax_status=%q: its tax was never calculated", inv.TaxStatus))
 	}
 	return nil
 }
@@ -1452,114 +1466,6 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	return out, nil
 }
 
-// UpdateTaxAtomic re-stamps an invoice's tax decision at finalize. It locks
-// the invoice row and refuses unless the invoice is a draft. It rewrites each
-// line's amount and tax stamps and the invoice-level tax columns, and
-// recomputes total + amount_due. The engine passes the amount each line
-// keeps: the amount the operator entered. Returns errs.InvalidState when the
-// invoice is not a draft (caller surfaces 409), and errs.ErrNotFound when it
-// doesn't exist (caller surfaces 404).
-func (s *PostgresStore) UpdateTaxAtomic(
-	ctx context.Context, tenantID, invoiceID string,
-	update domain.InvoiceTaxUpdate, lineItems []domain.InvoiceLineItem,
-) (domain.Invoice, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	defer postgres.Rollback(tx)
-
-	var status domain.InvoiceStatus
-	err = tx.QueryRowContext(ctx, `SELECT status FROM invoices WHERE id = $1 FOR UPDATE`, invoiceID).Scan(&status)
-	if err == sql.ErrNoRows {
-		return domain.Invoice{}, errs.ErrNotFound
-	}
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	// Draft-only is the genuine data invariant: tax is mutable while an
-	// invoice is a draft and frozen once finalized. The FOR UPDATE lock above
-	// re-asserts it under concurrency. ComputeTaxForInvoice (finalize-time
-	// tax for an operator's invoice) runs on a fresh draft whose tax_status
-	// is still 'ok' too, so the store guards only what it must: draft.
-	if status != domain.InvoiceDraft {
-		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
-			"invoice tax is only mutable on draft invoices (current: %s)", status))
-	}
-
-	now := clock.Now(ctx)
-
-	for _, li := range lineItems {
-		if li.ID == "" {
-			continue
-		}
-		_, err = tx.ExecContext(ctx, `
-			UPDATE invoice_line_items
-			SET amount_cents = $9,
-			    tax_rate = $3,
-			    tax_amount_cents = $4,
-			    total_amount_cents = $5,
-			    tax_jurisdiction = $6,
-			    tax_code = $7,
-			    tax_reason = $8
-			WHERE invoice_id = $1 AND id = $2
-		`, invoiceID, li.ID, li.TaxRate, li.TaxAmountCents, li.TotalAmountCents,
-			li.TaxJurisdiction, li.TaxCode, li.TaxabilityReason, li.AmountCents)
-		if err != nil {
-			return domain.Invoice{}, fmt.Errorf("update line item tax stamp: %w", err)
-		}
-	}
-
-	var inv domain.Invoice
-	err = tx.QueryRowContext(ctx, `
-		UPDATE invoices SET
-			tax_amount_cents = $2,
-			tax_rate = $3,
-			tax_name = $4,
-			tax_country = $5,
-			tax_id = $6,
-			tax_provider = $7,
-			tax_calculation_id = $8,
-			tax_reverse_charge = $9,
-			tax_exempt_reason = $10,
-			tax_status = $11,
-			tax_deferred_at = $12,
-			tax_pending_reason = $13,
-			tax_error_code = $14,
-			total_amount_cents = $15,
-			subtotal_cents = $17,
-			discount_cents = $18,
-			amount_due_cents = GREATEST($15 - amount_paid_cents - credits_applied_cents, 0),
-			updated_at = $16
-		WHERE id = $1
-		RETURNING `+invCols,
-		invoiceID,
-		update.TaxAmountCents, update.TaxRate,
-		update.TaxName, update.TaxCountry, update.TaxID,
-		// tax_provider / tax_calculation_id are NOT NULL DEFAULT '' (the
-		// INSERT path binds them raw). NullableString would map the manual
-		// provider's empty calculation id to SQL NULL and trip the NOT NULL
-		// constraint, so bind raw here too.
-		update.TaxProvider,
-		update.TaxCalculationID,
-		update.TaxReverseCharge, update.TaxExemptReason,
-		string(update.TaxStatus), postgres.NullableTime(update.TaxDeferredAt),
-		update.TaxPendingReason, postgres.NullableString(update.TaxErrorCode),
-		update.TotalAmountCents, now,
-		// Net subtotal/discount from the tax application — carved out of the
-		// gross in tax-inclusive mode, pass-through (== stored header) in
-		// exclusive mode. Keeps subtotal − discount + tax == gross.
-		update.SubtotalCents, update.DiscountCents,
-	).Scan(s.scanInvDest(&inv)...)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Invoice{}, err
-	}
-	return inv, nil
-}
-
 // CreateNumberedAudited numbers an invoice and inserts it with its lines, on
 // one transaction it opens and commits. number runs first, on that
 // transaction, and its result becomes inv.InvoiceNumber. emit is the in-tx
@@ -1637,8 +1543,7 @@ func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, in
 
 // createWithLineItemsInTx is the shared body. The exported wrappers
 // differ only in tx ownership. Every invoice goes through it. bornFinalizedTx
-// refuses one inserted past draft whose tax is not ok, and queues
-// invoice.finalized for one inserted finalized.
+// queues invoice.finalized for one inserted finalized.
 func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	id := postgres.NewID("hc_inv")
 	// Canonical UPPERCASE ISO-4217 — normalize the header and every line so
@@ -1657,10 +1562,6 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		now = clock.Now(ctx)
 	}
 
-	taxStatus := inv.TaxStatus
-	if taxStatus == "" {
-		taxStatus = domain.InvoiceTaxOK
-	}
 	// A finalized invoice has a public token: its hosted page, which every
 	// customer-facing email links to. The store mints it in every write that
 	// makes an invoice finalized: here, for an invoice inserted finalized,
@@ -1685,10 +1586,10 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 			billing_period_start, billing_period_end, issued_at, due_at,
 			net_payment_term_days, memo, footer, metadata, created_at, updated_at,
 			tax_provider, tax_calculation_id, tax_reverse_charge, tax_exempt_reason,
-			tax_status, tax_deferred_at, tax_pending_reason, tax_error_code, billing_reason,
+			billing_reason,
 			public_token_encrypted, public_token_hash, paid_at, voided_at,
 			billing_timezone, auto_charge_pending, tax_inclusive, customer_started)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'{}',$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)
 		RETURNING `+invCols,
 		id, tenantID, inv.CustomerID, postgres.NullableString(inv.SubscriptionID), invoiceNumberArg(inv),
 		inv.Status, inv.PaymentStatus, inv.Currency,
@@ -1701,8 +1602,6 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 		inv.NetPaymentTermDays, postgres.NullableString(inv.Memo),
 		postgres.NullableString(inv.Footer), now,
 		inv.TaxProvider, inv.TaxCalculationID, inv.TaxReverseCharge, inv.TaxExemptReason,
-		string(taxStatus), postgres.NullableTime(inv.TaxDeferredAt), inv.TaxPendingReason,
-		postgres.NullableString(inv.TaxErrorCode),
 		postgres.NullableString(string(inv.BillingReason)),
 		postgres.NullableString(encToken), postgres.NullableString(tokenHash),
 		postgres.NullableTime(inv.PaidAt), postgres.NullableTime(inv.VoidedAt),
@@ -1720,7 +1619,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 	// Born issued (cycle close, cancel final):
 	// copy the parties in this same transaction (ADR-109).
 	if inv.Status != domain.InvoiceDraft {
-		if err := s.stampIssuedPartiesTx(ctx, tx, &inv); err != nil {
+		if err := s.stampIssuedPartiesTx(ctx, tx, &inv, nil); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
@@ -2605,8 +2504,8 @@ func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenan
 }
 
 // ListPendingTaxCommit finds finalized/paid/voided/uncollectible stripe_tax
-// invoices whose Stripe Tax calculation succeeded (tax_status=ok,
-// tax_calculation_id set) but whose tax_transaction_id never got persisted.
+// invoices whose tax Stripe Tax worked out (tax_calculation_id set) but whose
+// tax_transaction_id never got persisted.
 // Includes non-finalized terminals because the orphan can outlive 'finalized'
 // when finalize + auto-charge run synchronously (billOnePeriod) and flip the
 // invoice to 'paid' before the reconciler's first scan — the orphan state
@@ -2654,7 +2553,6 @@ func (s *PostgresStore) ListPendingTaxCommit(ctx context.Context, batch int, liv
 		  -- is status-agnostic + idempotent, so re-committing a paid/voided row
 		  -- is safe; the expiry predicate below bounds it to the calculation's life.
 		  AND i.status IN ('finalized', 'paid', 'voided', 'uncollectible')
-		  AND i.tax_status = 'ok'
 		  AND i.tax_provider = 'stripe_tax'
 		  AND COALESCE(i.tax_calculation_id, '') <> ''
 		  AND COALESCE(i.tax_transaction_id, '') = ''
@@ -2844,9 +2742,11 @@ func (s *PostgresStore) MarkTaxReversed(ctx context.Context, tenantID, id string
 // (ADR-109). Every write that issues an invoice calls it on its transaction,
 // so the copy and the status change commit together or not at all.
 //
-// The buyer tax ID is the invoice's own tax_id when set (the ID tax was
-// calculated with), otherwise the profile's. That keeps one buyer tax ID on
-// an issued document, from one place.
+// taxed is the billing profile the invoice's tax was worked out from at this
+// finalize. The invoice prints its address and tax ID, so an edit to the
+// profile during the finalize cannot put one address on an invoice taxed for
+// another. nil for an invoice whose tax was worked out earlier or that has
+// none: it prints its own tax_id when set, and the profile as it is now.
 //
 // The buyer's display name, email, legal name and tax ID are encrypted in the
 // copy, as they are on the customer and billing-profile rows; the scan
@@ -2860,7 +2760,7 @@ func (s *PostgresStore) MarkTaxReversed(ctx context.Context, tenantID, id string
 // The UPDATE returns the row, so inv (and every caller that renders from the
 // returned value instead of re-reading) carries the copy. A customer the
 // transaction cannot see fails the issue instead of writing an empty copy.
-func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, inv *domain.Invoice) error {
+func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, inv *domain.Invoice, taxed *domain.CustomerBillingProfile) error {
 	var billTo domain.DocumentBillTo
 	var supplier domain.DocumentSupplier
 	err := tx.QueryRowContext(ctx, domain.DocumentPartiesSQL, inv.CustomerID).
@@ -2874,7 +2774,11 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, in
 	if billTo, err = billTo.Open(s.enc); err != nil {
 		return fmt.Errorf("issue invoice %s: decrypt parties for the issued-document copy: %w", inv.ID, err)
 	}
-	if id := strings.TrimSpace(inv.TaxID); id != "" {
+	if taxed != nil {
+		billTo.AddressLine1, billTo.AddressLine2 = taxed.AddressLine1, taxed.AddressLine2
+		billTo.City, billTo.State, billTo.PostalCode, billTo.Country = taxed.City, taxed.State, taxed.PostalCode, taxed.Country
+		billTo.TaxID, billTo.TaxIDType = taxed.TaxID, taxed.TaxIDType
+	} else if id := strings.TrimSpace(inv.TaxID); id != "" {
 		billTo.TaxID = id
 	}
 	if billTo, err = billTo.Seal(s.enc); err != nil {
@@ -2920,8 +2824,7 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 		&inv.CreatedAt, &inv.UpdatedAt,
 		&inv.TaxProvider, &inv.TaxCalculationID, &inv.TaxTransactionID,
 		&inv.TaxReverseCharge, &inv.TaxExemptReason,
-		(*string)(&inv.TaxStatus), &inv.TaxDeferredAt, &inv.TaxPendingReason,
-		&inv.TaxErrorCode, &inv.TaxNextRetryAt,
+		&inv.TaxNextRetryAt,
 		&inv.PaymentCardBrand, &inv.PaymentCardLast4,
 		decryptScanner{enc: s.enc, dst: &inv.PublicToken}, (*string)(&inv.BillingReason),
 		&inv.TaxReversedAt,

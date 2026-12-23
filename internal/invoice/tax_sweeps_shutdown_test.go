@@ -60,7 +60,7 @@ func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			for _, id := range []string{"inv_1", "inv_2"} {
 				mem.invoices[id] = domain.Invoice{
 					ID: id, TenantID: "t1", Status: domain.InvoiceFinalized,
-					TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
+					TaxFacts: domain.TaxFacts{TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
 				}
 			}
 			svc := NewService(mem, nil, newMemNumberer())
@@ -74,7 +74,7 @@ func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 			for _, id := range []string{"inv_1", "inv_2"} {
 				mem.invoices[id] = domain.Invoice{
 					ID: id, TenantID: "t1", Status: domain.InvoiceVoided,
-					TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+					TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 					TaxTransactionID: "tx_" + id, TotalAmountCents: 1000, AmountDueCents: 1000,
 				}
 			}
@@ -163,7 +163,7 @@ func TestRetryPendingTaxReversal_AnsweredAtTheEnd_IsStamped(t *testing.T) {
 		mem := newMemStore()
 		mem.invoices["inv_1"] = domain.Invoice{
 			ID: "inv_1", TenantID: "t1", Status: domain.InvoiceVoided,
-			TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+			TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 			TaxTransactionID: "tx_1", TotalAmountCents: 1000, AmountDueCents: 1000,
 		}
 		store := &liveStamps{memStore: mem}
@@ -190,7 +190,7 @@ func TestTaxSweeps_HangingRow_TheNextIsWorked(t *testing.T) {
 		{"tax_commit", func(id string) domain.Invoice {
 			return domain.Invoice{
 				ID: id, TenantID: "t1", Status: domain.InvoiceFinalized,
-				TaxFacts: domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
+				TaxFacts: domain.TaxFacts{TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
 			}
 		}, func(svc *Service, _ *memStore) (int, []error) {
 			svc.SetTaxCommitter(&hangingFirst{})
@@ -199,7 +199,7 @@ func TestTaxSweeps_HangingRow_TheNextIsWorked(t *testing.T) {
 		{"tax_reversal", func(id string) domain.Invoice {
 			return domain.Invoice{
 				ID: id, TenantID: "t1", Status: domain.InvoiceVoided,
-				TaxFacts:         domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK, TaxProvider: "stripe_tax"},
+				TaxFacts:         domain.TaxFacts{TaxProvider: "stripe_tax"},
 				TaxTransactionID: "tx_" + id, TotalAmountCents: 1000, AmountDueCents: 1000,
 			}
 		}, func(svc *Service, _ *memStore) (int, []error) {

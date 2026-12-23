@@ -137,7 +137,7 @@ func TestFinalize_ZonedDraft_DueInItsOwnZone_WithoutReadingSettings(t *testing.T
 // countingTaxes counts the tax computations a finalize asks for.
 type countingTaxes struct{ computed int }
 
-func (c *countingTaxes) ComputeTaxForInvoice(context.Context, string, string) (domain.Invoice, error) {
+func (c *countingTaxes) TaxInvoice(context.Context, string, domain.Invoice, []domain.InvoiceLineItem) (domain.InvoiceTax, error) {
 	c.computed++
-	return domain.Invoice{}, errors.New("tax computed before the zone was resolved")
+	return domain.InvoiceTax{}, errors.New("tax computed before the zone was resolved")
 }

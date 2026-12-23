@@ -1,11 +1,9 @@
 package domain
 
-import "time"
-
-// TaxFacts is the 13-field bundle that one tax calculation produces. Every
+// TaxFacts is the bundle that one tax calculation produces. Every
 // invoice writer must carry these facts unchanged from the engine's
 // applyTax onto the invoice row. The struct is embedded in domain.Invoice,
-// billing.TaxApplication and domain.InvoiceTaxUpdate. It is untagged, so its
+// billing.TaxApplication and domain.InvoiceTax. It is untagged, so its
 // fields appear as top-level JSON keys of each embedding struct. The wire
 // shape is the same as if each field were declared there. Each copy is one
 // struct assignment that the compiler checks.
@@ -13,9 +11,7 @@ import "time"
 // One shared type keeps any writer from dropping a tax fact, which a
 // field-by-field copy into a mirror type can do. A dropped provider record
 // leaves tax charged but never reported upstream. A dropped reverse-charge or
-// exemption fact loses the legend on the invoice. A dropped TaxErrorCode
-// leaves a deferred invoice with an empty tax_error_code, so its notice and
-// the finalize's refusal cannot name the cause. To add a tax field, add it
+// exemption fact loses the legend on the invoice. To add a tax field, add it
 // here, and every embedder carries it.
 //
 // TaxTransactionID, TaxNextRetryAt and TaxInclusive are left out on purpose.
@@ -39,17 +35,4 @@ type TaxFacts struct {
 	TaxCalculationID string `json:"tax_calculation_id,omitempty"`
 	TaxReverseCharge bool   `json:"tax_reverse_charge,omitempty"`
 	TaxExemptReason  string `json:"tax_exempt_reason,omitempty"`
-	// TaxStatus gates finalize: only invoices with TaxStatus=ok can be
-	// finalized. A pending invoice's last calculation failed: it waits until
-	// someone finalizes it again, which works the tax out first.
-	TaxStatus        InvoiceTaxStatus `json:"tax_status,omitempty"`
-	TaxDeferredAt    *time.Time       `json:"tax_deferred_at,omitempty"`
-	TaxPendingReason string           `json:"tax_pending_reason,omitempty"`
-	// TaxErrorCode is the typed classification of TaxPendingReason: one of
-	// customer_data_invalid, jurisdiction_unsupported, provider_outage,
-	// provider_auth, provider_not_configured or unknown. The invoice's notice
-	// and a refused finalize (code tax_<code>) name the cause by it, and
-	// webhook consumers can route alerts by it. It is empty for invoices
-	// deferred before this column existed (migration 0067).
-	TaxErrorCode string `json:"tax_error_code,omitempty"`
 }

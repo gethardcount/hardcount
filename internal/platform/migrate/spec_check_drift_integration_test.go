@@ -58,8 +58,6 @@ func TestSpecEnumsMatchColumnChecks(t *testing.T) {
 	for _, c := range []struct{ constraint, schema, prop string }{
 		{"subscriptions_status_check", "Subscription", "status"},
 		{"plans_status_check", "Plan", "status"},
-		{"invoices_tax_status_check", "Invoice", "tax_status"},
-		{"invoices_tax_error_code_check", "Invoice", "tax_error_code"},
 		{"invoice_line_items_line_type_check", "InvoiceLineType", ""},
 		{"api_keys_key_type_check", "APIKey", "key_type"},
 		{"audit_log_actor_type_check", "AuditLogEntry", "actor_type"},

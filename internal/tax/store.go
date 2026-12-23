@@ -180,14 +180,6 @@ func (s *PostgresStore) LookupCalculationUsableUntil(ctx context.Context, tenant
 // for providers without raw bytes (manual, none) so the audit row is still
 // useful.
 func RecordFromResult(tenantID, invoiceID string, req Request, res *Result) CalculationRecord {
-	if res == nil {
-		return CalculationRecord{
-			TenantID: tenantID, InvoiceID: invoiceID,
-			Provider: "none",
-			Request:  marshalJSON(req),
-			Response: []byte(`{}`),
-		}
-	}
 	reqRaw := res.RequestRaw
 	if len(reqRaw) == 0 {
 		reqRaw = marshalJSON(req)

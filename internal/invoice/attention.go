@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/tax"
 )
 
 // attentionContext carries the facts the classifier needs that are not on
@@ -32,12 +31,9 @@ type attentionContext struct {
 	CustomerHasEmail bool
 
 	// StripeConnected reports whether the invoice's tenant has Stripe
-	// credentials connected for this invoice's mode (livemode). A tax notice
-	// on provider_not_configured reads it: it asks the operator to connect
-	// Stripe only while Stripe is not connected, since the invoice's code
-	// stays until its tax is calculated again.
+	// credentials connected for this invoice's mode (livemode).
 	//
-	// Three more notices read it (ADR-060 amendment 2026-10-30). Without
+	// Three notices read it (ADR-060 amendment 2026-10-30). Without
 	// Stripe:
 	//   - no payment method: no card can be added online;
 	//   - unpaid top-up: its payment page can't take a card, so the notice
@@ -175,7 +171,7 @@ type attentionContext struct {
 //  5. a chargeback open on a top-up's payment;
 //  6. a flagged refund made in Stripe on any other invoice;
 //  7. nothing more on a paid, voided or written-off invoice; on the others,
-//     the payment and tax states in the switch at the end.
+//     the payment states in the switch at the end.
 //
 // Steps 1 to 6 pierce the paid-invoice early return: anomalies, disputes and
 // refunds land on paid invoices.
@@ -237,8 +233,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyTopupOfferExpired(inv)
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
-	case inv.TaxStatus == domain.InvoiceTaxPending:
-		return classifyTaxAttention(inv, atc)
 	case inv.PaymentStatus == domain.PaymentUnknown:
 		return classifyPaymentUnconfirmed(inv)
 	// Before every pending state that offers a card: no card is charged for
@@ -261,93 +255,6 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return classifyPaymentScheduled(inv, atc)
 	}
 	return nil
-}
-
-// classifyTaxAttention branches on the typed tax_error_code persisted
-// by internal/tax.Classify. Sub-cases differ in three dimensions:
-// Reason (location-vs-generic), action verbs, and `param` pointer. The
-// open `code` carries the full granularity (one per error_code value).
-//
-// Provenance routing per typed code (ADR-025):
-//   - provider_not_configured: pre-flight failure, we never called the
-//     provider. tax_pending_reason holds Hardcount's own string ("no client
-//     configured for livemode=…"). Both Detail and ProviderResponse
-//     stay empty — the headline + code + Connect Stripe action are the
-//     whole UI; surfacing the internal string under "Provider response"
-//     would mislead operators into thinking we got a 4xx from Stripe.
-//   - provider_auth / provider_outage / customer_data_invalid /
-//     jurisdiction_unsupported: we made the call and got a response.
-//     tax_pending_reason holds the upstream payload (Stripe Tax JSON
-//     envelope, prefixed with "stripe_tax: "). Goes into
-//     ProviderResponse.
-//   - unknown: routes to ProviderResponse — the safer slot for
-//     unclassified content. If it turns out to be Hardcount-internal, we'd
-//     just be mis-labelling it as a provider response, which is the
-//     same as today's behaviour for known cases.
-func classifyTaxAttention(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	errorCode := inv.TaxErrorCode
-	if errorCode == "" {
-		errorCode = "unknown"
-	}
-
-	// Nothing works a waiting draft's tax out by itself: the operator
-	// finalizes it, and Finalize calculates the tax again. So every tax
-	// notice is critical.
-	att := &domain.Attention{
-		Severity: domain.AttentionSeverityCritical,
-		Since:    inv.TaxDeferredAt,
-		Code:     "tax." + errorCode,
-	}
-	// provider_not_configured is the only tax code that's pre-flight
-	// (no API call). Every other code reflects something the provider
-	// actually returned. Route accordingly.
-	if errorCode != "provider_not_configured" && inv.TaxPendingReason != "" {
-		att.ProviderResponse = inv.TaxPendingReason
-	}
-
-	switch tax.ErrorCode(errorCode) {
-	case tax.ErrCodeCustomerDataInvalid:
-		att.Reason = domain.AttentionReasonTaxLocationRequired
-		att.Message = "Tax can't be calculated because the customer's address or tax ID is missing or invalid, so fix it, then finalize."
-		att.Param = "customer.address.postal_code"
-		att.Actions = []domain.AttentionActionItem{
-			{Code: domain.AttentionActionEditBillingProfile, Label: "Edit billing profile"},
-		}
-	case tax.ErrCodeJurisdictionUnsupported:
-		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "The tax provider can't calculate tax for this customer's region, so register for tax there with the provider, then finalize."
-		att.Actions = []domain.AttentionActionItem{
-			{Code: domain.AttentionActionReviewRegistration, Label: "Review tax registration"},
-		}
-	case tax.ErrCodeProviderOutage:
-		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "The tax provider couldn't be reached, so finalize again once it's back."
-		att.Actions = []domain.AttentionActionItem{
-			{Code: domain.AttentionActionWaitProvider, Label: "Check provider status"},
-		}
-	case tax.ErrCodeProviderAuth:
-		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "The tax provider rejected the API key, so update the key in Settings, then finalize."
-		att.Actions = []domain.AttentionActionItem{
-			{Code: domain.AttentionActionRotateAPIKey, Label: "Rotate API key"},
-		}
-	case tax.ErrCodeProviderNotConfigured:
-		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		// Pick the message by whether Stripe is connected now: the code
-		// stays until the tax is calculated again, after Stripe is connected.
-		if atc.StripeConnected {
-			att.Message = "Stripe is connected now, so finalize to calculate tax."
-		} else {
-			att.Message = "Stripe isn't connected in this mode, so connect Stripe, or choose another tax provider in Settings, which changes both live and test; then finalize."
-			att.Actions = []domain.AttentionActionItem{
-				{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"},
-			}
-		}
-	default:
-		att.Reason = domain.AttentionReasonTaxCalculationFailed
-		att.Message = "Tax calculation failed for an unknown reason, so finalize again to calculate it."
-	}
-	return att
 }
 
 func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.Attention {

@@ -18,7 +18,7 @@ import type { AttentionSeverity } from './attentionSeverity';
 /**
  * Why an invoice needs your attention now, and what to do about it.
  * Hardcount works it out each time the invoice is read, from the
- * invoice's tax and payment state and related facts (the customer's
+ * invoice's payment state and related facts (the customer's
  * card, disputes, refunds made in Stripe); it is never stored. The invoice
  * leaves it out when nothing needs attention. `GET /v1/invoices`,
  * `GET /v1/invoices/{id}` and the finalize and rotate-public-token
@@ -45,17 +45,10 @@ export interface Attention {
   actions?: AttentionActionItem[];
   /**
      * Open, dotted code naming the exact cause, for example
-     * `tax.customer_data_invalid` or `payment.declined`. New codes can
+     * `payment.declined`. New codes can
      * appear in any release, as with Stripe's error codes.
      */
   code?: string;
-  /**
-     * Dotted path to the field to edit to fix the cause. Today only
-     * `tax_location_required` sets it, always to
-     * `customer.address.postal_code`, even when the tax ID is what is
-     * wrong. Absent otherwise.
-     */
-  param?: string;
   /**
      * Hardcount's own explanation behind `message`: why the state
      * holds, what Hardcount does on its own, and ids support may ask
@@ -66,16 +59,14 @@ export interface Attention {
      */
   detail?: string;
   /**
-     * The provider's response as Hardcount recorded it: the Stripe Tax
-     * error (cleaned of its JSON envelope and cut to 500 bytes),
-     * or the invoice's `last_payment_error`. Absent when Hardcount did
+     * The provider's response as Hardcount recorded it: the invoice's
+     * `last_payment_error`. Absent when Hardcount did
      * not call the provider or recorded no response.
      */
   provider_response?: string;
   /**
-     * When the condition started, so you can sort by age. For a tax
-     * reason it is when tax was deferred, for `dispute_lost` when the
-     * dispute closed, for `dispute_open` when Stripe opened it, and for
+     * When the condition started, so you can sort by age. For
+     * `dispute_lost` it is when the dispute closed, for `dispute_open` when Stripe opened it, and for
      * `refunded_in_stripe` when the refund was
      * made. Otherwise it is when the invoice last changed. Absent when
      * it is not known.

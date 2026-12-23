@@ -15,16 +15,9 @@
 /**
  * A recommended next step, as a closed code. Each code maps to an API
  * route or a dashboard page.
- * - `edit_billing_profile`: fix the customer's billing address or tax
- *   ID.
  * - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
- * - `wait_provider`: the tax provider could not be reached; finalize
- *   again once it is back.
- * - `rotate_api_key`: replace the Stripe key under Settings.
  * - `reconcile_payment`: open the payment in Stripe and refund or
  *   correct it there. Offered on `payment_anomaly`.
- * - `review_registration`: check your tax registrations with the tax
- *   provider.
  * - `send_reminder`: email the customer the invoice with its payment
  *   link (`POST /v1/invoices/{id}/send`).
  * - `add_payment_method`: add a card for the customer.
@@ -46,12 +39,8 @@ export type AttentionAction = typeof AttentionAction[keyof typeof AttentionActio
 
 
 export const AttentionAction = {
-  edit_billing_profile: 'edit_billing_profile',
   retry_payment: 'retry_payment',
-  wait_provider: 'wait_provider',
-  rotate_api_key: 'rotate_api_key',
   reconcile_payment: 'reconcile_payment',
-  review_registration: 'review_registration',
   charge_now: 'charge_now',
   send_reminder: 'send_reminder',
   add_payment_method: 'add_payment_method',

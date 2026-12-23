@@ -268,8 +268,8 @@ function ProjectionBreakdown({ preview }: { preview: InvoicePreview }) {
 }
 
 // How many of the subscription's newest invoices "Last invoice" looks through
-// for one that is not a draft. A subscription's invoice is a draft only if an
-// earlier release left it one.
+// for one that is not a draft. Only a one-off invoice an operator put on the
+// subscription, which v0.15.0 still let them do, can be a draft.
 const LAST_INVOICE_SCAN = 10
 
 function LastInvoiceLine({ invoice, effectiveNow }: { invoice: Invoice; effectiveNow: EffectiveNow | undefined }) {

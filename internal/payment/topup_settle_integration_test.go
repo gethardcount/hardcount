@@ -388,8 +388,8 @@ func TestTopup_TaxProviderSwitchedAfterCreate_PaymentStillIssuesAndGrants(t *tes
 		t.Fatalf("payment: %v", err)
 	}
 	got := r.get(t, draft.ID)
-	if got.Status != domain.InvoicePaid || got.TaxAmountCents != 0 || got.TaxCalculationID != "" || got.TaxStatus != domain.InvoiceTaxOK {
-		t.Errorf("after payment: %s tax %d calc %q status %s, want paid with the tax decided at create", got.Status, got.TaxAmountCents, got.TaxCalculationID, got.TaxStatus)
+	if got.Status != domain.InvoicePaid || got.TaxAmountCents != 0 || got.TaxCalculationID != "" {
+		t.Errorf("after payment: %s tax %d calc %q, want paid with the tax decided at create", got.Status, got.TaxAmountCents, got.TaxCalculationID)
 	}
 	if n := len(r.grants(t, draft.ID)); n != 1 {
 		t.Errorf("grants = %d, want 1", n)

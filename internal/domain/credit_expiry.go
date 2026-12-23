@@ -54,9 +54,6 @@ func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 // in one transaction. So a sweep that reads this expression once, with no
 // lock, never retires a grant that an owed close still needs.
 //
-// A usage draft holds nothing. Only a release before v0.13.0 made one.
-// Finalize queues it, and it counts from then on.
-//
 // A cancel's final invoice has a gap before it is written. The cancel prices
 // with no transaction open, and case (i) does not hold a grant that expires
 // before the period end. A sweep between the cancel's instant and its commit

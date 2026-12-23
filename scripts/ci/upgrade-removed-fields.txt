@@ -31,3 +31,11 @@ invoice test_clock_id
 invoice source_plan_changed_at
 invoice source_subscription_item_id
 invoice source_change_type
+
+# Whether the invoice's tax was worked out, and why not. Finalize works the tax
+# out and issues the invoice in one transaction, so no issued invoice lacks its
+# tax; 00326 stops on one that does. The tax amounts are compared as before.
+invoice tax_status
+invoice tax_deferred_at
+invoice tax_pending_reason
+invoice tax_error_code

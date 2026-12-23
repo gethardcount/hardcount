@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/stripe/stripe-go/v82"
+
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // An invoice with more lines than the expanded line_items page carries comes

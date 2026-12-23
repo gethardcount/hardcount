@@ -561,7 +561,7 @@ func TestCreditReturn_PastExpiryExpiresAtOnce(t *testing.T) {
 		// A period invoice issued before the grant expired, still queued: its
 		// collection may draw on the grant, so the sweep holds it.
 		seedPeriodInvoice(t, r.ctx, r.invoices, r.tenantID, cust, "", domain.BillingReasonSubscriptionCycle,
-			domain.InvoiceFinalized, domain.InvoiceTaxOK, expiredAt.Add(-time.Hour))
+			domain.InvoiceFinalized, expiredAt.Add(-time.Hour))
 
 		res := r.void(r.ctx, cust, inv)
 
@@ -857,7 +857,7 @@ func TestCreditReturn_VoidedInvoiceDoesNotHoldItsGrant(t *testing.T) {
 	// A finalized period invoice, queued for collection (auto_charge_pending),
 	// issued before the grant expires: it draws the grant as of its issue.
 	inv := seedPeriodInvoice(t, r.ctx, r.invoices, r.tenantID, cust, "", domain.BillingReasonSubscriptionCycle,
-		domain.InvoiceFinalized, domain.InvoiceTaxOK, issued)
+		domain.InvoiceFinalized, issued)
 	r.apply(cust, inv.ID, 3000)
 	r.backdate(g, time.Now().UTC().Add(-time.Hour)) // after the issue, before now
 

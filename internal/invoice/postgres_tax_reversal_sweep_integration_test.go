@@ -32,7 +32,7 @@ func TestListPendingTaxReversal_FindsOrphanAndSelfClears(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE invoices
 		   SET status = 'voided', voided_at = now(),
-		       tax_provider = 'stripe_tax', tax_status = 'ok',
+		       tax_provider = 'stripe_tax',
 		       tax_transaction_id = 'tx_seed',
 		       total_amount_cents = 1000, amount_due_cents = 1000,
 		       updated_at = now()
@@ -97,7 +97,7 @@ func TestListPendingTaxReversal_IncludesOneOff(t *testing.T) {
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE invoices SET subscription_id=NULL, status='voided', voided_at=now(),
-		       tax_provider='stripe_tax', tax_status='ok', tax_transaction_id='tx_oneoff',
+		       tax_provider='stripe_tax', tax_transaction_id='tx_oneoff',
 		       total_amount_cents=1000, amount_due_cents=1000, updated_at=now()
 		 WHERE id=$1`, oneOffID); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -151,7 +151,7 @@ func TestListPendingTaxReversal_AgedOrphanIsNotStranded(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE invoices
 		   SET status = 'voided', voided_at = now() - interval '40 days',
-		       tax_provider = 'stripe_tax', tax_status = 'ok',
+		       tax_provider = 'stripe_tax',
 		       tax_transaction_id = 'tx_aged',
 		       total_amount_cents = 4669, amount_due_cents = 4669,
 		       tax_reversed_at = NULL,
@@ -162,7 +162,7 @@ func TestListPendingTaxReversal_AgedOrphanIsNotStranded(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE invoices
 		   SET status = 'voided', voided_at = now() - interval '40 days',
-		       tax_provider = 'stripe_tax', tax_status = 'ok',
+		       tax_provider = 'stripe_tax',
 		       tax_transaction_id = 'tx_aged_done',
 		       total_amount_cents = 4669, amount_due_cents = 4669,
 		       tax_reversed_at = now() - interval '40 days',

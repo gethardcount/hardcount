@@ -86,7 +86,6 @@ Under Stripe Tax, `tax_transaction_id` can be recorded after this event;
       "tax_amount_cents": 0,
       "tax_inclusive": false,
       "tax_rate": 0,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 573,
       "updated_at": "2026-10-01T12:00:00Z"
@@ -146,7 +145,6 @@ the rest.
       "tax_amount_cents": 0,
       "tax_inclusive": false,
       "tax_rate": 0,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 573,
       "updated_at": "2026-10-01T12:00:00Z"
@@ -208,7 +206,6 @@ earlier; or `draft` for a top-up, which the payment numbered and issued.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -269,7 +266,6 @@ its invoice has `customer_started: true`.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z",
@@ -353,7 +349,6 @@ and its `invoice.paid`; `GET /v1/invoices/{id}` shows them.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -410,7 +405,6 @@ it, because the customer saw it there and can try again.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -481,7 +475,6 @@ recorded none, such as when the invoice was paid outside Hardcount
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -551,7 +544,6 @@ saved with the payment, so this invoice, and the invoice in that payment's
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -613,7 +605,6 @@ or none.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:00:00Z"
@@ -671,7 +662,6 @@ charge, an earlier one, or none.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z",
@@ -758,7 +748,6 @@ and how to turn on Stripe's dispute events:
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -846,7 +835,6 @@ payment's credit notes already return all of it.
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"
@@ -935,7 +923,6 @@ send no event. Hardcount hears of a refund made in Stripe only with
       "tax_name": "Sales tax",
       "tax_provider": "manual",
       "tax_rate": 8.25,
-      "tax_status": "ok",
       "tenant_id": "hc_ten_golden",
       "total_amount_cents": 5412,
       "updated_at": "2026-10-01T12:01:00Z"

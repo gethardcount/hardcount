@@ -107,9 +107,6 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 	if finalized.Status != domain.InvoiceFinalized {
 		t.Fatalf("status after finalize: got %s, want finalized", finalized.Status)
 	}
-	if finalized.TaxStatus != domain.InvoiceTaxOK {
-		t.Fatalf("tax_status after finalize: got %s, want ok", finalized.TaxStatus)
-	}
 	if finalized.TaxProvider != "manual" {
 		t.Errorf("tax_provider: got %q, want manual", finalized.TaxProvider)
 	}
@@ -146,7 +143,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 // finalize fix. In tax-inclusive mode the operator enters a GROSS amount and
 // the provider carves tax OUT of it, so the invoice total must equal the
 // gross the operator entered — NOT gross + tax. Pre-fix
-// computeAndPersistInvoiceTax computed the total from the stored (gross)
+// finalize computed the total from the stored (gross)
 // header subtotal and added the carved tax back on top, double-counting and
 // overstating the total by ~one tax amount (here $136 instead of $118). The
 // fix reads the net subtotal/discount off the tax application (mirroring the

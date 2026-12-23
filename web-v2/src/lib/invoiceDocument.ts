@@ -7,8 +7,8 @@
 //   (Hardcount's old name).
 //   Now an unset name shows nothing on the document and the page says the
 //   seller details are missing, with a link to Settings.
-// - A draft is not issued. Its issue (and, for a composed invoice, due) date
-//   is set when it is finalized, so the page says "Draft — not issued"
+// - A draft is not issued. Its issue and due dates are
+//   set when it is finalized, so the page says "Draft — not issued"
 //   instead of a date the customer will never see. A draft voided before
 //   it was issued says "Never issued", for the same reason.
 import { formatInvoiceDate } from './dates'
@@ -111,12 +111,8 @@ export interface IssueDates {
 
 // issueDates is what the document shows for Issued and Due. `fmt` formats a
 // timestamp as a date (the page passes its own, timezone-aware formatter).
-// A composed (manual) draft gets its dates at finalize: due is Net N from
-// then. A cycle draft (one an earlier release left) keeps the due date it
-// was built with, so that date is shown. "Composed" matches
-// the server's isOperatorComposed: billing_reason 'manual', or none at all
-// (drafts written before the reason was stamped). A top-up has no due date
-// and is issued by its payment; one withdrawn unpaid was never issued.
+// A draft gets its dates at finalize: due is Net N from then. A top-up has no
+// due date and is issued by its payment; one withdrawn unpaid was never issued.
 // A voided invoice with no bill_to_snapshot (written only on issue) was
 // voided as a draft, and shows "Never issued", not the dates a draft has
 // from creation. One issued before migration 0177 shows the same. The PDF
@@ -143,15 +139,11 @@ export function issueDates(
   }
   if (inv.status === 'draft') {
     const net = inv.net_payment_term_days
-    const composed = !inv.billing_reason || inv.billing_reason === 'manual'
-    if (composed || !inv.due_at) {
-      return {
-        issued: 'Draft — not issued',
-        due: '—',
-        dueHint: net == null ? 'Set when finalized' : net === 0 ? 'Due on receipt once finalized' : `Net ${net} from finalizing`,
-      }
+    return {
+      issued: 'Draft — not issued',
+      due: '—',
+      dueHint: net == null ? 'Set when finalized' : net === 0 ? 'Due on receipt once finalized' : `Net ${net} from finalizing`,
     }
-    return { issued: 'Draft — not issued', due: fmt(inv.due_at) }
   }
   const issuedAt = inv.issued_at ?? inv.created_at
   return {

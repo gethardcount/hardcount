@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -208,8 +207,7 @@ func (r endAfterCommit) CommitTax(context.Context, string, string, string) error
 }
 
 // TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued: finalizing a
-// draft queues invoice.finalized in the finalize transaction, for an
-// operator-composed draft and a subscription's draft alike. The caller's
+// draft queues invoice.finalized in the finalize transaction. The caller's
 // context ends right after the commit, and the event is still saved, with the
 // hosted-page token the finalize gave the invoice.
 func TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) {
@@ -218,48 +216,37 @@ func TestFinalize_ContextEndsAfterCommit_InvoiceFinalizedIsQueued(t *testing.T) 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Finalize Ends")
 	store, svc := eventsWired(db)
 
-	for _, tc := range []struct {
-		name   string
-		num    string
-		reason domain.InvoiceBillingReason
-	}{
-		{"operator-composed draft", "HC-OFE-MANUAL", domain.BillingReasonManual},
-		{"subscription draft", "HC-OFE-CYCLE", domain.BillingReasonSubscriptionCycle},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			draft := seedInvoice(t, db, base, tenantID, domain.Invoice{
-				InvoiceNumber: tc.num, Status: domain.InvoiceDraft, BillingReason: tc.reason,
-				SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-				TaxFacts: domain.TaxFacts{TaxCalculationID: "taxcalc_" + tc.num},
-			})
-			ctx, cancel := context.WithCancel(base)
-			defer cancel()
-			svc.SetTaxCommitter(endAfterCommit{end: cancel})
+	draft := seedInvoice(t, db, base, tenantID, domain.Invoice{
+		InvoiceNumber: "HC-OFE-1", Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual,
+		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+		TaxFacts: domain.TaxFacts{TaxCalculationID: "taxcalc_1"},
+	})
+	ctx, cancel := context.WithCancel(base)
+	defer cancel()
+	svc.SetTaxCommitter(endAfterCommit{end: cancel})
 
-			returned, err := svc.Finalize(ctx, tenantID, draft.ID)
-			if err != nil {
-				t.Fatalf("finalize: %v", err)
-			}
-			if ctx.Err() == nil {
-				t.Fatal("the caller's context did not end after the commit: the tax commit step never ran")
-			}
-			data := oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceFinalized, draft.ID, nil)
-			inv, _ := data[domain.WebhookResourceInvoice].(map[string]any)
-			if inv["status"] != string(domain.InvoiceFinalized) {
-				t.Errorf("invoice.finalized status = %v, want finalized", inv["status"])
-			}
-			if token, _ := inv["public_token"].(string); token == "" {
-				t.Error("invoice.finalized carries no public_token: the finalize gives the invoice its hosted page")
-			}
-			row, err := store.Get(base, tenantID, draft.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if returned.PublicToken != row.PublicToken || !returned.UpdatedAt.Equal(row.UpdatedAt) {
-				t.Errorf("Finalize returned token %q updated_at %v; the committed row has %q %v",
-					returned.PublicToken, returned.UpdatedAt, row.PublicToken, row.UpdatedAt)
-			}
-		})
+	returned, err := svc.Finalize(ctx, tenantID, draft.ID)
+	if err != nil {
+		t.Fatalf("finalize: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the caller's context did not end after the commit: the tax commit step never ran")
+	}
+	data := oneEventOfTheRow(t, db, store, tenantID, domain.EventInvoiceFinalized, draft.ID, nil)
+	inv, _ := data[domain.WebhookResourceInvoice].(map[string]any)
+	if inv["status"] != string(domain.InvoiceFinalized) {
+		t.Errorf("invoice.finalized status = %v, want finalized", inv["status"])
+	}
+	if token, _ := inv["public_token"].(string); token == "" {
+		t.Error("invoice.finalized carries no public_token: the finalize gives the invoice its hosted page")
+	}
+	row, err := store.Get(base, tenantID, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned.PublicToken != row.PublicToken || !returned.UpdatedAt.Equal(row.UpdatedAt) {
+		t.Errorf("Finalize returned token %q updated_at %v; the committed row has %q %v",
+			returned.PublicToken, returned.UpdatedAt, row.PublicToken, row.UpdatedAt)
 	}
 }
 
@@ -306,17 +293,6 @@ func (a failingAuditWrite) LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entr
 	return errors.New("the audit row could not be written")
 }
 
-// finalizeDrafts are the two kinds of draft a finalize takes out of draft:
-// an operator-composed one (Finalize with op) and a subscription's (op
-// nil).
-var finalizeDrafts = []struct {
-	name   string
-	reason domain.InvoiceBillingReason
-}{
-	{"operator-composed draft", domain.BillingReasonManual},
-	{"subscription draft", domain.BillingReasonSubscriptionCycle},
-}
-
 // TestFinalize_HookFails_NothingIsQueued: a finalize hook error rolls the
 // whole finalize back, the hook's own writes included. The hook writes the
 // finalize audit row and then fails. The invoice stays a draft with no
@@ -329,29 +305,25 @@ func TestFinalize_HookFails_NothingIsQueued(t *testing.T) {
 	store, svc := eventsWired(db)
 	svc.SetAuditLogger(failingAuditWrite{real: audit.NewLogger(db)})
 
-	for i, tc := range finalizeDrafts {
-		t.Run(tc.name, func(t *testing.T) {
-			draft := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
-				InvoiceNumber: fmt.Sprintf("HC-OHF-%d", i), Status: domain.InvoiceDraft, BillingReason: tc.reason,
-				SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
-			})
-			if _, err := svc.Finalize(ctx, tenantID, draft.ID); err == nil {
-				t.Fatal("finalize succeeded although its hook failed")
-			}
-			row, err := store.Get(ctx, tenantID, draft.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if row.Status != domain.InvoiceDraft || row.PublicToken != "" {
-				t.Errorf("status %s, token set %v; want a draft with no token", row.Status, row.PublicToken != "")
-			}
-			if n := outboxRowsAbout(t, db, tenantID, draft.ID); n != 0 {
-				t.Errorf("%d webhook_outbox rows about the invoice, want 0: the finalize rolled back", n)
-			}
-			if n := auditRowsAbout(t, db, tenantID, draft.ID); n != 0 {
-				t.Errorf("%d audit_log rows about the invoice, want 0: the hook's own write rolled back with the finalize", n)
-			}
-		})
+	draft := seedInvoice(t, db, ctx, tenantID, domain.Invoice{
+		InvoiceNumber: "HC-OHF-1", Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual,
+		SubtotalCents: 5000, TotalAmountCents: 5000, AmountDueCents: 5000,
+	})
+	if _, err := svc.Finalize(ctx, tenantID, draft.ID); err == nil {
+		t.Fatal("finalize succeeded although its hook failed")
+	}
+	row, err := store.Get(ctx, tenantID, draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.InvoiceDraft || row.PublicToken != "" {
+		t.Errorf("status %s, token set %v; want a draft with no token", row.Status, row.PublicToken != "")
+	}
+	if n := outboxRowsAbout(t, db, tenantID, draft.ID); n != 0 {
+		t.Errorf("%d webhook_outbox rows about the invoice, want 0: the finalize rolled back", n)
+	}
+	if n := auditRowsAbout(t, db, tenantID, draft.ID); n != 0 {
+		t.Errorf("%d audit_log rows about the invoice, want 0: the hook's own write rolled back with the finalize", n)
 	}
 }
 

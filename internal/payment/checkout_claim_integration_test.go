@@ -32,9 +32,9 @@ func seedClaimInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenant
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, payment_status,
-			currency, subtotal_cents, total_amount_cents, amount_due_cents, tax_status,
+			currency, subtotal_cents, total_amount_cents, amount_due_cents,
 			billing_period_start, billing_period_end, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, 'USD', $7, $7, $7, 'ok', $8, $8, $8, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, 'USD', $7, $7, $7, $8, $8, $8, $8)
 	`, invID, tenantID, custID, "INV-"+invID[len(invID)-6:], status, payStatus, due, now); err != nil {
 		t.Fatalf("seed invoice: %v", err)
 	}

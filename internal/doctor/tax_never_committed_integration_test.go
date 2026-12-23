@@ -70,10 +70,10 @@ func TestDoctor_TaxCalculatedNeverCommitted_ZeroTaxToo(t *testing.T) {
 	invoice := func(id, status string, issued bool, taxCents int64, taxTx string) {
 		seed(`INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, payment_status, currency,
 				subtotal_cents, tax_amount_cents, total_amount_cents, amount_due_cents,
-				tax_provider, tax_status, tax_calculation_id, tax_transaction_id,
+				tax_provider, tax_calculation_id, tax_transaction_id,
 				billing_period_start, billing_period_end, issued_at, bill_to_snapshot, updated_at)
 			VALUES ($1, $2, 'cus_taxdoc', $1, $5, 'pending', 'USD', 10000, $3::bigint, 10000 + $3::bigint, 10000 + $3::bigint,
-				'stripe_tax', 'ok', 'taxcalc_' || $1::text, NULLIF($4::text, ''),
+				'stripe_tax', 'taxcalc_' || $1::text, NULLIF($4::text, ''),
 				now() - interval '33 days', now() - interval '3 days',
 				now() - interval '3 days', CASE WHEN $6 THEN '{}'::jsonb END, now() - interval '3 days')`,
 			id, tenantID, taxCents, taxTx, status, issued)

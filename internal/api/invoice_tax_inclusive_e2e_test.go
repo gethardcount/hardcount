@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 )
 
@@ -120,67 +118,6 @@ func TestInvoiceTaxInclusive_EveryWriterRecordsTheSetting(t *testing.T) {
 	}
 }
 
-// refusingTaxResolver serves the tenant's tax provider, wrapped so that each
-// Calculate fails while refuse is set.
-type refusingTaxResolver struct {
-	inner  *tax.Resolver
-	refuse bool
-}
-
-func (r *refusingTaxResolver) Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error) {
-	prov, err := r.inner.Resolve(ctx, ts)
-	if err != nil {
-		return nil, err
-	}
-	return refusingProvider{Provider: prov, r: r}, nil
-}
-
-type refusingProvider struct {
-	tax.Provider
-	r *refusingTaxResolver
-}
-
-func (p refusingProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
-	if p.r.refuse {
-		return nil, errors.New("tax provider: 503 service unavailable")
-	}
-	return p.Provider.Calculate(ctx, req)
-}
-
-// pendingManualInvoice creates a one-off invoice of 3000c and finalizes it
-// while the tax provider answers 503: the finalize answers 409
-// tax_provider_outage and the invoice stays a draft with its tax pending. Returns its id and the resolver, which
-// refuses until told otherwise.
-func (r *lagRig) pendingManualInvoice() (string, *refusingTaxResolver) {
-	r.t.Helper()
-	resolver := &refusingTaxResolver{inner: tax.NewResolver(nil), refuse: true}
-	r.srv.BillingEngine.SetTaxProviderResolver(resolver)
-	inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
-		"customer_id": r.custID,
-		"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 3000}},
-	}, http.StatusCreated)
-	id := inv["id"].(string)
-	refused := r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusConflict)
-	if e, _ := refused["error"].(map[string]any); e["code"] != "tax_provider_outage" {
-		r.t.Fatalf("finalize refused with %v, want code tax_provider_outage: the provider answered 503",
-			refused["error"])
-	}
-	if got := r.invoice(id)["tax_status"]; got != string(domain.InvoiceTaxPending) {
-		r.t.Fatalf("tax_status = %v, want pending: the provider refused", got)
-	}
-	return id, resolver
-}
-
-// An invoice whose tax calculation fails is kept with its tax pending, and it
-// records whether its prices include tax all the same.
-func TestInvoiceTaxInclusive_RecordedWhenTheTaxIsLeftPending(t *testing.T) {
-	r := newTaxFlagRig(t, true)
-	id, _ := r.pendingManualInvoice()
-	if !r.taxInclusiveOf(id) {
-		t.Error("tax_inclusive = false on an invoice priced with tax included and its tax left pending")
-	}
-}
-
 // The flag is written once, by the invoice's insert, and nothing after it
 // changes it: not finalize, even with the tenant's
 // setting switched in between.
@@ -196,20 +133,6 @@ func TestInvoiceTaxInclusive_WrittenOnceAndNeverUpdated(t *testing.T) {
 		r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 		if !r.taxInclusiveOf(id) {
 			t.Error("finalize changed tax_inclusive")
-		}
-	})
-
-	t.Run("a pending invoice, finalized again after the switch", func(t *testing.T) {
-		r := newTaxFlagRig(t, true)
-		id, resolver := r.pendingManualInvoice()
-		r.setTaxInclusive(false)
-		resolver.refuse = false
-		r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
-		if got := r.invoice(id)["tax_status"]; got == string(domain.InvoiceTaxPending) {
-			t.Fatalf("tax_status still pending after the finalize")
-		}
-		if !r.taxInclusiveOf(id) {
-			t.Error("finalizing again changed tax_inclusive")
 		}
 	})
 }

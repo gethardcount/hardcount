@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { toast } from 'sonner'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { invoiceLineRate } from '@/lib/priceDisplay'
-import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatDateTime, formatTaxRate, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
+import { api, downloadPDF, formatCents, formatRate, formatLineQuantity, formatTaxRate, type Invoice as ApiInvoice, type CreditNote } from '@/lib/api'
 import { taxReversalText } from '@/lib/creditNoteTax'
 import { formatCivilPeriod, formatInvoiceDate, formatYMDInTZ, usageFilterEndYMD } from '@/lib/dates'
 import { RefundUnusedCreditDialog } from '@/components/RefundUnusedCreditDialog'
@@ -34,7 +34,7 @@ import { creditLastsText, hasDocument, invoiceActionWords, invoiceLabel, isUnpai
 import { authApi } from '@/lib/auth'
 import { useAuth } from '@/contexts/AuthContext'
 import { useNowResolver } from '@/hooks/useNow'
-import { classifyError } from '@/lib/errorCopy'
+import { classifyError, errorSentence } from '@/lib/errorCopy'
 import { useGetInvoice, useListInvoiceStripeRefunds } from '@/lib/gen/queries.gen'
 import type { Invoice } from '@/lib/gen/schemas/invoice'
 import type { InvoiceLineItem as LineItem } from '@/lib/gen/schemas/invoiceLineItem'
@@ -331,19 +331,15 @@ export default function InvoiceDetailPage() {
 
   // Operator-context (diagnosis/resolution) card. Shown
   // only when the invoice is in an actionable mid-flight state — the
-  // operator can still influence outcome by finalizing again, attaching a
-  // PM, or charging. Hidden on:
+  // operator can still influence outcome by attaching a PM, or charging.
+  // Hidden on:
   //   - draft (no PaymentIntent exists; diagnosis is a category error)
   //   - paid (resolved)
   //   - voided (operator cancelled — no further collection context)
   //   - uncollectible (written off as bad debt on v0.12.0 — Stripe parity
   //     says further diagnosis/resolution framing contradicts the
   //     terminal decision and confuses the page)
-  // Tax pending always shows (independent of status — tax can
-  // block finalize on draft, or appear on a finalized invoice).
-  const showOperatorContext =
-    invoice?.tax_status === 'pending' ||
-    (!!invoice && invoiceAwaitingPayment(invoice))
+  const showOperatorContext = !!invoice && invoiceAwaitingPayment(invoice)
 
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
@@ -407,9 +403,10 @@ export default function InvoiceDetailPage() {
   const finalizeMutation = useMutation({
     mutationFn: () => api.finalizeInvoice(id!),
     onSuccess: () => { invalidateAll(); setShowFinalizeConfirm(false); toast.success(`Invoice ${invoice?.invoice_number} finalized`) },
-    // A refused finalize may have saved the tax it worked out, or its new
-    // error, so the page is read again.
-    onError: (err) => { invalidateAll(); setShowFinalizeConfirm(false); showApiError(err, 'Failed to finalize') },
+    // Another request may have finalized or voided it, so the page is read
+    // again.
+    // The dialog stays open and shows why, so the reason can be read and acted on.
+    onError: () => invalidateAll(),
   })
 
   const voidMutation = useMutation({
@@ -614,10 +611,8 @@ export default function InvoiceDetailPage() {
               (including secondary destructive ones like Void) live
               behind the overflow menu. */}
           {/* A top-up is issued by its payment: the server refuses Finalize. */}
-          {/* Enabled while tax is pending: Finalize works the tax out again
-              before it issues, and refuses if it still cannot. */}
           {invoice.status === 'draft' && !unpaidTopup && (
-            <Button size="sm" onClick={() => setShowFinalizeConfirm(true)} disabled={acting}>
+            <Button size="sm" onClick={() => { finalizeMutation.reset(); setShowFinalizeConfirm(true) }} disabled={acting}>
               {finalizeMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : 'Finalize'}
             </Button>
           )}
@@ -1404,7 +1399,7 @@ export default function InvoiceDetailPage() {
           (with ADR-020's "Invoice paid · via Visa •••• 4242"
           coalesced row) carry the same information. Stripe / Lago /
           Recurly all follow this pattern: banners are reserved for
-          attention-required states (declined, tax pending);
+          attention-required states (a declined card);
           terminal states trust the header. ADR-020 / 2026-05-05
           cleanup. */}
 
@@ -1453,9 +1448,8 @@ export default function InvoiceDetailPage() {
               hasCard: paymentMethodsList === undefined ? undefined : hasPaymentMethod,
               hasEmail: !!customer?.email,
               canSendEmail: whoami?.smtp_configured,
-              taxAtFinalize: !invoice.billing_reason || invoice.billing_reason === 'manual',
-              paidFromCredit: paidFromCredit(invoice),
             }).map(line => <p key={line}>{line}</p>)}
+            {finalizeMutation.isError && <p role="alert" className="text-destructive">{errorSentence(finalizeMutation.error)}</p>}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={finalizeMutation.isPending}>Cancel</AlertDialogCancel>
@@ -1655,20 +1649,14 @@ export default function InvoiceDetailPage() {
 }
 
 // OperatorContextCard is the collapsed "Payment details" section below the
-// invoice: the tax state and the Stripe payment id. The
+// invoice, with the Stripe payment id. The
 // notice above the invoice says what is wrong and what to do; this section
 // holds the supporting facts and never repeats the notice, nor the Stripe
 // decline its Provider response already shows.
 function OperatorContextCard({ invoice }: { invoice: Invoice }) {
-  const taxState = invoice.tax_status === 'pending' ? 'Not calculated' : null
-
   // Nothing to show → no section. A freshly finalized invoice awaiting its
-  // first charge has no tax issue and no attempt.
-  const hasAny =
-    !!taxState ||
-    !!invoice.tax_deferred_at ||
-    !!invoice.stripe_payment_intent_id
-  if (!hasAny) return null
+  // first charge has no attempt.
+  if (!invoice.stripe_payment_intent_id) return null
 
   return (
     <Card className="mt-6">
@@ -1679,30 +1667,11 @@ function OperatorContextCard({ invoice }: { invoice: Invoice }) {
         </summary>
         <CardContent className="pt-0 text-sm">
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
-            {taxState && (
-              <>
-                <dt className="text-xs text-muted-foreground">Tax calculation</dt>
-                <dd className="text-foreground">{taxState}</dd>
-              </>
-            )}
-
-            {invoice.tax_deferred_at && (
-              <>
-                <dt className="text-xs text-muted-foreground">Tax last failed</dt>
-                <dd className="text-foreground">{formatDateTime(invoice.tax_deferred_at)}</dd>
-              </>
-            )}
-
-            {invoice.stripe_payment_intent_id && (
-              <>
-                <dt className="text-xs text-muted-foreground">Stripe payment ID</dt>
-                <dd className="flex items-center gap-1.5 font-mono text-xs text-foreground">
-                  {invoice.stripe_payment_intent_id}
-                  <CopyButton text={invoice.stripe_payment_intent_id} />
-                </dd>
-              </>
-            )}
-
+            <dt className="text-xs text-muted-foreground">Stripe payment ID</dt>
+            <dd className="flex items-center gap-1.5 font-mono text-xs text-foreground">
+              {invoice.stripe_payment_intent_id}
+              <CopyButton text={invoice.stripe_payment_intent_id} />
+            </dd>
           </dl>
         </CardContent>
       </details>

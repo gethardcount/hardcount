@@ -49,12 +49,6 @@ WHERE i.status <> 'draft' AND NOT i.tax_inclusive AND i.subtotal_cents <> l.line
 		SQL:    `SELECT id, tenant_id, status, payment_status, paid_at, amount_due_cents, amount_paid_cents FROM invoices WHERE status = 'paid' AND payment_status = 'succeeded' AND (paid_at IS NULL OR amount_due_cents <> 0)`,
 	},
 	{
-		Name:   "invoice_finalized_tax_coherence",
-		Domain: "invoices",
-		Why:    "a finalized, paid or uncollectible invoice's tax must be ok: the total of one whose tax is pending lacks the tax",
-		SQL:    `SELECT id, tenant_id, status, tax_status, tax_error_code, total_amount_cents FROM invoices WHERE status IN ('finalized', 'paid', 'uncollectible') AND tax_status <> 'ok'`,
-	},
-	{
 		Name:   "invoice_terminal_timestamp_coherence",
 		Domain: "invoices",
 		Why:    "voided=>voided_at, finalized=>issued_at, and uncollectible_at never on draft/finalized — the status machine stamps these in the same UPDATE",
@@ -310,7 +304,6 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		SQL: `SELECT id, tenant_id, invoice_number, status, tax_amount_cents, tax_calculation_id, issued_at
 		FROM invoices
 		WHERE tax_provider = 'stripe_tax'
-		  AND tax_status = 'ok'
 		  AND COALESCE(tax_calculation_id, '') <> ''
 		  AND COALESCE(tax_transaction_id, '') = ''
 		  AND status IN ('finalized','paid','voided','uncollectible')

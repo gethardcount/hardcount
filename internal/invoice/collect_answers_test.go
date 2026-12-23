@@ -143,7 +143,7 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 	unknown := with(func(i *domain.Invoice) { i.PaymentStatus, i.StripePaymentIntentID = domain.PaymentUnknown, "pi_1" })
 	nothingDue := with(func(i *domain.Invoice) { i.AmountDueCents = 0 })
 	tooOld := with(func(i *domain.Invoice) {
-		i.Status, i.BillingReason, i.InvoiceNumber, i.TaxStatus = domain.InvoiceDraft, domain.BillingReasonTopup, "", domain.InvoiceTaxOK
+		i.Status, i.BillingReason, i.InvoiceNumber = domain.InvoiceDraft, domain.BillingReasonTopup, ""
 		i.CreatedAt = time.Now().Add(-61 * 24 * time.Hour)
 	})
 	for _, tc := range []struct {

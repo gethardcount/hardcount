@@ -34,13 +34,13 @@ func (s *taxSettings) Get(_ context.Context, _ string) (domain.TenantSettings, e
 }
 
 // taxLines drives applyTax as an operator's invoice is taxed: under the
-// account's tax-inclusive setting, deferring on a provider failure.
+// account's tax-inclusive setting.
 func (e *Engine) taxLines(ctx context.Context, tenantID, customerID, currency string, subtotal int64, lineItems []domain.InvoiceLineItem) (TaxApplication, error) {
 	ctx, ts, err := e.loadTaxSettings(ctx, tenantID)
 	if err != nil {
 		return TaxApplication{}, err
 	}
-	return e.applyTax(ctx, ts, ts.TaxInclusive, deferTax, tenantID, "", customerID, currency, subtotal, lineItems)
+	return e.applyTax(ctx, ts, ts.TaxInclusive, tenantID, "", customerID, currency, subtotal, lineItems)
 }
 
 func (s *taxSettings) NextInvoiceNumberTx(_ context.Context, _ *sql.Tx, _ string) (string, error) {
@@ -242,37 +242,6 @@ func TestApplyTax_ProviderResultMapped(t *testing.T) {
 	if lineItems[0].TaxJurisdiction != "AU" || lineItems[0].TaxCode != "txcd_10103001" {
 		t.Errorf("line: juris=%q code=%q, want AU / txcd_10103001",
 			lineItems[0].TaxJurisdiction, lineItems[0].TaxCode)
-	}
-}
-
-func TestApplyTax_ProviderErrorDefersInvoice(t *testing.T) {
-	// A provider error defers the invoice (tax_status=pending) rather
-	// than charge a wrong tax.
-	provider := &stubProvider{err: errors.New("stripe down")}
-	e := &Engine{
-		settings:     &taxSettings{provider: "stripe_tax"},
-		taxProviders: stubResolver(provider),
-	}
-	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
-
-	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if r.TaxStatus != domain.InvoiceTaxPending {
-		t.Errorf("tax_status = %q, want pending", r.TaxStatus)
-	}
-	if r.TaxPendingReason == "" {
-		t.Error("tax_pending_reason should capture the provider error")
-	}
-	if r.TaxDeferredAt == nil {
-		t.Error("tax_deferred_at should be stamped when deferred")
-	}
-	if r.TaxAmountCents != 0 {
-		t.Errorf("got tax %d on deferred, want 0", r.TaxAmountCents)
-	}
-	if lineItems[0].TotalAmountCents != 10000 {
-		t.Errorf("line total = %d, want 10000 when deferred", lineItems[0].TotalAmountCents)
 	}
 }
 

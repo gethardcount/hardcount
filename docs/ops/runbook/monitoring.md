@@ -120,8 +120,8 @@ Notes on three rows:
 - `hardcount_usage_events_ingested_total`: usage ingest rate
 - `hardcount_billing_cycle_duration_seconds`: cycle latency
 - `hardcount_credit_operations_total`: credit ledger activity
-- `hardcount_tax_outcome_total{outcome, reason}`: tax outcomes that were not a
-  plain success (deferrals), by reason
+- `hardcount_tax_outcome_total{outcome, reason}`: tax calculations that
+  failed, by reason. `outcome` is `refused`
 - `hardcount_scheduled_cleanup_rows_total`: periodic cleanup activity
 
 ## Logs to search when paged
@@ -151,8 +151,8 @@ grep "webhook delivery scheduled for retry" log
 grep "webhook delivery attempt panicked" log
 grep "webhook delivery given up" log
 
-# Tax provider failures (a draft waits until it is finalized again; a top-up is refused)
-grep "stripe tax failed, deferring invoice for retry" log
+# Tax provider failures (the finalize or the top-up was refused)
+grep "stripe tax failed, refusing the request" log
 
 # The billing role's last ticks, on the replica that led them
 grep "scheduler tick led" log | jq 'select(.worker == "billing")' | tail -5

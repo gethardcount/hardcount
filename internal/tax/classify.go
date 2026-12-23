@@ -14,9 +14,8 @@ import (
 // ErrorCode is the typed classification of a tax-provider failure.
 // Mirrors the Chargebee taxonomy our 2026-04-30 research surfaced as
 // the cleanest precedent across reference platforms (Stripe Tax,
-// Avalara, Lago, Recurly). Persisted on the invoice as tax_error_code
-// per migration 0067; consumed by the operator-context banner and
-// (future) webhook event routing.
+// Avalara, Lago, Recurly). The API answers it as the error code
+// tax_ plus this value (billing's taxRefusal).
 type ErrorCode string
 
 const (
@@ -54,18 +53,16 @@ const (
 	ErrCodeProviderNotConfigured ErrorCode = "provider_not_configured"
 
 	// ErrCodeUnknown: classification couldn't infer the cause. The
-	// raw error in tax_pending_reason is the source of truth. Better
+	// provider's own message, in the answer, is the source of truth. Better
 	// to be honest about uncertainty than guess wrong and route the
 	// operator to the wrong remediation.
 	ErrCodeUnknown ErrorCode = "unknown"
 )
 
 // CleanMessage extracts a human-readable line from a provider error.
-// The full payload (often a Stripe Tax JSON envelope) is preserved
-// verbatim in tax_pending_reason for diagnostic depth; this helper
-// returns just the message field for headline display. Falls back to
-// the raw string (capped) when the input isn't a recognisable
-// envelope.
+// The payload is often a Stripe Tax JSON envelope, and this returns just its
+// message field. Falls back to the raw string (capped) when the input isn't
+// a recognisable envelope.
 //
 // Idempotent: passing an already-clean message returns it unchanged.
 func CleanMessage(raw string) string {
@@ -73,7 +70,7 @@ func CleanMessage(raw string) string {
 		return ""
 	}
 	// Strip a leading provider-name prefix ("stripe tax: ", "stripe_tax: ").
-	// Producers of tax_pending_reason wrap the upstream payload with the
+	// The Stripe Tax provider wraps the upstream payload with the
 	// provider name to disambiguate when one tenant uses multiple providers.
 	stripped := stripProviderPrefix(raw)
 	// Try to parse as a Stripe-shaped error envelope.
@@ -112,8 +109,7 @@ func FailureText(err error) string {
 // matching is here, not at every call site.
 //
 // Unmatched errors classify to ErrCodeUnknown; that's the safe
-// default — the operator sees the raw tax_pending_reason and is no
-// worse off than before this classifier existed.
+// default — the operator sees the provider's own message.
 func Classify(err error) ErrorCode {
 	if err == nil {
 		return ""

@@ -71,7 +71,6 @@ export interface InvoiceMoneyInput {
   status?: string | null
   billing_reason?: string
   payment_status?: string
-  tax_status?: string
   amount_due_cents: number
   amount_paid_cents?: number
   credits_applied_cents?: number
@@ -148,19 +147,18 @@ export function hasUnclearCharge(inv: InvoiceMoneyInput): boolean {
 
 /**
  * Whether a payment may be taken for the invoice, the server's rule
- * (domain.Invoice.OpenForPayment): a finalized invoice, or an unpaid top-up
- * whose tax is ok, which its payment issues.
+ * (domain.Invoice.OpenForPayment): a finalized invoice, or an unpaid
+ * top-up, which its payment issues.
  */
-export function openForPayment(inv: { status?: string | null; billing_reason?: string; tax_status?: string }): boolean {
+export function openForPayment(inv: { status?: string | null; billing_reason?: string }): boolean {
   return inv.status === 'finalized' ||
-    (inv.status === 'draft' && inv.billing_reason === 'topup' && inv.tax_status === 'ok')
+    (inv.status === 'draft' && inv.billing_reason === 'topup')
 }
 
 /**
  * Whether the invoice is a usage invoice, paid from credit only, the server's
  * rule (domain.Invoice.PaidFromCreditOnly): a subscription's billing made it,
  * not an operator (manual, or none from before the stamp) and not a top-up.
- * For a draft, before the server's notice says so.
  */
 export function paidFromCredit(inv: { billing_reason?: string | null }): boolean {
   return !!inv.billing_reason && inv.billing_reason !== 'manual' && inv.billing_reason !== 'topup'
@@ -171,7 +169,7 @@ export function paidFromCredit(inv: { billing_reason?: string | null }): boolean
  * (domain.Invoice.AwaitingCredit): open with an amount due, which the
  * customer's next credit purchase pays first.
  */
-export function awaitingCredit(inv: { status?: string | null; billing_reason?: string; tax_status?: string; amount_due_cents: number }): boolean {
+export function awaitingCredit(inv: { status?: string | null; billing_reason?: string; amount_due_cents: number }): boolean {
   return paidFromCredit(inv) && openForPayment(inv) && inv.amount_due_cents > 0
 }
 

@@ -37,7 +37,7 @@ func pendingCommit(t *testing.T, ctx context.Context, db *postgres.DB, name, cal
 	t.Helper()
 	id := seedSweepInvoice(t, ctx, db, name, `
 		UPDATE invoices SET status = 'paid', tax_provider = 'stripe_tax',
-		       tax_status = 'ok', tax_calculation_id = '`+calc+`',
+		       tax_calculation_id = '`+calc+`',
 		       tax_transaction_id = ''
 		 WHERE id = $1`)
 	execBypass(t, ctx, db, `UPDATE invoices SET updated_at = now() - make_interval(secs => $2) WHERE id = $1`, id, lastWrite.Seconds())
@@ -185,7 +185,7 @@ func TestListPendingTaxReversal_AFailedReversalGivesWay(t *testing.T) {
 	seed := func(name string, lastWrite time.Duration) (id, tenantID string) {
 		id = seedSweepInvoice(t, ctx, db, name, `
 			UPDATE invoices SET status = 'voided', tax_provider = 'stripe_tax',
-			       tax_status = 'ok', tax_transaction_id = 'tx_`+name[len(name)-1:]+`',
+			       tax_transaction_id = 'tx_`+name[len(name)-1:]+`',
 			       tax_reversed_at = NULL
 			 WHERE id = $1`)
 		execBypass(t, ctx, db, `UPDATE invoices SET updated_at = now() - make_interval(secs => $2) WHERE id = $1`, id, lastWrite.Seconds())
@@ -252,10 +252,10 @@ func (c *committedInvoices) CommitTax(_ context.Context, _, invoiceID, _ string)
 // then reverse what was committed. An invoice issued and then voided is still
 // committed: its reversal needs the transaction.
 //
-// A draft can hold worked-out tax (tax_status ok, with a calculation): a
-// Finalize that is then refused works it out on a draft. An operator's draft
-// has issued_at from the moment it is made (Service.Create), so issued_at
-// does not tell it from an issued invoice.
+// A draft from an earlier release can hold a calculation: there, a finalize
+// that failed could leave its tax on the draft. An operator's draft has
+// issued_at from the moment it is made (Service.Create), so issued_at does not
+// tell it from an issued invoice.
 func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -268,8 +268,8 @@ func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 	svc.SetTaxCommitter(committed)
 
 	// voidedWithTax makes an operator's draft, finalizes it when issue is
-	// true, and voids it. Before the void it writes, with SQL, the tax
-	// ComputeTaxForInvoice would save: this test has no Stripe Tax.
+	// true, and voids it. Before the void it writes, with SQL, the
+	// calculation: this test has no Stripe Tax.
 	voidedWithTax := func(name string, issue bool) string {
 		t.Helper()
 		inv, err := svc.Create(ctx, tenantID, invoice.CreateInput{
@@ -284,7 +284,7 @@ func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 				t.Fatalf("%s: finalize: %v", name, err)
 			}
 		}
-		execBypass(t, ctx, db, `UPDATE invoices SET tax_provider = 'stripe_tax', tax_status = 'ok',
+		execBypass(t, ctx, db, `UPDATE invoices SET tax_provider = 'stripe_tax',
 			tax_calculation_id = $2 WHERE id = $1`, inv.ID, "calc_"+name)
 		if _, err := svc.Void(ctx, tenantID, inv.ID); err != nil {
 			t.Fatalf("%s: void: %v", name, err)

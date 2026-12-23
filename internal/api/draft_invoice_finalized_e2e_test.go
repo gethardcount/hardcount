@@ -3,28 +3,60 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize (#1279): a draft whose
-// finalize found its tax pending sends no invoice.finalized and writes no
-// finalize audit row. Finalized again once its tax can be calculated, it has
-// exactly one of each, from that finalize.
-func TestE2E_PendingTaxInvoice_FinalizedOnceAtFinalize(t *testing.T) {
-	r := newTaxFlagRig(t, false)
-	id, resolver := r.pendingManualInvoice()
-	if n := r.finalizedEvents(id); n != 0 {
-		t.Errorf("refused finalize: %d invoice.finalized events, want 0", n)
+// downTaxProvider serves the tenant's tax provider, whose calculations fail
+// while down is set.
+type downTaxProvider struct {
+	inner *tax.Resolver
+	tax.Provider
+	down bool
+}
+
+func (p *downTaxProvider) Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error) {
+	var err error
+	p.Provider, err = p.inner.Resolve(ctx, ts)
+	return p, err
+}
+
+func (p *downTaxProvider) Calculate(ctx context.Context, req tax.Request) (*tax.Result, error) {
+	if p.down {
+		return nil, errors.New("tax provider: 503 service unavailable")
 	}
-	if n := r.finalizeRows(id); n != 0 {
-		t.Errorf("refused finalize: %d finalize audit rows, want 0", n)
+	return p.Provider.Calculate(ctx, req)
+}
+
+// A finalize whose tax provider is down answers 503 with the reason, and
+// leaves no invoice.finalized event and no finalize audit row. Sent again once
+// the provider is back, it issues the invoice, with exactly one of each.
+func TestE2E_FinalizeWithTheTaxProviderDown(t *testing.T) {
+	r := newTaxFlagRig(t, false)
+	provider := &downTaxProvider{inner: tax.NewResolver(nil), down: true}
+	r.srv.BillingEngine.SetTaxProviderResolver(provider)
+	inv := r.must(http.MethodPost, "/v1/invoices", lagP0, map[string]any{
+		"customer_id": r.custID,
+		"line_items":  []map[string]any{{"description": "setup", "quantity": 1, "unit_amount_cents": 3000}},
+	}, http.StatusCreated)
+	id := inv["id"].(string)
+	refused := r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusServiceUnavailable)
+	if e, _ := refused["error"].(map[string]any); e["code"] != "tax_provider_outage" {
+		t.Errorf("finalize refused with %v, want code tax_provider_outage", refused["error"])
+	}
+	if got := r.invoice(id)["status"]; got != string(domain.InvoiceDraft) {
+		t.Errorf("status %v after the refusal, want draft", got)
+	}
+	if n, m := r.finalizedEvents(id), r.finalizeRows(id); n != 0 || m != 0 {
+		t.Errorf("refused finalize: %d invoice.finalized events and %d audit rows, want none", n, m)
 	}
 
-	resolver.refuse = false
+	provider.down = false
 	r.must(http.MethodPost, "/v1/invoices/"+id+"/finalize", lagP0, nil, http.StatusOK)
 	r.wantFinalizedOnce(id)
 }

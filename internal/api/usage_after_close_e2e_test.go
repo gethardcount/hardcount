@@ -310,7 +310,6 @@ func (r *lagRig) storedThresholdInvoice(from, to time.Time, usageCents int64) st
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: usageCents, TotalAmountCents: usageCents, AmountDueCents: usageCents,
 		BillingPeriodStart: from, BillingPeriodEnd: to, IssuedAt: &issued, NetPaymentTermDays: 30,
-		TaxFacts:      domain.TaxFacts{TaxStatus: domain.InvoiceTaxOK},
 		BillingReason: domain.BillingReasonThreshold,
 	}, nil)
 	if err != nil {
