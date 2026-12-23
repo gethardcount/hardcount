@@ -452,8 +452,8 @@ func TestTopupLostDispute_NoteNamedFirstFailsTheEvent(t *testing.T) {
 }
 
 // TestUnusedCreditRefund_BoundedByTheDocumentCap: once money went back
-// outside Hardcount, an unused credit refund refunds the smaller of the
-// unused credit and what the payment's documents still allow. "Already
+// outside Hardcount, an unused credit refund refunds what the credit
+// cost, but no more than the payment's documents still allow. "Already
 // returned in full" is only for a payment with no room left. After a lost
 // dispute nothing can go back to the card, so the refund says how to record
 // the rest another way.

@@ -1,7 +1,7 @@
 # ADR-080: Paid-commit credit-note relief (ADR-078 phase 2)
 
 Date: 2026-07-06
-Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`. Amended 2026-12-22: a refund goes to one place ([amendment](#amendment-2026-12-22-a-refund-goes-to-one-place)), and a lost dispute is recorded with its credit note or not at all ([amendment](#amendment-2026-12-22-a-loss-commits-with-its-note)). Amended 2026-12-24: an unused credit refund takes the credit asked for, or all the unused credit, and refunds what it cost, but no more than the payment has left. Before, `all_unused_credit` first cut the credit to what that money paid for.
+Status: Accepted. Amended 2026-11-30: a threshold invoice no longer blocks relief ([amendment](#amendment-2026-11-30-only-a-period-invoice-blocks-relief)). Amended 2026-12-09: tax on a top-up's notes ([amendment](#amendment-2026-12-09-tax-on-a-top-ups-notes)). Amended 2026-12-16: no row lock on the grant ([amendment](#amendment-2026-12-16-no-row-lock-on-the-grant)), and none on the dispute ([amendment](#amendment-2026-12-16-no-row-lock-on-the-dispute)). Amended 2026-12-21: relief has its own route, `POST /v1/invoices/{id}/unused-credit/refund`, whose body is the `commit_relief` block's fields less `invoice_id`, which the path gives, with `retire_cents` and `retire_all` named `credit_cents` and `all_unused_credit`; `POST /v1/credit-notes` no longer takes `commit_relief`. Amended 2026-12-22: a refund goes to one place ([amendment](#amendment-2026-12-22-a-refund-goes-to-one-place)), and a lost dispute is recorded with its credit note or not at all ([amendment](#amendment-2026-12-22-a-loss-commits-with-its-note)). Amended 2026-12-24: an unused credit refund takes all of the credit it names ([amendment](#amendment-2026-12-24-a-refund-takes-the-credit-it-names)).
 Supplements: ADR-078 (prepaid commits phase 1), ADR-061 (atomic CN issue)
 Design basis: docs/dev/design/commit-cn-relief.md (3-lens divergent panel +
 adversarial judge; the cap arithmetic was mechanically verified against
@@ -370,3 +370,12 @@ Record-loss is removed, with `dispute_loss_unrecorded` and the
 `record_dispute_loss` action. A refund made in Stripe keeps its fallback
 (`credit_note_not_written`): it is flagged, and the operator's create records
 it.
+
+## Amendment 2026-12-24: a refund takes the credit it names
+
+An unused credit refund takes the credit asked for, or with
+`all_unused_credit` all the unused credit. It refunds what that credit cost,
+but no more than the payment has left. A part that would return all that is
+left is refused, asking for `all_unused_credit`. This replaces "the smaller of
+the unused credit and the worth of that room" above, which turned the money
+left into credit and back, and could leave a cent and some credit behind.

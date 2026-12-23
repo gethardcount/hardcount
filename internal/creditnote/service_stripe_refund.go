@@ -360,12 +360,16 @@ type stripeRefundDecision struct {
 }
 
 // decideStripeRefund picks what a refund made in Stripe does once Stripe says
-// how it ended (ADR-134). inv is the invoice as locked, existing its credit
-// notes under the credit-note lock, room what they leave to return besides
-// this refund (documentsRoom), firstSeen the creation time of the first event
-// Hardcount saw for the refund, usageUnread that the customer's usage not
-// invoiced yet could not be read before the transaction. The first row that
-// holds decides:
+// how it ended (ADR-134):
+//   - inv is the invoice as locked;
+//   - existing is its credit notes, under the credit-note lock;
+//   - room is what they leave to return besides this refund (documentsRoom);
+//   - firstSeen is the creation time of the first event Hardcount saw for the
+//     refund;
+//   - usageUnread says that the customer's usage not invoiced yet could not be
+//     read before the transaction.
+//
+// The first row that holds decides:
 //
 //	#   When                                                Outcome
 //	1   the refund failed or was canceled                   not_refunded: no money moved
@@ -386,8 +390,7 @@ type stripeRefundDecision struct {
 //	7   a note on the invoice has a card refund that        flagged credit_note_refund_failed: this
 //	    failed (failedCardRefunds)                          refund may replace it, and only the
 //	                                                        operator can say
-//	8   it is more than the documents leave                 flagged exceeds_creditable
-//	    (room)
+//	8   it is more than the documents leave (room)          flagged exceeds_creditable
 //	9   a top-up whose usage not invoiced yet could not     flagged credit_note_not_written: its note
 //	    be read (usageUnread)                               could not work out the credit to take back
 //	10  otherwise                                           credit_note; on a top-up the note also
@@ -465,8 +468,8 @@ const (
 // recordRefundCreditNoteTx writes the credit note that records a refund made
 // in Stripe, inserted and issued on tx so no draft is ever visible, and its
 // audit rows. It is the one writer of such a note. The caller holds the
-// invoice row, read locked and worked out room (documentsRoom) under the
-// credit-note lock, and has checked that the refund fits room.
+// invoice row and the credit-note lock. Under that lock it read the notes
+// (locked), worked out room (documentsRoom) and checked that the refund fits.
 func (s *Service) recordRefundCreditNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, locked LockedNotes, room int64, refund refundToRecord) (domain.CreditNote, error) {
 	cn, err := s.issueRefundNoteTx(ctx, tx, tenantID, inv, locked, room, refund)
 	if err != nil {
@@ -768,11 +771,11 @@ func linkableRow(row domain.InvoiceStripeRefund, invoiceID string) error {
 }
 
 // linkedRefundFits refuses a refund the operator records that is more than
-// room, what the invoice's documents leave (documentsRoom). The message also
-// says what used the rest: notes, and stripeCents of refunds made in Stripe
-// that no note holds. RecordStripeRefund flags such a refund instead
-// (decideStripeRefund).
-func linkedRefundFits(inv domain.Invoice, amount, room, stripeCents int64, notes []domain.CreditNote) error {
+// room, what the invoice's documents leave (documentsRoom). The refusal says
+// how much credit notes used, and how much refunds made in Stripe that no note
+// holds used (stripeCents). notes adds the way out when a note's card refund
+// failed. RecordStripeRefund flags such a refund instead (decideStripeRefund).
+func linkedRefundFits(inv domain.Invoice, amount, room int64, notes []domain.CreditNote, stripeCents int64) error {
 	if amount <= room {
 		return nil
 	}
@@ -839,7 +842,7 @@ func (s *Service) createAndIssueLinked(ctx context.Context, tenantID string, inp
 	if err != nil {
 		return domain.CreditNote{}, err
 	}
-	if err := linkedRefundFits(inv, link.facts.AmountCents, room, stripeCents, locked.notes); err != nil {
+	if err := linkedRefundFits(inv, link.facts.AmountCents, room, locked.notes, stripeCents); err != nil {
 		return domain.CreditNote{}, err
 	}
 	cn, err := s.recordRefundCreditNoteTx(ctx, tx, tenantID, inv, locked, room, refundToRecord{

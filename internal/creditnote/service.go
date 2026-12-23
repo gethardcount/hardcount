@@ -605,8 +605,8 @@ func hasBankReturn(notes []domain.CreditNote) bool {
 // UnusedCreditRefundInput is the operator's request to refund a paid top-up's
 // unused credit. RefundUnusedCredit fills it from the path and body of
 // POST /v1/invoices/{id}/unused-credit/refund. It asks for credit; the cash
-// follows from the price the top-up was paid (topupNoteCash), never from
-// the operator.
+// is what that credit cost (topupNoteCash), but no more than the payment has
+// left to return, and never the operator's figure.
 type UnusedCreditRefundInput struct {
 	InvoiceID string
 	// CreditCents is the credit to take back, at most the unused credit.

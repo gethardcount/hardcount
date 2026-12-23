@@ -81,8 +81,10 @@ func TestRefundUnusedCredit_AmountAndAllRefused(t *testing.T) {
 // what that credit cost, never more than room. A part that returns all of room
 // is refused, with the figures of all_unused_credit.
 func TestCreditToTakeBack(t *testing.T) {
-	above := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 11000, unused: 10000}
-	below := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 9000, unused: 10000}
+	// Paid 110.00 for 100.00 of credit. No amount of it costs exactly 40.09
+	// (36.44 costs 40.08 and 36.45 costs 40.10).
+	paidAboveFace := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 11000, unused: 10000}
+	paidBelowFace := topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 9000, unused: 10000}
 	for _, tc := range []struct {
 		name         string
 		hold         topupHold
@@ -91,12 +93,14 @@ func TestCreditToTakeBack(t *testing.T) {
 		credit, cash int64
 		refusal      string // in the refusal's message; "" when it goes ahead
 	}{
-		{"all, worth more than room", above, 4009, 0, 10000, 4009, ""},
-		{"credit_cents of all the unused credit, worth more than room", above, 4009, 10000, 10000, 4009, ""},
-		{"a part worth more than room", above, 4009, 5000, 10000, 4009, "returns the last of the payment, so it takes all $100.00 of unused credit; send all_unused_credit"},
-		{"all, at a discount", below, 4000, 0, 10000, 4000, ""},
-		{"a part, at a discount", below, 9000, 3000, 3000, 2700, ""},
-		{"more than is unused", below, 4000, 10001, 0, 0, "Only $100.00 of the $100.01 of credit asked for is unused (usage not invoiced yet counts as used), refundable for $40.00"},
+		{"all, worth more than room", paidAboveFace, 4009, 0, 10000, 4009, ""},
+		{"credit_cents of all the unused credit, worth more than room", paidAboveFace, 4009, 10000, 10000, 4009, ""},
+		{"a part worth more than room", paidAboveFace, 4009, 5000, 10000, 4009, "returns the last of the payment, so it takes all $100.00 of unused credit; send all_unused_credit"},
+		{"all, at a discount, worth more than room", paidBelowFace, 4000, 0, 10000, 4000, ""},
+		{"all, worth less than room", paidBelowFace, 9500, 0, 10000, 9000, ""},
+		{"a part, at a discount", paidBelowFace, 9000, 3000, 3000, 2700, ""},
+		{"a part worth less than a cent", topupHold{TopupGrant: domain.TopupGrant{GrantedCents: 10000}, grossPaid: 1000, unused: 10000}, 1000, 1, 0, 0, "refunds less than one cent"},
+		{"more than is unused", paidBelowFace, 4000, 10001, 0, 0, "Only $100.00 of the $100.01 of credit asked for is unused (usage not invoiced yet counts as used), refundable for $40.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			credit, cash, err := creditToTakeBack(UnusedCreditRefundInput{CreditCents: tc.ask, AllUnusedCredit: tc.ask == 0}, tc.hold, tc.room, "USD")

@@ -494,7 +494,7 @@ and no usage reported):
   payment has left once money went back another way: a refund made in Stripe,
   or a dispute the customer's bank won. `all_unused_credit` takes all the
   unused credit. `credit_cents` takes part of it; more than is unused answers
-  `422` with the figure. A part whose money would be the rest of the payment
+  `422` with the figure. A part that costs what the payment has left, or more,
   answers `422` asking for `all_unused_credit`, so no credit outlives the
   money.
   With nothing left, it answers `409` "This payment has already been returned

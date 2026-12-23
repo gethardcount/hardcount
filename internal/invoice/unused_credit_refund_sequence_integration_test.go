@@ -201,8 +201,8 @@ func (s *unusedCreditRefundSequence) refundUnusedCredit() string {
 	blocked := s.chargebackOpen(tp)
 
 	in := creditnote.UnusedCreditRefundInput{InvoiceID: tp.inv.ID}
-	// One refund in four takes all the unused credit, which reaches what the payment's
-	// documents allow once money went back outside Hardcount.
+	// One refund in four takes all the unused credit, which reaches
+	// what the payment's documents allow once money went back outside Hardcount.
 	if s.rng.Intn(4) == 0 {
 		in.AllUnusedCredit = true
 	} else {

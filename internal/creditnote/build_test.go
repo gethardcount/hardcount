@@ -65,7 +65,7 @@ func TestLinkedRefundFits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = linkedRefundFits(inv, tc.amount, room, tc.stripe, tc.notes)
+			err = linkedRefundFits(inv, tc.amount, room, tc.notes, tc.stripe)
 			if len(tc.want) == 0 {
 				if err != nil {
 					t.Fatalf("err = %v, want it to fit", err)
