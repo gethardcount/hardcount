@@ -215,7 +215,7 @@ func (r *returnRig) expiries(cust, grantID string) []expiryRow {
 
 // checkLedger asserts the two ledger invariants a return must keep, the same
 // ones hardcount-doctor checks: the balance equals the open capacity of the
-// customer's blocks (balance_exceeds_block_capacity, both directions), and no
+// customer's blocks (balance_matches_block_capacity), and no
 // grant the sweep wrote off has headroom again (expired_grant_headroom_reopened).
 func (r *returnRig) checkLedger(cust string) {
 	r.t.Helper()

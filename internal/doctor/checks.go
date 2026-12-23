@@ -25,6 +25,18 @@ var Checks = []Check{
 		SQL:    `SELECT id, tenant_id, status, subtotal_cents, discount_cents, tax_amount_cents, total_amount_cents FROM invoices WHERE total_amount_cents <> subtotal_cents + tax_amount_cents - discount_cents AND NOT (total_amount_cents = 0 AND subtotal_cents + tax_amount_cents - discount_cents < 0)`,
 	},
 	{
+		Name:   "invoice_lines_sum_to_subtotal",
+		Domain: "invoices",
+		Why:    "an issued invoice's lines must add up to its subtotal; a difference means the customer is asked for an amount the lines do not explain. Invoices with tax included in their prices are left out",
+		// With tax included, an operator's invoice keeps the prices entered on
+		// its lines and the net in its subtotal (billing.keepEnteredAmounts).
+		SQL: `SELECT i.id, i.tenant_id, i.invoice_number, i.status, i.subtotal_cents, l.lines_cents
+FROM invoices i
+CROSS JOIN LATERAL (
+  SELECT COALESCE(SUM(amount_cents), 0) AS lines_cents FROM invoice_line_items WHERE invoice_id = i.id) l
+WHERE i.status <> 'draft' AND NOT i.tax_inclusive AND i.subtotal_cents <> l.lines_cents`,
+	},
+	{
 		Name:   "invoice_due_conservation",
 		Domain: "invoices",
 		Why:    "an invoice's total is accounted for exactly once: amount_due = total - paid - credits_applied - the part of issued credit notes that reduced it (a note's total minus its refund/credit/out-of-band channels), and those three never exceed the total. Drift means money owed and money booked disagree. A row that is over its total was relieved twice (before 2026-10-12 a credit note issued after customer credits were applied clamped amount_due at zero and kept the credits); the customer is owed the excess as a manual credit grant",
@@ -75,16 +87,39 @@ WHERE (amount_cents > 0 AND consumed_cents > amount_cents)
    OR amount_cents = 0;`,
 	},
 	{
-		Name:   "balance_exceeds_block_capacity",
+		Name:   "balance_matches_block_capacity",
 		Domain: "credit-ledger",
-		Why:    "a customer's materialized balance in a currency can never exceed the open capacity of their live blocks in that currency (ADR-129: a credit drains only in its own currency, so headroom in one cannot cover another)",
-		SQL: `SELECT tenant_id, customer_id, currency,
-       SUM(amount_cents) AS balance_cents,
-       SUM(CASE WHEN amount_cents > 0 THEN amount_cents - consumed_cents ELSE 0 END) AS block_remaining_cents,
-       SUM(amount_cents) - SUM(CASE WHEN amount_cents > 0 THEN amount_cents - consumed_cents ELSE 0 END) AS phantom_cents
-FROM customer_credit_ledger
-GROUP BY tenant_id, customer_id, currency
-HAVING SUM(amount_cents) > SUM(CASE WHEN amount_cents > 0 THEN amount_cents - consumed_cents ELSE 0 END);`,
+		Why:    "a customer's balance in a currency is what their credit blocks in that currency have left (ADR-129: a credit pays only in its own currency, so blocks in one cannot cover another). A balance above it is credit no invoice can draw; a balance below it is a block that still offers credit the ledger says is gone",
+		// Neither direction has a legal exception. A draw, a deduction, an
+		// expiry and a take-back each lower the balance and use up a block by
+		// the same amount in one transaction, and a void's return restores
+		// both. An expired grant the sweep has not reached counts on both sides.
+		SQL: `SELECT tenant_id, customer_id, currency, balance_cents, block_remaining_cents
+FROM (
+  SELECT tenant_id, customer_id, currency,
+         SUM(amount_cents) AS balance_cents,
+         SUM(CASE WHEN amount_cents > 0 THEN amount_cents - consumed_cents ELSE 0 END) AS block_remaining_cents
+  FROM customer_credit_ledger
+  GROUP BY tenant_id, customer_id, currency) b
+WHERE balance_cents <> block_remaining_cents`,
+	},
+	{
+		Name:   "invoice_credits_match_ledger",
+		Domain: "credit-ledger",
+		Why:    "the credit an invoice says paid it is what the ledger says it drew. A difference means the customer's balance and the invoice disagree about the same money",
+		// A void leaves credits_applied_cents as it was, so its return is not
+		// counted. Before v0.13.0 a credit note on an unpaid invoice took
+		// credit back off the invoice, and one on a paid invoice did not. Only
+		// the second kind has a credit_amount_cents.
+		SQL: `SELECT i.id, i.tenant_id, i.invoice_number, i.status, i.credits_applied_cents, l.drawn_cents
+FROM invoices i
+CROSS JOIN LATERAL (
+  SELECT COALESCE(-SUM(e.amount_cents), 0) AS drawn_cents
+  FROM customer_credit_ledger e
+  LEFT JOIN credit_notes cn ON cn.id = e.source_credit_note_id
+  WHERE e.tenant_id = i.tenant_id AND e.customer_id = i.customer_id AND e.invoice_id = i.id
+    AND (e.entry_type = 'usage' OR cn.credit_amount_cents = 0)) l
+WHERE i.credits_applied_cents <> l.drawn_cents`,
 	},
 	{
 		Name:   "ledger_currency_matches_invoice",
@@ -136,6 +171,17 @@ WHERE g.entry_type = 'grant' AND g.consumed_cents < g.amount_cents;`,
 		Domain: "credit-notes",
 		Why:    "an issued note's refund/out-of-band/credit/commit-retired split must exactly cover its total",
 		SQL:    `SELECT id, tenant_id, credit_note_number, status, total_cents, refund_amount_cents, credit_amount_cents, out_of_band_amount_cents, commit_retired_cents FROM credit_notes WHERE refund_amount_cents < 0 OR credit_amount_cents < 0 OR out_of_band_amount_cents < 0 OR (refund_amount_cents + credit_amount_cents + out_of_band_amount_cents) NOT IN (0, total_cents);`,
+	},
+	{
+		Name:   "cn_credit_has_its_grant",
+		Domain: "credit-notes",
+		Why:    "an issued credit note that says it added credit to the customer's balance has a grant of that amount. Only releases before v0.13.0 wrote such notes, each with its grant; a row here is a customer who was promised credit and does not have it",
+		SQL: `SELECT cn.id, cn.tenant_id, cn.credit_note_number, cn.credit_amount_cents, g.granted_cents
+FROM credit_notes cn
+CROSS JOIN LATERAL (
+  SELECT COALESCE(SUM(amount_cents), 0) AS granted_cents FROM customer_credit_ledger
+  WHERE tenant_id = cn.tenant_id AND source_credit_note_id = cn.id AND entry_type = 'grant') g
+WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_cents <> g.granted_cents`,
 	},
 	{
 		Name:   "cn_status_timestamp_coherence",

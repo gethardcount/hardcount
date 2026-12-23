@@ -211,7 +211,7 @@ there is still one expiry write and one commit-retire core.
   promotional credit into never-expiring paid credit.
 - The ledger stays balanced: balance equals block capacity after every
   return, and no written-off grant gets headroom back (the
-  `balance_exceeds_block_capacity` and `expired_grant_headroom_reopened`
+  `balance_matches_block_capacity` and `expired_grant_headroom_reopened`
   doctor checks).
 
 ### Risks / open items
