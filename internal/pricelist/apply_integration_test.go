@@ -158,7 +158,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		}
 	}
 	for k, rate := range map[tokenKey]decimal.Decimal{haikuIn: d("0.00009"), haikuOut: listRate(t, cur, haikuOut)} {
-		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{Provider: "anthropic", Model: k.model, TokenType: k.tokenType, UnitCostCents: rate}); err != nil {
+		if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{Provider: "anthropic", Model: k.model, TokenType: k.tokenType, UnitCostCents: rate}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -332,9 +332,9 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	}
 	opusOut := tokenKey{"claude-opus-4.5", "output"}
 	save := func() {
-		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
+		if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
 			Provider: "anthropic", Model: opusOut.model, TokenType: opusOut.tokenType, UnitCostCents: d("0.003"),
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("save the person's cost: %v", err)
 		}
 	}
@@ -345,7 +345,7 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 		}
 		for _, c := range costs {
 			if c.Model == opusOut.model && c.TokenType == opusOut.tokenType {
-				if err := f.costs.DeleteProviderCostRate(ctx, tenantID, c.ID); err != nil {
+				if err := f.costs.DeleteProviderCostRateAudited(ctx, tenantID, c.ID, nil); err != nil {
 					t.Fatalf("delete the cost: %v", err)
 				}
 			}

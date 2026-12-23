@@ -10787,10 +10787,8 @@ export const getGetCustomerMarginUrl = (id: string,
  * costs never appear on the public cost dashboard.
  *
  * The window is `[from, to)`: `from` inclusive, `to` exclusive. A
- * missing bound defaults to the last 30 days ending now. `from` and `to`
- * take RFC 3339 instants only (no bare
- * dates), and `from` must be before `to`. The window may be at most one
- * year long.
+ * missing bound defaults to the last 30 days ending now. `from` must be
+ * before `to`, and the window may be at most one year long.
  * @summary Get a customer's margin report
  */
 export const getCustomerMargin = async (id: string,

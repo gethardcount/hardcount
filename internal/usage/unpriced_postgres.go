@@ -13,10 +13,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// unpricedRows is the WHERE condition for the events no price bills in r. Its
-// first lines must stay as the indexes idx_usage_events_unpriced and
-// idx_usage_events_unpriced_arrived state them, or Postgres will not use
-// them.
+// unpricedEvent is the condition for an event no price bills. Keep the
+// billing_status line as the indexes idx_usage_events_unpriced and
+// idx_usage_events_unpriced_arrived state it, or Postgres will not use them.
+const unpricedEvent = `e.billing_status IN ('no_price', 'not_on_plan')
+	AND e.plan_id IS NOT NULL`
+
+// unpricedRows is the WHERE condition for the events no price bills in r.
 func unpricedRows(r UnpricedRange) string {
 	at := "e.timestamp"
 	if r.ByArrival {
@@ -24,8 +27,7 @@ func unpricedRows(r UnpricedRange) string {
 	}
 	return `
 	e.tenant_id = $1
-	AND e.billing_status IN ('no_price', 'not_on_plan')
-	AND e.plan_id IS NOT NULL
+	AND ` + unpricedEvent + `
 	AND ` + at + ` >= $2
 	AND ($3::timestamptz IS NULL OR ` + at + ` < $3)`
 }
@@ -133,8 +135,7 @@ func (s *PostgresStore) UnpricedReportsDue(ctx context.Context, now time.Time) (
 			SELECT t.id, r.reported_to, (
 				SELECT MIN(e.ingested_at) FROM usage_events e
 				WHERE e.tenant_id = t.id AND e.livemode = $1
-				AND e.billing_status IN ('no_price', 'not_on_plan')
-				AND e.plan_id IS NOT NULL
+				AND `+unpricedEvent+`
 				AND e.ingested_at >= COALESCE(r.reported_to, '-infinity')
 				AND e.ingested_at < $2
 			) AS first_at

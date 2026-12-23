@@ -168,7 +168,7 @@ func (s *Service) Ingest(ctx context.Context, tenantID string, input IngestInput
 		// Count only an event that was stored now, not one that was already
 		// there.
 		recordUsageIngested(1)
-		recordUnbilled(ctx, event, event.BillingStatus)
+		recordUnbilled(ctx, event)
 	}
 	return event, storeFailure(err)
 }
@@ -290,7 +290,7 @@ func (s *Service) BatchIngest(ctx context.Context, tenantID string, events []Ing
 		ev := prepared[i]
 		res.Results[i] = BatchEventResult{Status: BatchIngested, BillingStatus: ev.BillingStatus}
 		res.Unbilled.Add(ev.BillingStatus)
-		recordUnbilled(ctx, ev, ev.BillingStatus)
+		recordUnbilled(ctx, ev)
 	}
 	return res, nil
 }
@@ -304,7 +304,7 @@ func storeFailure(err error) error {
 		errors.Is(err, errDuplicateKey) || errors.Is(err, errs.ErrUnavailable) {
 		return err
 	}
-	return storeUnavailable("write", err)
+	return StoreUnavailable(ingestUnavailableMessage, "write", err)
 }
 
 // GetByIdempotencyKey returns the event stored under key.

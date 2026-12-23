@@ -42,6 +42,16 @@ func TestMarginDefaultWindow_FollowsTheBoundInstant(t *testing.T) {
 		}
 	})
 
+	t.Run("plain dates cover both days whole", func(t *testing.T) {
+		from, to, err := window(ctx, "/v1/customers/cus_free/margin?from=2024-11-01&to=2024-11-30")
+		if err != nil {
+			t.Fatalf("marginWindow: %v", err)
+		}
+		if !from.Equal(time.Date(2024, 11, 1, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2024, 11, 30, 23, 59, 59, 999_999_000, time.UTC)) {
+			t.Errorf("dates gave %s..%s, want the start of November 1 to the end of November 30", from, to)
+		}
+	})
+
 	t.Run("only from given: to defaults to the bound instant", func(t *testing.T) {
 		_, to, err := window(ctx, "/v1/customers/cus_free/margin?from=2024-12-01T00:00:00Z")
 		if err != nil {

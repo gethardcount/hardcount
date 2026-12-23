@@ -164,9 +164,9 @@ func TestCreatePlan_LeavesAPersonsCostAlone(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, f.db, "cost saved during a create")
 	ctx := postgres.WithLivemode(context.Background(), false)
 	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
-		if _, err := f.costs.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
+		if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
 			Provider: "anthropic", Model: "claude-opus-4.5", TokenType: "output", UnitCostCents: decimal.RequireFromString("0.002"),
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("save the person's cost: %v", err)
 		}
 	}}

@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **The margin report takes plain dates.** `from` and `to` of `GET /v1/customers/{id}/margin` accept `YYYY-MM-DD`, as customer usage does: from the start of the first day to the end of the last, in UTC. ([#2213](https://github.com/gethardcount/hardcount/pull/2213))
 - **Breaking for API callers: recipes are now price lists.** `GET /v1/price-lists` and `POST /v1/price-lists/{key}/plans` replace every `/v1/recipes` route, which now answer `404`. Make as many plans from a list as you need; nothing is installed first. The dashboard's tab is **Price lists**, with one button, **New plan**. Your plans do not change ([upgrade notes](docs/upgrades.md#recipes-are-now-price-lists)). ([#2208](https://github.com/gethardcount/hardcount/pull/2208))
 - **Making a plan from the price list answers `409` `concurrent_change` when a provider cost of the list changes while the request runs.** Nothing is made; send it again, and a cost you set at a rate of your own is left alone. Before, the plan was made without the cost you saved ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **Creating a plan or a meter, or changing a plan, fails when its audit row cannot be saved,** as a price change already did. Before, the change was saved with no trace in the audit log. ([#2207](https://github.com/gethardcount/hardcount/pull/2207))

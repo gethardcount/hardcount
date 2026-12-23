@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 )
 
 // This file finds an event's billing_status: why no invoice will bill it, as
@@ -269,7 +270,7 @@ func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string
 	}
 	p, err := s.periods.OpenPeriod(ctx, tenantID, customerID)
 	if err != nil {
-		return nil, storeUnavailable("open period", err)
+		return nil, StoreUnavailable(ingestUnavailableMessage, "open period", err)
 	}
 	cache.periods[customerID] = p
 	return p, nil
@@ -278,19 +279,10 @@ func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string
 var unbilledEvents *prometheus.CounterVec
 
 func init() {
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+	unbilledEvents = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_usage_unbilled_total",
 		Help: "Usage events written with a billing_status, what Hardcount found when the event arrived (reason: after_close, no_price, not_on_plan, outside_subscription). Counted once per written row; a replay is not counted.",
-	}, []string{"reason"})
-	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
-		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
-			unbilledEvents = are.ExistingCollector.(*prometheus.CounterVec)
-		} else {
-			panic(err)
-		}
-	} else {
-		unbilledEvents = c
-	}
+	}, []string{"reason"}))
 }
 
 // UnbilledCounts counts stored events by billing_status.
@@ -347,12 +339,12 @@ func (s *Service) flag(ev *domain.UsageEvent, period *OpenPeriod) {
 // recordUnbilled counts a stored event by its billing_status, and logs an
 // after_close one. The other statuses are not logged: a wrong setup could
 // give every event one. Call it only after the write commits.
-func recordUnbilled(ctx context.Context, ev domain.UsageEvent, status string) {
-	if status == "" {
+func recordUnbilled(ctx context.Context, ev domain.UsageEvent) {
+	if ev.BillingStatus == "" {
 		return
 	}
-	unbilledEvents.WithLabelValues(status).Inc()
-	if status != BillingStatusAfterClose {
+	unbilledEvents.WithLabelValues(ev.BillingStatus).Inc()
+	if ev.BillingStatus != BillingStatusAfterClose {
 		return
 	}
 	slog.WarnContext(ctx, "usage event arrived after its period was invoiced — stored, billed on no invoice",

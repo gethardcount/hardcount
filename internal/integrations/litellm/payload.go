@@ -61,9 +61,6 @@ type StandardLoggingPayload struct {
 	// mean the call reached the provider.
 	CacheHit *bool `json:"cache_hit,omitempty"`
 
-	// SavedCacheCost is what a cache hit would have cost. It is never a cost.
-	SavedCacheCost float64 `json:"saved_cache_cost,omitempty"`
-
 	// ResponseCost is LiteLLM's cost for the whole call, in dollars. It is
 	// logged, but it is never an event's cost: a call has several events, and
 	// it would count once on each. roleCosts takes their costs from

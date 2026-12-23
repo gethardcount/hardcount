@@ -91,19 +91,25 @@ func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key s
 	return event, nil
 }
 
-// eventColumns are the columns an answer about one event needs. eventDest
-// scans them.
-const eventColumns = `id, tenant_id, customer_id, meter_id,
+// listedColumns are the columns the event list and the export read.
+// listedDest scans them.
+const listedColumns = `id, tenant_id, customer_id, meter_id,
 	quantity, properties, COALESCE(idempotency_key,''), timestamp,
-	billing_status, COALESCE(plan_id,''),
 	provider_cost_micros, COALESCE(provider_cost_source,'')`
 
-func eventDest(ev *domain.UsageEvent) []any {
+func listedDest(ev *domain.UsageEvent) []any {
 	return []any{&ev.ID, &ev.TenantID, &ev.CustomerID, &ev.MeterID,
 		&ev.Quantity, propertiesScanner{&ev.Dimensions},
 		&ev.IdempotencyKey, &ev.Timestamp,
-		&ev.BillingStatus, &ev.PlanID,
 		&ev.ProviderCostMicros, &ev.ProviderCostSource}
+}
+
+// eventColumns are listedColumns plus the billing status and the plan, for
+// reads of a single event. eventDest scans them.
+const eventColumns = listedColumns + `, billing_status, COALESCE(plan_id,'')`
+
+func eventDest(ev *domain.UsageEvent) []any {
+	return append(listedDest(ev), &ev.BillingStatus, &ev.PlanID)
 }
 
 // errDuplicateKey means an event with this key is already stored, so nothing
@@ -217,10 +223,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.U
 	}
 
 	args = append(args, limit, filter.Offset)
-	query := `SELECT id, tenant_id, customer_id, meter_id,
-		quantity, properties, COALESCE(idempotency_key,''), timestamp,
-		provider_cost_micros, COALESCE(provider_cost_source,'')
-		FROM usage_events` + where +
+	query := `SELECT ` + listedColumns + ` FROM usage_events` + where +
 		fmt.Sprintf(` ORDER BY timestamp DESC, id DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -232,10 +235,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.U
 	var events []domain.UsageEvent
 	for rows.Next() {
 		var e domain.UsageEvent
-		if err := rows.Scan(&e.ID, &e.TenantID, &e.CustomerID, &e.MeterID,
-			&e.Quantity, propertiesScanner{&e.Dimensions},
-			&e.IdempotencyKey, &e.Timestamp,
-			&e.ProviderCostMicros, &e.ProviderCostSource); err != nil {
+		if err := rows.Scan(listedDest(&e)...); err != nil {
 			return nil, 0, err
 		}
 		events = append(events, e)
@@ -427,9 +427,9 @@ func (s *PostgresStore) AggregateClaims(
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
-	// Only the public cost page has a memo on ctx (AggregationMemo). Building
+	// Only the public cost page has a memo on ctx (aggregationMemo). Building
 	// an invoice always reads the table.
-	if memo, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
+	if memo, ok := ctx.Value(aggregationMemoKey{}).(*aggregationMemo); ok {
 		return memo.through(aggregationMemoKeyFor(tenantID, customerID, meterID, claims, from, to), func() ([]domain.ClaimedUsage, error) {
 			return s.aggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 		})
@@ -591,13 +591,6 @@ func (s propertiesScanner) Scan(src any) error {
 	return nil
 }
 
-// StreamForExport calls fn for every event from from to to, both included,
-// newest first. It is one query in one transaction, so an event that arrives
-// during a long export cannot shift the rows and make one appear twice.
-func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(domain.UsageEvent) error) error {
-	return s.StreamForExportFiltered(ctx, tenantID, from, to, ExportFilter{}, fn)
-}
-
 // ExportFilter limits an export to one customer, one meter, or events with
 // every one of the labels. An empty field does not filter.
 type ExportFilter struct {
@@ -606,7 +599,10 @@ type ExportFilter struct {
 	Dimensions map[string]any
 }
 
-// StreamForExportFiltered is StreamForExport with a filter.
+// StreamForExportFiltered calls fn for every event that matches f, newest
+// first. The range includes both ends, from and to. It is one query in one
+// transaction, so an event that arrives during a long export cannot shift the
+// rows and make one appear twice.
 func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID string, from, to time.Time, f ExportFilter, fn func(domain.UsageEvent) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -634,9 +630,7 @@ func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID st
 		where += fmt.Sprintf(" AND properties @> $%d::jsonb", len(args))
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, tenant_id, customer_id, meter_id,
-			quantity, properties, COALESCE(idempotency_key,''), timestamp,
-			provider_cost_micros, COALESCE(provider_cost_source,'')
+		SELECT `+listedColumns+`
 		FROM usage_events
 		`+where+`
 		ORDER BY timestamp DESC, id DESC`, args...)
@@ -647,10 +641,7 @@ func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID st
 
 	for rows.Next() {
 		var e domain.UsageEvent
-		if err := rows.Scan(&e.ID, &e.TenantID, &e.CustomerID, &e.MeterID,
-			&e.Quantity, propertiesScanner{&e.Dimensions},
-			&e.IdempotencyKey, &e.Timestamp,
-			&e.ProviderCostMicros, &e.ProviderCostSource); err != nil {
+		if err := rows.Scan(listedDest(&e)...); err != nil {
 			return err
 		}
 		if err := fn(e); err != nil {

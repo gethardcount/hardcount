@@ -50,11 +50,11 @@ func TestStreamForExport_DateOnlyToIncludesLastSecondOfDay(t *testing.T) {
 	}
 
 	var got []time.Time
-	if err := store.StreamForExport(ctx, tenantID, from, to, func(e domain.UsageEvent) error {
+	if err := store.StreamForExportFiltered(ctx, tenantID, from, to, usage.ExportFilter{}, func(e domain.UsageEvent) error {
 		got = append(got, e.Timestamp.UTC())
 		return nil
 	}); err != nil {
-		t.Fatalf("StreamForExport: %v", err)
+		t.Fatalf("StreamForExportFiltered: %v", err)
 	}
 
 	if len(got) != 1 || !got[0].Equal(lastSecond) {

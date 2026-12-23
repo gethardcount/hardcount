@@ -222,7 +222,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	ctx = postgres.WithLivemode(ctx, cust.Livemode)
 	// The usage and the live credit below sum the same events. The memo makes
 	// that one read.
-	ctx, _ = WithAggregationMemo(ctx)
+	ctx = withAggregationMemo(ctx)
 
 	_, found, err := a.subscriptions.ActiveByCustomer(ctx, cust.TenantID, cust.ID)
 	if err != nil {

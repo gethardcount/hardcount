@@ -10,7 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// AggregationMemo remembers AggregateClaims results for one request, so two
+// aggregationMemo remembers AggregateClaims results for one request, so two
 // readers that ask for the same sum read the usage events once.
 //
 // The public cost dashboard needs it: this period's usage
@@ -22,40 +22,22 @@ import (
 // Never keep one longer than a request: it does not see usage that arrives
 // later. It is not safe for concurrent use; the readers of one request run
 // one after the other.
-type AggregationMemo struct {
+type aggregationMemo struct {
 	results map[string][]domain.ClaimedUsage
-	queries int
-	hits    int
 }
 
 type aggregationMemoKey struct{}
 
-// WithAggregationMemo returns ctx carrying a memo, and the memo. It keeps one
-// that ctx already has, so a test can pass its own and count the reads.
-func WithAggregationMemo(ctx context.Context) (context.Context, *AggregationMemo) {
-	if m, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
-		return ctx, m
-	}
-	m := &AggregationMemo{results: map[string][]domain.ClaimedUsage{}}
-	return context.WithValue(ctx, aggregationMemoKey{}, m), m
-}
-
-// Queries is how many aggregations reached the database.
-func (m *AggregationMemo) Queries() int {
-	return m.queries
-}
-
-// Hits is how many aggregations were answered from the memo.
-func (m *AggregationMemo) Hits() int {
-	return m.hits
+// withAggregationMemo returns ctx carrying a new memo.
+func withAggregationMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, aggregationMemoKey{}, &aggregationMemo{results: map[string][]domain.ClaimedUsage{}})
 }
 
 // through returns the remembered result for key, or runs query and remembers
 // its result. An error is not remembered. It copies results, so a caller that
 // changes its slice does not change what the next one gets.
-func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsage, error)) ([]domain.ClaimedUsage, error) {
+func (m *aggregationMemo) through(key string, query func() ([]domain.ClaimedUsage, error)) ([]domain.ClaimedUsage, error) {
 	if got, ok := m.results[key]; ok {
-		m.hits++
 		return slices.Clone(got), nil
 	}
 
@@ -63,7 +45,6 @@ func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsag
 	if err != nil {
 		return nil, err
 	}
-	m.queries++
 	m.results[key] = slices.Clone(got)
 	return got, nil
 }

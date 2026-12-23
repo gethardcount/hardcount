@@ -86,7 +86,7 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	recordUsageIngested(len(events))
 	for _, ev := range events {
 		res.Unbilled.Add(ev.BillingStatus)
-		recordUnbilled(ctx, ev, ev.BillingStatus)
+		recordUnbilled(ctx, ev)
 	}
 	return res, nil
 }

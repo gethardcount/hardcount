@@ -1,6 +1,10 @@
 package litellm
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/gethardcount/hardcount/internal/platform/telemetry"
+)
 
 // cacheWriteUnsplit counts calls whose cache writes could not be split by
 // lifetime. They bill as input, below what the provider charges.
@@ -25,7 +29,7 @@ const (
 )
 
 func init() {
-	refusedCalls = register(prometheus.NewCounterVec(prometheus.CounterOpts{
+	refusedCalls = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_refused_calls_total",
 		Help: "LiteLLM calls Hardcount refused and did not store, in a batch it answered 200. reason: customer_not_found, meter_not_found, no_customer (the record names none) or invalid. A resend is counted again.",
 	}, []string{"reason"}))
@@ -36,7 +40,7 @@ func init() {
 		refusedCalls.WithLabelValues(r)
 	}
 
-	skippedWithTokens = register(prometheus.NewCounterVec(prometheus.CounterOpts{
+	skippedWithTokens = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_litellm_skipped_with_tokens_total",
 		Help: "LiteLLM records Hardcount skipped that carry tokens: a call type it does not bill (call_type is LiteLLM's), or a failed call with tokens or a cost (call_type failure).",
 	}, []string{"call_type"}))
@@ -45,19 +49,7 @@ func init() {
 		Name: "hardcount_litellm_cache_write_unsplit_total",
 		Help: "LiteLLM calls whose cache-write tokens had no usable 5m/1h split and were billed as input tokens. reason: no_split, sum_mismatch, not_in_prompt or no_count.",
 	}, []string{"provider", "reason"})
-	cacheWriteUnsplit = register(c)
-}
-
-// register registers c, or returns the collector already registered under
-// its name.
-func register(c *prometheus.CounterVec) *prometheus.CounterVec {
-	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
-		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
-			return are.ExistingCollector.(*prometheus.CounterVec)
-		}
-		panic(err)
-	}
-	return c
+	cacheWriteUnsplit = telemetry.RegisterCounterVec(c)
 }
 
 // metricProvider returns the provider as a metric label. The value comes from

@@ -195,7 +195,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 			// would tell the client to stop retrying usage that was never
 			// stored.
 			if !errors.Is(err, errs.ErrNotFound) {
-				return IngestInput{}, storeUnavailable("customer lookup", err)
+				return IngestInput{}, StoreUnavailable(ingestUnavailableMessage, "customer lookup", err)
 			}
 			return IngestInput{}, errs.Invalid("external_customer_id", fmt.Sprintf("customer %q not found", extCust))
 		}
@@ -208,7 +208,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		meter, err := h.meters.GetMeterByEventName(ctx, tenantID, eventName)
 		if err != nil {
 			if !errors.Is(err, errs.ErrNotFound) {
-				return IngestInput{}, storeUnavailable("meter lookup", err)
+				return IngestInput{}, StoreUnavailable(ingestUnavailableMessage, "meter lookup", err)
 			}
 			return IngestInput{}, errs.Invalid("event_name", fmt.Sprintf("meter %q not found", eventName))
 		}
@@ -235,7 +235,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		if !ok {
 			return IngestInput{}, errs.Invalid("timestamp", "must be an RFC3339 string, e.g. 2026-05-31T12:00:00Z")
 		}
-		parsed, err := parseTimestamp(tsStr)
+		parsed, err := time.Parse(time.RFC3339, tsStr)
 		if err != nil {
 			return IngestInput{}, errs.Invalid("timestamp", "must be an RFC3339 string, e.g. 2026-05-31T12:00:00Z")
 		}
@@ -273,11 +273,11 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 // it promises only that a retry with the same keys stores each event once.
 const ingestUnavailableMessage = "usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once"
 
-// storeUnavailable wraps a database error from step into a 503
-// ingest_unavailable with Retry-After. err is logged and never sent to the
-// client.
-func storeUnavailable(step string, err error) error {
-	return errs.Unavailable("ingest_unavailable", ingestUnavailableMessage, fmt.Errorf("%s: %w", step, err))
+// StoreUnavailable wraps a database error from step into a 503
+// ingest_unavailable with Retry-After. The client reads message; err is
+// logged and never sent.
+func StoreUnavailable(message, step string, err error) error {
+	return errs.Unavailable("ingest_unavailable", message, fmt.Errorf("%s: %w", step, err))
 }
 
 // respondIngestError answers a failed ingest. An event already stored under
@@ -329,7 +329,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter.Limit, filter.Offset = page.Limit, page.Offset
-	dims, err := parseDimensionsParam(r.URL.Query().Get("dimensions"))
+	dims, err := ParseDimensionsParam(r.URL.Query().Get("dimensions"))
 	if err != nil {
 		// Refuse a filter that cannot be read. Ignoring it would show
 		// unfiltered events as filtered.
@@ -358,7 +358,7 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "usage_event")
 		return
 	}
-	dims, err := parseDimensionsParam(r.URL.Query().Get("dimensions"))
+	dims, err := ParseDimensionsParam(r.URL.Query().Get("dimensions"))
 	if err != nil {
 		respond.Validation(w, r, err.Error())
 		return
@@ -508,15 +508,11 @@ func respondBatchRejected(w http.ResponseWriter, r *http.Request, errStrings []s
 		map[string]any{"errors": errStrings, "ingested": 0, "total": total})
 }
 
-// ParseDimensionsParam is parseDimensionsParam for the CSV export, which
-// takes the same filter.
-func ParseDimensionsParam(raw string) (map[string]any, error) { return parseDimensionsParam(raw) }
-
-// parseDimensionsParam reads the dimensions filter: key=value pairs separated
+// ParseDimensionsParam reads the dimensions filter: key=value pairs separated
 // by commas, such as "model=gpt-4o,token_type=input". A value that is a JSON
 // number or boolean is read as one, because events store them so. A pair it
 // cannot read is an error, never ignored.
-func parseDimensionsParam(raw string) (map[string]any, error) {
+func ParseDimensionsParam(raw string) (map[string]any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
@@ -546,14 +542,4 @@ func parseDimensionsParam(raw string) (map[string]any, error) {
 		return nil, nil
 	}
 	return dims, nil
-}
-
-func parseTimestamp(s string) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, nil
-	}
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t, nil
-	}
-	return time.Time{}, fmt.Errorf("invalid timestamp format: %s", s)
 }

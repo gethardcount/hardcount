@@ -196,14 +196,14 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usag
 		return usage.CallResult{}, &unknownError{refusedCustomerNotFound, fmt.Sprintf("customer %q not found", first.ExternalCustomerID)}
 	}
 	if err != nil {
-		return usage.CallResult{}, storeUnavailable("customer lookup", err)
+		return usage.CallResult{}, usage.StoreUnavailable(spendUnavailableMessage, "customer lookup", err)
 	}
 	meter, err := h.meters.GetMeterByEventName(ctx, tenantID, first.EventName)
 	if errors.Is(err, errs.ErrNotFound) {
 		return usage.CallResult{}, &unknownError{refusedMeterNotFound, fmt.Sprintf("meter %q not found", first.EventName)}
 	}
 	if err != nil {
-		return usage.CallResult{}, storeUnavailable("meter lookup", err)
+		return usage.CallResult{}, usage.StoreUnavailable(spendUnavailableMessage, "meter lookup", err)
 	}
 
 	res, err := h.ingester.IngestCall(ctx, tenantID, usage.CallInput{
@@ -215,7 +215,7 @@ func (h *Handler) persist(ctx context.Context, tenantID string, m Mapping) (usag
 	// resend the batch for nothing. Decide by the error's kind, not its code,
 	// because a database error may carry a code too.
 	if err != nil && !errors.Is(err, errs.ErrValidation) && !errors.Is(err, errs.ErrNotFound) {
-		return usage.CallResult{}, storeUnavailable("ingest", err)
+		return usage.CallResult{}, usage.StoreUnavailable(spendUnavailableMessage, "ingest", err)
 	}
 	return res, err
 }
@@ -279,13 +279,6 @@ func callEvents(in []ExternalIngest) []usage.CallEvent {
 
 // spendUnavailableMessage is what the client reads in spend's 503.
 const spendUnavailableMessage = "usage store temporarily unavailable — retry the whole batch; rows already recorded replay as deduplicated"
-
-// storeUnavailable wraps a database error from step so that spend stops the
-// batch and answers 503 ingest_unavailable with Retry-After. err is logged
-// and never sent to the client.
-func storeUnavailable(step string, err error) error {
-	return errs.Unavailable("ingest_unavailable", spendUnavailableMessage, fmt.Errorf("%s: %w", step, err))
-}
 
 // MaxBodyBytes is the largest body POST /v1/integrations/litellm/spend takes:
 // 32 MiB, where other routes take 1 MB (limitRequestBody in api/router.go).
