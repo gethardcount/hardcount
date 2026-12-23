@@ -19,6 +19,8 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
 - Hardcount's usage for a customer is short of LiteLLM's. This can happen
   with no outage at all: LiteLLM can drop calls when nothing failed
   ([why](../../integrations/litellm.md#calls-lost-when-nothing-failed)).
+  Calls made just before the proxy was stopped are not in its spend log
+  either, so this page cannot find them.
 
 - `hardcount_litellm_refused_calls_total` rose: Hardcount refused single
   calls, such as those of a customer it does not know. Go to
@@ -200,6 +202,9 @@ does.
      column (the key's owner, not your customer) is left out.
    - `metadata.usage_object` holds the token counts, with the cache reads
      and cache writes.
+   - LiteLLM's own cost is not in the record. A call sent again takes its cost
+     from your [provider costs](../../ai-pricing.md#see-your-margin). This
+     changes your margin, not the bill.
    - Vertex AI Live calls are left out, as in the Check. A replayed record
      does not carry the route that tells Hardcount to skip them, so they
      would be billed.

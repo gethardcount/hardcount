@@ -183,15 +183,15 @@ func (d *CacheCreationTokenDetails) lifetimes() []lifetimeCount {
 }
 
 // Why a call's cache writes could not be split by lifetime. MapPayload then
-// bills them as input and counts the reason in
-// hardcount_litellm_cache_write_unsplit_total.
+// bills those that prompt_tokens includes as input, bills no others, and
+// counts the reason in hardcount_litellm_cache_write_unsplit_total.
 const (
 	// UnsplitNoSplit: the record counts cache writes but does not split them.
 	UnsplitNoSplit = "no_split"
 	// UnsplitSumMismatch: the split does not add up to the cache-write count.
 	UnsplitSumMismatch = "sum_mismatch"
 	// UnsplitNotInPrompt: the cache writes do not fit inside prompt_tokens
-	// minus the cache reads, so prompt_tokens cannot include them.
+	// minus the cache reads, so prompt_tokens cannot include them all.
 	UnsplitNotInPrompt = "not_in_prompt"
 	// UnsplitNoCount: the record counts no cache writes, but LiteLLM priced
 	// some. Seen on a /v1/responses call when the proxy has a post_call

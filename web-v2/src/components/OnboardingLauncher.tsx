@@ -1,9 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Check, X, ChevronUp, ArrowRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { SetupStep } from '@/lib/setupSteps'
+import { api } from '@/lib/api'
+import { lowCreditHint, type SetupStep } from '@/lib/setupSteps'
+import { useTenantSettings } from '@/hooks/useTenantSettings'
 import {
   useOnboardingSteps, openSetupChecklist, onOpenSetupChecklist,
 } from '@/hooks/useOnboardingSteps'
@@ -176,14 +179,27 @@ function StepRows({ steps, onNavigate }: { steps: SetupStep[]; onNavigate?: () =
   ))
 }
 
-// Webhooks left the list: an operator can bill without one. The low-credit
-// event is the reason this operator wants one.
+// WebhookLine says what is left to do before low credit is reported by
+// webhook, and nothing once an endpoint and a level are set. It is not a step
+// of the list: an operator can bill without a webhook.
 function WebhookLine({ onNavigate }: { onNavigate?: () => void }) {
+  // The Webhooks page refreshes every key that starts with
+  // 'webhook-endpoints', so this one too.
+  const { data: endpoints } = useQuery({
+    queryKey: ['webhook-endpoints', 'list'],
+    queryFn: () => api.listWebhookEndpoints(),
+  })
+  const { data: settings } = useTenantSettings()
+  const hint = lowCreditHint(endpoints?.data, settings && (settings.credit_balance_low_threshold_cents ?? null))
+  if (!hint) return null
+  const [to, text] = hint === 'add-endpoint'
+    ? ['/webhooks', 'set up a webhook endpoint']
+    : ['/settings?tab=invoicing', 'set the low-balance level']
   return (
     <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
       To be told when a customer&apos;s credit runs low,{' '}
-      <Link to="/webhooks" onClick={onNavigate} className="font-medium text-primary hover:underline">
-        add a webhook endpoint
+      <Link to={to} onClick={onNavigate} className="font-medium text-primary hover:underline">
+        {text}
       </Link>.
     </p>
   )

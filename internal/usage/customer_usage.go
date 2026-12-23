@@ -370,6 +370,8 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 		first := len(out)
 		entryOf := map[string]int{} // currency → index in out
 		type key struct{ plan, price string }
+		// index holds a row's place in its entry's Prices. The key needs no
+		// currency: a plan has one, so all its rows go to one entry.
 		index := map[key]int{}
 		for _, r := range byMeter[meterID] {
 			if r.BelowZero {

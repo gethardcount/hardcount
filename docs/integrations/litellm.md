@@ -28,7 +28,9 @@ After step 6 the page is reference, and you can stop there.
 **LiteLLM versions:** tested with 1.83.9 on each change, and with 1.111.0 and 1.112.0.
 From 1.84.0 the callback's retry settings take effect (step 3). From 1.109.1,
 install LiteLLM's database client too, or a refused batch call answers `500`
-([below](#before-you-start)).
+([below](#before-you-start)). For Claude on Bedrock, use 1.99.0 or later:
+before it, some streamed calls are billed too little
+([why](#cached-tokens-that-are-not-billed)).
 
 **The plugin serves when Hardcount cannot answer,** by default
 (`HARDCOUNT_ON_ERROR` is `serve`): a customer with no recent answer is served,
@@ -620,7 +622,9 @@ as usage with no price.
 
 If a record has cache writes but no usable split, Hardcount bills them as
 `input`, below what the provider charges, and counts the call in
-`hardcount_litellm_cache_write_unsplit_total`.
+`hardcount_litellm_cache_write_unsplit_total`. Writes that `prompt_tokens`
+does not include are not billed
+([below](#cached-tokens-that-are-not-billed)).
 
 For the cost side (your margin), a call with writes of one lifetime takes
 LiteLLM's own cost figures. A call with 1-hour writes, or with writes of
@@ -641,6 +645,28 @@ OpenAI's split arrives only from LiteLLM 1.111.0, on a `/v1/responses`
 call. With LiteLLM 1.83.9, or on a `/v1/chat/completions` call, OpenAI's
 cache writes have no split: they bill as `input`, and count in
 `hardcount_litellm_cache_write_unsplit_total` when the record counts them.
+
+### Cached tokens that are not billed
+
+Hardcount expects `prompt_tokens` to include the cached tokens. Two kinds of
+streamed Claude call can arrive without them, and are then billed too little:
+
+- **Claude on Bedrock through `/v1/messages`, with LiteLLM before 1.99.0.**
+  Cached tokens go unbilled, or some of the input does. Use LiteLLM 1.99.0
+  or later, or the `bedrock/converse/` route
+  (`model: bedrock/converse/anthropic.claude-…`).
+- **Claude behind a gateway of your own that ends the stream with no cache
+  counts** (`null` or `0`). Its cached tokens go unbilled with every LiteLLM
+  version.
+
+When the cached tokens do not fit in `prompt_tokens`, Hardcount logs a WARN
+with the call's ID and counts the call: reads in
+`hardcount_litellm_cache_read_not_in_prompt_total`, writes in
+`hardcount_litellm_cache_write_unsplit_total`. Nothing shows it when they
+happen to fit, or when the record has no cache counts, as with such a
+gateway.
+
+### Calls and tokens that bill nothing
 
 **Calls that bill nothing.** A call LiteLLM answered from its own response
 cache (`cache_hit` `true`) is skipped: the provider charged nothing for it.
@@ -687,6 +713,9 @@ Known limits:
 
 - LiteLLM 1.83.9's code does not pass a customer on `/vllm/*` and
   `/azure/*` pass-through calls, so Hardcount refuses them.
+- LiteLLM 1.83.9 reports no tokens for a streamed `/anthropic/*`
+  pass-through call when `ANTHROPIC_API_BASE` is not Anthropic's own address,
+  so Hardcount bills nothing for it. Use `/v1/messages` instead.
 - A `/v1/responses` call that uses `file_search` on a provider without it
   makes two model calls, and LiteLLM reports the tokens of the second only.
 
@@ -784,6 +813,11 @@ keeps no copy of the calls that were not in that send:
   starts another send of the whole queue, which keeps growing. Such a send
   can pass the size limit and be refused, and a refused send is never sent
   again.
+
+**Stopping the proxy loses the last calls,** even with a normal stop: they
+reach neither Hardcount nor the spend log, so no comparison finds them. Send
+the proxy no new calls, wait 15 seconds, then stop it. LiteLLM sends usage
+every 5 seconds and writes its spend log every 10, unless you changed that.
 
 The rows that do arrive are counted once: a call sent twice comes back as
 `deduplicated`. The calls LiteLLM dropped are found only by comparing with
@@ -919,6 +953,8 @@ stored but not billed, and you charge them by hand
     out: it is a fee on top, not what the provider charges. To change a
     model's cost, set its prices in LiteLLM, under the model's `model_info`
     ([custom pricing](https://docs.litellm.ai/docs/proxy/custom_pricing)).
+    Do this for a model LiteLLM has no price for: it reports a cost of `0`,
+    and your margin looks too good.
   - LiteLLM's `response_cost` is one total for the whole call, which can
     span up to five events. So Hardcount never saves it on an event.
   - Your [provider costs](../ai-pricing.md#see-your-margin) (`PUT

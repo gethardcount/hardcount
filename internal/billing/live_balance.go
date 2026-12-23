@@ -78,10 +78,11 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 }
 
 // InvoicedCredit is LiveCreditBalance's entry in the currency the customer's
-// close invoice is issued in, the one whose credit it draws. false: no active
-// subscription, so no invoice. The gate (GET /v1/gate) does not use it: it
-// answers no_plan from its marks before it reads a figure. The warning job
-// skips a customer it is false for.
+// close invoice is issued in, the one whose credit it draws. The gate
+// (GET /v1/gate) and the credit_warning job read their figure with it.
+//
+// false means no active subscription, so no invoice. The gate has answered
+// no_plan by then, from its marks. The warning job skips the customer.
 //
 // Its reads are separate transactions, as LiveCreditBalance's are: the gate
 // reads the customer's marks before and after, and a period that closed in

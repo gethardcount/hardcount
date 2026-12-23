@@ -236,6 +236,8 @@ function ProjectionBreakdown({ preview }: { preview: InvoicePreview }) {
   // back to "Other" for anything that doesn't fit.
   const baseLines = preview.lines.filter(l => !l.meter_id)
   const usageLines = preview.lines.filter(l => l.meter_id)
+  // A meter has one line for each price, so count the meters.
+  const meterCount = new Set(usageLines.map(l => l.meter_id)).size
   const total = preview.totals[0]?.amount_cents ?? 0
   const currency = preview.totals[0]?.currency ?? 'USD'
 
@@ -254,7 +256,7 @@ function ProjectionBreakdown({ preview }: { preview: InvoicePreview }) {
         ))}
         {usageLines.length > 0 && (
           <div className="flex justify-between">
-            <span>└ Usage ({usageLines.length} meter{usageLines.length === 1 ? '' : 's'})</span>
+            <span>└ Usage ({meterCount} meter{meterCount === 1 ? '' : 's'})</span>
             <span className="tabular-nums">
               {formatCents(
                 usageLines.reduce((s, l) => s + l.amount_cents, 0),

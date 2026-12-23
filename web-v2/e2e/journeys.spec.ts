@@ -972,14 +972,14 @@ test('leaving Settings with unsaved changes asks first', async ({ page }) => {
 })
 
 test('a new account: Home welcomes the operator with the setup list open, in order', async ({ page }) => {
-  // The e2e account already has subscriptions, plans and keys. Answer "none
-  // yet" to the questions that make an account new, so Home shows its
-  // first-run state with the steps left to do.
+  // The e2e account already has subscriptions, plans, keys and a webhook
+  // endpoint. Answer "none yet" to the questions that make an account new, so
+  // Home shows its first-run state with the steps left to do.
   await page.route(
     url => url.pathname === '/v1/subscriptions' && url.searchParams.get('limit') === '1',
     route => route.fulfill({ json: { data: [], total: 0 } }),
   )
-  for (const path of ['/v1/plans', '/v1/api-keys']) {
+  for (const path of ['/v1/plans', '/v1/api-keys', '/v1/webhook-endpoints/endpoints']) {
     await page.route(url => url.pathname === path, route => route.fulfill({ json: { data: [], total: 0 } }))
   }
   await page.goto('/')
@@ -1001,7 +1001,7 @@ test('a new account: Home welcomes the operator with the setup list open, in ord
   ])
   await expect(list.getByRole('link', { name: 'Start from a price list' })).toHaveAttribute('href', '/pricing?tab=price-lists')
   await expect(list.getByRole('link', { name: 'Set them yourself' })).toHaveAttribute('href', '/pricing')
-  await expect(list.getByRole('link', { name: 'add a webhook endpoint' })).toHaveAttribute('href', '/webhooks')
+  await expect(list.getByRole('link', { name: 'set up a webhook endpoint' })).toHaveAttribute('href', '/webhooks')
 
   // Hidden, it leaves the welcome, which offers it again.
   await list.getByRole('button', { name: 'Hide setup checklist' }).click()

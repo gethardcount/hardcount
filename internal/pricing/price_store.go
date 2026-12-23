@@ -58,6 +58,19 @@ type priceRow struct {
 	price     domain.PlanPrice
 	versionID string
 	removed   bool
+	// inRequest is the price's place in a create request, such as
+	// "prices[0]". It is empty for a saved price.
+	inRequest string
+}
+
+// name is how an error names the price, so that the caller can find it. A
+// price of a refused create request is never saved, so its ID would lead
+// nowhere.
+func (r priceRow) name() string {
+	if r.inRequest != "" {
+		return r.inRequest
+	}
+	return "Price " + r.price.ID
 }
 
 // scanPriceRow scans a price and one of its versions (priceIdentityColumns,
@@ -597,12 +610,12 @@ func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool)
 		}
 		if same {
 			return errs.AlreadyExists("dimension_match", fmt.Sprintf(
-				"Price %s already prices this meter with the same dimension_match. Edit that price instead.", r.price.ID)).WithCode(errs.CodePriceExists)
+				"%s already prices this meter with the same dimension_match. Edit that price instead.", r.name())).WithCode(errs.CodePriceExists)
 		}
 		if domain.PricesTie(r.price.DimensionMatch, match) {
 			return errs.AlreadyExists("dimension_match", fmt.Sprintf(
-				"Price %s could take the same events with the same number of labels, so neither would win. "+
-					"Add a label to make one of them more specific, or give a shared label a different value.", r.price.ID)).WithCode(errs.CodePriceConflict)
+				"%s could take the same events with the same number of labels, so neither would win. "+
+					"Add a label to make one of them more specific, or give a shared label a different value.", r.name())).WithCode(errs.CodePriceConflict)
 		}
 	}
 	return nil
@@ -793,7 +806,7 @@ func (s *PostgresStore) newPlanPricesTx(ctx context.Context, tx *sql.Tx, plan do
 		p.PriceShape = ch.Shape
 		p.UpdatedAt = v.createdAt
 		p.VersionID = v.id
-		byMeter[ch.MeterID] = append(byMeter[ch.MeterID], priceRow{price: p})
+		byMeter[ch.MeterID] = append(byMeter[ch.MeterID], priceRow{price: p, inRequest: fmt.Sprintf("prices[%d]", i)})
 		out = append(out, p)
 	}
 	return out, nil

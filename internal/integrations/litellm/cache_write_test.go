@@ -233,12 +233,35 @@ func TestMapPayload_CacheWriteFallback(t *testing.T) {
 				t.Fatalf("map: %v", err)
 			}
 			if got := quantities(t, m.Events); !sameQuantities(got, tc.want) {
-				t.Fatalf("events = %v, want %v (the writes inside the input)", got, tc.want)
+				t.Fatalf("events = %v, want %v (any writes in prompt_tokens inside the input)", got, tc.want)
 			}
 			if d := promtest.ToFloat64(cacheWriteUnsplit.WithLabelValues(p.CustomLLMProvider, tc.reason)) - before; d != 1 {
 				t.Fatalf("hardcount_litellm_cache_write_unsplit_total{%s,%s} moved by %v, want 1", p.CustomLLMProvider, tc.reason, d)
 			}
 		})
+	}
+}
+
+// Cache reads that prompt_tokens cannot include are not billed: the whole
+// prompt bills as input. Each such call is counted, so an operator can see it.
+// Mutation: stop incrementing the counter, and it moves by 0.
+func TestMapPayload_CacheReadNotInPrompt(t *testing.T) {
+	// A streamed /v1/messages call to Claude on Bedrock, from LiteLLM 1.83.9.
+	p := StandardLoggingPayload{ID: "rp", CallType: "anthropic_messages", User: "cus_x",
+		Model: "anthropic.claude-sonnet-4-5-20250929-v1:0", CustomLLMProvider: "bedrock",
+		Usage: &Usage{PromptTokens: 19, CompletionTokens: 400, CacheReadInputTokens: 5000}}
+	count := func() float64 { return promtest.ToFloat64(cacheReadNotInPrompt.WithLabelValues("bedrock")) }
+	before := count()
+	m, err := MapPayload(p)
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	want := map[string]int64{TokenTypeInput: 19, TokenTypeOutput: 400}
+	if got := quantities(t, m.Events); !sameQuantities(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
+	}
+	if d := count() - before; d != 1 {
+		t.Errorf("hardcount_litellm_cache_read_not_in_prompt_total{bedrock} moved by %v, want 1", d)
 	}
 }
 

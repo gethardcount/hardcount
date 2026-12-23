@@ -519,20 +519,29 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 
 	// Count each prompt token once. LiteLLM's prompt_tokens includes the
 	// cache reads, and the cache writes too, so take them out to get the
-	// fresh input.
+	// fresh input. LiteLLM before 1.99.0 leaves the cache out of
+	// prompt_tokens for some streamed Claude calls on Bedrock.
 	cacheRead := u.cachedReadTokens()
 	uncached := u.PromptTokens - cacheRead
 	if uncached < 0 {
-		// More cache reads than prompt tokens cannot be right. Bill the whole
-		// prompt as input, not a negative quantity.
+		// The prompt cannot include these reads. Bill the prompt without
+		// them, and do not bill the reads. A negative prompt_tokens also gets
+		// here, with no reads to report.
+		if cacheRead > 0 {
+			cacheReadNotInPrompt.WithLabelValues(metricProvider(p.CustomLLMProvider)).Inc()
+			slog.Warn("litellm: cache reads do not fit in prompt_tokens; they are not billed (hardcount_litellm_cache_read_not_in_prompt_total)",
+				"cache_read_tokens", cacheRead, "prompt_tokens", u.PromptTokens,
+				"model", modelDim, "litellm_id", p.ID)
+		}
 		uncached = u.PromptTokens
 		cacheRead = 0
 	}
 
 	// Give the cache writes of each lifetime their own event, because each
 	// has its own price. When the record does not split them in a way that
-	// adds up, they stay in the input event, and reason says why. That bills
-	// them below the provider's price, so it is counted and logged.
+	// adds up, they get no event, and reason says why. Those that
+	// prompt_tokens includes stay in the input event, below the provider's
+	// price. The others are not billed. Both are counted and logged.
 	split := !writesAreInput(fam, known)
 	var writes []cacheWrite
 	var reason string
@@ -550,8 +559,13 @@ func MapPayload(p StandardLoggingPayload) (Mapping, error) {
 	}
 	if reason != "" {
 		cacheWriteUnsplit.WithLabelValues(metricProvider(p.CustomLLMProvider), reason).Inc()
-		slog.Warn("litellm: cache-write tokens have no usable split by lifetime — billed as input tokens, below the provider's cache-write price (hardcount_litellm_cache_write_unsplit_total)",
+		msg := "litellm: cache-write tokens have no usable split by lifetime; those in prompt_tokens are billed as input, below the provider's cache-write price (hardcount_litellm_cache_write_unsplit_total)"
+		if u.cacheWriteTokens() > uncached {
+			msg = "litellm: cache writes do not fit in prompt_tokens beside the cache reads; those outside it are not billed (hardcount_litellm_cache_write_unsplit_total)"
+		}
+		slog.Warn(msg,
 			"reason", reason, "cache_creation_tokens", u.cacheWriteTokens(),
+			"cache_read_tokens", cacheRead, "prompt_tokens", u.PromptTokens,
 			"model", modelDim, "litellm_id", p.ID)
 	}
 

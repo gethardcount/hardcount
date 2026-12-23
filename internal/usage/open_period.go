@@ -138,7 +138,8 @@ func takes(match map[string]string, labels map[string]any) bool {
 }
 
 // classOf returns InOpen, NoPrice or NotOnPlan for an event of meterID at a
-// time inside the plan's window.
+// time inside the plan's window. While the prices can still change (Ahead) it
+// returns InOpen for every event, which then gets no billing_status.
 func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) Class {
 	if ps.Ahead {
 		return InOpen

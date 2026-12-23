@@ -455,6 +455,10 @@ func TestE2E_PlanPrices_TiesRefusedWhenSaved(t *testing.T) {
 	if code != http.StatusConflict || flowStr(out, "error", "code") != "price_conflict" || flowStr(out, "error", "param") != "prices[1].dimension_match" {
 		t.Errorf("plan with two tying prices: %d %s, want 409 price_conflict on prices[1].dimension_match", code, raw)
 	}
+	// Neither price was saved, so the message names the other by its place.
+	if msg := flowStr(out, "error", "message"); !strings.HasPrefix(msg, "prices[0] could take the same events") {
+		t.Errorf("message %q, want it to name prices[0]", msg)
+	}
 	if code, _, _ := r.do(time.Time{}, http.MethodGet, "/v1/plans", nil); code != http.StatusOK {
 		t.Fatalf("list plans: %d", code)
 	}
