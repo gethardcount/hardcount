@@ -55,10 +55,11 @@ export function count(n: number, one: string): string {
 // it counts instead (EffectiveChoice).
 export const AT_ONCE_SENTENCE = 'The new prices count at once: no customer has used this plan.'
 
-// What the plan follows after the update, when that differs from what it
-// follows now. With no line to write it first says that nothing changes: the
-// update may still record a price typed at the list's rate as the list's.
-// '' when the plan is up to date or the lines say it all.
+// The sentence under the preview's lines. It says that no price or cost
+// changes when there is no line to write: the update may still record a price
+// typed at the list's rate as the list's. It then names the version, markup
+// and providers the plan will follow, when they change. It is empty when the
+// plan is up to date, or when only lines change.
 export function recordSentence(p: UpdatePricesPreview): string {
   if (p.up_to_date) return ''
   const same = p.from.key === p.to.key && p.from.version === p.to.version &&

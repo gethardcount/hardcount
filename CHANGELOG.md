@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **Making a plan from the price list answers `409` `concurrent_change` when a provider cost of the list changes while the request runs.** Nothing is made; send it again, and your cost is left alone. Before, the plan was made and that cost skipped ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
+- **Making a plan from the price list answers `409` `concurrent_change` when a provider cost of the list changes while the request runs.** Nothing is made; send it again, and a cost you set at a rate of your own is left alone. Before, the plan was made without the cost you saved ([upgrade notes](docs/upgrades.md#updating-a-plan-from-its-price-list)). ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **Creating a plan or a meter, or changing a plan, fails when its audit row cannot be saved,** as a price change already did. Before, the change was saved with no trace in the audit log. ([#2207](https://github.com/gethardcount/hardcount/pull/2207))
 - **A LiteLLM call is stored once, by its first record.** A second record of the call that splits the prompt differently adds nothing. Before, its cache tokens could be billed twice. A call whose prompt was all cached now also has an `input` event of 0. ([#2204](https://github.com/gethardcount/hardcount/pull/2204))
 - **Refunding the unused credit of a top-up whose charge is still running answers `409` `invalid_state`,** as for any unpaid top-up. It was `payment_in_flight`. ([#2200](https://github.com/gethardcount/hardcount/pull/2200))

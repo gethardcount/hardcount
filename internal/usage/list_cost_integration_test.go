@@ -13,8 +13,9 @@ import (
 )
 
 // SaveListCostTx writes the list's rate only while the cost is as the caller
-// read it. Each case has the cost as read and the cost as it is now, as
-// "<rate> <rate the list last wrote>", "-" for none; "" is no cost.
+// read it. Each case has the cost as read and the cost as it is now:
+// cost(rate, the rate the list last wrote), "-" when the list wrote none.
+// nil is no cost.
 func TestSaveListCostTx_WritesOnlyACostAsRead(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := usage.NewPostgresStore(db)

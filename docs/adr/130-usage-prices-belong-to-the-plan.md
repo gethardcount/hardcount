@@ -326,6 +326,7 @@ it.
   still waits a period per edit. A plan whose only references were
   scheduled plan changes onto it becomes never-used again when they are
   cleared or replaced before they apply (amended 2026-11-24, section 7).
+  *(Not since v0.13.0, see the amendment of 2026-12-23.)*
 - A price added to a used plan takes part from the next period. Until
   then the plan's other prices bill its usage as before. A less specific
   price that matches, such as `{}`, bills it this period. With no matching
@@ -398,7 +399,7 @@ gone: the order is plans, prices, meters, then override rows and the rest,
 with no lock added or moved. A plan whose only references were scheduled
 plan changes onto it is never-used again once they are cleared or replaced
 before they apply, so a never-used write still settles the plan's versions
-(section 5).
+(section 5). *(Removed 2026-12-23, see the amendment at the end.)*
 
 - On a used plan, a version's `valid_from` is wall time read with
   `clock_timestamp()` after the plan lock, and at least 1 microsecond after
@@ -1258,7 +1259,7 @@ period bills such a version, and how a write marks one.
   for as long as it is behind after a `from_now` change; a retry then
   succeeds. A
   plan made never-used again (section 5) loses the instant with its
-  `from_now` marks.
+  `from_now` marks. *(Removed 2026-12-23, see the amendment at the end.)*
 
 ## Amendment 2026-12-14: a window counts every plan in it
 

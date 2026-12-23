@@ -357,7 +357,7 @@ func TestMeterAndPlanWrites_FailWithTheirAuditRow(t *testing.T) {
 	}
 }
 
-// Every write route of a meter or a plan writes its own audit row, which
+// Each of these meter and plan routes writes its own audit row, which
 // marks the request as audited. If a route ever stops, the coverage detector
 // reports it.
 func TestMeterRoutes_AreAccountedFor(t *testing.T) {

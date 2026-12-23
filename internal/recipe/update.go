@@ -175,13 +175,15 @@ func (s *Service) PreviewUpdate(ctx context.Context, tenantID, planID string, op
 // sees, and what else writing it takes.
 type planUpdate struct {
 	preview UpdatePreview
-	// record is the plan's record as read, and list the list it takes now.
+	// record is the plan's record as read. list is the price list in this
+	// release.
 	record domain.RecipePlanRecord
 	list   domain.Recipe
-	// atListRate holds, by price id, each price at the list's rate that the
-	// record does not say the list wrote. The update records it.
+	// atListRate holds the prices to record, by price id: each is already
+	// at the list's rate, but the record does not say the list wrote it.
 	atListRate map[string]decimal.Decimal
-	costs      []costWrite
+	// costs are the provider costs to save.
+	costs []costWrite
 }
 
 // planUpdateTx works the update out on the caller's transaction, and writes
@@ -292,8 +294,9 @@ const CodePlanNotFromPriceList = "plan_not_from_price_list"
 // matched to the plan's price of the same meter and labels. A price neither
 // the list has nor the list wrote is not listed.
 //
-// A price at the list's rate has no line. When the record does not say the
-// list wrote that rate, atListRate holds it, by price id.
+// A price at the list's rate has no line. If the record does not say the
+// list wrote that rate, the price goes in atListRate, by price id, so the
+// update can record it.
 func priceUpdates(all, taken []domain.RecipePrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) (out PriceUpdates, atListRate map[string]decimal.Decimal) {
 	out = PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}}
 	atListRate = map[string]decimal.Decimal{}
@@ -417,8 +420,9 @@ type costWrite struct {
 }
 
 // costUpdates sorts each of the list's costs into a line of the preview,
-// against the account's costs. A cost is the list's when its rate equals
-// the rate the list last wrote; any other is a person's, and left alone.
+// against the account's costs. A cost is the list's when its rate is the one
+// the list last wrote, or the list's rate now. Any other is a person's, and
+// left alone.
 //
 // writes holds each cost to save, in the list's order: every change, and
 // each cost at the list's rate that the list did not write, which has no
@@ -465,8 +469,8 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) (out CostUpdat
 // saveNewPlanCostsTx saves the costs of a new plan's list prices on the
 // caller's transaction, by the rule the update preview lists them with, so
 // a person's cost is left alone. It returns the ids of the costs it saved.
-// It refuses with 409 concurrent_change when one of them changed after it
-// read them.
+// It refuses with 409 concurrent_change when a cost it would save changed
+// after it read the costs.
 func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.RecipePrice) ([]string, error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
@@ -485,10 +489,10 @@ func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID s
 	return ids, nil
 }
 
-// writeCostsTx makes the writes on the caller's transaction and returns the
-// costs as saved, in the same order. It returns changed when a cost is no
-// longer as read. Two requests write the costs they share in one order, the
-// list's, so they cannot deadlock on them.
+// writeCostsTx saves each cost on the caller's transaction and returns them
+// as saved, in the same order. When a cost is no longer as read, it stops
+// and returns the error the caller passed as changed. Every request writes
+// costs in the list's order, so two requests cannot deadlock on them.
 func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, writes []costWrite, changed error) ([]domain.ProviderCostRate, error) {
 	out := make([]domain.ProviderCostRate, 0, len(writes))
 	for _, w := range writes {

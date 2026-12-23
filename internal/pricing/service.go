@@ -31,10 +31,11 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// SetAuditLogger wires the audit rows of every meter, plan and price write.
-// Each is written on the transaction of the change (ADR-090), so a failed
-// audit row fails the change. With no logger the service writes no rows,
-// which unit tests rely on.
+// SetAuditLogger sets the logger that writes the audit row of each meter,
+// plan and price change. The row is written on the change's transaction
+// (ADR-090), so a failed row fails the change. CreateMeterTx and
+// CreatePlanWithPricesTx write none: their caller does. With no logger no
+// rows are written, which unit tests rely on.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // ---------------------------------------------------------------------------

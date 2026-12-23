@@ -134,8 +134,9 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 // new rate, with the rate before, as a hand PUT of the cost writes one; and
 // one for the plan, naming what the update wrote. Each price write has
 // already written its own row (WritePricesLockedTx). Added costs are listed
-// in the plan's row. A cost already at the list's rate is in neither: its
-// rate did not change. costs are u.costs as saved, in the same order.
+// in the plan's row. A cost already at the list's rate gets no row and is
+// not listed, because its rate did not change. costs holds the saved costs,
+// in the order of u.costs.
 func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan, u planUpdate, priceIDs []string, costs []domain.ProviderCostRate) error {
 	if s.auditLogger == nil {
 		return nil

@@ -73,7 +73,7 @@ Then go on one of two ways:
 
 ### Updating a plan from its price list
 
-Both changes matter only if your code calls these routes.
+These matter only if your code calls these routes or reads their audit rows.
 
 - **`follows_list` is gone** from `prices` and `costs` in the answers of
   `POST /v1/plans/{id}/update-prices` and its `/preview`. It listed the
@@ -83,9 +83,16 @@ Both changes matter only if your code calls these routes.
   they are recorded.
 - **Making a plan from the list can answer `409` `concurrent_change`** when
   one of the list's provider costs changes while the request runs. Nothing
-  is made. Send the request again: a cost you saved meanwhile is left alone.
-  Before, the plan was made and that cost skipped. This holds for
-  `POST /v1/recipes/{key}/plans` and `POST /v1/recipes/{key}/instantiate`.
+  is made. The change can be yours, or come from another request that makes
+  or updates a plan from the list. Send the request again: a cost you set at
+  a rate of your own is left alone. Before, the plan was made without the
+  cost you saved. This holds for `POST /v1/recipes/{key}/plans` and
+  `POST /v1/recipes/{key}/instantiate`.
+- **`marked_price_ids` and `marked_provider_cost_ids` are gone** from the
+  audit rows. The row of a new plan or an install lists those costs in
+  `provider_cost_ids`. The row of an update does not name a price or cost
+  whose rate did not change. Recording a cost as the list's now moves its
+  `updated_at`.
 
 ### Lost disputes on a top-up with no credit note
 

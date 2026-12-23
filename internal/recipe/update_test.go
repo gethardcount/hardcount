@@ -72,8 +72,8 @@ func TestPriceUpdates_SortsEachPrice(t *testing.T) {
 	}
 }
 
-// A cost is the list's while its rate is the one the list last wrote; any
-// other is a person's and left alone. Every cost to save is in writes, in the
+// A cost is the list's when its rate is the one the list last wrote, or the
+// list's rate now. Any other is a person's and left alone. Every cost to save is in writes, in the
 // list's order, with the cost as read.
 func TestCostUpdates_SortsEachCost(t *testing.T) {
 	d := decimal.RequireFromString

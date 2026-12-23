@@ -312,7 +312,7 @@ type InstantiateOptions struct {
 // of it, so partial state never reaches the tenant. It creates only the
 // catalog (ADR-130 §15), and saves costs as saveNewPlanCostsTx does. Apply
 // is an idempotent event (ADR-085). A second call on an installed recipe is
-// a no-op that returns the existing instance. It never answers 409, and
+// a no-op that returns the existing instance: it never answers 409, and
 // never creates a second plan.
 func (s *Service) Instantiate(
 	ctx context.Context,

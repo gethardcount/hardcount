@@ -196,7 +196,7 @@ token pricing”, version 2.0.0, at a 30% markup, for Anthropic."
    A provider cost you changed stays as it is too. A price the list never
    had, such as one for your own model or for one route, is never touched,
    and the dialog does not list it.
-4. Click **Update prices**. It writes exactly what the dialog shows. If a
+4. Click **Update prices**. It changes exactly the rates the dialog shows. If a
    price or cost the dialog lists, or the list itself, changed after the
    dialog showed it, nothing is written: the dialog shows the new changes
    under "The preview changed". Check them, then click again. Changing the
