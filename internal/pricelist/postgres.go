@@ -11,17 +11,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// PostgresStore is the Postgres implementation of Store.
+// PostgresStore implements Store.
 type PostgresStore struct{}
 
-// NewPostgresStore returns a PostgresStore. It holds no connection: every
-// method runs on its caller's transaction.
+// NewPostgresStore returns a PostgresStore. It needs no connection: every
+// method runs on the caller's transaction.
 func NewPostgresStore() *PostgresStore {
 	return &PostgresStore{}
 }
 
-// CreatePlanRecordTx implements Store on the caller's transaction. The
-// written rates are stored as decimal strings, so they read back exactly.
+// CreatePlanRecordTx implements Store. The rates are stored as strings, so
+// they read back exactly.
 func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error {
 	written, err := json.Marshal(rec.WrittenRates)
 	if err != nil {
@@ -34,7 +34,7 @@ func (s *PostgresStore) CreatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 	return err
 }
 
-// UpdatePlanRecordTx implements Store on the caller's transaction.
+// UpdatePlanRecordTx implements Store.
 func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec domain.PlanPriceListRecord) error {
 	written, err := json.Marshal(rec.WrittenRates)
 	if err != nil {
@@ -54,7 +54,7 @@ func (s *PostgresStore) UpdatePlanRecordTx(ctx context.Context, tx *sql.Tx, rec 
 	return nil
 }
 
-// GetPlanRecordTx implements Store on the caller's transaction.
+// GetPlanRecordTx implements Store.
 func (s *PostgresStore) GetPlanRecordTx(ctx context.Context, tx *sql.Tx, planID string) (domain.PlanPriceListRecord, error) {
 	var (
 		rec                domain.PlanPriceListRecord

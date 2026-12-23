@@ -12,16 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CostDashboardAssembler builds the sanitized projection served by
-// GET /v1/public/cost-dashboard/{token}. Two responsibilities:
-//   - resolve the public token to a customer (via the customer store)
-//   - compose the usage view (via CustomerUsageService) and sanitize
-//     it into the public envelope
-//
-// Lives in the usage package because the heavy lifting is the usage
-// math; the customer-package handler imports it via the narrow
-// CostDashboardService interface (returns `any` to keep the customer
-// package free of usage-domain types).
+// CostDashboardAssembler builds the public cost page, GET
+// /v1/public/cost-dashboard/{token}: it finds the customer the token belongs
+// to, and returns their usage and credit without the seller's internal data.
 type CostDashboardAssembler struct {
 	customers     CustomerTokenLookup
 	usageService  *CustomerUsageService
@@ -31,50 +24,45 @@ type CostDashboardAssembler struct {
 	purchases     CostDashboardPurchases
 }
 
-// CostDashboardPurchases says what the customer can buy from their cost link,
-// or nil when they can buy nothing. Implemented in internal/api over
-// invoice.Service.CustomerTopupOfferFor, the checks the purchase itself makes.
+// CostDashboardPurchases says what the customer can buy from their cost page,
+// or nil for nothing. internal/api implements it with the checks the purchase
+// itself makes (invoice.Service.CustomerTopupOfferFor).
 type CostDashboardPurchases interface {
 	PurchaseOffer(ctx context.Context, tenantID, customerID string) (*CostDashboardPurchase, error)
 }
 
-// SetPurchases wires the purchase block. A setter because the invoice service
-// is built after this assembler at boot.
+// SetPurchases sets the reader of what can be bought. It is a setter because
+// the invoice service is built later.
 func (a *CostDashboardAssembler) SetPurchases(p CostDashboardPurchases) { a.purchases = p }
 
-// CostDashboardLiveBalance computes the customer's live credit figure. It is
-// the same function the secret-key read GET /v1/credits/balance/{id}/live
-// serves (billing.Engine.LiveCreditBalance), so the public page and the API
-// never show different numbers for one customer.
+// CostDashboardLiveBalance computes the customer's live credit. It is the
+// function behind GET /v1/credits/balance/{id}/live, so the page and the API
+// show the same numbers.
 type CostDashboardLiveBalance interface {
 	LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error)
 }
 
-// SetLiveBalanceReader wires the live credit figure. A setter because the
-// billing engine is built after this assembler at boot.
+// SetLiveBalanceReader sets the reader of the live credit. It is a setter
+// because the billing engine is built later.
 func (a *CostDashboardAssembler) SetLiveBalanceReader(r CostDashboardLiveBalance) { a.live = r }
 
-// CostDashboardCreditReader is the narrow surface the assembler uses to read
-// a customer's credit position. The credit service implements it through an
-// adapter in internal/api, so this package does not import the credit domain.
-// CreditSummary returns one entry per currency the customer holds credit in
-// (ADR-129), with Currency, BalanceCents and the commit/promotional split
-// set.
+// CostDashboardCreditReader reads a customer's credit, one entry for each
+// currency they hold it in. An adapter in internal/api implements it, so this
+// package does not import credit. It fills Currency, BalanceCents and the
+// commit and promotional amounts.
 type CostDashboardCreditReader interface {
 	CreditSummary(ctx context.Context, tenantID, customerID string) ([]CostDashboardCredits, error)
 }
 
-// CustomerTokenLookup is the narrow surface the assembler uses to
-// resolve the cost-dashboard token to a customer. RLS-bypass
-// implementation lives in customer.PostgresStore.GetByCostDashboardToken
-// (the token IS the credential — no tenant context yet).
+// CustomerTokenLookup finds a customer by the token of their cost page. The
+// token is the credential, so no tenant is known yet and the lookup runs
+// outside row-level security.
 type CustomerTokenLookup interface {
 	GetByCostDashboardToken(ctx context.Context, token string) (domain.Customer, error)
 }
 
-// NewCostDashboardAssembler wires the public-projection assembler.
-// All four deps are required, and so are SetLiveBalanceReader and
-// SetPurchases before serving.
+// NewCostDashboardAssembler needs all four dependencies. Call
+// SetLiveBalanceReader and SetPurchases before serving.
 func NewCostDashboardAssembler(customers CustomerTokenLookup, usageSvc *CustomerUsageService, subs SubscriptionLister, credits CostDashboardCreditReader) *CostDashboardAssembler {
 	if usageSvc == nil {
 		panic("usage.NewCostDashboardAssembler: the customer usage service is required")
@@ -87,30 +75,15 @@ func NewCostDashboardAssembler(customers CustomerTokenLookup, usageSvc *Customer
 	}
 }
 
-// CostDashboardProjection is the wire shape returned from
-// GET /v1/public/cost-dashboard/{token}. Slice fields default to non-
-// nil so the wire emits "[]" not "null" — embed widgets iterate
-// without null guards.
+// CostDashboardProjection is the answer to GET
+// /v1/public/cost-dashboard/{token}. Anyone with the link can read it, so it
+// must never hold:
+//   - the customer's email, name, external ID or metadata;
+//   - their billing profile: legal name, address, tax ID;
+//   - the warnings of CustomerUsageService, which are for the seller;
+//   - plan and price IDs.
 //
-// What's deliberately ABSENT (sanitization contract):
-//   - email, display_name, external_id, metadata (customer PII)
-//   - billing_profile (legal name, address, tax_id)
-//   - warnings (operator-facing tech messages from CustomerUsageService)
-//   - plan_id and price_id (internal identifiers; plan_name is enough for
-//     display)
-//
-// What's PRESENT:
-//   - customer_id + tenant_id (caller already has the token, so these
-//     are not secrets)
-//   - billing_period { start, end, source }
-//   - subscriptions (id + plan_name + currency + period only)
-//   - usage[] (meter + per-price breakdown, by the events each price takes)
-//   - totals[] (per-currency rollup)
-//   - projected_total_cents (sum across currencies — Stripe-style
-//     single-number summary the widget surfaces as the headline)
-//   - credits (balance, remaining prepaid commit and promotional credit,
-//     usage not yet billed, and an estimate of what is left after it)
-//   - purchase (what the customer can buy from the link, or null)
+// Its lists are never null, so an embedded page can loop over them unchecked.
 type CostDashboardProjection struct {
 	CustomerID          string                      `json:"customer_id"`
 	TenantID            string                      `json:"tenant_id"`
@@ -119,40 +92,31 @@ type CostDashboardProjection struct {
 	Usage               []CostDashboardMeter        `json:"usage"`
 	Totals              []CostDashboardTotal        `json:"totals"`
 	ProjectedTotalCents int64                       `json:"projected_total_cents"`
-	// Credits is the credit position, one entry per currency (ADR-129),
-	// ordered by currency.
+	// Credits has one entry for each currency, ordered by currency.
 	Credits []CostDashboardCredits `json:"credits"`
-	// Livemode marks whether this dashboard reflects real-money usage; the
-	// embed shows a "Test mode" banner when false. Shipped in the JSON
-	// contract pre-outreach so partner UIs never face a mid-pilot schema
-	// addition (ADR-032 consumer-ready JSON).
+	// Livemode is false for test data. The page then shows a "Test mode"
+	// banner.
 	Livemode bool `json:"livemode"`
-	// Purchase is what the customer can buy with POST .../topups: null when a
-	// purchase is refused whatever the amount, for a reason known before the
-	// tax provider is asked (CostDashboardPurchases), or when that could not
-	// be read.
+	// Purchase is what the customer can buy with POST .../topups. It is null
+	// when any purchase would be refused, or when that could not be read.
 	Purchase *CostDashboardPurchase `json:"purchase"`
 }
 
-// CostDashboardPurchase is the credit a customer can buy from their cost
-// link: in Currency, from MinAmountCents (customer_topup_min_cents).
+// CostDashboardPurchase is the credit a customer can buy: in Currency,
+// MinAmountCents or more (customer_topup_min_cents).
 type CostDashboardPurchase struct {
 	Currency       string `json:"currency"`
 	MinAmountCents int64  `json:"min_amount_cents"`
 }
 
-// CostDashboardCredits is the customer's credit position in one currency
-// (issue #86, ADR-129). Amounts in two currencies are never added together.
+// CostDashboardCredits is the customer's credit in one currency. Amounts in
+// two currencies are never added.
 //
-// BalanceCents is the ledger balance: it moves when an invoice draws the
-// credit, not as usage arrives. EstimatedRemainingCents is the figure a "live
-// balance" widget wants: the balance less WaitingForCreditCents and
-// UnbilledUsageCents, never below zero, with PastZeroCents beside it.
-//
-// UnbilledUsageCents is NOT projected_total_cents: the projection sums
-// every currency, and unbilled usage is one currency's. The five live
-// fields come from CostDashboardLiveBalance (issue #1019), so the block adds
-// up on its own: estimated - past zero = balance - waiting - unbilled.
+// BalanceCents moves when an invoice draws the credit, not as usage arrives.
+// EstimatedRemainingCents is the live figure: the balance less
+// WaitingForCreditCents and UnbilledUsageCents, never below zero.
+// PastZeroCents is how far below it would be. So estimated − past zero =
+// balance − waiting − unbilled.
 type CostDashboardCredits struct {
 	Currency                  string `json:"currency"`
 	BalanceCents              int64  `json:"balance_cents"`
@@ -188,8 +152,8 @@ type CostDashboardMeter struct {
 	Prices           []CostDashboardPrice `json:"prices"`
 }
 
-// CostDashboardPrice is the usage one price took this period. A catch-all
-// price has no dimension_match.
+// CostDashboardPrice is the usage one price billed this period. A price that
+// takes every event has no dimension_match.
 type CostDashboardPrice struct {
 	DimensionMatch    map[string]string `json:"dimension_match,omitempty"`
 	Quantity          string            `json:"quantity"`
@@ -202,10 +166,9 @@ type CostDashboardTotal struct {
 	AmountCents int64  `json:"amount_cents"`
 }
 
-// mergeCredits joins the ledger summary and the live figure by currency: the
-// five live fields come from the live read, the commit/promotional split from
-// the summary. The result is ordered by
-// currency and is never nil.
+// mergeCredits joins the two credit reads by currency: the commit and
+// promotional amounts from summary, the live figures from live. The result is
+// ordered by currency and never nil.
 func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance) []CostDashboardCredits {
 	byCurrency := map[string]*CostDashboardCredits{}
 	entry := func(c string) *CostDashboardCredits {
@@ -236,16 +199,12 @@ func mergeCredits(summary []CostDashboardCredits, live domain.CreditLiveBalance)
 	return out
 }
 
-// GetByToken resolves the token, composes the usage view, sanitizes,
-// and returns the public projection. Returns errs.ErrNotFound when
-// the token doesn't match a customer — the handler surfaces this as
-// 401 (anti-enumeration).
+// GetByToken returns the cost page of the customer the token belongs to. It
+// returns errs.ErrNotFound for an unknown token; the handler answers 401.
 //
-// Empty-state contract: when the customer has no active subscription
-// (no_subscription branch), the response carries empty subscriptions,
-// usage and totals, the customer's credits, and
-// `billing_period.source = "no_subscription"` instead of a 5xx, so the
-// embed widget can render a clean empty state that still shows the balance.
+// A customer with no active subscription gets their credit, empty lists and
+// billing_period.source "no_subscription", so the page can still show the
+// balance.
 func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (any, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
@@ -257,32 +216,24 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 		return nil, err
 	}
 
-	// Pin the resolved customer's mode onto ctx before any TxTenant read.
-	// The public cost-dashboard route arrives with no mode set, so the
-	// downstream RLS livemode predicate would default to live — and every
-	// read for a test-mode customer would return nothing (500 in prod).
-	// The token lookup runs under TxBypass and is the only place we learn
-	// the customer's mode, so we propagate it here.
+	// Read in the customer's own mode, live or test. The public route sets
+	// none, and reads would default to live and find nothing for a test
+	// customer.
 	ctx = postgres.WithLivemode(ctx, cust.Livemode)
-	// The usage view and the live credit figure below aggregate the same
-	// meters over the same period; the memo makes that one scan, not two.
+	// The usage and the live credit below sum the same events. The memo makes
+	// that one read.
 	ctx, _ = WithAggregationMemo(ctx)
 
-	// Empty-state short-circuit. Without an active sub the usage path
-	// requires an explicit window; we don't have one here so we return
-	// the empty-state envelope directly.
 	_, found, err := a.subscriptions.ActiveByCustomer(ctx, cust.TenantID, cust.ID)
 	if err != nil {
 		return nil, fmt.Errorf("read the active subscription: %w", err)
 	}
-	// A failed credit read fails the response. Showing a zero balance to a
-	// customer who holds credit would be wrong and silent.
+	// Fail when the credit cannot be read: a zero balance would be wrong for
+	// a customer who holds credit.
 	summary, err := a.credits.CreditSummary(ctx, cust.TenantID, cust.ID)
 	if err != nil {
 		return nil, fmt.Errorf("read credits: %w", err)
 	}
-	// Same rule for the live figure: an estimate we could not compute is an
-	// error, never a guess.
 	if a.live == nil {
 		return nil, fmt.Errorf("read live credit balance: reader not wired")
 	}
@@ -290,17 +241,14 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	if err != nil {
 		return nil, fmt.Errorf("read live credit balance: %w", err)
 	}
-	// One read supplies the five live figures of each currency, so each
-	// entry is consistent with itself.
 	credits := mergeCredits(summary, live)
 
 	if a.purchases == nil {
 		return nil, fmt.Errorf("read the purchase offer: reader not wired")
 	}
-	// An archived customer's purchase is refused (customer.startPurchase), so
-	// nothing is offered. A failed read offers nothing either, and is logged:
-	// the purchase itself checks again, and the rest of the answer, which
-	// partners embed, does not depend on it.
+	// Offer nothing to an archived customer, whose purchase would be refused
+	// (customer.startPurchase). Offer nothing when the read fails either: the
+	// rest of the page does not depend on it, and the purchase checks again.
 	var purchase *CostDashboardPurchase
 	if cust.Status != domain.CustomerStatusArchived {
 		if purchase, err = a.purchases.PurchaseOffer(ctx, cust.TenantID, cust.ID); err != nil {
@@ -358,9 +306,8 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 		prices := make([]CostDashboardPrice, 0, len(m.Prices))
 		for _, p := range m.Prices {
 			if p.NoPrice {
-				// Usage no price took is operator information (a pricing
-				// gap); the customer-facing projection shows only billed
-				// usage.
+				// Leave out usage no price bills. It is for the seller to
+				// fix, not for the customer to see.
 				continue
 			}
 			prices = append(prices, CostDashboardPrice{

@@ -13,12 +13,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// unpricedRows is the rows a read of r takes: flagged no_price or
-// not_on_plan with a plan, in r by event time ($2, $3) or by arrival. The
-// billing_status test is the predicate of idx_usage_events_unpriced (event
-// time) and idx_usage_events_unpriced_arrived (arrival), written the same
-// way so the planner uses them. RLS filters the mode, after the index
-// bounds the time.
+// unpricedRows is the WHERE condition for the events no price bills in r. Its
+// first lines must stay as the indexes idx_usage_events_unpriced and
+// idx_usage_events_unpriced_arrived state them, or Postgres will not use
+// them.
 func unpricedRows(r UnpricedRange) string {
 	at := "e.timestamp"
 	if r.ByArrival {
@@ -57,9 +55,8 @@ func (s *PostgresStore) UnpricedPairs(ctx context.Context, tenantID string, r Un
 	return out, rows.Err()
 }
 
-// UnpricedLines implements UnpricedStore. A row's labels are those of its
-// plan and meter's keys that its properties carry, with the values as
-// sent. Rows of a plan and meter missing from keys are left out.
+// UnpricedLines implements UnpricedStore. Events of a plan and meter missing
+// from keys are left out.
 func (s *PostgresStore) UnpricedLines(ctx context.Context, tenantID string, r UnpricedRange, keys map[PlanMeter][]string) ([]domain.UnpricedUsageLine, error) {
 	var plans, meters, names []string
 	for pm, ks := range keys {
@@ -114,8 +111,8 @@ func (s *PostgresStore) UnpricedLines(ctx context.Context, tenantID string, r Un
 	return out, rows.Err()
 }
 
-// UnpricedReportsDue implements UnpricedReportStore. It reads every account
-// at once, so it skips RLS and names the mode itself.
+// UnpricedReportsDue implements UnpricedReportStore. It reads every account,
+// so it runs outside row-level security and names the mode itself.
 func (s *PostgresStore) UnpricedReportsDue(ctx context.Context, now time.Time) (time.Time, []UnpricedReportDue, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -169,10 +166,8 @@ func (s *PostgresStore) UnpricedReportsDue(ctx context.Context, now time.Time) (
 	return to, out, rows.Err()
 }
 
-// ClaimUnpricedReport implements UnpricedReportStore. The upsert inserts the
-// mark, or moves it only when it still holds was. When another run moved it
-// first, or inserted it first, the upsert writes no row and this returns
-// false.
+// ClaimUnpricedReport implements UnpricedReportStore. The write changes no
+// row when another run has moved the mark since was was read.
 func (s *PostgresStore) ClaimUnpricedReport(ctx context.Context, tenantID string, was *time.Time, to time.Time, queue func(*sql.Tx) error) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -200,7 +195,7 @@ func (s *PostgresStore) ClaimUnpricedReport(ctx context.Context, tenantID string
 	return true, nil
 }
 
-// nullableTime is t as a query argument: NULL when zero.
+// nullableTime returns t, or NULL when t is zero.
 func nullableTime(t time.Time) any {
 	if t.IsZero() {
 		return nil

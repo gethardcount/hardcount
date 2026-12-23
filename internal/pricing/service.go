@@ -15,9 +15,8 @@ import (
 
 var slugPattern = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
-// the emission content at the mutation site; the store threads the closure
-// onto its transaction so the pricing write and the audit row share fate.
+// AuditEmitter writes an audit row in the transaction of the change it
+// records, so both commit or neither does.
 type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
@@ -31,16 +30,11 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// SetAuditLogger sets the logger that writes the audit row of each meter,
-// plan and price change. The row is written on the change's transaction
-// (ADR-090), so a failed row fails the change. CreateMeterTx and
-// CreatePlanWithPricesTx write none: their caller does. With no logger no
-// rows are written, which unit tests rely on.
+// SetAuditLogger sets the logger for the audit rows of meter, plan and price
+// changes. A failed audit row fails the change. CreateMeterTx and
+// CreatePlanWithPricesTx write none: their caller does. Without a logger, as
+// in unit tests, no rows are written.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
-
-// ---------------------------------------------------------------------------
-// Meters
-// ---------------------------------------------------------------------------
 
 type CreateMeterInput struct {
 	// EventName is the event_name usage events send for this meter.
@@ -69,8 +63,8 @@ func (s *Service) emit(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
 	return s.auditLogger.LogInTx(ctx, tx, e)
 }
 
-// CreateMeterTx is CreateMeter on the caller's transaction (a plan
-// made from a price list), with the same checks.
+// CreateMeterTx is CreateMeter on the caller's transaction, with the same
+// checks and no audit row.
 func (s *Service) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
 	checked, err := meterFromInput(CreateMeterInput{EventName: m.EventName, Name: m.Name, Unit: m.Unit})
 	if err != nil {
@@ -104,14 +98,15 @@ func meterFromInput(input CreateMeterInput) (domain.Meter, error) {
 	return domain.Meter{EventName: eventName, Name: name, Unit: unit}, nil
 }
 
-// UpdateMeterInput is the PATCH shape: nil = leave unchanged.
+// UpdateMeterInput is the body of the meter PATCH. A nil field is left as it
+// is.
 type UpdateMeterInput struct {
 	Name *string `json:"name,omitempty"`
 	Unit *string `json:"unit,omitempty"`
 }
 
-// UpdateMeter patches a meter's name and unit, which no amount depends on: they
-// are printed on invoice lines. A field the request leaves out is not written.
+// UpdateMeter changes a meter's name and unit. They are printed on invoice
+// lines, but no amount depends on them.
 func (s *Service) UpdateMeter(ctx context.Context, tenantID, id string, input UpdateMeterInput) (domain.Meter, error) {
 	if input.Name != nil {
 		name := strings.TrimSpace(*input.Name)
@@ -130,13 +125,10 @@ func (s *Service) UpdateMeter(ctx context.Context, tenantID, id string, input Up
 	return s.store.UpdateMeterAudited(ctx, tenantID, id, input.Name, input.Unit, s.meterUpdateEmission(ctx, input))
 }
 
-// meterUpdateEmission builds the in-tx audit emission for a meter PATCH.
-// Wire strings (action "update", resource "meter") are FROZEN — they match
-// the meter CREATE row, so a meter's audit timeline stays one resource.
-//
-// Metadata records the fields the REQUEST actually set, valued from the
-// UPDATE's RETURNING row (read inside the tx), never a diff against a pre-tx
-// read that a concurrent PATCH could have made untrue.
+// meterUpdateEmission returns the function that writes the audit row of a
+// meter change. The row holds the fields the request set, with the values
+// that were saved. Its action and resource type are stored values that
+// readers match on: do not change them.
 func (s *Service) meterUpdateEmission(ctx context.Context, input UpdateMeterInput) func(tx *sql.Tx, out domain.Meter) error {
 	if s.auditLogger == nil {
 		return nil
@@ -179,10 +171,6 @@ func (s *Service) ListMetersPage(ctx context.Context, tenantID string, limit, of
 	return s.store.ListMetersPage(ctx, tenantID, limit, offset)
 }
 
-// ---------------------------------------------------------------------------
-// Plans
-// ---------------------------------------------------------------------------
-
 type CreatePlanInput struct {
 	Code        string `json:"code"`
 	Name        string `json:"name"`
@@ -190,14 +178,13 @@ type CreatePlanInput struct {
 	Currency    string `json:"currency"`
 	// Prices are the plan's usage prices, created with it.
 	Prices []PriceInput `json:"prices"`
-	// Status is optional and may only be "active": create always makes an
-	// active plan. It stays a field so a caller sending "active" is not
-	// refused as an unknown field.
+	// Status may only be "active", which every new plan is. The field is here
+	// so that sending it is not refused as unknown.
 	Status string `json:"status,omitempty"`
 }
 
 // CreatePlan creates the plan, its prices and its audit row in one
-// transaction (ADR-130 §16).
+// transaction.
 func (s *Service) CreatePlan(ctx context.Context, tenantID string, input CreatePlanInput) (domain.Plan, []domain.PlanPrice, error) {
 	p, adds, err := planFromInput(input)
 	if err != nil {
@@ -254,8 +241,7 @@ func planFromInput(input CreatePlanInput) (domain.Plan, []PriceChange, error) {
 	if err := domain.ValidateCurrency(currency); err != nil {
 		return domain.Plan{}, nil, err
 	}
-	// Create always makes the plan active. A caller sending another status
-	// used to get a 201 that ignored it.
+	// Refuse another status, or the caller would think it was saved.
 	if input.Status != "" && domain.PlanStatus(input.Status) != domain.PlanActive {
 		return domain.Plan{}, nil, errs.Invalid("status", "a plan is created active; archive it with PATCH")
 	}
@@ -276,7 +262,7 @@ func (s *Service) GetPlan(ctx context.Context, tenantID, id string) (domain.Plan
 	return s.store.GetPlan(ctx, tenantID, id)
 }
 
-// PlanUsed reports whether the plan is used (ADR-130 §5): a price write then
+// PlanUsed reports whether the plan is used. A price change on a used plan
 // applies from each subscriber's next period.
 func (s *Service) PlanUsed(ctx context.Context, tenantID, planID string) (bool, error) {
 	return s.store.PlanUsed(ctx, tenantID, planID)
@@ -288,7 +274,7 @@ func (s *Service) PlanPriceList(ctx context.Context, tenantID, planID string) (*
 	return s.store.PlanPriceList(ctx, tenantID, planID)
 }
 
-// GetPlanTx is GetPlan on the caller's transaction (TxTenant).
+// GetPlanTx is GetPlan on the caller's transaction.
 func (s *Service) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
 	return s.store.GetPlanTx(ctx, tx, id)
 }
@@ -309,10 +295,9 @@ func (s *Service) ListPlansPage(ctx context.Context, tenantID string, limit, off
 	return s.store.ListPlansPage(ctx, tenantID, limit, offset)
 }
 
-// UpdatePlanInput is the PATCH /v1/plans/{id} body. A field left out keeps
-// its stored value. Description and DefaultForNewCustomers are pointers
-// because their zero values are real values, so "left out" has to be told
-// apart from them. code and currency cannot change, so they are not here.
+// UpdatePlanInput is the body of PATCH /v1/plans/{id}. A field left out keeps
+// its value. Description and DefaultForNewCustomers are pointers because ""
+// and false are values a caller can set. code and currency cannot change.
 type UpdatePlanInput struct {
 	Name                   string  `json:"name,omitempty"`
 	Description            *string `json:"description,omitempty"`
@@ -320,13 +305,13 @@ type UpdatePlanInput struct {
 	DefaultForNewCustomers *bool   `json:"default_for_new_customers,omitempty"`
 }
 
-// UpdatePlan patches a plan: name, description, status and the default role
-// change at once. Giving a plan the default role takes it from the plan that
-// had it, which gets an audit row of its own.
+// UpdatePlan changes a plan's name, description, status and whether it is the
+// default for new customers. The plan that was the default stops being it,
+// and gets an audit row of its own.
 func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input UpdatePlanInput) (domain.Plan, error) {
 	if input.Status != "" {
-		// Checked here, not left to plans_status_check: the constraint's
-		// error is a 500, which the idempotency middleware caches.
+		// The database refuses it too, but as a 500, and the idempotency
+		// middleware would then repeat that 500 on every retry.
 		switch domain.PlanStatus(input.Status) {
 		case domain.PlanActive, domain.PlanArchived:
 		default:
@@ -334,9 +319,9 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		}
 	}
 	return s.store.UpdatePlan(ctx, tenantID, id, func(p domain.Plan) (domain.Plan, error) {
-		// A new name is checked as create checks it. An unchanged one is not:
-		// a plan renamed on v0.12.0 or earlier may be longer, and the
-		// dashboard sends the name with every save.
+		// Check only a name that changes: a plan renamed on v0.12.0 or
+		// earlier may be longer, and the dashboard sends the name with every
+		// save.
 		if name := strings.TrimSpace(input.Name); name != "" && name != p.Name {
 			if err := domain.MaxLen("name", name, 255); err != nil {
 				return domain.Plan{}, err
@@ -352,9 +337,8 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 		if input.DefaultForNewCustomers != nil {
 			p.DefaultForNewCustomers = *input.DefaultForNewCustomers
 		}
-		// An archived plan takes no new customers (ADR-067), so it cannot
-		// be the one they start on. Checked here, not left to
-		// plans_default_is_active, whose error is a 500.
+		// An archived plan takes no new customers, so it cannot be their
+		// default. The database refuses it too, but as a 500.
 		if p.Status == domain.PlanArchived && p.DefaultForNewCustomers {
 			if input.DefaultForNewCustomers != nil {
 				return domain.Plan{}, errs.InvalidState("an archived plan cannot be the default for new customers; unarchive it first")
@@ -377,8 +361,8 @@ func (s *Service) UpdatePlan(ctx context.Context, tenantID, id string, input Upd
 	})
 }
 
-// MakeDefaultTx gives a plan created on tx the default role (a plan made
-// from a price list), and writes the audit row of the plan that lost it.
+// MakeDefaultTx makes a plan created on tx the default for new customers, and
+// writes the audit row of the plan that was the default.
 func (s *Service) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) error {
 	lost, err := s.store.MakeDefaultTx(ctx, tx, planID)
 	if err != nil {
@@ -387,9 +371,8 @@ func (s *Service) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) 
 	return s.emitLostDefault(ctx, tx, lost, planID)
 }
 
-// emitLostDefault writes the audit row of the plan that lost the default
-// role to the plan movedTo, so its history says when new customers stopped
-// starting on it. lost is nil when no plan had the role.
+// emitLostDefault writes the audit row of the plan that stopped being the
+// default because movedTo became it. A nil lost writes nothing.
 func (s *Service) emitLostDefault(ctx context.Context, tx *sql.Tx, lost *domain.Plan, movedTo string) error {
 	if lost == nil {
 		return nil
@@ -400,7 +383,7 @@ func (s *Service) emitLostDefault(ctx context.Context, tx *sql.Tx, lost *domain.
 	})
 }
 
-// ErrNotFoundAs maps a store not-found to the named resource's 404.
+// notFoundAs turns errs.ErrNotFound into a 404 that names the resource.
 func notFoundAs(err error, resource string) error {
 	if errors.Is(err, errs.ErrNotFound) {
 		return errs.NotFound(resource)

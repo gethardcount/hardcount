@@ -1,6 +1,6 @@
 // Package pricelist holds the built-in price lists. A list makes a plan with
 // a price for each AI model and kind of token, and later updates that plan to
-// the list's new rates (ADR-085 and ADR-130 §15, as amended 2026-12-23).
+// the list's new rates (ADR-085, and ADR-130 section 15).
 package pricelist
 
 import (
@@ -13,29 +13,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// listFS holds the price lists' YAML files. Load reads and checks each one
-// at boot, so a malformed file stops the binary there, not a later request.
+// listFS holds the price lists' YAML files. Load checks them all at boot, so
+// a bad file stops the server from starting.
 //
 //go:embed lists/*.yaml
 var listFS embed.FS
 
-// Registry is the in-memory, immutable map from list key to parsed
-// domain.PriceList. Load() builds it once at process start, and Service reads
-// it without locks.
+// Registry holds the price lists by key. It never changes after Load, so
+// requests read it without a lock.
 type Registry struct {
 	byKey map[string]domain.PriceList
 }
 
-// Load reads every *.yaml under the embedded lists/ directory, parses
-// and validates each one, and returns a Registry. A parse or validation
-// failure on any file is fatal. The caller is expected to pass the error
-// up to main and abort.
+// Load reads and checks every built-in list. A bad file is an error, and the
+// caller must not start the server.
 func Load() (*Registry, error) {
 	return load(listFS, "lists")
 }
 
-// load is the testable form of Load. It accepts any fs.FS, so unit tests
-// can feed it malformed fixtures.
+// load is Load on any file system, so tests can give it bad files.
 func load(fsys fs.FS, dir string) (*Registry, error) {
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
@@ -69,8 +65,8 @@ func (r *Registry) Get(key string) (domain.PriceList, bool) {
 	return list, ok
 }
 
-// List returns all loaded price lists sorted alphabetically by key. The
-// caller treats the slice as read-only.
+// List returns every price list, sorted by key. The caller must not change
+// them.
 func (r *Registry) List() []domain.PriceList {
 	out := make([]domain.PriceList, 0, len(r.byKey))
 	for _, list := range r.byKey {
@@ -80,7 +76,7 @@ func (r *Registry) List() []domain.PriceList {
 	return out
 }
 
-// Keys returns only the keys, sorted. It is useful for logging at boot.
+// Keys returns the keys, sorted.
 func (r *Registry) Keys() []string {
 	keys := make([]string, 0, len(r.byKey))
 	for k := range r.byKey {

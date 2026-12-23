@@ -11,45 +11,36 @@ import (
 
 type Store interface {
 	Ingest(ctx context.Context, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error)
-	// IngestBatch writes every event in ONE transaction — all-or-nothing,
-	// so a client retry after a mid-batch abort never re-ingests a
-	// committed prefix. Idempotency replays are counted in deduped, not
-	// errors. Returns the indices of the events it inserted, the number
-	// deduplicated, and the error.
+	// IngestBatch writes the events in one transaction, all or none. An event
+	// already stored under its key is counted in the second result, not an
+	// error. The first result is the indexes of the events it wrote.
 	IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) ([]int, int, error)
-	// IngestCall writes one LiteLLM call's rows in one transaction. It
-	// reports false, with nothing written, when any of their keys is already
+	// IngestCall writes one LiteLLM call's events in one transaction. It
+	// returns false, with nothing written, when any of their keys is already
 	// stored.
 	IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error)
-	// GetByIdempotencyKey returns the event a replayed key originally
-	// wrote (errs.ErrNotFound when absent). Backs replay-as-success on
-	// the public ingest door.
+	// GetByIdempotencyKey returns the event stored under key, or
+	// errs.ErrNotFound.
 	GetByIdempotencyKey(ctx context.Context, tenantID, key string) (domain.UsageEvent, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.UsageEvent, int, error)
 	Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error)
 	// AggregateForBillingPeriod sums a customer's events of each meter in
-	// [from, to). A meter whose sum is zero is absent.
+	// [from, to). A meter whose sum is zero is left out.
 	AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error)
 
-	// AggregateClaims sums a customer's events of one meter in [from, to)
-	// into one quantity per claim. Each event belongs to the first claim, in
-	// the order given, whose match its dimensions contain; an event no claim
-	// takes is returned as the unclaimed entry (PriceID "").
+	// AggregateClaims sums a customer's events of one meter in [from, to),
+	// one quantity for each claim. A claim is a price and the labels it
+	// matches. An event goes to the first claim, in the order given, whose
+	// labels it has. Events no claim takes are one more entry, with PriceID
+	// "".
 	AggregateClaims(ctx context.Context, tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error)
 
-	// AggregateDailyBuckets returns events bucketed to UTC-day granularity
-	// over [from, to) for the given customer × meter set. One row per
-	// (bucket_start, meter_id) — the service fills missing buckets with
-	// zero so chart consumers get continuous time. Sums to the same
-	// per-meter total as AggregateForBillingPeriod over the same window;
-	// powers the daily-bar-chart on the customer-usage view (matches
-	// Datadog / OpenAI / AWS Cost Explorer's primary visual primitive).
+	// AggregateDailyBuckets sums a customer's events in [from, to) for each
+	// UTC day and meter. A day without events has no row.
 	AggregateDailyBuckets(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) ([]DailyBucketRow, error)
 }
 
-// DailyBucketRow is one (bucket_start, meter) cell from the bucket
-// aggregation. Storage-shape only; the service composes these into
-// the gap-filled DailyBucket presentation type before serving.
+// DailyBucketRow is one meter's quantity on one UTC day.
 type DailyBucketRow struct {
 	BucketStart time.Time
 	MeterID     string
@@ -62,30 +53,21 @@ type ListFilter struct {
 	MeterID    string
 	From       *time.Time
 	To         *time.Time
-	// Dimensions filters events whose properties JSONB CONTAINS every
-	// pair (`properties @> $1` — multi-key containment is AND; served by
-	// the GIN index from migration 0062). Values are typed: the handler
-	// parses "cached=true" / "attempt=2" as JSON literals and everything
-	// else as strings, matching how ingest stored them. Pre-2026-07-05
-	// the dashboard SENT this param and the server silently dropped it —
-	// unfiltered data rendered as filtered.
+	// Dimensions keeps only events that have every one of these labels, with
+	// values of the same JSON type.
 	Dimensions map[string]any
 	Limit      int
 	Offset     int
-	// DayLoc is read by Aggregate only: the per-meter daily series buckets
-	// events by calendar day in this location. nil means UTC.
+	// DayLoc is the time zone whose days Aggregate's daily series uses. nil
+	// means UTC.
 	DayLoc *time.Location
 }
 
-// Aggregate is the response shape of GET /v1/usage-events/aggregate. It
-// powers the stat cards + "Usage by Meter" breakdown on the dashboard's
-// /usage page so they reflect server-side filtered totals rather than
-// reductions over the current page of events.
+// Aggregate is the answer to GET /v1/usage-events/aggregate: totals over
+// every event that matches the filter.
 //
-// TotalUnits is decimal-string-encoded (NUMERIC(38,12) per ADR-005) so
-// fractional GPU-hours and partial tokens round-trip without loss. It adds
-// quantities across meters, whatever their units, so it is kept
-// for API compatibility only; the dashboard shows ByMeter[].Total instead.
+// TotalUnits adds quantities of different meters, whatever their units. It is
+// kept for API clients; the dashboard shows ByMeter instead.
 type Aggregate struct {
 	TotalEvents     int             `json:"total_events"`
 	TotalUnits      decimal.Decimal `json:"total_units"`
@@ -94,10 +76,8 @@ type Aggregate struct {
 	ByMeter         []MeterTotal    `json:"by_meter"`
 }
 
-// MeterTotal is the per-meter row in Aggregate.ByMeter — one entry per
-// distinct meter_id matching the filter, sorted by Total DESC.
-//
-// Total is the sum of the matching events' quantities, priced or not.
+// MeterTotal is one meter's totals, priced or not. The meters are ordered by
+// Total, largest first.
 type MeterTotal struct {
 	MeterID   string          `json:"meter_id"`
 	Total     decimal.Decimal `json:"total"`
@@ -108,8 +88,8 @@ type MeterTotal struct {
 	Daily []DailyValue    `json:"daily"`
 }
 
-// DailyValue is the sum of a meter's quantities on one calendar day. Days
-// without events are absent.
+// DailyValue is a meter's quantity on one day. A day without events is left
+// out.
 type DailyValue struct {
 	Date  string          `json:"date"` // YYYY-MM-DD in the request's tz
 	Value decimal.Decimal `json:"value"`

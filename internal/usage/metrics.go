@@ -14,7 +14,7 @@ var (
 	)
 )
 
-// recordUsageIngested records usage event ingestion.
+// recordUsageIngested counts events newly stored.
 func recordUsageIngested(count int) {
 	usageEventsIngested.Add(float64(count))
 }

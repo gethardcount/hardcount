@@ -15,24 +15,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CodePriceListChanged is the 409 code of an update that does not match the
-// preview whose fingerprint it sent: the plan's prices, its record, the
-// account's provider costs or the list changed after the preview, or the
-// markup or providers sent are not the preview's.
+// CodePriceListChanged is the 409 code of an update that no longer matches
+// its preview: the plan, the account's provider costs or the list changed
+// since, or the request sent another markup or other providers.
 const CodePriceListChanged = "price_list_changed"
 
 func errPriceListChanged() error {
 	return errs.InvalidState("This update does not match the preview: the plan's prices, the account's provider costs or the price list changed after it, or the markup or providers sent are not the preview's. Preview again, then update with the same markup and providers.").WithCode(CodePriceListChanged)
 }
 
-// ApplyUpdate updates the plan from its price list as the preview with this
-// fingerprint lists. It writes each change, records each price or cost
-// already at the list's rate as the list's, and the plan's record takes the
-// list version, markup and providers. It works the preview out again under
-// the plan's lock and returns it. It refuses with 409 price_list_changed
-// when the fingerprint differs or a cost moved before it was written, 404
-// for an unknown plan, and 409 plan_not_from_price_list as the preview does.
-// An up-to-date plan writes nothing.
+// ApplyUpdate updates the plan from its price list and returns the preview of
+// what it changed. fingerprint identifies the preview the caller saw, so
+// nothing is applied that they did not see. In one transaction it saves each
+// changed price and cost, and the plan's record: the list's version, the
+// markup, the providers, and the rates the list wrote. A plan that is up to
+// date gets no write.
+//
+// It returns 409 price_list_changed when the preview is no longer the same or
+// a cost changed before it was saved, 404 for an unknown plan, and 409
+// plan_not_from_price_list for a plan no list made or whose list is gone.
 func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fromNow bool, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -40,8 +41,8 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 	}
 	defer postgres.Rollback(tx)
 
-	// The plan's lock comes first, as for every price write: its prices and
-	// its record hold still until commit.
+	// Lock the plan first, so its prices and its record cannot change before
+	// the commit.
 	plan, err := s.pricing.LockPlanTx(ctx, tx, planID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return UpdatePreview{}, errs.NotFound("plan")
@@ -58,14 +59,13 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 		return UpdatePreview{}, errPriceListChanged()
 	}
 	if preview.UpToDate {
-		// It writes nothing: the declaration keeps the audit-coverage
-		// detector from reporting this 200 as a change with no audit row.
+		// Nothing to write. Say so, or the audit check reports this POST as a
+		// change without an audit row.
 		audit.MarkSkip(ctx)
 		return *preview, nil
 	}
-	// On a used plan, fromNow makes the prices count from now, inside the
-	// running periods; the answer and the audit row say so. A plan no
-	// one has used takes them at once either way.
+	// A never-used plan takes the prices at once, so fromNow changes nothing
+	// there.
 	if fromNow && preview.Effective == "next_period" {
 		preview.Effective = "from_now"
 	}
@@ -78,7 +78,7 @@ func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts
 	return *preview, nil
 }
 
-// applyTx writes the update on the caller's transaction, which holds the
+// applyTx writes the update on the caller's transaction, which must hold the
 // plan's lock: the prices, the costs, the record and the audit rows.
 func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan domain.Plan, u planUpdate) error {
 	p := u.preview
@@ -90,8 +90,7 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 	for _, l := range p.Prices.Changes {
 		meterID := l.MeterID
 		if meterID == "" {
-			// Creates the list's meter for an add on it, when the account
-			// lacks it.
+			// The account lacks this meter: create it.
 			for _, m := range u.list.Meters {
 				if m.EventName == l.eventName {
 					var err error
@@ -130,19 +129,17 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 	return s.emitUpdated(ctx, tx, plan, u, priceIDs, costs)
 }
 
-// emitUpdated writes the update's audit rows: one for each cost that took a
-// new rate, with the rate before, as a hand PUT of the cost writes one; and
-// one for the plan, naming what the update wrote. Each price write has
-// already written its own row (WritePricesLockedTx). Added costs are listed
-// in the plan's row. A cost already at the list's rate gets no row and is
-// not listed, because its rate did not change. costs holds the saved costs,
-// in the order of u.costs.
+// emitUpdated writes the audit rows of an update: one for the plan, and one
+// for each cost whose rate changed. The plan's row lists the prices written
+// and the costs added. Each price already has its own row
+// (WritePricesLockedTx). costs holds the saved costs, in the order of
+// u.costs.
 func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan, u planUpdate, priceIDs []string, costs []domain.ProviderCostRate) error {
 	if s.auditLogger == nil {
 		return nil
 	}
 	p := u.preview
-	addedCostIDs := []string{} // never null, like price_ids
+	addedCostIDs := []string{} // [] in the audit row, not null
 	for i, c := range costs {
 		before := u.costs[i].before
 		if before == nil {

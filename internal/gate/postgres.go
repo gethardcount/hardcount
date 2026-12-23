@@ -12,24 +12,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// PostgresStore reads marks, and keeps the warning marks of gate.Warner.
+// PostgresStore reads customers' marks for the gate, and records which
+// customers Warner has warned.
 type PostgresStore struct{ db *postgres.DB }
 
-// NewPostgresStore reads on db.
+// NewPostgresStore returns a store on db.
 func NewPostgresStore(db *postgres.DB) *PostgresStore { return &PostgresStore{db: db} }
 
-// marksSQL reads a customer's marks in one statement, so they are of one
-// instant. The ledger is its newest 20 entries, not the newest one: an expiry
-// is dated when its grant expired, so it may be dated before entries written
-// earlier. Expiries can share a date: a credit return writes one for each
-// expired grant it restores, all at the return's instant. The id breaks such
-// ties, so two reads of the same ledger list the same 20 entries, and the
-// gate does not take a tie for a change. Each active subscription carries the
-// instant of its plan's latest from_now version (plans.latest_from_now_at,
-// kept by the price writer): that price change counts inside the running
-// period, so it changes the figure. A plan with none adds nothing (concat_ws
-// skips NULL). tenant_id and livemode are named for the index; row-level
-// security already fences both.
+// marksSQL reads what a customer's answer depends on besides usage and time
+// (Marks), in one statement, so it is all from one instant.
+//   - The ledger part is the newest 20 entries, not just the newest: an
+//     expiry is dated when its credit expired, which can be before entries
+//     already written.
+//   - Entries can share a date. Ordering them by id too gives the same 20
+//     each time, so an unchanged ledger never looks changed.
+//   - Each active subscription carries plans.latest_from_now_at, the time of
+//     its plan's last price change that counts inside the running period.
+//     Such a change moves the figure.
+//   - tenant_id and livemode are there for the index. Row-level security
+//     already limits both.
 var marksSQL = `
 	SELECT c.id, c.status = '` + string(domain.CustomerStatusArchived) + `', c.stop_when_credit_runs_out,
 		COALESCE((SELECT string_agg(newest.id, ',' ORDER BY newest.id)
@@ -45,7 +46,7 @@ var marksSQL = `
 	FROM customers c
 	WHERE c.tenant_id = $1 AND c.livemode = $2 AND c.external_id = $3`
 
-// Marks: see MarksReader.
+// Marks reads a customer's marks. See MarksReader.
 func (s *PostgresStore) Marks(ctx context.Context, tenantID, externalID string) (Marks, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -105,12 +106,15 @@ type Candidate struct {
 	Warned bool
 }
 
-// Candidates lists the active customers who once held credit and whose usage
-// or ledger moved after since, or whose credit expired between since and
-// until, in ctx's mode. Usage is found by the time its event carries, which
-// the caller sets: an event dated before since is not found, and the customer
-// is read at their next row. An expiry lowers the figure at expires_at,
-// before the sweep writes its entry.
+// Candidates lists the customers whose figure may have moved, in ctx's mode:
+// active, once given credit, and with usage or a ledger entry after since, or
+// credit that expired between since and until. Expiry is read from expires_at
+// because the figure falls then, before the job that writes expiry entries
+// runs.
+//
+// Usage is found by its event's time, which the sender sets. An event dated
+// before since is missed. The customer is then read at their next event or
+// ledger entry.
 func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, until time.Time) ([]Candidate, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -151,14 +155,15 @@ func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, 
 	return out, rows.Err()
 }
 
-// Warn sets the customer's warning mark (credit_low_warned_at; not the
-// gate's marks) and runs send on the same transaction, so the event is
-// queued once per crossing whatever restarts or takes over. It does neither,
-// and reports false, when the mark is already set, when the customer never
-// held credit in currency, or when this process no longer leads the
-// credit_warning job. That last check is leader_fence: the job's lease
-// carries a token that rises with every takeover, and the write applies
-// only while this process's token is still the lease's.
+// Warn records that the customer was warned (credit_low_warned_at) and runs
+// send in the same transaction, so the event is queued once even if the job
+// restarts or moves to another server. It does neither, and returns false,
+// when any of these fails:
+//   - The customer is not warned yet: otherwise one fall would be sent twice.
+//   - They have held credit in currency: otherwise a customer who never had
+//     any would be told it is low.
+//   - This process still leads the credit_warning job (leader_fence):
+//     otherwise a process that lost the job could act on an old figure.
 func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency string, send func(*sql.Tx) error) (bool, error) {
 	token, err := leader.Fence(ctx, leader.RoleCreditWarning)
 	if err != nil {
@@ -191,8 +196,8 @@ func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency
 	return true, nil
 }
 
-// Rearm clears the customer's warning mark, so the next crossing is sent.
-// Like Warn, it writes nothing once this process no longer leads the job.
+// Rearm clears the customer's warning, so the next fall is sent. Like Warn,
+// it writes nothing once this process no longer leads the job.
 func (s *PostgresStore) Rearm(ctx context.Context, tenantID, customerID string) error {
 	token, err := leader.Fence(ctx, leader.RoleCreditWarning)
 	if err != nil {

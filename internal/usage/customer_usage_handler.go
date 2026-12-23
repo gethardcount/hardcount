@@ -10,22 +10,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 )
 
-// CustomerUsageHandler exposes GET /v1/customers/{id}/usage. Kept distinct
-// from the existing usage.Handler (which owns /v1/usage-events ingest+list)
-// because this surface composes across customer/subscription/pricing —
-// the dependency set is materially different.
+// CustomerUsageHandler serves GET /v1/customers/{id}/usage.
 type CustomerUsageHandler struct {
 	svc *CustomerUsageService
 }
 
-// NewCustomerUsageHandler wires a handler around a CustomerUsageService.
+// NewCustomerUsageHandler returns a handler on svc.
 func NewCustomerUsageHandler(svc *CustomerUsageService) *CustomerUsageHandler {
 	return &CustomerUsageHandler{svc: svc}
 }
 
-// CustomerUsageRoutes returns the sub-router, mounted at
-// /v1/customers/{id}/usage; the customer ID is read from chi.URLParam(r,
-// "id").
+// CustomerUsageRoutes returns the routes under /v1/customers/{id}/usage. Its
+// handler reads the customer from the "id" of that path.
 func (h *CustomerUsageHandler) CustomerUsageRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.get)
@@ -55,12 +51,9 @@ func (h *CustomerUsageHandler) get(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, result)
 }
 
-// parseUsagePeriodQuery reads ?from= and ?to= from the request URL.
-// Empty query → zero-valued CustomerUsagePeriod (service defaults to
-// current cycle). Unparseable values surface as 400 via the handler's
-// FromError path. Accepts both RFC3339 instants and bare YYYY-MM-DD
-// dates via the shared timefilter helper so every operator endpoint
-// reads dates the same way.
+// parseUsagePeriodQuery reads ?from= and ?to=, each an RFC 3339 time or a
+// YYYY-MM-DD date. With neither, the period is empty and the service takes
+// the current one.
 func parseUsagePeriodQuery(r *http.Request) (CustomerUsagePeriod, error) {
 	from, to, err := timefilter.ParseRange(r, "from", "to")
 	if err != nil {

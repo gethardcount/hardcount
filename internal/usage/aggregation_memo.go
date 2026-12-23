@@ -10,28 +10,18 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// AggregationMemo remembers AggregateClaims results for the length of one
-// request, so two readers that need the same (customer, meter, claims,
-// window) run the scan once.
+// AggregationMemo remembers AggregateClaims results for one request, so two
+// readers that ask for the same sum read the usage events once.
 //
-// It exists for the public cost dashboard: the page shows this period's usage
-// (CustomerUsageService) and an estimated remaining credit
-// (billing.Engine.LiveCreditBalance), and both aggregate the same meter over
-// the same period. That scan is the expensive part of the request (it reads
-// every usage event of the period), and without the memo the dashboard would
-// pay for it twice. The two readers live in different packages and call the
-// store through different interfaces, so the shared result rides on ctx
-// rather than being passed between them.
+// The public cost dashboard needs it: this period's usage
+// (CustomerUsageService) and the estimated remaining credit
+// (billing.Engine.LiveCreditBalance) both sum the same meter over the same
+// period, and that sum is the slow part of the page. The two are in different
+// packages, so the memo travels on ctx.
 //
-// The readers' windows differ for a second subscription on a different
-// cycle, and each then runs its own scan.
-//
-// Never put one on a ctx that outlives a request: a memoized result does not
-// see usage that arrives later.
-//
-// It is not safe for concurrent use. One request's readers call it one after
-// the other. Two goroutines writing it at once would stop the process
-// (concurrent map writes).
+// Never keep one longer than a request: it does not see usage that arrives
+// later. It is not safe for concurrent use; the readers of one request run
+// one after the other.
 type AggregationMemo struct {
 	results map[string][]domain.ClaimedUsage
 	queries int
@@ -40,9 +30,8 @@ type AggregationMemo struct {
 
 type aggregationMemoKey struct{}
 
-// WithAggregationMemo returns ctx carrying a memo, and the memo. A memo
-// already on ctx is kept and returned, so a caller further out (a test
-// counting scans) observes the same one.
+// WithAggregationMemo returns ctx carrying a memo, and the memo. It keeps one
+// that ctx already has, so a test can pass its own and count the reads.
 func WithAggregationMemo(ctx context.Context) (context.Context, *AggregationMemo) {
 	if m, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
 		return ctx, m
@@ -61,9 +50,9 @@ func (m *AggregationMemo) Hits() int {
 	return m.hits
 }
 
-// through answers from the memo, or runs query and remembers its result.
-// Errors are not remembered. Results are copied in and out so a caller that
-// rewrites its slice cannot change what the next reader gets.
+// through returns the remembered result for key, or runs query and remembers
+// its result. An error is not remembered. It copies results, so a caller that
+// changes its slice does not change what the next one gets.
 func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsage, error)) ([]domain.ClaimedUsage, error) {
 	if got, ok := m.results[key]; ok {
 		m.hits++
@@ -79,13 +68,13 @@ func (m *AggregationMemo) through(key string, query func() ([]domain.ClaimedUsag
 	return got, nil
 }
 
-// aggregationMemoKeyFor keys a result by everything that decides it,
-// the claims included: two readers that claim a meter's events differently
-// get different buckets.
+// aggregationMemoKeyFor is the key of a result: everything that decides it,
+// the claims included.
 func aggregationMemoKeyFor(tenantID, customerID, meterID string, claims []domain.UsageClaim, from, to time.Time) string {
 	c, err := json.Marshal(claims)
 	if err != nil {
-		// Unmarshalable claims fail the query itself; never share a result.
+		// Claims that cannot be encoded make the query fail too. Use a key
+		// nothing else has, so no result is shared.
 		c = []byte(fmt.Sprintf("unkeyable:%p", &claims))
 	}
 	return fmt.Sprintf("%s|%s|%s|%d|%d|%s", tenantID, customerID, meterID, from.UnixNano(), to.UnixNano(), c)

@@ -103,8 +103,9 @@ PLAN_ID=$(curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
 echo "$PLAN_ID"
 ```
 
-**You see:** the plan ID, such as `hc_pln_…`. If it prints `null`, the call was refused: run it without the `jq` part to
-see why. A code another plan has is refused, so use another.
+**You see:** the plan ID, such as `hc_pln_…`. If it prints `null`, the
+call was refused: run it without the `jq` part to see why. A code another plan
+has is refused, so use another.
 
 You can also create the meter by hand. You then also need a price for each
 model and kind of token

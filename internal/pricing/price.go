@@ -14,14 +14,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Plan prices. A price is a row on a plan: a meter, the events it
-// takes (dimension_match) and its rate. Every write goes through the store's
-// one chokepoint (PostgresStore.WritePrice), which decides whether it applies
-// at once (a plan no subscription has used) or from each subscriber's next
-// period.
+// This file adds, edits and removes a plan's prices. A price is a meter, the
+// labels an event needs (dimension_match) and a rate. A change applies at
+// once on a plan no subscription has used, and otherwise from each
+// subscriber's next period, or from now when the caller asks (fromNow).
 
-// PriceInput is one price to add: its identity (meter and dimension_match)
-// and its shape.
+// PriceInput is one price to add.
 type PriceInput struct {
 	MeterID        string            `json:"meter_id"`
 	DimensionMatch map[string]string `json:"dimension_match"`
@@ -58,9 +56,10 @@ func priceAdd(prefix string, p PriceInput) (PriceChange, error) {
 	return PriceChange{Op: PriceAdd, MeterID: meterID, Match: match, Shape: shape}, nil
 }
 
-// checkMatch checks a dimension_match: at most 16 labels,
-// each key and value a string of 1 to 100 characters. Values are strings
-// only: a number would compare one way in Go and another in Postgres.
+// checkMatch checks a dimension_match: at most domain.MaxDimensionKeys
+// labels, each name and value a string of 1 to domain.MaxDimensionKeyLength
+// characters. Values are strings only, because Go and Postgres compare
+// numbers differently.
 func checkMatch(field string, m map[string]string) (map[string]string, error) {
 	if len(m) > domain.MaxDimensionKeys {
 		return nil, errs.Invalid(field, fmt.Sprintf("at most %d labels (got %d)", domain.MaxDimensionKeys, len(m)))
@@ -82,9 +81,9 @@ func checkMatch(field string, m map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-// checkShape checks a price's rate against domain.CheckRate, before anything
-// prices it, and returns the shape to store. prefix names the price in a
-// field error. Zero is a legal rate: "this dimension is free".
+// checkShape checks a price's rate and returns the shape to store. prefix
+// names the price in a field error. A rate of 0 is allowed: it makes the
+// usage free.
 func checkShape(prefix string, s domain.PriceShape) (domain.PriceShape, error) {
 	unit, err := domain.CheckRate("unit_amount_cents", s.UnitAmountCents)
 	if err != nil {
@@ -101,11 +100,8 @@ func prefixField(prefix string, err error) error {
 	return err
 }
 
-// AddPrice adds a price to the plan. On a plan no subscription has used it
-// applies at once. On a used plan it applies from each subscriber's next
-// period, or with fromNow from now, inside the running periods. A
-// price that names a removed price's meter and dimension_match adds that
-// price back under its id.
+// AddPrice adds a price to the plan. If a removed price has the same meter
+// and dimension_match, that price comes back under its old ID.
 func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in PriceInput, fromNow bool) (PriceWrite, error) {
 	ch, err := priceAdd("", in)
 	if err != nil {
@@ -114,10 +110,8 @@ func (s *Service) AddPrice(ctx context.Context, tenantID, planID string, in Pric
 	return s.store.WritePrice(ctx, tenantID, planID, ch, fromNow, s.priceEmission(ctx, planID))
 }
 
-// EditPrice changes a price's content, with the same timing as AddPrice: at
-// once on a never-used plan, else from each subscriber's next period, or
-// with fromNow from now. Its meter and dimension_match are its identity: to
-// price other events, add a price.
+// EditPrice changes a price's rate. Its meter and dimension_match cannot
+// change: to price other events, add a price.
 func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID string, shape domain.PriceShape, fromNow bool) (PriceWrite, error) {
 	checked, err := checkShape("", shape)
 	if err != nil {
@@ -126,24 +120,23 @@ func (s *Service) EditPrice(ctx context.Context, tenantID, planID, priceID strin
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceEdit, PriceID: priceID, Shape: checked}, fromNow, s.priceEmission(ctx, planID))
 }
 
-// RemovePrice removes a price from the plan: on a used plan from each
-// subscriber's next period, or from now with fromNow.
+// RemovePrice removes a price from the plan.
 func (s *Service) RemovePrice(ctx context.Context, tenantID, planID, priceID string, fromNow bool) (PriceWrite, error) {
 	return s.store.WritePrice(ctx, tenantID, planID, PriceChange{Op: PriceRemove, PriceID: priceID}, fromNow, s.priceEmission(ctx, planID))
 }
 
-// LockPlanTx locks the plan on the caller's transaction (TxTenant), as a
-// writer of its prices does, or returns errs.ErrNotFound.
+// LockPlanTx locks the plan on the caller's transaction, or returns
+// errs.ErrNotFound.
 func (s *Service) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
 	return s.store.LockPlanTx(ctx, tx, planID)
 }
 
-// WritePricesLockedTx writes prices to the plan on the caller's
-// transaction, which holds the plan's lock (LockPlanTx). A price with an id
-// takes its new rate; one without is added on its meter and
-// dimension_match. Each write is checked and audited as a hand write is,
-// and on a used plan all take effect at one instant, from now with fromNow.
-// It returns the prices as written, an added one with its id.
+// WritePricesLockedTx saves prices on the caller's transaction, which must
+// hold the plan's lock (LockPlanTx). A price with an ID takes the new rate;
+// one without is added. Each is checked and audited as in AddPrice and
+// EditPrice, and on a used plan all take effect at one instant. With fromNow
+// they count inside the current periods too. It returns the prices as saved,
+// in the same order.
 func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error) {
 	changes := make([]PriceChange, 0, len(prices))
 	for i, p := range prices {
@@ -168,8 +161,8 @@ func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID,
 	return out, nil
 }
 
-// ListPlanPrices returns the plan's prices from now on. 404 for an unknown
-// plan, so a typo'd id does not read as a plan with no prices.
+// ListPlanPrices returns the plan's prices as ListPrices does. An unknown
+// plan is a 404, so a mistyped ID does not look like a plan without prices.
 func (s *Service) ListPlanPrices(ctx context.Context, tenantID, planID string) ([]domain.PlanPrice, error) {
 	if _, err := s.store.GetPlan(ctx, tenantID, planID); err != nil {
 		return nil, notFoundAs(err, "plan")
@@ -181,33 +174,36 @@ func (s *Service) ListPlanPrices(ctx context.Context, tenantID, planID string) (
 	return byPlan[planID], nil
 }
 
-// ListPrices returns the prices of the plans from now on, by plan id.
+// ListPrices returns the plans' prices by plan ID, each in its latest
+// version. A price's latest version may start only with the next period.
+// Removed prices are left out.
 func (s *Service) ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error) {
 	return s.store.ListPrices(ctx, tenantID, planIDs)
 }
 
-// PlanPricesFrom returns the plan's prices over a span from its pin to
-// until: the prices in force at the pin and the from_now versions after it.
-// It is the one price read every reader of a billing period shares.
+// PlanPricesFrom returns the prices in force at pin, and each from_now
+// version that takes effect after pin and before until. Everything that
+// prices a billing period reads prices this way.
 func (s *Service) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
 	return s.store.PlanPricesFrom(ctx, tenantID, planID, pin, until)
 }
 
-// LatestFromNow returns the valid_from of the plan's latest from_now
-// version, or the zero time.
+// LatestFromNow returns when the plan's latest from_now version before until
+// takes effect, or the zero time.
 func (s *Service) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
 	return s.store.LatestFromNow(ctx, tenantID, planID, until)
 }
 
-// LatestFromNowTx is LatestFromNow on tx, after taking the plan's row FOR
-// KEY SHARE.
+// LatestFromNowTx is LatestFromNow on the caller's transaction, after locking
+// the plan FOR KEY SHARE.
 func (s *Service) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
 	return s.store.LatestFromNowTx(ctx, tx, planID, until)
 }
 
-// priceEmission builds the in-tx audit row of a price write: the
-// content before and after, and when it applies. A never-used plan's write
-// replaces the earlier content, so the audit row is the only record of it.
+// priceEmission returns the function that writes the audit row of a price
+// change: the content before and after, and when it applies. On a never-used
+// plan the change replaces the old content, so this row is the only record of
+// it.
 func (s *Service) priceEmission(ctx context.Context, planID string) func(tx *sql.Tx, r PriceWrite) error {
 	if s.auditLogger == nil {
 		return nil

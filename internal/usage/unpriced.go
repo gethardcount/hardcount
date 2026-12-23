@@ -17,45 +17,39 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 )
 
-// Home's list of usage no price bills (GET /v1/usage/unpriced). It reads the
-// rows ingest stored as no_price or not_on_plan (open_period.go) in the last
-// 30 days, and sums them into lines:
-//   - a line is one plan, one meter and the labels the meter's prices name
-//     (lineKeys);
-//   - a line leaves the list once a price of the plan, as it stands from now
-//     on, takes its labels (takenFromNow). The usage before that stays
-//     unbilled: adding the price is the seller's choice of when to start.
+// This file reads the usage no price bills (GET /v1/usage/unpriced), for the
+// dashboard's Home page and for the usage.unpriced webhook. It adds up the
+// events stored as no_price or not_on_plan (open_period.go).
+//
+// A line is one plan, one meter and one set of labels. It leaves the list
+// once a price of the plan takes its labels. Usage before that price
+// takes effect stays unbilled.
 
-// UnpricedWindow is how far back the list reads, by the events' own time.
-// One window for every customer, not each customer's own period: it is one
-// index range (idx_usage_events_unpriced), and the card says it in one
-// sentence.
+// UnpricedWindow is how far back the list reads, by the events' own time. It
+// is the same for every customer.
 const UnpricedWindow = 30 * 24 * time.Hour
 
-// MeterPrices reads the prices on the listed meters: they give each line
-// its labels, and say which lines a price now takes. Implemented by the
-// pricing store.
+// MeterPrices reads prices by meter. The pricing store implements it.
 type MeterPrices interface {
-	// PricesOnMeters returns every price of any plan on the meters, each as
-	// it stands from now on: its latest version, in force now or from the
-	// next period. A price whose latest version removes it is left out.
+	// PricesOnMeters returns every plan's prices on the meters, each in its
+	// latest version, which may start only with the next period. A removed
+	// price is left out.
 	PricesOnMeters(ctx context.Context, tenantID string, meterIDs []string) ([]domain.PlanPrice, error)
 }
 
-// UnpricedStore reads the flagged rows (PostgresStore implements it).
+// UnpricedStore reads the events no price bills. *PostgresStore implements
+// it.
 type UnpricedStore interface {
-	// UnpricedPairs returns each plan and meter that has a row flagged
-	// no_price or not_on_plan in r.
+	// UnpricedPairs returns each plan and meter that has such an event in r.
 	UnpricedPairs(ctx context.Context, tenantID string, r UnpricedRange) ([]PlanMeter, error)
-	// UnpricedLines sums those rows into one line per plan, meter and the
-	// labels of keys[plan and meter] that the row carries.
+	// UnpricedLines adds those events up, one line for each plan, meter and
+	// set of labels. Only the labels named in keys count.
 	UnpricedLines(ctx context.Context, tenantID string, r UnpricedRange, keys map[PlanMeter][]string) ([]domain.UnpricedUsageLine, error)
 }
 
-// UnpricedRange is the flagged rows a read takes: those whose event time,
-// or arrival time (ingested_at) when ByArrival, is at or after Since and
-// before Before. A zero Before is no end. Home's list reads by event time;
-// the hourly report by arrival.
+// UnpricedRange is a span of time from Since up to but not including Before;
+// a zero Before is no end. It is of the events' own time, or of when they
+// arrived (ingested_at) if ByArrival is set.
 type UnpricedRange struct {
 	Since, Before time.Time
 	ByArrival     bool
@@ -64,27 +58,26 @@ type UnpricedRange struct {
 // PlanMeter is a plan and a meter.
 type PlanMeter struct{ PlanID, MeterID string }
 
-// UnpricedList is the list: its lines, most events first, and Since, the
-// start of the window.
+// UnpricedList is the answer: the lines, most events first, and the start of
+// the time it covers.
 type UnpricedList struct {
 	Since time.Time                  `json:"since"`
 	Data  []domain.UnpricedUsageLine `json:"data"`
 }
 
-// Unpriced reads the list.
+// Unpriced reads the usage no price bills.
 type Unpriced struct {
 	store  UnpricedStore
 	prices MeterPrices
 	clock  clock.Clock
 }
 
-// NewUnpriced returns the list's reader. clk is the server's clock: the
-// window ends at the request's instant.
+// NewUnpriced returns an Unpriced. clk is the server's clock.
 func NewUnpriced(store UnpricedStore, prices MeterPrices, clk clock.Clock) *Unpriced {
 	return &Unpriced{store: store, prices: prices, clock: clk}
 }
 
-// List reads the account's list in the request's mode.
+// List returns the account's lines of the last UnpricedWindow.
 func (u *Unpriced) List(ctx context.Context, tenantID string) (UnpricedList, error) {
 	since := u.clock.Now(ctx).Add(-UnpricedWindow)
 	lines, err := u.lines(ctx, tenantID, UnpricedRange{Since: since})
@@ -94,10 +87,8 @@ func (u *Unpriced) List(ctx context.Context, tenantID string) (UnpricedList, err
 	return UnpricedList{Since: since, Data: lines}, nil
 }
 
-// lines sums the account's rows in r into lines, in the ctx's mode, most
-// events first, leaving out those a price now takes. It reads the plans and
-// meters with flagged rows, then every price on those meters, then sums the
-// rows by the keys those prices name.
+// lines returns the account's lines in r, most events first, without those a
+// price now takes.
 func (u *Unpriced) lines(ctx context.Context, tenantID string, r UnpricedRange) ([]domain.UnpricedUsageLine, error) {
 	out := []domain.UnpricedUsageLine{}
 	pairs, err := u.store.UnpricedPairs(ctx, tenantID, r)
@@ -138,12 +129,10 @@ func (u *Unpriced) lines(ctx context.Context, tenantID string, r UnpricedRange) 
 	return out, nil
 }
 
-// lineKeys is the label keys a line of pm is keyed by: those the plan's
-// prices on the meter name, or, when the plan has none on it, those any
-// plan's prices on it name. Sorted. None: one line for the plan and meter.
-//
-// An event carries more labels than any price names (LiteLLM sends team_id
-// and tags), and grouping by all of them would split one model by team.
+// lineKeys returns the label names that split pm's usage into lines: the ones
+// used by the plan's prices on the meter or, if it has none, by any plan's
+// prices on that meter. Other labels, such as LiteLLM's team_id, are left
+// out: they would split one model into a line for each team.
 func lineKeys(pm PlanMeter, prices []domain.PlanPrice) []string {
 	named := pricesOf(pm, prices)
 	if len(named) == 0 {
@@ -162,11 +151,10 @@ func lineKeys(pm PlanMeter, prices []domain.PlanPrice) []string {
 	return slices.Sorted(maps.Keys(keys))
 }
 
-// takenFromNow reports whether a price of pm's plan on its meter, as it
-// stands from now on, takes the line's events (takes, the close's rule).
-// The line is keyed by every label the plan's prices name, so a label
-// missing from labels was missing from the events too: takes answers for
-// labels as it would for each event.
+// takenFromNow reports whether a price of the plan, in its latest version,
+// takes the line's events. That version may start only with the next period.
+// A label missing from the line is missing from its events too, so the answer
+// is the same for each of them.
 func takenFromNow(pm PlanMeter, labels map[string]any, prices []domain.PlanPrice) bool {
 	for _, p := range pricesOf(pm, prices) {
 		if takes(p.DimensionMatch, labels) {
@@ -176,7 +164,7 @@ func takenFromNow(pm PlanMeter, labels map[string]any, prices []domain.PlanPrice
 	return false
 }
 
-// pricesOf is the prices of pm's plan on pm's meter.
+// pricesOf returns the plan's prices on the meter.
 func pricesOf(pm PlanMeter, prices []domain.PlanPrice) []domain.PlanPrice {
 	var out []domain.PlanPrice
 	for _, p := range prices {
@@ -187,7 +175,7 @@ func pricesOf(pm PlanMeter, prices []domain.PlanPrice) []domain.PlanPrice {
 	return out
 }
 
-// labelsText is labels as JSON, keys sorted: the list's last order key.
+// labelsText returns labels as JSON with sorted keys, to order lines.
 func labelsText(labels map[string]any) string {
 	b, _ := json.Marshal(labels)
 	return string(b)

@@ -10,99 +10,36 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// A written usage row carries a billing_status when Hardcount finds a reason no
-// invoice bills it. The status is what Hardcount found when the row
-// arrived, checked against the customer's subscription, its plan's
-// prices in force, and the invoices already built at that moment. A present
-// status was true then. No status means Hardcount found no reason then; it is
-// not a promise that the row will be billed, and a later change can change
-// the outcome either way. The invoice is the final answer.
+// This file finds an event's billing_status: why no invoice will bill it, as
+// far as Hardcount can tell when it arrives. The event is stored either way.
+//   - after_close: its billing period is already invoiced. Only a one-off
+//     invoice can bill it.
+//   - no_price: the plan prices the meter, but no price takes the event's
+//     labels.
+//   - not_on_plan: the customer has a plan, but it does not price the meter.
+//   - outside_subscription: no active subscription bills the event's time.
 //
-// Hardcount stores such an event and answers 2xx. Each door works the status
-// out before the insert, and the insert stores it in usage_events.billing_status,
-// with usage_events.plan_id for no_price and not_on_plan (flag); Home's list
-// of usage no price bills reads those two (unpriced.go). The event answer
-// carries the status, the batch answer carries it per event and counts each,
-// the LiteLLM answer counts them, and hardcount_usage_unbilled_total{reason}
-// counts every written row by status. The statuses:
+// No status is not a promise that the event will be billed: a later change
+// can still change that. The invoice is the final answer.
 //
-//   - after_close: its billing period was already invoiced, whatever the
-//     plan prices now. Only a one-off invoice can bill it.
-//   - no_price: the subscription's plan prices its meter, but no price of
-//     that plan takes the event's labels (dimension_match).
-//   - not_on_plan: a subscription held its time, but its plan does not price
-//     the meter.
-//   - outside_subscription: no active subscription billed its time: the
-//     customer has none, or the time is before its billing started or after
-//     it ends.
+// The current period is read before the event is written, and after_close
+// depends on that order. Everything that moves a subscription to its next
+// period must read the old period's usage first, and move it only in the
+// transaction that saves the close (billing's commitPeriodClose). So if
+// ingest already sees the next period, the invoice was built without this
+// event.
 //
-// Three spans place an event:
-//   - coverage (domain.Coverage): the time the subscription's plan bills,
-//     from the earliest start to the latest end of its billing_intervals
-//     rows (coverageOf, read by subscription.PostgresStore's Coverage, which
-//     OpenPeriod in api/adapters.go calls). It starts when the plan started.
-//     A billing interval written before v0.15.0 starts at 00:00 of the
-//     plan's first day instead.
-//   - the window (billing.WindowOf): the current period cut to the coverage,
-//     the time the plan bills usage in this period.
-//   - BilledFrom: the coverage's start, where the close began to bill the
-//     subscription. An empty coverage has none.
+// The read takes no lock, so a status can be wrong in rare cases:
+//   - A subscription is created or canceled between the read and the write.
+//     A LiteLLM request reads each customer's period once, so there the gap
+//     can be the whole request.
+//   - A price is saved by a transaction that was open during the read, or
+//     just before the time of an event dated up to 5 minutes ahead.
 //
-// Inside a current period an event is placed by the window, not by the
-// period, so usage from before the plan started is outside_subscription.
-// Before the current period, an event at or after BilledFrom is after_close.
-//
-// Time at or after the current period's end is not checked (Later, no
-// billing_status): the prices at its own period's pin are not known while
-// the current period's close has not run, and the close can be behind by
-// more than one period.
-//
-// If the plan of an event at or after the current period's end prices the
-// meter but no price takes the event, that period's close logs its
-// unpriced-usage WARN.
-//
-// The rule is one function, classify. Ingest reads the open period, with its
-// plan's prices from its pin, BEFORE it writes the event, and that order is
-// what keeps after_close true.
-// Every writer of a period start (the cycle close, BillDueNow) reads the
-// period's usage first, and only then moves the period start past it, in the
-// transaction that commits the close (billing's commitPeriodClose, whose
-// first statement is subscription.ClosePeriodTx). So when ingest's read
-// already shows the new period start, the close's usage read came before this
-// event was written, and nothing counted it.
-//
-// The read is not a lock. A subscription created or canceled between the read
-// and the write can make a flag wrong: a new one can bill the event. The
-// LiteLLM door reads once per /spend request, so for it the gap is the
-// whole request.
-//
-// An event is checked against the prices in force at its own time
-// (PriceSet.at): those at its plan's pin, changed by each from_now version
-// read with them. no_price holds for the
-// same reason the close's price does: a price set is fixed at its pin, and
-// a next_period price written later is in force from the next period. That
-// needs the pin to have passed when the prices are read. A pin still ahead
-// can still get a price saved now, so no flag is drawn from its prices
-// (PriceSet.Ahead).
-//
-// The instants come from two clocks. The pin's are set by the server: a
-// subscription's started_at is the server's clock when the plan started, and a
-// period start is a calendar boundary the server works out. The clock the read
-// compares the pin with (PinsRead.ReadAt) and every price version's valid_from
-// are the database's: now() and clock_timestamp(). An event's time is its
-// sender's, or the request's instant when it has none. So a subscription whose
-// server-set start is ahead of the database's clock is Ahead until the
-// database catches up, and its events draw no no_price or not_on_plan flag
-// meanwhile.
-//
-// Two price writes can still make a no_price or not_on_plan flag wrong,
-// and both are stated here instead of closed. Closing them
-// would take a lock on the plan on every ingest, or drop the flag for every
-// event a sender stamps ahead of the database's clock.
-//   - A write whose transaction started before this read and commits after
-//     it. It can span the pin, or save a from_now version before the event.
-//   - A from_now version saved after this read, before the event's time. An
-//     event can be stamped at most 5 minutes ahead.
+// The pin is the instant whose prices the period uses. It comes from the
+// server's clock, and prices are dated by the database's. While the pin is
+// ahead of the database's clock, a price saved now could still count, so
+// no_price and not_on_plan are not given (PriceSet.Ahead).
 
 // The billing_status values (UsageEvent.BillingStatus).
 const (
@@ -112,36 +49,31 @@ const (
 	BillingStatusOutsideSubscription = "outside_subscription"
 )
 
-// Class is where one usage row falls against a customer's open period.
+// Class says how an event will be billed, given the customer's current
+// period.
 type Class int
 
 const (
-	// Outside: the customer's active subscription does not bill the row's
-	// time: it is before the subscription's billing started, or after its
-	// end, or the customer has no active subscription.
+	// Outside: the active subscription does not bill the event's time, or
+	// there is no active subscription.
 	Outside Class = iota
-	// NotOnPlan: an open period of a subscription holds the row's time, but
-	// its plan does not price the meter then.
+	// NotOnPlan: the subscription bills the event's time, but its plan has no
+	// price on the meter then.
 	NotOnPlan
-	// AfterClose: a subscription already invoiced the row's time (a period
-	// since its billing started, before the current one), and no future
-	// invoice counts it, whatever the plan prices now: a price added now
-	// would not bill the row.
+	// AfterClose: the event's time is in an earlier period, already invoiced.
 	AfterClose
-	// NoPrice: the time falls in an open period whose plan prices the meter
-	// then, but no price of the plan in force then takes the row's labels.
+	// NoPrice: the plan prices the meter, but no price takes the event's
+	// labels.
 	NoPrice
-	// Later: not checked. The row's time is at or after the current
-	// period's end, and the subscription goes on: a period not invoiced yet
-	// holds it, but its plan's prices then are not known yet.
+	// Later: the event's time is at or after the end of the current period.
+	// Its prices are not known yet, so it is not checked.
 	Later
-	// InOpen: an open period's invoice counts it.
+	// InOpen: the current period's invoice will bill it.
 	InOpen
 )
 
-// BillingStatus is the billing_status a written row of class c answers
-// with: "" when Hardcount found no reason no invoice bills the row (InOpen),
-// and when it was not checked (Later).
+// BillingStatus returns the billing_status of an event of this class. It is
+// "" for InOpen, which will be billed, and for Later, which was not checked.
 func (c Class) BillingStatus() string {
 	switch c {
 	case Outside:
@@ -157,30 +89,28 @@ func (c Class) BillingStatus() string {
 	}
 }
 
-// PriceSet is a plan's prices in one period as ingest matches them: at its
-// pin, and from each change inside the period.
+// PriceSet is what each price of a plan matches in one period: at the pin,
+// and after each change inside the period.
 type PriceSet struct {
-	// Ahead: the pin had not passed when the prices were read, so a price
-	// saved later can still be in force at it. No flag is drawn from such a
-	// set.
+	// Ahead is true when the pin was still in the future when the prices were
+	// read. A price saved later could then still count.
 	Ahead bool
-	// ByMeter holds, by meter id, the dimension_match of each price of the
-	// meter at the pin. A meter missing from it is not priced then.
+	// ByMeter holds the dimension_match of each price at the pin, by meter
+	// ID. A meter that is not in it has no price.
 	ByMeter map[string][]map[string]string
-	// Changes holds the plan's prices from each instant inside the period
-	// at which a from_now version takes effect, in time order. From a
-	// change's From, its ByMeter is the plan's prices.
+	// Changes holds the prices after each change that takes effect inside the
+	// period, in time order.
 	Changes []PricesFrom
 }
 
-// PricesFrom is a plan's prices from From: ByMeter as in PriceSet.
+// PricesFrom is all the plan's prices from the time From, as in
+// PriceSet.ByMeter.
 type PricesFrom struct {
 	From    time.Time
 	ByMeter map[string][]map[string]string
 }
 
-// at returns the plan's prices in force at t: those of the latest change at
-// or before t, else the pin's.
+// at returns the prices in force at t.
 func (ps PriceSet) at(t time.Time) map[string][]map[string]string {
 	by := ps.ByMeter
 	for _, c := range ps.Changes {
@@ -192,12 +122,10 @@ func (ps PriceSet) at(t time.Time) map[string][]map[string]string {
 	return by
 }
 
-// takes reports whether a price whose dimension_match is match takes an event
-// with labels: every key of match is a label whose value is the same string.
-// It is the close's `properties @> dimension_match` (usage AggregateClaims)
-// for string match values, which are the only kind a price's match holds: a
-// number or boolean label never equals a string, and labels the match does not
-// name do not matter.
+// takes reports whether a price that matches on match takes an event with
+// these labels: the event has every label of match, with the same string
+// value. The invoice asks Postgres the same question (properties @>
+// dimension_match, in AggregateClaims), and the two must agree.
 func takes(match map[string]string, labels map[string]any) bool {
 	for k, want := range match {
 		got, ok := labels[k].(string)
@@ -208,10 +136,8 @@ func takes(match map[string]string, labels map[string]any) bool {
 	return true
 }
 
-// classOf places a row of meterID at time at by the prices in force then:
-// InOpen when a price of the meter takes labels, NoPrice when the plan
-// prices the meter but none takes them, else NotOnPlan. A set whose pin is
-// ahead is InOpen: a price saved now can still take the row.
+// classOf returns InOpen, NoPrice or NotOnPlan for an event of meterID at a
+// time inside the plan's window.
 func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) Class {
 	if ps.Ahead {
 		return InOpen
@@ -228,29 +154,25 @@ func (ps PriceSet) classOf(meterID string, labels map[string]any, at time.Time) 
 	return NoPrice
 }
 
-// OpenPeriod is what classify needs from the customer's active subscription.
-// Build it with OpenPeriodOf.
+// OpenPeriod is the current period of the customer's active subscription,
+// with what classify needs. OpenPeriodOf makes one.
 type OpenPeriod struct {
 	// Start and End are the current billing period [Start, End).
 	Start, End time.Time
-	// BilledFrom is where the close began to bill the subscription's usage: the
-	// start of its billing interval. Nil when unknown: nothing before Start
-	// is then after_close.
+	// BilledFrom is when the subscription's billing started. An event between
+	// it and Start was in an invoiced period. When nil, nothing is
+	// after_close.
 	BilledFrom *time.Time
-	// PlanID is the subscription's plan, and Prices its prices in the period.
-	PlanID string
-	Prices PriceSet
-	// From and To are the subscription's window in the period
-	// (billing.WindowOf): the time [From, To) its plan bills usage. Empty when
-	// it bills none of the period.
+	PlanID     string
+	Prices     PriceSet
+	// From and To are the plan's window: the part of the period it bills.
+	// They are equal when it bills none of it.
 	From, To time.Time
 }
 
-// OpenPeriodOf builds sub's OpenPeriod. [from, to) is its window in its
-// current period (billing.WindowOf). prices are its plan's prices in the
-// period: at the plan's pin (billing.PinOf), and from each change after it.
-// billedFrom is where the close began to bill sub. ok is false when sub is
-// not active or has no current period.
+// OpenPeriodOf returns sub's OpenPeriod. from and to are its window
+// (billing.WindowOf), and prices its plan's prices in the period. It returns
+// false when sub is not active or has no current period.
 func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, billedFrom *time.Time) (OpenPeriod, bool) {
 	if sub.Status != domain.SubscriptionActive {
 		return OpenPeriod{}, false
@@ -269,18 +191,16 @@ func OpenPeriodOf(sub domain.Subscription, from, to time.Time, prices PriceSet, 
 	}, true
 }
 
-// classify places one row of meter meterID at time at, with labels, against
-// p, the customer's open period:
-//   - no open period (p nil): Outside.
-//   - at >= End (the grace before End's invoice, or a close running late):
-//     Later, not checked. Never AfterClose: a later close bills it.
-//   - Start <= at < End: inPeriod.
-//   - at < Start, at or past BilledFrom: AfterClose. That period was
-//     invoiced; what the plan prices now does not change that.
-//   - else Outside.
+// classify says how an event of meterID at time at will be billed, given p,
+// the customer's current period. The checks run in this order:
+//   - no current period: Outside;
+//   - at or after the period's end: Later. It is never AfterClose, because an
+//     invoice still to come will bill it;
+//   - inside the period: inPeriod decides;
+//   - before the period but after billing started: AfterClose;
+//   - before billing started: Outside.
 //
-// A price set whose pin is ahead answers InOpen (classOf). planID is set
-// only for NoPrice and NotOnPlan (inPeriod).
+// planID is set only for NoPrice and NotOnPlan.
 func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod) (c Class, planID string) {
 	switch {
 	case p == nil:
@@ -295,14 +215,9 @@ func classify(at time.Time, meterID string, labels map[string]any, p *OpenPeriod
 	return Outside, ""
 }
 
-// inPeriod places a row Start <= at < End as the close bills the period,
-// with the plan a NoPrice or NotOnPlan row names:
-//   - outside the window: Outside. It is before the subscription's plan
-//     started, or after its billing interval ended, so the subscription does
-//     not bill it.
-//   - else by the plan's prices at at (classOf): InOpen if a price takes the
-//     labels, NoPrice if none does, NotOnPlan if the plan did not price the
-//     meter then.
+// inPeriod is classify for a time inside the current period: Outside if the
+// plan does not bill that time, or else what the plan's prices then say
+// (classOf).
 func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any) (Class, string) {
 	if at.Before(p.From) || !at.Before(p.To) {
 		return Outside, ""
@@ -313,27 +228,24 @@ func (p OpenPeriod) inPeriod(at time.Time, meterID string, labels map[string]any
 	return InOpen, ""
 }
 
-// OpenPeriodReader reads what ingest classifies against. Implemented in
-// internal/api from the subscription store and the pricing store.
+// OpenPeriodReader reads a customer's current period. internal/api implements
+// it.
 type OpenPeriodReader interface {
-	// OpenPeriod returns the OpenPeriod of the customer's active
-	// subscription, with its plan's prices from its pin; nil when they have
-	// none.
+	// OpenPeriod returns nil when the customer has no active subscription.
 	OpenPeriod(ctx context.Context, tenantID, customerID string) (*OpenPeriod, error)
 }
 
-// periodCache holds one request's open-period reads, so a batch reads each
-// customer's period, and the prices it names, once. Every read still
-// happens before the writes it classifies. Not for concurrent use.
+// periodCache remembers the periods read during one request, by customer ID.
+// A nil entry is a customer with no active subscription. It is not safe for
+// concurrent use.
 type periodCache struct {
-	periods map[string]*OpenPeriod // by customer id; nil: read, and none
+	periods map[string]*OpenPeriod
 }
 
 type periodCacheKey struct{}
 
-// WithPeriodCache returns ctx carrying a cache for the open-period reads of
-// the ingest calls made with it. A door that ingests many rows one call at a
-// time (the LiteLLM callback) uses it for its request.
+// WithPeriodCache returns ctx with a cache, so a request that stores many
+// calls one by one, as LiteLLM's does, reads each customer's period once.
 func WithPeriodCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, periodCacheKey{}, &periodCache{periods: map[string]*OpenPeriod{}})
 }
@@ -345,11 +257,9 @@ func periodCacheFrom(ctx context.Context) *periodCache {
 	return &periodCache{periods: map[string]*OpenPeriod{}}
 }
 
-// openPeriodFor reads the customer's open period before the write. With no
-// reader wired it reads nothing, and every row is Outside, answered and
-// stored with no billing_status (statusOf). A failed read is returned as
-// storeUnavailable: the doors answer 503 and nothing is written, the same
-// contract as a failed customer or meter lookup.
+// openPeriodFor returns the customer's current period, from the cache or the
+// database. A failed read is errs.ErrUnavailable: the client gets a 503 and
+// nothing is written.
 func (s *Service) openPeriodFor(ctx context.Context, tenantID, customerID string, cache *periodCache) (*OpenPeriod, error) {
 	if s.periods == nil {
 		return nil, nil
@@ -383,8 +293,7 @@ func init() {
 	}
 }
 
-// UnbilledCounts counts written rows by billing_status: the batch and
-// LiteLLM answers carry them.
+// UnbilledCounts counts stored events by billing_status.
 type UnbilledCounts struct {
 	AfterClose          int `json:"after_close"`
 	NoPrice             int `json:"no_price"`
@@ -392,7 +301,7 @@ type UnbilledCounts struct {
 	OutsideSubscription int `json:"outside_subscription"`
 }
 
-// Add counts one row answered with status ("" counts nothing).
+// Add counts one event. An empty status counts nothing.
 func (u *UnbilledCounts) Add(status string) {
 	switch status {
 	case BillingStatusAfterClose:
@@ -406,7 +315,7 @@ func (u *UnbilledCounts) Add(status string) {
 	}
 }
 
-// Plus is u and o counted together.
+// Plus returns the sum of u and o.
 func (u UnbilledCounts) Plus(o UnbilledCounts) UnbilledCounts {
 	return UnbilledCounts{
 		AfterClose:          u.AfterClose + o.AfterClose,
@@ -416,9 +325,8 @@ func (u UnbilledCounts) Plus(o UnbilledCounts) UnbilledCounts {
 	}
 }
 
-// statusOf is the billing_status for a row classify put in class, set
-// before the insert (flag). With no open-period reader wired nothing was
-// read, so nothing is claimed.
+// statusOf returns class's billing_status, or "" when no reader is set,
+// because then nothing was checked.
 func (s *Service) statusOf(class Class) string {
 	if s.periods == nil {
 		return ""
@@ -426,9 +334,8 @@ func (s *Service) statusOf(class Class) string {
 	return class.BillingStatus()
 }
 
-// flag sets on ev, before the write, what the write stores with it: its
-// billing_status against period, the open period read before the write, and
-// for no_price and not_on_plan the plan classify names.
+// flag sets ev's billing_status from period, and its plan when the status is
+// no_price or not_on_plan.
 func (s *Service) flag(ev *domain.UsageEvent, period *OpenPeriod) {
 	class, planID := classify(ev.Timestamp, ev.MeterID, ev.Dimensions, period)
 	ev.BillingStatus = s.statusOf(class)
@@ -437,11 +344,9 @@ func (s *Service) flag(ev *domain.UsageEvent, period *OpenPeriod) {
 	}
 }
 
-// recordUnbilled counts one written row answered with a billing_status, and logs
-// an after_close row (the other statuses are a setup to fix, not a late
-// event, and could be every event of a customer: the answer and the counter
-// say so). Called only after the write committed, for rows the write
-// inserted.
+// recordUnbilled counts a stored event by its billing_status, and logs an
+// after_close one. The other statuses are not logged: a wrong setup could
+// give every event one. Call it only after the write commits.
 func recordUnbilled(ctx context.Context, ev domain.UsageEvent, status string) {
 	if status == "" {
 		return

@@ -1,6 +1,11 @@
-// Package gate answers whether a customer may be served: the read a gateway
-// such as a LiteLLM proxy makes before each call. The rule is decided here, so
-// a gateway holds none of its own.
+// Package gate answers whether a customer may be served. A gateway, such as a
+// LiteLLM proxy, asks before each call. The rule is decided here, so a
+// gateway needs none of its own.
+//
+// What is left of a customer's credit is slow to compute, because it counts
+// the usage not yet invoiced. So the process keeps each customer's last
+// figure and reads it again behind the asks. Figure means that amount
+// throughout this package.
 package gate
 
 import (
@@ -20,52 +25,46 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
+// Every time and count here is a judgment, except maxIDLength.
 const (
-	// maxWait is the most one ask takes, so the most it adds to a gateway's
-	// call. It is a judgment: longer would give a fresh figure after a change
-	// more often, and slow the call by as much.
+	// maxWait is the longest one ask takes, so the most it can slow a
+	// gateway's call. Longer would give a fresh figure more often after a
+	// change.
 	maxWait = 2 * time.Second
 	// maxAge is the oldest figure given, and how long a customer nobody asks
-	// about is kept. It is a judgment: a customer can pass zero by up to this
-	// long's usage, and a shorter age answers 503 more often while the
-	// database is slow.
+	// about is kept. A customer can go past zero by up to this long's usage.
+	// A shorter age would answer 503 more often while the database is slow.
 	maxAge = 5 * time.Minute
-	// readLimit ends one read of a figure, so a slow read does not hold a
-	// connection, and one of the maxFigures slots, for long. It is a
-	// judgment: a customer whose read takes longer is always answered 503.
+	// readLimit ends a slow read, which holds a connection and one of the
+	// maxFigures slots. A customer whose read always takes longer is always
+	// answered 503.
 	readLimit = 30 * time.Second
-	// A held figure, the one this process keeps for a customer between asks,
-	// is read again after refreshTimes as long as its read took, between
-	// refreshFloor and maxRefresh. So one customer's reads take at most a
-	// tenth of one connection's time.
+	// After a read, wait refreshTimes times as long as it took before reading
+	// the figure again, but at least refreshFloor and at most maxRefresh. So
+	// one customer's reads use about a tenth of one connection's time at
+	// most.
 	//
-	// maxRefresh leaves room for two reads inside maxAge. A figure's age
-	// counts from the start of its read (young). Its next read is due
-	// counted from that read's end, at most readLimit later, and can itself
-	// take readLimit. So while reads succeed, a new figure arrives before the
-	// held one is too old to give.
+	// maxRefresh leaves room for two reads of readLimit inside maxAge: the
+	// one that gave the figure and the next one. So while reads succeed, a
+	// new figure arrives before the old one is too old to give.
 	refreshFloor = 5 * time.Second
 	refreshTimes = 10
 	maxRefresh   = maxAge - 2*readLimit
 	// maxBackoff is the longest wait after a failed read. The wait starts at
-	// refreshFloor and doubles. It is a judgment: a read that keeps failing
-	// takes a slot at most once a minute per customer, and a database that
-	// recovers is read again within a minute.
+	// refreshFloor and doubles. A customer whose reads keep failing takes a
+	// slot once a minute at most, and is read within a minute of the database
+	// recovering.
 	maxBackoff = time.Minute
-	// maxFigures is how many figures one process reads at once, so that
-	// asking about many customers leaves connections for the other requests.
-	// A process has 20 by default (DB_MAX_OPEN_CONNS), and the warning job
-	// reads up to five of its own. It is a judgment: past it, figures are
-	// read later than they are due.
+	// maxFigures is how many figures one process reads at once. It leaves
+	// connections for other requests: a process has 20 by default
+	// (DB_MAX_OPEN_CONNS), and the warning job uses up to 5 of its own.
 	maxFigures = 5
-	// maxReads is how many times one read reads the figure at most: once,
-	// and again each time the marks changed under it, up to two more. A
-	// customer who changes under every read then gets the last figure, or
-	// 503, instead of a read without end.
+	// maxReads is the most times one read reads the figure: once, and again
+	// if the customer changed meanwhile. It stops a customer who keeps
+	// changing from being read without end.
 	maxReads = 3
 	// maxIDLength is the longest external ID a customer can have, in
-	// characters: the limit customer.Service.Create checks. A longer ID is
-	// answered unknown_customer without a read.
+	// characters (customer.Service.Create checks it).
 	maxIDLength = 255
 )
 
@@ -100,8 +99,8 @@ type Decision struct {
 	AskAgainSeconds int `json:"ask_again_seconds"`
 }
 
-// Marks are what an answer depends on, besides usage and time. A held figure is
-// read again when any of them changed.
+// Marks are what an answer depends on, besides usage and time. When any of
+// them changes, the figure kept for the customer is read again.
 type Marks struct {
 	CustomerID string
 	Archived   bool
@@ -133,9 +132,12 @@ type Figures interface {
 	InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error)
 }
 
-// Service holds each customer's last figure in this process. Every ask reads
-// the customer's marks. While they are those the figure was read under, an ask
-// gets it at once, and starts a read behind it when one is due.
+// Service answers asks. It keeps each customer's last figure in this
+// process's memory. Every ask reads the customer's marks: what the answer
+// depends on besides usage and time, such as ledger entries and
+// subscriptions. If they have not changed since the figure was read, the ask
+// gets that figure at once, and starts a read in the background when one is
+// due.
 type Service struct {
 	marks   MarksReader
 	figures Figures
@@ -146,21 +148,22 @@ type Service struct {
 	swept time.Time
 }
 
-// NewService holds nothing yet.
+// NewService returns a Service that keeps no figure yet.
 func NewService(marks MarksReader, figures Figures) *Service {
 	return &Service{marks: marks, figures: figures, slots: make(chan struct{}, maxFigures), held: map[key]*entry{}}
 }
 
 type key struct{ tenantID, customerID string }
 
-// entry is what is held for one customer whose answer needs a figure.
+// entry is what the process keeps for one customer whose answer needs a
+// figure.
 type entry struct {
 	asked     time.Time
 	last      *answer // nil until a read ends
 	reading   *read   // nil when none is in flight; there is at most one
 	readAfter time.Time
-	// failures counts the reads that failed in a row, and failed is the last
-	// one, which is not tried again before readAfter unless the marks change.
+	// failures counts the failed reads in a row, and failed is the last of
+	// them. It is not tried again before readAfter unless the marks change.
 	failures int
 	failed   *read
 }
@@ -169,8 +172,8 @@ type answer struct {
 	figure     domain.CreditLiveCurrency
 	marks      Marks
 	computedAt time.Time
-	// readAt is when the figure's read started, and due when the next one is,
-	// on this process's clock.
+	// readAt is when the read of the figure started, and due is when the next
+	// one is due, both on this process's clock.
 	readAt, due time.Time
 }
 
@@ -183,9 +186,9 @@ type read struct {
 	err     error
 }
 
-// Ask decides whether the customer may be served, within maxWait. Its error is
-// errs.ErrUnavailable: the marks were not read, or no figure younger than maxAge
-// is held and none was read in time.
+// Ask decides whether the customer may be served, within maxWait. Its error
+// is errs.ErrUnavailable: the marks could not be read, or there is no figure
+// younger than maxAge and none was read in time.
 func (s *Service) Ask(ctx context.Context, tenantID, externalID string) (Decision, error) {
 	externalID = strings.TrimSpace(externalID)
 	if externalID == "" {
@@ -227,11 +230,10 @@ func (s *Service) Ask(ctx context.Context, tenantID, externalID string) (Decisio
 		if r.err != nil {
 			return s.older(k, externalID, r.err)
 		}
-		// Take the read's answer when it was read under the marks this ask
-		// read, or when the read started no earlier than this ask: it then
-		// read its own marks after this ask's, so it saw at least what they
-		// say. A read that started before this ask may not have seen the
-		// change these marks show, so go round for a newer one.
+		// Take this answer if it was read under the marks this ask read, or
+		// if its read started after this ask did, so it saw at least as much.
+		// A read that started earlier may have missed the change these marks
+		// show: go round for a newer one.
 		if r.answer.marks == m || !r.started.Before(started) {
 			return r.answer.decision(externalID, time.Now()), nil
 		}
@@ -247,8 +249,9 @@ func unavailable(cause error) error {
 	return errs.Unavailable("gate_unavailable", "no recent answer for this customer; ask again", cause)
 }
 
-// older is the answer when no figure was read under the marks: the last one,
-// while it is younger than maxAge.
+// older answers with the last figure, although the customer has changed
+// since, while it is younger than maxAge. Otherwise its error is
+// errs.ErrUnavailable.
 func (s *Service) older(k key, externalID string, cause error) (Decision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -261,9 +264,9 @@ func (s *Service) older(k key, externalID string, cause error) (Decision, error)
 	return Decision{}, unavailable(cause)
 }
 
-// heldOrRead returns the held figure when it was read under m, or else the read
-// to wait for, nil while a failed one is not due again. It starts a read when one
-// is due.
+// heldOrRead returns the customer's figure if it was read under m. If not, it
+// returns the read to wait for, or nil when the last one failed and the next
+// is not due. It starts a read when one is due.
 func (s *Service) heldOrRead(ctx context.Context, k key, externalID string, m Marks) (*answer, *read) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -289,8 +292,8 @@ func (s *Service) heldOrRead(ctx context.Context, k key, externalID string, m Ma
 	return nil, e.reading
 }
 
-// startRead reads behind the ask, with a limit of its own: a client that hangs
-// up does not stop it, and the next ask finds its figure.
+// startRead reads the figure in the background under its own time limit, so a
+// client that hangs up does not stop it and the next ask finds its figure.
 func (s *Service) startRead(ctx context.Context, k key, externalID string, m Marks, e *entry) *read {
 	r := &read{started: time.Now(), marks: m, done: make(chan struct{})}
 	ctx, cancel := run.Detach(clock.WithoutInstant(ctx), readLimit)
@@ -306,7 +309,7 @@ func (s *Service) startRead(ctx context.Context, k key, externalID string, m Mar
 	return r
 }
 
-// keep holds the read's figure, or the wait after its failure.
+// keep stores the figure a read got, or how long to wait after its failure.
 func (s *Service) keep(e *entry, r *read) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,10 +338,11 @@ func (s *Service) sweep(now time.Time) {
 	}
 }
 
-// read reads the figure, and the marks again after it. When they are other than
-// m the customer changed under it, such as a period that closed between the
-// figure's reads, and it starts over. took is the last figure's own time. A
-// panic is its error: a goroutine's panic would stop the server.
+// read reads the figure, then the marks again. If they are no longer m, the
+// customer changed while it read, such as a period that closed, and it starts
+// over. took is how long the figure itself took.
+//
+// A panic becomes its error: a panic in a goroutine would stop the server.
 func (s *Service) read(ctx context.Context, k key, externalID string, m Marks) (a *answer, took time.Duration, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -382,9 +386,9 @@ func (s *Service) readFigure(ctx context.Context, k key) (domain.CreditLiveCurre
 // young reports whether the figure may be given. A nil answer may not.
 func (a *answer) young(now time.Time) bool { return a != nil && now.Sub(a.readAt) < maxAge }
 
-// decision is the figure's answer. A gateway keeps it until the next read is due,
-// at least a second and at most refreshFloor, because a change of the marks shows
-// on the next ask.
+// decision turns the figure into an answer. A gateway may keep it until the
+// next read is due, but no longer than refreshFloor, so that a change to the
+// customer shows soon.
 func (a *answer) decision(externalID string, now time.Time) Decision {
 	figure, computedAt, age := a.figure, a.computedAt, int(now.Sub(a.readAt).Seconds())
 	again := max(time.Second, min(refreshFloor, a.due.Sub(now)))

@@ -2,21 +2,18 @@ package litellm
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// cacheWriteUnsplit counts calls whose cache-write tokens could not be split
-// by cache lifetime and were billed as input instead (the fallback in
-// MapPayload). A rising count means cache writes are billed at the input
-// price, below what the provider charges.
+// cacheWriteUnsplit counts calls whose cache writes could not be split by
+// lifetime. They bill as input, below what the provider charges.
 var cacheWriteUnsplit *prometheus.CounterVec
 
-// skippedWithTokens counts records Hardcount skips although they carry
-// tokens: calls of a type it does not bill (images, audio, realtime, batch
-// results, A2A, ...), and failed calls that carry tokens or a cost, under
-// call_type "failure". The label is a skip-list key, the Vertex AI Live label
-// or "failure", never a free string from the payload, so it is bounded.
+// skippedWithTokens counts calls that carry usage but are not billed: a call
+// type in nonTokenCallTypes, Vertex AI Live audio, or a failed call. Its
+// label is never a free string from the record, so the number of series is
+// bounded.
 var skippedWithTokens *prometheus.CounterVec
 
-// refusedCalls counts calls Hardcount refused inside a 200 (logRefused), by
-// reason.
+// refusedCalls counts calls Hardcount refused while it answered the batch
+// 200, by reason (logRefused).
 var refusedCalls *prometheus.CounterVec
 
 // The reasons of refusedCalls.
@@ -32,8 +29,9 @@ func init() {
 		Name: "hardcount_litellm_refused_calls_total",
 		Help: "LiteLLM calls Hardcount refused and did not store, in a batch it answered 200. reason: customer_not_found, meter_not_found, no_customer (the record names none) or invalid. A resend is counted again.",
 	}, []string{"reason"}))
-	// Each reason starts at 0: a series born at 1 has no earlier sample, so
-	// increase() would miss the first refused call after a restart.
+	// Start each reason at 0. Without this, the first refused call after a
+	// restart would make a new series that starts at 1, and increase() would
+	// miss it.
 	for _, r := range []string{refusedCustomerNotFound, refusedMeterNotFound, refusedNoCustomer, refusedInvalid} {
 		refusedCalls.WithLabelValues(r)
 	}
@@ -62,8 +60,9 @@ func register(c *prometheus.CounterVec) *prometheus.CounterVec {
 	return c
 }
 
-// metricProvider bounds the provider label: the value comes from the
-// caller's payload, so an unknown one is folded into "other".
+// metricProvider returns the provider as a metric label. The value comes from
+// the caller's record, so an unknown one becomes "other" to keep the number
+// of series bounded.
 func metricProvider(p string) string {
 	switch p {
 	case "anthropic", "bedrock", "bedrock_converse", "vertex_ai", "vertex_ai_beta", "openai", "azure":
