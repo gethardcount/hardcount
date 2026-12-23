@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -37,11 +36,6 @@ func (s *stubSubscriptions) ActiveByCustomer(_ context.Context, _, customerID st
 	sub, ok := s.byCustomerID[customerID]
 	return sub, ok, nil
 }
-
-// timePtr returns a pointer to its argument — handy for setting
-// CurrentBillingPeriodStart / CurrentBillingPeriodEnd on test fixtures
-// without local variables.
-func timePtr(t time.Time) *time.Time { return &t }
 
 // TestCreatePreview_CustomerHasNoPeriod: an active subscription with no
 // current period (old data) answers customer_has_no_plan, as no plan does

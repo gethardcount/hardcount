@@ -485,9 +485,11 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPri
 		return ratedBucket{}, false, nil
 	}
 	b := ratedBucket{w: w, meter: meter, agg: agg}
-	// Return a bucket below zero as left out: corrections larger than its
-	// usage in this window make it count as 0, and the rest of the invoice is
-	// still billed (net_negative.go).
+	// Return a bucket below zero as left out. Ingest accepts negative
+	// quantities as corrections, and they can be larger than the window's
+	// usage. A negative quantity has no price, so the bucket counts as 0 and
+	// the rest is still billed. The rule is per bucket: a meter's other
+	// prices bill in full.
 	if qty.IsNegative() {
 		return b, true, nil
 	}
@@ -547,18 +549,16 @@ func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem
 	}
 }
 
-// noteLeftOut records a bucket the period close or the cancel left out. It
-// logs a WARN under prefix ("cycle" or "cancel") and adds the quantity:
-//   - below zero: to belowZero, which the caller writes in the transaction
-//     that commits its decision;
-//   - unpriced: to unpriced, which the caller counts after that transaction
-//     commits.
-func (b ratedBucket) noteLeftOut(prefix string, sub domain.Subscription, unpriced unpricedUsage, belowZero netNegativeUsage) {
+// noteLeftOut records a bucket the period close or the cancel left out, with
+// a WARN under prefix ("cycle" or "cancel"). Usage below zero bills 0, and
+// the log is its record. Unpriced usage is also added to unpriced, which the
+// caller counts after its transaction commits.
+func (b ratedBucket) noteLeftOut(prefix string, sub domain.Subscription, unpriced unpricedUsage) {
 	qty := b.agg.Quantity
 	if qty.IsNegative() {
 		slog.Warn(prefix+": usage below zero after corrections — billed as 0",
-			"meter", b.meter.EventName, "quantity", qty.String(), "subscription_id", sub.ID)
-		belowZero.add(b.w.meterID, b.meter.EventName, b.meter.Name, qty, b.w.iv.start, b.w.iv.end)
+			"meter_id", b.w.meterID, "meter", b.meter.EventName, "quantity", qty.String(), "subscription_id", sub.ID,
+			"customer_id", sub.CustomerID, "from", b.w.iv.start.UTC(), "to", b.w.iv.end.UTC())
 		return
 	}
 	slog.Warn(prefix+": usage matched no price of its plan — not billed",
@@ -619,16 +619,16 @@ func meterWindows(w UsageWindow, meters []string) []rateWindow {
 // period).
 //   - Each priced bucket becomes a line in currency whose description ends
 //     with suffix.
-//   - Each bucket left out is logged under logPrefix and added to unpriced or
-//     belowZero (noteLeftOut).
-func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows []rateWindow, pin Pin, currency, suffix, logPrefix string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+//   - Each bucket left out is logged under logPrefix, and unpriced usage is
+//     added to unpriced (noteLeftOut).
+func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows []rateWindow, pin Pin, currency, suffix, logPrefix string, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
 	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pin: pin, tenantID: sub.TenantID}
 	buckets, err := r.rateUsageWindows(ctx, windows)
 	var lines []domain.InvoiceLineItem
 	var subtotal int64
 	for _, b := range buckets {
 		if !b.priced {
-			b.noteLeftOut(logPrefix, sub, unpriced, belowZero)
+			b.noteLeftOut(logPrefix, sub, unpriced)
 			continue
 		}
 		line := b.invoiceLine(currency, suffix)

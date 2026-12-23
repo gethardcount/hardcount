@@ -474,17 +474,16 @@ var errPeriodMoved = errors.New("billing: period moved under this close — noth
 //     period close's row lock re-checks against the row that one committed.
 //  2. Prove the plan's prices are the ones read (proveFromNowTx): fromNow was
 //     read before pricing.
-//  3. Write the invoice and its usage-below-zero row (writeUsageInvoiceTx).
-//     Its number is taken after step 2, so a lost race uses up no number.
-//     When lines is nil, write only the usage-below-zero row
-//     (noteNetNegativeTx): the period advances without an invoice.
+//  3. Write the invoice (writeUsageInvoiceTx). Its number is taken after
+//     step 2, so a lost race uses up no number. When lines is nil, write
+//     none: the period advances without an invoice.
 //
 // No network call runs inside: the collection runs after. Errors:
 // subscription.ErrPeriodMoved is returned as errPeriodMoved; any other error,
 // a unique violation included, is returned. Either way nothing is written.
 func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription, expected subscription.PeriodSnapshot,
 	periodStart, periodEnd, nextStart, nextEnd time.Time, fromNow fromNowRead,
-	inv domain.Invoice, lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
+	inv domain.Invoice, lines []domain.InvoiceLineItem) (domain.Invoice, error) {
 	var out domain.Invoice
 	err := e.subs.WithTenantTx(ctx, sub.TenantID, func(tx *sql.Tx) error {
 		if err := e.subs.ClosePeriodTx(ctx, tx, sub.ID, expected, nextStart, nextEnd); err != nil {
@@ -495,9 +494,9 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 		}
 
 		if lines == nil {
-			return e.noteNetNegativeTx(ctx, tx, sub, belowZero, domain.BillingReasonSubscriptionCycle, periodStart, periodEnd, domain.Invoice{})
+			return nil
 		}
-		created, err := e.writeUsageInvoiceTx(ctx, tx, sub, inv, lines, belowZero)
+		created, err := e.writeUsageInvoiceTx(ctx, tx, sub, inv, lines)
 		if err != nil {
 			return err
 		}
@@ -520,15 +519,12 @@ func (e *Engine) commitPeriodClose(ctx context.Context, sub domain.Subscription,
 //  2. the invoice and its lines; the invoice store queues its
 //     invoice.finalized event on tx;
 //  3. its finalize audit row (emitFinalizeAuditTx), so the invoice and its
-//     audit row commit together (ADR-090);
-//  4. when any usage in belowZero was below zero, the usage-below-zero row
-//     (noteNetNegativeTx), naming the invoice, with the invoice's billing
-//     reason and period.
+//     audit row commit together (ADR-090).
 //
 // Call it after the caller's checks on tx. Every error is returned, a unique
 // violation included, so the caller's transaction rolls back.
 func (e *Engine) writeUsageInvoiceTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription, row domain.Invoice,
-	lines []domain.InvoiceLineItem, belowZero netNegativeUsage) (domain.Invoice, error) {
+	lines []domain.InvoiceLineItem) (domain.Invoice, error) {
 	num, err := e.settings.NextInvoiceNumberTx(ctx, tx, sub.TenantID)
 	if err != nil {
 		return domain.Invoice{}, fmt.Errorf("allocate invoice number: %w", err)
@@ -540,9 +536,6 @@ func (e *Engine) writeUsageInvoiceTx(ctx context.Context, tx *sql.Tx, sub domain
 	}
 	if err := e.emitFinalizeAuditTx(ctx, tx, created); err != nil {
 		return domain.Invoice{}, fmt.Errorf("finalize audit: %w", err)
-	}
-	if err := e.noteNetNegativeTx(ctx, tx, sub, belowZero, row.BillingReason, row.BillingPeriodStart, row.BillingPeriodEnd, created); err != nil {
-		return domain.Invoice{}, fmt.Errorf("usage below zero row: %w", err)
 	}
 	return created, nil
 }
@@ -1067,9 +1060,8 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 // period, priced by rateUsageWindows (rate.go).
 //
 // Usage left unpriced is added to unpriced, which the caller records once the
-// period close commits. Usage below zero bills 0 and is added to belowZero,
-// which the caller writes on the period close's transaction (net_negative.go).
-func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, invoiceCurrency string, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+// period close commits. Usage below zero bills 0 (noteLeftOut).
+func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, invoiceCurrency string, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
 	var lineItems []domain.InvoiceLineItem
 	subtotal := int64(0)
 
@@ -1087,7 +1079,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 	// window; a meter with several prices reads its buckets per window) and
 	// priced by rateUsageWindows (rate.go).
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pin, invoiceCurrency, "", "cycle", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pin, invoiceCurrency, "", "cycle", unpriced)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1171,8 +1163,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 
 	// Build the invoice's usage lines for this period.
 	unpriced := unpricedUsage{}
-	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, invoiceCurrency, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, invoiceCurrency, unpriced)
 	if err != nil {
 		return false, err
 	}
@@ -1189,7 +1180,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// period still advances, because it has passed. No invoice number is
 	// used.
 	if subtotal == 0 && len(lineItems) == 0 {
-		_, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, fromNow, domain.Invoice{}, nil, belowZero)
+		_, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, fromNow, domain.Invoice{}, nil)
 		if errors.Is(err, errPeriodMoved) {
 			return false, err
 		}
@@ -1236,7 +1227,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// check.
 	invoiceRow := usageInvoiceRow(sub, domain.BillingReasonSubscriptionCycle, periodStart, periodEnd, periodEnd,
 		billingLoc, netDays, invoiceCurrency, subtotal)
-	inv, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, fromNow, invoiceRow, lineItems, belowZero)
+	inv, err := e.commitPeriodClose(ctx, sub, expected, periodStart, periodEnd, nextPeriodStart, nextPeriodEnd, fromNow, invoiceRow, lineItems)
 	if errors.Is(err, errPeriodMoved) {
 		return false, err
 	}
@@ -1304,8 +1295,7 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 // caller's transaction, after the caller's compare-and-set has proved the
 // period. With nothing to bill it writes nothing. Otherwise it proves the
 // plan's from_now versions unchanged (proveFromNowTx). With a subtotal of
-// zero or less it writes no invoice, only the row of a meter whose usage
-// went below zero (noteNetNegativeTx). Else it takes the tenant's
+// zero or less it writes no invoice. Else it takes the tenant's
 // invoice-number sequence row and writes the invoice (writeUsageInvoiceTx).
 // inv is empty when no invoice is written.
 //
@@ -1364,9 +1354,8 @@ const cancelUsageSuffix = " - canceled mid-period"
 //
 // It is the cancel's counterpart of buildLineItems, with the same read
 // (readPeriod) and prices; priceFinalOnCancel does the rest of the invoice.
-// Usage left unpriced is added to unpriced, and usage below zero to
-// belowZero, as in buildLineItems.
-func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage, belowZero netNegativeUsage) ([]domain.InvoiceLineItem, int64, error) {
+// Usage left unpriced is added to unpriced, as in buildLineItems.
+func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
 	// Read [periodStart, canceledAt) with readPeriod, as the close reads its
 	// period. The read runs before the cancel's transaction closes the open
 	// billing interval; readPeriod cuts it at canceledAt either way. A failed
@@ -1388,7 +1377,7 @@ func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscripti
 	// Read usage once per window (newWindowUsage) and price it with
 	// rateCloseUsage, the rater the period close uses.
 	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pin, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced, belowZero)
+	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pin, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1407,8 +1396,7 @@ const (
 	// before its start). Nothing is written.
 	finalOnCancelNone finalOnCancelKind = iota
 	// finalOnCancelZero: the subtotal is zero or less. No invoice is
-	// written, only the audit row for meters whose usage was below zero and
-	// billed 0 (noteNetNegativeTx), if there are any.
+	// written, once the plan's prices are proved unchanged.
 	finalOnCancelZero
 	// finalOnCancelBill: the invoice is written.
 	finalOnCancelBill
@@ -1417,13 +1405,10 @@ const (
 // finalOnCancel is a cancel's final invoice as priceFinalOnCancel priced it:
 // what writeFinalOnCancel needs, with nothing written yet.
 type finalOnCancel struct {
-	kind        finalOnCancelKind
-	periodStart time.Time
-	canceledAt  time.Time
+	kind finalOnCancelKind
 	// row is the invoice to write (usageInvoiceRow), for a bill.
 	row       domain.Invoice
 	lineItems []domain.InvoiceLineItem
-	belowZero netNegativeUsage
 	// fromNow was read before the bill priced; the write proves it unchanged
 	// (proveFromNowTx).
 	fromNow fromNowRead
@@ -1495,12 +1480,10 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// it leaves unpriced is billed nowhere. It is left in unpriced for the
 	// caller to count after its commit, because the cancel's transaction can
 	// still roll back.
-	belowZero := netNegativeUsage{}
-	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, invoiceCurrency, periodStart, canceledAt, unpriced, belowZero)
+	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, invoiceCurrency, periodStart, canceledAt, unpriced)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
-	p.periodStart, p.canceledAt, p.belowZero = periodStart, canceledAt, belowZero
 	if subtotal <= 0 {
 		p.kind = finalOnCancelZero
 		return p, nil
@@ -1517,14 +1500,10 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	return p, nil
 }
 
-// writeFinalOnCancel writes the bill priceFinalOnCancel priced. It writes on
-// tx, the cancel's transaction, so it commits with the cancel:
-//   - a bill: the invoice and its usage-below-zero row (writeUsageInvoiceTx);
-//   - a subtotal of zero or less: only the usage-below-zero row.
-//
-// Usage below zero is a meter's usage that came out under zero and was billed
-// 0. sub is the row the cancel's compare-and-set locked. Collection is left
-// to the caller, which runs CollectFinalInvoice after the commit.
+// writeFinalOnCancel writes the invoice priceFinalOnCancel priced, if any, on
+// tx, the cancel's transaction, so it commits with the cancel. sub is the row
+// the cancel's compare-and-set locked. Collection is left to the caller,
+// which runs CollectFinalInvoice after the commit.
 func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, p finalOnCancel) (domain.Invoice, error) {
 	if p.kind == finalOnCancelNone {
 		return domain.Invoice{}, nil
@@ -1533,14 +1512,9 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 		return domain.Invoice{}, err
 	}
 	if p.kind == finalOnCancelZero {
-		// Subtotal zero or less: write no invoice, only the usage-below-zero
-		// row.
-		if err := e.noteNetNegativeTx(ctx, tx, sub, p.belowZero, domain.BillingReasonSubscriptionCancel, p.periodStart, p.canceledAt, domain.Invoice{}); err != nil {
-			return domain.Invoice{}, fmt.Errorf("usage below zero row: %w", err)
-		}
 		return domain.Invoice{}, nil
 	}
-	return e.writeUsageInvoiceTx(ctx, tx, sub, p.row, p.lineItems, p.belowZero)
+	return e.writeUsageInvoiceTx(ctx, tx, sub, p.row, p.lineItems)
 }
 
 // CollectQueuedInvoices tries to collect every invoice queued for auto-charge,
