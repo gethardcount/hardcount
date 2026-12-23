@@ -41,17 +41,9 @@ func (s *PostgresStore) Ingest(ctx context.Context, tenantID string, event domai
 	return event, nil
 }
 
-// IngestBatch writes every event in one transaction, all or nothing, so a
-// batch cut off part-way (a client timeout, a dropped connection, a crash)
-// leaves no part of itself behind. That does not make a resend safe by
-// itself: a batch that committed and lost its response is written again
-// unless its events carry keys, which is why the HTTP door requires one on
-// every event.
-//
-// Keyed duplicates (replay of a fully-committed batch, or the same key
-// twice within one batch) are counted in deduped, not errors — matching
-// the LiteLLM door's replay contract. inserted lists the indices of the
-// events written, so the caller can tell which rows this batch wrote.
+// IngestBatch writes the events in one transaction (Store). inserted holds
+// the indexes of the events it wrote, and deduped counts those already
+// stored, a key repeated inside the batch included.
 func (s *PostgresStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) (inserted []int, deduped int, err error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -76,11 +68,8 @@ func (s *PostgresStore) IngestBatch(ctx context.Context, tenantID string, events
 	return inserted, deduped, nil
 }
 
-// GetByIdempotencyKey fetches the event a replayed key originally wrote.
-// Backs replay-as-success on the public ingest door: instead of a bare
-// 409, the handler returns the original row (Stripe idempotency shape),
-// with the billing_status its write stored.
-// Livemode scoping rides the RLS session like every other reader.
+// GetByIdempotencyKey returns the event stored under key, with the
+// billing_status it was stored with, or errs.ErrNotFound.
 func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key string) (domain.UsageEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -102,14 +91,13 @@ func (s *PostgresStore) GetByIdempotencyKey(ctx context.Context, tenantID, key s
 	return event, nil
 }
 
-// eventColumns are the usage_events columns a written or replayed event is
-// answered with, scanned by eventDest.
+// eventColumns are the columns an answer about one event needs. eventDest
+// scans them.
 const eventColumns = `id, tenant_id, customer_id, meter_id,
 	quantity, properties, COALESCE(idempotency_key,''), timestamp,
 	billing_status, COALESCE(plan_id,''),
 	provider_cost_micros, COALESCE(provider_cost_source,'')`
 
-// eventDest is where eventColumns scan into ev.
 func eventDest(ev *domain.UsageEvent) []any {
 	return []any{&ev.ID, &ev.TenantID, &ev.CustomerID, &ev.MeterID,
 		&ev.Quantity, propertiesScanner{&ev.Dimensions},
@@ -118,20 +106,15 @@ func eventDest(ev *domain.UsageEvent) []any {
 		&ev.ProviderCostMicros, &ev.ProviderCostSource}
 }
 
-// errDuplicateKey says an event with this idempotency key is already stored,
-// so nothing was written. The API answers it as errs.ErrAlreadyExists: 409
-// already_exists.
+// errDuplicateKey means an event with this key is already stored, so nothing
+// was written.
 var errDuplicateKey = errs.AlreadyExists("", "duplicate key")
 
-// ingestOneTx is the single-source INSERT every ingest path funnels
-// through (live POST, batch, LiteLLM). Runs on the caller's tx
-// so Ingest keeps its own-commit shape while IngestBatch composes N
-// inserts atomically. Returns errDuplicateKey (no row written) when
-// the event's idempotency key already exists — via ON CONFLICT DO NOTHING
-// rather than a unique-violation error, because a violation would poison
-// the surrounding batch transaction. It stores BillingStatus and PlanID as
-// given: the caller sets them (Service.flag), and the table's CHECK refuses
-// a PlanID on any status but no_price or not_on_plan.
+// ingestOneTx inserts one event in the caller's transaction. Every event goes
+// through it. It returns errDuplicateKey when the key is already stored; ON
+// CONFLICT DO NOTHING keeps the transaction usable, where a unique violation
+// would end it. The caller sets BillingStatus and PlanID first
+// (Service.flag).
 func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.UsageEvent) (domain.UsageEvent, error) {
 	id := postgres.NewID("hc_evt")
 
@@ -140,30 +123,21 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		return domain.UsageEvent{}, err
 	}
 
-	// Provider-cost stamp: the provider's cost is fixed when the event is
-	// stored, so a later rate edit does not change it. Resolution runs as a scalar
-	// subquery INSIDE this INSERT (every ingest path — live POST, batch,
-	// LiteLLM — funnels through here, so the site-set is closed
-	// by construction, and it adds zero extra round trips on the hottest
-	// write path; an empty rate table costs ~nothing via the unique
-	// index). Key order: model_raw exact first (raw ids
-	// price per snapshot), then the canonical model family token. Micros
-	// = unit_cost_cents × quantity × 1e4 (cents to micro-dollars), ROUND
-	// HALF UP. Source semantics:
-	// 'table' when a rate matched; 'not_applicable' when the event has no
-	// costable dims (non-token meters — keeps the honesty counter
-	// meaningful); NULL when costable dims exist but no rate matched, or
-	// when the cost does not fit BIGINT micros ('unresolved' — the
-	// actionable signal). A quantity and a rate inside their limits can
-	// price past BIGINT; the stamp is the operator's cost, not what the
-	// customer is billed, so the event is still stored and billed, and the
-	// margin report counts it as unresolved.
+	// The INSERT also stores what the event cost at the provider, so a later
+	// change to the rates does not change it. In micro-dollars, with where it
+	// came from in provider_cost_source:
+	//   - observed: the caller gave the cost ($9);
+	//   - table: a provider_cost_rates row matched. A rate for the exact
+	//     model name (model_raw) wins over one for the price list's name
+	//     (model);
+	//   - not_applicable: the event does not name a provider, a token type
+	//     and a model;
+	//   - NULL: no rate matched, or the cost is too large to store. The
+	//     margin report counts these as unresolved. The event is still
+	//     billed.
 	//
-	// provider and token_type match in any case: the rate's are stored in
-	// lower case (PUT /v1/provider-costs lower-cases them), so the event's
-	// are lower-cased for the compare. An event labelled "Anthropic" or
-	// "Input" matched no rate the operator could save. model stays exact,
-	// as it is stored.
+	// Rates store provider and token_type in lower case, so the event's are
+	// lower-cased to compare. The model is compared as sent.
 	err = tx.QueryRowContext(ctx, `
 		WITH rate AS (
 			SELECT r.unit_cost_cents
@@ -204,17 +178,13 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 		event.Quantity,
 		props, postgres.NullableString(event.IdempotencyKey),
 		event.Timestamp,
-		// $9: the provider's own cost of this event's tokens, when the
-		// caller gave one. Non-NULL wins over both CASEs above; NULL leaves
-		// the provider_cost_rates table to price the event.
+		// $9: the provider's cost the caller gave, or NULL.
 		event.ProviderCostMicros,
-		// $10, $11 — what the door found before the write (Service.flag).
+		// $10 and $11: set by Service.flag.
 		event.BillingStatus, postgres.NullableString(event.PlanID),
 	).Scan(eventDest(&event)...)
 
-	// ON CONFLICT DO NOTHING returns no row on an idempotency replay —
-	// surfaced as errDuplicateKey to keep this store's contract identical
-	// to the pre-batch unique-violation shape (callers branch on it).
+	// No row back means the key was already stored.
 	if err == sql.ErrNoRows {
 		return domain.UsageEvent{}, fmt.Errorf("%w: idempotency_key %q", errDuplicateKey, event.IdempotencyKey)
 	}
@@ -224,11 +194,9 @@ func ingestOneTx(ctx context.Context, tx *sql.Tx, tenantID string, event domain.
 	return event, nil
 }
 
-// List pages usage events ordered by (timestamp DESC, id DESC) with
-// LIMIT/OFFSET, and counts every event the filter matches.
-//
-// id as the tiebreaker keeps ordering deterministic when many events
-// share a microsecond — common for batched ingestion.
+// List returns one page of the events the filter matches, newest first, and
+// how many match in all. Events of the same instant are ordered by ID, so
+// pages do not overlap.
 func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.UsageEvent, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -236,8 +204,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.U
 	}
 	defer postgres.Rollback(tx)
 
-	// The handler sends a limit of 1 to 100 (respond.ParsePage); 50 is the
-	// default for a caller that sends none.
+	// The API always sends a limit (respond.ParsePage).
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -277,14 +244,8 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.U
 	return events, total, rows.Err()
 }
 
-// Aggregate returns the totals + per-meter breakdown that powers the
-// /usage page. It honours the same filter as List (customer / meter /
-// from / to / dimensions) but ignores limit/offset — the whole point is to
-// surface filtered totals, not page slices.
-//
-// SQL strategy: one row-of-totals query, one per-meter query and one
-// per-(day, meter) query, all on one tenant tx so RLS scopes them
-// identically. SUM is decimal-precision (NUMERIC(38,12)).
+// Aggregate returns totals over every event the filter matches, for each
+// meter and in all. It ignores Limit and Offset.
 func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggregate, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -367,8 +328,7 @@ func (s *PostgresStore) Aggregate(ctx context.Context, filter ListFilter) (Aggre
 	return agg, nil
 }
 
-// AggregateForBillingPeriod sums each meter of the window in one query. The
-// Store interface has the contract.
+// AggregateForBillingPeriod sums a customer's events by meter (Store).
 func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -381,13 +341,10 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 		return result, nil
 	}
 
-	// tenant_id is in the WHERE clause even though the tx is already
-	// RLS-scoped. The policy is an OR (bypass_rls OR tenant match),
-	// which Postgres can only apply as a post-scan Filter — never an
-	// Index Cond. Every usage_events btree leads with tenant_id, so
-	// without this predicate the leading column is unconstrained and
-	// the aggregate seq-scans EVERY tenant's events. Same defect class
-	// migration 0147 fixed for audit_log.
+	// Name tenant_id even though row-level security already limits the read.
+	// Postgres cannot use the security rule to search an index, and every
+	// index on usage_events starts with tenant_id. Without this, the query
+	// reads every tenant's events.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT meter_id, COALESCE(SUM(quantity), 0)
 		FROM usage_events
@@ -407,11 +364,8 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 		if err := rows.Scan(&meterID, &total); err != nil {
 			return nil, fmt.Errorf("aggregate meters: %w", err)
 		}
-		// A zero sum is absent from the map, the same as a meter with no
-		// events in the period (no row at all). A total below zero
-		// (corrections larger than the usage) is returned as it is: the
-		// billing engine bills it 0 and records it. Dropping it here would
-		// hide it.
+		// Keep a sum below zero, from corrections larger than the usage:
+		// billing charges 0 for it and records it.
 		if !total.IsZero() {
 			result[meterID] = total
 		}
@@ -422,12 +376,8 @@ func (s *PostgresStore) AggregateForBillingPeriod(ctx context.Context, tenantID,
 	return result, nil
 }
 
-// AggregateDailyBuckets — see Store interface for contract. UTC-day
-// granularity matches every reference platform (Datadog, OpenAI, AWS
-// Cost Explorer); finer grain (hour) lives in a future bucket-grain
-// param when an operator needs it. NULL meter_ids → empty result with
-// no DB roundtrip. The result is unsorted; the service fills gaps and
-// sorts by (bucket_start, meter_id) before serving.
+// AggregateDailyBuckets sums a customer's events by UTC day and meter
+// (Store).
 func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, customerID string, meterIDs []string, from, to time.Time) ([]DailyBucketRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -439,8 +389,7 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 		return nil, nil
 	}
 
-	// tenant_id predicate: see AggregateForBillingPeriod — RLS alone
-	// cannot drive an index scan here.
+	// tenant_id is named for the index, as in AggregateForBillingPeriod.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT date_trunc('day', timestamp AT TIME ZONE 'UTC') AS bucket_start,
 		       meter_id,
@@ -469,22 +418,18 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 	return out, rows.Err()
 }
 
-// AggregateClaims sums a customer's events of one meter in [from, to) into
-// one quantity per claim. Each event belongs to the first claim in the list
-// whose match its dimensions contain (JSONB containment, `properties @>
-// match`), so no event is counted twice; an event no claim takes is the
-// unclaimed bucket (PriceID ""). The caller lists the claims in claim order
-// (domain.ClaimOrder: the most labels first), so the claim is the caller's
-// and every caller claims the same way.
+// AggregateClaims sums a customer's events of one meter, one quantity for
+// each claim (Store). Each event goes to the first claim that matches it, so
+// none is counted twice. Every caller must pass the claims in the same order,
+// domain.ClaimOrder: most labels first.
 func (s *PostgresStore) AggregateClaims(
 	ctx context.Context,
 	tenantID, customerID, meterID string,
 	claims []domain.UsageClaim,
 	from, to time.Time,
 ) ([]domain.ClaimedUsage, error) {
-	// A request that carries a memo (the public cost dashboard) runs each
-	// distinct aggregation once; see AggregationMemo. Every other caller,
-	// including every billing writer, has no memo and always reads the table.
+	// Only the public cost page has a memo on ctx (AggregationMemo). Billing
+	// always reads the table.
 	if memo, ok := ctx.Value(aggregationMemoKey{}).(*AggregationMemo); ok {
 		return memo.through(aggregationMemoKeyFor(tenantID, customerID, meterID, claims, from, to), func() ([]domain.ClaimedUsage, error) {
 			return s.aggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
@@ -513,11 +458,8 @@ func (s *PostgresStore) aggregateClaims(
 	}
 	defer postgres.Rollback(tx)
 
-	// The claims arrive as one jsonb array; WITH ORDINALITY keeps the
-	// caller's order as the claim rank. The buckets come back in that order,
-	// the unclaimed one last, so a line order is the same on every read.
-	// tenant_id is in the WHERE clause for the index (see
-	// AggregateForBillingPeriod).
+	// WITH ORDINALITY keeps the claims in the order given. The result comes
+	// back in that order too, with the events no claim took last.
 	rows, err := tx.QueryContext(ctx, `
 		WITH claims AS (
 			SELECT c->>'price_id' AS price_id,
@@ -567,12 +509,7 @@ func buildUsageWhere(f ListFilter) (string, []any) {
 	var args []any
 	idx := 1
 
-	// Leading predicate, and the reason this is not redundant with the
-	// RLS-scoped tx: the policy is an OR (bypass_rls OR tenant match), so
-	// Postgres applies it as a post-scan Filter and can never use it as an
-	// Index Cond. Every usage_events btree leads with tenant_id — without
-	// this clause the list, the COUNT, and the /usage stat-card aggregate
-	// all seq-scan every tenant's events.
+	// tenant_id is named for the index, as in AggregateForBillingPeriod.
 	if f.TenantID != "" {
 		clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", idx))
 		args = append(args, f.TenantID)
@@ -599,10 +536,8 @@ func buildUsageWhere(f ListFilter) (string, []any) {
 		idx++
 	}
 	if len(f.Dimensions) > 0 {
-		// One containment doc carrying ALL pairs — JSONB @> on a
-		// multi-key object is AND semantics, and the GIN index on
-		// properties (migration 0062) serves it. Marshal cannot fail
-		// for a map built from query-string scalars.
+		// @> keeps an event that has every one of these labels, and it can
+		// use the index on properties.
 		doc, _ := json.Marshal(f.Dimensions)
 		clauses = append(clauses, fmt.Sprintf("properties @> $%d::jsonb", idx))
 		args = append(args, string(doc))
@@ -614,11 +549,9 @@ func buildUsageWhere(f ListFilter) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-// propertiesJSON serializes the event's free-form properties for the JSONB
-// column. This map is also the carrier for multi-dim meter dimensions
-// (model, operation, region, etc.) that a plan price's dimension_match is
-// matched against — losing it here would silently drop dimension
-// information at ingest, so a marshal failure is treated as a hard error.
+// propertiesJSON encodes an event's labels for the properties column. Prices
+// match on them, so a failure is an error: an event stored without its labels
+// could be billed at the wrong price.
 func propertiesJSON(props map[string]any) (string, error) {
 	if len(props) == 0 {
 		return "{}", nil
@@ -630,9 +563,7 @@ func propertiesJSON(props map[string]any) (string, error) {
 	return string(b), nil
 }
 
-// propertiesScanner adapts a *map[string]any to sql.Scanner so SELECT
-// statements can read the JSONB column straight into the struct field.
-// The pgx driver hands JSONB to Scan as []byte (or string in some paths).
+// propertiesScanner reads a JSONB column into a map.
 type propertiesScanner struct{ dst *map[string]any }
 
 func (s propertiesScanner) Scan(src any) error {
@@ -661,30 +592,22 @@ func (s propertiesScanner) Scan(src any) error {
 	return nil
 }
 
-// StreamForExport walks EVERY usage event in the [from,to] window in ONE
-// snapshot transaction. See customer.PostgresStore.StreamForExport for the
-// general reason; usage is the case that made it urgent. This
-// table is the hottest write path in the product, and the export is given a
-// five-minute timeout PRECISELY because it streams a lot of rows — which is
-// exactly the window in which concurrent ingest is guaranteed. Under the old
-// LIMIT/OFFSET-per-transaction paging, every event ingested mid-export shifted
-// the newest-first window and duplicated the row on a page boundary. A
-// duplicated usage row in a finance CSV reads as usage that did not happen.
+// StreamForExport calls fn for every event from from to to, both included,
+// newest first. It is one query in one transaction, so an event that arrives
+// during a long export cannot shift the rows and make one appear twice.
 func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(domain.UsageEvent) error) error {
 	return s.StreamForExportFiltered(ctx, tenantID, from, to, ExportFilter{}, fn)
 }
 
-// ExportFilter narrows the usage export to what the Usage page shows:
-// one customer, one meter, and events whose dimensions contain every pair
-// (`properties @>`, the same match List uses). Empty fields do not filter.
+// ExportFilter limits an export to one customer, one meter, or events with
+// every one of the labels. An empty field does not filter.
 type ExportFilter struct {
 	CustomerID string
 	MeterID    string
 	Dimensions map[string]any
 }
 
-// StreamForExportFiltered is StreamForExport with the Usage page's filters,
-// so "Export CSV" downloads exactly the rows the page lists.
+// StreamForExportFiltered is StreamForExport with a filter.
 func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID string, from, to time.Time, f ExportFilter, fn func(domain.UsageEvent) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -692,8 +615,7 @@ func (s *PostgresStore) StreamForExportFiltered(ctx context.Context, tenantID st
 	}
 	defer postgres.Rollback(tx)
 
-	// Tenant + livemode isolation is RLS's (TxTenant), as in List. The window is
-	// REQUIRED by the caller (the table is unbounded), so both bounds always bind.
+	// Row-level security limits the rows to the tenant and mode.
 	where := "WHERE timestamp >= $1 AND timestamp <= $2"
 	args := []any{from, to}
 	if f.CustomerID != "" {

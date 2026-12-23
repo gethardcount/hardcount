@@ -11,31 +11,30 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CallEvent is one usage row of a LiteLLM call. The customer and meter are
-// the call's.
+// CallEvent is one event of a LiteLLM call. The call holds the customer and
+// the meter.
 type CallEvent struct {
 	Quantity       decimal.Decimal
 	Dimensions     map[string]any
 	IdempotencyKey string
-	// Timestamp nil means the instant ctx carries (the request's), as for
-	// Ingest.
+	// Timestamp nil means the time of the request.
 	Timestamp *time.Time
-	// ObservedCostMicros is the provider's own cost of this row's tokens;
-	// nil leaves the provider_cost_rates table to price the row.
+	// ObservedCostMicros is the provider's cost for this event, in
+	// micro-dollars. nil means the provider_cost_rates table prices it.
 	ObservedCostMicros *int64
 }
 
-// CallInput is one LiteLLM call: up to five rows, one per kind of token. The
-// first is the input row, which every record of the call has
-// (PostgresStore.IngestCall says why).
+// CallInput is one LiteLLM call, with one event for each kind of token. The
+// input tokens' event must be first and always there:
+// PostgresStore.IngestCall depends on it.
 type CallInput struct {
 	CustomerID string
 	MeterID    string
 	Events     []CallEvent
 }
 
-// CallResult reports what writing one call did. A call is written whole or
-// was already stored, so one of the two counts is 0.
+// CallResult is what writing a call did. A call is written whole or not at
+// all, so one of the two counts is 0.
 type CallResult struct {
 	Inserted     int
 	Deduplicated int
@@ -43,8 +42,8 @@ type CallResult struct {
 	Unbilled UnbilledCounts
 }
 
-// IngestCall writes one LiteLLM call whole, or nothing of it when any of its
-// keys is already stored. Each row gets Ingest's checks and timestamp rules.
+// IngestCall writes a LiteLLM call, or nothing when any of its events is
+// already stored. Each event gets the same checks as in Ingest.
 func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput) (CallResult, error) {
 	events := make([]domain.UsageEvent, 0, len(in.Events))
 	for _, e := range in.Events {
@@ -66,9 +65,9 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 		}
 		events = append(events, ev)
 	}
-	// Read the open period before the write. A period the read shows as
-	// already invoiced was invoiced before this call was stored, so no
-	// invoice counted it: that is what makes after_close true (open_period.go).
+	// Read the open period before the write. If it shows the event's period
+	// as already invoiced, that invoice was built before this call was stored
+	// and cannot have counted it, so after_close is true (open_period.go).
 	period, err := s.openPeriodFor(ctx, tenantID, in.CustomerID, periodCacheFrom(ctx))
 	if err != nil {
 		return CallResult{}, err
@@ -92,18 +91,17 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	return res, nil
 }
 
-// IngestCall inserts a call's rows in one transaction, and reports false
-// with nothing written when any of their keys is already stored.
+// IngestCall inserts a call's events in one transaction. It returns false,
+// with nothing written, when any of their keys is already stored.
 //
 // LiteLLM can send one call twice with its prompt split differently: once
-// with its cache tokens apart, once with them inside the input. Adding only
-// the missing rows would bill those tokens twice, so the first record stored
-// stays and the second adds nothing.
+// with the cache tokens in their own events, once with them inside the input.
+// Adding only the missing events would bill those tokens twice. So the first
+// record stored stays, and the second adds nothing.
 //
-// The rows are inserted in the order given, the input row first. Every
-// record of a call has that row, so two sends at once meet on its key: the
-// second waits for the first to commit or roll back. They never wait for
-// each other.
+// The input event is inserted first, and every record of a call has it. So
+// two sends at the same time meet on its key, and the second waits for the
+// first to finish. In any other order they could each wait for the other.
 func (s *PostgresStore) IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

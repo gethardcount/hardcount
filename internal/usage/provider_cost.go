@@ -1,8 +1,7 @@
-// Provider cost rates + per-customer margin (ADR-079). COST — what the
-// OPERATOR pays their LLM providers — is a separate ledger from PRICE (what
-// the customer is billed); nothing here touches invoices or rating. The
-// per-event COGS stamp itself lives in store.Ingest (single funnel); this
-// file is the operator surface: rate CRUD + the margin report.
+// This file keeps what the seller pays their model providers, and the margin
+// report built on it. It is not what customers are billed: nothing here
+// touches an invoice. ingestOneTx stores each event's cost.
+
 package usage
 
 import (
@@ -31,18 +30,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). Provider-cost rate
-// CRUD has no service layer — the handler is the layer that knows intent, so
-// it builds the audit.Entry and the store threads the closure onto its own
-// transaction: rate write and audit row commit or roll back together.
+// AuditEmitter writes an audit entry in the caller's transaction, so a rate
+// change and its audit row commit together.
 type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// --- store ---
-
-// ListProviderCostRates returns the tenant's current rates (mode-scoped via
-// RLS), ordered for the dashboard table.
+// ListProviderCostRates returns the tenant's rates, by provider, model and
+// token type.
 func (s *PostgresStore) ListProviderCostRates(ctx context.Context, tenantID string) ([]domain.ProviderCostRate, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -73,9 +68,8 @@ func (s *PostgresStore) ListProviderCostRates(ctx context.Context, tenantID stri
 	return out, rows.Err()
 }
 
-// HasProviderCostRates reports whether the tenant has any provider cost rate
-// in the current mode (RLS-scoped). The margin report uses it to tell "no
-// rates set up" apart from "rates exist but none matched".
+// HasProviderCostRates reports whether the tenant has any rate. The margin
+// report uses it to tell "no rates" from "no rate matched".
 func (s *PostgresStore) HasProviderCostRates(ctx context.Context, tenantID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -88,25 +82,15 @@ func (s *PostgresStore) HasProviderCostRates(ctx context.Context, tenantID strin
 	return has, err
 }
 
-// UpsertProviderCostRate creates or edits-in-place the rate for a key
-// (current-rate semantics, ADR-079 D1: the per-event stamp is the history;
-// editing a rate only affects FUTURE events).
+// UpsertProviderCostRate saves a rate, new or changed, without an audit row.
+// Events already stored keep their cost.
 func (s *PostgresStore) UpsertProviderCostRate(ctx context.Context, tenantID string, r domain.ProviderCostRate) (domain.ProviderCostRate, error) {
 	return s.UpsertProviderCostRateAudited(ctx, tenantID, r, nil)
 }
 
-// UpsertProviderCostRateAudited is UpsertProviderCostRate with an in-tx audit
-// emission hook: the rate write and its audit row commit or roll back together
-// (ADR-090 shared fate). The store owns the transaction and exposes it to the
-// closure; the caller (the handler — this surface has no service) owns row
-// content. emit sees the PERSISTED rate, so the audit row carries the
-// store-assigned id and the values as they actually landed. nil emit =
-// unaudited upsert (unit-test / non-request callers).
-//
-// The emission is unconditional on success by construction: an
-// INSERT … ON CONFLICT DO UPDATE … RETURNING that scans a row always wrote
-// one (a same-values re-PUT still bumps updated_at — a real mutation), so
-// there is no zero-row arm to fabricate evidence for.
+// UpsertProviderCostRateAudited saves a rate and calls emit in the same
+// transaction, with the rate as saved, so the audit row commits with it or
+// not at all. A nil emit writes no audit row.
 func (s *PostgresStore) UpsertProviderCostRateAudited(
 	ctx context.Context, tenantID string, r domain.ProviderCostRate,
 	emit func(tx *sql.Tx, out domain.ProviderCostRate) error,
@@ -142,9 +126,8 @@ func (s *PostgresStore) UpsertProviderCostRateAudited(
 	return r, nil
 }
 
-// ProviderCostRatesTx returns the costs the caller's transaction sees (its
-// account's, in its mode), each with the rate a price list last wrote for
-// it.
+// ProviderCostRatesTx returns the tenant's rates in the caller's transaction,
+// each with the rate a price list last wrote for it.
 func (s *PostgresStore) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, tenant_id, provider, model, token_type, unit_cost_cents, currency, created_at, updated_at, list_unit_cost_cents
@@ -203,22 +186,16 @@ func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID
 	return c, true, nil
 }
 
-// DeleteProviderCostRate removes a rate row. Stamped events keep their
-// snapshot (documented — deletion never rewrites history).
+// DeleteProviderCostRate deletes a rate without an audit row. Events already
+// stored keep their cost.
 func (s *PostgresStore) DeleteProviderCostRate(ctx context.Context, tenantID, id string) error {
 	return s.DeleteProviderCostRateAudited(ctx, tenantID, id, nil)
 }
 
-// DeleteProviderCostRateAudited is DeleteProviderCostRate with an in-tx audit
-// emission hook (ADR-090 shared fate). Two properties matter here:
-//
-//   - emit runs ONLY on a row that actually vanished. DELETE … RETURNING
-//     yields a row iff exactly one was removed; a miss is sql.ErrNoRows →
-//     errs.ErrNotFound with no emission, so deleting a nonexistent rate can
-//     never fabricate a "deleted" record.
-//   - emit receives the DELETED row, read inside the tx. The row is gone
-//     afterwards, so the audit entry is the only surviving description of what
-//     the operator removed — an id alone would be unresolvable forever.
+// DeleteProviderCostRateAudited deletes a rate and calls emit in the same
+// transaction, with the deleted row, because the audit entry is then all that
+// is left of it. It returns errs.ErrNotFound, without calling emit, when
+// there is no such rate.
 func (s *PostgresStore) DeleteProviderCostRateAudited(
 	ctx context.Context, tenantID, id string,
 	emit func(tx *sql.Tx, deleted domain.ProviderCostRate) error,
@@ -250,23 +227,22 @@ func (s *PostgresStore) DeleteProviderCostRateAudited(
 	return tx.Commit()
 }
 
-// CustomerCostByModel aggregates the stamped COGS for one customer's window:
-// per-model cost plus the honesty counters (ADR-079 D7 — 'unresolved' =
-// token events that carried costable dims but matched no rate: the
-// actionable signal; 'not_applicable' events are excluded so they can't
-// drown it).
+// CustomerCostByModel is what a customer's events of one model cost at the
+// provider.
 type CustomerCostByModel struct {
 	Model      string
 	CostMicros int64
 	Events     int64
 }
 
-// The int64 range of a provider-cost sum, which Postgres adds as numeric.
+// The range of an int64, to check a sum Postgres returns as numeric.
 var (
 	maxInt64Micros = decimal.NewFromInt(math.MaxInt64)
 	minInt64Micros = decimal.NewFromInt(math.MinInt64)
 )
 
+// CustomerProviderCost returns what the customer's events in [from, to) cost
+// at the provider, by model, and how many events have an unknown cost.
 func (s *PostgresStore) CustomerProviderCost(ctx context.Context, tenantID, customerID string, from, to time.Time) (byModel []CustomerCostByModel, unresolvedEvents int64, err error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -274,8 +250,8 @@ func (s *PostgresStore) CustomerProviderCost(ctx context.Context, tenantID, cust
 	}
 	defer postgres.Rollback(tx)
 
-	// The sum is read as numeric (SUM of bigint) and range-checked here, so
-	// a total past int64 is a named error rather than a cast failure.
+	// Read the sum as numeric and check its range below, so a sum too large
+	// gives a clear error.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT COALESCE(properties->>'model', properties->>'model_raw', '(unknown)') AS model,
 			COALESCE(SUM(provider_cost_micros), 0),
@@ -307,10 +283,8 @@ func (s *PostgresStore) CustomerProviderCost(ctx context.Context, tenantID, cust
 		return nil, 0, err
 	}
 
-	// Unresolved = costable-but-unmatched: source is NULL AND no stamp.
-	// ('not_applicable' rows are excluded by the source IS NULL predicate.)
-	// A row of 0 costs 0 at any rate, so it needs none: a LiteLLM call whose
-	// whole prompt was cached has an input row of 0.
+	// Count the events that name a model but matched no rate. An event of
+	// quantity 0 costs nothing, so it needs no rate.
 	err = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM usage_events
 		WHERE tenant_id = $1 AND customer_id = $2
@@ -324,35 +298,25 @@ func (s *PostgresStore) CustomerProviderCost(ctx context.Context, tenantID, cust
 	return byModel, unresolvedEvents, nil
 }
 
-// --- margin assembly ---
-
-// MarginModelRow is one per-model line of the margin report. RevenueCents
-// and MarginBps are set ONLY when the model's revenue is honestly
-// attributable (the winning price names `model` in its dimension_match);
-// otherwise
-// Attributed=false and only cost renders — never a heuristic allocation
-// (ADR-079 D6).
+// MarginModelRow is one model's line in the margin report. Attributed is true
+// when the revenue is known to be the model's: the price that billed it names
+// the model. Otherwise the line shows only the cost. Revenue is never split
+// by a guess.
 type MarginModelRow struct {
 	Model string `json:"model"`
-	// CostCents is the stamped provider cost in cents, exactly the stored
-	// micro-dollars ÷ 10^4 (ADR-130 §3).
+	// CostCents is the provider cost, in cents.
 	CostCents    decimal.Decimal `json:"cost_cents"`
 	RevenueCents int64           `json:"revenue_cents,omitempty"`
 	Attributed   bool            `json:"attributed"`
-	// MarginBps is this model's margin, by the same formula as the
-	// report's headline (marginBps). Omitted whenever the headline is
-	// (currency, unresolved cost) and also when the row has no attributed
-	// revenue or no stamped cost of its own: either way it is a margin
-	// nobody measured.
+	// MarginBps is this model's margin (marginBps). It is left out whenever
+	// the report's own is, and when the model's revenue or cost is not known.
 	MarginBps *int64 `json:"margin_bps,omitempty"`
 
 	costMicros int64
 }
 
-// marginBps is (revenue − cost) / revenue in basis points, rounded half
-// away from zero. Cost is micro-dollars, revenue cents. Nil when there is
-// no revenue to divide by. The headline and every per-model row use it, so
-// a row and the total can never disagree on the arithmetic.
+// marginBps is (revenue − cost) / revenue in basis points, or nil when there
+// is no revenue. The total and every line use it, so they agree.
 func marginBps(revenueCents, costMicros int64) *int64 {
 	if revenueCents <= 0 {
 		return nil
@@ -367,42 +331,32 @@ type MarginReport struct {
 	CustomerID string    `json:"customer_id"`
 	From       time.Time `json:"from"`
 	To         time.Time `json:"to"`
-	// Headline (always correct): total rated usage revenue vs total
-	// stamped provider cost for the window. Rated USAGE revenue — base
-	// fees, credits, and taxes are not in this number (it is a usage
-	// unit-economics view, not GAAP margin; the UI copy says so).
+	// RevenueCents is what the customer's usage bills in the period. Credits
+	// and tax are not in it.
 	RevenueCents int64 `json:"revenue_cents"`
-	// RevenueCurrency is the currency of RevenueCents: the currency of the
-	// price rules that rated it (ADR-100 keeps a customer's prices in one
-	// currency). Empty when the window's revenue spans more than one
-	// currency, or when the customer has no priced meter.
+	// RevenueCurrency is empty when the revenue is in more than one currency,
+	// or when no price applies.
 	RevenueCurrency string `json:"revenue_currency,omitempty"`
-	// RevenueCurrencies are the currencies the window's revenue is in. With
-	// more than one (a customer with no billing profile currency can move to
-	// a plan in another), every revenue figure is 0: amounts of two
-	// currencies are never added.
+	// RevenueCurrencies are the currencies the revenue is in. With more than
+	// one, every revenue figure is 0: two currencies are never added.
 	RevenueCurrencies []string `json:"revenue_currencies"`
-	// CostCents is the window's stamped provider cost in cents, exactly the
-	// stored micro-dollars ÷ 10^4 (ADR-130 §3).
+	// CostCents is what the events cost at the provider, in cents.
 	CostCents decimal.Decimal `json:"cost_cents"`
-	// CostCurrency is the currency of CostCents. Always USD: provider cost
-	// rates are USD only, and LiteLLM reports its cost in dollars.
+	// CostCurrency is always USD: rates are in USD, and so is the cost
+	// LiteLLM reports.
 	CostCurrency string `json:"cost_currency"`
-	// MarginBps = (revenue − cost) / revenue in basis points; omitted
-	// when revenue is 0, when revenue is not in CostCurrency (a margin
-	// across two currencies would be a made-up number), when no event
-	// in the window carries a provider cost (CostedEvents == 0), and when
-	// some event's cost is unknown (UnresolvedEvents > 0). Without a cost
-	// the formula reads 100%; with part of the cost missing it reads too
-	// high. Either way it is a margin nobody measured.
+	// MarginBps is left out when it would mislead:
+	//   - there is no revenue, or it is not in CostCurrency;
+	//   - no event has a cost (CostedEvents is 0): the margin would read
+	//     100%;
+	//   - some event's cost is unknown (UnresolvedEvents above 0): it would
+	//     read too high.
 	MarginBps *int64 `json:"margin_bps,omitempty"`
-	// CostedEvents counts the window's events that carry a stamped provider
-	// cost (zero cost included). Zero means the cost side is unknown, not
-	// free.
+	// CostedEvents counts the events with a known cost, 0 included.
 	CostedEvents int64 `json:"costed_events"`
-	// CostRatesConfigured is whether the tenant has any provider cost rate
-	// at all. False with CostedEvents == 0 means "set up Provider costs";
-	// true means the rates exist but none matched this usage.
+	// CostRatesConfigured is whether the tenant has any rate. With
+	// CostedEvents 0, false means none is set up, and true means none
+	// matched.
 	CostRatesConfigured      bool             `json:"cost_rates_configured"`
 	ByModel                  []MarginModelRow `json:"by_model"`
 	UnattributedRevenueCents int64            `json:"unattributed_revenue_cents"`
@@ -411,14 +365,14 @@ type MarginReport struct {
 	costMicros int64
 }
 
-// MarginAssembler joins stamped COGS with rated usage revenue.
+// MarginAssembler builds the margin report from usage revenue and provider
+// cost.
 type MarginAssembler struct {
 	store    *PostgresStore
 	usageSvc *CustomerUsageService
 }
 
-// NewMarginAssembler requires the customer usage service: the report rates
-// its usage through it.
+// NewMarginAssembler needs usageSvc, which prices the usage.
 func NewMarginAssembler(store *PostgresStore, usageSvc *CustomerUsageService) *MarginAssembler {
 	if usageSvc == nil {
 		panic("usage.NewMarginAssembler: the customer usage service is required")
@@ -439,16 +393,15 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 		return MarginReport{}, fmt.Errorf("provider cost rates: %w", err)
 	}
 
-	// Revenue: rated usage for the same window (an estimate at each
-	// subscription's current-period prices, ADR-130 §10), attributed per
-	// model ONLY where the winning price's dimension_match names a model.
+	// Revenue is the period's usage as CustomerUsageService prices it. A
+	// price that names a model gives that model its revenue.
 	usage, err := a.usageSvc.Get(ctx, tenantID, customerID, CustomerUsagePeriod{From: from, To: to})
 	if err != nil {
 		return MarginReport{}, fmt.Errorf("rate usage window: %w", err)
 	}
 	revenueByModel := map[string]int64{}
-	// Currencies of the meters that earned revenue; with no revenue, of
-	// every priced meter, so an empty window still names the currency.
+	// earned holds the currencies with revenue. Without any, use those of
+	// every priced meter, so an empty report still names its currency.
 	earned, priced := map[string]bool{}, map[string]bool{}
 	for _, m := range usage.Meters {
 		if m.Currency != "" {
@@ -476,7 +429,7 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 		}
 	}
 
-	// Revenue in two currencies has no total, nor has a model's.
+	// Two currencies cannot be added, so show no revenue.
 	rep.RevenueCurrencies = slices.Sorted(maps.Keys(earned))
 	if len(earned) > 1 {
 		rep.RevenueCents, rep.UnattributedRevenueCents = 0, 0
@@ -498,9 +451,7 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 		}
 	}
 
-	// A margin needs revenue and cost in one currency and every event's
-	// cost known. A row also needs its own revenue and its own stamped cost
-	// (every byModel entry has one: the query keeps only costed events).
+	// A margin needs one currency and every event's cost.
 	measurable := rep.RevenueCurrency == rep.CostCurrency && rep.UnresolvedEvents == 0
 
 	seen := map[string]bool{}
@@ -519,14 +470,14 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 		rep.ByModel = append(rep.ByModel, row)
 		seen[c.Model] = true
 	}
-	// Models with attributed revenue but no stamped cost still render.
+	// Add the models with revenue but no known cost.
 	for model, rev := range revenueByModel {
 		if !seen[model] {
 			rep.ByModel = append(rep.ByModel, MarginModelRow{Model: model, CostCents: decimal.Zero, RevenueCents: rev, Attributed: true})
 		}
 	}
 
-	// Largest bill first; the map walk above has no order of its own.
+	// Largest revenue first.
 	sort.SliceStable(rep.ByModel, func(i, j int) bool {
 		a, b := rep.ByModel[i], rep.ByModel[j]
 		if a.RevenueCents != b.RevenueCents {
@@ -545,18 +496,15 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 	return rep, nil
 }
 
-// --- handler ---
-
-// ProviderCostHandler is the operator surface: rate CRUD + margin report.
-// Operator-auth only — COGS never renders on customer-facing pages.
+// ProviderCostHandler serves the provider cost rates and the margin report.
+// Both are for the seller only: never show a provider cost to a customer.
 type ProviderCostHandler struct {
 	store       *PostgresStore
 	margin      *MarginAssembler
 	auditLogger AuditEmitter
 }
 
-// NewProviderCostHandler requires the margin assembler, which serves the
-// margin report.
+// NewProviderCostHandler needs margin, which builds the margin report.
 func NewProviderCostHandler(store *PostgresStore, margin *MarginAssembler) *ProviderCostHandler {
 	if margin == nil {
 		panic("usage.NewProviderCostHandler: the margin assembler is required")
@@ -564,13 +512,9 @@ func NewProviderCostHandler(store *PostgresStore, margin *MarginAssembler) *Prov
 	return &ProviderCostHandler{store: store, margin: margin}
 }
 
-// SetAuditLogger wires in-tx audit emission for the rate mutations (ADR-090).
-// There is no provider-cost service, so the handler builds the entry — it is
-// the layer that knows the operator's intent — and hands it to the store's
-// …Audited variants, which run it on the write's own transaction. A nil
-// emitter skips emission (keeps handler unit tests fake-friendly); the
-// composition root's audit.MustWired check is what makes a forgotten wiring
-// line fail loudly at boot instead of silently un-auditing the routes.
+// SetAuditLogger sets the audit log for rate changes. Without one, as in unit
+// tests, changes are not audited; audit.MustWired stops the server from
+// starting that way.
 func (h *ProviderCostHandler) SetAuditLogger(a AuditEmitter) { h.auditLogger = a }
 
 func (h *ProviderCostHandler) Routes() chi.Router {
@@ -587,7 +531,7 @@ func (h *ProviderCostHandler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The rate table is read whole (ingest reads it too) and paged here.
+	// Read all the rates and take the page from them: there are few.
 	rates, err := h.store.ListProviderCostRates(r.Context(), tenantID)
 	if err != nil {
 		respond.FromError(w, r, err, "provider_cost_rate")
@@ -596,10 +540,8 @@ func (h *ProviderCostHandler) list(w http.ResponseWriter, r *http.Request) {
 	respond.List(w, r, respond.Window(rates, page), len(rates))
 }
 
-// ProviderCostRequest is the PUT /v1/provider-costs body, decoded strictly:
-// an unknown field is a 422 naming it. unit_cost_cents is kept raw so every
-// bad value is a 422 naming it (domain.ParseDecimal), not a 400 for the
-// whole body.
+// ProviderCostRequest is the body of PUT /v1/provider-costs. unit_cost_cents
+// is kept raw, so a bad value is a 422 that names the field.
 type ProviderCostRequest struct {
 	Provider      string          `json:"provider"`
 	Model         string          `json:"model"`
@@ -608,9 +550,9 @@ type ProviderCostRequest struct {
 	Currency      string          `json:"currency"`
 }
 
-// parseUnitCostCents reads unit_cost_cents, cents per token: required, 0 or
-// more, inside domain.ProviderCostLimits (the column is NUMERIC(22,12), which
-// would round a 13th decimal place away and refuses 10^10 or more).
+// parseUnitCostCents reads the cost of one token in cents: required, not
+// negative, and small and short enough to store exactly
+// (domain.ProviderCostLimits).
 func parseUnitCostCents(raw json.RawMessage) (decimal.Decimal, error) {
 	cost, ok, err := domain.ParseDecimal("unit_cost_cents", raw)
 	if err != nil {
@@ -631,8 +573,7 @@ func parseUnitCostCents(raw json.RawMessage) (decimal.Decimal, error) {
 func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	var req ProviderCostRequest
-	// Strict, so an old field such as cost_per_token is a 422 naming it,
-	// even beside unit_cost_cents.
+	// Refuse an unknown field, such as the old cost_per_token.
 	if !respond.DecodeStrict(w, r, &req) {
 		return
 	}
@@ -652,9 +593,8 @@ func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.UnitCostCents = cost
-	// Rates are US cents only. The cost stamp, the margin report and
-	// LiteLLM's own cost all count in USD, so a rate in another currency was
-	// stored and then read as USD, putting margin off by the exchange rate.
+	// Take only USD. The events' costs and the margin report are in USD, so
+	// another currency would make the margin wrong.
 	in.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
 	if in.Currency == "" {
 		in.Currency = "USD"
@@ -671,12 +611,9 @@ func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, out)
 }
 
-// upsertEmission builds the in-tx audit row for PUT /v1/provider-costs. Wire
-// strings are FROZEN vocabulary: action "update" (the route is an upsert —
-// the operator is setting the current rate for a key; ADR-079 D1 gives the
-// row edit-in-place semantics) and resource_type "provider_cost". Metadata
-// carries the full rate so a post-mortem can answer "what did this cost
-// become, and what was it billed against?" without the row still existing.
+// upsertEmission returns the function that writes the audit row of a saved
+// rate. Its action and resource type are stored values that readers match on:
+// do not change them.
 func (h *ProviderCostHandler) upsertEmission(ctx context.Context) func(tx *sql.Tx, out domain.ProviderCostRate) error {
 	if h.auditLogger == nil {
 		return nil
@@ -710,10 +647,8 @@ func (h *ProviderCostHandler) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// deleteEmission builds the in-tx audit row for DELETE
-// /v1/provider-costs/{id}. It only ever runs when a row was actually removed
-// (the store's DELETE … RETURNING gate), and it describes the row that was
-// removed — the deleted rate is unrecoverable, so the metadata IS the record.
+// deleteEmission returns the function that writes the audit row of a deleted
+// rate, with all its values.
 func (h *ProviderCostHandler) deleteEmission(ctx context.Context) func(tx *sql.Tx, deleted domain.ProviderCostRate) error {
 	if h.auditLogger == nil {
 		return nil
@@ -735,20 +670,16 @@ func (h *ProviderCostHandler) deleteEmission(ctx context.Context) func(tx *sql.T
 	}
 }
 
-// providerCostLabel is the human-readable identity of a rate in the audit
-// list ("anthropic / claude-sonnet-4 (input)") — the rate's natural key, since
-// its id means nothing to an operator reading the log.
+// providerCostLabel names a rate in the audit log, such as "anthropic /
+// claude-sonnet-4 (input)".
 func providerCostLabel(r domain.ProviderCostRate) string {
 	return fmt.Sprintf("%s / %s (%s)", r.Provider, r.Model, r.TokenType)
 }
 
-// Margin serves GET /v1/customers/{id}/margin?from&to (operator auth;
-// mounted from the router next to the other customer subresources).
+// Margin serves GET /v1/customers/{id}/margin.
 func (h *ProviderCostHandler) Margin(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	customerID := chi.URLParam(r, "id")
-	// One instant for the report, the request's: the default window and the
-	// rated usage then agree.
 	ctx := r.Context()
 	from, to, err := h.marginWindow(ctx, r)
 	if err != nil {
@@ -757,22 +688,21 @@ func (h *ProviderCostHandler) Margin(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, err := h.margin.Get(ctx, tenantID, customerID, from, to)
 	if err != nil {
-		// The one not-found the report can hit is the customer's.
+		// Not found can only mean the customer.
 		respond.FromError(w, r, err, "customer")
 		return
 	}
 	respond.JSON(w, r, http.StatusOK, rep)
 }
 
-// marginWindow is the Margin handler's [from, to): the request's bounds,
-// with missing ones defaulted around the report's instant, the one ctx
-// carries.
+// marginWindow returns the report's period, with defaults from the request's
+// time.
 func (h *ProviderCostHandler) marginWindow(ctx context.Context, r *http.Request) (time.Time, time.Time, error) {
 	return parseWindow(r, clock.Now(ctx))
 }
 
-// parseWindow reads from/to (RFC3339); a missing bound defaults to the
-// last 30 days ending at now, the report's instant.
+// parseWindow reads from and to as RFC 3339 times. A missing one is taken
+// from the 30 days that end at now.
 func parseWindow(r *http.Request, now time.Time) (time.Time, time.Time, error) {
 	q := r.URL.Query()
 	var from, to time.Time

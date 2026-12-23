@@ -11,57 +11,44 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// The hourly usage.unpriced webhook. Each billing tick, per mode, it queues
-// one event per account with usage no price bills that arrived since the
-// account's last report: Home's lines (unpriced.go), read by arrival time
-// (ingested_at). usage_unpriced_reports keeps where each account's next
-// report starts: its report mark, reported_to. A report moves the mark in
-// the transaction that queues its event, and only from the value it read,
-// so each hour is reported once across restarts and servers. The billing
-// tick runs under the billing leader lease, but this write does not check
-// the lease's fencing token (leader_fence), so a server that has just lost
-// the lease may still run a report. The compare-and-set keeps the two
-// servers from reporting one hour twice.
+// This file sends the usage.unpriced webhook: once an hour, one event for
+// each account with new usage no price bills.
+//
+// usage_unpriced_reports.reported_to keeps how far each account has been
+// reported. A report moves it in the transaction that queues the event, and
+// only if it is still what the report read. So each hour is reported once,
+// even when a server that has just lost the billing job runs beside the one
+// that took it over.
 
-// unpricedReportMargin is how long after an hour ends it waits to be
-// reported. A row's ingested_at is the start of the transaction that wrote
-// it, so a request that starts before the hour ends can commit after it.
-// Five minutes is a judgment. An ingest transaction usually commits within
-// seconds, but one that takes longer than the margin (a large batch, or a
-// call waiting on a release's locks) lands in an hour already reported, and
-// its rows miss the webhook; Home's list still shows them. A longer margin
-// delays every report by as much.
+// unpricedReportMargin is how long to wait after an hour ends before
+// reporting it. An event's ingested_at is when its transaction started, so it
+// can appear after its hour ended. One that takes longer than this misses the
+// webhook, but the dashboard's list still shows it.
 const unpricedReportMargin = 5 * time.Minute
 
-// UnpricedReportStore keeps how far each account has reported
-// (PostgresStore implements it).
+// UnpricedReportStore keeps how far each account has been reported.
 type UnpricedReportStore interface {
-	// UnpricedReportsDue returns the end of the span to report, by
-	// unpricedReportTo, and, in the ctx's mode, each account with a flagged
-	// row that arrived before it and not yet reported.
+	// UnpricedReportsDue returns the time to report up to (unpricedReportTo),
+	// and the accounts with events before it not yet reported, in ctx's mode.
 	UnpricedReportsDue(ctx context.Context, now time.Time) (time.Time, []UnpricedReportDue, error)
-	// ClaimUnpricedReport moves the account's report mark from was (nil:
-	// none) to
-	// to and runs queue on the same transaction. It returns false, with
-	// nothing written, when another run moved the mark first.
+	// ClaimUnpricedReport moves the account's reported_to from was (nil:
+	// none) to to, and runs queue in the same transaction. It returns false,
+	// with nothing written, when another run moved it first.
 	ClaimUnpricedReport(ctx context.Context, tenantID string, was *time.Time, to time.Time, queue func(*sql.Tx) error) (bool, error)
 }
 
-// UnpricedReportDue is an account with usage to report. From is where its
-// span starts: its report mark, or, on its first report, the hour its first
-// such row arrived. ReportedTo is its report mark, nil before its first
-// report.
+// UnpricedReportDue is an account to report. From is where the report starts:
+// ReportedTo, or, for a first report, the hour its first event arrived.
 type UnpricedReportDue struct {
 	TenantID   string
 	From       time.Time
 	ReportedTo *time.Time
 }
 
-// unpricedReportTo is the end of the span a run reports: the last whole hour
-// that ended at least unpricedReportMargin ago, by the server's clock or the
-// database's, whichever is behind. ingested_at is the database's time, so a
-// server clock ahead of it must not move a report mark past rows still to
-// come.
+// unpricedReportTo returns the time to report up to: the last whole hour that
+// ended at least unpricedReportMargin ago. It uses the earlier of the
+// server's and the database's clocks. ingested_at is the database's time, so
+// a server clock ahead of it could skip events still to come.
 func unpricedReportTo(now, dbNow time.Time) time.Time {
 	if dbNow.Before(now) {
 		now = dbNow
@@ -69,13 +56,13 @@ func unpricedReportTo(now, dbNow time.Time) time.Time {
 	return now.Add(-unpricedReportMargin).Truncate(time.Hour)
 }
 
-// Enqueuer queues an outbound webhook event on the caller's tx. Implemented
-// by *webhook.OutboxStore.
+// Enqueuer queues an outbound webhook event in the caller's transaction.
+// *webhook.OutboxStore implements it.
 type Enqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
 
-// UnpricedReporter queues usage.unpriced.
+// UnpricedReporter sends usage.unpriced.
 type UnpricedReporter struct {
 	list   *Unpriced
 	store  UnpricedReportStore
@@ -83,14 +70,15 @@ type UnpricedReporter struct {
 	clock  clock.Clock
 }
 
-// NewUnpricedReporter reads lines with list and queues events on outbox.
+// NewUnpricedReporter returns a reporter that takes its lines from list and
+// queues events on outbox.
 func NewUnpricedReporter(list *Unpriced, store UnpricedReportStore, outbox Enqueuer, clk clock.Clock) *UnpricedReporter {
 	return &UnpricedReporter{list: list, store: store, outbox: outbox, clock: clk}
 }
 
-// ReportUnpricedUsage reports, in the ctx's mode, every hour that ended at
-// least unpricedReportMargin ago, and returns how many events it queued.
-// One account's failure does not stop the others.
+// ReportUnpricedUsage reports every account that is due, in ctx's mode, and
+// returns how many events it queued. One account's failure does not stop the
+// others.
 func (r *UnpricedReporter) ReportUnpricedUsage(ctx context.Context) (int, []error) {
 	to, due, err := r.store.UnpricedReportsDue(ctx, r.clock.Now(ctx))
 	if err != nil {
@@ -110,15 +98,15 @@ func (r *UnpricedReporter) ReportUnpricedUsage(ctx context.Context) (int, []erro
 	return queued, errs
 }
 
-// report claims d's span up to to and queues its event, when it has lines.
-// It returns whether it queued one.
+// report queues one account's event up to to. It returns false when there was
+// nothing to send.
 func (r *UnpricedReporter) report(ctx context.Context, d UnpricedReportDue, to time.Time) (bool, error) {
 	lines, err := r.list.lines(ctx, d.TenantID, UnpricedRange{Since: d.From, Before: to, ByArrival: true})
 	if err != nil {
 		return false, err
 	}
-	// With no lines left, all taken by a price now, the claim still moves
-	// the mark, so the next report does not read those rows again.
+	// With no lines, because a price now takes them all, still move the mark,
+	// so the next report does not read the same events.
 	var queue func(*sql.Tx) error
 	if len(lines) > 0 {
 		data := domain.UnpricedUsageWebhookData(domain.NewUnpricedUsageReport(d.From, to, lines))

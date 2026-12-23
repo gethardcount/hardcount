@@ -21,12 +21,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/logging"
 )
 
-// CustomerResolver looks up a customer by external ID.
+// CustomerResolver finds a customer by external ID.
 type CustomerResolver interface {
 	GetByExternalID(ctx context.Context, tenantID, externalID string) (domain.Customer, error)
 }
 
-// MeterResolver looks up a meter by the event_name its events send.
+// MeterResolver finds a meter by event name.
 type MeterResolver interface {
 	GetMeterByEventName(ctx context.Context, tenantID, eventName string) (domain.Meter, error)
 }
@@ -41,33 +41,26 @@ func NewHandler(svc *Service, customers CustomerResolver, meters MeterResolver) 
 	return &Handler{svc: svc, customers: customers, meters: meters}
 }
 
-// Routes serves /v1/usage-events. Each route's permission is in the API's
-// route table: sending events (single and batch) needs only usage:ingest, the
-// one permission an ingest key holds.
+// Routes returns the routes under /v1/usage-events. The API's route table
+// holds each one's permission.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/", h.ingest)
 	r.Post("/batch", h.batchIngest)
 	r.Get("/", h.list)
-	// Server-side aggregate that powers the /usage page's stat cards +
-	// "Usage by Meter" breakdown. Mounted as a sibling of GET / so chi
-	// picks the more-specific pattern; reuses parseListFilter so filter
-	// semantics match the list query exactly. See internal/usage/store.go
-	// (Aggregate type) for the response shape.
 	r.Get("/aggregate", h.aggregate)
 	return r
 }
 
-// APIEvent is the public API input — developers send external identifiers.
+// APIEvent is one event as a client sends it, naming the customer and the
+// meter by the client's own names.
 //
-// Quantity is kept raw so parseQuantity can answer every bad value with a 422
-// naming the field (a decode error would be a 400 for the whole body, and a
-// whole batch). The response side serializes it as a decimal string.
+// Quantity is kept raw, so a bad value is a 422 that names the field, not a
+// 400 for the whole body.
 //
-// Properties is not a field. It was the old name of Dimensions, removed
-// before 0.9.0, and is decoded only so an event that still sends it with a
-// key is refused: stored without its dimensions it would be priced by the
-// wrong rule, silently. A null or empty properties is taken as absent.
+// Properties is the old name of Dimensions. It is read only to refuse an
+// event that still uses it: stored without its labels, the event could be
+// billed at the wrong price. null and {} count as absent.
 type APIEvent struct {
 	ExternalCustomerID string           `json:"external_customer_id"`
 	EventName          string           `json:"event_name"`
@@ -78,10 +71,8 @@ type APIEvent struct {
 	Properties         json.RawMessage  `json:"properties,omitempty"`
 }
 
-// hasProperties reports whether an event sent a properties value that could
-// carry dimensions. null and {} carry none (null decodes to an empty map), so
-// they are taken as if absent: clients generated from the old spec may send
-// either for an unset field. Any other value is refused.
+// hasProperties reports whether raw holds anything but null or {}. A client
+// made from the old spec may send either for a field it does not use.
 func hasProperties(raw json.RawMessage) bool {
 	if len(raw) == 0 {
 		return false
@@ -90,10 +81,8 @@ func hasProperties(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &obj) != nil || len(obj) > 0
 }
 
-// parseQuantity reads the event's quantity the way the spec states it: a JSON
-// number, or a string holding one, and present (domain.ParseDecimal). The
-// scale and size limits are the service's (checkQuantity), so every ingest
-// path shares them.
+// parseQuantity reads the quantity: a JSON number, or a string that holds
+// one. It is required. checkQuantity checks its size.
 func parseQuantity(raw json.RawMessage) (decimal.Decimal, error) {
 	q, ok, err := domain.ParseDecimal("quantity", raw)
 	if err != nil {
@@ -105,16 +94,12 @@ func parseQuantity(raw json.RawMessage) (decimal.Decimal, error) {
 	return q, nil
 }
 
-// resolveCache memoizes the customer and meter lookups for the lifetime of
-// ONE request. Each lookup opens its own RLS transaction (BEGIN + three
-// set_config calls + the SELECT), so a 1000-event batch for one customer and
-// one meter paid 2000 of them — the dominant cost of batch ingest, and pure
-// waste, since a batch is overwhelmingly one customer's traffic.
+// resolveCache remembers the customers and meters found during one request.
+// Each lookup is a transaction of its own, and most batches are one
+// customer's, so a batch of 1,000 would repeat it 1,000 times.
 //
-// The scope is deliberately per-request and NOT a process-lifetime cache: a
-// longer-lived one would keep serving a customer deleted mid-flight or a meter
-// re-keyed by another operator, with no invalidation path. Within a single
-// request that staleness window does not exist.
+// Never keep one longer than a request: it would go on returning a customer
+// or meter that has since been deleted or changed.
 type resolveCache struct {
 	customers map[string]string // external customer id -> internal id
 	meters    map[string]string // event name -> meter id
@@ -127,8 +112,8 @@ func newResolveCache() *resolveCache {
 	}
 }
 
-// The four accessors are nil-safe so the single-event doors can pass nil and
-// take the uncached path without a branch at every call site.
+// These four methods do nothing on a nil cache, so a single event needs no
+// cache.
 func (c *resolveCache) customer(key string) (string, bool) {
 	if c == nil {
 		return "", false
@@ -159,13 +144,13 @@ func (c *resolveCache) putMeter(key, id string) {
 
 var longKeyMessage = fmt.Sprintf("idempotency_key is longer than %d characters", domain.MaxIdempotencyKeyLen)
 
-// missingKeyMessage is the 422 text for an event with no idempotency_key. It
-// names the fix, since a client that answers the 422 with a fresh key on every
-// attempt still double-counts.
+// missingKeyMessage refuses an event with no idempotency_key. It says to
+// reuse the key on a retry: a client that sent a new one each time would
+// still count the event twice.
 const missingKeyMessage = "idempotency_key is required — give each event its own key and send the same key when you retry that event"
 
-// resolve converts public API identifiers to internal IDs. cache may be nil
-// (single-event doors), in which case every lookup goes to the store.
+// resolve turns a client's event into an IngestInput: it checks the fields
+// and finds the customer and the meter. cache may be nil.
 func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, cache *resolveCache) (IngestInput, error) {
 	extCust := strings.TrimSpace(evt.ExternalCustomerID)
 	eventName := strings.TrimSpace(evt.EventName)
@@ -176,24 +161,22 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	if eventName == "" {
 		return IngestInput{}, errs.Required("event_name")
 	}
-	// Both go to a lookup, which fails on a NUL character on every retry.
+	// Postgres refuses a NUL character, so these lookups would fail on every
+	// retry.
 	if err := CheckNoNUL("external_customer_id", extCust); err != nil {
 		return IngestInput{}, err
 	}
 	if err := CheckNoNUL("event_name", eventName); err != nil {
 		return IngestInput{}, err
 	}
-	// Without a key Hardcount cannot tell a retry from new usage, so a client
-	// that missed the response and sent the event again would be billed
-	// twice. Checked before the lookups so a keyless event never costs a
-	// store round trip or turns into a 503. The key is stored as sent, not
-	// trimmed, so existing keys keep their meaning. LiteLLM does not come
-	// through here: it builds its own keys (litellm/mapper.go).
+	// Require a key. Without one, a client that missed the answer and sent
+	// the event again would be billed twice. Check before the lookups, which
+	// can fail for other reasons. Keep the key as sent, not trimmed: an event
+	// already stored must keep matching. checkInput checks its length and
+	// characters.
 	if strings.TrimSpace(evt.IdempotencyKey) == "" {
 		return IngestInput{}, errs.Invalid("idempotency_key", missingKeyMessage)
 	}
-	// Its length and characters are checkEvent's, which every door's events
-	// pass.
 
 	if hasProperties(evt.Properties) {
 		return IngestInput{}, errs.Invalid("properties", "properties was renamed dimensions; send the event's dimensions as dimensions")
@@ -203,18 +186,14 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		return IngestInput{}, err
 	}
 
-	// A miss is cached only on success: caching the "not found" verdict would
-	// turn one bad index in a batch into a repeated failure for every later
-	// event naming the same customer, which is the same answer but a slower
-	// and less obvious one to debug.
 	custID, ok := cache.customer(extCust)
 	if !ok {
 		cust, err := h.customers.GetByExternalID(ctx, tenantID, extCust)
 		if err != nil {
-			// Both lookup stores return errs.ErrNotFound only on
-			// sql.ErrNoRows. Any other error means the store gave no answer,
-			// and calling that "not found" tells the client to stop retrying
-			// usage that was never recorded.
+			// Only errs.ErrNotFound means there is no such customer. Any
+			// other error means the database did not answer, and "not found"
+			// would tell the client to stop retrying usage that was never
+			// stored.
 			if !errors.Is(err, errs.ErrNotFound) {
 				return IngestInput{}, storeUnavailable("customer lookup", err)
 			}
@@ -246,10 +225,8 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	}
 
 	if evt.Timestamp != nil {
-		// A caller that sends a timestamp means it. Silently discarding a
-		// malformed/non-string value and falling back to wall-clock now
-		// back-dates or future-dates usage into the wrong billing period —
-		// reject it instead, as getSummary does.
+		// Refuse a timestamp that cannot be read. Using the current time
+		// instead could bill the event in the wrong period.
 		var ts any
 		if err := json.Unmarshal(*evt.Timestamp, &ts); err != nil {
 			return IngestInput{}, errs.Invalid("timestamp", "must be an RFC3339 string, e.g. 2026-05-31T12:00:00Z")
@@ -291,35 +268,24 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusCreated, event)
 }
 
-// ingestUnavailableMessage is the 503's whole message: it names no cause.
-// Usually nothing was written: resolve and the open-period read run before any
-// write, and a failed write rolls back whole. A commit whose answer was lost may have written the
-// events, so the message promises only what always holds: a retry with the same
-// keys records each event once.
+// ingestUnavailableMessage is the message of the 503. Usually nothing was
+// written, but a commit whose answer was lost may have stored the events. So
+// it promises only that a retry with the same keys stores each event once.
 const ingestUnavailableMessage = "usage store temporarily unavailable — retry the request with the same idempotency keys; each event is recorded once"
 
-// storeUnavailable is err, from step, as a refusal no event caused: a customer
-// or meter lookup, the open-period read (open_period.go), or the
-// write (storeFailure) that the store could not answer (failover, a lost pool,
-// a cancelled request). respond.FromError answers it 503 ingest_unavailable
-// with Retry-After and ingestUnavailableMessage, and logs err, which never
-// reaches the body: a response carries no internal error.
+// storeUnavailable wraps a database error from step into a 503
+// ingest_unavailable with Retry-After. err is logged and never sent to the
+// client.
 func storeUnavailable(step string, err error) error {
 	return errs.Unavailable("ingest_unavailable", ingestUnavailableMessage, fmt.Errorf("%s: %w", step, err))
 }
 
-// respondIngestError translates ingest failures, treating an idempotency
-// replay as SUCCESS: 200 + the ORIGINAL event + Idempotent-Replayed
-// header (Stripe idempotency shape, and the same header the API-wide
-// Idempotency-Key middleware sets). So a client that delivers at least once
-// reads its resend as the success it is, as the LiteLLM door answers it.
-// Falls back to the plain error mapping if the original row can't be
-// read.
+// respondIngestError answers a failed ingest. An event already stored under
+// its key is a success: 200 with the stored event and the Idempotent-Replayed
+// header, so a client that sends an event again sees that it arrived.
 func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, tenantID, idempotencyKey string, err error) {
 	if errors.Is(err, errDuplicateKey) && idempotencyKey != "" {
 		if original, gerr := h.svc.GetByIdempotencyKey(r.Context(), tenantID, idempotencyKey); gerr == nil {
-			// A replay MUTATES NOTHING — it hands back the row the original
-			// request already wrote.
 			w.Header().Set("Idempotent-Replayed", "true")
 			respond.JSON(w, r, http.StatusOK, original)
 			return
@@ -328,15 +294,10 @@ func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, ten
 	respond.FromError(w, r, err, "usage_event")
 }
 
-// parseListFilter pulls the shared list/aggregate query params off the
-// request URL. Both handlers honour customer_id / meter_id / from / to;
-// the list handler additionally reads limit + offset (respond.ParsePage),
-// which Aggregate does not take (the whole point of the aggregate endpoint
-// is the unbounded total). Empty values are treated as absent so the frontend can build
-// URLs unconditionally. from / to go through timefilter.ParseRange, the
-// parser the CSV export uses: RFC 3339 or YYYY-MM-DD, anything else is an
-// error the caller answers with 422. Dropping a value it could not read
-// returned all-time totals as if they were filtered.
+// parseListFilter reads the filters the list and the totals share:
+// customer_id, meter_id, from and to. An empty value counts as absent. A date
+// it cannot read is an error: ignoring it would show all-time totals as if
+// they were filtered.
 func parseListFilter(r *http.Request) (ListFilter, error) {
 	q := r.URL.Query()
 	filter := ListFilter{
@@ -370,10 +331,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	filter.Limit, filter.Offset = page.Limit, page.Offset
 	dims, err := parseDimensionsParam(r.URL.Query().Get("dimensions"))
 	if err != nil {
-		// Unlike the other list params, a malformed dimension filter is a
-		// hard 422, not treated-as-absent — silently dropping it would
-		// render UNfiltered data as filtered (the exact bug this param's
-		// server side shipped with).
+		// Refuse a filter that cannot be read. Ignoring it would show
+		// unfiltered events as filtered.
 		respond.Validation(w, r, err.Error())
 		return
 	}
@@ -391,11 +350,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	respond.List(w, r, events, total)
 }
 
-// aggregate returns server-side totals + per-meter breakdown for the
-// current filter. Mirrors the list handler's filter parsing exactly so
-// the dashboard's stat cards reflect the same scope as the events table.
-// It is not a list and takes no limit or offset: Aggregate.TotalEvents is the
-// authoritative count, and ByMeter is the full filtered breakdown.
+// aggregate answers GET /v1/usage-events/aggregate: totals over every event
+// the list's filters match, not one page of them.
 func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 	filter, err := parseListFilter(r)
 	if err != nil {
@@ -404,15 +360,12 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 	}
 	dims, err := parseDimensionsParam(r.URL.Query().Get("dimensions"))
 	if err != nil {
-		// Hard 422 — same rationale as list: a dropped filter shows
-		// unfiltered totals as filtered.
 		respond.Validation(w, r, err.Error())
 		return
 	}
 	filter.Dimensions = dims
-	// tz buckets the per-meter daily series by calendar day (the tenant's
-	// timezone on the dashboard). Unknown names are refused, not ignored,
-	// so a typo never silently re-buckets the chart to UTC.
+	// tz is the time zone whose days the daily series uses. Refuse an unknown
+	// name, or a typo would quietly show UTC days.
 	if tz := r.URL.Query().Get("tz"); tz != "" {
 		loc, err := time.LoadLocation(tz)
 		if err != nil || tz == "Local" {
@@ -431,31 +384,23 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, agg)
 }
 
-// batchIngest is all or nothing: every event is checked, then the whole
-// batch commits in one transaction (Service.BatchIngest). That does not
-// make a resend safe on its own: a batch that committed and lost its
-// response is written again unless its events carry keys, so resolve
-// requires a key on every event. Replays of
-// already-ingested keys are SUCCESS (counted in "deduplicated"), not
-// error rows — an at-least-once delivery pipeline retrying a committed
-// batch must not trip its alerting on HTTP 206 + 1000 'duplicate key'
-// strings (and the LiteLLM door already treats dupes as success; two
-// front doors, one contract).
+// batchIngest stores a batch of events, all or none (Service.BatchIngest). A
+// batch that was stored but lost its answer is safe to send again, because
+// every event has a key: the events are counted as deduplicated, which is a
+// success.
 func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
 	var raws []json.RawMessage
 	if err := respond.DecodeBody(r, &raws); err != nil {
-		// The router caps request bodies via MaxBytesReader; a too-big
-		// batch must read as "split your batch" (413), not as malformed
-		// JSON (400) — the byte cap fires mid-array on valid JSON.
+		// The body is over the size limit, not malformed: tell the client to
+		// send smaller batches.
 		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			respond.Error(w, r, http.StatusRequestEntityTooLarge, "batch_too_large",
 				fmt.Sprintf("request body exceeds %d bytes — send smaller batches", maxErr.Limit))
 			return
 		}
-		// A body that is not one whole JSON value, such as a key sent twice or
-		// invalid UTF-8 in any event, is answered as any body is.
+		// Not valid JSON, such as a key sent twice or invalid UTF-8.
 		if be, ok := errors.AsType[*respond.BodyError](err); ok && be.Malformed {
 			respond.WriteBodyError(w, r, err)
 			return
@@ -472,9 +417,9 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "maximum 1000 events per batch")
 		return
 	}
-	// Each event follows the one body rule. An unknown key is that event's
-	// failure, named in errors[] with its index like every other; a value
-	// of the wrong JSON type is a 400 for the body, as before.
+	// Decode the events one by one, so an unknown field is reported with its
+	// event's index in errors[]. A value of the wrong JSON type refuses the
+	// whole body.
 	events := make([]APIEvent, len(raws))
 	keyErrs := make([]error, len(raws))
 	for i, raw := range raws {
@@ -488,15 +433,10 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Resolve-stage failures (missing fields, unknown customer/meter,
-	// malformed timestamp — the common 422 class) are collected for EVERY
-	// failing index, same as the ingest stage below: a bare first-error
-	// made 500-event batches undebuggable, and the spec promises one
-	// errors[] naming every failing index for the batch 422.
+	// Collect the errors of every event, not only the first, so the client
+	// can fix them all at once.
 	var inputs []IngestInput
 	var resolveErrs []string
-	// One cache for the whole batch — see resolveCache. A batch naming one
-	// customer and one meter now costs two lookups instead of 2N.
 	cache := newResolveCache()
 	for i, evt := range events {
 		if keyErrs[i] != nil {
@@ -505,9 +445,9 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		input, err := h.resolve(r.Context(), tenantID, evt, cache)
 		if err != nil {
-			// A store that cannot answer is not a verdict on this event, so
-			// it must not join errors[] as one. Refuse the whole batch now:
-			// the remaining events would each wait on the same failing store.
+			// The database did not answer. That is not this event's fault, so
+			// refuse the whole batch with a 503, and stop: the other events
+			// would wait on it too.
 			if errors.Is(err, errs.ErrUnavailable) {
 				respond.FromError(w, r, err, "usage_event")
 				return
@@ -525,10 +465,7 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	res, ingestErrs := h.svc.BatchIngest(r.Context(), tenantID, inputs)
 
 	if len(ingestErrs) > 0 {
-		// A store that gave no answer refuses the batch for retry, before
-		// anything is written or on a transaction that rolls back whole;
-		// only a commit whose answer was lost may have written it, and the
-		// events' keys keep a retry from recording it twice.
+		// The same for the write: a 503, and the keys make a retry safe.
 		for _, e := range ingestErrs {
 			if errors.Is(e, errs.ErrUnavailable) {
 				respond.FromError(w, r, e, "usage_event")
@@ -552,9 +489,9 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// BatchResponse is the batch 201. The counts by billing_status count written
-// rows answered with each status (open_period.go); results holds each event's
-// result at its index in the request.
+// BatchResponse is the 201 of a batch. Results has one entry for each event,
+// in the order sent. UnbilledCounts counts the stored events that no invoice
+// will bill as things stand (open_period.go).
 type BatchResponse struct {
 	Ingested     int `json:"ingested"`
 	Deduplicated int `json:"deduplicated"`
@@ -563,29 +500,22 @@ type BatchResponse struct {
 	Results []BatchEventResult `json:"results"`
 }
 
-// respondBatchRejected writes the batch 422 the spec documents: every
-// failing event in one errors[] array ("event[i]: reason"), and ingested: 0
-// to say the batch wrote nothing. The resolve stage and the ingest stage both
-// answer with it, and each lists every event it refused, not only the first.
+// respondBatchRejected answers 422 for a batch that was not stored, with
+// every refused event in errors[] ("event[i]: reason").
 func respondBatchRejected(w http.ResponseWriter, r *http.Request, errStrings []string, total int) {
 	respond.ErrorWith(w, r, http.StatusUnprocessableEntity, "batch_rejected",
 		"batch rejected — nothing was ingested; fix the listed events and retry the whole batch",
 		map[string]any{"errors": errStrings, "ingested": 0, "total": total})
 }
 
-// ParseDimensionsParam parses the `dimensions` query value ("k=v,k2=v2")
-// the same way the list and aggregate endpoints do. Exported for the CSV
-// export, which takes the same filter.
+// ParseDimensionsParam is parseDimensionsParam for the CSV export, which
+// takes the same filter.
 func ParseDimensionsParam(raw string) (map[string]any, error) { return parseDimensionsParam(raw) }
 
-// parseDimensionsParam parses the `dimensions` query param: comma-
-// separated key=value pairs ("model=gpt-4o,token_type=input"). Values
-// that parse as JSON booleans or numbers are typed accordingly
-// ("cached=true" matches the JSONB boolean true, "attempt=2" the number
-// 2) — matching how ingest stored them; everything else matches as a
-// string. Malformed pairs are an ERROR, never treated-as-absent: the
-// callers 422 so a broken filter can't render unfiltered data as
-// filtered.
+// parseDimensionsParam reads the dimensions filter: key=value pairs separated
+// by commas, such as "model=gpt-4o,token_type=input". A value that is a JSON
+// number or boolean is read as one, because events store them so. A pair it
+// cannot read is an error, never ignored.
 func parseDimensionsParam(raw string) (map[string]any, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

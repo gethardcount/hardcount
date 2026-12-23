@@ -13,19 +13,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// CustomerLookup is the narrow surface CustomerUsageService needs from
-// customer.Store. Returns errs.ErrNotFound for cross-tenant IDs (RLS hides
-// the row); the handler propagates that as 404 customer_not_found.
+// CustomerLookup reads a customer. It returns errs.ErrNotFound for another
+// tenant's customer too.
 type CustomerLookup interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// SubscriptionLister reads a customer's subscriptions: the active one (found
-// is false when they have none), and those a window's usage is rated on.
+// SubscriptionLister reads a customer's subscriptions.
 type SubscriptionLister interface {
+	// ActiveByCustomer returns the active subscription, or false when there is
+	// none.
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
-	// ListCustomerRecordsInWindow is the active subscription and every other
-	// one whose plan covered part of [from, to).
+	// ListCustomerRecordsInWindow returns the subscriptions whose plan
+	// covered part of [from, to), and the active one.
 	ListCustomerRecordsInWindow(ctx context.Context, tenantID, customerID string, from, to time.Time) ([]domain.Subscription, error)
 }
 
@@ -35,21 +35,19 @@ type PricingReader interface {
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
 }
 
-// UsageRater prices a subscription's usage the way billing does (ADR-130
-// §10). Implemented by *billing.Engine, wired in wire.go: the rater lives
-// in billing, so the customer page prices usage the way the invoice does.
+// UsageRater prices a subscription's usage as billing does, so this page and
+// the invoice agree. *billing.Engine implements it.
 type UsageRater interface {
-	// RateCurrentPeriod is the subscription's current period as its close
-	// would bill it now.
+	// RateCurrentPeriod prices the current period as an invoice built now
+	// would.
 	RateCurrentPeriod(ctx context.Context, sub domain.Subscription) (domain.RatedSubscription, error)
-	// RateWindow is an estimate over [from, to), each window priced at the
-	// pin it has in the subscription's current period.
+	// RateWindow estimates [from, to), using the prices of the subscription's
+	// current period.
 	RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error)
 }
 
-// CustomerUsageService composes the per-domain reads behind GET
-// /v1/customers/{id}/usage: customer existence, subscription set, period
-// resolution, the rater's buckets, totals and warnings.
+// CustomerUsageService answers GET /v1/customers/{id}/usage: a customer's
+// usage and what it costs over a period.
 type CustomerUsageService struct {
 	usage         *Service
 	customers     CustomerLookup
@@ -58,8 +56,7 @@ type CustomerUsageService struct {
 	rater         UsageRater
 }
 
-// NewCustomerUsageService wires the read-side composition. Every
-// collaborator is required, the rater through SetRater.
+// NewCustomerUsageService needs every argument. Call SetRater before serving.
 func NewCustomerUsageService(
 	usageSvc *Service,
 	customers CustomerLookup,
@@ -77,21 +74,20 @@ func NewCustomerUsageService(
 	}
 }
 
-// SetRater wires the billing rater. The engine is built after this service,
-// so it is set after construction.
+// SetRater sets the rater. It is a setter because the billing engine is built
+// later.
 func (s *CustomerUsageService) SetRater(r UsageRater) { s.rater = r }
 
-// CustomerUsagePeriod is the input window. Both From and To zero → default
-// to the customer's current billing cycle. Partial bounds (one zero, one
-// non-zero) are rejected with a 422 by resolvePeriod.
+// CustomerUsagePeriod is the period asked for. With both zero, it is the
+// customer's current billing period. With only one zero, it is refused with a
+// 422.
 type CustomerUsagePeriod struct {
 	From time.Time
 	To   time.Time
 }
 
-// CustomerUsageResult is the response shape for GET /v1/customers/{id}/usage.
-// Snake-case JSON keys, struct-tag enforced. Slices default to non-nil so
-// the wire emits "[]" not "null" — clients can iterate without null guards.
+// CustomerUsageResult is the answer to GET /v1/customers/{id}/usage. Its
+// lists are never null.
 type CustomerUsageResult struct {
 	CustomerID    string                      `json:"customer_id"`
 	Period        CustomerUsagePeriodOut      `json:"period"`
@@ -99,31 +95,23 @@ type CustomerUsageResult struct {
 	Meters        []CustomerUsageMeter        `json:"meters"`
 	Totals        []CustomerUsageTotal        `json:"totals"`
 	Warnings      []string                    `json:"warnings"`
-	// Buckets is the daily-grain time series powering the customer-usage
-	// chart. One entry per UTC day in [period.from, period.to), missing
-	// days zero-filled so chart consumers don't have to gap-fill. With no
-	// explicit window, a meter's quantities are read over its own
-	// subscription's current period, the window its totals cover. Each
-	// bucket carries per-meter quantities — the frontend stacks them or
-	// flattens depending on the meter cardinality. Bucket quantities are raw
-	// SUM(quantity) per meter and include usage no price matched, so they
-	// need not add up to Meters[] totals, which leave the no_price row out.
+	// Buckets has one entry for each UTC day of the period, days without
+	// usage included. The quantities include usage no price bills, so they
+	// can add up to more than the totals in Meters.
 	Buckets []CustomerUsageBucket `json:"buckets"`
 }
 
-// CustomerUsagePeriodOut tells the client which window the response covers
-// and whether the server inferred it from the current cycle or honored an
-// explicit ?from=&to=.
+// CustomerUsagePeriodOut is the period the answer covers. Source says whether
+// the request named it ("explicit") or it is the current billing period
+// ("current_billing_cycle").
 type CustomerUsagePeriodOut struct {
 	From   time.Time `json:"from"`
 	To     time.Time `json:"to"`
 	Source string    `json:"source"`
 }
 
-// CustomerUsageSubscription summarises one of the customer's subscriptions
-// that overlapped the queried window. Plan info is denormalised so the
-// dashboard renders "Plan: AI API Pro · cycle Apr 1 → May 1" without a
-// follow-up call.
+// CustomerUsageSubscription is one of the subscriptions the usage was priced
+// on, with its plan's name and currency.
 type CustomerUsageSubscription struct {
 	ID                 string    `json:"id"`
 	PlanID             string    `json:"plan_id"`
@@ -133,10 +121,8 @@ type CustomerUsageSubscription struct {
 	CurrentPeriodEnd   time.Time `json:"current_period_end"`
 }
 
-// CustomerUsageMeter is one meter the customer's plans price, with its
-// rolled-up usage and cost over the queried window. Prices carries one row
-// per price that took usage, with its plan: two plans can price one meter
-// differently (ADR-130 §10).
+// CustomerUsageMeter is the usage and cost of one meter over the period.
+// Prices has one row for each plan and price that took usage.
 type CustomerUsageMeter struct {
 	MeterID          string               `json:"meter_id"`
 	EventName        string               `json:"event_name"`
@@ -148,62 +134,49 @@ type CustomerUsageMeter struct {
 	Prices           []CustomerUsagePrice `json:"prices"`
 }
 
-// CustomerUsagePrice is the usage one plan price took over the window, and
-// what it bills. DimensionMatch is the events the price takes; a catch-all
-// price has none.
+// CustomerUsagePrice is the usage one price took and what it costs.
+// DimensionMatch is the labels an event needs for this price; a price that
+// takes every event has none.
 type CustomerUsagePrice struct {
 	PriceID        string            `json:"price_id,omitempty"`
 	PlanID         string            `json:"plan_id"`
 	DimensionMatch map[string]string `json:"dimension_match,omitempty"`
 	Quantity       decimal.Decimal   `json:"quantity"`
 	AmountCents    int64             `json:"amount_cents"`
-	// UnitAmountDecimal is the per-unit price to display (decimal cents): the
-	// price's rate, the same value the invoice line shows (ADR-054), or the
-	// effective amount÷qty when its windows were priced at different rates.
+	// UnitAmountDecimal is the price per unit to show, in cents: the rate on
+	// the invoice line, or amount ÷ quantity when the rate changed during the
+	// period.
 	UnitAmountDecimal *string `json:"unit_amount_decimal,omitempty"`
-	// NoPrice marks the usage no price of the plan took: billing bills
-	// nothing for it. Surfaced as a row so a mislabeled dimension value (the
-	// most likely integration error on a matrix-priced meter) is visible to
-	// the operator. Excluded from the meter's totals (they mirror the
-	// invoice) and from the public cost dashboard.
+	// NoPrice marks usage that no price of the plan takes, so nothing bills
+	// it. It is shown so the seller can find a mislabeled event, and it is
+	// left out of the meter's totals.
 	NoPrice bool `json:"no_price,omitempty"`
 }
 
-// CustomerUsageTotal is one currency's roll-up across all meters. We
-// always emit a list (one entry per distinct currency) even when there's
-// only one currency — consistent shape lets clients read totals[0] without
-// branching, and lines up with /v1/* "always lists" convention.
+// CustomerUsageTotal is the cost of all meters in one currency.
 type CustomerUsageTotal struct {
 	Currency    string `json:"currency"`
 	AmountCents int64  `json:"amount_cents"`
 }
 
-// CustomerUsageBucket is one UTC-day cell of the time-series. PerMeter
-// is keyed by meter_id with the day's total quantity (decimal so the
-// NUMERIC(38,12) storage precision round-trips). Days with no events
-// are still included with PerMeter empty / zeroed so the chart renders
-// continuous time without client-side gap-filling.
+// CustomerUsageBucket is one UTC day's quantity for each meter, by meter ID.
+// A day without usage has an empty PerMeter.
 type CustomerUsageBucket struct {
 	BucketStart time.Time                  `json:"bucket_start"`
 	PerMeter    map[string]decimal.Decimal `json:"per_meter"`
 }
 
-// Get composes the customer-usage view (ADR-130 §10). Order:
-//  1. Customer existence (RLS makes cross-tenant IDs return ErrNotFound).
-//  2. The customer's active subscription.
-//  3. Period resolution (its current cycle, or explicit ?from=&to=
-//     validated for partial bounds, ordering, 1-year cap).
-//  4. The subscriptions through billing's rater:
-//     - with no window, the active one's current period as its close
-//     would bill it now (its windows);
-//     - with an explicit window, an estimate of every subscription whose
-//     plan covered part of it, an ended one included, each at its
-//     latest period's prices. A subscription's windows start where its
-//     plan started, at or after the end of the one before, so no event
-//     is rated twice; except in time an earlier release left on two
-//     subscriptions, whose rows migration 00311 keeps.
-//  5. Per-currency totals roll-up, warnings collection, subscription
-//     summaries, and each meter's daily buckets over the period.
+// Get returns the customer's usage and what it costs, priced by billing's
+// rater.
+//
+// With no period, it is the active subscription's current period, as an
+// invoice built now would bill it. With one, it is an estimate over every
+// subscription whose plan covered part of it, ended ones included, each at
+// the prices of its latest period.
+//
+// Each event is priced on one subscription, because a plan starts at or after
+// the end of the one before. Records from an old release that overlap
+// (migration 00311 keeps them) are the exception.
 func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID string, period CustomerUsagePeriod) (CustomerUsageResult, error) {
 	customerID = strings.TrimSpace(customerID)
 	if customerID == "" {
@@ -245,8 +218,7 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		rows         []domain.RatedUsage
 		meterIDs     []string
 		subSummaries = []CustomerUsageSubscription{}
-		// rowPlans are the plans the rated rows name: each subscription's
-		// plan.
+		// rowPlans holds the plans the priced rows name, by ID.
 		rowPlans = map[string]domain.Plan{}
 	)
 	for _, sub := range subs {
@@ -283,10 +255,8 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 		return CustomerUsageResult{}, err
 	}
 
-	// Daily time series for the chart. Cheap relative to the rating reads —
-	// single SQL pass with date_trunc + sum. On store error we degrade to an
-	// empty buckets slice rather than failing the whole response: the chart
-	// vanishes, the rest stays.
+	// Read the daily quantities for the chart. If that fails, answer without
+	// them and add a warning: the rest is still right.
 	buckets := []CustomerUsageBucket{}
 	if len(meterIDs) > 0 {
 		dailyRows, err := s.usage.AggregateDailyBuckets(ctx, tenantID, customerID, meterIDs, from, to)
@@ -308,22 +278,15 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 	}, nil
 }
 
-// composeDailyBuckets fills missing UTC-day buckets in [from, to) with
-// empty PerMeter maps so the chart consumer gets continuous time.
-// Bucket boundaries are date_trunc('day', from) inclusive through
-// date_trunc('day', to) exclusive — same alignment the SQL produces.
-//
-// Non-empty buckets are sorted by date by virtue of the gap-fill walk;
-// per-meter map insertion is order-irrelevant (frontend keys by id).
+// composeDailyBuckets returns one bucket for each UTC day that [from, to)
+// touches, in order. A day with no rows gets an empty one.
 func composeDailyBuckets(rows []DailyBucketRow, from, to time.Time) []CustomerUsageBucket {
-	// Index rows by truncated UTC day for O(1) lookup during the walk.
 	byDay := make(map[time.Time][]DailyBucketRow, len(rows))
 	for _, r := range rows {
 		day := r.BucketStart.UTC().Truncate(24 * time.Hour)
 		byDay[day] = append(byDay[day], r)
 	}
 
-	// Walk inclusive-from through exclusive-to one day at a time.
 	start := from.UTC().Truncate(24 * time.Hour)
 	end := to.UTC().Truncate(24 * time.Hour)
 	if !to.UTC().Equal(end) {
@@ -341,11 +304,9 @@ func composeDailyBuckets(rows []DailyBucketRow, from, to time.Time) []CustomerUs
 	return out
 }
 
-// resolvePeriod decides the [from, to) window to query. Default is the
-// active subscription's current cycle. Explicit ?from=&to= must have
-// from < to and span at most one calendar year (to ≤ from + 1y).
-//
-// Returns a DomainError so the handler maps to 422 with the right code.
+// resolvePeriod returns the period to read: the one asked for, or the
+// subscription's current one. A period asked for must have both ends, from
+// before to, and span at most a year.
 func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.Time, time.Time, string, error) {
 	hasFrom := !period.From.IsZero()
 	hasTo := !period.To.IsZero()
@@ -358,10 +319,8 @@ func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.T
 		if !period.From.Before(period.To) {
 			return time.Time{}, time.Time{}, "", errs.Invalid("period", "from must be strictly before to")
 		}
-		// Explicit windows are capped at one CALENDAR year (from + 1y), so
-		// the LATERAL JOIN cost stays bounded — see
-		// docs/dev/design/customer-usage.md. Calendar, not 365×24h: a leap
-		// year (2028-01-01..2028-12-31) is one year and must be accepted.
+		// Limit the period to one calendar year, so the read stays bounded.
+		// Not 365 days: a leap year must be accepted.
 		if period.To.After(period.From.AddDate(1, 0, 0)) {
 			return time.Time{}, time.Time{}, "", errs.Invalid("period", "window must be ≤ 1 year")
 		}
@@ -377,13 +336,15 @@ func resolvePeriod(period CustomerUsagePeriod, sub *domain.Subscription) (time.T
 	return *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd, "current_billing_cycle", nil
 }
 
-// composeMeters groups the rated rows by meter, in meterIDs order, one row
-// per (plan, price) with the windows of a price added together. A meter
-// whose rows are on plans of two currencies is one entry per currency, in
-// the order they come: amounts of two currencies are never added. A bucket
-// below zero counts as 0, as on the invoice, with a warning; usage no price
-// took is a no_price row outside the totals, with a warning. plans holds
-// every plan a row names.
+// composeMeters adds the priced rows up into one entry for each meter, in
+// meterIDs order, with one row for each plan and price. plans holds every
+// plan a row names.
+//   - A meter priced in two currencies gets one entry for each. Two
+//     currencies are never added.
+//   - A quantity below zero counts as 0, as on the invoice, and adds a
+//     warning.
+//   - Usage no price takes is a no_price row outside the totals, and adds a
+//     warning.
 func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID string, meterIDs []string, rows []domain.RatedUsage, plans map[string]domain.Plan) ([]CustomerUsageMeter, []string, error) {
 	var warnings []string
 	byMeter := map[string][]domain.RatedUsage{}
@@ -466,9 +427,8 @@ func (s *CustomerUsageService) composeMeters(ctx context.Context, tenantID strin
 	return out, warnings, nil
 }
 
-// unitAmountOf is the display rate of one price row: the price's rate when
-// every window of it was priced at the same one, else the effective amount
-// over the quantity.
+// unitAmountOf is the price per unit to show for one price: its rate, or
+// amount ÷ quantity when the rate changed during the period.
 func unitAmountOf(rows []domain.RatedUsage, planID, priceID string, amount int64, qty decimal.Decimal) string {
 	var rate *decimal.Decimal
 	for _, r := range rows {
@@ -490,7 +450,6 @@ func unitAmountOf(rows []domain.RatedUsage, planID, priceID string, amount int64
 	return rate.String()
 }
 
-// summaryOf is the response's entry for sub on plan.
 func summaryOf(sub domain.Subscription, plan domain.Plan) CustomerUsageSubscription {
 	out := CustomerUsageSubscription{ID: sub.ID, PlanID: plan.ID, PlanName: plan.Name, Currency: plan.Currency}
 	if sub.CurrentBillingPeriodStart != nil {
@@ -502,10 +461,8 @@ func summaryOf(sub domain.Subscription, plan domain.Plan) CustomerUsageSubscript
 	return out
 }
 
-// computeTotals groups each meter's amount by its currency, the plan's,
-// and emits one bucket per distinct currency. Order is insertion-stable
-// (first currency seen wins position 0) so the response is deterministic
-// across calls.
+// computeTotals adds the meters up by currency, in the order the currencies
+// first appear.
 func computeTotals(meters []CustomerUsageMeter) ([]CustomerUsageTotal, error) {
 	bucket := map[string]int64{}
 	var order []string
