@@ -16,34 +16,30 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// The plan price store. Its rules are recorded in
-// docs/adr/130-usage-prices-belong-to-the-plan.md.
+// This file stores plan prices
+// (docs/adr/130-usage-prices-belong-to-the-plan.md).
 //
-// A price is a plan_prices row, its identity, and a list of versions, its
-// content over time. Which version prices a billing period depends on
-// whether the plan has been used.
+// A price is a plan_prices row, which says what it prices, and a list of
+// versions, which say what it costs over time. A version's valid_from is when
+// it takes effect. How a write adds one depends on whether the plan is used
+// (planUsedSQL):
+//   - Never used: the write applies at once. It replaces the price's versions
+//     with one from the beginning of time ('-infinity').
+//   - Used: the write adds a version that takes effect when it is written,
+//     after every other version of the plan (nextVersionInstantTx).
 //
-//   - On a plan no subscription has used, a write applies at once: the price
-//     keeps one version, from the beginning of time ('-infinity'), and the
-//     write replaces every earlier version. A used plan never becomes
-//     never-used again: nothing deletes a subscription or a billing
-//     interval, or moves one to another plan.
-//   - On a used plan, a write appends a version that takes effect when it
-//     commits: valid_from is clock_timestamp() read after the plan lock, and
-//     at least 1 microsecond after the plan's latest valid_from, so versions
-//     on a plan take effect in the order their writes commit.
+// A used plan never becomes unused: nothing deletes a subscription or a
+// billing interval, or moves one to another plan.
 //
-// A plan is priced at its pin of the period: the period start, or the first
-// instant in the period the subscription joined the plan. A version is in
-// force at the pin when valid_from <= pin, and the latest such version wins. A
-// price whose winning version is a removal takes no part.
+// A billing period is priced at its pin: the period's start, or when the
+// subscription joined the plan if that is later. The version in force is the
+// latest one with valid_from <= pin. So a new version counts from the
+// subscriber's next period. If that version is a removal, the price is not
+// billed.
 //
-// A from_now version, written with "from now", also counts inside
-// the period, from its valid_from. It splits its meter's windows into parts,
-// and a part is priced by the versions in force at its start: valid_from <=
-// pin, or from_now and valid_from <= the part's start (the part rule,
-// domain.PricesFromPin.PricesAt). PlanPricesFrom and PricesFromPins read
-// what the rule needs in one snapshot.
+// A version written "from now" (from_now) also counts inside the period, from
+// its valid_from on. It splits the period into parts, and each part uses the
+// versions in force at its start (domain.PricesFromPin.PricesAt).
 
 // latestVersion is a price's latest version: its content from now on.
 const latestVersion = `
@@ -65,7 +61,7 @@ type priceRow struct {
 }
 
 // scanPriceRow scans a price and one of its versions (priceIdentityColumns,
-// then versionColumns), then any extra columns into extra.
+// then versionColumns), and then extra.
 func scanPriceRow(row rowScanner, extra ...any) (priceRow, error) {
 	var (
 		r         priceRow
@@ -89,8 +85,8 @@ func scanPriceRow(row rowScanner, extra ...any) (priceRow, error) {
 	if r.price.DimensionMatch == nil {
 		r.price.DimensionMatch = map[string]string{}
 	}
-	// A price is written with its first version on one transaction, so a
-	// price with none is not one any reader may bill.
+	// A price and its first version are written together, so one without a
+	// version should not exist. Treat it as removed, so it is never billed.
 	r.versionID = versionID.String
 	r.price.VersionID = versionID.String
 	r.removed = !versionID.Valid || removed.Bool
@@ -115,11 +111,9 @@ func scanPriceRows(rows *sql.Rows) ([]priceRow, error) {
 	return out, rows.Err()
 }
 
-// PlanPricesFrom returns the plan's prices over a span from its pin to
-// until, from one snapshot (domain.PricesFromPin): the prices in force at
-// the pin, in claim order, and each from_now version with pin < valid_from
-// < until, in valid_from order. With until at or before the pin, it is the
-// prices at the pin alone.
+// PlanPricesFrom returns the plan's prices from pin to until, read in one
+// statement: the prices in force at pin, most labels first, and each from_now
+// version with pin < valid_from < until, in time order.
 func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -133,11 +127,12 @@ func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID str
 	return r[0], nil
 }
 
-// LatestFromNow returns the valid_from of the plan's latest from_now
-// version before until, or the zero time when it has none. The period close
-// and a final bill read it before they price the plan, with until at their
-// end, and again on their transaction (LatestFromNowTx): a difference means
-// a from_now write they did not price committed after the first read.
+// LatestFromNow returns when the plan's latest from_now version before until
+// takes effect, or the zero time when it has none.
+//
+// The period close and a final bill read it before they price the plan, and
+// again in their transaction (LatestFromNowTx). If the two differ, a from_now
+// version was saved in between that they did not price.
 func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -147,11 +142,10 @@ func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID stri
 	return latestFromNowTx(ctx, tx, planID, until)
 }
 
-// LatestFromNowTx is LatestFromNow on the caller's transaction, after it
-// takes the plan's row FOR KEY SHARE. That lock waits for a price write in
-// progress, which holds the row FOR UPDATE (LockPlanTx), so the read sees
-// its version. And it holds off the next write until the caller commits, so
-// that write's version takes effect after the commit (nextVersionInstantTx).
+// LatestFromNowTx is LatestFromNow on the caller's transaction, after locking
+// the plan FOR KEY SHARE. The lock waits for a price write in progress
+// (LockPlanTx), so its version is seen. It also holds off the next write
+// until the caller commits, so that write takes effect after the commit.
 func (s *PostgresStore) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error) {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM plans WHERE id = $1 FOR KEY SHARE`, planID); err != nil {
 		return time.Time{}, fmt.Errorf("lock plan %s: %w", planID, err)
@@ -169,26 +163,24 @@ func latestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.
 	return at.Time, nil
 }
 
-// PlanPin is one read of a plan's prices: from its pin At to Until
-// (PlanPricesFrom).
+// PlanPin asks for a plan's prices from its pin, At, to Until.
 type PlanPin struct {
 	PlanID    string
 	At, Until time.Time
 }
 
-// PinsRead is PricesFromPins's answer.
+// PinsRead is the answer of PricesFromPins.
 type PinsRead struct {
-	// ReadAt is the read's clock: its transaction's start, now(). A pin
-	// before it had passed: a price saved after the read takes effect at or
-	// after ReadAt (nextVersionInstantTx), so not at that pin.
+	// ReadAt is the database's time at the start of the read. A price saved
+	// after the read takes effect at ReadAt or later, so it cannot count at a
+	// pin before ReadAt.
 	ReadAt time.Time
-	// Prices holds each pin's prices (PlanPricesFrom), in pin order.
+	// Prices holds the prices of each pin, in the order asked.
 	Prices []domain.PricesFromPin
 }
 
-// PricesFromPins is PlanPricesFrom for several pins in one snapshot, with
-// the read's clock. Usage ingest reads every pin of a customer's open
-// period with it, once per request, before it writes.
+// PricesFromPins is PlanPricesFrom for several pins in one read, with the
+// time of the read. Usage ingest uses it before it writes.
 func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pins []PlanPin) (PinsRead, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -203,8 +195,8 @@ func (s *PostgresStore) PricesFromPins(ctx context.Context, tenantID string, pin
 	return out, err
 }
 
-// pricesFromPinsTx reads each pin's prices (PlanPricesFrom) on tx, in one
-// statement, so from one snapshot.
+// pricesFromPinsTx reads the prices of each pin in one statement, so they all
+// come from one snapshot.
 func pricesFromPinsTx(ctx context.Context, tx *sql.Tx, pins []PlanPin) ([]domain.PricesFromPin, error) {
 	out := make([]domain.PricesFromPin, len(pins))
 	planIDs := make([]string, len(pins))
@@ -212,16 +204,16 @@ func pricesFromPinsTx(ctx context.Context, tx *sql.Tx, pins []PlanPin) ([]domain
 	untils := make([]string, len(pins))
 	for i, p := range pins {
 		planIDs[i] = p.PlanID
-		// Microseconds, truncated: what a timestamptz parameter carries.
+		// Cut to microseconds, as Postgres stores times.
 		ats[i] = p.At.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
 		untils[i] = p.Until.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
 	}
-	// The first branch is the version in force at the pin, with no
-	// from_now_at: a version on a plan no one has used is at '-infinity',
-	// which time.Time cannot hold. The second is each from_now version after
-	// the pin. A price whose version at the pin is a removal takes no part
-	// there; a from_now removal is kept, since it ends a price inside the
-	// span.
+	// The first SELECT finds the version in force at the pin. Its from_now_at
+	// is NULL, because its valid_from may be '-infinity', which time.Time
+	// cannot hold. The second finds the from_now versions after the pin.
+	//
+	// A price removed at the pin is left out. A from_now removal is kept: it
+	// ends a price inside the span.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+priceIdentityColumns+`, `+versionColumns+`, v.from_now_at, r.ord
 		FROM unnest($1::text[], $2::text[]::timestamptz[], $3::text[]::timestamptz[]) WITH ORDINALITY AS r(plan_id, at, until, ord)
@@ -266,7 +258,8 @@ func pricesFromPinsTx(ctx context.Context, tx *sql.Tx, pins []PlanPin) ([]domain
 	return out, nil
 }
 
-// ListPrices returns the prices of the plans taking part from now on.
+// ListPrices returns the plans' prices by plan ID, each in its latest version
+// (Store).
 func (s *PostgresStore) ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error) {
 	out := make(map[string][]domain.PlanPrice, len(planIDs))
 	if len(planIDs) == 0 {
@@ -296,10 +289,9 @@ func (s *PostgresStore) ListPrices(ctx context.Context, tenantID string, planIDs
 	return out, nil
 }
 
-// PricesOnMeters returns every price of any plan on the meters, each with
-// its latest version: its content from now on. A price whose latest version
-// removes it is left out. Home's list of usage no price bills reads it
-// (usage.MeterPrices).
+// PricesOnMeters returns every plan's prices on the meters, each in its
+// latest version. A price's latest version may start only with the next
+// period. Removed prices are left out.
 func (s *PostgresStore) PricesOnMeters(ctx context.Context, tenantID string, meterIDs []string) ([]domain.PlanPrice, error) {
 	if len(meterIDs) == 0 {
 		return nil, nil
@@ -352,7 +344,7 @@ func (s *PostgresStore) LatestPricesTx(ctx context.Context, tx *sql.Tx, planID s
 	return out, nil
 }
 
-// latestPricesOnMeterTx is every price row of the plan and meter, removed
+// latestPricesOnMeterTx returns every price of the plan on the meter, removed
 // ones included, each with its latest version.
 func latestPricesOnMeterTx(ctx context.Context, tx *sql.Tx, planID, meterID string) ([]priceRow, error) {
 	rows, err := tx.QueryContext(ctx, `
@@ -367,7 +359,7 @@ func latestPricesOnMeterTx(ctx context.Context, tx *sql.Tx, planID, meterID stri
 	return scanPriceRows(rows)
 }
 
-// latestPriceTx is one price of the plan with its latest version.
+// latestPriceTx returns one price of the plan with its latest version.
 func latestPriceTx(ctx context.Context, tx *sql.Tx, planID, priceID string) (priceRow, error) {
 	return scanPriceRow(tx.QueryRowContext(ctx, `
 		SELECT `+priceIdentityColumns+`, `+versionColumns+`
@@ -376,7 +368,8 @@ func latestPriceTx(ctx context.Context, tx *sql.Tx, planID, priceID string) (pri
 		WHERE p.id = $1 AND p.plan_id = $2`, priceID, planID))
 }
 
-// WritePrice applies ch to the plan's prices. See the top of this file.
+// WritePrice applies ch to the plan's prices (Store). The top of this file
+// says when it takes effect.
 func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -384,9 +377,8 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	}
 	defer postgres.Rollback(tx)
 
-	// Lock order: the plan, FOR UPDATE as a writer of plan
-	// content; then the meter, FOR KEY SHARE through the new price's foreign
-	// key.
+	// Lock the plan first, and the meter second (the new price's foreign key
+	// locks it FOR KEY SHARE), so two writes cannot deadlock.
 	if _, err := lockPlanTx(ctx, tx, planID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return PriceWrite{}, errs.NotFound("plan")
@@ -403,13 +395,11 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	return out[0], nil
 }
 
-// WritePricesLockedTx applies the changes in order on tx, which holds the
-// plan's lock (lockPlanTx), and runs emit after each. On a used plan every
-// version it writes takes effect at one instant, read once after the lock,
-// so the changes apply together. With fromNow they count from that instant
-// inside the running periods too (EffectiveFromNow); without, from each
-// subscriber's next period. A plan no one has used takes them at once
-// either way.
+// WritePricesLockedTx applies the changes in order on tx, which must hold the
+// plan's lock, and runs emit after each. On a used plan every version takes
+// effect at one instant, so the changes apply together: from each
+// subscriber's next period, or with fromNow inside the current periods too. A
+// never-used plan takes them at once either way.
 func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error) {
 	if len(changes) == 0 {
 		return nil, nil
@@ -447,10 +437,10 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 		out = append(out, w)
 	}
 	if effective == EffectiveFromNow {
-		// Record at as the plan's latest from_now instant: it is after every
-		// version on the plan (nextVersionInstantTx). A customer create or a
-		// move reads it with the plan locked (CreateOnPlanTx), and the
-		// gate's marks read it.
+		// Record when the plan's latest from_now version takes effect. A
+		// customer created on or moved to the plan reads it with the plan
+		// locked (CreateOnPlanTx), and so does the credit check of LiteLLM
+		// requests (internal/gate).
 		if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, planID, *at); err != nil {
 			return nil, fmt.Errorf("record the from_now instant of plan %s: %w", planID, err)
 		}
@@ -458,10 +448,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 	return out, nil
 }
 
-// writeOneTx checks one change and writes its version, from `at` (nil: from
-// the beginning of time). fromNow marks the version from_now. An add or an
-// edit from now is also checked against the prices the running periods may
-// still bill (checkAdd).
+// writeOneTx checks one change and writes its version, which takes effect at
+// `at`, or from the beginning of time when at is nil. fromNow marks it
+// from_now.
 func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, at *time.Time, fromNow bool, ch PriceChange) (PriceWrite, error) {
 	var (
 		target priceRow
@@ -500,14 +489,15 @@ func (s *PostgresStore) writeOneTx(ctx context.Context, tx *sql.Tx, tenantID, pl
 	return out, nil
 }
 
-// changedPriceTx reads the price an edit or a removal changes, with its
-// latest version. A price whose latest version is a removal is not found,
-// with one exception: a removal from now of a price that an active
-// subscription may still bill (inForceTx) ends it now. The answer's rate is
-// then the price's content before it was removed (lastRateTx). An edit from
-// now puts the price in force in the running periods, perhaps for the first
-// time (its next-period add still waiting), so it is checked as an add is
-// (checkAdd).
+// changedPriceTx reads the price that ch edits or removes, with its latest
+// version. A removed price is not found, except for one case: a price removed
+// from the next period can be removed again from now, while a subscription
+// may still be billed for it (inForceTx). Its rate is then the last one it
+// had.
+//
+// An edit from now is checked like an add (checkAdd). The price may have been
+// added for the next period, so this can be the first time it counts in the
+// current ones.
 func (s *PostgresStore) changedPriceTx(ctx context.Context, tx *sql.Tx, planID string, ch PriceChange, fromNow bool) (priceRow, error) {
 	target, err := latestPriceTx(ctx, tx, planID, ch.PriceID)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -549,16 +539,13 @@ func (s *PostgresStore) changedPriceTx(ctx context.Context, tx *sql.Tx, planID s
 	return target, nil
 }
 
-// addIdentityTx finds or makes the price row an add writes to, after the
-// price checks: an identical dimension_match on the plan and meter is
-// price_exists while that price takes part, and is added back (the same row,
-// the same id) when it was removed; a price that ties with one that takes
-// part is price_conflict. A from_now add also counts the prices still in
-// force in the running periods (checkAdd).
+// addIdentityTx returns the price an add writes to: a removed price with the
+// same meter and dimension_match, or a new one. The bool is true for a
+// removed price that comes back. It refuses an add that checkAdd refuses.
 func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, ch PriceChange, fromNow bool) (priceRow, bool, error) {
-	// The meter must be the caller's: a foreign key check does not apply
+	// Check that the meter is the caller's. A foreign key check ignores
 	// row-level security, so the insert alone would accept another tenant's
-	// or the other mode's meter.
+	// meter, or one of the other mode.
 	if _, err := s.GetMeterTx(ctx, tx, ch.MeterID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return priceRow{}, false, errs.Invalid("meter_id", fmt.Sprintf("meter %q not found", ch.MeterID))
@@ -590,15 +577,16 @@ func (s *PostgresStore) addIdentityTx(ctx context.Context, tx *sql.Tx, tenantID,
 	return priceRow{price: p}, false, nil
 }
 
-// checkAdd checks a match that a write leaves in force against the plan's
-// other prices on its meter (rows, each with its latest version): an identical
-// match is 409 price_exists, a tie 409 price_conflict. A price whose latest
-// version takes part counts. A removed one does not count for a next_period
-// write: versions take effect in the order their writes commit, so the two are
-// never in force at one pin. For a from_now write it counts when inForce holds
-// it: an active subscription may still bill it in the running period. A
-// removed price with the same match is the one an add brings back, so it ties
-// with nothing.
+// checkAdd checks match against rows, the plan's other prices on the meter.
+// It returns 409 price_exists when a price has the same labels, and 409
+// price_conflict when one ties with it: both could take an event, and neither
+// would win.
+//
+// A removed price counts only when inForce holds it, which is only for a
+// from_now write: a subscription may still be billed for that price in its
+// current period. For any other write, the removal takes effect before the
+// new version does. A removed price with the same labels never counts: the
+// add brings it back.
 func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool) error {
 	for _, r := range rows {
 		same := domain.SameMatch(r.price.DimensionMatch, match)
@@ -618,8 +606,7 @@ func checkAdd(rows []priceRow, match map[string]string, inForce map[string]bool)
 	return nil
 }
 
-// inForceOfTx is inForceTx for the removed prices of rows, the only ones
-// checkAdd asks about.
+// inForceOfTx is inForceTx for the removed prices in rows.
 func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow) (map[string]bool, error) {
 	var ids []string
 	for _, r := range rows {
@@ -633,21 +620,21 @@ func inForceOfTx(ctx context.Context, tx *sql.Tx, planID string, rows []priceRow
 	return inForceTx(ctx, tx, planID, ids)
 }
 
-// inForceTx returns which of the removed prices ids an active subscription
-// of the plan may still bill. For each price, the statement:
-//  1. takes the active subscriptions pinned before the price's removal. A
-//     subscription's pin is the later of its period start and its start;
-//     one pinned after the removal can never bill the price.
-//  2. takes, for each, the instants to check: its pin, and the instant of
-//     every version of the price written after the pin that is not a
-//     removal.
-//  3. counts the price in force at an instant when the latest of its
-//     versions that are at or before the instant, or from_now, is not a
-//     removal.
+// inForceTx returns which of the removed prices ids an active subscription of
+// the plan may still be billed for. For each price, the query:
+//  1. takes the active subscriptions whose pin is before the removal. The pin
+//     is the later of the period's start and the subscription's start. With a
+//     later pin, the price can never be billed;
+//  2. takes the instants to check for each: the pin, and every later version
+//     of the price that is not a removal;
+//  3. counts the price if, at one of them, its latest version is not a
+//     removal. The versions looked at are those with valid_from at or before
+//     the instant, and every from_now one.
 //
-// The instants after the pin count because a close that runs late leaves
-// the period start behind. So a price added and removed after the pin
-// counts too, which errs toward refusing a tie.
+// The instants after the pin are needed because a period can be closed late,
+// and the next one then starts in the past. A price both added and removed
+// after the pin counts too, so the check can refuse a tie that would not
+// happen.
 func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT p.id FROM plan_prices p
@@ -680,9 +667,8 @@ func inForceTx(ctx context.Context, tx *sql.Tx, planID string, ids []string) (ma
 	return out, rows.Err()
 }
 
-// lastRateTx is the rate of the price's latest version that is not a
-// removal: the price's content before it was removed. A removal's answer
-// and audit row give it as the content before.
+// lastRateTx returns the rate a removed price had. The answer to its removal,
+// and the audit row, show it.
 func lastRateTx(ctx context.Context, tx *sql.Tx, priceID string) (decimal.Decimal, error) {
 	var rate decimal.Decimal
 	if err := tx.QueryRowContext(ctx, `
@@ -695,9 +681,9 @@ func lastRateTx(ctx context.Context, tx *sql.Tx, priceID string) (decimal.Decima
 	return rate, nil
 }
 
-// insertPriceTx writes a price's identity. Its created_at is the database's
-// wall clock at the insert, not the transaction's start, so the prices of
-// one POST /v1/plans keep the order they were sent in (domain.ClaimOrder).
+// insertPriceTx inserts a price without a version. created_at is the time of
+// the insert, not of the transaction, so the prices of one request keep the
+// order they were sent in (domain.ClaimOrder).
 func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID string, match map[string]string) (domain.PlanPrice, error) {
 	if match == nil {
 		match = map[string]string{}
@@ -721,12 +707,14 @@ func insertPriceTx(ctx context.Context, tx *sql.Tx, tenantID, planID, meterID st
 	return p, nil
 }
 
-// nextVersionInstantTx returns when a version written now on the used plan
-// takes effect. It reads clock_timestamp(), not now(): now() is the
-// transaction's start, so of two racing writes the one saved last could get
-// the earlier time and never apply. Read after the plan lock, and at least 1
-// microsecond after the plan's latest version, so versions on a plan take
-// effect in the order their writes commit.
+// nextVersionInstantTx returns when a version written now on a used plan
+// takes effect: now, and at least 1 microsecond after the plan's latest
+// version. Call it with the plan locked, so versions take effect in the order
+// they are saved.
+//
+// It reads clock_timestamp(), not now(), which is when the transaction
+// started: of two writes at once, the one saved last could get the earlier
+// time and never apply.
 func nextVersionInstantTx(ctx context.Context, tx *sql.Tx, planID string) (time.Time, error) {
 	var at time.Time
 	if err := tx.QueryRowContext(ctx, `
@@ -738,15 +726,14 @@ func nextVersionInstantTx(ctx context.Context, tx *sql.Tx, planID string) (time.
 	return at, nil
 }
 
-// writtenVersion is the version a write appended or put in place.
 type writtenVersion struct {
 	id        string
 	createdAt time.Time
 }
 
-// writeVersionTx writes the price's next version. With at nil (a plan never
-// used) it replaces the price's versions with one from the beginning of
-// time; otherwise it appends one from at, marked from_now when fromNow.
+// writeVersionTx writes a version of the price that takes effect at `at`.
+// With a nil at, for a never-used plan, it replaces all the price's versions
+// with one from the beginning of time.
 func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, at *time.Time, removed, fromNow bool, shape domain.PriceShape) (writtenVersion, error) {
 	v := writtenVersion{id: postgres.NewID("hc_ppv")}
 	validFrom := any("-infinity")
@@ -773,10 +760,9 @@ func writeVersionTx(ctx context.Context, tx *sql.Tx, tenantID, priceID string, a
 	return v, nil
 }
 
-// newPlanPricesTx adds the first prices of a plan created on tx. The plan
-// has never been used, so each price takes one version from the beginning of
-// time. The adds are checked against each other as WritePrice checks one add
-// against the plan's prices.
+// newPlanPricesTx adds the first prices of a plan created on tx, each with
+// one version from the beginning of time. It checks them against each other
+// (checkAdd).
 func (s *PostgresStore) newPlanPricesTx(ctx context.Context, tx *sql.Tx, plan domain.Plan, adds []PriceChange) ([]domain.PlanPrice, error) {
 	out := make([]domain.PlanPrice, 0, len(adds))
 	byMeter := map[string][]priceRow{}

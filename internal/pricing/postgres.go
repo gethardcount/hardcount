@@ -21,10 +21,6 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
-// ---------------------------------------------------------------------------
-// Meters
-// ---------------------------------------------------------------------------
-
 const meterColumns = `id, tenant_id, event_name, name, unit, created_at, updated_at`
 
 func scanMeter(row rowScanner) (domain.Meter, error) {
@@ -36,8 +32,7 @@ func scanMeter(row rowScanner) (domain.Meter, error) {
 	return m, err
 }
 
-// CreateMeter creates the meter and runs emit on the same transaction, so
-// a failed audit row leaves no meter. A nil emit writes no audit row.
+// CreateMeter creates the meter and runs emit in one transaction (Store).
 func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m domain.Meter, emit func(tx *sql.Tx, created domain.Meter) error) (domain.Meter, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -60,8 +55,7 @@ func (s *PostgresStore) CreateMeter(ctx context.Context, tenantID string, m doma
 	return created, nil
 }
 
-// CreateMeterTx inserts a meter inside an existing tx: a plan made from a
-// price list creates its meters, plan and prices on one transaction.
+// CreateMeterTx creates a meter on the caller's transaction.
 func (s *PostgresStore) CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error) {
 	id := postgres.NewID("hc_mtr")
 	now := time.Now().UTC()
@@ -88,8 +82,7 @@ func (s *PostgresStore) GetMeter(ctx context.Context, tenantID, id string) (doma
 	return s.GetMeterTx(ctx, tx, id)
 }
 
-// GetMeterTx reads one meter on the caller's transaction, which carries the
-// tenant.
+// GetMeterTx reads one meter on the caller's transaction.
 func (s *PostgresStore) GetMeterTx(ctx context.Context, tx *sql.Tx, id string) (domain.Meter, error) {
 	return scanMeter(tx.QueryRowContext(ctx, `SELECT `+meterColumns+` FROM meters WHERE id = $1`, id))
 }
@@ -138,12 +131,8 @@ func (s *PostgresStore) ListMetersPage(ctx context.Context, tenantID string, lim
 	return meters, total, rows.Err()
 }
 
-// UpdateMeterAudited patches the meter and runs the caller-supplied audit
-// emission on the SAME transaction (ADR-090 shared fate). The emission sees
-// the RETURNING row and only ever runs when the UPDATE matched a row: a PATCH
-// against a meter that doesn't exist (or lives on the other livemode plane /
-// another tenant under RLS) returns ErrNotFound with no audit row. An emit
-// error aborts the patch.
+// UpdateMeterAudited changes the meter and runs emit in one transaction
+// (Store).
 func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -169,10 +158,6 @@ func (s *PostgresStore) UpdateMeterAudited(ctx context.Context, tenantID, id str
 	return out, nil
 }
 
-// ---------------------------------------------------------------------------
-// Plans
-// ---------------------------------------------------------------------------
-
 const planColumns = `id, tenant_id, code, name, COALESCE(description,''), currency,
 	status, default_for_new_customers, created_at, updated_at`
 
@@ -192,9 +177,8 @@ func (s *PostgresStore) CreatePlan(ctx context.Context, tenantID string, p domai
 	return created, err
 }
 
-// CreatePlanWithPrices creates the plan and its prices, and runs emit, in
-// one transaction (ADR-130 §16), so a failed audit row leaves no plan. A nil
-// emit writes no audit row.
+// CreatePlanWithPrices creates the plan and its prices, and runs emit, in one
+// transaction (Store).
 func (s *PostgresStore) CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange, emit func(tx *sql.Tx, created domain.Plan, prices []domain.PlanPrice) error) (domain.Plan, []domain.PlanPrice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -218,8 +202,7 @@ func (s *PostgresStore) CreatePlanWithPrices(ctx context.Context, tenantID strin
 }
 
 // CreatePlanWithPricesTx creates the plan and its prices on the caller's
-// transaction. A new plan has never been used, so each price takes one
-// version from the beginning of time.
+// transaction.
 func (s *PostgresStore) CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error) {
 	created, err := s.createPlanTx(ctx, tx, tenantID, p)
 	if err != nil {
@@ -261,7 +244,7 @@ func (s *PostgresStore) GetPlan(ctx context.Context, tenantID, id string) (domai
 }
 
 // GetPlanTx is GetPlan on the caller's transaction, whose row-level security
-// limits it to one tenant and mode (TxTenant).
+// limits it to one tenant and mode.
 func (s *PostgresStore) GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error) {
 	return scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1`, id))
 }
@@ -297,14 +280,9 @@ func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limi
 	return plans, total, rows.Err()
 }
 
-// UpdatePlan locks the plan FOR UPDATE and writes what guard returns from the
-// locked row. Without the lock, two updates at once would each read the plan,
-// and the one that commits second would put back the old value of a field
-// the first changed. Writers of plan content lock the plan first (ADR-130,
-// section 8). When guard gives the plan the default role, the plan that had
-// it loses it, and emit gets that plan as lostDefault; else lostDefault is
-// nil. emit runs on the same transaction, so a failed audit row undoes the
-// update. A nil emit writes no audit row.
+// UpdatePlan locks the plan and saves what guard returns for it (Store).
+// Without the lock, two updates at once could each read the old plan, and the
+// later one would undo the other's change.
 func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error) (domain.Plan, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -347,9 +325,8 @@ func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, gua
 	return out, nil
 }
 
-// MakeDefaultTx gives the plan, created on tx, the default role, for a
-// plan made from a price list with default_for_new_customers. It returns the plan that
-// lost the role, nil when no plan had it.
+// MakeDefaultTx makes the plan, created on tx, the default for new customers.
+// It returns the plan that was the default, or nil.
 func (s *PostgresStore) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error) {
 	lost, err := clearDefaultTx(ctx, tx)
 	if err != nil {
@@ -361,9 +338,8 @@ func (s *PostgresStore) MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID st
 	return lost, nil
 }
 
-// clearDefaultTx takes the default role from the plan that has it in the
-// transaction's mode (row-level security limits it to one tenant and mode),
-// and returns that plan; nil when none has it.
+// clearDefaultTx makes the default plan of the transaction's tenant and mode
+// no longer the default, and returns it, or nil when there is none.
 func clearDefaultTx(ctx context.Context, tx *sql.Tx) (*domain.Plan, error) {
 	lost, err := scanPlan(tx.QueryRowContext(ctx, `
 		UPDATE plans SET default_for_new_customers = false, updated_at = $1
@@ -378,10 +354,10 @@ func clearDefaultTx(ctx context.Context, tx *sql.Tx) (*domain.Plan, error) {
 	return &lost, nil
 }
 
-// defaultRaceAsConflict answers 409 concurrent_change when two writes gave
-// the default role to two plans of one mode at once. The second one's clear
-// did not see the first one's plan, which had not committed, so the unique
-// index refuses it (migration 00286). Sent again, it moves the role.
+// defaultRaceAsConflict turns a unique violation on the default plan into 409
+// concurrent_change. It happens when two requests each make a plan the
+// default at once: neither sees the other's plan, so the index refuses the
+// second. Sent again, the request works.
 func defaultRaceAsConflict(err error) error {
 	if postgres.UniqueViolationConstraint(err) == "idx_plans_one_default_per_mode" {
 		return errs.InvalidState("another plan became the default for new customers at the same time; send the request again").WithCode("concurrent_change")
@@ -399,10 +375,9 @@ func (s *PostgresStore) PlanUsed(ctx context.Context, tenantID, planID string) (
 	return planUsedTx(ctx, tx, planID)
 }
 
-// PlanPriceList returns the price list the plan follows, from its row in
-// plan_price_lists, or nil and no error when no list made the plan. The
-// pricelist package writes that table. The read is here because the plan's
-// answer is built here, and pricing may not import pricelist (internal/arch).
+// PlanPriceList returns the price list the plan follows, or nil when no list
+// made it. The pricelist package writes that table; it is read here because
+// pricing answers the plan and may not import pricelist (internal/arch).
 func (s *PostgresStore) PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -434,13 +409,13 @@ func (s *PostgresStore) PlanUsedTx(ctx context.Context, tx *sql.Tx, planID strin
 	return planUsedTx(ctx, tx, planID)
 }
 
-// LockPlanTx is lockPlanTx for a writer outside this package.
+// LockPlanTx is lockPlanTx for other packages.
 func (s *PostgresStore) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
 	return lockPlanTx(ctx, tx, planID)
 }
 
-// lockPlanTx takes the plan row FOR UPDATE: a writer of plan content
-// (ADR-130 §8 step 2).
+// lockPlanTx reads the plan and locks its row FOR UPDATE. Everything that
+// changes a plan or its prices takes this lock first.
 func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error) {
 	p, err := scanPlan(tx.QueryRowContext(ctx, `SELECT `+planColumns+` FROM plans WHERE id = $1 FOR UPDATE`, planID))
 	if err != nil && err != errs.ErrNotFound {
@@ -449,13 +424,14 @@ func lockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, er
 	return p, err
 }
 
-// planUsedSQL is the definition of a used plan: a subscription names it as its
-// plan, canceled subscriptions included, or a billing interval names it (a
-// plan a subscription was on before a plan change, which Hardcount versions
-// before v0.13.0 made). Every insert of such a row, and every change of those
-// columns, holds the plan FOR KEY SHARE through its foreign key, so after
-// lockPlanTx this statement sees every such row that committed first, and a
-// later one waits for the lock holder.
+// planUsedSQL says whether a plan is used: a subscription, canceled ones
+// included, or a billing interval names it. The interval covers a plan that a
+// subscription was on before a plan change, which releases before v0.13.0
+// could make.
+//
+// Run it after lockPlanTx. Adding such a row locks the plan FOR KEY SHARE
+// through its foreign key, so a row added earlier has committed and is seen,
+// and a later one waits.
 const planUsedSQL = `
 	SELECT EXISTS (SELECT 1 FROM subscriptions WHERE plan_id = $1)
 	    OR EXISTS (SELECT 1 FROM billing_intervals WHERE plan_id = $1)`
@@ -467,10 +443,6 @@ func planUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error) {
 	}
 	return used, nil
 }
-
-// ---------------------------------------------------------------------------
-// Scan helpers
-// ---------------------------------------------------------------------------
 
 type rowScanner interface {
 	Scan(dest ...any) error

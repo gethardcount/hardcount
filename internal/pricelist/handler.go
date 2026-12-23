@@ -15,8 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Handler serves the price list routes: it reads the request, calls Service
-// and turns its errors into answers.
+// Handler serves the price list routes.
 type Handler struct {
 	svc *Service
 }
@@ -53,15 +52,13 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The lists are built into the binary, read whole and paged here.
 	lists := h.svc.Lists()
 	respond.List(w, r, respond.Window(lists, page), len(lists))
 }
 
 // CreatePlanRequest is the body of POST /v1/price-lists/{key}/plans.
-// markup_percent is a number or a string holding one, read exactly.
-// Providers left out takes every provider of the list; an empty list is
-// refused.
+// markup_percent is a number, or a string that holds one. With providers left
+// out, the plan takes every provider of the list.
 type CreatePlanRequest struct {
 	Name                   string         `json:"name"`
 	Code                   string         `json:"code"`
@@ -81,8 +78,6 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price list")
 		return
 	}
-	// The plan's audit row is written inside the service's transaction
-	// (ADR-090), and accounts for the request.
 	plan, err := h.svc.CreatePlan(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "key"), CreatePlanInput{
 		Name:                   req.Name,
 		Code:                   req.Code,
@@ -92,10 +87,10 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		DefaultForNewCustomers: req.DefaultForNewCustomers,
 	})
 	if err != nil {
-		// Answers a lost deadlock or an ended lock wait with 409: taking the
-		// default role writes the plan that had it, which can wait behind a
-		// write to that plan. It is one transaction, so nothing was saved
-		// (ADR-136).
+		// Making the plan the default changes the plan that was it, which can
+		// wait for another request's lock. If that wait times out or
+		// deadlocks, answer 409: nothing was saved, and the request can be
+		// sent again.
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "price list")
 		return
 	}
@@ -103,17 +98,16 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdatePricesRequest is the body of POST
-// /v1/plans/{id}/update-prices/preview. A field left out takes the plan's
-// own, from its record. markup_percent is a number or a string holding one,
-// read exactly.
+// /v1/plans/{id}/update-prices/preview. A field left out takes the value the
+// plan has now.
 type UpdatePricesRequest struct {
 	MarkupPercent jsontext.Value `json:"markup_percent,omitzero"`
 	Providers     []string       `json:"providers"`
 }
 
 func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
-	// It writes nothing: the declaration keeps the audit-coverage detector
-	// from reporting this POST's 200 as a change with no audit row.
+	// A preview writes nothing. Say so, or the audit check reports this POST
+	// as a change without an audit row.
 	audit.MarkSkip(r.Context())
 	var req UpdatePricesRequest
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
@@ -136,9 +130,8 @@ func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 // ApplyUpdatePricesRequest is the body of POST /v1/plans/{id}/update-prices:
-// the choices the preview was made with, its fingerprint, and when the
-// prices count on a used plan (next_period, the default, or from_now). A
-// choice left out takes the plan's own, as in the preview.
+// the preview's markup and providers, its fingerprint, and when the prices
+// apply on a used plan ("next_period", the default, or "from_now").
 type ApplyUpdatePricesRequest struct {
 	MarkupPercent jsontext.Value `json:"markup_percent,omitzero"`
 	Providers     []string       `json:"providers"`
@@ -165,9 +158,6 @@ func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.RefuseBody(w, r, "effective", err.Error())
 		return
 	}
-	// An update writes its audit rows inside the service's transaction
-	// (ADR-090), and they account for the request. An update with nothing
-	// to change writes nothing; Service.ApplyUpdate declares that itself.
 	applied, err := h.svc.ApplyUpdate(r.Context(), auth.TenantID(r.Context()), chi.URLParam(r, "id"), UpdateOptions{
 		MarkupPercent: markup,
 		Providers:     req.Providers,
@@ -179,8 +169,8 @@ func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, applied)
 }
 
-// readMarkup reads markup_percent exactly, from a JSON number or a string,
-// and returns nil when it was left out or null.
+// readMarkup reads markup_percent exactly, from a JSON number or a string. It
+// returns nil when the field is left out or null.
 func readMarkup(v jsontext.Value) (*decimal.Decimal, error) {
 	var text string
 	switch v.Kind() {

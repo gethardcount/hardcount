@@ -12,25 +12,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// markupKey is the request field of the markup: a percent added to each
-// price a list writes.
+// markupKey is the request field of the markup, the percent added to each
+// list price.
 const markupKey = "markup_percent"
 
-// maxMarkupPercent is the largest markup a list takes: 1000 makes each
-// price eleven times its list price. Above it a slip such as 3000 for 30
-// would write prices thirty-one times list.
+// maxMarkupPercent is the largest markup allowed. It catches a slip such as
+// 3000 for 30.
 var maxMarkupPercent = decimal.NewFromInt(1000)
 
-// markupLimits bound the markup as a price amount is bounded. CheckDecimal
-// decides them from the digits and the exponent, before any arithmetic: a
-// value such as 1e-50000000 would otherwise take seconds to compare.
+// markupLimits limit the markup's digits, as a price's are. CheckDecimal
+// checks them before any arithmetic: a value such as 1e-50000000 would take
+// seconds to compare.
 var markupLimits = domain.DecimalLimits{IntDigits: 18, Scale: 12}
 
-// takeFromList returns two things. taken is the list with only the
-// providers named, in the list's order and at list rates: the provider
-// costs. raised is the same prices with the markup added: the plan's. Nil providers takes them all. It refuses an
-// empty or unknown provider, a markup outside 0 to 1000, and one that makes
-// a price Hardcount cannot hold, naming the request's field.
+// takeFromList picks the providers named from the list, or all of them when
+// providers is nil. taken is the list with only those, at list rates, which
+// are the provider costs. raised is the same prices with the markup added,
+// which are the plan's prices.
+//
+// It refuses an unknown provider, an empty list of them, a markup outside 0
+// to 1000, and a markup that makes a price too long to store. The error names
+// the request's field.
 func takeFromList(list domain.PriceList, providers []string, markup decimal.Decimal) (taken domain.PriceList, raised []domain.PriceListPrice, err error) {
 	if providers != nil {
 		if len(providers) == 0 {
@@ -41,7 +43,7 @@ func takeFromList(list domain.PriceList, providers []string, markup decimal.Deci
 				return domain.PriceList{}, nil, errs.Invalid("providers", fmt.Sprintf("%q is not a provider of this list; it has %s", n, strings.Join(list.Providers, ", ")))
 			}
 		}
-		// Cloned: the list is the registry's, shared by every request.
+		// Copy them: every request shares the list in the registry.
 		list.Providers = slices.DeleteFunc(slices.Clone(list.Providers), func(p string) bool { return !slices.Contains(providers, p) })
 		list.Prices = slices.DeleteFunc(slices.Clone(list.Prices), func(p domain.PriceListPrice) bool { return !slices.Contains(providers, p.Provider) })
 	}
@@ -55,12 +57,10 @@ func takeFromList(list domain.PriceList, providers []string, markup decimal.Deci
 	return list, raised, nil
 }
 
-// markUp returns prices with each amount raised by markup percent: the list
-// amount × (1 + markup ÷ 100), exact. A result a price cannot hold (more
-// than 12 decimal places, or too large) is refused, naming the price, so
-// nothing is rounded without a word. With no markup the prices are returned
-// as they are, so they are written exactly as the list has them. The prices
-// are copied, never changed in place: they are the registry's.
+// markUp returns the prices with each amount × (1 + markup ÷ 100). The result
+// is exact: if a price would be too large or need more than 12 decimal
+// places, it returns an error that names the price, and rounds nothing. It
+// never changes prices, which every request shares.
 func markUp(prices []domain.PriceListPrice, markup decimal.Decimal) ([]domain.PriceListPrice, error) {
 	if markup.IsZero() {
 		return prices, nil

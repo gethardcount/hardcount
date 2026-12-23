@@ -13,9 +13,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// rawList is a lists/*.yaml file as written. parseList checks it and
-// turns it into a domain.PriceList, so the YAML form can change without
-// changing the API's.
+// rawList is a lists/*.yaml file as written. parseList checks it and makes a
+// domain.PriceList of it.
 type rawList struct {
 	Key         string        `yaml:"key"`
 	Version     string        `yaml:"version"`
@@ -32,33 +31,28 @@ type rawMeter struct {
 	Unit      string `yaml:"unit"`
 }
 
-// rawProvider is one provider's block of prices. Its name is what a request
-// chooses, and the provider of the cost each price stands for.
+// rawProvider is one provider and its prices. Its name is what a request
+// chooses, and the provider of the costs its prices stand for.
 type rawProvider struct {
 	Name   string     `yaml:"name"`
 	Prices []rawPrice `yaml:"prices"`
 }
 
-// rawPrice is one usage price of the list. It has no priority (the price
-// with the most labels wins) and no currency: its rate is a US list price.
+// rawPrice is one price of the list. Its rate is the US list price.
 type rawPrice struct {
 	Meter          string         `yaml:"meter"`
 	DimensionMatch map[string]any `yaml:"dimension_match"`
-	// UnitAmountCents is the per-unit rate in cents. It is read as a
-	// string, so a sub-cent rate (for example 0.0003, which is $3.00 per 1M
-	// tokens) parses into decimal.Decimal without loss.
+	// UnitAmountCents is the rate per unit in cents. It is a string so that a
+	// small rate, such as 0.0003 ($3.00 per 1M tokens), is read exactly.
 	UnitAmountCents string `yaml:"unit_amount_cents"`
 }
 
-// keyPattern limits keys to lowercase identifiers, so they can go in
-// URLs (`/v1/price-lists/{key}/plans`) without escaping.
+// keyPattern limits keys to names that need no escaping in a URL.
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// parseRate converts a list's rate in cents, written as a string, into a
-// decimal. An empty value, a malformed one, or one outside the limits that a
-// rate sent to the prices API takes (domain.CheckRate), fails the list
-// load loudly, instead of pricing at zero without a word or failing when a
-// plan is made.
+// parseRate reads a rate in cents. It refuses an empty rate, a bad one, and
+// one the prices API would refuse, so a mistake in a list stops the server at
+// boot. It cannot become a free price.
 func parseRate(where, field, raw string) (decimal.Decimal, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -74,16 +68,12 @@ func parseRate(where, field, raw string) (decimal.Decimal, error) {
 	return d, nil
 }
 
-// parseList reads YAML bytes, checks the structural invariants that the
-// runtime relies on, and returns the canonical domain.PriceList. Each error
-// is wrapped with the offending field name, so a malformed list in CI shows
-// the exact line at boot.
+// parseList reads a list from YAML and checks it. An error names the list and
+// what is wrong in it.
 func parseList(data []byte) (domain.PriceList, error) {
 	var raw rawList
-	// KnownFields refuses any key the raw structs do not declare. Without
-	// it, a typo such as `dimension_matc` is dropped without a word, and
-	// the field falls back to its zero value. The list would then write a
-	// price its author did not.
+	// Refuse an unknown key. Otherwise a typo such as dimension_matc would be
+	// dropped, and the price would take events it should not.
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil {
@@ -141,9 +131,9 @@ func parseList(data []byte) (domain.PriceList, error) {
 				return domain.PriceList{}, err
 			}
 			price.Provider = prov.Name
-			// Run the price writer's tie check (ADR-130 §4) over every
-			// provider's prices, since one plan can hold them all, so a list
-			// whose prices have no winner fails the load, not every request
+			// Check that no two prices tie, as adding a price to a plan does.
+			// One plan can take every provider, so check across all of them.
+			// A tie found here stops the server at boot, not every request
 			// for a plan.
 			for _, prev := range out.Prices {
 				if prev.Meter != price.Meter {
@@ -162,17 +152,16 @@ func parseList(data []byte) (domain.PriceList, error) {
 	return out, nil
 }
 
-// parsePrice checks one price of the list: a meter the list declares, labels
-// that are non-empty strings, and a shape the prices API accepts.
+// parsePrice checks one price: its meter is in the list, its labels are
+// strings that are not empty, and the prices API would accept its rate.
 func parsePrice(where string, rp rawPrice, meters map[string]struct{}) (domain.PriceListPrice, error) {
 	if _, ok := meters[rp.Meter]; !ok {
 		return domain.PriceListPrice{}, fmt.Errorf("%s: meter %q is not one of the list's meters", where, rp.Meter)
 	}
-	// Labels are strings (ADR-130 §1). An empty key or value, or a nested
-	// one, can never match an event's labels, so the price would never
-	// bill. The vocabulary is open, because operators send their own
-	// labels. The LiteLLM mapper's tests check that the built-in catalogs
-	// agree with the mapper.
+	// A label with an empty name or value, or a value that is not a string,
+	// would never match an event, so the price would never bill. Any label
+	// name is allowed. The LiteLLM adapter's tests check that the built-in
+	// lists use the labels it sends.
 	match := make(map[string]string, len(rp.DimensionMatch))
 	for k, v := range rp.DimensionMatch {
 		if strings.TrimSpace(k) == "" {

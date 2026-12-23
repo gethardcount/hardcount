@@ -43,10 +43,6 @@ func (h *Handler) PlanRoutes() chi.Router {
 	return r
 }
 
-// ---------------------------------------------------------------------------
-// Meters
-// ---------------------------------------------------------------------------
-
 func (h *Handler) createMeter(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
@@ -93,7 +89,6 @@ func (h *Handler) getMeter(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, meter)
 }
 
-// updateMeter patches a meter's name or unit.
 func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -114,21 +109,16 @@ func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, meter)
 }
 
-// ---------------------------------------------------------------------------
-// Plans
-// ---------------------------------------------------------------------------
-
-// PlanResponse is a plan as GET /v1/plans lists it: the plan and its prices
-// from now on.
+// PlanResponse is a plan with its prices, each in its latest version, as GET
+// /v1/plans lists it.
 type PlanResponse struct {
 	domain.Plan
 	Prices []domain.PlanPrice `json:"prices"`
 }
 
-// PlanDetailResponse is one plan as POST, GET and PATCH /v1/plans/{id}
-// answer it. It adds whether the plan is used (ADR-130 §5): a price edit
-// then waits a period. It also adds the price list that made the plan,
-// absent when none did.
+// PlanDetailResponse is one plan, as POST, GET and PATCH answer it. Used says
+// whether a price change waits for the next period. PriceList is the list
+// that made the plan, absent when none did.
 type PlanDetailResponse struct {
 	PlanResponse
 	Used      bool                  `json:"used"`
@@ -207,8 +197,7 @@ func (h *Handler) getPlan(w http.ResponseWriter, r *http.Request) {
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }
 
-// respondPlan writes plan with its prices, whether it is used, and the
-// price list that made it.
+// respondPlan answers with the plan's details (PlanDetailResponse).
 func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int, tenantID string, plan domain.Plan) {
 	prices, err := h.svc.ListPrices(r.Context(), tenantID, []string{plan.ID})
 	if err != nil {
@@ -247,12 +236,8 @@ func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {
 	h.respondPlan(w, r, http.StatusOK, tenantID, plan)
 }
 
-// ---------------------------------------------------------------------------
-// Plan prices
-// ---------------------------------------------------------------------------
-
-// PriceWriteResponse is how a price write answers: the price, and when the
-// write applies (ADR-130 §5). A removal also says it removed the price.
+// PriceWriteResponse answers a price change: the price, and when the change
+// applies.
 type PriceWriteResponse struct {
 	domain.PlanPrice
 	Effective Effective `json:"effective"`
@@ -274,14 +259,12 @@ func (h *Handler) listPrices(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	// A plan's prices are read whole (the plan's GET answers them too) and
-	// paged here.
+	// Read all the prices and take the page from them: there are few.
 	respond.List(w, r, respond.Window(pricesOrEmpty(prices), page), len(prices))
 }
 
 func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
-	// Strict: a removed or misspelled field is refused by name, not ignored.
 	var req PriceAddRequest
 	if !respond.DecodeStrict(w, r, &req) {
 		return
@@ -332,7 +315,7 @@ func (h *Handler) removePrice(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
 	}
-	// A DELETE has no body, so the choice is the query's effective.
+	// A DELETE has no body, so effective is in the query.
 	fromNow, err := domain.RequestedFromNow(r.URL.Query().Get("effective"))
 	if err != nil {
 		respond.BadRequest(w, r, err.Error())

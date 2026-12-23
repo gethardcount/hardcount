@@ -9,10 +9,9 @@ import (
 )
 
 type Store interface {
-	// Meters
-	// CreateMeter creates the meter, then runs emit, on one transaction
-	// (ADR-090): the meter and its audit row are saved together or not at
-	// all. A nil emit writes no audit row.
+	// CreateMeter creates the meter and runs emit in one transaction, so the
+	// meter and its audit row are saved together or not at all. A nil emit
+	// writes no audit row.
 	CreateMeter(ctx context.Context, tenantID string, m domain.Meter, emit func(tx *sql.Tx, created domain.Meter) error) (domain.Meter, error)
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
 	GetMeter(ctx context.Context, tenantID, id string) (domain.Meter, error)
@@ -22,44 +21,42 @@ type Store interface {
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
 	// ListMetersPage returns one page of the meters and the count.
 	ListMetersPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Meter, int, error)
-	// UpdateMeterAudited sets the name and the unit, each unless nil, then
-	// runs emit, on one transaction (ADR-090 in-tx emission): the patched row
-	// and its audit row commit or roll back together. emit receives the
-	// UPDATE's RETURNING row and runs only when a row was updated.
+	// UpdateMeterAudited sets the name and the unit, each unless nil, and
+	// runs emit with the updated meter in the same transaction. It returns
+	// errs.ErrNotFound, without running emit, when there is no such meter.
 	UpdateMeterAudited(ctx context.Context, tenantID, id string, name, unit *string, emit func(tx *sql.Tx, out domain.Meter) error) (domain.Meter, error)
 
-	// Plans
-	// CreatePlanWithPrices is CreatePlanWithPricesTx on a transaction of its
-	// own, which also runs emit: the plan and its audit row are saved
-	// together or not at all. A nil emit writes no audit row.
+	// CreatePlanWithPrices creates the plan and its prices, and runs emit, in
+	// one transaction. A nil emit writes no audit row.
 	CreatePlanWithPrices(ctx context.Context, tenantID string, p domain.Plan, prices []PriceChange, emit func(tx *sql.Tx, created domain.Plan, prices []domain.PlanPrice) error) (domain.Plan, []domain.PlanPrice, error)
 	// CreatePlanWithPricesTx creates the plan and its prices on the caller's
 	// transaction.
 	CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []PriceChange) (domain.Plan, []domain.PlanPrice, error)
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
-	// GetPlanTx is GetPlan on the caller's transaction, which names the tenant
-	// and the mode (TxTenant).
+	// GetPlanTx is GetPlan on the caller's transaction.
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
 	// ListPlansPage returns one page of the plans and the count.
 	ListPlansPage(ctx context.Context, tenantID string, limit, offset int) ([]domain.Plan, int, error)
-	// UpdatePlan locks the plan FOR UPDATE, hands guard the plan as locked,
-	// writes what guard returns, then runs emit, all on one transaction. When
-	// guard gives the plan the default role, the plan that had it loses it,
-	// and emit gets that plan as lostDefault (else nil). A nil emit writes no
-	// audit row.
+	// UpdatePlan locks the plan, passes it to guard, saves what guard returns
+	// and runs emit, all in one transaction. If guard makes the plan the
+	// default for new customers, the plan that was the default stops being
+	// it, and emit gets that plan as lostDefault (nil otherwise). A nil emit
+	// writes no audit row.
 	UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error) (domain.Plan, error)
-	// MakeDefaultTx gives a plan created on tx the default role, and returns
-	// the plan that lost it, nil when none had it.
+	// MakeDefaultTx makes a plan created on tx the default for new customers.
+	// It returns the plan that was the default, or nil.
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) (*domain.Plan, error)
-	// PlanUsed reports whether the plan is used (ADR-130 §5).
+	// PlanUsed reports whether the plan is used: a subscription is or was on
+	// it.
 	PlanUsed(ctx context.Context, tenantID, planID string) (bool, error)
 	// PlanUsedTx is PlanUsed on the caller's transaction.
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
 	// PlanPriceList returns the price list the plan follows, or nil when no
 	// list made it.
 	PlanPriceList(ctx context.Context, tenantID, planID string) (*domain.PlanPriceList, error)
-	// LockPlanTx locks the plan FOR UPDATE on the caller's transaction, as a
-	// writer of its content does (ADR-130 §8), or returns errs.ErrNotFound.
+	// LockPlanTx locks the plan FOR UPDATE on the caller's transaction, or
+	// returns errs.ErrNotFound. Everything that changes a plan or its prices
+	// takes this lock first.
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
 
 	// Plan prices (price_store.go).
@@ -68,27 +65,25 @@ type Store interface {
 
 // PriceStore holds plan prices and their versions (ADR-130 §1, §7).
 type PriceStore interface {
-	// WritePrice applies one change to a plan's prices: the chokepoint every
-	// price writer goes through. It locks the plan, decides "used", checks
-	// the change, writes the version and runs emit, all in one transaction.
+	// WritePrice applies one change to a plan's prices, in one transaction:
+	// it locks the plan, finds whether it is used, checks the change, writes
+	// the version and runs emit.
 	WritePrice(ctx context.Context, tenantID, planID string, ch PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) (PriceWrite, error)
 	// WritePricesLockedTx applies several changes on the caller's
-	// transaction, which holds the plan's lock (LockPlanTx), as WritePrice
-	// applies one; on a used plan all take effect at one instant. fromNow
-	// makes a used plan's changes count from that instant, inside the
-	// running periods too (EffectiveFromNow).
+	// transaction, which must hold the plan's lock (LockPlanTx). On a used
+	// plan they all take effect at one instant. With fromNow they count from
+	// that instant, inside the current periods too (EffectiveFromNow).
 	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error)
-	// ListPrices returns the prices of the plans that take part from now on,
-	// each with its latest content, by plan id.
+	// ListPrices returns the plans' prices by plan ID, each in its latest
+	// version. A price's latest version may start only with the next period.
+	// Removed prices are left out.
 	ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error)
-	// PlanPricesFrom returns the plan's prices over a span from its pin to
-	// until (domain.PricesFromPin): the prices in force at the pin, each
-	// with its version then, in claim order, and each from_now version with
-	// pin < valid_from < until.
+	// PlanPricesFrom returns the prices in force at pin, and each from_now
+	// version that takes effect after pin and before until.
 	PlanPricesFrom(ctx context.Context, tenantID, planID string, pin, until time.Time) (domain.PricesFromPin, error)
-	// LatestFromNow returns the valid_from of the plan's latest from_now
-	// version before until; LatestFromNowTx reads it on the caller's
-	// transaction, after it takes the plan's row FOR KEY SHARE.
+	// LatestFromNow returns when the plan's latest from_now version before
+	// until takes effect, or the zero time. LatestFromNowTx does so on the
+	// caller's transaction, after locking the plan FOR KEY SHARE.
 	LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error)
 	LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string, until time.Time) (time.Time, error)
 	// LatestPricesTx returns every price of the plan, removed ones
@@ -127,8 +122,7 @@ const (
 	// new content from their next billing period.
 	EffectiveNextPeriod Effective = "next_period"
 	// EffectiveFromNow: the plan is used, and the caller asked for the new
-	// content to count from the write's instant, inside the running periods
-	// too (ADR-130 §4, amendment 2026-12-08).
+	// content to count from now, inside the current periods too.
 	EffectiveFromNow Effective = "from_now"
 )
 
@@ -139,8 +133,8 @@ type PriceWrite struct {
 	Price     domain.PlanPrice
 	Effective Effective
 	Removed   bool
-	// Before is the content the price had from now on before the write, nil
-	// for a new price or a price added back.
+	// Before is the content the price had before the write, or nil for a new
+	// price or one added back.
 	Before *domain.PriceShape
 	// ReAdded is true when an add named a removed price's meter and match:
 	// the write appended to that price, which keeps its id.

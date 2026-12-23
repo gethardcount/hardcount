@@ -8,19 +8,16 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// The price and plan bodies keep their rate raw, so a bad rate is a 422
-// naming the field (domain.ParseDecimal) rather than a 400 for the whole
-// body, and an exponent too large to read has its own message. The limits
-// are the service's (checkShape), so a Go caller such as the price
-// lists gets the same ones.
+// The request bodies keep a rate raw, so a bad one is a 422 that names the
+// field, not a 400 for the whole body. checkShape checks its limits.
 
-// shapeRequest is a price's content on the wire: its rate.
+// shapeRequest is the rate of a price in a request.
 type shapeRequest struct {
 	UnitAmountCents json.RawMessage `json:"unit_amount_cents"`
 }
 
-// shape reads the rate. It is required, so an empty body is refused rather
-// than stored as a free price; "0" is a free price.
+// shape reads the rate. It is required, so a body without one is refused, not
+// stored as a free price. "0" is a free price.
 func (r shapeRequest) shape(prefix string) (domain.PriceShape, error) {
 	unit, ok, err := domain.ParseDecimal("unit_amount_cents", r.UnitAmountCents)
 	if err == nil && !ok {
@@ -32,8 +29,8 @@ func (r shapeRequest) shape(prefix string) (domain.PriceShape, error) {
 	return domain.PriceShape{UnitAmountCents: unit}, nil
 }
 
-// priceRequest is POST /v1/plans/{plan_id}/prices and one entry of
-// POST /v1/plans's prices.
+// priceRequest is the body of POST /v1/plans/{plan_id}/prices, and one entry
+// of prices in POST /v1/plans.
 type priceRequest struct {
 	MeterID        string         `json:"meter_id"`
 	DimensionMatch map[string]any `json:"dimension_match"`
@@ -73,17 +70,16 @@ func jsonKind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// PriceAddRequest is POST /v1/plans/{plan_id}/prices: a price, and when it
-// counts on a used plan (domain.RequestedFromNow).
+// PriceAddRequest is the body of POST /v1/plans/{plan_id}/prices: a price,
+// and when it applies on a used plan (domain.RequestedFromNow).
 type PriceAddRequest struct {
 	priceRequest
 	Effective string `json:"effective"`
 }
 
-// PriceEditRequest is PATCH /v1/plans/{plan_id}/prices/{id}: content only,
-// and when it counts on a used plan (domain.RequestedFromNow).
-// meter_id and dimension_match are decoded only to refuse them by name: they
-// are the price's identity.
+// PriceEditRequest is the body of PATCH /v1/plans/{plan_id}/prices/{id}: the
+// new rate, and when it applies on a used plan. meter_id and dimension_match
+// cannot change; they are read only to refuse them by name.
 type PriceEditRequest struct {
 	MeterID        *string `json:"meter_id"`
 	DimensionMatch any     `json:"dimension_match"`
@@ -101,7 +97,7 @@ func (r PriceEditRequest) shape() (domain.PriceShape, error) {
 	return r.shapeRequest.shape("")
 }
 
-// planRequest is POST /v1/plans.
+// planRequest is the body of POST /v1/plans.
 type planRequest struct {
 	Code        string         `json:"code"`
 	Name        string         `json:"name"`

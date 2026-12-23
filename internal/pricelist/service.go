@@ -17,46 +17,37 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// PricingWriter is the part of pricing.Service this package needs, on the
-// caller's transaction. It is defined here, so unit tests can use fakes.
+// PricingWriter is the part of pricing.Service this package needs, all on the
+// caller's transaction.
 type PricingWriter interface {
 	CreateMeterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.Meter) (domain.Meter, error)
-	// GetMeterByEventNameTx reads the account's meter that a list's prices
-	// go on.
 	GetMeterByEventNameTx(ctx context.Context, tx *sql.Tx, eventName string) (domain.Meter, error)
-	// CreatePlanWithPricesTx creates a plan and its prices on tx, with the
-	// checks POST /v1/plans runs.
+	// CreatePlanWithPricesTx makes the checks POST /v1/plans makes.
 	CreatePlanWithPricesTx(ctx context.Context, tx *sql.Tx, tenantID string, p domain.Plan, prices []domain.PlanPrice) (domain.Plan, []domain.PlanPrice, error)
-	// MakeDefaultTx gives a plan created on tx the default role, and writes
-	// the audit row of the plan that lost it.
+	// MakeDefaultTx makes a plan created on tx the default for new customers,
+	// and writes the audit row of the plan that was the default.
 	MakeDefaultTx(ctx context.Context, tx *sql.Tx, planID string) error
-	// GetPlanTx, LatestPricesTx and PlanUsedTx read the plan an update
-	// previews: whether it exists, its prices with their latest versions,
-	// and whether it is used (ADR-130 §5). CreatePlan reads its new plan
-	// back with GetPlanTx.
 	GetPlanTx(ctx context.Context, tx *sql.Tx, id string) (domain.Plan, error)
+	// LatestPricesTx returns every price of the plan, removed ones included.
 	LatestPricesTx(ctx context.Context, tx *sql.Tx, planID string) ([]domain.PlanPriceLatest, error)
 	PlanUsedTx(ctx context.Context, tx *sql.Tx, planID string) (bool, error)
-	// LockPlanTx locks the plan an update writes, as a hand price write
-	// does, or returns errs.ErrNotFound.
+	// LockPlanTx locks the plan before its prices are changed, or returns
+	// errs.ErrNotFound.
 	LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (domain.Plan, error)
-	// WritePricesLockedTx writes the update's prices under that lock: a
-	// price with an id takes its new rate, one without is added. All take
-	// effect at one instant, from now with fromNow, and each gets the audit
-	// row a hand write gets.
+	// WritePricesLockedTx saves prices under that lock: one with an ID takes
+	// the new rate, one without is added. Each gets its own audit row, and on
+	// a used plan all take effect at one instant.
 	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error)
 }
 
-// AuditEmitter writes an audit row on the transaction of the change it
-// records (ADR-090), so both commit or neither does.
+// AuditEmitter writes an audit row in the transaction of the change it
+// records, so both commit or neither does.
 type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
 // Service makes a plan from a price list, and updates a plan to its list's
-// new rates. Meters, plans and prices are written through the pricing
-// domain and provider costs through the usage domain, all on one
-// transaction with the plan's record of the list it follows.
+// new rates. Each does all its writes in one transaction.
 type Service struct {
 	db          *postgres.DB
 	store       Store
@@ -66,8 +57,7 @@ type Service struct {
 	auditLogger AuditEmitter
 }
 
-// NewService wires the service. registry must already be loaded with
-// Load().
+// NewService needs a registry that Load returned.
 func NewService(
 	db *postgres.DB,
 	store Store,
@@ -84,18 +74,17 @@ func NewService(
 	}
 }
 
-// SetAuditLogger wires the audit rows. With no logger the service writes
-// none, which unit tests rely on. The composition root's audit.MustWired
-// check stops a boot that forgot it.
+// SetAuditLogger sets the audit log. Without one, as in unit tests, no rows
+// are written; audit.MustWired stops the server from starting that way.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // Lists returns every price list, by key.
 func (s *Service) Lists() []domain.PriceList { return s.registry.List() }
 
 // listCurrencies are the currencies a plan made from a list can have. The
-// list's figures are US prices and are taken unchanged in the plan's
-// currency. In a currency worth much less than a dollar that would charge a
-// small part of the cost, such as 3 rupees for a 3 dollar price.
+// list's US dollar amounts are taken unchanged in the plan's currency, so in
+// one worth much less than a dollar the plan would charge far below cost: 3
+// rupees for a 3 dollar price.
 var listCurrencies = []string{"USD", "EUR", "GBP"}
 
 // CreatePlanInput holds a request's choices for a new plan.
@@ -106,17 +95,14 @@ type CreatePlanInput struct {
 	Currency string
 	// MarkupPercent is added to each list price, 0 when nil.
 	MarkupPercent *decimal.Decimal
-	// Providers names the provider blocks whose prices the plan takes. Nil
-	// takes them all, and an empty list is refused.
+	// Providers are the providers to take prices of. Nil takes them all.
 	Providers []string
-	// DefaultForNewCustomers gives the plan the default role, taken from
-	// the plan that has it.
+	// DefaultForNewCustomers makes the plan the default for new customers.
 	DefaultForNewCustomers bool
 }
 
-// CreatedPlan is the POST /v1/price-lists/{key}/plans answer, in the shape POST
-// /v1/plans answers (PlanDetail): the plan, its prices, whether it is used,
-// which a new plan is not, and the price list that made it.
+// CreatedPlan is the answer to POST /v1/price-lists/{key}/plans. It has the
+// shape of pricing.PlanDetailResponse.
 type CreatedPlan struct {
 	domain.Plan
 	Prices    []domain.PlanPrice    `json:"prices"`
@@ -124,10 +110,10 @@ type CreatedPlan struct {
 	PriceList *domain.PlanPriceList `json:"price_list"`
 }
 
-// CreatePlan makes a plan from the list key, in one transaction: the list's
-// meters where the account lacks them, the plan with its prices, the plan's
-// record of the list, the default role when asked, the list's provider
-// costs, and the audit row. It refuses a code another plan has.
+// CreatePlan makes a plan from the list with this key, in one transaction:
+// the meters the account lacks, the plan and its prices, the plan's record of
+// the list, the provider costs and the audit row. It refuses a code another
+// plan has.
 func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in CreatePlanInput) (CreatedPlan, error) {
 	list, ok := s.registry.Get(key)
 	if !ok {
@@ -173,8 +159,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 		Code: in.Code, Name: in.Name, Currency: currency, Status: domain.PlanActive,
 	}, planPrices)
 	if err != nil {
-		// The error is returned unwrapped: it names the code itself, and a
-		// 409 answers with the error's whole text.
+		// Do not wrap it: a 409 shows the whole text to the client.
 		return CreatedPlan{}, err
 	}
 	written := make(map[string]decimal.Decimal, len(prices))
@@ -197,8 +182,8 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 			return CreatedPlan{}, fmt.Errorf("plan %q: default for new customers: %w", created.Code, err)
 		}
 	}
-	// The costs are the list's rates without the markup, so the margin
-	// report has a cost for each direct Anthropic or OpenAI call.
+	// Save the list's rates without the markup as provider costs, so the
+	// margin report knows what each call cost.
 	costIDs, err := s.saveNewPlanCostsTx(ctx, tx, tenantID, taken.Prices)
 	if err != nil {
 		return CreatedPlan{}, err
@@ -209,7 +194,7 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 	if err := s.emitCreated(ctx, tx, created, out, meterIDs, costIDs, in.DefaultForNewCustomers); err != nil {
 		return CreatedPlan{}, err
 	}
-	// Read back, so the answer carries the default role when it was given.
+	// Read the plan again: it may have become the default.
 	if out.Plan, err = s.pricing.GetPlanTx(ctx, tx, created.ID); err != nil {
 		return CreatedPlan{}, err
 	}
@@ -219,9 +204,8 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 	return out, nil
 }
 
-// emitCreated writes the audit row of a plan made from a list. The row
-// names the prices, meters and provider costs that came with the plan,
-// because they get no rows of their own.
+// emitCreated writes the audit row of a plan made from a list. The row names
+// the prices, meters and costs made with it, which get no rows of their own.
 func (s *Service) emitCreated(ctx context.Context, tx *sql.Tx, plan domain.Plan, out CreatedPlan, meterIDs map[string]string, costIDs []string, isDefault bool) error {
 	if s.auditLogger == nil {
 		return nil
@@ -256,10 +240,8 @@ func (s *Service) emitCreated(ctx context.Context, tx *sql.Tx, plan domain.Plan,
 	return nil
 }
 
-// meterTx returns the id of the account's meter with the list meter's event
-// name, and creates the meter when there is none. It never changes a meter
-// it finds, and the prices go on the plan, so plans already on that meter
-// keep their prices.
+// meterTx returns the ID of the account's meter with m's event name, and
+// creates it if there is none. It never changes a meter it finds.
 func (s *Service) meterTx(ctx context.Context, tx *sql.Tx, tenantID string, m domain.PriceListMeter) (string, error) {
 	existing, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName)
 	if err == nil {

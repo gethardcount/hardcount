@@ -19,82 +19,79 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CostWriter is the part of the provider cost store this package
-// needs, on the caller's transaction: reading the account's costs, and
-// saving the rate a price list gives one.
+// CostWriter is the part of the provider cost store this package needs, on
+// the caller's transaction.
 type CostWriter interface {
-	// ProviderCostRatesTx returns the costs the transaction sees, each with
-	// the rate a list last wrote for it.
+	// ProviderCostRatesTx returns the account's costs, each with the rate a
+	// list last wrote for it.
 	ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error)
-	// SaveListCostTx saves c as the cost and as the rate the list last
-	// wrote, while the cost is still as read in before (nil: none), and
-	// reports whether it did.
+	// SaveListCostTx saves c, and records its rate as written by the list. It
+	// returns false, with nothing saved, when the cost is no longer as read
+	// in before (nil: there was none).
 	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate, before *domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
 }
 
-// The kinds of a line in the preview. A change is what updating the plan
-// would write; a line left alone is only listed.
+// The kinds of a line in the preview. An add or a rate line is a change the
+// update writes. Every other kind is only listed.
 const (
 	// kindAdd: the list has a price or cost the plan or account lacks.
 	kindAdd = "add"
-	// kindRate: the list's rate differs, and the rate now is the one the
+	// kindRate: the list's rate differs, and nobody has changed the rate the
 	// list last wrote.
 	kindRate = "rate"
 	// kindEdited: a person changed the rate the list last wrote.
 	kindEdited = "edited"
-	// kindSetByHand: no rate the list wrote is on record for this price or
-	// cost. A person set it, or an old plan's history did not show the
-	// rate (migration 00288).
+	// kindSetByHand: there is no record that the list wrote this price or
+	// cost. A person set it, or the plan is older than the record and its
+	// history did not show who set the rate (migration 00288).
 	kindSetByHand = "set_by_hand"
 	// kindRemoved: a person removed this price.
 	kindRemoved = "removed"
 	// kindGoneFromList: the list wrote this price and no longer has it.
 	kindGoneFromList = "gone_from_list"
-	// kindProviderNotTaken: the price is the list's price of a provider not
-	// taken.
+	// kindProviderNotTaken: the price is of a provider that is not taken.
 	kindProviderNotTaken = "provider_not_taken"
-	// kindTies: adding the list's price would tie with another price of the
-	// plan (409 price_conflict on a hand add).
+	// kindTies: the list's price would tie with another price of the plan, so
+	// adding it would be refused (409 price_conflict).
 	kindTies = "ties"
 )
 
-// listCosts skips a price whose context_tier starts with longTierPrefix: a
-// provider cost has no context_tier, so the price for short prompts, which
-// most calls pay, stands for it. (OpenAI's short prices name no
-// context_tier; Claude Haiku 5.5's name prompt_up_to_100k.)
+// Some models cost more above a prompt size, and their prices differ by
+// context_tier. A provider cost has no such label, so listCosts skips the
+// prices whose tier starts with longTierPrefix. The price for shorter
+// prompts, which most calls pay, stands for the cost.
 const (
 	contextTierLabel = "context_tier"
 	longTierPrefix   = "prompt_over_"
 )
 
 // UpdatePreview is the answer of POST /v1/plans/{id}/update-prices/preview:
-// what updating the plan from its price list would change, and what it
-// leaves alone. Prices are compared at the markup; costs are the list's
-// rates without it, in USD.
+// what an update from the price list would change, and what it would leave
+// alone. Prices include the markup. Costs are the list's rates without it, in
+// USD.
 type UpdatePreview struct {
 	PlanID string `json:"plan_id"`
-	// From is the list and version the plan last took, from its record.
+	// From is the list and version the plan has now.
 	From ListVersion `json:"from"`
-	// To is the list the plan would take now.
+	// To is the list and version the update would give it.
 	To                ListVersion     `json:"to"`
 	MarkupPercentFrom decimal.Decimal `json:"markup_percent_from"`
 	MarkupPercent     decimal.Decimal `json:"markup_percent"`
 	ProvidersFrom     []string        `json:"providers_from"`
 	Providers         []string        `json:"providers"`
-	// Effective is when the price changes would count: now on a plan no
-	// customer has used, next_period on a used one. An update applied on a
-	// used plan with effective from_now answers from_now.
+	// Effective is when the price changes apply: "now" on a never-used plan,
+	// "next_period" on a used one. An update applied to a used plan with
+	// from_now answers "from_now".
 	Effective string       `json:"effective"`
 	Prices    PriceUpdates `json:"prices"`
 	Costs     CostUpdates  `json:"costs"`
-	// UpToDate is true when updating would write nothing. It is false when
-	// a line changes, when the list version, markup or providers are not
-	// the plan's, or when a price or cost is at the list's rate with no
-	// record that the list wrote it. No line shows the last case: updating
-	// records it, so the next list change updates that price or cost.
+	// UpToDate is true when an update would write nothing. It can be false
+	// with no line to show: a price or cost may already be at the list's rate
+	// without a record that the list wrote it. The update records that, so
+	// the next list change updates it.
 	UpToDate bool `json:"up_to_date"`
-	// Fingerprint is a hash of everything above: two previews with the same
-	// fingerprint list the same lines.
+	// Fingerprint is a hash of everything above. ApplyUpdate takes it, to
+	// apply only what the person saw.
 	Fingerprint string `json:"fingerprint"`
 }
 
@@ -104,8 +101,8 @@ type ListVersion struct {
 	Version string `json:"version"`
 }
 
-// PriceUpdates are the plan's price lines: those updating the plan would
-// write, and those it would leave alone.
+// PriceUpdates are the price lines: those the update would write, and those
+// it would leave alone.
 type PriceUpdates struct {
 	Changes   []PriceLine `json:"changes"`
 	LeftAlone []PriceLine `json:"left_alone"`
@@ -119,21 +116,21 @@ type PriceLine struct {
 	MeterID        string            `json:"meter_id"`
 	Provider       string            `json:"provider,omitempty"`
 	DimensionMatch map[string]string `json:"dimension_match"`
-	// UnitAmountCents is the plan's rate from now on, unset when it has
-	// none.
+	// UnitAmountCents is the plan's rate in the price's latest version, or
+	// nil when it has none.
 	UnitAmountCents *decimal.Decimal `json:"unit_amount_cents,omitempty"`
-	// ListUnitAmountCents is the list's rate at the markup, unset when the
-	// list has no rate for this price.
+	// ListUnitAmountCents is the list's rate with the markup, or nil when the
+	// list has none for this price.
 	ListUnitAmountCents *decimal.Decimal `json:"list_unit_amount_cents,omitempty"`
 	// TiesWith is the plan's price that a ties line would tie with.
 	TiesWith string `json:"ties_with,omitempty"`
-	// eventName is the event name of the list's meter, so an add on a meter
-	// the account lacks can create it.
+	// eventName is the meter's event name, so an update can create a meter
+	// the account lacks.
 	eventName string
 }
 
-// CostUpdates are the account's provider cost lines: those updating the
-// plan would write, and those it would leave alone.
+// CostUpdates are the provider cost lines: those the update would write, and
+// those it would leave alone.
 type CostUpdates struct {
 	Changes   []CostLine `json:"changes"`
 	LeftAlone []CostLine `json:"left_alone"`
@@ -145,21 +142,20 @@ type CostLine struct {
 	Provider  string `json:"provider"`
 	Model     string `json:"model"`
 	TokenType string `json:"token_type"`
-	// UnitCostCents is the account's cost now, unset when it has none.
+	// UnitCostCents is the account's cost now, or nil when it has none.
 	UnitCostCents     *decimal.Decimal `json:"unit_cost_cents,omitempty"`
 	ListUnitCostCents decimal.Decimal  `json:"list_unit_cost_cents"`
 }
 
-// UpdateOptions are a preview's choices. A choice left unset takes the plan's
-// own, from its record.
+// UpdateOptions are the choices of an update. One left nil takes the value
+// the plan has now.
 type UpdateOptions struct {
 	MarkupPercent *decimal.Decimal
-	// Providers names the provider blocks to take; nil takes the plan's.
-	Providers []string
+	Providers     []string
 }
 
-// PreviewUpdate works out what updating the plan from its price list would
-// change, and writes nothing.
+// PreviewUpdate returns what updating the plan from its price list would
+// change. It writes nothing.
 func (s *Service) PreviewUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -170,22 +166,21 @@ func (s *Service) PreviewUpdate(ctx context.Context, tenantID, planID string, op
 	return u.preview, err
 }
 
-// planUpdate is an update worked out but not written: the preview a person
-// sees, and what else writing it takes.
+// planUpdate is an update worked out and not yet written.
 type planUpdate struct {
 	preview UpdatePreview
-	// record is the plan's record as read. list is the price list in this
-	// release.
+	// record is the plan's record as read, and list is the price list it
+	// follows.
 	record domain.PlanPriceListRecord
 	list   domain.PriceList
-	// atListRate holds the prices to record, by price id: each is already
-	// at the list's rate, but the record does not say the list wrote it.
+	// atListRate holds the prices, by ID, that are already at the list's rate
+	// without a record that the list wrote them. The update records them.
 	atListRate map[string]decimal.Decimal
 	// costs are the provider costs to save.
 	costs []costWrite
 }
 
-// planUpdateTx works the update out on the caller's transaction, and writes
+// planUpdateTx works out the update on the caller's transaction. It writes
 // nothing.
 func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, opts UpdateOptions) (planUpdate, error) {
 	if _, err := s.pricing.GetPlanTx(ctx, tx, planID); err != nil {
@@ -223,8 +218,7 @@ func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 	for _, m := range list.Meters {
 		meter, err := s.pricing.GetMeterByEventNameTx(ctx, tx, m.EventName)
 		if errors.Is(err, errs.ErrNotFound) {
-			// The account lacks this meter: its prices match none of the
-			// plan's, so each is an add.
+			// The account lacks this meter, so its prices are all adds.
 			continue
 		}
 		if err != nil {
@@ -272,20 +266,20 @@ func (s *Service) planUpdateTx(ctx context.Context, tx *sql.Tx, planID string, o
 	return planUpdate{preview: preview, record: rec, list: list, atListRate: atListRate, costs: writes}, nil
 }
 
-// CodePlanNotFromPriceList is the 409 code of a preview of a plan no price
-// list made.
+// CodePlanNotFromPriceList is the 409 code for a plan that no price list
+// made, or whose list this release no longer has.
 const CodePlanNotFromPriceList = "plan_not_from_price_list"
 
-// priceUpdates sorts each price into a line of the preview, in this order:
-// the list's prices in the list's order, then the prices the list wrote and
-// no longer has. all is every price of the list, at list rates; taken is
-// the prices of the providers taken, at the markup. A price the list has is
-// matched to the plan's price of the same meter and labels. A price neither
-// the list has nor the list wrote is not listed.
+// priceUpdates compares the list's prices with the plan's and returns the
+// lines of the preview: the list's prices in its order, then those it wrote
+// and no longer has. all is every price of the list. taken is the prices of
+// the chosen providers, with the markup. written is the rate the list last
+// wrote for each price, by ID. A price matches one of the plan's with the
+// same meter and labels.
 //
-// A price at the list's rate has no line. If the record does not say the
-// list wrote that rate, the price goes in atListRate, by price id, so the
-// update can record it.
+// A price already at the list's rate has no line. If written does not have
+// that rate, it goes in atListRate. A price a person added, which the list
+// does not have, has no line either.
 func priceUpdates(all, taken []domain.PriceListPrice, meterIDs map[string]string, plan []domain.PlanPriceLatest, written map[string]decimal.Decimal) (out PriceUpdates, atListRate map[string]decimal.Decimal) {
 	out = PriceUpdates{Changes: []PriceLine{}, LeftAlone: []PriceLine{}}
 	atListRate = map[string]decimal.Decimal{}
@@ -360,8 +354,8 @@ func priceUpdates(all, taken []domain.PriceListPrice, meterIDs map[string]string
 	return out, atListRate
 }
 
-// tiesWith returns the plan's price that takes part and would tie with a
-// new price of these labels on the meter (domain.PricesTie), or "".
+// tiesWith returns the ID of the plan's price that a new price with these
+// labels would tie with (domain.PricesTie), or "".
 func tiesWith(plan []domain.PlanPriceLatest, meterID string, match map[string]string) string {
 	for _, p := range plan {
 		if !p.Removed && p.MeterID == meterID && domain.PricesTie(p.DimensionMatch, match) && !domain.SameMatch(p.DimensionMatch, match) {
@@ -377,12 +371,10 @@ type listCost struct {
 	rate                       decimal.Decimal
 }
 
-// listCosts returns the costs the prices stand for, in their order: the
-// provider block, the model and token_type labels, and the list's rate
-// without the markup.
+// listCosts returns the provider costs the prices stand for, in their order.
 //   - A price for long prompts stands for no cost (longTierPrefix).
-//   - A price with no token_type (an embedding model's) stands for the
-//     input cost: the LiteLLM mapper sends an embedding call's tokens as
+//   - A price without a token_type, such as an embedding model's, is the
+//     input cost: the LiteLLM adapter sends an embedding call's tokens as
 //     input.
 func listCosts(prices []domain.PriceListPrice) []listCost {
 	var out []listCost
@@ -402,20 +394,19 @@ func listCosts(prices []domain.PriceListPrice) []listCost {
 // costWrite is one cost to save at the list's rate.
 type costWrite struct {
 	cost domain.ProviderCostRate
-	// before is the cost as read, nil when the account has none. Its rate
-	// may already be the list's: saving it then only records the list as
-	// the one that wrote it.
+	// before is the cost as read, or nil when the account has none. Its rate
+	// may already be the list's; saving it then only records that the list
+	// wrote it.
 	before *domain.ProviderCostRate
 }
 
-// costUpdates sorts each of the list's costs into a line of the preview,
-// against the account's costs. A cost is the list's when its rate is the one
-// the list last wrote, or the list's rate now. Any other is a person's, and
-// left alone.
+// costUpdates compares the list's costs with the account's and returns the
+// lines of the preview, and the costs to save. An update changes a cost only
+// when its rate is still the one the list last wrote. Any other rate was set
+// by a person and is left alone.
 //
-// writes holds each cost to save, in the list's order: every change, and
-// each cost at the list's rate that the list did not write, which has no
-// line.
+// writes also has each cost that is already at the list's rate without a
+// record that the list wrote it. Such a cost has no line.
 func costUpdates(list []listCost, have []domain.ProviderCostRate) (out CostUpdates, writes []costWrite) {
 	out = CostUpdates{Changes: []CostLine{}, LeftAlone: []CostLine{}}
 	byKey := make(map[[3]string]domain.ProviderCostRate, len(have))
@@ -455,11 +446,10 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) (out CostUpdat
 	return out, writes
 }
 
-// saveNewPlanCostsTx saves the costs of a new plan's list prices on the
-// caller's transaction, by the rule the update preview lists them with, so
-// a person's cost is left alone. It returns the ids of the costs it saved.
-// It refuses with 409 concurrent_change when a cost it would save changed
-// after it read the costs.
+// saveNewPlanCostsTx saves the provider costs of a new plan's list prices,
+// and returns the IDs of those it saved. It leaves a cost a person set alone
+// (costUpdates). It returns 409 concurrent_change when a cost changed after
+// it was read.
 func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.PriceListPrice) ([]string, error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
@@ -478,10 +468,9 @@ func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID s
 	return ids, nil
 }
 
-// writeCostsTx saves each cost on the caller's transaction and returns them
-// as saved, in the same order. When a cost is no longer as read, it stops
-// and returns the error the caller passed as changed. Every request writes
-// costs in the list's order, so two requests cannot deadlock on them.
+// writeCostsTx saves each cost and returns them as saved, in the same order.
+// It returns the error changed when a cost is no longer as it was read. Every
+// request saves costs in the list's order, so two of them cannot deadlock.
 func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, writes []costWrite, changed error) ([]domain.ProviderCostRate, error) {
 	out := make([]domain.ProviderCostRate, 0, len(writes))
 	for _, w := range writes {
@@ -497,7 +486,8 @@ func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string,
 	return out, nil
 }
 
-// identityKey is a price's identity on a plan: its meter and labels.
+// identityKey joins what makes a price unique on a plan: its meter and
+// labels.
 func identityKey(meterID string, match map[string]string) string {
 	var b strings.Builder
 	b.WriteString(meterID)
@@ -507,8 +497,8 @@ func identityKey(meterID string, match map[string]string) string {
 	return b.String()
 }
 
-// fingerprint hashes the preview without its fingerprint, with map keys in
-// order, so the same preview always gives the same hash.
+// fingerprint hashes the preview, with map keys in order, so the same preview
+// always gives the same hash.
 func fingerprint(preview UpdatePreview) (string, error) {
 	preview.Fingerprint = ""
 	b, err := json.Marshal(preview, json.Deterministic(true))
