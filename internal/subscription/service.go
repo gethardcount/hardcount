@@ -175,11 +175,8 @@ func (s *Service) SetDueBiller(b DueBiller) {
 	s.dueBiller = b
 }
 
-// tenantLocation returns the tenant's billing timezone (ADR-077), or UTC when
-// the setting is empty. A settings read failure or a zone that does not load
-// is an error, never UTC. The zone sets the stored period boundaries, so a
-// guessed zone would store a boundary hours off the tenant's day.
-// billing.Engine.tenantLocation keeps the same rule.
+// tenantLocation returns the tenant's billing timezone (ADR-077,
+// TenantSettings.Location). A failed settings read is an error, never UTC.
 func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
 	if s.settings == nil {
 		return time.UTC, nil // test seam; production always wires settings
@@ -188,14 +185,7 @@ func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Lo
 	if err != nil {
 		return nil, fmt.Errorf("read tenant timezone: %w", err)
 	}
-	if ts.Timezone == "" {
-		return time.UTC, nil
-	}
-	loc, err := time.LoadLocation(ts.Timezone)
-	if err != nil {
-		return nil, fmt.Errorf("load tenant timezone %q: %w", ts.Timezone, err)
-	}
-	return loc, nil
+	return ts.Location()
 }
 
 // firstPeriodFromStart returns the first period of a subscription created at

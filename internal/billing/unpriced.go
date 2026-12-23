@@ -9,9 +9,7 @@ import (
 // amendment). The invoice is built and sent without it, as other billing
 // systems do (Lago bills it at a $0 default, Metronome and Orb leave it off).
 // It is never silent:
-//   - each invoice builder (buildLineItems for the period close,
-//     buildCancelLineItems for a cancel's final invoice) logs a WARN and adds
-//     the quantity here, in rate.go;
+//   - buildLineItems logs a WARN and adds the quantity here (noteLeftOut);
 //   - the caller records it to hardcount_usage_unpriced_quantity_total once
 //     the decision is final, so a period close that rolls back and is
 //     retried does not count twice.

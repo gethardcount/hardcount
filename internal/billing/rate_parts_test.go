@@ -481,7 +481,7 @@ func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
 		PlanID: "pln_1", CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
 	e := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{sub.ID: sub}}, usage, pricing, &mockInvoices{}, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	lines, subtotal, err := e.buildCancelLineItems(context.Background(), sub, "USD", ps, cancelAt, unpricedUsage{})
+	lines, subtotal, err := e.buildLineItems(context.Background(), sub, ps, cancelAt, "USD", true, unpricedUsage{})
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

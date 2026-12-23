@@ -13,8 +13,7 @@ import (
 )
 
 // This file prices a subscription period's usage, one way for every caller:
-//   - the period close (buildLineItems) and a cancel's final invoice
-//     (buildCancelLineItems);
+//   - the period close and a cancel's final invoice (buildLineItems);
 //   - the invoice preview (previewCycle);
 //   - the live credit balance (unbilledUsageCents);
 //   - customer usage (RateCurrentPeriod, RateWindow).
@@ -209,11 +208,9 @@ func (r claimReads) partBuckets(ctx context.Context, meterID string, prices []do
 	return aggs, nil
 }
 
-// rateSite is who rates, for the wording of a failure: the period close
-// (the zero value), the cancel ("… on cancel"), or a preview, which names
-// its window.
+// rateSite is who rates, for the wording of a failure: an invoice's builder
+// (the zero value), or a preview, which names its window.
 type rateSite struct {
-	cancel  bool
 	preview func(w rateWindow, err error) error
 }
 
@@ -224,14 +221,6 @@ func (s rateSite) fail(w rateWindow, err error) error {
 		return s.preview(w, err)
 	}
 	return err
-}
-
-// on is the cancel's suffix on a failure that names the meter.
-func (s rateSite) on() string {
-	if s.cancel {
-		return " on cancel"
-	}
-	return ""
 }
 
 // rater prices one subscription's usage windows, each at the plan's pin:
@@ -277,7 +266,7 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 				if r.site.preview != nil {
 					return out, r.site.fail(w, fmt.Errorf("get meter: %w", err))
 				}
-				return out, fmt.Errorf("get meter %s%s: %w", w.meterID, r.site.on(), err)
+				return out, fmt.Errorf("get meter %s: %w", w.meterID, err)
 			}
 			meters[w.meterID] = meter
 		}
@@ -287,9 +276,6 @@ func (r rater) rateUsageWindows(ctx context.Context, windows []rateWindow) ([]ra
 		}
 		parts, err := r.readParts(ctx, w, pp)
 		if err != nil {
-			if r.site.cancel {
-				err = fmt.Errorf("cancel: %w", err)
-			}
 			return out, r.site.fail(w, err)
 		}
 		buckets, err := r.rateParts(w, meter, parts)
@@ -502,7 +488,7 @@ func (r rater) rateBucket(w rateWindow, meter domain.Meter, price domain.PlanPri
 		if r.site.preview != nil {
 			return ratedBucket{}, false, fmt.Errorf("compute amount for meter %q price %s: %w", meter.EventName, price.ID, err)
 		}
-		return ratedBucket{}, false, fmt.Errorf("compute amount for meter %s price %s%s: %w", w.meterID, price.ID, r.site.on(), err)
+		return ratedBucket{}, false, fmt.Errorf("compute amount for meter %s price %s: %w", w.meterID, price.ID, err)
 	}
 	b.priced, b.price, b.amount = true, price, amount
 	return b, true, nil
@@ -621,9 +607,9 @@ func meterWindows(w UsageWindow, meters []string) []rateWindow {
 //     with suffix.
 //   - Each bucket left out is logged under logPrefix, and unpriced usage is
 //     added to unpriced (noteLeftOut).
-func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, src PriceSource, reads *windowUsage, site rateSite, windows []rateWindow, pin Pin, currency, suffix, logPrefix string, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
-	r := rater{prices: closeMeters{PriceSource: src, meters: reads.meters}, reads: reads, site: site, pin: pin, tenantID: sub.TenantID}
-	buckets, err := r.rateUsageWindows(ctx, windows)
+func (e *Engine) rateCloseUsage(ctx context.Context, sub domain.Subscription, rd periodRead, reads *windowUsage, currency, suffix, logPrefix string, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
+	r := rater{prices: closeMeters{PriceSource: rd.src, meters: reads.meters}, reads: reads, pin: rd.pin, tenantID: sub.TenantID}
+	buckets, err := r.rateUsageWindows(ctx, rd.windows)
 	var lines []domain.InvoiceLineItem
 	var subtotal int64
 	for _, b := range buckets {

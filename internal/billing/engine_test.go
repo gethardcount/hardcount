@@ -1410,7 +1410,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 // right before the engine's CAS (a competing writer truncating the period).
 //
 // Mutation-verify: remove the `if movedRetry { return count, nil }` cap →
-// the always-moving case spins to maxPeriodsPerSubPerCall.
+// the always-moving case never ends.
 func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 	periodStart := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)

@@ -77,9 +77,6 @@ func usageLineTotal(t *testing.T, f *meteredFixture, ctx context.Context, invoic
 			// rates per-1M. Asserted here — in the helper the cycle-close
 			// and preview tests funnel through — so dropping the stamp at
 			// THOSE construction sites fails real-Postgres tests.
-			// NOT covered: the two buildCancelLineItems sites (engine.go
-			// cancel path). They stamp correctly today, but no test routes
-			// a cancel invoice through this assertion (2026-08-09 audit).
 			if l.MeterUnit == "" {
 				t.Fatalf("usage line %q has no MeterUnit — the 0173 stamp was dropped at its construction site", l.Description)
 			}

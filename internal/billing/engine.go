@@ -861,15 +861,6 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), lim
 	return generated, subBillErrors(failures)
 }
 
-// maxPeriodsPerSubPerCall caps how many periods billSubscription
-// will generate for a single sub in one call. The cap is a safety
-// guard against a billOnePeriod bug that fails to advance
-// the period — without it the period loop would spin forever.
-//
-// 10000 covers any realistic catch-up after downtime: 833 years of
-// monthly billing.
-const maxPeriodsPerSubPerCall = 10000
-
 // billSubscription bills sub's ended periods, one billOnePeriod call per
 // period, until its period end is no longer due. A sub usually needs one
 // call; after downtime it bills every missed period here.
@@ -892,12 +883,14 @@ const maxPeriodsPerSubPerCall = 10000
 // Each period is a row of its own, with limit: a catch-up over many periods has
 // that for each, and a period that closed is never undone by a later one.
 //
-// ADR-028.
+// The loop ends because each pass moves the period end forward
+// (billNextPeriod stops when one did not), except for one retry when another
+// writer moved the period. ADR-028.
 func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, grace, limit time.Duration, progress *billProgress) (int, error) {
 	count := 0
 	movedRetry := false
 	var closed *time.Time // the due instant of the period the last pass billed
-	for i := 0; i < maxPeriodsPerSubPerCall; i++ {
+	for {
 		// Honour ctx deadline (the scheduler tick's ctx, or the request's).
 		// Returns the partial count + err.
 		if err := ctx.Err(); err != nil {
@@ -925,7 +918,6 @@ func (e *Engine) billSubscription(ctx context.Context, sub domain.Subscription, 
 		}
 		closed = pass.closed
 	}
-	return count, fmt.Errorf("subscription %s: per-sub safety cap %d hit — billOnePeriod did not converge", sub.ID, maxPeriodsPerSubPerCall)
 }
 
 // periodPass is what one billNextPeriod did: nothing left to do (done), another
@@ -962,8 +954,8 @@ func (e *Engine) billNextPeriod(ctx context.Context, sub domain.Subscription, gr
 
 	// No-progress guard: the pass before returned cleanly and did not advance
 	// the period end, as billOnePeriod does for a subscription it skips (one
-	// that is not active). The next one would do the same forever, so stop here
-	// instead of looping until the per-sub cap.
+	// that is not active). The next one would do the same forever, so stop
+	// here.
 	if closed != nil && (sub.CurrentBillingPeriodEnd == nil || !sub.CurrentBillingPeriodEnd.After(*closed)) {
 		return periodPass{done: true}, nil
 	}
@@ -1056,17 +1048,17 @@ func nominalRate(price domain.PlanPrice) *decimal.Decimal {
 	return &r
 }
 
-// buildLineItems returns the usage line items and subtotal for one billing
-// period, priced by rateUsageWindows (rate.go).
+// buildLineItems returns the usage line items and subtotal of an invoice over
+// [from, to): a whole period at its close, or, with cancel, the part of a
+// period before the plan's end or move.
 //
-// Usage left unpriced is added to unpriced, which the caller records once the
-// period close commits. Usage below zero bills 0 (noteLeftOut).
-func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, periodStart, periodEnd time.Time, invoiceCurrency string, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
-	var lineItems []domain.InvoiceLineItem
-	subtotal := int64(0)
-
-	// Read the period (readPeriod), then every meter its plan prices.
-	rd, err := e.readPeriod(ctx, sub, periodStart, periodEnd)
+// Usage left unpriced is added to unpriced, which the caller records once
+// its transaction commits. Usage below zero bills 0 (noteLeftOut).
+func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, from, to time.Time, currency string, cancel bool, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
+	// Read the period (readPeriod), then every meter its plan prices. A
+	// cancel reads before its transaction closes the open billing interval;
+	// readPeriod cuts that at to either way.
+	rd, err := e.readPeriod(ctx, sub, from, to)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1074,20 +1066,11 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, pe
 	if err != nil {
 		return nil, 0, err
 	}
-
-	// Usage is read once per window (one read covers every meter for a
-	// window; a meter with several prices reads its buckets per window) and
-	// priced by rateUsageWindows (rate.go).
-	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{}, rd.windows, rd.pin, invoiceCurrency, "", "cycle", unpriced)
-	if err != nil {
-		return nil, 0, err
+	suffix, logPrefix := "", "cycle"
+	if cancel {
+		suffix, logPrefix = cancelUsageSuffix, "cancel"
 	}
-	lineItems = append(lineItems, usageLines...)
-	if subtotal, err = addCents(subtotal, usageSubtotal); err != nil {
-		return nil, 0, fmt.Errorf("invoice subtotal: %w", err)
-	}
-	return lineItems, subtotal, nil
+	return e.rateCloseUsage(ctx, sub, rd, newWindowUsage(e, sub, meters), currency, suffix, logPrefix, unpriced)
 }
 
 // billOnePeriod generates an invoice for ONE billing period of a
@@ -1163,7 +1146,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 
 	// Build the invoice's usage lines for this period.
 	unpriced := unpricedUsage{}
-	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, invoiceCurrency, unpriced)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, periodEnd, invoiceCurrency, false, unpriced)
 	if err != nil {
 		return false, err
 	}
@@ -1349,45 +1332,6 @@ func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscri
 // or move ended its window early.
 const cancelUsageSuffix = " - canceled mid-period"
 
-// buildCancelLineItems computes the usage line items and subtotal of a
-// cancel's final invoice, over the partial period [periodStart, canceledAt).
-//
-// It is the cancel's counterpart of buildLineItems, with the same read
-// (readPeriod) and prices; priceFinalOnCancel does the rest of the invoice.
-// Usage left unpriced is added to unpriced, as in buildLineItems.
-func (e *Engine) buildCancelLineItems(ctx context.Context, sub domain.Subscription, invoiceCurrency string, periodStart, canceledAt time.Time, unpriced unpricedUsage) ([]domain.InvoiceLineItem, int64, error) {
-	// Read [periodStart, canceledAt) with readPeriod, as the close reads its
-	// period. The read runs before the cancel's transaction closes the open
-	// billing interval; readPeriod cuts it at canceledAt either way. A failed
-	// read fails the cancel, as in buildLineItems, and the operator cancels
-	// again.
-	rd, err := e.readPeriod(ctx, sub, periodStart, canceledAt)
-	if err != nil {
-		return nil, 0, fmt.Errorf("on cancel: %w", err)
-	}
-
-	var lineItems []domain.InvoiceLineItem
-	subtotal := int64(0)
-
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
-	if err != nil {
-		return nil, 0, fmt.Errorf("cancel: %w", err)
-	}
-
-	// Read usage once per window (newWindowUsage) and price it with
-	// rateCloseUsage, the rater the period close uses.
-	reads := newWindowUsage(e, sub, meters)
-	usageLines, usageSubtotal, err := e.rateCloseUsage(ctx, sub, rd.src, reads, rateSite{cancel: true}, rd.windows, rd.pin, invoiceCurrency, cancelUsageSuffix, "cancel", unpriced)
-	if err != nil {
-		return nil, 0, err
-	}
-	lineItems = append(lineItems, usageLines...)
-	if subtotal, err = addCents(subtotal, usageSubtotal); err != nil {
-		return nil, 0, fmt.Errorf("invoice subtotal: %w", err)
-	}
-	return lineItems, subtotal, nil
-}
-
 // finalOnCancelKind is what pricing a cancel's final invoice decided.
 type finalOnCancelKind int
 
@@ -1480,9 +1424,9 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 	// it leaves unpriced is billed nowhere. It is left in unpriced for the
 	// caller to count after its commit, because the cancel's transaction can
 	// still roll back.
-	lineItems, subtotal, err := e.buildCancelLineItems(ctx, sub, invoiceCurrency, periodStart, canceledAt, unpriced)
+	lineItems, subtotal, err := e.buildLineItems(ctx, sub, periodStart, canceledAt, invoiceCurrency, true, unpriced)
 	if err != nil {
-		return finalOnCancel{}, err
+		return finalOnCancel{}, fmt.Errorf("price final invoice on cancel: %w", err)
 	}
 	if subtotal <= 0 {
 		p.kind = finalOnCancelZero
@@ -1971,12 +1915,9 @@ func (e *Engine) tenantLocation(ctx context.Context, tenantID string) (*time.Loc
 	if err != nil {
 		return nil, fmt.Errorf("read tenant timezone: %w", err)
 	}
-	if ts.Timezone == "" {
-		return time.UTC, nil
-	}
-	loc, err := time.LoadLocation(ts.Timezone)
+	loc, err := ts.Location()
 	if err != nil {
-		return nil, refuse(refusalTimezone, fmt.Errorf("load tenant timezone %q: %w", ts.Timezone, err))
+		return nil, refuse(refusalTimezone, err)
 	}
 	return loc, nil
 }
