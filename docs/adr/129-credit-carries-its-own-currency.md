@@ -67,7 +67,7 @@ currency derived at read time. That fixed the symbol, not the money.
    plan currency, then the workspace default, the order the engine stamps a
    cycle invoice. A customer with neither fact may be invoiced in any allowed
    currency.
-7. **Three doctor checks**: `balance_exceeds_block_capacity` is per currency;
+7. **Three doctor checks**: `balance_matches_block_capacity` is per currency;
    `ledger_currency_matches_invoice` and `drained_block_currency_matches` are
    new.
 

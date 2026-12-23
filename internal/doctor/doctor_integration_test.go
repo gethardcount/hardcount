@@ -353,8 +353,9 @@ func TestDoctor_FinalizedInvoiceTax(t *testing.T) {
 
 // TestDoctor_CreditCurrencyChecks (ADR-129, T11): the three ledger-currency
 // checks fire on hand-seeded drift and stay silent on the matching clean rows.
-//   - balance_exceeds_block_capacity is per currency: a USD phantom hidden by
-//     EUR headroom is still caught.
+//   - balance_matches_block_capacity is per currency and fires both ways: a
+//     USD balance with no block behind it, and a EUR block with more left
+//     than the balance.
 //   - ledger_currency_matches_invoice: a row tied to an invoice (usage,
 //     credit-note grant, reversal by invoice_id; a commit grant by
 //     source_invoice_id) carries that invoice's currency.
@@ -418,7 +419,7 @@ func TestDoctor_CreditCurrencyChecks(t *testing.T) {
 	ledger("hc_ccl_dccy_ok_use", "cus_dccy_inv", "usage", "EUR", -100, 0, "hc_inv_dccy", "", "", `{}`)
 	// Drained blocks: a USD deduction that names a EUR block; a EUR one that
 	// names it is the clean control.
-	ledger("hc_ccl_dccy_blk", "cus_dccy_drain", "grant", "EUR", 1000, 600, "", "", "", `{}`)
+	ledger("hc_ccl_dccy_blk", "cus_dccy_drain", "grant", "EUR", 1000, 300, "", "", "", `{}`)
 	ledger("hc_ccl_dccy_bad_drain", "cus_dccy_drain", "adjustment", "USD", -300, 0, "", "", "",
 		`{"drained_blocks":[{"block_id":"hc_ccl_dccy_blk","take_cents":300}]}`)
 	ledger("hc_ccl_dccy_ok_drain", "cus_dccy_drain", "adjustment", "EUR", -300, 0, "", "", "",
@@ -447,8 +448,9 @@ func TestDoctor_CreditCurrencyChecks(t *testing.T) {
 		check, part string
 		want        bool
 	}{
-		{"balance_exceeds_block_capacity", "customer_id=cus_dccy_cap currency=USD", true},
-		{"balance_exceeds_block_capacity", "customer_id=cus_dccy_cap currency=EUR", false},
+		{"balance_matches_block_capacity", "customer_id=cus_dccy_cap currency=USD", true},
+		{"balance_matches_block_capacity", "customer_id=cus_dccy_cap currency=EUR", true},
+		{"balance_matches_block_capacity", "customer_id=cus_dccy_drain currency=EUR", false},
 		{"ledger_currency_matches_invoice", "hc_ccl_dccy_bad_use", true},
 		{"ledger_currency_matches_invoice", "hc_ccl_dccy_bad_commit", true},
 		{"ledger_currency_matches_invoice", "hc_ccl_dccy_ok_use", false},
