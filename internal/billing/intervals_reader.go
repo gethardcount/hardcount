@@ -36,8 +36,8 @@ func (e *Engine) SetCoverageReader(r CoverageReader) {
 }
 
 // coverage reads sub's coverage. Two shapes would bill zero forever, so the
-// read fails instead, and the close retries and parks the subscription like
-// any billing failure (ADR-119):
+// read fails instead, and the failure is saved for the operator to
+// read (ADR-119):
 //   - a subscription with a plan and no row at all;
 //   - an active subscription whose coverage ended by the start of its
 //     current period. Only a cancel ends a coverage, and it cancels the

@@ -394,8 +394,6 @@ export const api = {
   // Subscription detail
   getSubscription: (id: string) =>
     apiRequest<Subscription>('GET', `/subscriptions/${id}`),
-  retrySubscriptionBilling: (id: string) =>
-    apiRequest<{ subscription: Subscription; invoices_generated: number; still_due?: boolean }>('POST', `/subscriptions/${id}/retry-billing`),
   // Stripe Tier 1 parity for Invoice.upcoming. Composes against
   // customer + subscription + period.
   // Pass {customer_id} and the server picks the primary active sub +
@@ -577,15 +575,11 @@ export interface Customer {
   created_at: string
 }
 
-// Present while the subscription's billing is failing. The billing run
-// retries with growing waits and stops ("parked") after max_attempts.
+// Present while the subscription's billing is failing. Every billing run
+// tries it again.
 export interface BillingFailure {
-  attempts: number
-  max_attempts: number
   last_error: string
   failed_at: string
-  next_attempt_at?: string
-  parked: boolean
 }
 
 export interface Subscription {

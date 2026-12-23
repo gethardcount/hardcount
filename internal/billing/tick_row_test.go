@@ -82,7 +82,7 @@ func TestRunCycle_APeriodOutOfTime_CountsAgainstThatPeriod(t *testing.T) {
 		if n != 1 || len(errs) != 1 || len(invoices.invoices) != 1 {
 			t.Fatalf("%d billed, errors %v, %d invoices; want the first period and one error", n, errs, len(invoices.invoices))
 		}
-		if len(subs.saved) != 1 || subs.saved[0].Attempts != 1 || subs.saved[0].LastError != refusalOutOfTime {
+		if len(subs.saved) != 1 || subs.saved[0].LastError != refusalOutOfTime {
 			t.Errorf("saved failures %+v, want one, with the out-of-time sentence", subs.saved)
 		}
 	})

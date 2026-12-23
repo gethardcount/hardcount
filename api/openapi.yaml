@@ -1070,25 +1070,14 @@ components:
 
     BillingFailure:
       type: object
-      required: [attempts, max_attempts, last_error, failed_at, parked]
+      required: [last_error, failed_at]
       description: |
-        Present on a subscription while the billing run is failing on the
-        work that subscription has due now: the close of its current period.
-        Absent otherwise: a subscription that bills cleanly, or whose due
-        work changed, carries no `billing_failure`.
-
-        After each failed attempt the billing run waits before the next one:
-        15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours three times.
-        The eighth failure parks the subscription (`parked: true`, no
-        `next_attempt_at`). A parked subscription is not attempted again
-        until `POST /v1/subscriptions/{id}/retry-billing` is called.
+        Present on a subscription whose last billing attempt failed, while
+        the same work is still due: the close of its current period. Absent
+        otherwise. Every billing run tries again, once the invoice grace has
+        passed after the period's end. A move or end of the customer's plan
+        tries first too, and answers `409` `unbilled_period` if that fails.
       properties:
-        attempts:
-          type: integer
-          description: Failed attempts on the work that is due now. At least 1.
-        max_attempts:
-          type: integer
-          description: The attempt at which the subscription parks (8).
         last_error:
           type: string
           description: |
@@ -1099,24 +1088,9 @@ components:
           type: string
           format: date-time
           description: When the latest attempt failed.
-        next_attempt_at:
-          type: string
-          format: date-time
-          description: |
-            The billing run does not attempt the subscription before this
-            instant. The attempt happens on the first run at or after it,
-            so on an hourly schedule it can be up to an hour later. Absent
-            when parked.
-        parked:
-          type: boolean
-          description: True when automatic attempts have stopped.
       example:
-        attempts: 2
-        max_attempts: 8
-        last_error: The billing timezone in settings cannot be loaded. Set a valid timezone, then retry billing.
+        last_error: The billing timezone in settings cannot be loaded. Set a valid timezone.
         failed_at: "2026-11-01T01:20:00Z"
-        next_attempt_at: "2026-11-01T02:20:00Z"
-        parked: false
 
     UsageEvent:
       type: object
@@ -8603,7 +8577,8 @@ paths:
           description: |
             The customer is unchanged. Code `unbilled_period`, on an archive:
             a billing period of the plan ended and could not be invoiced;
-            retry billing first. Code `concurrent_change`: another change to
+            fix what the subscription's `billing_failure` says, then send
+            the request again. Code `concurrent_change`: another change to
             the same records stopped the update (Postgres broke a deadlock or
             ended a wait for a lock), or, on an archive, the plan changed
             twice while its final invoice was priced. Send the same request
@@ -8835,7 +8810,8 @@ paths:
         "409":
           description: |
             The plan did not end. Code `unbilled_period`: a billing period
-            ended and could not be invoiced; retry billing first. Code
+            ended and could not be invoiced; fix what the subscription's
+            `billing_failure` says, then send the request again. Code
             `concurrent_change`: another change to the same records stopped
             the end (Postgres broke a deadlock or ended a wait for a lock),
             or the plan changed twice while the final invoice was priced.
@@ -13914,9 +13890,7 @@ paths:
           in: query
           description: |
             `failing` returns only subscriptions that carry a
-            `billing_failure`: those waiting for their next billing attempt
-            and those that are parked (set aside after eight failed billing
-            attempts, until someone retries them). Any other value is a 422 with
+            `billing_failure`. Any other value is a 422 with
             `param: billing`.
           schema:
             type: string
@@ -14002,148 +13976,6 @@ paths:
                   message: "status must be one of active, canceled"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: status
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/subscriptions/{id}/retry-billing:
-    post:
-      tags: [Subscriptions]
-      summary: Retry a subscription's failed billing
-      operationId: retrySubscriptionBilling
-      description: |
-        Clears the subscription's `billing_failure` and bills it now, with
-        the same attempt the billing run makes. Use it after fixing the
-        cause of a failure, to skip the wait, or to restart a parked
-        subscription (one set aside after eight failed billing attempts,
-        until someone retries it). An audit log entry records the retry. Takes no body.
-
-        Once the failure is cleared, the outcome of the attempt is never
-        an HTTP error. A 200 has three outcomes:
-
-        - **Billed.** No `billing_failure`, and `still_due` is false. A
-          subscription that was overdue for several periods is billed for
-          each of them, one invoice per period.
-        - **Failed again.** The subscription carries a new
-          `billing_failure` with `attempts: 1`, and the billing run then
-          retries on its own schedule. This includes an attempt that
-          finished without an error but left the subscription due.
-        - **Not completed.** No `billing_failure`, and `still_due` is
-          true. The attempt was cut short by a lost database connection
-          or a deadlock, and nothing was saved. The subscription is still
-          unbilled, and the next billing run attempts it. Calling this
-          endpoint again answers 409, because the failure is already
-          cleared.
-
-        The call bills inline. If it times out part-way through a long
-        catch-up (billing many overdue periods), the response is an error, the invoices already created
-        stay, and the next billing run finishes the rest. The failure may
-        already be cleared at that point, so a repeat call can answer 409.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-        - name: id
-          in: path
-          required: true
-          description: The subscription's ID (`hc_sub_…`).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: |
-            The retry ran. Read the outcome from two fields.
-            `subscription.billing_failure` is present when the attempt
-            failed again. When it is absent, `still_due` false means the
-            subscription billed or had nothing left to bill, and
-            `still_due` true means the attempt did not complete and the
-            subscription is still unbilled.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [subscription, invoices_generated, still_due]
-                properties:
-                  subscription:
-                    $ref: "#/components/schemas/Subscription"
-                  invoices_generated:
-                    type: integer
-                    description: |
-                      Period-close invoices this call created. A period
-                      with nothing to bill closes with no invoice, so 0
-                      does not mean the retry failed. Read success from
-                      `subscription.billing_failure` and `still_due`.
-                  still_due:
-                    type: boolean
-                    description: |
-                      True when, after the attempt, the subscription has
-                      no `billing_failure` and is still due for billing.
-                      The attempt did not complete and nothing was saved;
-                      the next billing run attempts the subscription.
-              example:
-                subscription:
-                  id: hc_sub_dauq502q3gpgqfoq5c2g
-                  tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                  code: acme-pro
-                  display_name: Acme Pro
-                  customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                  plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
-                  status: active
-                  started_at: "2026-10-01T09:12:44Z"
-                  current_billing_period_start: "2026-11-01T00:00:00Z"
-                  current_billing_period_end: "2026-12-01T00:00:00Z"
-                  current_billing_period_display: "Nov 1, 2026 – Nov 30, 2026"
-                  created_at: "2026-10-01T09:12:44Z"
-                  updated_at: "2026-11-01T01:42:10Z"
-                invoices_generated: 1
-                still_due: false
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: No subscription with this ID in this account and mode.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: subscription not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            The retry was refused. Code `billing_not_failing`: the
-            subscription has no `billing_failure`, so there is nothing to
-            retry.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: billing_not_failing
-                  message: billing is not failing on this subscription; there is nothing to retry
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The request has a body with a field (`param` names it). This
-            route takes no body: send none, `{}` or `null`.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: unknown field "force"
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: force
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -19263,11 +19095,8 @@ paths:
         late still makes its invoice. A subscription overdue for several
         periods gets one invoice per period.
 
-        A subscription whose billing is failing is skipped, both
-        while it waits for its next attempt and while it is parked (set
-        aside after eight failed billing attempts, until someone retries
-        it). To retry one, use `POST /v1/subscriptions/{id}/retry-billing`. An audit log entry
-        records the run. Takes no body.
+        A subscription whose last billing attempt failed is tried again. An
+        audit log entry records the run. Takes no body.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       responses:

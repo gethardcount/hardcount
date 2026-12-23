@@ -391,9 +391,8 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/customers/{customer_id}/payment-methods/{pmID}/default"}:   needs(customerWrite).withAudit(explicit("paymentmethods.Service.SetDefault (Log)")),
 
 	// --- subscriptions ----------------------------------------------------
-	{"GET", "/v1/subscriptions"}:                     needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
-	{"GET", "/v1/subscriptions/{id}"}:                needs(subscriptionRead),
-	{"POST", "/v1/subscriptions/{id}/retry-billing"}: needs(subscriptionWrite).withAudit(explicit("subscription.Service.RetryBilling (LogInTx)")),
+	{"GET", "/v1/subscriptions"}:      needs(subscriptionRead).withPaging().withQuery("billing", "customer_id", "dir", "plan_id", "search", "sort", "status"),
+	{"GET", "/v1/subscriptions/{id}"}: needs(subscriptionRead),
 
 	// --- usage --------------------------------------------------------------
 	// Sending usage needs only usage:ingest, the one permission an ingest key

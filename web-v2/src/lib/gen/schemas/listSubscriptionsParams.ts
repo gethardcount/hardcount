@@ -33,9 +33,7 @@ plan_id?: string;
 status?: ListSubscriptionsStatus;
 /**
  * `failing` returns only subscriptions that carry a
- * `billing_failure`: those waiting for their next billing attempt
- * and those that are parked (set aside after eight failed billing
- * attempts, until someone retries them). Any other value is a 422 with
+ * `billing_failure`. Any other value is a 422 with
  * `param: billing`.
  */
 billing?: ListSubscriptionsBilling;

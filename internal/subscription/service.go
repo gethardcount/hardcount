@@ -64,10 +64,8 @@ type Biller interface {
 
 // DueBiller bills one subscription now, through the same attempt the billing
 // run makes: a compare-and-set on the PeriodSnapshot it read, catch-up over
-// several ended periods, and the billing-failure record. It is the billing
-// step of:
-//   - the operator's retry-billing action (ADR-119);
-//   - closeEndedPeriods, which a plan's end or move runs first (prepareEnd).
+// several ended periods, and the billing-failure record. closeEndedPeriods
+// calls it, which a plan's end or move runs first (prepareEnd).
 //
 // It is its own one-method interface, not a method on Biller, so the fakes of
 // Biller do not all grow. Implemented by *billing.Engine. It waits for no
@@ -94,9 +92,8 @@ type Service struct {
 	plans     PlanReader
 	biller    Biller
 	dueBiller DueBiller
-	// audit writes the audit rows of a cancel and a billing retry; the
-	// handler writes those of the operator's other writes. Every subscription
-	// event is queued in its write's transaction by the store
+	// audit writes the audit rows of a cancel; the handler writes those of the
+	// operator's other writes. Every subscription event is queued in its write's transaction by the store
 	// (PostgresStore.SetOutboxEnqueuer); the handler sends none.
 	audit AuditLogger
 }
@@ -171,10 +168,9 @@ func (s *Service) SetBiller(b Biller) {
 	s.biller = b
 }
 
-// SetDueBiller wires the engine for RetryBilling and for a plan end's bill
-// of an ended period. Without it a retry still clears the failure record,
-// and the next billing run attempts the subscription; a plan's end after the
-// period end is refused until that run has billed the period.
+// SetDueBiller wires the engine for a plan end's bill of an ended period.
+// Without it, a plan's end after the period end is refused until the billing
+// run has billed the period.
 func (s *Service) SetDueBiller(b DueBiller) {
 	s.dueBiller = b
 }
@@ -440,113 +436,4 @@ func (w *cancelWrites) afterCommit(ctx context.Context, s *Service, canceled dom
 		w.afterBill()
 	}
 	s.collectFinalInvoice(ctx, canceled, w.finalInv)
-}
-
-// RetryBillingResult is what one retry-billing call did.
-type RetryBillingResult struct {
-	// Subscription is the row re-read after the attempt. Its BillingFailure
-	// is set when the attempt failed and the failure was saved.
-	Subscription domain.Subscription
-	// InvoicesGenerated counts the period-close invoices the attempt created.
-	// A period with nothing to bill closes with no invoice, so 0 does not
-	// mean failure.
-	InvoicesGenerated int
-	// StillDue is true when, after the attempt, the subscription has no saved
-	// failure and is still due: the attempt did not complete and nothing was
-	// saved (a lost connection, a deadlock abort, a failed failure-write).
-	// The subscription is unbilled; the next billing run attempts it.
-	StillDue bool
-}
-
-// RetryBilling bills a subscription whose billing is failing or parked
-// (ADR-119): POST /v1/subscriptions/{id}/retry-billing. Parked means the
-// billing run no longer retries it on its own.
-//
-// It clears the saved failure record and writes the audit row in one
-// transaction, then bills the subscription inline with the same attempt the
-// billing run makes. It clears first, then attempts, for three reasons:
-//   - the audit row shares a transaction with a real state change;
-//   - repeated clicks can never park a subscription, because each one starts
-//     the attempt count again;
-//   - the attempt needs no special path past the billing-failure gate, which
-//     skips a subscription whose saved failure is waiting or parked.
-//
-// A subscription with no live record answers InvalidState (409, code
-// billing_not_failing) and writes nothing. Once the clear has committed, the
-// attempt's outcome is never an error. It is one of three results:
-//
-//   - Billed, or nothing was left to bill: no BillingFailure, StillDue false.
-//   - Failed again, and the failure was saved: BillingFailure is set (attempt
-//     1, next attempt in 15 minutes) and the billing run resumes on its own.
-//     This includes an attempt that returned cleanly but left the
-//     subscription due.
-//   - The attempt did not complete and nothing was saved (a lost connection,
-//     a deadlock abort, a failure-write that failed): no BillingFailure,
-//     StillDue true. The next billing run attempts the subscription.
-//
-// The third is deliberately not an error. The clear and its audit row are
-// committed, so a caller that retried after a 5xx would get 409
-// billing_not_failing for a subscription that is still unbilled.
-//
-// If the process dies after the clear commits and before the bill, the
-// subscription is simply due and healthy, and the next billing run attempts
-// it.
-func (s *Service) RetryBilling(ctx context.Context, tenantID, id string) (RetryBillingResult, error) {
-	sub, err := s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return RetryBillingResult{}, err
-	}
-
-	if _, err := s.store.ClearBillingFailure(ctx, tenantID, id, func(tx *sql.Tx, cleared domain.BillingFailure) error {
-		if s.audit == nil {
-			return nil
-		}
-		// Write the audit row on the clear's transaction (ADR-090). The
-		// clear and its audit row commit or roll back together: no record
-		// is cleared without its row, and no row describes a clear that
-		// rolled back.
-		if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "subscription",
-			ResourceID:    sub.ID,
-			ResourceLabel: sub.Code,
-			Metadata: map[string]any{
-				"action":            domain.SubAuditBillingRetried,
-				"customer_id":       sub.CustomerID,
-				"attempts_before":   cleared.Attempts,
-				"was_parked":        cleared.Parked,
-				"last_error_before": cleared.LastError,
-				"failed_at_before":  cleared.FailedAt.UTC(),
-			},
-		}); auditErr != nil {
-			return fmt.Errorf("audit emission: %w", auditErr)
-		}
-		return nil
-	}); err != nil {
-		return RetryBillingResult{}, err
-	}
-
-	// Bill once, after commit, on the request ctx. The engine saves a failed
-	// attempt in the failure record, adding to its attempt count, and logs
-	// every failure, including its own reads. The error is not returned to
-	// the operator (see above); the outcome is read from the row read again
-	// below.
-	var res RetryBillingResult
-	var billErr error
-	if s.dueBiller != nil {
-		res.InvoicesGenerated, billErr = s.dueBiller.BillDueNow(ctx, tenantID, id)
-	}
-
-	res.Subscription, err = s.store.Get(ctx, tenantID, id)
-	if err != nil {
-		return RetryBillingResult{}, err
-	}
-	res.StillDue = res.Subscription.BillingFailure == nil && domain.BillingDueAt(res.Subscription, s.clock.Now(ctx))
-	if billErr != nil && res.Subscription.BillingFailure == nil {
-		// Log the one failure no saved record shows: the attempt failed and
-		// saved no failure record.
-		slog.Warn("retry-billing: the attempt failed and no failure was saved; the next billing run attempts the subscription",
-			"subscription_id", id, "tenant_id", tenantID, "still_due", res.StillDue, "error", billErr)
-	}
-	return res, nil
 }

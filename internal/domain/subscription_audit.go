@@ -15,7 +15,3 @@ package domain
 // The other subscription rows use AuditActionCreate, AuditActionCancel and
 // AuditActionUpdate.
 const AuditActionSubscriptionNetNegativeUsage = "subscription.net_negative_usage"
-
-// SubAuditBillingRetried is the metadata "action" of the AuditActionUpdate
-// row written when an operator retries a subscription's billing.
-const SubAuditBillingRetried = "billing_retried"

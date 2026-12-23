@@ -27,7 +27,7 @@ the screen, and that the main things an operator does work end to end.
   Go, not here.
 - `customer-plan.spec.ts` checks the customer page's Plan card: past plans
   it did not load are counted, a failed read says so with Retry, a billing
-  failure shows with Retry billing, and End plan ends the plan once END is
+  failure shows with its reason, and End plan ends the plan once END is
   typed. The plan page lists the customers on the plan.
 - `account-setup.spec.ts` sets up what an operator sells and how they
   collect. It creates a meter and a plan, then adds the plan's price for the

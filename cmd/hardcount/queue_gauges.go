@@ -81,28 +81,23 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 			})
 		}
 	}
-	// Subscriptions whose billing is failing (ADR-119), by state. retrying
-	// means the billing run will try it again on its own. parked means eight
-	// attempts failed, and nothing retries it until an operator calls
-	// POST /v1/subscriptions/{id}/retry-billing. It is a cluster fact, so every
-	// replica computes it from the database on each scrape. The livemode
-	// literal is explicit, because the scrape's bypass transaction sets no
-	// app.livemode.
-	failingHelp := "Subscriptions with a saved billing failure on the work they have due, by state. retrying = waiting for the next automatic attempt; parked = automatic attempts have stopped and an invoice is not being issued until an operator retries billing. Alert on parked > 0, and on the sum rising: one cause is failing many subscriptions. -1 = metric query failed."
+	// Subscriptions whose billing is failing (ADR-119). Every billing run tries
+	// them again. It is a cluster fact, so every replica computes it from the
+	// database on each scrape. The livemode literal is explicit, because the
+	// scrape's bypass transaction sets no app.livemode.
+	failingHelp := "Subscriptions with a saved billing failure on the work they have due. Each billing run tries them again, and their invoice is not issued until one succeeds. Alert when it stays above 0. -1 = metric query failed."
 	for _, m := range []struct {
 		label string
 		live  bool
 	}{{"live", true}, {"test", false}} {
-		for _, st := range []struct{ label, nextAttempt string }{{"retrying", "IS NOT NULL"}, {"parked", "IS NULL"}} {
-			q := fmt.Sprintf(`SELECT COUNT(*) FROM subscriptions WHERE %s AND livemode = %t AND billing_next_attempt_at %s`, billingFailing, m.live, st.nextAttempt)
-			auto.NewGaugeFunc(prometheus.GaugeOpts{Name: "hardcount_billing_failing_subscriptions", Help: failingHelp, ConstLabels: prometheus.Labels{"mode": m.label, "state": st.label}}, func() float64 {
-				n, err := count(q)
-				if err != nil {
-					return -1
-				}
-				return n
-			})
-		}
+		q := fmt.Sprintf(`SELECT COUNT(*) FROM subscriptions WHERE %s AND livemode = %t`, billingFailing, m.live)
+		auto.NewGaugeFunc(prometheus.GaugeOpts{Name: "hardcount_billing_failing_subscriptions", Help: failingHelp, ConstLabels: prometheus.Labels{"mode": m.label}}, func() float64 {
+			n, err := count(q)
+			if err != nil {
+				return -1
+			}
+			return n
+		})
 	}
 	// Auto-charge queue depth. The predicate is ListAutoChargePending's, so
 	// this counts exactly what the sweep visits each tick. Invoices with no

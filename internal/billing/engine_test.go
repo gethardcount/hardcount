@@ -320,7 +320,7 @@ func (m *mockSubs) ClosePeriodTx(_ context.Context, _ *sql.Tx, id string, expect
 	return nil
 }
 
-func (m *mockSubs) GetDueBilling(_ context.Context, _, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+func (m *mockSubs) GetDueBilling(_ context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	var result []domain.Subscription
 	for _, s := range m.subs {
 		if slices.Contains(exclude, s.ID) {
@@ -343,8 +343,8 @@ func (m *mockSubs) GetDueBilling(_ context.Context, _, dueBy time.Time, exclude 
 // The mock doesn't model RLS, so it returns the same due subs
 // as GetDueBilling (all mock subs are one tenant); tenantID is accepted for
 // signature parity.
-func (m *mockSubs) GetDueBillingForTenant(ctx context.Context, _ string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
-	return m.GetDueBilling(ctx, now, dueBy, exclude, limit)
+func (m *mockSubs) GetDueBillingForTenant(ctx context.Context, _ string, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+	return m.GetDueBilling(ctx, dueBy, exclude, limit)
 }
 
 func (m *mockSubs) Get(_ context.Context, _, id string) (domain.Subscription, error) {

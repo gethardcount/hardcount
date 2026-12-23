@@ -11,49 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 )
-
-// TestBillRetryWait_Rungs names the billing retry ladder and its bound
-// (ADR-119). The ladder is billing's own policy data, and a change to it
-// should have to edit this test.
-func TestBillRetryWait_Rungs(t *testing.T) {
-	if domain.MaxBillingAttempts != 8 {
-		t.Fatalf("MaxBillingAttempts = %d, want 8", domain.MaxBillingAttempts)
-	}
-	want := []time.Duration{
-		15 * time.Minute, // after failure 1
-		time.Hour,        // 2
-		4 * time.Hour,    // 3
-		12 * time.Hour,   // 4
-		24 * time.Hour,   // 5
-		24 * time.Hour,   // 6
-		24 * time.Hour,   // 7
-	}
-	var total time.Duration
-	for i, w := range want {
-		got, ok := billRetryWait(i + 1)
-		if !ok || got != w {
-			t.Fatalf("billRetryWait(%d) = %s, %v; want %s, true", i+1, got, ok, w)
-		}
-		total += got
-	}
-	if wantTotal := 3*24*time.Hour + 17*time.Hour + 15*time.Minute; total != wantTotal {
-		t.Fatalf("earliest park is %s after the first failure, want %s", total, wantTotal)
-	}
-	// The eighth failure parks, and so does any count past the table: a count
-	// above the bound must never produce a next attempt.
-	for _, n := range []int{8, 9, 100} {
-		if w, ok := billRetryWait(n); ok {
-			t.Fatalf("billRetryWait(%d) = %s, true; want parked", n, w)
-		}
-	}
-	// A count below 1 is treated as the first failure, never as "no wait".
-	if w, ok := billRetryWait(0); !ok || w != 15*time.Minute {
-		t.Fatalf("billRetryWait(0) = %s, %v; want the first rung", w, ok)
-	}
-}
 
 // TestClassifyBillFailure pins the three classes. Only "counted" is saved.
 func TestClassifyBillFailure(t *testing.T) {

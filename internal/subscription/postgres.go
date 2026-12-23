@@ -66,8 +66,7 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 	status,
 	started_at, canceled_at,
 	current_billing_period_start, current_billing_period_end,
-	billing_failed_for, billing_failure_count, billing_failed_at,
-	billing_next_attempt_at, COALESCE(billing_last_error,''),
+	billing_failed_for, billing_failed_at, COALESCE(billing_last_error,''),
 	created_at, updated_at`
 
 // ---------------------------------------------------------------------------
@@ -409,16 +408,16 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 // GetDueBilling returns up to limit active subscriptions, across every
 // tenant in ctx's livemode, that are due by dueBy and not in exclude, oldest
 // period end first. Only the replica holding the billing lease
-// (leader.RoleBilling) may call it. It takes two instants:
-//   - now is the clock time the run read once at its start. The
-//     billing-failure check (ADR-119) compares a failing subscription's next
-//     attempt against it, so its wait is not stretched by the invoice grace.
-//   - dueBy is now less INVOICE_GRACE_PERIOD (ADR-120). A row is due once its
-//     due instant (domain.SubscriptionDueInstantSQL, the period end) is at or
-//     before dueBy. billSubscription checks the same instant: if this scan
-//     admitted a row that billSubscription then declined, the run would save
-//     errStillDue as a failure on a healthy subscription.
-func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+// (leader.RoleBilling) may call it.
+//
+// dueBy is the run's start less INVOICE_GRACE_PERIOD (ADR-120). A row is due
+// once its due instant (domain.SubscriptionDueInstantSQL, the period end) is
+// at or before dueBy. billSubscription checks the same instant: if this scan
+// admitted a row that billSubscription then declined, the run would save
+// errStillDue as a failure on a healthy subscription.
+//
+// A subscription whose last attempt failed is due like any other.
+func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
@@ -451,23 +450,17 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 	//     run. pgx sends a nil slice as NULL, and NOT (id = ANY(NULL)) is
 	//     NULL, which would drop every row; the COALESCE prevents that. The
 	//     run's first page always passes nil.
-	//   - billing-failure check (ADR-119): skip a subscription whose saved
-	//     failure is parked (no next attempt; it waits for an operator's
-	//     retry), or whose next attempt is after now. It runs
-	//     before the LIMIT, so failing subscriptions do not fill every
-	//     oldest-first page. GetDueBillingForTenant uses the same clause.
 	//   - FOR UPDATE OF s SKIP LOCKED: see GetDueBillingForTenant.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
 		  AND s.livemode = $1
-		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $7
-		  AND `+domain.SubscriptionBillingGateSQL("s", "$2")+`
+		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $2
 		  AND leader_fence($4, $5)
 		  AND NOT (s.id = ANY(COALESCE($6::text[], '{}')))
 		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $3
 		FOR UPDATE OF s SKIP LOCKED
-	`, live, now, limit, string(leader.RoleBilling), token, exclude, dueBy)
+	`, live, dueBy, limit, string(leader.RoleBilling), token, exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -504,10 +497,10 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, now, dueBy time.Time,
 // idx_invoices_billing_period_dedup is only a backstop; a 23505 from it
 // fails the attempt and is saved as a billing failure.
 //
-// now and dueBy: see GetDueBilling. A manual run also waits
+// dueBy: see GetDueBilling. A manual run also waits
 // INVOICE_GRACE_PERIOD after a period ends; otherwise one call would close
 // every period still inside that grace.
-func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID string, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
@@ -520,17 +513,16 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 
 	// Select this tenant's due subscriptions, as GetDueBilling does. No
 	// tenant_id or livemode filter: TxTenant sets app.tenant_id and
-	// app.livemode, and the RLS policy scopes the query to both. exclude, its
-	// COALESCE and the billing-failure check work as in GetDueBilling (ADR-119).
+	// app.livemode, and the RLS policy scopes the query to both. exclude
+	// and its COALESCE work as in GetDueBilling.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
-		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $4
-		  AND `+domain.SubscriptionBillingGateSQL("s", "$1")+`
+		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $1
 		  AND NOT (s.id = ANY(COALESCE($3::text[], '{}')))
 		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $2
 		FOR UPDATE OF s SKIP LOCKED
-	`, now, limit, exclude, dueBy)
+	`, dueBy, limit, exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -589,22 +581,16 @@ func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string
 	return nil
 }
 
-// RecordBillingFailure saves one counted billing failure on a subscription
-// (ADR-119) and reports whether a row was written. It writes only the five
-// billing_* columns: never status or the period,
-// and not updated_at, so it cannot make any period closer's CAS pass or miss.
+// RecordBillingFailure saves why a billing attempt failed on a subscription
+// (ADR-119), over what an earlier attempt saved, and reports whether a row was
+// written. It writes only the three billing_* columns: never status or the
+// period, and not updated_at, so it cannot make any period closer's CAS pass
+// or miss.
 //
-// The WHERE carries the guards; zero rows is a normal outcome, not an error:
-//
-//   - Due instant equals the one the failing attempt read. A failure that
-//     lands after another writer finished that work (a superseded leader, a
-//     manual run that lost the race) matches nothing.
-//   - The count the row holds for this due instant equals the count the
-//     attempt read. Two runs that fail the same attempt count once.
-//   - Status is active.
-//
-// Columns left by an older due instant count as zero, so the count restarts
-// at 1 for new work.
+// It writes only while the subscription is active and its due instant equals
+// the one the failed attempt read. A failure that lands after another writer
+// finished that work (a superseded leader, a manual run that lost the race)
+// matches no row, which is a normal outcome, not an error.
 func (s *PostgresStore) RecordBillingFailure(ctx context.Context, tenantID, id string, f BillingFailureWrite) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -612,21 +598,15 @@ func (s *PostgresStore) RecordBillingFailure(ctx context.Context, tenantID, id s
 	}
 	defer postgres.Rollback(tx)
 
-	due := domain.SubscriptionDueInstantSQL("s")
 	res, err := tx.ExecContext(ctx, `
 		UPDATE subscriptions s
-		   SET billing_failed_for      = `+due+`,
-		       billing_failure_count   = $3,
-		       billing_failed_at       = $4,
-		       billing_next_attempt_at = $5,
-		       billing_last_error      = $6
+		   SET billing_failed_for = $2,
+		       billing_failed_at  = $3,
+		       billing_last_error = $4
 		 WHERE s.id = $1
 		   AND s.status = 'active'
-		   AND `+due+` IS NOT NULL
-		   AND `+due+` IS NOT DISTINCT FROM $2::timestamptz
-		   AND (CASE WHEN s.billing_failed_for IS NOT DISTINCT FROM `+due+`
-		             THEN s.billing_failure_count ELSE 0 END) = $7
-	`, id, f.DueSeen, f.Attempts, f.FailedAt, postgres.NullableTime(f.NextAttemptAt), f.LastError, f.ObservedAttempts)
+		   AND `+domain.SubscriptionDueInstantSQL("s")+` = $2
+	`, id, f.DueSeen, f.FailedAt, f.LastError)
 	if err != nil {
 		return false, err
 	}
@@ -638,65 +618,6 @@ func (s *PostgresStore) RecordBillingFailure(ctx context.Context, tenantID, id s
 		return false, nil
 	}
 	return true, tx.Commit()
-}
-
-// ClearBillingFailure is the operator retry's write (ADR-119): it removes the
-// live failure record of a subscription and runs inTx on the same transaction
-// before commit, so the audit row and the clear share fate. It returns the
-// record that was cleared.
-//
-// A subscription with no live record (never failed, already billed, already
-// cleared by a concurrent retry) gets InvalidState with code
-// billing_not_failing and inTx is not called. errs.ErrNotFound when the row
-// does not exist. Like RecordBillingFailure it writes only the five billing_*
-// columns.
-func (s *PostgresStore) ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error) {
-	var cleared domain.BillingFailure
-	err := s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		var failedAt, nextAttemptAt sql.NullTime
-		var count int
-		var lastError string
-		// The CTE locks the row and reads the record before the UPDATE nulls
-		// it; a second retry blocked on the lock re-evaluates the predicate
-		// and finds nothing.
-		err := tx.QueryRowContext(ctx, `
-			WITH prev AS (
-				SELECT s.id, s.billing_failure_count, COALESCE(s.billing_last_error,'') AS billing_last_error,
-				       s.billing_failed_at, s.billing_next_attempt_at
-				  FROM subscriptions s
-				 WHERE s.id = $1 AND `+domain.SubscriptionBillingFailingSQL("s")+`
-				   FOR NO KEY UPDATE
-			)
-			UPDATE subscriptions s
-			   SET billing_failed_for = NULL, billing_failure_count = 0, billing_failed_at = NULL,
-			       billing_next_attempt_at = NULL, billing_last_error = NULL
-			  FROM prev
-			 WHERE s.id = prev.id
-			RETURNING prev.billing_failure_count, prev.billing_last_error, prev.billing_failed_at, prev.billing_next_attempt_at
-		`, id).Scan(&count, &lastError, &failedAt, &nextAttemptAt)
-		if err == sql.ErrNoRows {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM subscriptions WHERE id = $1)`, id).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return errs.ErrNotFound
-			}
-			return errs.InvalidState("billing is not failing on this subscription; there is nothing to retry").WithCode("billing_not_failing")
-		}
-		if err != nil {
-			return err
-		}
-		cleared = newBillingFailure(count, lastError, failedAt, nextAttemptAt)
-		if inTx == nil {
-			return nil
-		}
-		return inTx(tx, cleared)
-	})
-	if err != nil {
-		return domain.BillingFailure{}, err
-	}
-	return cleared, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -797,8 +718,7 @@ type rowScanner interface {
 // scanSubRow scans subCols into sub. The billing_* columns compose into
 // BillingFailure.
 func scanSubRow(row rowScanner, sub *domain.Subscription) error {
-	var failedFor, failedAt, nextAttemptAt sql.NullTime
-	var failureCount int
+	var failedFor, failedAt sql.NullTime
 	var lastError string
 	dest := []any{
 		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
@@ -806,26 +726,25 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 		&sub.Status, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CurrentBillingPeriodStart,
 		&sub.CurrentBillingPeriodEnd,
-		&failedFor, &failureCount, &failedAt, &nextAttemptAt, &lastError,
+		&failedFor, &failedAt, &lastError,
 		&sub.CreatedAt, &sub.UpdatedAt,
 	}
 	if err := row.Scan(dest...); err != nil {
 		return err
 	}
-	sub.BillingFailure = composeBillingFailure(*sub, failedFor, failureCount, failedAt, nextAttemptAt, lastError)
+	sub.BillingFailure = composeBillingFailure(*sub, failedFor, failedAt, lastError)
 	return nil
 }
 
 // composeBillingFailure is the Go form of
-// domain.SubscriptionBillingFailingSQL: the five billing_* columns become a
+// domain.SubscriptionBillingFailingSQL: the three billing_* columns become a
 // BillingFailure only on a subscription that can still bill and whose record
 // was saved for the due instant the row has now. Anything else is
 // a stale leftover (the columns are never cleared when the due instant moves)
 // and reads as nil. This is the only place Go decides whether a record is
 // live, so every read path agrees; a real-Postgres test asserts it matches the
-// SQL predicate row for row. (ClearBillingFailure decides it in SQL, with that
-// same predicate.)
-func composeBillingFailure(sub domain.Subscription, failedFor sql.NullTime, count int, failedAt, nextAttemptAt sql.NullTime, lastError string) *domain.BillingFailure {
+// SQL predicate row for row.
+func composeBillingFailure(sub domain.Subscription, failedFor, failedAt sql.NullTime, lastError string) *domain.BillingFailure {
 	if !failedFor.Valid {
 		return nil
 	}
@@ -836,27 +755,7 @@ func composeBillingFailure(sub domain.Subscription, failedFor sql.NullTime, coun
 	if due == nil || !due.Equal(failedFor.Time) {
 		return nil
 	}
-	bf := newBillingFailure(count, lastError, failedAt, nextAttemptAt)
-	return &bf
-}
-
-// newBillingFailure maps the saved columns of a record onto the domain type.
-// It is the one mapping: the row scan uses it for a live record, and
-// ClearBillingFailure for the record it just cleared, so the audit row and the
-// API can never describe the same record differently.
-func newBillingFailure(count int, lastError string, failedAt, nextAttemptAt sql.NullTime) domain.BillingFailure {
-	bf := domain.BillingFailure{
-		Attempts:    count,
-		MaxAttempts: domain.MaxBillingAttempts,
-		LastError:   lastError,
-		FailedAt:    failedAt.Time,
-		Parked:      !nextAttemptAt.Valid,
-	}
-	if nextAttemptAt.Valid {
-		t := nextAttemptAt.Time
-		bf.NextAttemptAt = &t
-	}
-	return bf
+	return &domain.BillingFailure{LastError: lastError, FailedAt: failedAt.Time}
 }
 
 // subscriptionSort is the subscription list's ?sort keys, created_at first

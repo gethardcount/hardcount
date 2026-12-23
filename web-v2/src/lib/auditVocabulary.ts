@@ -46,7 +46,7 @@ export const EARLIER_RELEASE_SUBSCRIPTION_ACTIONS = new Set([
   'subscription.proration_failed', 'subscription.threshold_crossed', 'subscription.threshold_deferred',
 ])
 export const EARLIER_RELEASE_SUBSCRIPTION_UPDATES = new Set([
-  'billing_thresholds_cleared', 'billing_thresholds_set', 'cancel_cleared',
+  'billing_retried', 'billing_thresholds_cleared', 'billing_thresholds_set', 'cancel_cleared',
   'cancel_pending_item_plan_change', 'cancel_scheduled', 'collection_paused',
   'collection_resumed', 'item_added', 'item_removed', 'trial_ended', 'trial_extended',
 ])

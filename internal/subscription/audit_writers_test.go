@@ -179,7 +179,7 @@ func scanSubscriptionAuditWriters(t *testing.T) writerScan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(w.actions) == 0 || len(w.subActions) == 0 {
+	if len(w.actions) == 0 {
 		t.Fatal("found no subscription audit writers; the scan no longer matches how they are written")
 	}
 	return w

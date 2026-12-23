@@ -286,13 +286,6 @@ follows.
   It runs with every scheduled billing run, hourly (every 5 minutes when
   `APP_ENV` is `local` or not set).
   [More](concepts/payments.md#when-the-answer-is-unclear)
-- **parked subscription**: A subscription whose billing failed eight times
-  in a row for the same due time. Hardcount stops trying to bill it, so it
-  stays due and no invoice is issued for that period. It leaves this state
-  when an operator calls `POST /v1/subscriptions/{id}/retry-billing`, or
-  when what is due changes.
-  [More](ops/runbook/billing-failing.md), and
-  [the decision](adr/119-billing-failure-record-keyed-to-the-due-instant.md)
 - **write-off**: Marking an invoice uncollectible, which v0.12.0 and
   earlier did. Hardcount stops collecting it, but keeps it in the records.
   Nothing charges it again and its tax is not reversed, but you can still

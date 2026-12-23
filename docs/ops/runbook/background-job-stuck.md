@@ -78,12 +78,11 @@ The next tick starts one interval after it ends.
    runs, `hardcount_billing_due_subscriptions` falls page by page.
    - If it is falling, the tick is working through a backlog. A restart
      only restarts the drain.
-   - If it is flat and `hardcount_billing_failing_subscriptions{state="retrying"}`
-     is zero, the tick is wedged.
-   - Subscriptions whose billing is failing are not in the due gauge. The
-     run skips them while they wait, then attempts them again.
-     Subscriptions that failed together come due together, so a tick can
-     be busy retrying them while the due gauge is flat. Fresh
+   - If it is flat and `hardcount_billing_failing_subscriptions` is zero,
+     the tick is wedged.
+   - Subscriptions whose billing is failing are not in the due gauge, and
+     every tick tries them again, for up to 5 minutes each. So a tick can be
+     busy with them while the due gauge is flat. Fresh
      `bill subscription failed` log lines mean it is working, not wedged
      (see [Billing failing](billing-failing.md)).
    - `hardcount_billing_cycle_duration_seconds` is recorded only when a tick
@@ -141,8 +140,8 @@ The next tick starts one interval after it ends.
    replica leads, so a restart does not fix it: find the input in the
    stack, and fix or remove it.
    - A panic while billing one subscription is also logged as
-     `bill subscription panicked` with the subscription id. It repeats only
-     when that subscription's wait ends (see
+     `bill subscription panicked` with the subscription id. It repeats
+     on every tick until the bug is fixed (see
      [Billing failing](billing-failing.md)).
    - Once the fix is out, the role still waits until `not_before`. To run
      it at its next poll instead, clear it (`leader_unpause` does not). Put
@@ -268,14 +267,10 @@ unpaused.
 
 **A panic while billing one subscription is the exception.**
 
-- It is saved as a billing failure on that subscription, and later ticks
-  skip the subscription until its wait ends.
-- The tick bills every other due subscription, then ends as panicked. So
-  the page fires once per attempt, not once per tick.
-- That is at most eight times over 3 days 17 hours, spaced on the
-  [wait ladder](billing-failing.md#why). Then the subscription parks
-  (Hardcount stops retrying it) and the panic stops. On the hourly production tick the first three
-  attempts land on three ticks in a row.
+- It is saved as a billing failure on that subscription.
+- The tick bills every other due subscription, then ends as panicked. The
+  next tick tries the subscription again, so the page fires once per tick
+  until the bug is fixed.
 - The subscription shows up in `hardcount_billing_failing_subscriptions`, and
   its id and stack are in the `bill subscription panicked` ERROR log. See
   [Billing failing](billing-failing.md).
@@ -318,8 +313,8 @@ attempt.
 - Like the tick, it closes a period (builds the invoice for a billing
   period that has ended) only once `INVOICE_GRACE_PERIOD` has passed after
   its end (see [Invoice timing](invoice-timing-late-usage.md)).
-- It skips subscriptions whose billing is failing while they wait for their
-  next attempt or are parked (see [Billing failing](billing-failing.md)).
+- It tries again the subscriptions whose billing is failing (see
+  [Billing failing](billing-failing.md)).
 - A drain that runs while the leader's tick is billing may report 0 for a
   subscription the leader is committing at that instant. The drain skips
   locked rows when it reads due subscriptions. The leader's commit bills it.

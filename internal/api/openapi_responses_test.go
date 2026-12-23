@@ -124,21 +124,20 @@ var responsesNotChecked = map[string]string{
 // property of a map-literal response needs an entry here, or one in
 // literalFieldsNotChecked.
 var literalFieldTypes = map[string]any{
-	"CustomerOverview.active_subscriptions":                      domain.Subscription{},
-	"CustomerOverview.recent_invoices":                           domain.Invoice{},
-	"CustomerOverview.outstanding_balance":                       invoice.OutstandingBalance{},
-	"InvoicePaymentTimeline.events":                              invoice.TimelineEvent{},
-	"InvoiceWithLineItems.invoice":                               domain.Invoice{},
-	"InvoiceWithLineItems.line_items":                            domain.InvoiceLineItem{},
-	"InvoiceWithLineItems.credit_grant":                          invoice.CreditGrant{},
-	"GET /v1/analytics/revenue-chart 200.data":                   analytics.RevenueDataPoint{},
-	"GET /v1/analytics/usage 200.data":                           analytics.UsagePoint{},
-	"GET /v1/analytics/usage 200.top_meters":                     analytics.TopMeter{},
-	"GET /v1/credits/balance/{customer_id} 200.data":             domain.CreditBalance{},
-	"GET /v1/members 200.members":                                dashmembers.MemberView{},
-	"GET /v1/members 200.invitations":                            dashmembers.InvitationView{},
-	"GET /v1/settings/stripe 200.data":                           domain.StripeProviderCredentials{},
-	"POST /v1/subscriptions/{id}/retry-billing 200.subscription": domain.Subscription{},
+	"CustomerOverview.active_subscriptions":          domain.Subscription{},
+	"CustomerOverview.recent_invoices":               domain.Invoice{},
+	"CustomerOverview.outstanding_balance":           invoice.OutstandingBalance{},
+	"InvoicePaymentTimeline.events":                  invoice.TimelineEvent{},
+	"InvoiceWithLineItems.invoice":                   domain.Invoice{},
+	"InvoiceWithLineItems.line_items":                domain.InvoiceLineItem{},
+	"InvoiceWithLineItems.credit_grant":              invoice.CreditGrant{},
+	"GET /v1/analytics/revenue-chart 200.data":       analytics.RevenueDataPoint{},
+	"GET /v1/analytics/usage 200.data":               analytics.UsagePoint{},
+	"GET /v1/analytics/usage 200.top_meters":         analytics.TopMeter{},
+	"GET /v1/credits/balance/{customer_id} 200.data": domain.CreditBalance{},
+	"GET /v1/members 200.members":                    dashmembers.MemberView{},
+	"GET /v1/members 200.invitations":                dashmembers.InvitationView{},
+	"GET /v1/settings/stripe 200.data":               domain.StripeProviderCredentials{},
 }
 
 // literalFieldsNotChecked lists the object properties of map-literal
@@ -169,7 +168,6 @@ var inlineNotChecked = map[string]string{
 	"POST /v1/customers/{id}/rotate-cost-dashboard-token 200": mapLiteral,
 	"DELETE /v1/webhook-endpoints/endpoints/{id} 200":         mapLiteral,
 	"POST /v1/webhooks/stripe/{endpoint_id} 200":              mapLiteral,
-	"POST /v1/subscriptions/{id}/retry-billing 200":           mapLiteral,
 	"POST /v1/invoices/{id}/send 200":                         mapLiteral,
 	"POST /v1/credit-notes/{id}/send 200":                     mapLiteral,
 	"POST /v1/auth/mode 200":                                  mapLiteral,

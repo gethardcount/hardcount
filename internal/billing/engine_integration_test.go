@@ -30,12 +30,12 @@ type subStoreAdapter struct {
 	store *subscription.PostgresStore
 }
 
-func (a *subStoreAdapter) GetDueBilling(ctx context.Context, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
-	return a.store.GetDueBilling(ctx, now, dueBy, exclude, limit)
+func (a *subStoreAdapter) GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+	return a.store.GetDueBilling(ctx, dueBy, exclude, limit)
 }
 
-func (a *subStoreAdapter) GetDueBillingForTenant(ctx context.Context, tenantID string, now, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
-	return a.store.GetDueBillingForTenant(ctx, tenantID, now, dueBy, exclude, limit)
+func (a *subStoreAdapter) GetDueBillingForTenant(ctx context.Context, tenantID string, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
+	return a.store.GetDueBillingForTenant(ctx, tenantID, dueBy, exclude, limit)
 }
 
 func (a *subStoreAdapter) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {

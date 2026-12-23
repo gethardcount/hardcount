@@ -24,9 +24,7 @@ type bfRow struct {
 	periodEnd time.Time
 
 	// The saved record. failedFor nil = no record.
-	failedFor   *time.Time
-	count       int
-	nextAttempt *time.Time
+	failedFor *time.Time
 }
 
 // bfSeed is the fixture: one test-mode tenant and one plan. Each subscription
@@ -95,13 +93,13 @@ func (s *bfSeed) sub(r bfRow) string {
 			id, tenant_id, code, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			livemode,
-			billing_failed_for, billing_failure_count, billing_failed_at, billing_next_attempt_at, billing_last_error,
+			billing_failed_for, billing_failed_at, billing_last_error,
 			created_at, updated_at
 		) VALUES ($1, $2, $1, $1, 'cus_' || $1,
 		          (SELECT id FROM plans WHERE tenant_id = $2 LIMIT 1), $3,
-		          $4, $5, false, $6, $7, $8, $9, $10, $4, $4)`,
+		          $4, $5, false, $6, $7, $8, $4, $4)`,
 		r.id, s.tenantID, r.status, r.periodEnd.Add(-30*24*time.Hour), r.periodEnd,
-		postgres.NullableTime(r.failedFor), r.count, failedAt, postgres.NullableTime(r.nextAttempt), lastErr)
+		postgres.NullableTime(r.failedFor), failedAt, lastErr)
 	return r.id
 }
 
@@ -131,13 +129,13 @@ func (s *bfSeed) get(id string) domain.Subscription {
 	return sub
 }
 
-// rawRecord reads the five columns as text.
+// rawRecord reads the three columns as text.
 func (s *bfSeed) rawRecord(id string) string {
 	s.t.Helper()
 	var out string
 	err := s.admin.QueryRowContext(s.ctx, `
-		SELECT concat_ws('|', COALESCE(billing_failed_for::text,'-'), billing_failure_count::text,
-		       COALESCE(billing_failed_at::text,'-'), COALESCE(billing_next_attempt_at::text,'-'), COALESCE(billing_last_error,'-'))
+		SELECT concat_ws('|', COALESCE(billing_failed_for::text,'-'),
+		       COALESCE(billing_failed_at::text,'-'), COALESCE(billing_last_error,'-'))
 		  FROM subscriptions WHERE id = $1`, id).Scan(&out)
 	if err != nil {
 		s.t.Fatalf("raw record of %s: %v", id, err)
@@ -147,125 +145,17 @@ func (s *bfSeed) rawRecord(id string) string {
 
 func ptr(t time.Time) *time.Time { return &t }
 
-// TestDueScans_WaitingAndParkedAreSkippedBeforeLimit locks the billing-failure
-// gate in the due scans (ADR-119). The oldest due sub is waiting
-// and the second is parked; each scan, asked for ONE row, must return the
-// third. Once the run's instant passes the wait, the first comes back.
-//
-// Mutation seam: drop domain.SubscriptionBillingGateSQL from any gated scan
-// and its subtest fails.
-func TestDueScans_WaitingAndParkedAreSkippedBeforeLimit(t *testing.T) {
-	s := newBFSeed(t, "gate")
-	old := func(days int) time.Time { return s.now.Add(-time.Duration(days) * 24 * time.Hour) }
-
-	s.sub(bfRow{id: "sub_bf_waiting", periodEnd: old(3000), failedFor: ptr(old(3000)), count: 2, nextAttempt: ptr(s.now.Add(time.Hour))})
-	s.sub(bfRow{id: "sub_bf_parked", periodEnd: old(2999), failedFor: ptr(old(2999)), count: 8})
-	s.sub(bfRow{id: "sub_bf_healthy", periodEnd: old(2998)})
-
-	scans := []struct {
-		name string
-		scan func(at time.Time, limit int) ([]domain.Subscription, error)
-	}{
-		{"GetDueBilling", func(at time.Time, limit int) ([]domain.Subscription, error) {
-			return s.store.GetDueBilling(s.ctx, at, at, nil, limit)
-		}},
-		{"GetDueBillingForTenant", func(at time.Time, limit int) ([]domain.Subscription, error) {
-			return s.store.GetDueBillingForTenant(s.ctx, s.tenantID, at, at, nil, limit)
-		}},
-	}
-	for _, c := range scans {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := c.scan(s.now, 1)
-			if err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			if len(got) != 1 || got[0].ID != "sub_bf_healthy" {
-				t.Fatalf("limit 1 at now: got %v, want [sub_bf_healthy] — the waiting and parked subs must be skipped before the LIMIT", ids(got))
-			}
-			got, err = c.scan(s.now, 50)
-			if err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			if g := ids(got); !slices.Equal(g, []string{"sub_bf_healthy"}) {
-				t.Fatalf("full page at now: got %v, want only sub_bf_healthy", g)
-			}
-			// The wait has passed: the oldest sub is first again. The parked
-			// one never comes back.
-			got, err = c.scan(s.now.Add(2*time.Hour), 50)
-			if err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			if g := ids(got); !slices.Equal(g, []string{"sub_bf_waiting", "sub_bf_healthy"}) {
-				t.Fatalf("after the wait: got %v, want [sub_bf_waiting sub_bf_healthy]", g)
-			}
-			// A next attempt exactly at the run's instant is due (not after it).
-			got, err = c.scan(s.now.Add(time.Hour), 1)
-			if err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			if len(got) != 1 || got[0].ID != "sub_bf_waiting" {
-				t.Fatalf("at exactly next_attempt_at: got %v, want [sub_bf_waiting]", ids(got))
-			}
-		})
-	}
-}
-
-// TestDueScans_RecordForAnotherDueInstantDoesNotGate proves that work which
-// never failed cannot be skipped: a parked record saved for a due instant the
-// row no longer has gates nothing. Two ways the row comes to hold such a
-// record: the period advanced, and the upgrade that removed cancel_at left the
-// record of a failing mid-period cancel an earlier release scheduled.
-//
-// Mutation seam: replace the key test in domain.SubscriptionBillingFailingSQL
-// with `billing_failure_count > 0` and every subtest fails.
-func TestDueScans_RecordForAnotherDueInstantDoesNotGate(t *testing.T) {
-	s := newBFSeed(t, "key")
-	old := func(days int) time.Time { return s.now.Add(-time.Duration(days) * 24 * time.Hour) }
-
-	// The record is for the previous close, a month before the one now due.
-	s.sub(bfRow{id: "sub_bf_moved", periodEnd: old(10), failedFor: ptr(old(40)), count: 8})
-	// The record is for a mid-period cancel at -45d, which only an earlier
-	// release could schedule; the close at -5d is other work.
-	s.sub(bfRow{id: "sub_bf_uncancel", periodEnd: old(5), failedFor: ptr(old(45)), count: 8})
-
-	for _, id := range []string{"sub_bf_moved", "sub_bf_uncancel"} {
-		if bf := s.get(id).BillingFailure; bf != nil {
-			t.Fatalf("%s reads a billing failure from a record for another due instant: %+v", id, bf)
-		}
-	}
-
-	want := []string{"sub_bf_moved", "sub_bf_uncancel"}
-	t.Run("GetDueBilling", func(t *testing.T) {
-		got, err := s.store.GetDueBilling(s.ctx, s.now, s.now, nil, 50)
-		if err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		if g := ids(got); !slices.Equal(g, want) {
-			t.Fatalf("got %v, want %v", g, want)
-		}
-	})
-	t.Run("GetDueBillingForTenant", func(t *testing.T) {
-		got, err := s.store.GetDueBillingForTenant(s.ctx, s.tenantID, s.now, s.now, nil, 50)
-		if err != nil {
-			t.Fatalf("scan: %v", err)
-		}
-		if g := ids(got); !slices.Equal(g, want) {
-			t.Fatalf("got %v, want %v", g, want)
-		}
-	})
-}
-
 // TestDueScans_AdmitAtPeriodEndOnly: the due instant is the period end. Each
 // scan admits an active subscription once its period end is at or before
-// dueBy (the run's instant less the invoice grace), and no earlier. A
-// canceled subscription is never due.
+// dueBy (the run's instant less the invoice grace), and no earlier, also when its
+// last attempt failed. A canceled subscription is never due.
 //
 // Mutation seams: make either scan's comparison strict (<) and its first
 // step fails; admit a row before its period end and an earlier step lists
 // too many.
 func TestDueScans_AdmitAtPeriodEndOnly(t *testing.T) {
 	s := newBFSeed(t, "pe")
-	s.sub(bfRow{id: "sub_pe_due", periodEnd: s.now.Add(-time.Hour)})
+	s.sub(bfRow{id: "sub_pe_due", periodEnd: s.now.Add(-time.Hour), failedFor: ptr(s.now.Add(-time.Hour))})
 	s.sub(bfRow{id: "sub_pe_grace", periodEnd: s.now.Add(-30 * time.Minute)})
 	s.sub(bfRow{id: "sub_pe_later", periodEnd: s.now.Add(time.Hour)})
 	s.sub(bfRow{id: "sub_pe_canceled", status: "canceled", periodEnd: s.now.Add(-48 * time.Hour)})
@@ -275,10 +165,10 @@ func TestDueScans_AdmitAtPeriodEndOnly(t *testing.T) {
 		scan func(dueBy time.Time) ([]domain.Subscription, error)
 	}{
 		{"GetDueBilling", func(dueBy time.Time) ([]domain.Subscription, error) {
-			return s.store.GetDueBilling(s.ctx, s.now, dueBy, nil, 50)
+			return s.store.GetDueBilling(s.ctx, dueBy, nil, 50)
 		}},
 		{"GetDueBillingForTenant", func(dueBy time.Time) ([]domain.Subscription, error) {
-			return s.store.GetDueBillingForTenant(s.ctx, s.tenantID, s.now, dueBy, nil, 50)
+			return s.store.GetDueBillingForTenant(s.ctx, s.tenantID, dueBy, nil, 50)
 		}},
 	}
 	for _, c := range scans {

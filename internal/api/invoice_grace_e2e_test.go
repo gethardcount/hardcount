@@ -114,11 +114,12 @@ func TestInvoiceGrace_ImmediateCancelClosesTheEndedPeriodNow(t *testing.T) {
 	}
 }
 
-// TestInvoiceGrace_RetryBillingDoesNotWait: April's close fails inside the
-// grace (a cancel tried it first and the tenant's net terms are invalid),
-// and the failure is saved. Once the cause is fixed,
-// retry-billing closes April at once, still inside the grace.
-func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
+// TestInvoiceGrace_MoveAfterAFailureIsFixed: April's close fails inside the
+// grace (a cancel tried it first and the tenant's net terms are invalid), and
+// the failure is saved. Once the cause is fixed, a move to another plan closes
+// April and moves the customer at once, still inside the grace, with no
+// billing run in between.
+func TestInvoiceGrace_MoveAfterAFailureIsFixed(t *testing.T) {
 	// April's calls make an invoice, and an invoice with negative net terms
 	// fails.
 	r := newLagRigWith(t, WithInvoiceGrace(e2eGrace))
@@ -134,12 +135,12 @@ func TestInvoiceGrace_RetryBillingDoesNotWait(t *testing.T) {
 	}
 
 	r.exec(`UPDATE tenant_settings SET net_payment_terms = 30 WHERE tenant_id = (SELECT tenant_id FROM subscriptions WHERE id = $1)`, r.subID)
-	out := r.must(http.MethodPost, "/v1/subscriptions/"+r.subID+"/retry-billing", lagB.Add(20*time.Minute), nil, http.StatusOK)
-	if n, _ := out["invoices_generated"].(float64); n != 1 {
-		t.Fatalf("retry-billing at B+20m generated %v invoices, want 1: %v", out["invoices_generated"], out)
+	r.must(http.MethodPost, "/v1/customers/"+r.custID+"/plan", lagB.Add(20*time.Minute), map[string]any{"plan_id": r.planB}, http.StatusOK)
+	if got := r.cycleInvoice(r.invoices(), lagP0).sum("usage"); got != 100 {
+		t.Errorf("April usage = %dc, want 100c", got)
 	}
-	if s := r.sub(); s.BillingFailure != nil || !s.CurrentBillingPeriodStart.Equal(lagB) {
-		t.Errorf("after the retry: failure=%+v period start=%v, want no failure and May running", s.BillingFailure, s.CurrentBillingPeriodStart)
+	if s := r.sub(); s.Status != domain.SubscriptionCanceled || s.BillingFailure != nil {
+		t.Errorf("the old plan's record after the move: status=%s failure=%+v, want canceled and none", s.Status, s.BillingFailure)
 	}
 }
 

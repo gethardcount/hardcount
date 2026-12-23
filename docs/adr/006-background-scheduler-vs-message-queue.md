@@ -1,7 +1,7 @@
 # ADR-006: Background Scheduler vs. Message Queue
 
 **Date:** 2026-04-15
-**Status:** Accepted (amended 2026-10-10, 2026-10-12, 2026-12-16)
+**Status:** Accepted (amended 2026-10-10, 2026-10-12, 2026-12-16, 2026-12-23)
 
 ## Status
 Accepted
@@ -107,3 +107,10 @@ The Decision's line on credit ledger writes no longer holds. Writes for one
 customer wait on the customer's credit lock, a transaction-scoped advisory
 lock ([ADR-004](004-event-sourced-credit-ledger.md)), and no longer lock the
 customer's ledger rows `FOR UPDATE`.
+
+## Amendment 2026-12-23 (ADR-119): a failing subscription is tried on every run
+
+The waits and the parking of the 2026-10-12 amendment are removed
+([ADR-119](119-billing-failure-record-keyed-to-the-due-instant.md#amendment-2026-12-23-every-run-tries-again)).
+A failing subscription is attempted once per run, as the 2026-10-10 amendment
+says, by `POST /v1/billing/run` too.

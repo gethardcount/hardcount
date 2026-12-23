@@ -50,31 +50,16 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 var ErrPeriodMoved = errors.New("subscription: billing period moved under the caller's snapshot")
 
 // BillingFailureWrite is one failed billing attempt for
-// PostgresStore.RecordBillingFailure to save. Each saved write adds one to
-// the subscription's attempt count (ADR-119).
+// PostgresStore.RecordBillingFailure to save (ADR-119).
 type BillingFailureWrite struct {
 	// DueSeen is domain.DueInstant of the row the failing attempt worked from.
 	// The write lands only while the row's due instant still equals it.
-	DueSeen time.Time
-	// ObservedAttempts is the count that row carried for DueSeen (0 when it
-	// carried no live record). The write lands only while it is unchanged.
-	ObservedAttempts int
-	// Attempts is the new count, ObservedAttempts + 1.
-	Attempts int
-	FailedAt time.Time
-	// NextAttemptAt nil parks the subscription: no billing run retries it
-	// until an operator retries billing or its due instant moves.
-	NextAttemptAt *time.Time
-	LastError     string
+	DueSeen   time.Time
+	FailedAt  time.Time
+	LastError string
 }
 
 type Store interface {
-	// ClearBillingFailure removes a subscription's live billing-failure
-	// record for the operator retry and runs inTx (the audit row) on the same
-	// transaction. InvalidState with code billing_not_failing when there is
-	// no live record; inTx is then not called.
-	ClearBillingFailure(ctx context.Context, tenantID, id string, inTx func(tx *sql.Tx, cleared domain.BillingFailure) error) (domain.BillingFailure, error)
-
 	// CreateOnPlanTx puts sub.CustomerID on sub.PlanID on tx, or on the
 	// default plan of tx's mode when sub.PlanID is empty: for a customer
 	// create, and for a move. It takes the customer-rules lock before it
@@ -146,8 +131,7 @@ type ListFilter struct {
 	PlanID     string // The subscription's plan
 	Status     string
 	// Billing "failing" keeps only subscriptions with a live billing-failure
-	// record (ADR-119): those waiting for their next attempt, and parked ones
-	// that no billing run retries until an operator does. Empty = no filter.
+	// record (ADR-119). Empty = no filter.
 	// The handler rejects any other value.
 	Billing string
 	// Search filters by display_name OR code, case-insensitive

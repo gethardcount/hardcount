@@ -28,8 +28,8 @@ alerting tier: what should page someone, and what is only informational.
 | Metric | Threshold | What it means |
 |---|---|---|
 | `hardcount_http_request_duration_seconds` p99 | > 5s for 5m | Server is unhealthy |
-| `hardcount_billing_cycle_errors_total` | rate > 0.1/s for 5m | Billing cycles failing systematically. A low rate is not an all-clear: use the next row. See [Why the error rate falls](billing-failing.md#why-the-error-rate-falls) |
-| `sum(hardcount_billing_failing_subscriptions{mode="live"})` | above a threshold you choose (suggested 20), or rising for 30m | One cause is failing many subscriptions, such as a bad deploy. No subscription parks (Hardcount stops retrying it) before 3 days 17 hours after its first failure, so there is time to fix the cause. See [Billing failing](billing-failing.md) |
+| `hardcount_billing_cycle_errors_total` | rate > 0.1/s for 5m | Billing cycles failing systematically |
+| `sum(hardcount_billing_failing_subscriptions{mode="live"})` | above a threshold you choose (suggested 20), or rising for 30m | One cause is failing many subscriptions, such as a bad deploy. See [Billing failing](billing-failing.md) |
 | `up{job="hardcount"}` | == 0 | Process down |
 | `/health/ready` answers 503 (your load balancer's or orchestrator's probe) | for 1m | The database ping failed on that replica, or it is shutting down. The cause is in the `readiness: database ping failed` log line |
 | `time() - hardcount_scheduler_last_run_timestamp_seconds` | > 2× the billing interval (1 hour, or 5 minutes with `APP_ENV=local`) | This replica's billing loop stopped polling. Every replica's loop polls, the leader's and the others', so this says the loop is alive here, not that billing ran: the next row says that. `/health/ready` shows it in its body but stays 200, so this alert is how you find out |
@@ -49,7 +49,7 @@ alerting tier: what should page someone, and what is only informational.
 | `hardcount_payment_charges_total{result="failed"}` | rate spikes 5× baseline | Stripe issue or systematic decline |
 | `hardcount_auto_charge_queued_invoices{mode}` | > 5000 sustained | The charge sweep visits every queued invoice each tick, so a large queue makes it slow. See the note below the table |
 | `hardcount_billing_oldest_due_age_seconds{mode}` | > 2× billing interval | A subscription has been due that long, and it is not counted in `hardcount_billing_failing_subscriptions`. See [A subscription is due but not billed](background-job-stuck.md#a-subscription-is-due-but-not-billed) |
-| `hardcount_billing_failing_subscriptions{state="parked",mode="live"}` | > 0 | A subscription has not been invoiced and nothing will retry it. Eight billing attempts failed. See [Billing failing](billing-failing.md) |
+| `hardcount_billing_failing_subscriptions{mode="live"}` | > 0 for 2h | A subscription failed to bill on two hourly runs, and its period is not invoiced. See [Billing failing](billing-failing.md) |
 | `hardcount_webhook_deliveries_total{status="failed"}` | sustained failure | Customer's webhook endpoint down, redirecting, or signature wrong. Or Hardcount gave up a delivery it could not finish. See [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
 | `hardcount_email_outbox_pending` | > 1000 | Email dispatcher stuck or SMTP provider issue (−1 = the metric query itself failed) |
 | `hardcount_webhook_outbox_pending` | > 1000 | Webhook dispatcher stuck (−1 = metric query failed) |
@@ -106,7 +106,7 @@ Notes on three rows:
 - `hardcount_billing_cycles_total`: billing passes run (a cycle runs two: live, then test)
 - `hardcount_invoices_generated_total`: invoices built by the scheduled
   billing run's period closes, both modes. Not counted: a period closed at
-  once (a plan moved or ended, an archive, `retry-billing`),
+  once (a plan moved or ended, an archive),
   `POST /v1/billing/run` and invoices created through the API
 - `hardcount_http_requests_in_flight`: requests this replica is answering now
 - `hardcount_leader_held{role}`: 1 while a replica holds the role's lease (a
@@ -135,12 +135,9 @@ grep "billing cycle complete" log | jq 'select(.errors > 0)'
 
 # One subscription's failed billing attempts (class: counted, transient, interrupted).
 # recorded=false with class=counted carries not_recorded_reason: moved_on
-# (another run finished the work or counted the attempt), write_error, or
+# (another run finished the work), write_error, or
 # no_due_instant.
-grep "bill subscription failed" log | jq '{subscription_id, class, recorded, not_recorded_reason, attempt, next_attempt_at, error}'
-
-# Subscriptions that parked
-grep "subscription billing parked" log
+grep "bill subscription failed" log | jq '{subscription_id, class, recorded, not_recorded_reason, error}'
 
 # Auto-charge sweep errors
 grep "auto-charge retry error" log

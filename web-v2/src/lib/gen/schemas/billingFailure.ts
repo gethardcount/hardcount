@@ -13,22 +13,13 @@
  */
 
 /**
- * Present on a subscription while the billing run is failing on the
- * work that subscription has due now: the close of its current period.
- * Absent otherwise: a subscription that bills cleanly, or whose due
- * work changed, carries no `billing_failure`.
- *
- * After each failed attempt the billing run waits before the next one:
- * 15 minutes, 1 hour, 4 hours, 12 hours, then 24 hours three times.
- * The eighth failure parks the subscription (`parked: true`, no
- * `next_attempt_at`). A parked subscription is not attempted again
- * until `POST /v1/subscriptions/{id}/retry-billing` is called.
+ * Present on a subscription whose last billing attempt failed, while
+ * the same work is still due: the close of its current period. Absent
+ * otherwise. Every billing run tries again, once the invoice grace has
+ * passed after the period's end. A move or end of the customer's plan
+ * tries first too, and answers `409` `unbilled_period` if that fails.
  */
 export interface BillingFailure {
-  /** Failed attempts on the work that is due now. At least 1. */
-  attempts: number;
-  /** The attempt at which the subscription parks (8). */
-  max_attempts: number;
   /**
      * Why the latest attempt failed: a sentence an operator can act
      * on, or a generic line carrying the subscription id as the
@@ -37,13 +28,4 @@ export interface BillingFailure {
   last_error: string;
   /** When the latest attempt failed. */
   failed_at: string;
-  /**
-     * The billing run does not attempt the subscription before this
-     * instant. The attempt happens on the first run at or after it,
-     * so on an hourly schedule it can be up to an hour later. Absent
-     * when parked.
-     */
-  next_attempt_at?: string;
-  /** True when automatic attempts have stopped. */
-  parked: boolean;
 }

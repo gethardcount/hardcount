@@ -861,7 +861,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	// liveAt is the instant a grant must not yet have expired at to pay this
 	// invoice (ADR-071 §2). A period close's or a cancel's invoice uses its
 	// issued_at (the period's end, or the cancel), however late it is
-	// collected: a close that failed and waited on the retry ladder, a usage
+	// collected: a close that failed until its cause was fixed, a usage
 	// draft an earlier release left and the operator finalized later, a crash
 	// before the inline collection. The expiry sweep holds such a grant until
 	// then (domain.CreditDrawOwedSQL). Only the expiry test moves: the invoice
@@ -1496,8 +1496,8 @@ func balanceFilterSQL(f domain.CreditBalanceFilter) string {
 //
 // A grant that a period close, or a period close's or a cancel's invoice,
 // still draws on is not listed
-// (domain.CreditDrawOwedSQL, ADR-071 §2): a close that fails and waits on the
-// retry ladder, a usage draft an earlier release left and the operator
+// (domain.CreditDrawOwedSQL, ADR-071 §2): a close that fails until its cause is
+// fixed, a usage draft an earlier release left and the operator
 // finalizes later, or a cancel's final invoice whose collect failed, still
 // pays with the credit that was live when its usage ended.
 func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditLedgerEntry, error) {

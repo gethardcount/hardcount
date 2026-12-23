@@ -16,7 +16,7 @@ var (
 	invoicesGenerated = promauto.NewCounter(
 		prometheus.CounterOpts{
 			Name: "hardcount_invoices_generated_total",
-			Help: "Invoices built by the scheduled billing run's period closes, both modes. Not counted: a period closed at once (a plan moved or ended, an archive, retry-billing), POST /v1/billing/run and invoices created through the API.",
+			Help: "Invoices built by the scheduled billing run's period closes, both modes. Not counted: a period closed at once (a plan moved or ended, an archive), POST /v1/billing/run and invoices created through the API.",
 		},
 	)
 

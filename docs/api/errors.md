@@ -178,9 +178,8 @@ first:
 
 | `code` | When | What to do |
 |---|---|---|
-| `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix the billing failure (`POST /v1/subscriptions/{id}/retry-billing`), then try again |
+| `unbilled_period` | A billing period has ended and could not be invoiced, so the change waits | Fix what the subscription's `billing_failure` says ([how](../ops/runbook/billing-failing.md)), then try again |
 | `customer_has_plan` | A change would give a customer a second active plan. A customer has one plan at a time, and the plan routes end the old plan first, so this is not expected. | Read the customer, then move them with `POST /v1/customers/{id}/plan` |
-| `billing_not_failing` | `retry-billing` on a subscription whose billing is not failing | Nothing to do |
 
 **Invoices and payments**
 

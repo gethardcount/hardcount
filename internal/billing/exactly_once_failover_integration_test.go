@@ -296,8 +296,8 @@ func runKilledLeaderTrial(t *testing.T, killAfter int) {
 
 	// Successor picks up.
 	generated, failures := newFailoverEngine(db, seed.runAt).RunCycleForTenant(ctx, seed.tenantID, 50)
-	for _, f := range failures {
-		t.Errorf("successor run failure sub=%s: %v", f.SubscriptionID, f.Err)
+	if len(failures) != 1 || failures[0].SubscriptionID != failingID {
+		t.Errorf("successor run failures = %v, want only the failing subscription's", failures)
 	}
 
 	total, distinct, totalCents := cycleInvoiceCounts(t, db, seed.tenantID)
@@ -317,15 +317,14 @@ func runKilledLeaderTrial(t *testing.T, killAfter int) {
 	}
 
 	// The failing subscription at the head of the queue (ADR-119). The dead
-	// leader attempted it first and saved the failure. The wait is in the row,
-	// so the successor skipped it: no failure above, and still one attempt.
-	// Before the record existed every new leader re-attempted it at once.
+	// leader attempted it first and saved the failure, and the successor tried it
+	// again without holding up the rest.
 	failing, err := subscription.NewPostgresStore(db).Get(ctx, seed.tenantID, failingID)
 	if err != nil {
 		t.Fatalf("read failing subscription: %v", err)
 	}
-	if bf := failing.BillingFailure; bf == nil || bf.Attempts != 1 || bf.Parked {
-		t.Fatalf("failing subscription after the failover: %+v, want one saved attempt that is waiting", bf)
+	if bf := failing.BillingFailure; bf == nil {
+		t.Fatal("the failing subscription has no saved failure after the failover")
 	}
 
 	assertDoctorClean(t)

@@ -162,7 +162,7 @@ test('a subscription row only an earlier release wrote reads as one label', () =
   for (const action of EARLIER_RELEASE_SUBSCRIPTION_UPDATES) {
     assert.equal(row('update', { action }), 'Recorded in an earlier release for acme-pro')
   }
-  assert.equal(row('update', { action: 'billing_retried' }), 'Updated acme-pro')
+  assert.equal(row('update', {}), 'Updated acme-pro')
 })
 
 test('audit amounts use the currency the row recorded, and no symbol when it recorded none', () => {

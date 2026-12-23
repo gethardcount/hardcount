@@ -28,7 +28,6 @@ import { Callout } from '@/components/Callout'
 import { CustomerPlanDialog } from '@/components/CustomerPlanDialog'
 import { TypedConfirmDialog } from '@/components/TypedConfirmDialog'
 import { endCustomerPlan } from '@/lib/gen/queries.gen'
-import { billingFailureNextLine, billingFailureTitle } from '@/lib/subscriptionNotices'
 import { methodDetail, methodLabel, removeMethodSentence, unchargeableNotice } from '@/lib/paymentMethodCopy'
 import { invalidateMoneySurfaces } from '@/lib/invalidateMoney'
 import { NO_ANSWER_TITLE, outcomeUnknown, firstTryUnanswered } from '@/lib/errorCopy'
@@ -231,7 +230,6 @@ export default function CustomerDetailPage() {
     : <div key={sub.id} className={className}>{children}</div>
   const currentPlan = activeSub && { id: activeSub.plan_id, name: planName(activeSub) }
   const failure = activeSub?.billing_failure
-  const failureNext = failure ? billingFailureNextLine(failure, failure.next_attempt_at ? formatDateTime(failure.next_attempt_at) : undefined) : null
   const canceledSubs = canceledRead.data?.data ?? []
   const canceledTotal = canceledRead.data?.total ?? canceledSubs.length
   const subsLoaded = !!activeRead.data && !!canceledRead.data
@@ -317,24 +315,6 @@ export default function CustomerDetailPage() {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
   }
-
-  // Bills now the plan whose billing failed or stopped (ADR-119). The
-  // server clears the failure first, so a second failure shows again here.
-  const retryBilling = useMutation({
-    mutationFn: (subscriptionId: string) => api.retrySubscriptionBilling(subscriptionId),
-    onSuccess: (res) => {
-      invalidateAll()
-      invalidatePlanLists()
-      if (res.subscription.billing_failure) {
-        toast.error('Billing failed again. The reason is shown on this page.')
-      } else if (res.still_due) {
-        toast.info('The attempt did not finish. The next billing run will try again.')
-      } else {
-        toast.success('Billing succeeded')
-      }
-    },
-    onError: (err) => showApiError(err, 'Failed to retry billing'),
-  })
 
   // Ends the customer's plan now (DELETE /v1/customers/{id}/plan), billing
   // its usage so far on a final invoice. The route ends whatever plan the
@@ -653,7 +633,7 @@ export default function CustomerDetailPage() {
           {/* The plan and invoices first: what the customer pays for and owes. */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             {/* The customer's plan, and the plans they had before under a
-                toggle. A billing failure shows here, with its retry. */}
+                toggle. A billing failure shows here. */}
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
@@ -674,21 +654,15 @@ export default function CustomerDetailPage() {
               </CardHeader>
               <CardContent className="p-0">
                 <div className="divide-y divide-border">
-                  {activeSub?.billing_failure && (
+                  {failure && (
                     <Callout
                       tone="red"
                       className="mx-6 my-4"
-                      title={billingFailureTitle(activeSub.billing_failure)}
-                      actions={
-                        <Button size="sm" variant="outline" disabled={retryBilling.isPending} onClick={() => retryBilling.mutate(activeSub.id)}>
-                          {retryBilling.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-                          Retry billing
-                        </Button>
-                      }
-                      details={<p>Last failed {formatDateTime(activeSub.billing_failure.failed_at)}.</p>}
+                      title="Billing failed"
+                      details={<p>Last failed {formatDateTime(failure.failed_at)}.</p>}
                     >
-                      <p>{activeSub.billing_failure.last_error}</p>
-                      {failureNext && <p>{failureNext}</p>}
+                      <p>{failure.last_error}</p>
+                      <p>Hardcount tries again every hour. No invoice is created until billing succeeds.</p>
                     </Callout>
                   )}
                   {activeSub && (
