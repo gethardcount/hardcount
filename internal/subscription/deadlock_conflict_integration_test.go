@@ -106,7 +106,7 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 	if err != nil {
 		t.Fatalf("create subscription: %v", err)
 	}
-	svc := NewService(store, nil)
+	svc := NewTestService(store, nil)
 	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	svc.SetPlanReader(pricing.NewPostgresStore(db))
 	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: NewHandler(svc), subID: sub.ID, custID: cust.ID, otherID: other.ID}

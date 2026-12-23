@@ -7784,8 +7784,7 @@ components:
           type: string
           format: date-time
           description: |
-            Start of the period the invoice would bill (included): the
-            previewed window.
+            Start of the period the invoice would bill (included).
         billing_period_end:
           type: string
           format: date-time
@@ -15097,13 +15096,9 @@ paths:
         recorded so far. Nothing is saved, charged or sent. A usage invoice
         carries no tax, so neither does the preview.
 
-        Without `period`, the preview mirrors the invoice the subscription's
-        current period will close with: each meter's usage counts only while
-        a plan carrying it was on the subscription. With an explicit `period`, it is a flat
-        estimate over that window, at today's prices.
-
-        Without `subscription_id`, Hardcount uses the customer's active
-        subscription whose current period started last.
+        It estimates the invoice the customer's current period will close
+        with. To price the usage of another window, use
+        `GET /v1/customers/{id}/usage` with `from` and `to`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -15117,31 +15112,8 @@ paths:
                 customer_id:
                   type: string
                   description: Customer to preview the invoice for.
-                subscription_id:
-                  type: string
-                  description: |
-                    Optional. The subscription to preview; it must belong to
-                    `customer_id`. Defaults to the customer's active
-                    subscription whose current period started last.
-                period:
-                  type: object
-                  description: |
-                    Optional explicit window, `from` before `to`. Both bounds
-                    must be supplied together; partial windows are rejected.
-                    Defaults to the subscription's current period.
-                  required: [from, to]
-                  properties:
-                    from:
-                      type: string
-                      format: date-time
-                      description: Start of the window (included), RFC 3339.
-                    to:
-                      type: string
-                      format: date-time
-                      description: End of the window (not included), RFC 3339.
             example:
               customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-              subscription_id: hc_sub_dauq502q3gpgqfoq5c2g
       responses:
         "200":
           description: Preview result
@@ -15197,20 +15169,15 @@ paths:
                 error:
                   type: invalid_request_error
                   code: not_found
-                  message: customer or subscription not found
+                  message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: |
-            Validation error. Missing `customer_id`; a subscription of
-            another customer (`param` `subscription_id`); a `period` with one
-            bound, `from` not before `to`, or a bound that is not RFC 3339
-            (`param` `period`, `period.from` or `period.to`); or an unknown
-            field. Code `customer_has_no_plan`: no `subscription_id`
-            was given and the customer has no plan. Code
-            `subscription_has_no_cycle`: the subscription
-            has no current period, so pass `period`.
+            Validation error: missing `customer_id`, or an unknown field.
+            Code `customer_has_no_plan`: the customer has no plan, so no next
+            invoice.
           content:
             application/json:
               schema:
@@ -15219,7 +15186,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: customer_has_no_plan
-                  message: the customer has no plan; pass subscription_id to preview a record that ended
+                  message: the customer has no plan
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: customer_id
         "429":

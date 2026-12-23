@@ -46,8 +46,6 @@ const EMITTED_ACTIONS = [
   'rotate', 'run',
   // credit ledger + credit notes
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
-  // subscription lifecycle
-  'subscription.net_negative_usage',
   // team membership (ADR-081)
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
   // dashboard auth (ADR-011)

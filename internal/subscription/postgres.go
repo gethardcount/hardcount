@@ -436,31 +436,48 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 	}
 	defer postgres.Rollback(tx)
 
+	// TxBypass sets no app.livemode, so the query filters on ctx's livemode.
+	// The scheduler runs once per livemode. Without the filter, a test-mode
+	// subscription would reach the per-subscription TxTenant reads (plan,
+	// settings), which default to live and fail without a word.
+	return queryDue(ctx, tx, dueBy, exclude, limit,
+		"AND s.livemode = $4 AND leader_fence($5, $6)", live, string(leader.RoleBilling), token)
+}
+
+// queryDue is the query of both due scans: the active subscriptions tx can
+// see that are due by dueBy and not in exclude, oldest period end first.
+// scope is a further condition, on scopeArgs from $4 up.
+//
+// exclude is the subscriptions the billing run (drainDue) already tried. pgx
+// sends a nil slice as NULL, and NOT (id = ANY(NULL)) is NULL, which would
+// drop every row; the COALESCE prevents that. A run's first page passes nil.
+//
+// FOR UPDATE SKIP LOCKED leaves out a subscription that another transaction
+// holds at this read: the other run's period close, a plan's end, or a holder
+// that never finishes. A run bills one subscription at a time, so without it
+// that subscription's period close would wait for the holder, and every
+// subscription after it would wait too, up to the close's time limit. Left
+// out, it comes back on a later page or run. It does not prevent double
+// billing: these locks are released when this read's transaction rolls back,
+// before billSubscription runs. ClosePeriodTx prevents it: it is the first
+// statement of the period close's transaction, so the run that loses gets
+// ErrPeriodMoved before any invoice insert, writes nothing and reads again.
+// idx_invoices_billing_period_dedup is only a backstop; a 23505 from it
+// fails the attempt and is saved as a billing failure.
+func queryDue(ctx context.Context, tx *sql.Tx, dueBy time.Time, exclude []string, limit int, scope string, scopeArgs ...any) ([]domain.Subscription, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-
-	// Select the due subscriptions of every tenant, under TxBypass:
-	//   - livemode: TxBypass does not set app.livemode, so the WHERE filters
-	//     on ctx's livemode. The scheduler runs once per livemode. Without the
-	//     filter, a test-mode subscription would reach the per-subscription
-	//     TxTenant reads (plan, settings), which default to live and fail
-	//     without a word.
-	//   - exclude: subscriptions the billing run (drainDue) already tried this
-	//     run. pgx sends a nil slice as NULL, and NOT (id = ANY(NULL)) is
-	//     NULL, which would drop every row; the COALESCE prevents that. The
-	//     run's first page always passes nil.
-	//   - FOR UPDATE OF s SKIP LOCKED: see GetDueBillingForTenant.
+	due := domain.SubscriptionDueInstantSQL("s")
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
 		WHERE s.status = 'active'
-		  AND s.livemode = $1
-		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $2
-		  AND leader_fence($4, $5)
-		  AND NOT (s.id = ANY(COALESCE($6::text[], '{}')))
-		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $3
+		  AND `+due+` <= $1
+		  AND NOT (s.id = ANY(COALESCE($3::text[], '{}')))
+		  `+scope+`
+		ORDER BY `+due+` ASC LIMIT $2
 		FOR UPDATE OF s SKIP LOCKED
-	`, live, dueBy, limit, string(leader.RoleBilling), token, exclude)
+	`, append([]any{dueBy, limit, exclude}, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -484,19 +501,6 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 // tenant's own subscriptions in its livemode. A manual run can never read or
 // bill another tenant's subscriptions.
 //
-// FOR UPDATE SKIP LOCKED leaves out a subscription that another transaction
-// holds at this read: the other run's period close, a plan's end, or a holder
-// that never finishes. A run bills one subscription at a time, so without it
-// that subscription's period close would wait for the holder, and every
-// subscription after it would wait too, up to the close's time limit. Left
-// out, it comes back on a later page or run. It does not prevent double
-// billing: these locks are released when this read's transaction rolls back,
-// before billSubscription runs. ClosePeriodTx prevents it: it is the first
-// statement of the period close's transaction, so the run that loses gets
-// ErrPeriodMoved before any invoice insert, writes nothing and reads again.
-// idx_invoices_billing_period_dedup is only a backstop; a 23505 from it
-// fails the attempt and is saved as a billing failure.
-//
 // dueBy: see GetDueBilling. A manual run also waits
 // INVOICE_GRACE_PERIOD after a period ends; otherwise one call would close
 // every period still inside that grace.
@@ -507,36 +511,9 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 	}
 	defer postgres.Rollback(tx)
 
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Select this tenant's due subscriptions, as GetDueBilling does. No
-	// tenant_id or livemode filter: TxTenant sets app.tenant_id and
-	// app.livemode, and the RLS policy scopes the query to both. exclude
-	// and its COALESCE work as in GetDueBilling.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
-		WHERE s.status = 'active'
-		  AND `+domain.SubscriptionDueInstantSQL("s")+` <= $1
-		  AND NOT (s.id = ANY(COALESCE($3::text[], '{}')))
-		ORDER BY `+domain.SubscriptionDueInstantSQL("s")+` ASC LIMIT $2
-		FOR UPDATE OF s SKIP LOCKED
-	`, dueBy, limit, exclude)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var subs []domain.Subscription
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return nil, err
-		}
-		subs = append(subs, sub)
-	}
-	return subs, rows.Err()
+	// No scope condition: TxTenant sets app.tenant_id and app.livemode, and
+	// the RLS policy scopes the query to both.
+	return queryDue(ctx, tx, dueBy, exclude, limit, "")
 }
 
 // ClosePeriodTx moves the subscription to its next period. It sets the

@@ -33,7 +33,7 @@ func (j *joinRig) soon() time.Time { return j.now().Add(time.Minute) }
 // balance's unbilled usage.
 func (j *joinRig) agreeOpen(what, custID, subID string, want int64) {
 	j.t.Helper()
-	preview := j.must(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": custID, "subscription_id": subID}, http.StatusOK)
+	preview := j.must(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": custID}, http.StatusOK)
 	var previewCents int64
 	for _, l := range flowList(preview, "lines") {
 		if flowStr(l, "line_type") == "usage" {
@@ -244,8 +244,7 @@ func TestE2E_PlanPrices_LateJoinerClose(t *testing.T) {
 }
 
 // TestE2E_PlanPrices_LateJoinerExplicitWindow: an estimate over a window the
-// caller picks (customer usage with from and to, a preview with a period)
-// prices each plan at its pin of the current period, as the close does. A
+// caller picks (customer usage with from and to) prices each plan at its pin of the current period, as the close does. A
 // subscriber that joined after a price edit is estimated at the edited
 // price; one on the plan from before the edit at the old price.
 //
@@ -256,26 +255,17 @@ func TestE2E_PlanPrices_LateJoinerExplicitWindow(t *testing.T) {
 	j := l.j
 	from, to := l.p0.Format(time.RFC3339), l.p1.Format(time.RFC3339)
 	for _, c := range []struct {
-		what, cust, subID string
-		want              int64
-	}{{"on the plan before the edit", l.early, l.earlySub, 10}, {"joined after the edit", l.late, l.lateSub, 50}} {
+		what, cust string
+		want       int64
+	}{{"on the plan before the edit", l.early, 10}, {"joined after the edit", l.late, 50}} {
 		var usageCents int64
 		for _, tot := range flowList(j.must(time.Time{}, http.MethodGet, "/v1/customers/"+c.cust+"/usage?from="+from+"&to="+to, nil, http.StatusOK), "totals") {
 			if flowStr(tot, "currency") == "USD" {
 				usageCents += flowInt(tot, "amount_cents")
 			}
 		}
-		preview := j.must(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{
-			"customer_id": c.cust, "subscription_id": c.subID, "period": map[string]any{"from": from, "to": to},
-		}, http.StatusOK)
-		var previewCents int64
-		for _, line := range flowList(preview, "lines") {
-			if flowStr(line, "line_type") == "usage" {
-				previewCents += flowInt(line, "amount_cents")
-			}
-		}
-		if usageCents != c.want || previewCents != c.want {
-			t.Errorf("%s: customer usage %dc, preview %dc over [%s, %s), want %dc each", c.what, usageCents, previewCents, from, to, c.want)
+		if usageCents != c.want {
+			t.Errorf("%s: customer usage %dc over [%s, %s), want %dc", c.what, usageCents, from, to, c.want)
 		}
 	}
 }

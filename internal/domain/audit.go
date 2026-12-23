@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // AuditEntry is one row of the audit log: who did what to which resource,
 // and when.
@@ -149,6 +152,20 @@ type TenantSettings struct {
 	InvoiceFooter string    `json:"invoice_footer,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// Location returns the account's billing timezone: UTC when none is set, and
+// an error, never UTC, for a name that does not load. Period boundaries are
+// computed in it, so a guessed zone would move usage between months.
+func (ts TenantSettings) Location() (*time.Location, error) {
+	if ts.Timezone == "" {
+		return time.UTC, nil
+	}
+	loc, err := time.LoadLocation(ts.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load tenant timezone %q: %w", ts.Timezone, err)
+	}
+	return loc, nil
 }
 
 // StripeProviderCredentials holds a tenant's connection to its own Stripe

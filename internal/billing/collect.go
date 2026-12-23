@@ -49,9 +49,6 @@ const collectBudget = 5 * time.Minute
 // on a client disconnect, along with the charger's 'unknown' outcome write.
 // The collect has collectBudget, and the charge in it chargeLimit.
 func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, at *time.Time) {
-	if e.charger == nil || e.paymentSetups == nil {
-		return
-	}
 	ctx, cancel := run.Detach(ctx, collectBudget)
 	defer cancel()
 	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)

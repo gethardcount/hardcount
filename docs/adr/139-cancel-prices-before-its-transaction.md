@@ -1,7 +1,7 @@
 # ADR-139: A cancel prices before its transaction, then proves the plan on it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark); amended 2026-11-30 (later): the cancel proves the billing intervals, see the [amendment](#amendment-2026-11-30-the-cancel-proves-the-billing-intervals); amended 2026-12-14: the plan needs no proof of its own, see the [amendment](#amendment-2026-12-14-the-plan-needs-no-proof-of-its-own))
+**Status:** Accepted (amended 2026-11-25; amended 2026-11-29: no relief is planned; amended 2026-11-30: no threshold watermark is read, see the [amendment](#amendment-2026-11-30-no-threshold-watermark); amended 2026-11-30 (later): the cancel proves the billing intervals, see the [amendment](#amendment-2026-11-30-the-cancel-proves-the-billing-intervals); amended 2026-12-14: the plan needs no proof of its own, see the [amendment](#amendment-2026-12-14-the-plan-needs-no-proof-of-its-own); amended 2026-12-23: no usage-below-zero audit row, see the [amendment](#amendment-2026-12-23-no-usage-below-zero-audit-row))
 
 ## Summary
 
@@ -128,3 +128,10 @@ intervals; a plan change ends the subscription and creates another. So the
 plan the cancel priced cannot change before its transaction, and the
 comparison of the rows (`sameIntervals`) is removed. A second cancel still
 fails the compare-and-set.
+
+## Amendment 2026-12-23: no usage-below-zero audit row
+
+The final invoice, and a period close, no longer write a
+`subscription.net_negative_usage` audit row. Usage below zero still bills 0,
+the preview and customer usage still warn, and the log line has the row's
+facts: the meter, the quantity and the window.

@@ -169,7 +169,7 @@ func snapshotMatches(s domain.Subscription, expected PeriodSnapshot) bool {
 // newPlanSvc is a service over store whose readers know the customer cus_1
 // and the plan pln_1, for the unit tests of a plan's end and move.
 func newPlanSvc(store *memStore, clk clock.Clock) *Service {
-	svc := NewService(store, clk)
+	svc := NewTestService(store, clk)
 	svc.SetCustomerReader(&fakeCustomerReader{cust: domain.Customer{ID: "cus_1", Status: domain.CustomerStatusActive}})
 	svc.SetPlanReader(&fakePlanReader{plans: map[string]domain.Plan{
 		"pln_1": {ID: "pln_1", Currency: "USD", Status: domain.PlanActive},

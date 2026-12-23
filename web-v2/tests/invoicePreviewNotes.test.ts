@@ -16,7 +16,6 @@ test('no lines and no warning: no invoice is expected', () => {
 })
 
 test('lines with warnings: every warning is shown under the table', () => {
-  const outside = "Estimate at the current period's prices: usage outside the current billing period is priced as if it were billed now."
-  assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [outside, '  '] }), { empty: false, notes: [outside] })
+  assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [NO_PRICE, '  '] }), { empty: false, notes: [NO_PRICE] })
   assert.deepEqual(invoicePreviewNotes({ lines: [{}], warnings: [] }), { empty: false, notes: [] })
 })

@@ -12,8 +12,8 @@ import (
 // counts inside the running period from its valid_from (ADR-130 §4,
 // amendment 2026-12-08). Plan A's calls go from 1¢ to 3¢ on the 10th, and
 // a meter the plan did not price, images, is priced at 5¢ from then. The
-// preview, the estimate over a window, customer usage, the live balance,
-// the gate and the invoice all bill calls in two lines, 20 × 1¢ and 30 × 3¢,
+// preview, customer usage (of the period and over a window), the live
+// balance, the gate and the invoice all bill calls in two lines, 20 × 1¢ and 30 × 3¢,
 // and images from the 10th only, 4 × 5¢. A write dates its version by the
 // database's clock, so the versions are written with SQL on the test's 10th.
 //
@@ -58,25 +58,23 @@ func TestFromNow_EveryReaderBillsEachPartAtItsVersion(t *testing.T) {
 		return out
 	}
 	wantAmounts := []string{"20", "20", "90"}
-	preview := r.must(http.MethodPost, "/v1/invoices/create_preview", at, map[string]any{"customer_id": r.custID, "subscription_id": r.subID}, http.StatusOK)
+	preview := r.must(http.MethodPost, "/v1/invoices/create_preview", at, map[string]any{"customer_id": r.custID}, http.StatusOK)
 	if got := amounts(flowList(preview, "lines")); !slices.Equal(got, wantAmounts) {
 		t.Errorf("preview usage lines = %v, want %v", got, wantAmounts)
 	}
-	estimate := r.must(http.MethodPost, "/v1/invoices/create_preview", at, map[string]any{
-		"customer_id": r.custID, "subscription_id": r.subID,
-		"period": map[string]any{"from": lagP0.Format(time.RFC3339), "to": at.Format(time.RFC3339)},
-	}, http.StatusOK)
-	if got := amounts(flowList(estimate, "lines")); !slices.Equal(got, wantAmounts) {
-		t.Errorf("estimate usage lines = %v, want %v", got, wantAmounts)
-	}
-	var usageCents int64
-	for _, tot := range flowList(r.must(http.MethodGet, "/v1/customers/"+r.custID+"/usage", at, nil, http.StatusOK), "totals") {
-		if flowStr(tot, "currency") == "USD" {
-			usageCents += flowInt(tot, "amount_cents")
+	usageCents := func(query string) (total int64) {
+		for _, tot := range flowList(r.must(http.MethodGet, "/v1/customers/"+r.custID+"/usage"+query, at, nil, http.StatusOK), "totals") {
+			if flowStr(tot, "currency") == "USD" {
+				total += flowInt(tot, "amount_cents")
+			}
 		}
+		return total
 	}
-	if live := r.liveUnbilled(at); usageCents != 130 || live != 130 {
-		t.Errorf("customer usage %d¢, live balance unbilled %d¢, want 130¢ each", usageCents, live)
+	if got := usageCents("?from=" + lagP0.Format(time.RFC3339) + "&to=" + at.Format(time.RFC3339)); got != 130 {
+		t.Errorf("customer usage over a window %d¢, want 130¢", got)
+	}
+	if period, live := usageCents(""), r.liveUnbilled(at); period != 130 || live != 130 {
+		t.Errorf("customer usage %d¢, live balance unbilled %d¢, want 130¢ each", period, live)
 	}
 	gateOnTwoServers(r)("in the period", at, 10000-130)
 

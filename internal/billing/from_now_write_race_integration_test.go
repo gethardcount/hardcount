@@ -8,7 +8,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -86,8 +85,6 @@ func TestFromNowWrite_BesideACloseAndACancel(t *testing.T) {
 					done <- nil
 				}()
 			case "cancel":
-				f.subSvc.SetBiller(f.engine)
-				f.subSvc.SetCustomerReader(customer.NewPostgresStore(f.db))
 				go func() {
 					_, err := f.subSvc.EndPlan(ctx, f.tenantID, f.customerID)
 					done <- err

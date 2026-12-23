@@ -19,7 +19,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -66,9 +65,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
 		svc, settings, testPaymentSetupsReady{}, charger, clock.Real(),
 	)
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
 
 	h := invoice.NewHandler(svc, customers, settings, invoice.HandlerDeps{})
 	h.SetCollector(engine)

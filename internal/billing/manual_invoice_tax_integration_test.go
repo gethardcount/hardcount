@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -71,9 +70,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 		&invoiceStoreAdapter{invoiceStore},
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
 
 	invoiceSvc := invoice.NewService(invoiceStore, clock.Real(), settingsStore)
 	invoiceSvc.SetTaxComputer(engine)
@@ -193,9 +190,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 		&invoiceStoreAdapter{invoiceStore},
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
 
 	invoiceSvc := invoice.NewService(invoiceStore, clock.Real(), settingsStore)
 	invoiceSvc.SetTaxComputer(engine)

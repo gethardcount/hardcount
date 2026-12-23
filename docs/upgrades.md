@@ -295,6 +295,18 @@ from LiteLLM's spend log.
 - **A LiteLLM body `{"events": [...]}` is refused** with `400`. No LiteLLM log
   format sends it. If something of yours does, send the records as a JSON array.
 
+### The invoice preview and usage below zero
+
+- **Breaking for API callers: `POST /v1/invoices/create_preview` takes only
+  `customer_id`.** A body with `subscription_id` or `period` is refused. The
+  preview is always of the customer's next invoice, and the code
+  `subscription_has_no_cycle` is gone. For the cost of another
+  window, call `GET /v1/customers/{id}/usage` with `from` and `to`.
+- **The audit row `subscription.net_negative_usage` is no longer written.** If
+  you watch for it, watch the server log for `usage below zero` instead
+  ([runbook](ops/runbook/usage-below-zero.md)). The dashboard shows an old row
+  as "Recorded in an earlier release".
+
 ### Failed billing is retried on every run
 
 **Breaking for API callers: `POST /v1/subscriptions/{id}/retry-billing` is

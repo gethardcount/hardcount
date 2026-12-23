@@ -6,19 +6,15 @@ for the period is below zero. Back to the [runbook index](index.md).
 
 ## Symptom
 
-- The **Audit log** page shows **Usage below zero billed as zero**. Opening
-  the row shows its **Meters** on one cut-off line: hover it to read each
-  meter's event name, its quantity below zero and its window, or read the
-  row as in [Check](#check) step 1.
-- Or the server logs a WARN `cycle: usage below zero after corrections —
-  billed as 0` with `meter`, `quantity` and `subscription_id`. The prefix is
-  `cycle` or `cancel`.
+- The server logs a WARN `cycle: usage below zero after corrections —
+  billed as 0`. The prefix is `cycle` (the period's end) or `cancel` (a
+  plan's end or move).
 - The invoice preview and the customer usage view warn that the meter's
   usage is below zero and counted as 0.
 - Or [the late-usage steps](invoice-timing-late-usage.md#usage-is-missing-from-a-built-invoice)
   found a price whose usage is now lower than its invoices billed: a
   correction arrived after the invoice. On this page, that quantity below
-  0 takes the place of the row's `quantity`, and the late-usage `FROM` and
+  0 takes the place of the log's `quantity`, and the late-usage `FROM` and
   `TO` take the place of its window. The period's invoices are the ones
   that billed the corrected usage.
 
@@ -28,10 +24,9 @@ A negative quantity has no price, so Hardcount counts that meter as 0 for the
 period and builds the rest of the invoice: every other meter.
 It does not carry the negative amount into a later period.
 
-- Hardcount writes one audit log row for each invoice built this way: the
-  invoice at the period's end, or a cancel's final invoice.
-  A period end with nothing else to bill makes no invoice and still writes
-  the row.
+- Hardcount logs one WARN for each price below zero, when it prices the
+  invoice at the period's end or a cancel's final invoice. A bill that is
+  tried again logs it again.
 - The rule applies to each price on its own. A meter with several prices,
   such as a tokens meter with one price per model, can bill one model and
   count another as 0. Another meter's usage is not reduced.
@@ -41,20 +36,22 @@ It does not carry the negative amount into a later period.
 
 ## Check
 
-1. **Read the row's details.** It is the audit log entry with action
-   `subscription.net_negative_usage`:
+1. **Read the log line.** It has `meter_id`, `meter` (the event name),
+   `price_id`, `quantity`, `subscription_id`, `customer_id`, and the window
+   as `from` and `to`.
+
+   No log line at hand? Ask for the customer's usage over the period. Its
+   warnings name each meter below zero, with the quantity, and `meters` gives
+   the `meter_id` of each name. Use the period as the window in step 2:
 
    ```bash
-   SUB=<subscription id>
-   curl -sS "$API/v1/audit-log?action=subscription.net_negative_usage&resource_id=$SUB" \
-     -H "Authorization: Bearer $KEY" | jq '.data[] | .metadata'
+   CUSTOMER=<customer id>; FROM=<period start>; TO=<period end>
+   curl -sS -G "$API/v1/customers/$CUSTOMER/usage" -H "Authorization: Bearer $KEY" \
+     --data-urlencode "from=$FROM" --data-urlencode "to=$TO" | jq '.warnings, (.meters[] | {meter_id, event_name})'
    ```
 
-   **You see:** `meters` (each with `meter_id`, `event_name`, `meter_name`,
-   `quantity`, `from` and `to`), `billing_reason`, `period_start` and
-   `period_end`, and `invoice_id` and `invoice_number` when an invoice was
-   made. A row written before 2026-10-27 has `meter_key` where newer rows
-   have `event_name`.
+   A release up to v0.15.0 also wrote an audit log row, with action
+   `subscription.net_negative_usage`.
 
 2. **List the meter's events in its window.** Use the meter's `from` and
    `to`, not the period. They differ when the meter was on the subscription
@@ -68,9 +65,8 @@ It does not carry the negative amount into a later period.
      | jq -c '.data[] | {id, quantity, dimensions, timestamp, idempotency_key}'
    ```
 
-   For a meter with several prices, `quantity` in the row adds up only the
-   prices whose usage was below zero. Look at the events whose labels those
-   prices take, such as `"model": "claude-sonnet-4.5"`.
+   For a meter with several prices, `quantity` in the log is one price's.
+   Look at the events whose labels that price takes, such as `"model": "claude-sonnet-4.5"`.
 
 3. **Find the corrections** (negative `quantity`) **and the usage they
    correct.** That usage may be in an earlier period.
@@ -87,10 +83,10 @@ event, they would bill it wrong by the amount of this fix.
   1. Give the customer what that usage cost as credit: **Grant credit** on
      the customer's page, or `POST /v1/credits/grant` in the invoice's
      currency, with a `description` that names the invoice.
-     - Credit the row's `quantity` (the part below zero, per price),
+     - Credit the log's `quantity` (the part below zero, per price),
        priced as the earlier invoice priced it. The rest of the correction
        already cancelled out this period's usage.
-     - For example: usage 100, a correction of -150, and the row shows
+     - For example: usage 100, a correction of -150, and the log shows
        -50. Credit 50 units.
      - If the invoice is still unpaid, the next billing run pays it from
        that credit.

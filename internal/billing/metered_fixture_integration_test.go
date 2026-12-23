@@ -18,7 +18,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -63,7 +62,6 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	pricingStore := pricing.NewPostgresStore(db)
 	pricingSvc := pricing.NewService(pricingStore)
 	subStore := subscription.NewPostgresStore(db)
-	subSvc := subscription.NewService(subStore, nil)
 	usageStore := usage.NewPostgresStore(db)
 	usageSvc := usage.NewService(usageStore)
 	invoiceStore := invoice.NewPostgresStore(db)
@@ -82,9 +80,8 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	// Production wires a tax resolver; engine fails loudly without
 	// one (no silent zero-tax fallback). NoneProvider is the
 	// minimal wiring for tests that don't exercise tax behavior.
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
+	subSvc := newSubService(db, subStore, nil, engine)
 
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -219,7 +216,7 @@ func (f *meteredFixture) listInvoices(t *testing.T, ctx context.Context) []domai
 func (f *meteredFixture) createPreview(t *testing.T, ctx context.Context, customerID, subID string) billing.PreviewResult {
 	t.Helper()
 	svc := billing.NewPreviewService(f.engine, customer.NewPostgresStore(f.db), f.subStore)
-	preview, err := svc.CreatePreview(ctx, f.tenantID, billing.CreatePreviewRequest{CustomerID: customerID, SubscriptionID: subID})
+	preview, err := svc.CreatePreview(ctx, f.tenantID, customerID)
 	if err != nil {
 		t.Fatalf("create preview: %v", err)
 	}

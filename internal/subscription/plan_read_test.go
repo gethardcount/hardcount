@@ -22,7 +22,7 @@ func (f failingPlanReader) GetPlan(context.Context, string, string) (domain.Plan
 // written (#1449).
 func TestMovePlan_PlanNotFoundRefused(t *testing.T) {
 	mem := newMemStore()
-	svc := NewService(mem, nil)
+	svc := NewTestService(mem, nil)
 	svc.SetPlanReader(failingPlanReader{err: errs.ErrNotFound})
 	_, err := svc.MovePlan(context.Background(), "t1", "c", "p")
 	if errs.Field(err) != "plan_id" {
@@ -37,7 +37,7 @@ func TestMovePlan_PlanNotFoundRefused(t *testing.T) {
 // 500 and is logged, not a 422 that says the plan does not exist (#1560).
 func TestMovePlan_PlanReadErrorStops(t *testing.T) {
 	mem := newMemStore()
-	svc := NewService(mem, nil)
+	svc := NewTestService(mem, nil)
 	svc.SetPlanReader(failingPlanReader{err: errPlanReadDown})
 	_, err := svc.MovePlan(context.Background(), "t1", "c", "p")
 	if !errors.Is(err, errPlanReadDown) || errors.Is(err, errs.ErrValidation) {

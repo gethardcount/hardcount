@@ -394,13 +394,9 @@ export const api = {
   // Subscription detail
   getSubscription: (id: string) =>
     apiRequest<Subscription>('GET', `/subscriptions/${id}`),
-  // Stripe Tier 1 parity for Invoice.upcoming. Composes against
-  // customer + subscription + period.
-  // Pass {customer_id} and the server picks the primary active sub +
-  // current cycle. Pass {customer_id, subscription_id} to preview a
-  // specific sub. Pass {customer_id, period: {from, to}} to preview an
-  // explicit window. See docs/dev/design/create-preview.md.
-  createInvoicePreview: (data: { customer_id: string; subscription_id?: string; period?: { from: string; to: string } }) =>
+  // Estimates the customer's next invoice from the usage so far. For another
+  // window, use customer usage with from and to.
+  createInvoicePreview: (data: { customer_id: string }) =>
     apiRequest<InvoicePreview>('POST', '/invoices/create_preview', data),
 
   // Billing profile

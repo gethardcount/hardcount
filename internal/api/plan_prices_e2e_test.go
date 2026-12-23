@@ -578,7 +578,7 @@ func TestE2E_PlanPrices_UsedPlanAppliesNextPeriod(t *testing.T) {
 	}
 
 	// The preview of the open period is priced as its close will be.
-	preview := r.must(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust, "subscription_id": sub}, http.StatusOK)
+	preview := r.must(time.Time{}, http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust}, http.StatusOK)
 	var previewUsage int64
 	for _, l := range flowList(preview, "lines") {
 		if flowStr(l, "line_type") == "usage" {
@@ -643,7 +643,7 @@ func TestE2E_PlanPrices_FromNowCountsInTheOpenPeriod(t *testing.T) {
 		return out
 	}
 	want := []int64{50, 2000, 6000}
-	preview := r.must(after.Add(time.Minute), http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust, "subscription_id": sub}, http.StatusOK)
+	preview := r.must(after.Add(time.Minute), http.MethodPost, "/v1/invoices/create_preview", map[string]any{"customer_id": cust}, http.StatusOK)
 	var previewLines []ppLine
 	for _, l := range flowList(preview, "lines") {
 		if flowStr(l, "line_type") == "usage" {

@@ -90,7 +90,7 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 			// usage amount.
 			readAll := func(stage string) int64 {
 				t.Helper()
-				p, err := previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{CustomerID: lf.customerID, SubscriptionID: lf.subID})
+				p, err := previews.CreatePreview(ctx, lf.tenantID, lf.customerID)
 				if err != nil {
 					t.Fatalf("%s preview: %v", stage, err)
 				}
@@ -99,12 +99,6 @@ func TestRateShapes_PreviewEqualsTheInvoice(t *testing.T) {
 					if l.LineType == "usage" {
 						usageCents += l.AmountCents
 					}
-				}
-				if _, err := previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{
-					CustomerID: lf.customerID, SubscriptionID: lf.subID,
-					Period: billing.CreatePreviewPeriod{From: lf.cycleStart, To: time.Now().UTC()},
-				}); err != nil {
-					t.Fatalf("%s preview, explicit window: %v", stage, err)
 				}
 				if live := lf.live(t).UnbilledUsageCents; live != usageCents {
 					t.Errorf("%s: live balance counts %d unbilled, the preview %d: one rater, one number", stage, live, usageCents)

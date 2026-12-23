@@ -87,7 +87,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 		ctx := auth.WithCaller(baseCtx, auth.Caller{KeyID: "hc_key_cancel_audit"})
 		sub := seedCancelAuditSub(t, ctx, db, tenantID, "ok")
 
-		svc := NewService(store, nil)
+		svc := NewTestService(store, nil)
 		svc.SetAuditLogger(logger)
 		svc.SetCustomerReader(customer.NewPostgresStore(db))
 
@@ -110,7 +110,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 			t.Fatalf("query audit: %v", err)
 		}
 		if len(rows) != 1 || rows[0].Action != domain.AuditActionCancel {
-			t.Fatalf("want exactly one 'cancel' audit row for %s (emission must NOT be gated on the biller); got %+v", sub.ID, rows)
+			t.Fatalf("want exactly one 'cancel' audit row for %s; got %+v", sub.ID, rows)
 		}
 		if rows[0].ResourceLabel != sub.Code {
 			t.Errorf("resource_label: got %q, want %q", rows[0].ResourceLabel, sub.Code)
@@ -127,7 +127,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 		ctx := auth.WithCaller(baseCtx, auth.Caller{KeyID: "hc_key_cancel_audit"})
 		sub := seedCancelAuditSub(t, ctx, db, tenantID, "fail")
 
-		svc := NewService(store, nil)
+		svc := NewTestService(store, nil)
 		svc.SetAuditLogger(failingCancelEmitter{})
 		svc.SetCustomerReader(customer.NewPostgresStore(db))
 
@@ -189,7 +189,7 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 				outboxStore := NewPostgresStore(db)
 				outboxStore.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 
-				svc := NewService(outboxStore, nil)
+				svc := NewTestService(outboxStore, nil)
 				svc.SetAuditLogger(logger)
 				svc.SetCustomerReader(customer.NewPostgresStore(db))
 

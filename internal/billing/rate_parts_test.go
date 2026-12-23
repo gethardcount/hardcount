@@ -38,14 +38,13 @@ type eventReads struct {
 	reads  []string
 }
 
-func (e *eventReads) windowBuckets(_ context.Context, w rateWindow, prices []domain.PlanPrice) ([]domain.ClaimedUsage, error) {
-	e.reads = append(e.reads, fmt.Sprintf("window %s [%d, %d)", w.meterID, w.iv.start.Day(), w.iv.end.Day()))
-	return e.claim(w.meterID, prices, w.iv), nil
-}
-
-func (e *eventReads) partBuckets(_ context.Context, meterID string, prices []domain.PlanPrice, iv usageInterval) ([]domain.ClaimedUsage, error) {
-	e.reads = append(e.reads, fmt.Sprintf("part %s [%s, %s)", meterID, iv.start.Format("2T15"), iv.end.Format("2T15")))
-	return e.claim(meterID, prices, iv), nil
+func (e *eventReads) AggregateClaims(_ context.Context, _, _, meterID string, claims []domain.UsageClaim, from, to time.Time) ([]domain.ClaimedUsage, error) {
+	e.reads = append(e.reads, fmt.Sprintf("%s [%s, %s)", meterID, from.Format("2T15"), to.Format("2T15")))
+	var prices []domain.PlanPrice
+	for _, c := range claims {
+		prices = append(prices, domain.PlanPrice{ID: c.PriceID, DimensionMatch: c.Match})
+	}
+	return e.claim(meterID, prices, usageInterval{start: from, end: to}), nil
 }
 
 func (e *eventReads) claim(meterID string, prices []domain.PlanPrice, iv usageInterval) []domain.ClaimedUsage {
@@ -122,7 +121,7 @@ func fromNow(p domain.PlanPrice, vid string, at time.Time, rate string) domain.P
 func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([]ratedBucket, *eventReads) {
 	t.Helper()
 	reads := &eventReads{events: events}
-	r := rater{prices: fixedPrices{pp: pp}, reads: reads, pin: Pin{At: partsDay(1, 0)}, tenantID: "t"}
+	r := rater{prices: fixedPrices{pp: pp}, usage: reads, pin: Pin{At: partsDay(1, 0)}, tenantID: "t"}
 	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
 	buckets, err := r.rateUsageWindows(context.Background(), []rateWindow{
 		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
@@ -168,7 +167,7 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: 20}, {meter: "m", at: partsDay(25, 0), qty: 10}},
 			want:    []string{"m calls@1 x20 = 20 [1T00, 10T00)", "m calls@3 x30 = 90 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 			wantReads: []string{
-				"part m [1T00, 10T00)", "part m [10T00, 1T00)", "window m2 [1, 1)",
+				"m [1T00, 10T00)", "m [10T00, 1T00)", "m2 [1T00, 1T00)",
 			},
 		},
 		{
@@ -208,7 +207,7 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 				{meter: "m", at: partsDay(20, 0), qty: 5, labels: map[string]string{"kind": "image"}}, {meter: "m", at: partsDay(20, 0), qty: 2},
 			},
 			want:      []string{"m images@4 x6 = 24 [1T00, 10T00)", "m images@6 x5 = 30 [10T00, 1T00)", "m calls@1 x3 = 3 [1T00, 10T00)", "m calls@2 x2 = 4 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
-			wantReads: []string{"part m [1T00, 10T00)", "part m [10T00, 1T00)", "window m2 [1, 1)"},
+			wantReads: []string{"m [1T00, 10T00)", "m [10T00, 1T00)", "m2 [1T00, 1T00)"},
 		},
 		{
 			name:    "below zero over the whole window: left out once, as without parts",
@@ -235,7 +234,7 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 30}, {meter: "m", at: partsDay(20, 0), qty: 5}},
 			want:    []string{"m calls@2 x5 = 10 [10T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 			wantReads: []string{
-				"part m [10T00, 1T00)", "window m2 [1, 1)",
+				"m [10T00, 1T00)", "m2 [1T00, 1T00)",
 			},
 		},
 		{
@@ -245,7 +244,7 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			events:  []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 30}, {meter: "m", at: partsDay(20, 0), qty: 5}},
 			want:    []string{"m calls@1 x30 = 30 [1T00, 10T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 			wantReads: []string{
-				"part m [1T00, 10T00)", "window m2 [1, 1)",
+				"m [1T00, 10T00)", "m2 [1T00, 1T00)",
 			},
 		},
 		{
@@ -266,11 +265,17 @@ func TestRateParts_BillsEachVersionItsOwnUsage(t *testing.T) {
 			want:    []string{"m calls@1 x3 = 3 [1T00, 10T00)", "m calls@2 x4 = 8 [10T00, 20T00)", "m calls@1 x5 = 5 [20T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
 		},
 		{
+			name:   "corrections that take usage to exactly zero: no line",
+			atPin:  []domain.PlanPrice{calls, other},
+			events: []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: -20}},
+			want:   []string{"m2 other@5 x7 = 35 [1T00, 1T00)"},
+		},
+		{
 			name:      "no from_now version: one window read and one line per price",
 			atPin:     []domain.PlanPrice{calls, other},
 			events:    []partsEvent{{meter: "m", at: partsDay(5, 0), qty: 20}, {meter: "m", at: partsDay(20, 0), qty: 30}},
 			want:      []string{"m calls@1 x50 = 50 [1T00, 1T00)", "m2 other@5 x7 = 35 [1T00, 1T00)"},
-			wantReads: []string{"window m [1, 1)", "window m2 [1, 1)"},
+			wantReads: []string{"m [1T00, 1T00)", "m2 [1T00, 1T00)"},
 		},
 	}
 	for _, tc := range cases {
@@ -481,7 +486,7 @@ func TestRateParts_FinalBillReadsVersionsUntilTheCancel(t *testing.T) {
 		PlanID: "pln_1", CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe}
 	e := wireBaseTax(NewEngine(&mockSubs{subs: map[string]domain.Subscription{sub.ID: sub}}, usage, pricing, &mockInvoices{}, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	lines, subtotal, err := e.buildCancelLineItems(context.Background(), sub, "USD", ps, cancelAt, unpricedUsage{}, netNegativeUsage{})
+	lines, subtotal, err := e.buildLineItems(context.Background(), sub, ps, cancelAt, "USD", true, unpricedUsage{})
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

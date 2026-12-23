@@ -104,9 +104,6 @@ func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string
 // issued in: "" with no active subscription. The credit is read before the
 // usage, which the gate's test of a period closing between them relies on.
 func (e *Engine) liveCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, string, error) {
-	if e.creditBalances == nil || e.customerSubs == nil {
-		return domain.CreditLiveBalance{}, "", fmt.Errorf("live credit balance: readers not wired")
-	}
 	credits, err := e.creditBalances.SpendableCredit(ctx, tenantID, customerID)
 	if err != nil {
 		return domain.CreditLiveBalance{}, "", fmt.Errorf("live credit balance: read balance: %w", err)
@@ -260,7 +257,7 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	}
 	r := rater{
 		prices: closeMeters{PriceSource: rd.src, meters: meters},
-		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
+		usage:  e.usage, customerID: sub.CustomerID,
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},

@@ -23,7 +23,7 @@ func TestCloser_FailureNamesTheSameMeterEveryRun(t *testing.T) {
 	sub := subs.subs["sub_1"]
 	ps, pe := *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd
 	for i := 0; i < 16; i++ {
-		_, _, err := engine.buildLineItems(context.Background(), sub, ps, pe, "USD", unpricedUsage{}, netNegativeUsage{})
+		_, _, err := engine.buildLineItems(context.Background(), sub, ps, pe, "USD", false, unpricedUsage{})
 		if err == nil || !strings.Contains(err.Error(), "for meter mtr_api price prc_api:") {
 			t.Fatalf("run %d: close err = %v, want the first meter by id (mtr_api) named", i, err)
 		}

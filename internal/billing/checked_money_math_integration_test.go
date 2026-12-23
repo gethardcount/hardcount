@@ -45,14 +45,8 @@ func TestCheckedMath_UsageSumPastInt64(t *testing.T) {
 	twoHugeBuckets(t, lf)
 
 	svc := billing.NewPreviewService(lf.engine, customer.NewPostgresStore(lf.db), lf.subStore)
-	if got, err := svc.CreatePreview(lf.ctx, lf.tenantID, billing.CreatePreviewRequest{CustomerID: lf.customerID, SubscriptionID: lf.subID}); !errors.Is(err, domain.ErrAmountOverflow) {
+	if got, err := svc.CreatePreview(lf.ctx, lf.tenantID, lf.customerID); !errors.Is(err, domain.ErrAmountOverflow) {
 		t.Errorf("preview err = %v (totals %+v), want ErrAmountOverflow", err, got.Totals)
-	}
-	end := time.Now().UTC()
-	if got, err := svc.CreatePreview(lf.ctx, lf.tenantID, billing.CreatePreviewRequest{
-		CustomerID: lf.customerID, SubscriptionID: lf.subID, Period: billing.CreatePreviewPeriod{From: lf.cycleStart, To: end},
-	}); !errors.Is(err, domain.ErrAmountOverflow) {
-		t.Errorf("window preview err = %v (totals %+v), want ErrAmountOverflow", err, got.Totals)
 	}
 	if got, err := lf.engine.LiveCreditBalance(lf.ctx, lf.tenantID, lf.customerID); !errors.Is(err, domain.ErrAmountOverflow) {
 		t.Errorf("live balance err = %v (%+v), want ErrAmountOverflow", err, got.Balances)

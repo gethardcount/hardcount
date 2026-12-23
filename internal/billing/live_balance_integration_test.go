@@ -12,7 +12,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/gate"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -79,9 +78,7 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 		creditCollector(f.db, f.invAdapter.store, creditSvc), f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
 	engine.SetCoverageReader(f.subStore)
-	engine.SetTaxProviderResolver(tax.NewResolver(nil))
-	engine.SetStripeReadiness(testStripeConnected{})
-	engine.SetInvoiceEmailer(&testInvoiceEmailer{})
+	engine.WireTestDefaults()
 	engine.SetLiveBalanceReaders(creditSvc, f.subStore)
 	f.engine = engine
 

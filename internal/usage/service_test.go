@@ -136,10 +136,6 @@ func (m *memStore) Aggregate(_ context.Context, filter ListFilter) (Aggregate, e
 	return agg, nil
 }
 
-func (m *memStore) AggregateForBillingPeriod(_ context.Context, _, _ string, _ []string, _, _ time.Time) (map[string]decimal.Decimal, error) {
-	return map[string]decimal.Decimal{}, nil
-}
-
 func (m *memStore) AggregateClaims(_ context.Context, _, _, _ string, _ []domain.UsageClaim, _, _ time.Time) ([]domain.ClaimedUsage, error) {
 	return nil, nil
 }

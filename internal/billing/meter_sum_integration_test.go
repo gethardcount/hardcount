@@ -13,8 +13,7 @@ import (
 
 // TestMeterSum_EveryPathUnchanged: every rating path bills a meter's sum, and
 // bills exactly what it billed while a meter could count, take the highest or
-// the latest instead: the preview (close mirror and flat window), the live
-// balance, and the period close or an immediate cancel. Each case records
+// the latest instead: the preview, the live balance, and the period close or an immediate cancel. Each case records
 // every output of those paths as text, once with the first six events and
 // once with all twelve. The two pricing rules of the recording are two prices
 // for model=a and model=b, and the meter's own price is the plan's catch-all
@@ -49,19 +48,11 @@ func TestMeterSum_EveryPathUnchanged(t *testing.T) {
 				previews := billing.NewPreviewService(lf.engine, customer.NewPostgresStore(lf.db), lf.subStore)
 				readAll := func(stage string) {
 					t.Helper()
-					p, err := previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{CustomerID: lf.customerID, SubscriptionID: lf.subID})
+					p, err := previews.CreatePreview(ctx, lf.tenantID, lf.customerID)
 					if err != nil {
 						t.Fatalf("preview: %v", err)
 					}
 					writePreview(&out, stage+" preview", p, keys)
-					p, err = previews.CreatePreview(ctx, lf.tenantID, billing.CreatePreviewRequest{
-						CustomerID: lf.customerID, SubscriptionID: lf.subID,
-						Period: billing.CreatePreviewPeriod{From: lf.cycleStart, To: time.Now().UTC()},
-					})
-					if err != nil {
-						t.Fatalf("preview, explicit window: %v", err)
-					}
-					writePreview(&out, stage+" window preview", p, keys)
 					fmt.Fprintf(&out, "%s live: unbilled=%d\n", stage, lf.live(t).UnbilledUsageCents)
 				}
 				readAll("open")
@@ -157,18 +148,8 @@ var everyPathGolden = map[string]string{
   line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
   line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:50}
-open window preview:
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:50}
 open live: unbilled=50
 later preview:
-  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:99}
-later window preview:
   line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
   line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
@@ -184,18 +165,8 @@ invoice subscription_cycle: subtotal=99 total=99
   line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
   line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:50}
-open window preview:
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:50}
 open live: unbilled=50
 later preview:
-  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:99}
-later window preview:
   line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
   line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
   line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
@@ -209,14 +180,8 @@ invoice subscription_cancel: subtotal=99 total=99
 	"the meter's own price only, period close": `open preview:
   line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:27}
-open window preview:
-  line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:27}
 open live: unbilled=27
 later preview:
-  line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat match=
-  total {Currency:USD AmountCents:54}
-later window preview:
   line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat match=
   total {Currency:USD AmountCents:54}
 later live: unbilled=54

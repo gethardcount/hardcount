@@ -27,10 +27,7 @@ export interface InvoicePreview {
   subscription_id: string;
   /** The name of the subscription's plan. */
   plan_name: string;
-  /**
-     * Start of the period the invoice would bill (included): the
-     * previewed window.
-     */
+  /** Start of the period the invoice would bill (included). */
   billing_period_start: string;
   /** End of the period the invoice would bill (not included). */
   billing_period_end: string;

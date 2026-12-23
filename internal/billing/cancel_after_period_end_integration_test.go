@@ -14,11 +14,9 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/credit"
-	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -60,12 +58,6 @@ func newCancelRig(t *testing.T, name string) *cancelRig {
 	r.exec(t, `UPDATE subscriptions SET current_billing_period_end = $1 WHERE id = $2`, f.cycleEnd, f.subID)
 
 	f.ingestUsage(t, ctx, 100, 10)
-
-	// The cancel's collaborators, as internal/api/router.go wires them.
-	f.subSvc.SetBiller(f.engine)
-	f.subSvc.SetDueBiller(f.engine)
-	f.subSvc.SetPlanReader(pricing.NewPostgresStore(f.db))
-	f.subSvc.SetCustomerReader(customer.NewPostgresStore(f.db))
 	return r
 }
 

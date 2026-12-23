@@ -46,7 +46,7 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	}
 	r := rater{
 		prices: rd.src,
-		reads:  claimReads{usage: e.usage, tenantID: sub.TenantID, customerID: sub.CustomerID},
+		usage:  e.usage, customerID: sub.CustomerID,
 		site: rateSite{preview: func(w rateWindow, err error) error {
 			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
 		}},

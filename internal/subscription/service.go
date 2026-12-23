@@ -15,10 +15,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// SettingsReader is the narrow surface this service uses to resolve
-// the tenant's timezone for period-boundary snapping. Optional —
-// nil-safe, falls back to UTC. Avoids importing internal/tenant
-// directly so the dependency graph stays acyclic.
+// SettingsReader reads the account's settings, for the timezone its periods
+// start and end in. Implemented by *tenant.SettingsStore.
 type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
@@ -110,9 +108,8 @@ type AuditLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SetAuditLogger wires the audit logger whose rows ride a cancel's and a
-// billing retry's transactions. Optional — without it those methods skip
-// the audit write (test-friendly).
+// SetAuditLogger wires the audit logger. Its rows are written on the
+// transactions of a plan's start, move and end.
 func (s *Service) SetAuditLogger(l AuditLogger) {
 	s.audit = l
 }
@@ -124,18 +121,15 @@ func NewService(store Store, clk clock.Clock) *Service {
 	return &Service{store: store, clock: clk}
 }
 
-// SetSettingsReader wires the tenant settings reader. Kept as a setter
-// rather than a constructor arg because wire.go builds the settings
-// store after the subscription service today; setter avoids a forced
-// re-order. Calls before the setter is wired fall back to UTC for
-// period snapping (tested via the nil branch of tenantLocation).
+// SetSettingsReader wires the reader of the account's settings, for its
+// timezone. wire.go sets every reader below before it serves; a method that
+// needs one panics without it.
 func (s *Service) SetSettingsReader(r SettingsReader) {
 	s.settings = r
 }
 
 // SetCustomerReader wires the customer reader a plan change answers with: the
-// customer as they are after it. A plan change refuses to run without it.
-// Production wires the customer store via wire.go.
+// customer as they are after it.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customers = r
 }
@@ -143,8 +137,7 @@ func (s *Service) SetCustomerReader(r CustomerReader) {
 // ProfileCurrencyReader reads a customer's billing profile, for the currency
 // pin (ADR-100). An invoice takes the profile's currency when it has one,
 // else the plan's, and converts nothing, so a new plan must bill in the
-// profile's currency. Nil-safe like the other readers here; production wires
-// the customer store via wire.go.
+// profile's currency.
 type ProfileCurrencyReader interface {
 	GetBillingProfileTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.CustomerBillingProfile, error)
 }
@@ -154,48 +147,29 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 }
 
 // SetPlanReader wires the plan reader. A move reads the plan it is sent
-// with it, and refuses to run without it.
-// Production wires the pricing store via wire.go.
+// with it.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r
 }
 
-// SetBiller wires the billing engine that writes a cancel's final invoice.
-// Without it, a plan's end writes no final invoice. Production wires
-// *billing.Engine via wire.go; only unit tests that do not bill leave it
-// unwired.
+// SetBiller wires the billing engine, which writes a cancel's final invoice.
 func (s *Service) SetBiller(b Biller) {
 	s.biller = b
 }
 
 // SetDueBiller wires the engine for a plan end's bill of an ended period.
-// Without it, a plan's end after the period end is refused until the billing
-// run has billed the period.
 func (s *Service) SetDueBiller(b DueBiller) {
 	s.dueBiller = b
 }
 
-// tenantLocation returns the tenant's billing timezone (ADR-077), or UTC when
-// the setting is empty. A settings read failure or a zone that does not load
-// is an error, never UTC. The zone sets the stored period boundaries, so a
-// guessed zone would store a boundary hours off the tenant's day.
-// billing.Engine.tenantLocation keeps the same rule.
+// tenantLocation returns the tenant's billing timezone (ADR-077,
+// TenantSettings.Location). A failed settings read is an error, never UTC.
 func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
-	if s.settings == nil {
-		return time.UTC, nil // test seam; production always wires settings
-	}
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("read tenant timezone: %w", err)
 	}
-	if ts.Timezone == "" {
-		return time.UTC, nil
-	}
-	loc, err := time.LoadLocation(ts.Timezone)
-	if err != nil {
-		return nil, fmt.Errorf("load tenant timezone %q: %w", ts.Timezone, err)
-	}
-	return loc, nil
+	return ts.Location()
 }
 
 // firstPeriodFromStart returns the first period of a subscription created at
@@ -212,7 +186,7 @@ func firstPeriodFromStart(at time.Time, loc *time.Location) (time.Time, time.Tim
 // billing profile is in another one. It reads the profile on tx, the
 // move's transaction.
 func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, customerID, target string) error {
-	if target == "" || s.profiles == nil {
+	if target == "" {
 		return nil
 	}
 	bp, err := s.profiles.GetBillingProfileTx(ctx, tx, customerID)
@@ -283,7 +257,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 // queued for collection when it was created. The invoice's
 // invoice.finalized event needs no sweep: it committed with the cancel.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
-	if s.biller == nil || inv.ID == "" {
+	if inv.ID == "" {
 		return
 	}
 	s.biller.CollectFinalInvoice(ctx, sub, inv)
@@ -333,7 +307,7 @@ func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string) (d
 		return domain.Subscription{}, err
 	}
 	now := s.clock.Now(ctx)
-	if s.dueBiller == nil || sub.Status != domain.SubscriptionActive || !domain.BillingDueAt(sub, now) {
+	if sub.Status != domain.SubscriptionActive || !domain.BillingDueAt(sub, now) {
 		return sub, nil
 	}
 	// Bill the ended periods, log a failure, and read the row again.
@@ -358,37 +332,6 @@ func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 	return errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", status))
 }
 
-// pricedCancel is one cancel's bill, priced before its transaction: the
-// writer PriceCancelBill returned, nil when no biller is wired.
-type pricedCancel struct {
-	write BillWriter
-}
-
-// priceCancel prices the bill of sub canceled at at, with no transaction open.
-func (s *Service) priceCancel(ctx context.Context, sub domain.Subscription, at time.Time) (pricedCancel, error) {
-	if s.biller == nil {
-		return pricedCancel{}, nil
-	}
-	w, err := s.biller.PriceCancelBill(ctx, sub, at)
-	if err != nil {
-		return pricedCancel{}, err
-	}
-	return pricedCancel{write: w}, nil
-}
-
-// writeTx runs pc.write on the cancel's transaction, after the transaction's
-// compare-and-set on the PeriodSnapshot proved the period (ADR-139). Which
-// plan the subscription is on, and its billing intervals, need no proof of
-// their own: only a create and a cancel write them, and a second cancel
-// fails the compare-and-set. (The writer still proves the plan's prices:
-// proveFromNowTx.)
-func (pc pricedCancel) writeTx(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (domain.Invoice, func(), error) {
-	if pc.write == nil {
-		return domain.Invoice{}, func() {}, nil
-	}
-	return pc.write(ctx, tx, locked)
-}
-
 // cancelWrites is what a plan's end writes on its transaction after its
 // compare-and-set: the final invoice it priced, and its audit row. An end,
 // a move and an archive share it.
@@ -399,18 +342,12 @@ type cancelWrites struct {
 
 // write writes bill's final invoice and the cancel's audit row on tx, for c
 // as the cancel left it. Any error rolls the whole cancel back.
-func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, bill pricedCancel, c domain.Subscription) error {
-	inv, afterBill, err := bill.writeTx(ctx, tx, c)
+func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, bill BillWriter, c domain.Subscription) error {
+	inv, afterBill, err := bill(ctx, tx, c)
 	if err != nil {
 		return err
 	}
 	w.finalInv, w.afterBill = inv, afterBill
-	// The audit row is written whether or not a biller is wired: a cancel
-	// with no biller still cancels, and still gets its row (ADR-090).
-	// Skipped when no audit logger is wired.
-	if s.audit == nil {
-		return nil
-	}
 	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCancel,
 		ResourceType:  "subscription",

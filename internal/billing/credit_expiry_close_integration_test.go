@@ -15,9 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
@@ -93,9 +91,7 @@ func newExpiryEnv(t *testing.T, name string) *expiryEnv {
 		testPaymentSetupsReady{}, x.charger, env.clock,
 	)
 	e.SetCoverageReader(env.subs)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 	x.eng = e
 	return x
 }
@@ -542,13 +538,8 @@ func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
 		testPaymentSetupsReady{}, x.charger, x.clock,
 	)
 	failing.SetCoverageReader(x.subs)
-	failing.SetTaxProviderResolver(tax.NewResolver(nil))
-	failing.SetStripeReadiness(testStripeConnected{})
-	failing.SetInvoiceEmailer(&testInvoiceEmailer{})
-	svc := subscription.NewService(x.subs, x.clock)
-	svc.SetBiller(failing)
-	svc.SetDueBiller(failing)
-	svc.SetCustomerReader(customer.NewPostgresStore(x.db))
+	failing.WireTestDefaults()
+	svc := newSubService(x.db, x.subs, x.clock, failing)
 
 	endAt := x.periodEnd.Add(-10 * time.Minute)
 	x.clock.Set(endAt)

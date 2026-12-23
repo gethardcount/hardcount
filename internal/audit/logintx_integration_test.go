@@ -48,7 +48,6 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 		// ADR-081 membership: all four, not just member.joined — the list
 		// claimed to be a full sweep while three of them were missing.
 		"member.invited", "member.joined", "member.invite_revoked", "member.removed",
-		domain.AuditActionSubscriptionNetNegativeUsage,
 		"login", "logout", "mode_changed",
 		"password_reset_requested", "password_reset_completed",
 	}

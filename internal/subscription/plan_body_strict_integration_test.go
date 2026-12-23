@@ -60,7 +60,7 @@ func newStrictFixture(t *testing.T, name string) *strictFixture {
 		t.Fatalf("create plan: %v", err)
 	}
 
-	svc := NewService(NewPostgresStore(db), nil)
+	svc := NewTestService(NewPostgresStore(db), nil)
 	svc.SetPlanReader(ps)
 	svc.SetCustomerReader(custs)
 	svc.SetSettingsReader(fixedZoneSettings{tz: "America/New_York"})

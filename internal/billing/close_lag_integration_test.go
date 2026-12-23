@@ -33,8 +33,8 @@ func (r *cancelRig) ingestOne(t *testing.T, at time.Time, qty int64) {
 // after the boundary, and the billing run closes the period an hour after
 // that. The ended period's invoice bills its own 1000, not 1100.
 //
-// Mutation seam: drop the `timestamp < $4` bound in usage/postgres.go
-// (AggregateForBillingPeriod) → the invoice bills 1100.
+// Mutation seam: drop the `e.timestamp < $5` bound in usage/postgres.go
+// (aggregateClaims) → the invoice bills 1100.
 func TestLateClose_BillsOnlyThePeriodsUsage(t *testing.T) {
 	r := newCancelRig(t, "close lag")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd

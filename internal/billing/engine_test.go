@@ -16,6 +16,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/payment"
@@ -167,7 +168,9 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 }
 
 func wireBaseTax(e *Engine) *Engine {
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
+	if e.taxProviders == nil {
+		e.SetTaxProviderResolver(tax.NewResolver(nil))
+	}
 	// billing_intervals is the only record of a subscription's coverage
 	// (ADR-101): when the fixture's SubscriptionReader doubles as the
 	// coverage reader (mockSubs does), wire it — mockSubs synthesizes a
@@ -197,7 +200,45 @@ func wireBaseTax(e *Engine) *Engine {
 	if e.invoiceEmailer == nil {
 		e.invoiceEmailer = &fakeInvoiceEmailer{}
 	}
+	if e.auditLogger == nil {
+		e.auditLogger = quietAudit{}
+	}
+	if e.credits == nil {
+		e.credits = noCredit{e.invoices}
+	}
+	if e.profiles == nil {
+		e.profiles = noProfile{}
+	}
 	return e
+}
+
+// WireTestDefaults is wireBaseTax for the tests of package billing_test.
+func (e *Engine) WireTestDefaults() { wireBaseTax(e) }
+
+type quietAudit struct{}
+
+func (quietAudit) Log(context.Context, string, string, string, string, string, map[string]any) error {
+	return nil
+}
+func (quietAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error { return nil }
+
+// noCredit is a customer with no credit: an invoice with nothing due is
+// settled, and one with money due stays as it is.
+type noCredit struct{ invoices InvoiceWriter }
+
+func (c noCredit) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
+	inv, err := c.invoices.GetInvoice(ctx, tenantID, id)
+	if err != nil || inv.AmountDueCents > 0 {
+		return inv, err
+	}
+	return c.invoices.SettleZeroDue(ctx, tenantID, id, at)
+}
+
+// noProfile is a customer with no billing profile.
+type noProfile struct{}
+
+func (noProfile) GetBillingProfile(context.Context, string, string) (domain.CustomerBillingProfile, error) {
+	return domain.CustomerBillingProfile{}, errs.ErrNotFound
 }
 
 // sentinelCharger backs wireBaseTax's default: unit fixtures default to a
@@ -394,20 +435,6 @@ type mockUsage struct {
 
 func mockIntervalKey(meterID string, from, to time.Time) string {
 	return meterID + "|" + from.UTC().Format(time.RFC3339Nano) + "|" + to.UTC().Format(time.RFC3339Nano)
-}
-
-func (m *mockUsage) AggregateForBillingPeriod(_ context.Context, _, _ string, meterIDs []string, from, to time.Time) (map[string]decimal.Decimal, error) {
-	result := make(map[string]decimal.Decimal)
-	for _, id := range meterIDs {
-		if qty, ok := m.perInterval[mockIntervalKey(id, from, to)]; ok {
-			result[id] = decimal.NewFromInt(qty)
-			continue
-		}
-		if qty, ok := m.totals[id]; ok {
-			result[id] = decimal.NewFromInt(qty)
-		}
-	}
-	return result, nil
 }
 
 // AggregateClaims answers the stubbed buckets, else the meter's total
@@ -1401,6 +1428,24 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	}
 }
 
+// TestBillSubscription_StopsWithoutProgress: a subscription canceled after a
+// run read it is skipped, so its ended period never moves. The loop stops
+// there: without that check it would run until the deadline.
+func TestBillSubscription_StopsWithoutProgress(t *testing.T) {
+	engine, subs, _, _, invoices := setupEngine()
+	sub := subs.subs["sub_1"]
+	canceled := sub
+	canceled.Status = domain.SubscriptionCanceled
+	subs.subs["sub_1"] = canceled
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), true), 2*time.Second)
+	defer cancel()
+	ctx = clock.WithEffectiveNow(ctx, sub.CurrentBillingPeriodEnd.Add(time.Hour))
+	n, err := engine.billSubscription(ctx, sub, 0, time.Minute, nil)
+	if err != nil || n != 0 || len(invoices.invoices) != 0 {
+		t.Fatalf("billed %d (%d stored), %v; want nothing, and no error", n, len(invoices.invoices), err)
+	}
+}
+
 // TestBillSubscription_PeriodMoved_RetriesOnce (ADR-115): when the closer's
 // CAS misses because another writer moved the period between this close's
 // read and its write, billSubscription wrote nothing, re-reads ONCE and
@@ -1410,7 +1455,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 // right before the engine's CAS (a competing writer truncating the period).
 //
 // Mutation-verify: remove the `if movedRetry { return count, nil }` cap →
-// the always-moving case spins to maxPeriodsPerSubPerCall.
+// the always-moving case never ends.
 func TestBillSubscription_PeriodMoved_RetriesOnce(t *testing.T) {
 	periodStart := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)

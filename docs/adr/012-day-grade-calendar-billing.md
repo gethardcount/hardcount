@@ -454,3 +454,10 @@ two subscriptions at once are kept too. Such time not invoiced yet stops
 the upgrade; over invoiced time, the usage and margin views of a chosen
 window count it under both subscriptions, where the floor counted it under
 one. No invoice changes.
+
+## Amendment 2026-12-23: the invoice preview has no custom window
+
+`POST /v1/invoices/create_preview` takes only a customer and previews their
+next invoice, over the close's own window. The flat-window readers of the
+2026-11-30 amendment are gone. Customer usage with `from` and `to` still
+prices a window the caller picks.

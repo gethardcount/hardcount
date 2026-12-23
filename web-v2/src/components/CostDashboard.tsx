@@ -119,10 +119,7 @@ function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscript
   // notes — both used to read "Projection unavailable".
   const { data: preview, error: previewError, refetch: refetchPreview, isFetching: previewFetching } = useQuery({
     queryKey: ['upcoming-preview', customerId, sub.id],
-    queryFn: () => api.createInvoicePreview({
-      customer_id: customerId,
-      subscription_id: sub.id,
-    }),
+    queryFn: () => api.createInvoicePreview({ customer_id: customerId }),
     retry: false,
   })
   const view = previewView(preview, previewError, preview?.totals[0]?.currency ?? 'USD')

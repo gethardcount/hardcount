@@ -28,7 +28,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
-	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/usage"
@@ -128,9 +127,7 @@ func (env *billFailureEnv) newEngine(subs billing.SubscriptionReader, pr billing
 		nil, tenant.NewSettingsStore(env.db), testPaymentSetupsNoPM{}, testChargerSentinel{}, env.clock,
 	)
 	e.SetCoverageReader(env.subs)
-	e.SetTaxProviderResolver(tax.NewResolver(nil))
-	e.SetStripeReadiness(testStripeConnected{})
-	e.SetInvoiceEmailer(&testInvoiceEmailer{})
+	e.WireTestDefaults()
 	return e
 }
 
