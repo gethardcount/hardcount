@@ -14,11 +14,14 @@
 
 export type GetCustomerMarginParams = {
 /**
- * Window start, inclusive. RFC 3339. Default is 30 days before now.
+ * Window start, inclusive. An RFC 3339 instant, or `YYYY-MM-DD` for
+ * the start of that day in UTC. Default is 30 days before now.
  */
 from?: string;
 /**
- * Window end, exclusive. RFC 3339. Default is now.
+ * Window end. An RFC 3339 instant is exclusive. A `YYYY-MM-DD` date
+ * includes that whole day, in UTC: it is read as 23:59:59.999999.
+ * Default is now.
  */
 to?: string;
 };

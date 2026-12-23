@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/gethardcount/hardcount/internal/usage"
 )
 
 // TestLiveBalance_ReadLatency times the live credit read for one customer
@@ -107,20 +105,17 @@ func timeLiveRead(t *testing.T, events int) {
 			}
 		}
 		dashTimes := make([]time.Duration, 0, runs)
-		var queries, hits int
 		for i := 0; i < runs; i++ {
-			ctx, memo := usage.WithAggregationMemo(lf.ctx)
 			start := time.Now()
-			if _, err := lf.dashboard.GetByToken(ctx, lf.token); err != nil {
+			if _, err := lf.dashboard.GetByToken(lf.ctx, lf.token); err != nil {
 				t.Fatalf("%s: dashboard: %v", label, err)
 			}
 			dashTimes = append(dashTimes, time.Since(start))
-			queries, hits = memo.Queries(), memo.Hits()
 		}
 		t.Logf("%-28s live read       first %8s | of the next %d: min %8s median %8s max %8s",
 			label, liveTimes[0].Round(time.Millisecond), runs-1, minOf(liveTimes[1:]), medianOf(liveTimes[1:]), maxOf(liveTimes[1:]))
-		t.Logf("%-28s public dashboard first %8s | of the next %d: min %8s median %8s max %8s (%d aggregation queries, %d reused)",
-			label, dashTimes[0].Round(time.Millisecond), runs-1, minOf(dashTimes[1:]), medianOf(dashTimes[1:]), maxOf(dashTimes[1:]), queries, hits)
+		t.Logf("%-28s public dashboard first %8s | of the next %d: min %8s median %8s max %8s",
+			label, dashTimes[0].Round(time.Millisecond), runs-1, minOf(dashTimes[1:]), medianOf(dashTimes[1:]), maxOf(dashTimes[1:]))
 	}
 
 	measure(fmt.Sprintf("%d events, one catch-all price", events))

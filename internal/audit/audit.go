@@ -8,14 +8,16 @@ import (
 	"log/slog"
 	"time"
 
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
 	"github.com/gethardcount/hardcount/internal/platform/run"
-	chimw "github.com/go-chi/chi/v5/middleware"
-	"github.com/prometheus/client_golang/prometheus"
+	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 )
 
 var auditWriteErrors *prometheus.CounterVec
@@ -41,7 +43,7 @@ const (
 )
 
 func init() {
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+	auditWriteErrors = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_audit_write_errors_total",
 		// NO tenant_id label. Prometheus client counters never age out, so a
 		// raw-tenant label mints a permanent time series per tenant that ever has a
@@ -51,16 +53,7 @@ func init() {
 		// is queryable and expires); the METRIC answers "is evidence at risk, and in
 		// which direction".
 		Help: "Failed audit log writes by outcome: row_lost (mutation committed, evidence did not — irrecoverable) or mutation_refused (in-tx write failed, business change rolled back with it).",
-	}, []string{"outcome"})
-	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
-		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
-			auditWriteErrors = are.ExistingCollector.(*prometheus.CounterVec)
-		} else {
-			panic(err)
-		}
-	} else {
-		auditWriteErrors = c
-	}
+	}, []string{"outcome"}))
 }
 
 // Logger appends entries to the audit log. Writes are synchronous so

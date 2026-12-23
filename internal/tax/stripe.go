@@ -15,6 +15,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 )
 
 // stripeTaxOutcomes counts non-happy-path outcomes from StripeTaxProvider
@@ -32,19 +33,10 @@ import (
 var stripeTaxOutcomes *prometheus.CounterVec
 
 func init() {
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
+	stripeTaxOutcomes = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_tax_outcome_total",
 		Help: "Count of non-happy Stripe tax outcomes, by outcome (deferred) and reason.",
-	}, []string{"outcome", "reason"})
-	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
-		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
-			stripeTaxOutcomes = are.ExistingCollector.(*prometheus.CounterVec)
-		} else {
-			panic(err)
-		}
-	} else {
-		stripeTaxOutcomes = c
-	}
+	}, []string{"outcome", "reason"}))
 }
 
 // StripeClientResolver returns the *stripe.Client for the caller's context.

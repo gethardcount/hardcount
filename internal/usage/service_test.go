@@ -397,13 +397,11 @@ func TestBatchIngest_ReplayCountsAsDeduped(t *testing.T) {
 	}
 }
 
-// parseDimensionsParam: the server half of the dashboard's dimension
-// filter. Typing must match ingest storage (JSON literals for bool/number,
-// strings otherwise) and malformed input must ERROR — pre-2026-07-05 the
-// server silently ignored the param entirely, rendering unfiltered data
-// as filtered.
+// ParseDimensionsParam must read values as ingest stores them: JSON numbers
+// and booleans, otherwise strings. Malformed input must be an error, or the
+// list would show unfiltered events as filtered.
 func TestParseDimensionsParam(t *testing.T) {
-	dims, err := parseDimensionsParam("model=gpt-4o,cached=true,attempt=2")
+	dims, err := ParseDimensionsParam("model=gpt-4o,cached=true,attempt=2")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -417,11 +415,11 @@ func TestParseDimensionsParam(t *testing.T) {
 		t.Errorf("attempt: got %#v, want number 2", dims["attempt"])
 	}
 
-	if d, err := parseDimensionsParam("  "); err != nil || d != nil {
+	if d, err := ParseDimensionsParam("  "); err != nil || d != nil {
 		t.Errorf("blank param: got (%v, %v), want (nil, nil)", d, err)
 	}
 	for _, bad := range []string{"model", "=gpt-4", "model="} {
-		if _, err := parseDimensionsParam(bad); err == nil {
+		if _, err := ParseDimensionsParam(bad); err == nil {
 			t.Errorf("malformed %q must error (silently dropping a filter shows unfiltered data as filtered)", bad)
 		}
 	}

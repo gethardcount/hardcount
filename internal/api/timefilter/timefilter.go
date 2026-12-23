@@ -28,8 +28,10 @@
 //     audit-log.csv.
 //   - Exclusive (`< to`): the usage event list and aggregate
 //     (/v1/usage-events, /v1/usage-events/aggregate), all through
-//     usage.buildUsageWhere, and customer usage (/v1/customers/{id}/usage,
-//     through usage.AggregateClaims).
+//     usage.buildUsageWhere, and customer usage and margin
+//     (/v1/customers/{id}/usage and /margin, through
+//     usage.AggregateClaims, and usage.CustomerProviderCost for margin's
+//     costs).
 //
 // For a date-only `to`, both read the same in practice. The exclusive
 // consumers miss only a row stamped at exactly 23:59:59.999999.
@@ -71,8 +73,9 @@ func ParseRange(r *http.Request, fromParam, toParam string) (from, to time.Time,
 	// Refuse only an inverted range. Equal endpoints are a valid zero-width
 	// window for the inclusive consumers (>= and <=, listed in the package
 	// doc), so from==to selects the rows at exactly that instant. The
-	// exclusive consumers apply their own check: customer usage refuses
-	// from==to, and the usage event list and aggregate return nothing.
+	// exclusive consumers apply their own check: customer usage and
+	// margin refuse from==to, and the usage event list and aggregate return
+	// nothing.
 	if !from.IsZero() && !to.IsZero() && to.Before(from) {
 		return time.Time{}, time.Time{}, errs.Invalid(toParam, "must not be before `"+fromParam+"`")
 	}

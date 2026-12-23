@@ -1,6 +1,6 @@
 // Package telemetry sets up OpenTelemetry tracing for Hardcount. It also
 // holds ContextHandler, which adds the request and tenant IDs to log
-// records.
+// records, and RegisterCounterVec, which registers a Prometheus counter.
 //
 // Configure tracing through the environment:
 //

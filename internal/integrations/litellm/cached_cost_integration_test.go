@@ -43,9 +43,9 @@ func TestSpend_CachedCallCostOnRealStore(t *testing.T) {
 	for tt, rate := range map[string]string{
 		TokenTypeInput: "0.0003", TokenTypeCacheRead: "0.00003", TokenTypeOutput: "0.0015",
 	} {
-		if _, err := store.UpsertProviderCostRate(ctx, tenantID, domain.ProviderCostRate{
+		if _, err := store.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
 			Provider: "anthropic", Model: "claude-sonnet-4.5", TokenType: tt, UnitCostCents: decimal.RequireFromString(rate), Currency: "USD",
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("rate %s: %v", tt, err)
 		}
 	}

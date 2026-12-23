@@ -355,10 +355,10 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	rt := newPriceListTenant(t, db, "Provider Cost Corp")
 	saveCost := func(model, tokenType, centsPerToken string) {
 		t.Helper()
-		if _, err := rt.usageStore.UpsertProviderCostRate(rt.ctx, rt.tenantID, domain.ProviderCostRate{
+		if _, err := rt.usageStore.UpsertProviderCostRateAudited(rt.ctx, rt.tenantID, domain.ProviderCostRate{
 			Provider: "anthropic", Model: model, TokenType: tokenType,
 			UnitCostCents: decimal.RequireFromString(centsPerToken), Currency: "USD",
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("save cost %s %s: %v", model, tokenType, err)
 		}
 	}
@@ -388,7 +388,7 @@ func TestLiteLLM_ProviderCostIsPerModelName(t *testing.T) {
 	}
 	for _, r := range rates {
 		if r.Model == "claude-opus-5.5" {
-			if err := rt.usageStore.DeleteProviderCostRate(rt.ctx, rt.tenantID, r.ID); err != nil {
+			if err := rt.usageStore.DeleteProviderCostRateAudited(rt.ctx, rt.tenantID, r.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

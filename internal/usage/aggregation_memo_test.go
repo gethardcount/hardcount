@@ -1,7 +1,6 @@
 package usage
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
-	_, memo := WithAggregationMemo(context.Background())
+	memo := &aggregationMemo{results: map[string][]domain.ClaimedUsage{}}
 	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, 0)
 	claims := []domain.UsageClaim{{PriceID: "p1", Match: map[string]string{"model": "a"}}}
@@ -34,8 +33,8 @@ func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second: %v", err)
 	}
-	if runs != 1 || memo.Queries() != 1 || memo.Hits() != 1 {
-		t.Errorf("query ran %d times (memo: %d queries, %d hits), want 1, 1, 1", runs, memo.Queries(), memo.Hits())
+	if runs != 1 {
+		t.Errorf("query ran %d times, want 1", runs)
 	}
 	if !second[0].Quantity.Equal(decimal.NewFromInt(7)) {
 		t.Errorf("second reader got quantity %s, want 7 (the first reader's edit leaked)", second[0].Quantity)
@@ -57,7 +56,7 @@ func TestAggregationMemo_SameAggregationRunsOnce(t *testing.T) {
 }
 
 func TestAggregationMemo_ErrorsAreNotRemembered(t *testing.T) {
-	_, memo := WithAggregationMemo(context.Background())
+	memo := &aggregationMemo{results: map[string][]domain.ClaimedUsage{}}
 	boom := errors.New("connection reset")
 	fail := true
 	query := func() ([]domain.ClaimedUsage, error) {
@@ -72,13 +71,5 @@ func TestAggregationMemo_ErrorsAreNotRemembered(t *testing.T) {
 	fail = false
 	if _, err := memo.through("k", query); err != nil {
 		t.Errorf("retry after a failed query returned %v, want the fresh result", err)
-	}
-}
-
-func TestWithAggregationMemo_KeepsTheOneAlreadyOnCtx(t *testing.T) {
-	ctx, outer := WithAggregationMemo(context.Background())
-	_, inner := WithAggregationMemo(ctx)
-	if inner != outer {
-		t.Error("a second WithAggregationMemo replaced the memo; the caller further out would count nothing")
 	}
 }

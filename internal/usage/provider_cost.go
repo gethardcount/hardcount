@@ -22,6 +22,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
+	"github.com/gethardcount/hardcount/internal/api/timefilter"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -82,15 +83,10 @@ func (s *PostgresStore) HasProviderCostRates(ctx context.Context, tenantID strin
 	return has, err
 }
 
-// UpsertProviderCostRate saves a rate, new or changed, without an audit row.
-// Events already stored keep their cost.
-func (s *PostgresStore) UpsertProviderCostRate(ctx context.Context, tenantID string, r domain.ProviderCostRate) (domain.ProviderCostRate, error) {
-	return s.UpsertProviderCostRateAudited(ctx, tenantID, r, nil)
-}
-
 // UpsertProviderCostRateAudited saves a rate and calls emit in the same
 // transaction, with the rate as saved, so the audit row commits with it or
-// not at all. A nil emit writes no audit row.
+// not at all. A nil emit writes no audit row. Events already stored keep
+// their cost.
 func (s *PostgresStore) UpsertProviderCostRateAudited(
 	ctx context.Context, tenantID string, r domain.ProviderCostRate,
 	emit func(tx *sql.Tx, out domain.ProviderCostRate) error,
@@ -186,16 +182,10 @@ func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID
 	return c, true, nil
 }
 
-// DeleteProviderCostRate deletes a rate without an audit row. Events already
-// stored keep their cost.
-func (s *PostgresStore) DeleteProviderCostRate(ctx context.Context, tenantID, id string) error {
-	return s.DeleteProviderCostRateAudited(ctx, tenantID, id, nil)
-}
-
 // DeleteProviderCostRateAudited deletes a rate and calls emit in the same
 // transaction, with the deleted row, because the audit entry is then all that
 // is left of it. It returns errs.ErrNotFound, without calling emit, when
-// there is no such rate.
+// there is no such rate. Events already stored keep their cost.
 func (s *PostgresStore) DeleteProviderCostRateAudited(
 	ctx context.Context, tenantID, id string,
 	emit func(tx *sql.Tx, deleted domain.ProviderCostRate) error,
@@ -684,7 +674,7 @@ func (h *ProviderCostHandler) Margin(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	from, to, err := h.marginWindow(ctx, r)
 	if err != nil {
-		respond.BadRequest(w, r, err.Error())
+		respond.BadRequest(w, r, errs.Field(err)+": "+err.Error())
 		return
 	}
 	rep, err := h.margin.Get(ctx, tenantID, customerID, from, to)
@@ -702,30 +692,22 @@ func (h *ProviderCostHandler) marginWindow(ctx context.Context, r *http.Request)
 	return parseWindow(r, clock.Now(ctx))
 }
 
-// parseWindow reads from and to as RFC 3339 times. A missing one is taken
-// from the 30 days that end at now.
+// parseWindow reads from and to, each an RFC 3339 time or a YYYY-MM-DD date
+// (timefilter.ParseRange). A missing one is taken from the 30 days that end at
+// now.
 func parseWindow(r *http.Request, now time.Time) (time.Time, time.Time, error) {
-	q := r.URL.Query()
-	var from, to time.Time
-	if q.Get("from") == "" || q.Get("to") == "" {
-		from, to = now.AddDate(0, 0, -30), now
+	from, to, err := timefilter.ParseRange(r, "from", "to")
+	if err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-	if v := r.URL.Query().Get("from"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("from: must be RFC3339")
-		}
-		from = t
+	if from.IsZero() {
+		from = now.AddDate(0, 0, -30)
 	}
-	if v := r.URL.Query().Get("to"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("to: must be RFC3339")
-		}
-		to = t
+	if to.IsZero() {
+		to = now
 	}
 	if !from.Before(to) {
-		return time.Time{}, time.Time{}, fmt.Errorf("from must be before to")
+		return time.Time{}, time.Time{}, errs.Invalid("from", "must be before `to`")
 	}
 	return from, to, nil
 }

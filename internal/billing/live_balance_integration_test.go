@@ -407,24 +407,34 @@ func TestGate_PeriodClosesDuringTheRead(t *testing.T) {
 	}
 }
 
-// The public dashboard shows this period's usage and the live figure, and
-// both need the same aggregation of the same meter over the same period. One
-// request must scan the usage once, not once per reader.
-func TestLiveBalance_DashboardAggregatesOncePerMeter(t *testing.T) {
+// usageAfterRead calls add just after each live read, so a test can store
+// usage between a request's two reads.
+type usageAfterRead struct {
+	usage.CostDashboardLiveBalance
+	add func()
+}
+
+func (u usageAfterRead) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
+	live, err := u.CostDashboardLiveBalance.LiveCreditBalance(ctx, tenantID, customerID)
+	u.add()
+	return live, err
+}
+
+// The public page reads the live figure, then this period's usage, and both
+// sum the same events. One request must read them once: usage added between
+// the two reads must not show in the second.
+func TestLiveBalance_DashboardReadsUsageOnce(t *testing.T) {
 	lf := newLiveFixture(t, "Live Balance One Scan", 10000)
 	lf.ingestUsage(t, lf.ctx, 25, 100)
+	lf.dashboard.SetLiveBalanceReader(usageAfterRead{lf.engine, func() { lf.ingestUsage(t, lf.ctx, 10, 100) }})
 
-	ctx, memo := usage.WithAggregationMemo(lf.ctx)
-	got, err := lf.dashboard.GetByToken(ctx, lf.token)
+	got, err := lf.dashboard.GetByToken(lf.ctx, lf.token)
 	if err != nil {
 		t.Fatalf("dashboard: %v", err)
 	}
 	proj := got.(usage.CostDashboardProjection)
 	if proj.ProjectedTotalCents != 2500 || dashboardUSD(proj.Credits).EstimatedRemainingCents != 7500 {
 		t.Fatalf("projected = %d, estimated = %d; want 2500 and 7500", proj.ProjectedTotalCents, dashboardUSD(proj.Credits).EstimatedRemainingCents)
-	}
-	if memo.Queries() != 1 || memo.Hits() != 1 {
-		t.Errorf("usage aggregations: %d reached the database and %d were reused; want 1 and 1 (one meter, two readers)", memo.Queries(), memo.Hits())
 	}
 }
 
