@@ -188,7 +188,7 @@ const CodeReturnAddressNotSet = "return_address_not_set"
 // back to. It is returned before any Stripe call. setting names the server
 // setting that holds the address, such as HOSTED_INVOICE_BASE_URL.
 func ReturnAddressNotSet(setting string) *DomainError {
-	return InvalidState(setting + " isn't set on this server, so Stripe has no page to send the customer back to. Set it to your dashboard's address, then restart.").WithCode(CodeReturnAddressNotSet)
+	return InvalidState(setting + " isn't set on this server, so Stripe has no page to send the customer back to. Set it to the address of your customer pages, then restart.").WithCode(CodeReturnAddressNotSet)
 }
 
 // CodeOnlinePaymentUnavailable is the customer-facing code for the same
