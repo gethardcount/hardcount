@@ -172,36 +172,6 @@ func TestIssue_NoReversalForABanksReturn(t *testing.T) {
 	}
 }
 
-// TestIssue_NoReverserWiredDoesNotCall covers the narrow-test and
-// no-provider-configured paths. Without SetTaxReverser the CN issues
-// normally without crashing.
-func TestIssue_NoReverserWiredDoesNotCall(t *testing.T) {
-	t.Parallel()
-	store := newMemStore()
-	invoices := &memInvoiceReader{
-		invoices: map[string]domain.Invoice{
-			"inv_paid": {
-				ID: "inv_paid", TenantID: "t1", CustomerID: "cus_1",
-				Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded,
-				Currency: "USD", TotalAmountCents: 10000, AmountPaidCents: 10000,
-				StripePaymentIntentID: "pi_3",
-				TaxTransactionID:      "tx_upstream_x",
-			},
-		},
-	}
-	refunder := &fakeRefunder{}
-	svc := testparts.Fill(NewService(store, invoices, refunder, &fakeCreditGranter{}))
-	svc.SetNumberGenerator(&fakeCNNumbers{})
-
-	cn := issueRecordedRefund(t, svc, invoices.invoices["inv_paid"], 0)
-	if cn.Status != domain.CreditNoteIssued {
-		t.Errorf("status: got %q, want issued", cn.Status)
-	}
-	if cn.TaxTransactionID != "" {
-		t.Errorf("TaxTransactionID: got %q, want empty (no reverser)", cn.TaxTransactionID)
-	}
-}
-
 // TestIssue_ReversalFailureStillIssuesCN: a first try of the tax reversal
 // that fails, or that the provider answers with no reversal, still issues
 // the note. The try is recorded with its message and next try, and the
@@ -348,11 +318,9 @@ func TestRetryPendingCreditNoteTaxReversal_EachNoteOnItsOwnInstant(t *testing.T)
 	}
 }
 
-// A note is issued and the process stops before the reversal call (here: the
-// call fails, and what the store held as it began is checked). The issue
-// statement already marked the reversal as owed, so the sweep makes it on a
-// later tick. Before, the marker was written only after a failed call, and
-// such a note was found only for 24 hours, by a second arm of the list.
+// The sweep reverses a note's tax when the process stopped before the reversal
+// call. The issue marks the reversal as owed first: failingReverser checks that
+// mark, then fails.
 func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNeverRan(t *testing.T) {
 	t.Parallel()
 	store := newMemStore()
@@ -371,17 +339,17 @@ func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNever
 	store.invoices = invoices
 	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
-	stopped := &stoppedReverser{store: store}
-	svc.SetTaxReverser(stopped)
+	failing := &failingReverser{store: store}
+	svc.SetTaxReverser(failing)
 
 	cn := issueRecordedRefund(t, svc, invoices.invoices["inv_tax"], 0)
-	if !stopped.owedAtCall {
+	if !failing.owedAtCall {
 		t.Error("the reversal was not marked as owed before the call")
 	}
 	if !cn.TaxReversalPending || cn.TaxTransactionID != "" {
 		t.Fatalf("after issue: pending=%v tx=%q, want the reversal marked as owed and not yet made", cn.TaxReversalPending, cn.TaxTransactionID)
 	}
-	// The process stopped, so the failure was not recorded either, and set no wait.
+	// Clear the wait: a stopped process would not have recorded the failure.
 	owed := store.notes[cn.ID]
 	owed.TaxReversalNextTryAt = nil
 	store.notes[cn.ID] = owed
@@ -401,17 +369,17 @@ func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNever
 	}
 }
 
-// stoppedReverser fails, and records whether the note was already marked as
+// failingReverser fails, and records whether the note was already marked as
 // owing its reversal when the call began.
-type stoppedReverser struct {
+type failingReverser struct {
 	store      *memStore
 	owedAtCall bool
 }
 
-func (s *stoppedReverser) ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+func (s *failingReverser) ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
 	cn, err := s.store.Get(ctx, tenantID, req.CreditNoteID)
 	s.owedAtCall = err == nil && cn.TaxReversalPending
-	return nil, errors.New("the process stopped")
+	return nil, errors.New("no answer")
 }
 
 // fakeCreditGranter is a CreditGranter that holds no top-up grant.

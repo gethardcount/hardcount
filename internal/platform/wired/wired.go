@@ -19,7 +19,7 @@ import (
 //
 // It reads the fields by reflection, so a new one is covered without a change
 // here. Each component is a pointer to a struct. A field that is not an
-// interface is not checked.
+// interface is not checked, and a nil pointer stored in one is not found.
 func Must(components ...any) {
 	var missing []string
 	for _, c := range components {

@@ -46,10 +46,10 @@ type TaxReverser interface {
 
 // CreditNoteTotaler reports the sum of ISSUED credit-note totals against an
 // invoice — the credit notes that reversed (or will reverse, under their own
-// reference) their slice of its tax. reverseInvoiceTax
-// reverses exactly the gross no credit note covers (total − issued) on a void,
-// which is correct even when customer credit was applied to the invoice
-// (applied credit reduces amount_due without reversing tax). A DRAFT credit
+// reference) their slice of its tax. On a void, reverseInvoiceTax reverses
+// exactly the gross no credit note covers (total − issued), which is correct
+// even when customer credit was applied to the invoice (applied credit reduces
+// amount_due without reversing tax). A DRAFT credit
 // note is not counted: it has reversed nothing, and once its invoice is voided
 // it is voided too without ever issuing. Satisfied by *creditnote.Service.
 type CreditNoteTotaler interface {
@@ -381,8 +381,7 @@ type TopupCreditReader interface {
 	UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error)
 }
 
-// SetTopupCreditReader wires the reads behind the dispute notices on a
-// top-up.
+// SetTopupCreditReader wires the reads behind a top-up's dispute notices.
 func (s *Service) SetTopupCreditReader(r TopupCreditReader) {
 	s.topupCredit = r
 }
@@ -449,8 +448,7 @@ func (s *Service) SetDisputeReader(r DisputeReader) {
 	s.disputes = r
 }
 
-// ListDisputes returns the invoice's card disputes, oldest first. Empty when
-// no dispute reader is wired.
+// ListDisputes returns the invoice's card disputes, oldest first.
 func (s *Service) ListDisputes(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceDispute, error) {
 	return s.disputes.ListDisputesByInvoice(ctx, tenantID, invoiceID)
 }
@@ -472,7 +470,7 @@ func (s *Service) SetStripeRefunds(r StripeRefunds) {
 }
 
 // ListStripeRefunds returns the refunds made in Stripe outside Hardcount on
-// the invoice's payments, oldest first. Empty when none is wired.
+// the invoice's payments, oldest first.
 func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error) {
 	return s.stripeRefunds.ListStripeRefunds(ctx, tenantID, invoiceID)
 }
@@ -1379,7 +1377,7 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 // its own ModePartial reversal for its gross slice; an unconditional ModeFull
 // here would double-reverse that slice and under-remit the tenant's output
 // tax. The remaining un-reversed gross = total − Σ(issued credit-note
-// totals), read via the creditNotes reader (IssuedCreditedCents).
+// totals), read by IssuedCreditedCents.
 // INVARIANT (guarded by this code, enforced by the reader): tax is
 // reversed ONLY by credit notes — payments and applied customer credit reduce
 // amount_due WITHOUT reversing tax — so the credited total, not amount_due, is
@@ -1400,11 +1398,9 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 	}
 	// Remaining un-reversed gross = total minus what prior CREDIT NOTES already
 	// reversed. ONLY credit notes reverse tax — both card payments AND applied
-	// customer credit reduce amount_due WITHOUT reversing tax — so prefer the
-	// credited total read directly. (amount_paid + amount_due is only a fallback
-	// proxy; it equals the credited remainder when no customer credit was
-	// applied, but UNDER-reverses when it was — the audit-confirmed bug.) With no
-	// credit note this is the full total → ModeFull (unchanged); fully
+	// customer credit reduce amount_due WITHOUT reversing tax — so read
+	// the credited total. amount_paid + amount_due would UNDER-reverse an
+	// invoice customer credit was applied to. With no credit note this is the full total → ModeFull (unchanged); fully
 	// credit-noted → zero, nothing to reverse.
 	if inv.TotalAmountCents > 0 {
 		creditNoted, cerr := s.creditNotes.IssuedCreditedCents(ctx, tenantID, inv.ID)

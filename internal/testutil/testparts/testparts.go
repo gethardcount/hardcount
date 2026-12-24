@@ -19,8 +19,9 @@ import (
 )
 
 // Fill sets every nil interface field of the struct c points to that None
-// implements, and returns c. A field None does not implement stays nil. A Set
-// method called after it replaces what it filled in.
+// implements, and returns c. A field None does not implement stays nil,
+// such as the webhook outbox and the email sender: a test that reaches one sets
+// it. A Set method called after Fill replaces what it filled in.
 func Fill[T any](c *T) *T {
 	none := reflect.ValueOf(None{})
 	v := reflect.ValueOf(c).Elem()
@@ -34,11 +35,13 @@ func Fill[T any](c *T) *T {
 	return c
 }
 
-// errNone is the answer of a read that has no "nothing" to give.
+// errNone is the error of a call that has no empty answer, such as a tax
+// reversal.
 var errNone = errors.New("testparts: this test set no part for this")
 
 // None is every part of a workspace where nothing has happened: no card, no
 // Stripe answer, no credit, no tax, no dispute, no refund. Writes do nothing.
+// A call with no empty answer returns errNone.
 type None struct{}
 
 // Audit.

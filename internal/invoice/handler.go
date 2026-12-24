@@ -247,8 +247,7 @@ func (h *Handler) SetAuditStamps(f AuditStampFetcher) { h.auditStamps = f }
 // (ADR-128).
 func (h *Handler) SetSubscriptionLabeler(l SubscriptionLabeler) { h.subscriptions = l }
 
-// SetCollector wires the collector that finalize calls right after the
-// commit.
+// SetCollector wires the collector finalize calls right after its commit.
 func (h *Handler) SetCollector(c Collector) { h.collector = c }
 
 // SetEmailEvents wires the email_outbox lister used by the timeline
@@ -1634,8 +1633,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 }
 
 // subscriptionLink is the link part to the invoice's subscription, or nil
-// when it has none or the subscription is gone. A
-// failed lookup draws no link: the row still says everything else.
+// when it has none or the subscription is gone. A failed lookup draws no
+// link: the row still says everything else.
 func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv domain.Invoice) *activity.Part {
 	if inv.SubscriptionID == "" {
 		return nil

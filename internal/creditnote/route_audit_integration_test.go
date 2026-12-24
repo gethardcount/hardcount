@@ -30,7 +30,7 @@ func (f *failingCNEmitter) LogInTx(_ context.Context, _ *sql.Tx, _ audit.Entry) 
 }
 
 // seqNumbers is the credit-note number allocator for these tests (the real one
-// lives in settings; Create refuses to run without a generator).
+// lives in settings).
 type seqNumbers struct {
 	prefix string
 	n      int

@@ -25,7 +25,7 @@ type attentionContext struct {
 	// address (per-invoice send state isn't observable here), so the
 	// banner must not claim the invoice was emailed in that case. Zero-value (false) is the
 	// conservative default and also covers "couldn't determine" (read
-	// error / no reader): the false-branch copy states engine behavior,
+	// error): the false-branch copy states engine behavior,
 	// not this customer's email state, so it stays honest either way. The
 	// invoice service populates it from the customer record.
 	CustomerHasEmail bool

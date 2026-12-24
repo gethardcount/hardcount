@@ -75,8 +75,8 @@ func errCommitLineAlone() error {
 // SetCommitFunder wires commit-grant funding (ADR-078).
 func (s *PostgresStore) SetCommitFunder(f CommitFunder) { s.commitFunder = f }
 
-// SetInvoiceNumberer wires the number a top-up takes when its payment issues
-// it.
+// SetInvoiceNumberer wires the number a top-up takes when its payment
+// issues it.
 func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 
 // DisputeLossRecorder writes the credit note that records a lost dispute on
@@ -1506,8 +1506,7 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 // on tx: the row is written when the tax is worked out, before the invoice
 // exists, and its invoice_id references the invoice. It fails unless exactly
 // that one unlinked row changed, so a top-up never stands without the
-// calculation its tax came from. A no-op when recordID is empty, as when no
-// calculation store is wired.
+// calculation its tax came from. A no-op when recordID is empty.
 func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error {
 	if recordID == "" {
 		return nil

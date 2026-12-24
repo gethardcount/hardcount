@@ -454,7 +454,7 @@ func TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved(t *tes
 		t.Errorf("%d audit_log rows about the invoice, want 1", n)
 	}
 
-	svc.SetCollectionStopper(nil)
+	svc.SetCollectionStopper(testparts.None{})
 	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, ""); err == nil {
 		t.Fatal("second offline payment succeeded, want refused")
 	}

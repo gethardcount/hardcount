@@ -372,8 +372,8 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
 
 	// Boot gates: refuse to start with a collaborator unwired, instead of
-	// taking another money path at run time. A component without its audit
-	// emitter or outbox writes nothing and reports nothing, so each is listed;
+	// taking another money path at run time. Most components without their
+	// audit emitter or outbox write nothing and report nothing, so each is listed;
 	// TestMustWired_CoversEveryAuditedComponent and
 	// TestMustWiredOutbox_CoversEveryOutboxHolder pin the lists.
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,

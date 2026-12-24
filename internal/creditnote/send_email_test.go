@@ -150,7 +150,7 @@ func TestCreditNoteSendEmail(t *testing.T) {
 	}
 
 	// Unknown id → 404; missing email → 422 naming it; an unknown key → 422
-	// naming it; no sender wired → 409.
+	// naming it.
 	h, _ = newH()
 	if rr := cnSendReq(t, h, "hc_cn_missing", `{"email":"a@b.co"}`); rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown id: status %d, want 404", rr.Code)
@@ -160,10 +160,6 @@ func TestCreditNoteSendEmail(t *testing.T) {
 	}
 	if rr := cnSendReq(t, h, issued.ID, `{"email":"a@b.co","cc":["c@d.co"]}`); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), `"param":"cc"`) {
 		t.Fatalf("unknown key: status %d %s, want 422 on cc", rr.Code, rr.Body.String())
-	}
-	bare := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{}))
-	if rr := cnSendReq(t, bare, issued.ID, `{"email":"a@b.co"}`); rr.Code != http.StatusConflict {
-		t.Fatalf("no sender wired: status %d, want 409", rr.Code)
 	}
 
 	// Server without SMTP → 409 email_not_configured, nothing queued. The

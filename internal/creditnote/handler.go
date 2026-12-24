@@ -41,7 +41,7 @@ type InvoiceGetter interface {
 }
 
 // HandlerDeps bundles the PDF-only dependencies so the constructor stays
-// small and callers can omit the block when they only need the JSON API.
+// small.
 type HandlerDeps struct {
 	Customers CustomerGetter
 	Settings  SettingsGetter

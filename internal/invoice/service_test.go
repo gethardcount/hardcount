@@ -437,8 +437,8 @@ func TestNewService_RefusesNilSettings(t *testing.T) {
 			t.Errorf("panic = %q, want one naming the settings argument", msg)
 		}
 	}()
-	testparts.Fill(NewService(newMemStore(), nil, nil))
-	t.Fatal("testparts.Fill(NewService(nil settings)) returned")
+	NewService(newMemStore(), nil, nil)
+	t.Fatal("NewService(nil settings) returned")
 }
 
 // oneLine is the line of a new invoice in a test about something else.
