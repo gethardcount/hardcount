@@ -28,7 +28,7 @@ import (
 // instead.
 //
 // Mutation check: add 'unknown' to either claim's predicate in
-// internal/invoice/postgres.go and this test fails naming that path.
+// internal/invoice/postgres_charge_hold.go and this test fails naming that path.
 func TestUnknownPaymentIsUnchargeableByEveryClaimPath(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)

@@ -89,8 +89,8 @@ export function invoiceDueCents(inv: InvoiceMoneyInput): number {
 
 /**
  * The invoice's amount on a row: what a list shows under "Amount", and what
- * the server's amount sort orders by (invoiceSortColumn in
- * internal/invoice/postgres.go). Paid: what the payment and the customer
+ * the server's amount sort orders by (invoiceAmountShown in
+ * internal/invoice/postgres_list.go). Paid: what the payment and the customer
  * credit applied paid together, because the settle zeroed amount_due and
  * credit never reaches amount_paid: an invoice a prepaid commit paid in full
  * read "$0.00 paid". Everything else: amount_due, which a void and a write-off

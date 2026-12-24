@@ -40,7 +40,7 @@ func RecordedSessionWithinLapseSQL(cs string) string {
 // It is true while the invoice has a hosted Checkout page that may still
 // take the customer's money, or a hosted payment Hardcount has not recorded
 // yet. While it holds, no Hardcount charge may start (the charge claims in
-// invoice/postgres.go). The claims share this one fragment, so they cannot
+// invoice/postgres_charge_hold.go). The claims share this one fragment, so they cannot
 // disagree about when a charge is allowed. invoiceID is the SQL expression
 // that names the invoice, such as "invoices.id" or "i.id".
 //

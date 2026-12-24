@@ -139,7 +139,7 @@ type EmailFormData = z.infer<typeof emailSchema>
 
 // Operator-readable names for the timeline's degraded-lane codes.
 // One entry per lane the server can name (degrade() in
-// internal/invoice/handler.go).
+// internal/invoice/handler_timeline.go).
 const LANE_LABELS: Record<string, string> = {
   audit: 'action history',
   credit_notes: 'credit notes',

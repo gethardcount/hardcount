@@ -25,7 +25,7 @@ import (
 //
 // Every source ends in SettleSucceeded. The store's row lock and the
 // already-paid check under it keep the payment single (payInvoice in
-// invoice/postgres.go). The other settlement tests run two calls one after
+// invoice/postgres_payment.go). The other settlement tests run two calls one after
 // the other on an in-memory fake, so they stay green without the lock.
 //
 // Two reachable races, both on the real invoice store, the real webhook

@@ -69,7 +69,7 @@ type Store interface {
 	// ClaimManualCollect / ReleaseChargeHold: the per-invoice charge
 	// hold (HA hazard #1, ADR-127) — exactly one owner enters the charge leg
 	// per invoice. The operator-collect claim shares the auto-charge sweep's
-	// hold — see postgres.go (2026-07-21 snapshot-race audit). A claim
+	// hold — see postgres_charge_hold.go (2026-07-21 snapshot-race audit). A claim
 	// returns its token (the zero ChargeHold = refused); the release compares
 	// it.
 	ClaimManualCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error)
