@@ -112,8 +112,8 @@ func (d *Dispatcher) tick(ctx context.Context) {
 	}
 }
 
-// InvoiceSettledChecker reads the final state of the invoice a queued email
-// names, so the dispatcher can skip an obsolete one (obsoleteStates). Satisfied
+// InvoiceSettledChecker tells the dispatcher whether a queued email's invoice
+// is paid, voided, uncollectible or gone. Satisfied
 // by the invoice store through a composition-root adapter — the email
 // package never imports a peer domain. Optional: nil skips the gate.
 type InvoiceSettledChecker interface {

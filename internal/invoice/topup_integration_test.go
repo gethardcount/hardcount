@@ -86,8 +86,8 @@ func TestTopup_CreateFailsWhenItsCalculationCannotBeLinked(t *testing.T) {
 	h := newTopupHarness(t, "Topup Calc Link")
 	h.invSvc.SetTopupTaxer(missingCalcTopups{testutil.UntaxedTopups{DB: h.db}})
 	grant := int64(10000)
-	if _, err := h.create(t, h.ctx, invoice.LineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil {
-		t.Fatal("create: no error, want the calculation link to refuse")
+	if _, err := h.create(t, h.ctx, invoice.LineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil || !strings.Contains(err.Error(), "link tax calculation") {
+		t.Fatalf("create: %v, want the calculation link to refuse", err)
 	}
 	invs, _, err := h.store.List(h.ctx, invoice.ListFilter{TenantID: h.tenantID})
 	if err != nil || len(invs) != 0 {

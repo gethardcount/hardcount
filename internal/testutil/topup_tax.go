@@ -21,7 +21,7 @@ func (u UntaxedTopups) TaxTopup(ctx context.Context, tenantID, _, _ string, line
 	defer postgres.Rollback(tx)
 	var recordID string
 	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO tax_calculations (tenant_id, provider) VALUES ($1, 'none') RETURNING id`, tenantID,
+		`INSERT INTO tax_calculations (tenant_id, provider, request, response) VALUES ($1, 'none', '{}', '{}') RETURNING id`, tenantID,
 	).Scan(&recordID); err != nil {
 		return domain.TopupTax{}, err
 	}

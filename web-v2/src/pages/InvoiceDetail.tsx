@@ -961,7 +961,7 @@ export default function InvoiceDetailPage() {
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">From</p>
               {seller.name ? (
                 <p className="text-sm font-medium text-foreground">{seller.name}</p>
-              ) : noSeller && invoice.supplier_snapshot ? (
+              ) : invoice.supplier_snapshot ? (
                 <p className="text-sm text-warning-foreground">
                   Issued without a business name. An issued invoice&apos;s details no longer change.{' '}
                   <Link to={SELLER_SETTINGS_PATH} className="underline">Set the name in Settings</Link> for later invoices.
