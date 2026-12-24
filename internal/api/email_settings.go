@@ -73,9 +73,7 @@ type emailSettingsAudit interface {
 func emailLinkEnvs(srv config.Server) []emailLinkEnv {
 	return []emailLinkEnv{
 		{Env: "HOSTED_INVOICE_BASE_URL", Set: srv.HostedInvoiceBaseURL != "",
-			Effect: "Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, and customers can't buy credit from their credit page."},
-		{Env: "CUSTOMER_PORTAL_URL", Set: srv.CustomerPortalURL != "",
-			Effect: "The customer page can't email or copy a link for a customer to add a payment method."},
+			Effect: "Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, customers can't buy credit from their credit page, and the customer page can't email or copy a link to add a payment method."},
 		{Env: "DASHBOARD_BASE_URL", Set: srv.DashboardBaseURL != "",
 			Effect: "Password reset and team invite emails can't be sent."},
 	}

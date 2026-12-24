@@ -41,7 +41,7 @@ func TestRunCycle_LockedPeriod_IsCountedAndTheNextIsBilled(t *testing.T) {
 	}
 
 	release()
-	env.engine.RunCycle(env.ctx, 50, nil)
+	env.engine.RunCycle(env.ctx, 50)
 	if n := env.invoiceCount(t, stuck.ID); n != 1 {
 		t.Errorf("after the lock is gone: %d invoices, want 1", n)
 	}
@@ -67,7 +67,7 @@ func TestCollectQueuedInvoices_LockedInvoice_TheNextIsWorked(t *testing.T) {
 	}
 
 	release()
-	e.CollectQueuedInvoices(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50)
 	if got := charger.count(stuck.ID); got != 1 {
 		t.Errorf("charges after the lock is gone: %d, want 1", got)
 	}

@@ -323,7 +323,6 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	atc.StripeKeyRefused = f.stripeKey == domain.StripeKeyRefused
 	atc.InvoiceEmailOff = s.invoiceEmailOff
 	atc.HostedPayOff = s.hostedPayOff
-	atc.SetupLinkCopyOff = s.setupLinkCopyOff
 	inv.Attention = classifyInvoiceAttention(inv, atc)
 
 	inv.BillingPeriodDisplay = s.periodDisplay(ctx, inv, tenantLoc)

@@ -20,9 +20,9 @@ import (
 // The writes that create, finalize and void an invoice.
 
 // Void voids the invoice in one transaction. It locks the row, runs check,
-// flips the invoice to voided, closes its open checkout claims, runs fn and
-// queues invoice.voided. An error from check or fn, or a status that cannot
-// be voided, rolls all of it back.
+// flips the invoice to voided, closes its open checkout claims, runs effects
+// and queues invoice.voided. An error from check or effects, or a status that
+// cannot be voided, rolls all of it back.
 //
 // check and effects get the row as locked, not the caller's earlier read, which a
 // payment can have moved since (#975). check runs before the flip, because

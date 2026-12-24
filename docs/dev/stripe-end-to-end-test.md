@@ -203,9 +203,7 @@ for a customer's multiple payment methods.
 > **Code note:** **Copy link** calls
 > `POST /v1/customers/{id}/payment-methods/setup-session`, and
 > `paymentmethods.Service.CreateSetupSession`
-> (`internal/paymentmethods/service.go`) creates the Checkout session. The
-> old `customer_payment_setups.stripe_payment_method_id` column was dropped
-> in migration 0097.
+> (`internal/paymentmethods/service.go`) creates the Checkout session.
 
 ### 2c. Failed-card variant (run after the happy path)
 

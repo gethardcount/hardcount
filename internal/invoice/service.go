@@ -171,13 +171,10 @@ type Service struct {
 	// and customer-must-confirm notices. Zero value: sending works.
 	invoiceEmailOff bool
 	// hostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL,
-	// so the hosted invoice page takes no payment. Read only by the
-	// payment-failure notices. Zero value: the page takes payment.
+	// so the hosted invoice page takes no payment and a setup link has no
+	// page to return to. Read by the payment-failure, unpaid top-up and
+	// no-payment-method notices. Zero value: the page takes payment.
 	hostedPayOff bool
-	// setupLinkCopyOff is true when this server has no CUSTOMER_PORTAL_URL,
-	// so the customer page can't make a setup link to copy. Read only by the
-	// no-payment-method notice. Zero value: it can.
-	setupLinkCopyOff bool
 }
 
 // SetInvoiceEmailConfigured records whether this server can send email
@@ -185,14 +182,9 @@ type Service struct {
 func (s *Service) SetInvoiceEmailConfigured(configured bool) { s.invoiceEmailOff = !configured }
 
 // SetHostedPayConfigured records whether the hosted invoice page can take
-// payment (HOSTED_INVOICE_BASE_URL is set), so the payment-failure notices
-// send the operator to that page only when it works.
+// payment (HOSTED_INVOICE_BASE_URL is set), so the notices send the operator
+// or the customer there only when it works.
 func (s *Service) SetHostedPayConfigured(configured bool) { s.hostedPayOff = !configured }
-
-// SetSetupLinkCopyConfigured records whether the customer page can make a
-// setup link to copy (CUSTOMER_PORTAL_URL is set), so the no-payment-method
-// notice offers that only when it works.
-func (s *Service) SetSetupLinkCopyConfigured(configured bool) { s.setupLinkCopyOff = !configured }
 
 // SetCollectionStopper wires the Stripe leg every committed void runs
 // (AfterVoid): expire the invoice's live Checkout sessions, then cancel its

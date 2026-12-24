@@ -18,7 +18,7 @@ func tickAt(t *testing.T, srv *Server, wall *clock.Fake, at time.Time) {
 	t.Helper()
 	wall.Set(at)
 	ctx := clock.WithoutInstant(postgres.WithLivemode(context.Background(), false))
-	if _, errs := srv.BillingEngine.RunCycle(leadertest.Token(t, testutil.AdminPool(t), ctx, leader.RoleBilling), 50, nil); len(errs) != 0 {
+	if _, errs := srv.BillingEngine.RunCycle(leadertest.Token(t, testutil.AdminPool(t), ctx, leader.RoleBilling), 50); len(errs) != 0 {
 		t.Fatalf("billing tick at %v: %v", at, errs)
 	}
 }

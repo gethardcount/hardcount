@@ -112,7 +112,7 @@ func TestSettingsDoc_ListsEverySettingTheCodeReads(t *testing.T) {
 	}
 
 	// Guard against the walk silently matching nothing.
-	if len(read) < 40 {
+	if len(read) < 30 {
 		t.Fatalf("found only %d settings read under cmd/ and internal/; did the walk break?", len(read))
 	}
 	var missing []string

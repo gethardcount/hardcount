@@ -550,7 +550,7 @@ func TestPeriodClose_PricesAgainAfterAFromNowWriteCommits(t *testing.T) {
 			e := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, clock.NewFake(pe.Add(time.Second))))
 			ctx := postgres.WithLivemode(context.Background(), true)
 
-			if _, errs := e.RunCycle(ctx, 50, nil); len(errs) > 0 {
+			if _, errs := e.RunCycle(ctx, 50); len(errs) > 0 {
 				t.Fatalf("run: %v", errs)
 			}
 			var got []string

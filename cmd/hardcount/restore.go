@@ -335,16 +335,12 @@ func runRestore(sub string, args []string) {
 
 // openOwnerPool opens DATABASE_URL, the owner role, for the restore
 // commands that read or write only the marker and the leases.
-func openOwnerPool() (*sql.DB, time.Duration, error) {
+func openOwnerPool() (*sql.DB, error) {
 	cfg, err := config.LoadDBOnly()
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	pool, err := config.OpenPostgres(cfg)
-	if err != nil {
-		return nil, 0, err
-	}
-	return pool, cfg.QueryTimeout, nil
+	return config.OpenPostgres(cfg)
 }
 
 // restoreBegin marks a database restored from a snapshot or to a point in
@@ -360,13 +356,13 @@ func restoreBegin(args []string) int {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 2
 	}
-	pool, timeout, err := openOwnerPool()
+	pool, err := openOwnerPool()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore begin failed: %v\n", err)
 		return 1
 	}
-	defer func() { _ = pool.Close() }()                                                                            // the process exits next
-	m, err := markRestored(context.Background(), postgres.NewDB(pool, timeout), "hardcount restore begin", *force) //nolint:forbidigo // ctx-root: a command
+	defer func() { _ = pool.Close() }()                                                                   // the process exits next
+	m, err := markRestored(context.Background(), postgres.NewDB(pool), "hardcount restore begin", *force) //nolint:forbidigo // ctx-root: a command
 	if errors.Is(err, errDatabaseServed) {
 		fmt.Fprintf(os.Stderr, "restore begin refused: %v\n", err)
 		return 2
@@ -384,7 +380,7 @@ func restoreBegin(args []string) int {
 
 // restoreStatus prints the marker and whether billing is paused. It reads only.
 func restoreStatus() int {
-	pool, _, err := openOwnerPool()
+	pool, err := openOwnerPool()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore status failed: %v\n", err)
 		return 1
@@ -509,7 +505,7 @@ func restoreCatchUp(args []string) int {
 
 	appPool, closeAppPool := openAppPool(ctx, cfg, pool)
 	defer closeAppPool()
-	server := api.NewServer(postgres.NewDB(appPool, cfg.DB.QueryTimeout), nil, nil,
+	server := api.NewServer(postgres.NewDB(appPool), nil, nil,
 		api.WithInvoiceGrace(cfg.InvoiceGracePeriod),
 		api.WithAppEnv(cfg.Env),
 		api.WithRateLimits(cfg.RateLimits),

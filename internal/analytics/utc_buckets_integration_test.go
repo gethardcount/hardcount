@@ -37,7 +37,7 @@ func openNewYorkDB(t *testing.T) *postgres.DB {
 	if _, err := pool.ExecContext(context.Background(), `SET TimeZone = 'America/New_York'`); err != nil {
 		t.Fatalf("set timezone: %v", err)
 	}
-	return postgres.NewDB(pool, 5*time.Second)
+	return postgres.NewDB(pool)
 }
 
 // Analytics buckets are UTC (handler.go). date_trunc/to_char on a timestamptz

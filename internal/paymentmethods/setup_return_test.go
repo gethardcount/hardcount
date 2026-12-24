@@ -40,7 +40,7 @@ func (f *returnStripe) SetDefaultPaymentMethod(context.Context, string, string, 
 	return nil
 }
 
-// With no return_url and no CUSTOMER_PORTAL_URL, Stripe would have no page
+// With no return_url and no HOSTED_INVOICE_BASE_URL, Stripe would have no page
 // to send the customer back to. The session is refused with a stable code,
 // before any Stripe call: no Stripe customer is created for nothing. It used
 // to return the customer to http://localhost:5173.
@@ -58,10 +58,10 @@ func TestCreateSetupSession_NoReturnAddress_Refused(t *testing.T) {
 	}
 }
 
-// With CUSTOMER_PORTAL_URL set, the session returns the customer to the
+// With HOSTED_INVOICE_BASE_URL set, the session returns the customer to the
 // public success page on that address. A trailing / on the address changes
 // nothing, and a query on it stays beside ?status=.
-func TestCreateSetupSession_PortalAddress_Used(t *testing.T) {
+func TestCreateSetupSession_CustomerPagesAddress_Used(t *testing.T) {
 	const page = "https://app.example.test/payment-method-added"
 	for _, c := range []struct{ base, success, cancel string }{
 		{"https://app.example.test/", page + "?status=success", page + "?status=cancel"},
@@ -69,7 +69,7 @@ func TestCreateSetupSession_PortalAddress_Used(t *testing.T) {
 	} {
 		stripe := &returnStripe{}
 		svc := NewService(newMemStore(), stripe, nil)
-		svc.SetPortalBaseURL(c.base)
+		svc.SetCustomerPagesURL(c.base)
 		ctx := postgres.WithLivemode(context.Background(), false)
 
 		if _, _, err := svc.CreateSetupSession(ctx, "ten_1", "cus_1", ""); err != nil {
@@ -81,8 +81,8 @@ func TestCreateSetupSession_PortalAddress_Used(t *testing.T) {
 	}
 }
 
-// A caller's own return_url needs no CUSTOMER_PORTAL_URL.
-func TestCreateSetupSession_CallerReturnURL_NoPortalNeeded(t *testing.T) {
+// A caller's own return_url needs no HOSTED_INVOICE_BASE_URL.
+func TestCreateSetupSession_CallerReturnURL_NoAddressNeeded(t *testing.T) {
 	stripe := &returnStripe{}
 	svc := NewService(newMemStore(), stripe, nil)
 	ctx := postgres.WithLivemode(context.Background(), false)

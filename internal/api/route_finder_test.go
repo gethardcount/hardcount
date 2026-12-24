@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -101,23 +100,4 @@ func TestRouteFinder_FindsEveryRouteAndItsParams(t *testing.T) {
 			t.Errorf("%s %s: noRoute answers %d, Allow %q; want %d, Allow %q", c.method, c.path, rec.Code, rec.Header().Get("Allow"), want, c.allow)
 		}
 	}
-}
-
-// A server that would serve a route the route table does not list does not
-// start, and names the route (mustListEveryRoute).
-func TestServer_RefusesToStartWithARouteTheTableDoesNotList(t *testing.T) {
-	key := routeKey{Method: http.MethodGet, Pattern: "/health"}
-	saved, had := routeTable[key]
-	delete(routeTable, key)
-	t.Cleanup(func() {
-		if had {
-			routeTable[key] = saved
-		}
-	})
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "GET /health") {
-			t.Errorf("building a server with GET /health unlisted recovered %v, want a refusal naming GET /health", r)
-		}
-	}()
-	newTestServer()
 }

@@ -241,7 +241,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 						t.Fatalf("unexpected panic: %v", r)
 					}
 				}()
-				x.eng.RunCycle(x.ctx, 50, nil)
+				x.eng.RunCycle(x.ctx, 50)
 			}()
 			if bf := x.get(t, sub.ID).BillingFailure; bf == nil {
 				t.Fatal("setup: no saved billing failure")
@@ -254,7 +254,7 @@ func TestFailedClose_ThenSuccess_DrawsTheGrantLiveAtThePeriodEnd(t *testing.T) {
 
 			x.pricing.fail = nil
 			x.pricing.failing.Store(false)
-			if n, errs := x.eng.RunCycle(x.ctx, 50, nil); n != 1 || len(errs) != 0 {
+			if n, errs := x.eng.RunCycle(x.ctx, 50); n != 1 || len(errs) != 0 {
 				t.Fatalf("the next run: generated=%d errors=%v, want 1 invoice", n, errs)
 			}
 
@@ -320,7 +320,7 @@ func TestSweepCollect_CycleInvoiceDrawsCreditLiveAtIssuedAt(t *testing.T) {
 		invIDs[i] = inv.ID
 	}
 
-	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50, nil); len(errs) > 0 {
+	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50); len(errs) > 0 {
 		t.Fatalf("collection sweep: %v", errs)
 	}
 
@@ -475,7 +475,7 @@ func TestCycleClose_GrantValidThroughTheLastDay_PaysThePeriodInvoice(t *testing.
 		t.Fatalf("control grant consumed=%d after the sweep, want 2000 retired: it expired 1 ms before the period ended", got)
 	}
 
-	if n, errs := x.eng.RunCycle(x.ctx, 50, nil); n != 2 || len(errs) > 0 {
+	if n, errs := x.eng.RunCycle(x.ctx, 50); n != 2 || len(errs) > 0 {
 		t.Fatalf("close: generated=%d errs=%v, want 2 invoices", n, errs)
 	}
 
@@ -558,7 +558,7 @@ func TestFinalInvoice_FailedCollect_DrawsTheGrantLiveAtItsIssue(t *testing.T) {
 	if got := x.consumed(t, grant); got != 0 {
 		t.Errorf("grant consumed=%d after the expiry sweep, want 0: the final invoice still draws on it", got)
 	}
-	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50, nil); len(errs) > 0 {
+	if _, errs := x.eng.CollectQueuedInvoices(x.ctx, 50); len(errs) > 0 {
 		t.Fatalf("collection sweep: %v", errs)
 	}
 	inv := x.invoiceByID(t, res.FinalInvoiceID)

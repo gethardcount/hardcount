@@ -142,7 +142,6 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	t.Setenv("SMTP_HOST", "smtp.needs-confirm.invalid")
 	// A setup session with no return_url needs the dashboard address; it has
 	// no default.
-	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.needs-confirm.test")
 	// The customer confirms on the hosted invoice page, which takes payment,
 	// and the notice offers to email its link, only with this address set.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.needs-confirm.test")
@@ -343,7 +342,7 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	// The automatic charge leaves both declined invoices alone: each waits
 	// for the operator or the customer.
 	sweep := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
-	if _, errs := srv.BillingEngine.CollectQueuedInvoices(sweep, 50, nil); len(errs) != 0 {
+	if _, errs := srv.BillingEngine.CollectQueuedInvoices(sweep, 50); len(errs) != 0 {
 		t.Fatalf("auto-charge sweep: %v", errs)
 	}
 	if charged := stripe.chargedCards()[chargesBefore:]; len(charged) != 0 {

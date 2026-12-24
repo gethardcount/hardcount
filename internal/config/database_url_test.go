@@ -3,7 +3,6 @@ package config
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -57,13 +56,6 @@ func TestDatabaseURLForms(t *testing.T) {
 			want: connTarget{Host: "db-host", Port: 5432, User: "hardcount", Password: "p@ss:w/rd?#%+ x", Database: "hardcount", TLS: true, ChannelBinding: "prefer"},
 		},
 		{
-			// The DB_HOST set takes the password as written: loadDatabaseURL
-			// percent-encodes it.
-			name: "DB_HOST set with special characters in the password",
-			env:  map[string]string{"DB_HOST": "db-host", "DB_NAME": "hardcount", "DB_USER": "hardcount", "DB_PASSWORD": "p@ss:w/rd?#%+ x"},
-			want: connTarget{Host: "db-host", Port: 5432, User: "hardcount", Password: "p@ss:w/rd?#%+ x", Database: "hardcount", TLS: true, ChannelBinding: "prefer"},
-		},
-		{
 			// The second sslmode wins, so this URL connects without TLS.
 			name: "a repeated parameter takes its last value",
 			env:  map[string]string{"DATABASE_URL": "postgres://hardcount:PASSWORD@db-host:5432/hardcount?sslmode=require&sslmode=disable"},
@@ -82,9 +74,7 @@ func TestDatabaseURLForms(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, name := range []string{"DATABASE_URL", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_PORT", "DB_SSLMODE"} {
-				t.Setenv(name, tc.env[name])
-			}
+			t.Setenv("DATABASE_URL", tc.env["DATABASE_URL"])
 			cfg, err := LoadDBOnly()
 			if err != nil {
 				t.Fatalf("LoadDBOnly() error = %v", err)
@@ -151,7 +141,7 @@ func TestLoad_RefusesUnencodedAtInCredentials(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.setting, func(t *testing.T) {
-			for _, name := range []string{"APP_ENV", "DATABASE_URL", "APP_DATABASE_URL", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_PORT", "DB_SSLMODE"} {
+			for _, name := range []string{"APP_ENV", "DATABASE_URL", "APP_DATABASE_URL"} {
 				t.Setenv(name, tc.env[name])
 			}
 
@@ -163,7 +153,6 @@ func TestLoad_RefusesUnencodedAtInCredentials(t *testing.T) {
 				if tc.setting == "APP_DATABASE_URL" {
 					dbCfg.URL = cfg.DB.AppURL
 				}
-				dbCfg.PingTimeout = 2 * time.Second
 				db, openErr := OpenPostgres(dbCfg)
 				if openErr == nil {
 					_ = db.Close() // the test fails below; a close error adds nothing

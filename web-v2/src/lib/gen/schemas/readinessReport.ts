@@ -20,14 +20,12 @@ import type { ReadinessReportStatus } from './readinessReportStatus';
 export interface ReadinessReport {
   /**
      * `ok` when every check passed. `degraded` when the database
-     * cannot be reached (503) or the billing scheduler is late (still
-     * 200). `draining` while the server shuts down (503).
+     * cannot be reached (503). `draining` while the server shuts down (503).
      */
   status: ReadinessReportStatus;
   /**
      * One entry per check. `api` is `ok` or `draining`. `database` is
-     * `ok` or `error`. `scheduler` starts with `ok` or `degraded`,
-     * followed by detail such as `ok: last run 12s ago`. While
+     * `ok` or `error`. While
      * draining, only `api` is sent.
      */
   checks: ReadinessReportChecks;

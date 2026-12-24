@@ -33,9 +33,7 @@ import (
 )
 
 // compositePaymentSetupStore implements payment.PaymentSetupStore on the
-// canonical sources: customers.stripe_customer_id and payment_methods. It
-// lets payment/stripe.go keep its PaymentSetupStore wiring while the
-// deprecated customer_payment_setups table is read-only on its way out. A
+// canonical sources: customers.stripe_customer_id and payment_methods. A
 // read builds the CustomerPaymentSetup shape from the canonical state. A
 // write keeps only stripe_customer_id, the one part the new design owns, and
 // drops the rest. Card details reach paymentmethods.Service through the

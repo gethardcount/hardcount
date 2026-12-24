@@ -6,7 +6,6 @@ import { emailSetupSummary, testEmailOutcome, tlsModeLabel, type EmailSettingsSt
 
 const links = [
   { env: 'HOSTED_INVOICE_BASE_URL', set: true, effect: 'a' },
-  { env: 'CUSTOMER_PORTAL_URL', set: true, effect: 'b' },
   { env: 'DASHBOARD_BASE_URL', set: true, effect: 'c' },
 ]
 const ready: EmailSettingsStatus = {
@@ -22,11 +21,11 @@ test('no SMTP is off, whatever the links say', () => {
 })
 
 test('SMTP with a missing link is partial and names it', () => {
-  const s = emailSetupSummary({ ...ready, links: [links[0], { ...links[1], set: false }, links[2]] })
+  const s = emailSetupSummary({ ...ready, links: [links[0], { ...links[1], set: false }] })
   assert.equal(s.state, 'partial')
   assert.equal(s.title, 'One email link is not set up')
-  assert.deepEqual(s.missingLinks.map(l => l.env), ['CUSTOMER_PORTAL_URL'])
-  assert.equal(emailSetupSummary({ ...ready, links: links.map(l => ({ ...l, set: false })) }).title, '3 email links are not set up')
+  assert.deepEqual(s.missingLinks.map(l => l.env), ['DASHBOARD_BASE_URL'])
+  assert.equal(emailSetupSummary({ ...ready, links: links.map(l => ({ ...l, set: false })) }).title, '2 email links are not set up')
 })
 
 test('all set is ready', () => {

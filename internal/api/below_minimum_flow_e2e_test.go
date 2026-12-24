@@ -143,7 +143,6 @@ func TestE2E_BelowStripeMinimum(t *testing.T) {
 	// The hosted page takes payment, and setup sessions return the customer,
 	// only with these addresses set; they have no default.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.min-charge.test")
-	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.min-charge.test")
 	srv := NewServer(db, clock.Real(), nil)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
@@ -207,7 +206,7 @@ func TestE2E_BelowStripeMinimum(t *testing.T) {
 	billingRun := func() {
 		t.Helper()
 		run := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
-		if _, errs := srv.BillingEngine.CollectQueuedInvoices(run, 50, nil); len(errs) != 0 {
+		if _, errs := srv.BillingEngine.CollectQueuedInvoices(run, 50); len(errs) != 0 {
 			t.Fatalf("billing run: %v", errs)
 		}
 	}

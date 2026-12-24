@@ -378,7 +378,7 @@ func TestCycleClose_CollectsAtThePeriodBoundary(t *testing.T) {
 	runAt := time.Date(2026, 7, 1, 0, 0, 1, 0, time.UTC) // three periods due: May 1, Jun 1, Jul 1
 	engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, applier, &mockSettings{}, nil, nil, clock.NewFake(runAt)))
 
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
+	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50); len(errs) > 0 {
 		t.Fatalf("RunCycle: %v", errs)
 	}
 	want := []time.Time{periodEnd, periodEnd.AddDate(0, 1, 0), periodEnd.AddDate(0, 2, 0)}
@@ -528,7 +528,7 @@ func TestCollect_RefusalWithoutDeclineCode_WhenTheSweepFails(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			inv, _, _, engine := leftHarness(t)
 			engine.charger = c.charger(inv)
-			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != c.errs {
+			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50); len(errs) != c.errs {
 				t.Errorf("errors = %v, want %d", errs, c.errs)
 			}
 		})
@@ -551,7 +551,7 @@ func TestCollect_UnclearOrNonStripeChargeError_IsCountedAndStaysQueued(t *testin
 			inv, _, _, engine := leftHarness(t)
 			engine.charger = &answerCharger{store: inv, err: c.err, keepHold: true}
 
-			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) != 1 || !errors.Is(errs[0], c.err) {
+			if _, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50); len(errs) != 1 || !errors.Is(errs[0], c.err) {
 				t.Fatalf("errors = %v, want this charge's error: the sweep counts it", errs)
 			}
 			if !inv.invoices[0].AutoChargePending {

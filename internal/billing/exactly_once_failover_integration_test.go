@@ -538,7 +538,7 @@ func TestBillingLeaderHelperProcess(t *testing.T) {
 		return
 	}
 	pool.SetMaxOpenConns(4)
-	db := postgres.NewDB(pool, 30*time.Second)
+	db := postgres.NewDB(pool)
 
 	ctx := postgres.WithLivemode(context.Background(), false)
 	// A leader bills on every tick until it is killed; the rows the parent

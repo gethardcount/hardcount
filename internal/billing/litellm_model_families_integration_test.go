@@ -159,7 +159,7 @@ func (rt *priceListTenant) storeOldRow(key string, qty int64, dims map[string]an
 func (rt *priceListTenant) close() (int64, map[string]int64) {
 	rt.t.Helper()
 	engine := newRealEngine(rt.db, clock.NewFake(rt.periodEnd.Add(time.Nanosecond)))
-	if _, errs := engine.RunCycle(rt.ctx, 50, nil); len(errs) > 0 {
+	if _, errs := engine.RunCycle(rt.ctx, 50); len(errs) > 0 {
 		rt.t.Fatalf("RunCycle: %v", errs)
 	}
 	invs, _, err := rt.invoiceStore.List(rt.ctx, invoice.ListFilter{TenantID: rt.tenantID})

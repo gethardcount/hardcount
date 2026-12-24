@@ -7340,14 +7340,12 @@ components:
           enum: [ok, degraded, draining]
           description: |
             `ok` when every check passed. `degraded` when the database
-            cannot be reached (503) or the billing scheduler is late (still
-            200). `draining` while the server shuts down (503).
+            cannot be reached (503). `draining` while the server shuts down (503).
         checks:
           type: object
           description: |
             One entry per check. `api` is `ok` or `draining`. `database` is
-            `ok` or `error`. `scheduler` starts with `ok` or `degraded`,
-            followed by detail such as `ok: last run 12s ago`. While
+            `ok` or `error`. While
             draining, only `api` is sent.
           additionalProperties:
             type: string
@@ -7356,7 +7354,6 @@ components:
         checks:
           api: ok
           database: ok
-          scheduler: "ok: last run 12s ago"
 
     CreditGrantBlock:
       type: object
@@ -7815,15 +7812,12 @@ paths:
       description: |
         Tells a load balancer whether this server can take requests. It
         returns 503 when the server is shutting down (`draining`) or cannot
-        reach the database. A late billing scheduler shows as `degraded` in
-        the body but keeps the status at 200: taking the server out of the
-        balancer would not restart the scheduler. Alert on the scheduler
-        metrics instead (see [Monitoring](https://gethardcount.com/docs/self-host/monitoring/)).
-        The database
-        check waits at most 3 seconds. Not rate limited.
+        reach the database. It says nothing about the background jobs: alert
+        on their metrics (see [Monitoring](https://gethardcount.com/docs/self-host/monitoring/)).
+        The database check waits at most 3 seconds. Not rate limited.
       responses:
         "200":
-          description: Ready. `status` is `ok`, or `degraded` when only the scheduler is late.
+          description: Ready. `status` is `ok`.
           content:
             application/json:
               schema:
@@ -7833,7 +7827,6 @@ paths:
                 checks:
                   api: ok
                   database: ok
-                  scheduler: "ok: last run 12s ago"
         "503":
           description: Not ready. `status` is `draining`, or `degraded` when the database cannot be reached.
           content:
@@ -7845,7 +7838,6 @@ paths:
                 checks:
                   api: ok
                   database: error
-                  scheduler: "ok: last run 12s ago"
 
   /metrics:
     get:
@@ -9376,7 +9368,7 @@ paths:
             Nothing was sent. `email_not_configured`: this server has no SMTP
             set up, and no setup link was created. `stripe_not_connected`:
             Stripe is not connected for this mode. `return_address_not_set`:
-            the server has no `CUSTOMER_PORTAL_URL`, so Stripe would have no
+            the server has no `HOSTED_INVOICE_BASE_URL`, so Stripe would have no
             page to send the customer back to. `stripe_not_connected` and
             `return_address_not_set` start the one-minute cooldown;
             `email_not_configured` does not.
@@ -9491,7 +9483,7 @@ paths:
                     Where Stripe sends the customer afterwards: a full
                     `http://` or `https://` URL, or the call answers 422.
                     Defaults to `/payment-method-added` on the server's
-                    `CUSTOMER_PORTAL_URL`. With neither, the call answers 409
+                    `HOSTED_INVOICE_BASE_URL`. With neither, the call answers 409
                     `return_address_not_set`.
             example:
               return_url: https://app.example.com/billing/card-added
@@ -9538,7 +9530,7 @@ paths:
           description: |
             `stripe_not_connected`: Stripe is not connected for this mode.
             Connect it under Settings. `return_address_not_set`: no
-            `return_url` was sent and the server has no `CUSTOMER_PORTAL_URL`,
+            `return_url` was sent and the server has no `HOSTED_INVOICE_BASE_URL`,
             so Stripe would have no page to send the customer back to.
             Nothing is created at Stripe.
           content:
@@ -21151,7 +21143,7 @@ paths:
                       properties:
                         env:
                           type: string
-                          enum: [HOSTED_INVOICE_BASE_URL, CUSTOMER_PORTAL_URL, DASHBOARD_BASE_URL]
+                          enum: [HOSTED_INVOICE_BASE_URL, DASHBOARD_BASE_URL]
                           description: The environment variable's name.
                         set:
                           type: boolean
@@ -21170,10 +21162,7 @@ paths:
                 links:
                   - env: HOSTED_INVOICE_BASE_URL
                     set: true
-                    effect: Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, and customers can't buy credit from their credit page.
-                  - env: CUSTOMER_PORTAL_URL
-                    set: true
-                    effect: The customer page can't email or copy a link for a customer to add a payment method.
+                    effect: Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, customers can't buy credit from their credit page, and the customer page can't email or copy a link to add a payment method.
                   - env: DASHBOARD_BASE_URL
                     set: true
                     effect: Password reset and team invite emails can't be sent.

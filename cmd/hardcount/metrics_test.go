@@ -90,7 +90,7 @@ func exportedNames(t *testing.T) map[string]bool {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 	boot := prometheus.NewRegistry()
-	registerMetrics(boot, pool, postgres.NewDB(pool, time.Second), time.Hour)
+	registerMetrics(boot, pool, postgres.NewDB(pool), time.Hour)
 
 	names := map[string]bool{}
 	for _, reg := range []*prometheus.Registry{prometheus.DefaultRegisterer.(*prometheus.Registry), boot} {

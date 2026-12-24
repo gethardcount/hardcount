@@ -39,9 +39,7 @@ func InitLeaseLost(roles ...string) {
 // every scrape. It does not cache, because a cached "last tick 30s ago" is
 // exactly the false value an operator alerts on.
 // hardcount_leader_last_tick_age_seconds is the cluster fact: when the role
-// last finished a tick on any replica. The per-replica
-// hardcount_scheduler_last_run_timestamp_seconds only says that this
-// replica's loop is alive.
+// last finished a tick on any replica.
 type leaderStatusCollector struct {
 	query        func(context.Context) ([]StatusRow, error)
 	age          *prometheus.Desc

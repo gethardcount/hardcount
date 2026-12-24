@@ -184,7 +184,7 @@ upgrade these tables, and it changes nothing. This happens when:
 - a newer release made the database;
 - a backup was restored without its migration table;
 - the record was dropped by hand;
-- the database is from Velox 0.8.x, Hardcount's old name.
+- the database is from Velox, Hardcount's old name.
 
 Hardcount looks for a `tenants` table in `public` and in every schema on
 the connecting user's `search_path`, so Velox 0.8.x tables kept in the
@@ -197,43 +197,24 @@ SELECT max(version_id) FROM goose_db_version;
 ```
 
 **You see:** a number from 180 to 258 for a database from a release
-before v0.11.0. An error that the table does not exist, or 0, means the
+before v0.11.0. A build of Velox left one from 180 to 216 too: its
+`tenants` have ids that start with `vlx_`, where Hardcount's start with `hc_`. An error that the table does not exist, or 0, means the
 record is missing.
 
 **Fix:**
 
+- **From Velox:** no release upgrades it. Install fresh, on an empty
+  database, whatever the error says about v0.11.0.
 - **From a release before v0.11.0:** upgrade to v0.11.0 first, then to
   this release ([Upgrade Hardcount](../../upgrades.md#coming-from-a-release-before-v0110)).
 - **Otherwise:** restore the backup again, with its migration table, into
   an empty database, or point Hardcount at an empty database. Then run
-  `hardcount migrate`. Upgrading from Velox 0.8.x is not supported;
-  install fresh.
+  `hardcount migrate`.
 
 If `hardcount migrate` instead stops with
 `migration 00259 baseline failed: ... already exists`, the database holds
 some of the objects the baseline creates but no `tenants` table. Point
 Hardcount at an empty database.
-
-## The database was made by Velox
-
-**Symptom:** `hardcount migrate`, or Hardcount at start-up, stops with:
-
-```
-this database was made by Velox, Hardcount's old name (its tables give new rows vlx_ ids), and Hardcount does not take over a Velox database. Nothing was changed. ...
-```
-
-`hardcount migrate status` prints
-`state:        made by Velox, hardcount migrate will not run`.
-
-**Why:** Hardcount was called Velox until v0.9.0. A build of Velox made this
-database: its `tenants` table gives new rows `vlx_` ids, where Hardcount's
-gives `hc_` ids. v0.9.0 installs fresh only, so Hardcount changes nothing.
-A Velox 0.8.x database, or one from a build of `main` before the switch to
-goose (#1198), stops with [no migration record](#tables-but-no-migration-record).
-
-**Fix:** point `DATABASE_URL` (and `APP_DATABASE_URL`) at an empty database
-and start again. The limited database user is now `hardcount_app`
-([the two database users](../postgres-requirements.md#the-two-database-users)).
 
 ## On the way to v0.11.0
 

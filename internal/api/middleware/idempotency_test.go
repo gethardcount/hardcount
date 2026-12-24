@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
@@ -33,7 +32,7 @@ func closedDB(t *testing.T) *postgres.DB {
 		t.Fatalf("open: %v", err)
 	}
 	_ = pool.Close()
-	return postgres.NewDB(pool, time.Second)
+	return postgres.NewDB(pool)
 }
 
 // keyedPost is a POST /v1/invoices with an Idempotency-Key, from caller, in

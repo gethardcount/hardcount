@@ -33,7 +33,7 @@ func TestInvoiceGrace_SchedulerRunWaitsForTheGrace(t *testing.T) {
 
 	for _, at := range []time.Duration{30 * time.Minute, testGrace - time.Second} {
 		env.clock.Set(env.periodEnd.Add(at))
-		gen, errs := env.engine.RunCycle(env.ctx, 50, nil)
+		gen, errs := env.engine.RunCycle(env.ctx, 50)
 		if gen != 0 || len(errs) != 0 {
 			t.Fatalf("run at end+%v: generated=%d errors=%v, want nothing: the period is inside its grace", at, gen, errs)
 		}
@@ -46,7 +46,7 @@ func TestInvoiceGrace_SchedulerRunWaitsForTheGrace(t *testing.T) {
 	}
 
 	env.clock.Set(env.periodEnd.Add(testGrace))
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run at end+grace: generated=%d errors=%v, want the period closed", gen, errs)
 	}
 	invs, _, err := env.invoices.List(env.ctx, invoice.ListFilter{TenantID: env.tenantID, SubscriptionID: a.ID})
@@ -70,7 +70,7 @@ func TestInvoiceGrace_ZeroClosesAsSoonAsDue(t *testing.T) {
 	env.engine.SetInvoiceGrace(0)
 	a := env.dueSub(t, "sub-grace-zero", env.planOK, env.periodEnd)
 	// env's clock starts at periodEnd + 2s.
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run at end+2s with no grace: generated=%d errors=%v, want the period closed", gen, errs)
 	}
 	if n := env.invoiceCount(t, a.ID); n != 1 {
@@ -93,7 +93,7 @@ func TestInvoiceGrace_CatchUpBillsOlderPeriodsAtOnceAndTheNewestAfterItsGrace(t 
 	a := env.subWith(t, domain.Subscription{Code: "sub-grace-catchup", Status: domain.SubscriptionActive}, env.planOK, feb, mar)
 
 	env.clock.Set(apr.Add(30 * time.Minute))
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run at Apr 1 + 30m: generated=%d errors=%v, want February's period only", gen, errs)
 	}
 	sub := env.get(t, a.ID)
@@ -105,7 +105,7 @@ func TestInvoiceGrace_CatchUpBillsOlderPeriodsAtOnceAndTheNewestAfterItsGrace(t 
 	}
 
 	env.clock.Set(apr.Add(testGrace))
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run at Apr 1 + grace: generated=%d errors=%v, want March's period", gen, errs)
 	}
 	if n := env.invoiceCount(t, a.ID); n != 2 {

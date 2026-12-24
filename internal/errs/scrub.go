@@ -11,7 +11,7 @@ import "regexp"
 // What it redacts, and why:
 //
 //   - A card's last 4 digits in free text ("ending in 4242"). The last4 is
-//     stored as a field on customer_payment_setups. Left inline in error
+//     stored as a field on payment_methods. Left inline in error
 //     text, it turns every error row into a second copy, outside the
 //     encryption-at-rest path and outside the operator's access-control
 //     model.

@@ -65,7 +65,7 @@ func TestCollect_WorkLeftForTheNextRun(t *testing.T) {
 			}
 			c.leave(applier, charger)
 
-			charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+			charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 			if charged != 0 || len(errs) != 0 {
 				t.Fatalf("charged %d, errors %v; want 0 and none: the sweep logs it", charged, errs)
 			}
@@ -157,7 +157,7 @@ func TestCollect_WhatTheOperatorReads(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			engine := setup(t)
 			logs := warnLogs(t)
-			_, runErrs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+			_, runErrs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 			if want := map[bool]int{true: 1, false: 0}[c.want == readFailed]; len(runErrs) != want {
 				t.Fatalf("errors = %v, want %d: the run logs what is left", runErrs, want)
 			}
@@ -211,7 +211,7 @@ func TestCollect_RefusedClaimSaysWhatIsLeft(t *testing.T) {
 			engine := wireBaseTax(NewEngine(&mockSubs{cycleUpdated: make(map[string]bool)}, &mockUsage{}, &mockPricing{}, refusingClaims{inv}, nil, &mockSettings{}, pms, charger, billingTestClock()))
 			logs := warnLogs(t)
 			ctx := postgres.WithLivemode(context.Background(), true)
-			if _, runErrs := engine.CollectQueuedInvoices(ctx, 50, nil); len(runErrs) != 0 {
+			if _, runErrs := engine.CollectQueuedInvoices(ctx, 50); len(runErrs) != 0 {
 				t.Fatalf("errors = %v, want none: a refused claim is quiet", runErrs)
 			}
 			engine.CollectInvoice(ctx, "t1", "inv_1", nil) // the finalize-time collect, the race's other side

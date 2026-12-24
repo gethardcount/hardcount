@@ -15,7 +15,6 @@ func TestServerFromEnv(t *testing.T) {
 	}{
 		{"HARDCOUNT_ENCRYPTION_KEY", " key ", "key", func(s Server) string { return s.EncryptionKey }},
 		{"DASHBOARD_BASE_URL", " https://app.example ", "https://app.example", func(s Server) string { return s.DashboardBaseURL }},
-		{"CUSTOMER_PORTAL_URL", " https://portal.example ", "https://portal.example", func(s Server) string { return s.CustomerPortalURL }},
 		{"HOSTED_INVOICE_BASE_URL", " https://pay.example ", "https://pay.example", func(s Server) string { return s.HostedInvoiceBaseURL }},
 		{"HARDCOUNT_API_BASE_URL", " https://api.example ", "https://api.example", func(s Server) string { return s.APIBaseURL }},
 		{"TRUST_PROXY", " 10.0.0.0/8 ", "10.0.0.0/8", func(s Server) string { return s.TrustProxy }},

@@ -92,7 +92,7 @@ func (d *Dispatcher) Start(ctx context.Context) {
 		"interval", d.cfg.Interval.String(),
 		"batch_size", d.cfg.BatchSize,
 	)
-	scheduler.Run(ctx, leader.RoleEmailOutbox, d.cfg.Interval, d.gate, d.tick, nil)
+	scheduler.Run(ctx, leader.RoleEmailOutbox, d.cfg.Interval, d.gate, d.tick)
 }
 
 // tick drains one batch. Errors are logged and swallowed — the next tick will

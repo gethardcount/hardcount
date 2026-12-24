@@ -193,11 +193,8 @@ func upReport(ctx context.Context, dsn string, fsys fs.FS) (UpSummary, error) {
 	}
 	// Decide before the provider runs, because goose creates
 	// goose_db_version first thing.
-	switch decide(st) {
-	case actRefuse:
+	if decide(st) == actRefuse {
 		return UpSummary{}, noRecordError(st.gooseVersion())
-	case actRefuseVelox:
-		return UpSummary{}, ErrVeloxDatabase
 	}
 	p, err := newProvider(db, fsys, true)
 	if err != nil {

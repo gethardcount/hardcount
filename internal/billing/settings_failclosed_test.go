@@ -70,7 +70,7 @@ func TestRunCycle_EverySettingsReadFailsClosed(t *testing.T) {
 	failEachSettingsRead(t, func(s *flakySettings) (int, error) {
 		engine, subs, _, _, invoices := setupEngine()
 		engine.settings = s
-		_, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+		_, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 		if len(runErrs) > 0 {
 			if subs.cycleUpdated["sub_1"] {
 				t.Errorf("read %d failed but the billing period advanced", s.failOn)
@@ -87,7 +87,7 @@ func TestRunCycle_HonorsDueOnReceipt(t *testing.T) {
 	ts.NetPaymentTerms = 0
 	engine.settings = &flakySettings{ts: ts}
 
-	if _, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(runErrs) > 0 {
+	if _, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50); len(runErrs) > 0 {
 		t.Fatalf("RunCycle: %v", runErrs)
 	}
 	if len(invoices.invoices) != 1 {
@@ -150,7 +150,7 @@ func TestRunCycle_UnloadableTimezoneFailsClosed(t *testing.T) {
 	ts.Timezone = "Mars/Olympus_Mons"
 	engine.settings = &flakySettings{ts: ts}
 
-	if _, runErrs := engine.RunCycle(context.Background(), 50, nil); len(runErrs) == 0 {
+	if _, runErrs := engine.RunCycle(context.Background(), 50); len(runErrs) == 0 {
 		t.Fatal("RunCycle succeeded with an unloadable timezone; it must fail, not fall back to UTC")
 	}
 	if len(invoices.invoices) != 0 || subs.cycleUpdated["sub_1"] {
@@ -172,7 +172,7 @@ func TestRunCycle_NoInvoiceAdvanceSettingsUnreadableFailsClosed(t *testing.T) {
 	clean := &flakySettings{ts: defaultTermsSettings()}
 	engine, subs, invoices := setup(clean)
 	ctx := postgres.WithLivemode(context.Background(), true)
-	if _, runErrs := engine.RunCycle(ctx, 50, nil); len(runErrs) != 0 || !subs.cycleUpdated["sub_1"] || len(invoices.invoices) != 0 {
+	if _, runErrs := engine.RunCycle(ctx, 50); len(runErrs) != 0 || !subs.cycleUpdated["sub_1"] || len(invoices.invoices) != 0 {
 		t.Fatalf("clean run: errs=%v advanced=%v invoices=%d, want no error, an advance and no invoice", runErrs, subs.cycleUpdated["sub_1"], len(invoices.invoices))
 	}
 	if clean.calls == 0 {
@@ -180,7 +180,7 @@ func TestRunCycle_NoInvoiceAdvanceSettingsUnreadableFailsClosed(t *testing.T) {
 	}
 	for k := 1; k <= clean.calls; k++ {
 		engine, subs, invoices := setup(&flakySettings{ts: defaultTermsSettings(), failOn: k})
-		if _, runErrs := engine.RunCycle(ctx, 50, nil); len(runErrs) == 0 {
+		if _, runErrs := engine.RunCycle(ctx, 50); len(runErrs) == 0 {
 			t.Errorf("settings read %d of %d failed but the close succeeded", k, clean.calls)
 		}
 		if subs.cycleUpdated["sub_1"] || len(invoices.invoices) != 0 {

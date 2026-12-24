@@ -37,19 +37,15 @@ type WorkFunc func(ctx context.Context)
 
 // Run drives a leader-gated tick loop for role until ctx is cancelled.
 //
-// Each poll, every min(interval, leader.MaxPoll), does two things:
-//   - onPoll fires if it is not nil. The billing loop uses it to stamp this
-//     replica's liveness for /health/ready. Followers stamp too, which is
-//     the current contract.
-//   - gate.Lead tries to take one tick of the role. If the role is not due,
-//     is held elsewhere, or is paused, nothing happens. If this replica
-//     leads, workFn runs on the led ctx.
+// Each poll, every min(interval, leader.MaxPoll), gate.Lead tries to take one
+// tick of the role. If the role is not due, is held elsewhere, or is paused,
+// nothing happens. If this replica leads, workFn runs on the led ctx.
 //
 // A panic in workFn unwinds through the gate, which releases the lease as
 // not completed, so the stall gauge ages. Run then recovers the panic and
 // logs it at error level with the stack. A gate error is logged at error
 // level once per poll, with no rate limiter.
-func Run(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc, onPoll func()) {
+func Run(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) {
 	if gate == nil {
 		slog.Error("scheduler: no leader gate wired — refusing to run an ungated singleton loop", "role", role)
 		return
@@ -72,9 +68,6 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 			slog.Info("scheduler stopped", "worker", role)
 			return
 		case <-ticker.C:
-			if onPoll != nil {
-				onPoll()
-			}
 			start := time.Now()
 			led, err := leadOneTick(ctx, role, interval, gate, workFn)
 			if err != nil {

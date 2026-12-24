@@ -172,9 +172,8 @@ write_env() {
     # plain HTTP. From another machine, use an SSH tunnel (docs/quick-start.md).
     echo "NGINX_HTTP_PORT=127.0.0.1:${PORT_DEFAULT}"
     # Where Stripe returns a customer: after they save a card from a setup
-    # link, and after they pay on the hosted invoice page. Neither has a
-    # default, so without them those pages refuse.
-    echo "CUSTOMER_PORTAL_URL=http://localhost:${PORT_DEFAULT}"
+    # link, and after they pay on the hosted invoice page. It has no
+    # default, so without it those pages refuse.
     echo "HOSTED_INVOICE_BASE_URL=http://localhost:${PORT_DEFAULT}"
     if [ "$build" = no ]; then
       echo "HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:${HARDCOUNT_VERSION}"

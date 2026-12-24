@@ -43,7 +43,6 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -96,7 +95,7 @@ func main() {
 	}
 	defer func() { _ = pool.Close() }()
 
-	db := postgres.NewDB(pool, 30*time.Second)
+	db := postgres.NewDB(pool)
 
 	// BENCH_LIVEMODE selects the mode the benchmark ingests in, and the
 	// default is live, as in production. The bench database is throwaway, so

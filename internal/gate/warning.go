@@ -82,7 +82,7 @@ func NewWarner(store *PostgresStore, figures Figures, balances BalanceLowData, o
 
 // Start runs the job under gate's leases until ctx ends.
 func (w *Warner) Start(ctx context.Context, gate leader.Gate) {
-	scheduler.Run(ctx, leader.RoleCreditWarning, warnEvery, gate, w.Run, nil)
+	scheduler.Run(ctx, leader.RoleCreditWarning, warnEvery, gate, w.Run)
 }
 
 // Run runs the job once, for live mode and then test mode. ctx must carry the

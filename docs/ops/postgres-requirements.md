@@ -85,7 +85,7 @@ ALTER ROLE hardcount_app SET statement_timeout = '30s';
 **You see:** `ALTER ROLE` twice. They apply to new connections, so restart Hardcount afterwards.
 
 - **`idle_in_transaction_session_timeout` is required.** Closing a billing period locks the subscription's row until the invoice is saved. If a Hardcount process freezes in the middle (a paused VM, for example), that lock blocks every other change to the subscription. This timeout ends such a frozen session. The Compose stack sets it when it creates a new data volume. Hardcount itself does not set it, and warns at start-up when it is not set: the log line `the app database role has no idle-transaction timeout` means it is `0` for the limited user. Hardcount still starts.
-- **`statement_timeout` is optional.** Hardcount sets no time limit on most queries. `DB_QUERY_TIMEOUT_MS` (default 5 seconds) covers only one account lookup. Set this if you want a hard limit on every query.
+- **`statement_timeout` is optional.** Hardcount sets no time limit on a single query. Set this if you want a hard limit on every query.
 
 To check, connect as `hardcount_app` and run `SHOW idle_in_transaction_session_timeout;`. On the Compose stack, from `deploy/compose`:
 
@@ -126,9 +126,8 @@ With RDS Proxy, size it for the number of copies × `DB_MAX_OPEN_CONNS` connecti
 | Setting | Default | When to change it |
 |---|---|---|
 | `DB_MAX_OPEN_CONNS` | 20 | Raise it if requests wait for a connection and Postgres has room (`max_connections` is often 100 to 200). They wait when the metric `go_sql_wait_count_total{db_name="app"}` keeps rising ([alert](runbook/monitoring.md#warn-slack-or-email-not-page)) |
-| `DB_MAX_IDLE_CONNS` | 5 | Raise it to match `DB_MAX_OPEN_CONNS` for spiky traffic |
-| `DB_CONN_MAX_LIFETIME_MIN` | 30 | Lower it to 5 to 10 behind a pooler with a short `server_lifetime` |
-| `DB_CONN_MAX_IDLE_TIME_SEC` | 120 | Lower it where connections are scarce |
+
+The rest is fixed: each pool keeps up to 5 idle connections, for 2 minutes, and replaces a connection after 5 minutes, which suits a pooler with a short `server_lifetime`.
 
 The default 20 connections carried 1,200 requests a second for one account in the benchmark ([sustained throughput](../benchmarks/sustained-throughput.md)). An earlier run with 60 connections was slower. In that run, one locked row was the limit, and that problem is now fixed (#818). So that run shows only that more connections did not help with that one bottleneck. Raise it only if requests wait for a connection. Above about 100 connections per copy, put PgBouncer or RDS Proxy in front.
 

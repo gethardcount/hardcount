@@ -70,7 +70,7 @@ func TestCollectQueuedInvoices_CardDeclineDoesNotEscalate(t *testing.T) {
 
 	engine := wireBaseTax(NewEngine(subs, &mockUsage{}, pricing, inv, nil, &mockSettings{}, pms, charger, billingTestClock()))
 
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if charged != 0 {
 		t.Errorf("charged: got %d, want 0 (card declined)", charged)
 	}
@@ -152,7 +152,7 @@ func TestBillSubscription_LoopsUntilCaughtUp(t *testing.T) {
 	clk := clock.NewFake(time.Date(2026, 9, 1, 0, 0, 1, 0, time.UTC))
 	engine := wireBaseTax(NewEngine(subs, callsUsage(1000), callsPricing(), invoices, nil, &mockSettings{}, nil, nil, clk))
 
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
+	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50); len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
 
@@ -931,7 +931,7 @@ func TestBillOnePeriod_UniqueViolationFailsAndDoesNotAdvance(t *testing.T) {
 			engine, subs, _, _, invoices := setupEngine()
 			invoices.createErr = errs.AlreadyExists("invoice", "taken").WithCode(code)
 
-			_, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+			_, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 			if len(runErrs) != 1 || errs.Code(runErrs[0]) != code {
 				t.Fatalf("RunCycle errors = %v, want one with code %s", runErrs, code)
 			}
@@ -949,7 +949,7 @@ func TestRunCycle_GeneratesInvoice(t *testing.T) {
 	engine, subs, _, _, invoices := setupEngine()
 	ctx := postgres.WithLivemode(context.Background(), true)
 
-	count, errs := engine.RunCycle(ctx, 50, nil)
+	count, errs := engine.RunCycle(ctx, 50)
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -1069,7 +1069,7 @@ func TestRunCycle_NoDueSubscriptions(t *testing.T) {
 	s.CurrentBillingPeriodEnd = &future
 	subs.subs["sub_1"] = s
 
-	count, errs := engine.RunCycle(context.Background(), 50, nil)
+	count, errs := engine.RunCycle(context.Background(), 50)
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -1081,7 +1081,7 @@ func TestRunCycle_NoDueSubscriptions(t *testing.T) {
 func TestRunCycle_LineItemDetails(t *testing.T) {
 	engine, _, _, _, invoices := setupEngine()
 
-	engine.RunCycle(context.Background(), 50, nil)
+	engine.RunCycle(context.Background(), 50)
 
 	// Find usage line items
 	for _, item := range invoices.lineItems {
@@ -1120,7 +1120,7 @@ func TestRunCycle_PriceReadError_Aborts(t *testing.T) {
 	engine, _, _, pricing, invoices := setupEngine()
 	pricing.pricesErr = fmt.Errorf("connection reset by peer")
 
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) == 0 {
 		t.Fatal("close succeeded despite a failed price read; want abort")
 	}
@@ -1129,7 +1129,7 @@ func TestRunCycle_PriceReadError_Aborts(t *testing.T) {
 	}
 
 	pricing.pricesErr = nil
-	count, errs = engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+	count, errs = engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) > 0 {
 		t.Fatalf("healed close errors: %v", errs)
 	}
@@ -1200,7 +1200,7 @@ func TestRunCycle_UnitAmountRoundsBankers(t *testing.T) {
 	invoices := &mockInvoices{}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(errs) > 0 {
+	if _, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50); len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
 	if len(invoices.invoices) != 1 {
@@ -1275,7 +1275,7 @@ func TestRunCycle_OneSubFailsOthersContinue(t *testing.T) {
 	usage := &mockUsage{totals: map[string]int64{"mtr_calls": 100, "mtr_missing": 100}}
 	engine := wireBaseTax(NewEngine(subs, usage, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	count, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+	count, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 
 	if count != 1 {
 		t.Errorf("got %d invoices, want 1 (only sub_ok should succeed)", count)
@@ -1310,7 +1310,7 @@ func TestRunCycle_UsageInvoiceCarriesNoTax(t *testing.T) {
 	engine.settings = &manualTaxSettings{}
 	engine.SetTaxProviderResolver(stubResolver(&stubProvider{err: fmt.Errorf("the provider must not be asked")}))
 
-	if _, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil); len(runErrs) > 0 {
+	if _, runErrs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50); len(runErrs) > 0 {
 		t.Fatalf("RunCycle: %v", runErrs)
 	}
 	if len(invoices.invoices) != 1 {
@@ -1356,7 +1356,7 @@ func TestRunCycle_SkipEmptyCycleInvoice_NoChargeAttempt(t *testing.T) {
 	invoices := &mockInvoices{}
 	engine := wireBaseTax(NewEngine(subs, &mockUsage{totals: map[string]int64{}}, pricing, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
 
-	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) > 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}

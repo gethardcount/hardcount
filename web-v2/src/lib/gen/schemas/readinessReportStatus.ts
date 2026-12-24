@@ -14,8 +14,7 @@
 
 /**
  * `ok` when every check passed. `degraded` when the database
- * cannot be reached (503) or the billing scheduler is late (still
- * 200). `draining` while the server shuts down (503).
+ * cannot be reached (503). `draining` while the server shuts down (503).
  */
 export type ReadinessReportStatus = typeof ReadinessReportStatus[keyof typeof ReadinessReportStatus];
 

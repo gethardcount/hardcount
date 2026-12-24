@@ -85,7 +85,7 @@ A release is a tested version with a number, such as `v0.15.0`. Production runs 
      'until curl -fsS http://localhost:8080/health/ready; do sleep 2; done'
    ```
 
-   **You see:** perhaps a few `curl: (22) The requested URL returned error: 502` lines, then `{"checks":{"api":"ok","database":"ok","scheduler":"..."},"status":"ok"}`. If the command ends with no `"status":"ok"`, see the fixes linked below.
+   **You see:** perhaps a few `curl: (22) The requested URL returned error: 502` lines, then `{"checks":{"api":"ok","database":"ok"},"status":"ok"}`. If the command ends with no `"status":"ok"`, see the fixes linked below.
 
 If a step fails, [If something goes wrong](../deploy/compose/README.md#if-something-goes-wrong) lists the common start-up errors and their fixes.
 
@@ -155,13 +155,12 @@ To switch them on:
 
 Emails and Stripe send people to pages in Hardcount: your customers to the invoice page and the page to add a card, and your team to the password-reset page. Hardcount needs your address to build those links. It never guesses the address from a request.
 
-1. Add three lines to `.env`. With this setup the dashboard and the customer pages share one address.
+1. Add two lines to `.env`. With this setup the dashboard and the customer pages share one address.
 
    ```bash
    cat >> .env <<'EOF'
    HOSTED_INVOICE_BASE_URL=https://billing.example.com
    DASHBOARD_BASE_URL=https://billing.example.com
-   CUSTOMER_PORTAL_URL=https://billing.example.com
    EOF
    docker compose up -d
    ```
@@ -172,10 +171,10 @@ Emails and Stripe send people to pages in Hardcount: your customers to the invoi
 
    ```bash
    docker compose logs hardcount-api \
-     | grep -E "(HOSTED_INVOICE_BASE_URL|DASHBOARD_BASE_URL|CUSTOMER_PORTAL_URL) NOT SET"
+     | grep -E "(HOSTED_INVOICE_BASE_URL|DASHBOARD_BASE_URL) NOT SET"
    ```
 
-   **You see:** nothing. Each of these three settings that is still missing logs a warning that starts with its name and `NOT SET`. Without `CUSTOMER_PORTAL_URL`, for example, a setup link from the customer's page is refused.
+   **You see:** nothing. Each of these two settings that is still missing logs a warning that starts with its name and `NOT SET`. Without `HOSTED_INVOICE_BASE_URL`, for example, a setup link from the customer's page is refused.
 
 ### Other start-up warnings
 

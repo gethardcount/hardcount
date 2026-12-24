@@ -61,10 +61,10 @@ func TestRestoreBegin_AnchorPauseAndClear(t *testing.T) {
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, holder_id, acquired_at, heartbeat_at, expires_at, last_tick_ended_at)
 		VALUES ('billing', 1, 'copy-1', $1, $2, $3, $4)`, base.Add(-time.Minute), base.Add(-2*time.Second), base.Add(8*time.Second), base.Add(-time.Hour))
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, last_tick_ended_at) VALUES ('email_outbox', 1, $1)`, base.Add(-30*time.Second))
-	tenantID := testutil.CreateTestTenant(t, postgres.NewDB(admin, 5*time.Second), "restore-begin")
+	tenantID := testutil.CreateTestTenant(t, postgres.NewDB(admin), "restore-begin")
 	insertWebhookEvent(t, admin, tenantID, "evt_old", base.Add(-10*time.Minute))
 
-	owner := postgres.NewDB(admin, 5*time.Second)
+	owner := postgres.NewDB(admin)
 	m, err := markRestored(ctx, owner, "hardcount restore begin", false)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestRestoreBegin_PausesDunningInABackupFromBefore00278(t *testing.T) {
 	})
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1), ('dunning', 1)`)
 
-	if _, err := markRestored(context.Background(), postgres.NewDB(admin, 5*time.Second), "hardcount restore begin", false); err != nil {
+	if _, err := markRestored(context.Background(), postgres.NewDB(admin), "hardcount restore begin", false); err != nil {
 		t.Fatal(err)
 	}
 	if by := pausedBy(t, admin, "dunning"); by != "restore" {
@@ -136,7 +136,7 @@ func TestRestoreBegin_RefusesADatabaseACopyRunsOn(t *testing.T) {
 	ctx := context.Background()
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token, last_tick_ended_at) VALUES ('webhook_outbox', 1, now() - interval '3 seconds')`)
 	mustExec(t, admin, `INSERT INTO leader_leases (role, holder_token) VALUES ('billing', 1)`)
-	owner := postgres.NewDB(admin, 5*time.Second)
+	owner := postgres.NewDB(admin)
 
 	if _, err := markRestored(ctx, owner, "hardcount restore begin", false); !errors.Is(err, errDatabaseServed) {
 		t.Fatalf("begin on a database a copy runs on: %v, want errDatabaseServed", err)

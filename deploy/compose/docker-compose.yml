@@ -123,11 +123,6 @@ services:
       APP_DATABASE_URL: postgres://hardcount_app:${HARDCOUNT_APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-hardcount}?sslmode=disable
       # Pool tuning (defaults from internal/config/config.go)
       DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-20}
-      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-5}
-      DB_CONN_MAX_LIFETIME_MIN: ${DB_CONN_MAX_LIFETIME_MIN:-30}
-      DB_CONN_MAX_IDLE_TIME_SEC: ${DB_CONN_MAX_IDLE_TIME_SEC:-120}
-      DB_PING_TIMEOUT_SEC: ${DB_PING_TIMEOUT_SEC:-5}
-      DB_QUERY_TIMEOUT_MS: ${DB_QUERY_TIMEOUT_MS:-5000}
       # Encryption-at-rest (mandatory in production — refuses to start without it)
       HARDCOUNT_ENCRYPTION_KEY: ${HARDCOUNT_ENCRYPTION_KEY}
       # Bootstrap token for POST /v1/bootstrap (min 16 chars outside local)
@@ -160,7 +155,6 @@ services:
       SMTP_FROM: ${SMTP_FROM:-billing@example.com}
       # Optional — public URLs the engine renders into invoice emails / portal redirects
       HOSTED_INVOICE_BASE_URL: ${HOSTED_INVOICE_BASE_URL:-}
-      CUSTOMER_PORTAL_URL: ${CUSTOMER_PORTAL_URL:-}
       # Optional — public API origin for shareable cost-dashboard links
       HARDCOUNT_API_BASE_URL: ${HARDCOUNT_API_BASE_URL:-}
       # Optional — dashboard origin for password-reset email links

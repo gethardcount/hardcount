@@ -243,7 +243,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	fakeClk := clock.NewFake(periodEnd.Add(time.Nanosecond))
 	engine := newRealEngine(db, fakeClk)
 
-	count, errs := engine.RunCycle(ctx, 50, nil)
+	count, errs := engine.RunCycle(ctx, 50)
 	if len(errs) > 0 {
 		t.Fatalf("billing cycle errors: %v", errs)
 	}

@@ -6,6 +6,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // registerQueueDepthGauges exports the queue-depth gauges that the shipped
@@ -17,14 +19,22 @@ import (
 // healthy.
 func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Duration, count func(query string) (float64, error)) {
 	auto := promauto.With(reg)
-	gauge := func(name, help, query string) {
-		auto.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, func() float64 {
+	register := func(name, help, query string, labels prometheus.Labels) {
+		auto.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help, ConstLabels: labels}, func() float64 {
 			n, err := count(query)
 			if err != nil {
 				return -1
 			}
 			return n
 		})
+	}
+	gauge := func(name, help, query string) { register(name, help, query, nil) }
+	// byMode registers one gauge for live and one for test. query ends with a
+	// condition on the livemode column, %t: the scrape's bypass transaction
+	// sets no app.livemode, so each query names the mode.
+	byMode := func(name, help, query string) {
+		register(name, help, fmt.Sprintf(query, true), prometheus.Labels{"mode": "live"})
+		register(name, help, fmt.Sprintf(query, false), prometheus.Labels{"mode": "test"})
 	}
 	// Billing backlog (ADR-006, amendment P27). The scheduler drains every due
 	// subscription in one tick, so on a busy day a tick can run for hours. On
@@ -45,85 +55,34 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 	// end of the grace. Otherwise every period end would show as backlog for
 	// the length of the grace. The age alert (2x the billing interval) would
 	// then fire on a healthy install with a long grace.
-	//
-	// billingFailing is a hand copy of domain.SubscriptionBillingFailingSQL, as
-	// duePredicate is of the scan's, because this package imports no domain
-	// package. TestBillingGauges_DueAndFailingPartition pins the two copies to
-	// each other on real rows.
-	const billingFailing = `status = 'active'
-		AND billing_failed_for IS NOT NULL
-		AND billing_failed_for IS NOT DISTINCT FROM current_billing_period_end`
+	failing := domain.SubscriptionBillingFailingSQL("s")
 	dueHelp := "Subscriptions due for billing now whose billing is not failing. A subscription is due once INVOICE_GRACE_PERIOD has passed after its period end. Spikes on busy billing days and falls as the scheduler drains it. Subscriptions with a saved billing failure are in hardcount_billing_failing_subscriptions. -1 = metric query failed."
 	ageHelp := "Seconds since the oldest due subscription whose billing is not failing became due (its period end plus INVOICE_GRACE_PERIOD); 0 when there is none. Alert when it exceeds 2x the billing interval: billing is behind, or a subscription's attempts are interrupted or hit connection errors on every tick. -1 = metric query failed."
 	// dueBy is now() less the grace, in whole microseconds (Postgres's
 	// timestamp resolution).
 	dueBy := fmt.Sprintf("(now() - interval '%d microseconds')", invoiceGrace.Microseconds())
-	duePredicate := `status = 'active' AND livemode = %t
-		AND current_billing_period_end <= ` + dueBy + `
-		AND NOT (` + billingFailing + `)`
-	for _, m := range []struct {
-		label string
-		live  bool
-	}{{"live", true}, {"test", false}} {
-		pred := fmt.Sprintf(duePredicate, m.live)
-		for _, g := range []struct{ name, help, query string }{
-			{"hardcount_billing_due_subscriptions", dueHelp, `SELECT COUNT(*) FROM subscriptions WHERE ` + pred},
-			{"hardcount_billing_oldest_due_age_seconds", ageHelp, `SELECT COALESCE(EXTRACT(EPOCH FROM ` + dueBy + ` - MIN(current_billing_period_end)), 0)
-				FROM subscriptions WHERE ` + pred},
-		} {
-			q := g.query
-			auto.NewGaugeFunc(prometheus.GaugeOpts{Name: g.name, Help: g.help, ConstLabels: prometheus.Labels{"mode": m.label}}, func() float64 {
-				n, err := count(q)
-				if err != nil {
-					return -1
-				}
-				return n
-			})
-		}
-	}
+	due := ` FROM subscriptions s WHERE s.status = 'active' AND s.current_billing_period_end <= ` + dueBy + `
+		AND NOT (` + failing + `) AND s.livemode = %t`
+	byMode("hardcount_billing_due_subscriptions", dueHelp, `SELECT COUNT(*)`+due)
+	byMode("hardcount_billing_oldest_due_age_seconds", ageHelp,
+		`SELECT COALESCE(EXTRACT(EPOCH FROM `+dueBy+` - MIN(s.current_billing_period_end)), 0)`+due)
 	// Subscriptions whose billing is failing (ADR-119). Every billing run tries
 	// them again. It is a cluster fact, so every replica computes it from the
-	// database on each scrape. The livemode literal is explicit, because the
-	// scrape's bypass transaction sets no app.livemode.
-	failingHelp := "Subscriptions with a saved billing failure on the work they have due. Each billing run tries them again, and their invoice is not issued until one succeeds. Alert when it stays above 0. -1 = metric query failed."
-	for _, m := range []struct {
-		label string
-		live  bool
-	}{{"live", true}, {"test", false}} {
-		q := fmt.Sprintf(`SELECT COUNT(*) FROM subscriptions WHERE %s AND livemode = %t`, billingFailing, m.live)
-		auto.NewGaugeFunc(prometheus.GaugeOpts{Name: "hardcount_billing_failing_subscriptions", Help: failingHelp, ConstLabels: prometheus.Labels{"mode": m.label}}, func() float64 {
-			n, err := count(q)
-			if err != nil {
-				return -1
-			}
-			return n
-		})
-	}
+	// database on each scrape.
+	byMode("hardcount_billing_failing_subscriptions",
+		"Subscriptions with a saved billing failure on the work they have due. Each billing run tries them again, and their invoice is not issued until one succeeds. Alert when it stays above 0. -1 = metric query failed.",
+		`SELECT COUNT(*) FROM subscriptions s WHERE `+failing+` AND s.livemode = %t`)
 	// Auto-charge queue depth. The predicate is ListAutoChargePending's, so
 	// this counts exactly what the sweep visits each tick. Invoices with no
 	// card stay queued on purpose, to be charged when a card is attached
 	// (charge-on-attach), so a steady baseline is normal. Under an ADR-116
 	// amendment, a sustained count above 5,000 is the trigger to park them
 	// instead.
-	for _, m := range []struct {
-		label string
-		live  bool
-	}{{"live", true}, {"test", false}} {
-		q := fmt.Sprintf(`SELECT COUNT(*) FROM invoices i
+	byMode("hardcount_auto_charge_queued_invoices",
+		"Invoices the auto-charge sweep visits each tick, including usage invoices waiting for credit and card-less ones waiting for a payment method. Sustained > 5000 is the ADR-116 amendment trigger. For charges that keep failing, watch hardcount_auto_charge_retries_total{result=\"failed\"}. -1 = metric query failed.",
+		`SELECT COUNT(*) FROM invoices i
 			WHERE i.auto_charge_pending AND i.payment_status = 'pending' AND i.status = 'finalized'
-			  AND i.livemode = %t`, m.live)
-		auto.NewGaugeFunc(prometheus.GaugeOpts{
-			Name:        "hardcount_auto_charge_queued_invoices",
-			Help:        "Invoices the auto-charge sweep visits each tick, including usage invoices waiting for credit and card-less ones waiting for a payment method. Sustained > 5000 is the ADR-116 amendment trigger. For charges that keep failing, watch hardcount_auto_charge_retries_total{result=\"failed\"}. -1 = metric query failed.",
-			ConstLabels: prometheus.Labels{"mode": m.label},
-		}, func() float64 {
-			n, err := count(q)
-			if err != nil {
-				return -1
-			}
-			return n
-		})
-	}
+			  AND i.livemode = %t`)
 	gauge("hardcount_email_outbox_pending",
 		"Emails waiting for the outbox dispatcher (status='pending'). -1 = metric query failed.",
 		`SELECT COUNT(*) FROM email_outbox WHERE status = 'pending'`)
@@ -133,39 +92,22 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 	// Outbox stall and relay signals, by mode; page on live. A pending count
 	// never pages a small install. An oldest-pending age would page for three
 	// days over one email on the backoff ramp. So the email stall is measured
-	// from when a row came due. The livemode literal is explicit, because the
-	// scrape's bypass transaction sets no app.livemode.
-	for _, m := range []struct {
-		label string
-		live  bool
-	}{{"live", true}, {"test", false}} {
-		for _, g := range []struct{ name, help, query string }{
-			{"hardcount_email_outbox_oldest_due_age_seconds",
-				"Seconds the longest-waiting due email has been due (next_attempt_at passed) without a dispatcher taking it; 0 when none is due. Emails waiting out a retry are not due. Grows when the email_outbox role is stalled, or when more emails come due than it sends (about 20-30 a minute on one replica). -1 = metric query failed.",
-				`SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(next_attempt_at)), 0) FROM email_outbox
-					WHERE status = 'pending' AND next_attempt_at <= now() AND livemode = %t`},
-			{"hardcount_email_outbox_failing_emails",
-				"Emails still pending after 3 or more tries and queued more than 30 minutes ago: their sends keep failing and they are retrying. Usually the SMTP relay refuses the sender or the credentials. Left alone they are dead-lettered after about 52 hours. -1 = metric query failed.",
-				`SELECT COUNT(*) FROM email_outbox
-					WHERE status = 'pending' AND attempts >= 3 AND created_at < now() - interval '30 minutes' AND livemode = %t`},
-			// Its rows are marked dispatched in the transaction that writes the
-			// event and its deliveries, before any POST, so a failing endpoint
-			// never keeps a row pending here.
-			{"hardcount_webhook_outbox_oldest_pending_age_seconds",
-				"Seconds since the oldest pending webhook outbox row was queued; 0 when none is pending. A row stays pending until its event and deliveries are written, so this grows when the webhook_outbox role is stalled or those writes keep failing. A failing endpoint does not show here. -1 = metric query failed.",
-				`SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(created_at)), 0) FROM webhook_outbox
-					WHERE status = 'pending' AND livemode = %t`},
-		} {
-			q := fmt.Sprintf(g.query, m.live)
-			auto.NewGaugeFunc(prometheus.GaugeOpts{Name: g.name, Help: g.help, ConstLabels: prometheus.Labels{"mode": m.label}}, func() float64 {
-				n, err := count(q)
-				if err != nil {
-					return -1
-				}
-				return n
-			})
-		}
-	}
+	// from when a row came due.
+	byMode("hardcount_email_outbox_oldest_due_age_seconds",
+		"Seconds the longest-waiting due email has been due (next_attempt_at passed) without a dispatcher taking it; 0 when none is due. Emails waiting out a retry are not due. Grows when the email_outbox role is stalled, or when more emails come due than it sends (about 20-30 a minute on one replica). -1 = metric query failed.",
+		`SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(next_attempt_at)), 0) FROM email_outbox
+					WHERE status = 'pending' AND next_attempt_at <= now() AND livemode = %t`)
+	byMode("hardcount_email_outbox_failing_emails",
+		"Emails still pending after 3 or more tries and queued more than 30 minutes ago: their sends keep failing and they are retrying. Usually the SMTP relay refuses the sender or the credentials. Left alone they are dead-lettered after about 52 hours. -1 = metric query failed.",
+		`SELECT COUNT(*) FROM email_outbox
+					WHERE status = 'pending' AND attempts >= 3 AND created_at < now() - interval '30 minutes' AND livemode = %t`)
+	// Its rows are marked dispatched in the transaction that writes the
+	// event and its deliveries, before any POST, so a failing endpoint
+	// never keeps a row pending here.
+	byMode("hardcount_webhook_outbox_oldest_pending_age_seconds",
+		"Seconds since the oldest pending webhook outbox row was queued; 0 when none is pending. A row stays pending until its event and deliveries are written, so this grows when the webhook_outbox role is stalled or those writes keep failing. A failing endpoint does not show here. -1 = metric query failed.",
+		`SELECT COALESCE(EXTRACT(EPOCH FROM now() - MIN(created_at)), 0) FROM webhook_outbox
+					WHERE status = 'pending' AND livemode = %t`)
 	gauge("hardcount_creditnote_pending_tax_reversals",
 		"Issued credit notes whose upstream tax reversal is owed against the invoice's recorded tax transaction (tax_reversal_pending), including notes waiting for their next try after a failed one. A note stays counted for an hour or more after a failed try; a count above zero for 24h is one the provider keeps refusing, or a steady stream of new ones: see the runbook page \"A credit note's tax reversal keeps failing\". A marked note whose invoice has no tax transaction yet waits on the invoice's tax commit and is not counted. -1 = metric query failed.",
 		`SELECT COUNT(*) FROM credit_notes cn WHERE cn.tax_reversal_pending AND cn.status = 'issued' AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = cn.invoice_id AND i.tenant_id = cn.tenant_id AND COALESCE(i.tax_transaction_id, '') <> '')`)

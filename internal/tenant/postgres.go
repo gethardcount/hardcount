@@ -19,9 +19,6 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 }
 
 func (s *PostgresStore) Get(ctx context.Context, id string) (domain.Tenant, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.db.QueryTimeout)
-	defer cancel()
-
 	var t domain.Tenant
 	err := s.db.Pool.QueryRowContext(ctx, `
 		SELECT id, name, status, created_at, updated_at
@@ -37,9 +34,6 @@ func (s *PostgresStore) Get(ctx context.Context, id string) (domain.Tenant, erro
 }
 
 func (s *PostgresStore) UpdateStatus(ctx context.Context, id string, status domain.TenantStatus) (domain.Tenant, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.db.QueryTimeout)
-	defer cancel()
-
 	var t domain.Tenant
 	err := s.db.Pool.QueryRowContext(ctx, `
 		UPDATE tenants SET status = $1, updated_at = $2

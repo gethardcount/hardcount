@@ -8,11 +8,11 @@ during an incident. Back to the [runbook index](index.md).
 | Endpoint | Purpose | Use for |
 |---|---|---|
 | `GET /health` | Liveness: the process is running | Kubernetes liveness probe |
-| `GET /health/ready` | Readiness: 503 when the database ping fails or the process is shutting down, else 200. The body also says how long ago this replica's billing loop last polled: whether the loop is alive here, not whether billing ran | Kubernetes readiness probe and load balancer health check |
+| `GET /health/ready` | Readiness: 503 when the database ping fails or the process is shutting down, else 200. It says nothing about the background jobs | Kubernetes readiness probe and load balancer health check |
 | `GET /metrics` | Prometheus scrape. Send `METRICS_TOKEN` as a bearer token. In production with no token set it answers 401 | Metrics-collection job |
 
-A loop that stopped polling shows `degraded` in the body but keeps the 200,
-so alert on the scheduler metrics below.
+To know that the jobs run, alert on
+`hardcount_leader_last_tick_age_seconds` below.
 
 When the database ping fails, the body says `database: error` and nothing
 more. The cause is in the application log, in the
@@ -32,7 +32,6 @@ alerting tier: what should page someone, and what is only informational.
 | `sum(hardcount_billing_failing_subscriptions{mode="live"})` | above a threshold you choose (suggested 20), or rising for 30m | One cause is failing many subscriptions, such as a bad deploy. See [Billing failing](billing-failing.md) |
 | `up{job="hardcount"}` | == 0 | Process down |
 | `/health/ready` answers 503 (your load balancer's or orchestrator's probe) | for 1m | The database ping failed on that replica, or it is shutting down. The cause is in the `readiness: database ping failed` log line |
-| `time() - hardcount_scheduler_last_run_timestamp_seconds` | > 2× the billing interval (1 hour, or 5 minutes with `APP_ENV=local`) | This replica's billing loop stopped polling. Every replica's loop polls, the leader's and the others', so this says the loop is alive here, not that billing ran: the next row says that. `/health/ready` shows it in its body but stays 200, so this alert is how you find out |
 | `hardcount_leader_last_tick_age_seconds{role}` | > max(3× the role's interval, 5 min) | No replica has finished a tick of this role (a role is a background job that one replica runs at a time). The 5-minute floor is for the roles that run every few seconds: a restart or a lease handover stops them for more than 3 intervals, and that is not a stall. **On a busy billing day this trips too**: if `hardcount_billing_due_subscriptions` is falling, the tick is draining; do not restart it. See [A background job is stuck](background-job-stuck.md) |
 | `increase(hardcount_leader_lease_lost_total[1h])` | > 0 | A tick lost its lease. Split by `reason`, and exclude `paused` (an operator action). What each reason means: [Lease-lost reasons](background-job-stuck.md#lease-lost-reasons) |
 | `hardcount_email_outbox_failing_emails{mode="live"}` | > 0 | See [Emails not going out](email-outbox-backed-up.md) |

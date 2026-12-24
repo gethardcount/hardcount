@@ -27,16 +27,10 @@ var configOwnedSettings = map[string]bool{
 	"INVOICE_GRACE_PERIOD":                 true,
 	"SHUTDOWN_DRAIN_DELAY":                 true,
 	"DB_MAX_OPEN_CONNS":                    true,
-	"DB_MAX_IDLE_CONNS":                    true,
-	"DB_CONN_MAX_LIFETIME_MIN":             true,
-	"DB_CONN_MAX_IDLE_TIME_SEC":            true,
-	"DB_PING_TIMEOUT_SEC":                  true,
-	"DB_QUERY_TIMEOUT_MS":                  true,
 	// The API server's settings (config.Server). HOSTED_INVOICE_BASE_URL is
 	// not here yet: internal/email/sender.go still reads it itself.
 	"HARDCOUNT_ENCRYPTION_KEY": true,
 	"DASHBOARD_BASE_URL":       true,
-	"CUSTOMER_PORTAL_URL":      true,
 	"HARDCOUNT_API_BASE_URL":   true,
 	"HARDCOUNT_COOKIE_DOMAIN":  true,
 	"TRUST_PROXY":              true,

@@ -732,67 +732,6 @@ func TestTablesWithoutRecordAreRefused(t *testing.T) {
 	}
 }
 
-// A database a build of Velox, Hardcount's old name, made: goose has
-// Velox's own baseline, 180, and a later file, and public.tenants gives
-// vlx_ ids. v0.9.0 installs fresh only, so status, the boot check, Up and
-// Down all refuse it as Velox's and change nothing. The setup changes only
-// what the check reads: goose's record and the tenants id default.
-// Mutation: drop the veloxSchema case from decide, or key it on row 259;
-// the database then gets the no-record refusal, which tells it to upgrade
-// to v0.11.0 first.
-func TestVeloxDatabaseIsRefused(t *testing.T) {
-	ctx := context.Background()
-	dsn, db := scratchDB(t, "hardcount_migrate_velox")
-	if err := up(ctx, dsn, migrationFiles()); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	if err := CheckSchemaReady(db); err != nil {
-		t.Fatalf("a Hardcount database must pass the boot check: %v", err)
-	}
-	replaceGooseRecord(t, db, 180, 181)
-	mustExec(t, db, `ALTER TABLE public.tenants ALTER COLUMN id SET DEFAULT ('vlx_ten_' || encode(gen_random_bytes(12), 'hex'))`)
-	before := fingerprint(t, db)
-
-	pool, err := openPool(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = pool.Close() }()
-	p, err := readPlan(ctx, pool, migrationFiles())
-	if err != nil {
-		t.Fatalf("readPlan: %v", err)
-	}
-	if p.State != PlanVelox || len(p.Pending) != 0 || len(p.Ahead) != 0 {
-		t.Errorf("status: state %q with %d pending, want %q and none", p.State, len(p.Pending), PlanVelox)
-	}
-	out := FormatPlan(p, "v0.9.1")
-	if !strings.Contains(out, "made by Velox, hardcount migrate will not run") || !strings.Contains(out, VeloxRunbookPath) {
-		t.Errorf("status output:\n%s", out)
-	}
-	if ready := CheckSchemaReady(db); !errors.Is(ready, ErrVeloxDatabase) {
-		t.Errorf("CheckSchemaReady: want ErrVeloxDatabase, got %v", ready)
-	}
-	err = up(ctx, dsn, migrationFiles())
-	if !errors.Is(err, ErrVeloxDatabase) {
-		t.Errorf("Up: want ErrVeloxDatabase, got %v", err)
-	} else {
-		for _, want := range []string{"made by Velox", "Nothing was changed", "install fresh", VeloxRunbookPath} {
-			if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
-				t.Errorf("Up's message lacks %q: %v", want, err)
-			}
-		}
-		if strings.Contains(err.Error(), "\n") {
-			t.Errorf("Up's message is not one line: %q", err)
-		}
-	}
-	if _, err := down(ctx, dsn, migrationFiles(), -1); !errors.Is(err, ErrVeloxDatabase) {
-		t.Errorf("Down: want ErrVeloxDatabase, got %v", err)
-	}
-	if after := fingerprint(t, db); after != before {
-		t.Errorf("a refused command changed the database:\nbefore %s\nafter  %s", before, after)
-	}
-}
-
 // Our own dev databases moved to goose and kept golang-migrate's
 // schema_migrations table. With goose at the baseline, that table is never
 // read, whatever it holds. Mutation: refuse a goose database that also has

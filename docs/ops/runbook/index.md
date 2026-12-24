@@ -13,7 +13,7 @@ Stripe troubleshooting is out of scope.
 
 | If you see | Open |
 |---|---|
-| The `scheduler` check in `/health/ready` starts with `degraded`, no invoices are being generated, or a background job looks stuck | [A background job is stuck](background-job-stuck.md) |
+| No invoices are being generated, or a background job looks stuck | [A background job is stuck](background-job-stuck.md) |
 | `hardcount_email_outbox_failing_emails` or `hardcount_email_outbox_oldest_due_age_seconds` firing, emails dead-lettered, or customers report missing invoice emails | [Emails not going out](email-outbox-backed-up.md) |
 | `hardcount_webhook_outbox_oldest_pending_age_seconds` firing, or `webhook_outbox` rows dead-lettered | [Webhook outbox backed up](webhook-outbox-backed-up.md) |
 | One customer's webhook endpoint keeps failing (`hardcount_webhook_deliveries_total{status="failed"}`) | [A webhook endpoint keeps failing](webhook-endpoint-failing.md) |
@@ -26,7 +26,6 @@ Stripe troubleshooting is out of scope.
 | Data is lost or the database server is gone, and you must restore a backup | [Restore Hardcount](../restore.md) |
 | `hardcount restore catch-up` says it would read Stripe events from more than 29 days ago | [Restore a backup older than 26 days](restore-old-backup.md) |
 | `hardcount restore catch-up` lists refunds it did not apply | [Refunds a restore's catch-up did not apply](restore-listed-refunds.md) |
-| `hardcount migrate` or the start-up stops with `this database was made by Velox` | [The database was made by Velox](migration-failed-midway.md#the-database-was-made-by-velox) |
 | An upgrade stops with `waited 5s for a table lock` | [A database upgrade stopped: table lock](migration-failed-midway.md#it-waited-5s-for-a-table-lock) |
 | `hardcount_stripe_key_unusable_total` rising, or "Stripe refused this tenant's API key" in the logs: charges paused until the key is fixed in Settings → Payments | [Health checks, alerts and logs](monitoring.md) |
 | An invoice notice reads "Customer must confirm payment" | [The customer's bank wants them to confirm a payment](customer-must-confirm-payment.md) |

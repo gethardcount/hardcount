@@ -161,7 +161,7 @@ func serve() {
 	appPool, closeAppPool := openAppPool(root, cfg, pool)
 	defer closeAppPool()
 
-	db := postgres.NewDB(appPool, cfg.DB.QueryTimeout)
+	db := postgres.NewDB(appPool)
 	registerMetrics(prometheus.DefaultRegisterer, appPool, db, cfg.InvoiceGracePeriod)
 
 	// Leader gate (ADR-114). Each singleton loop (billing, the two
@@ -220,11 +220,6 @@ func serve() {
 	scheduler.SetTopupWithdrawer(server.InvoiceSvc)
 	scheduler.SetUnpricedReporter(server.UnpricedReporter)
 	scheduler.SetGate(gate)
-
-	// Track scheduler runs so /health/ready can report a stalled scheduler in
-	// its body. It does not change the status code.
-	api.SetSchedulerInterval(billingInterval)
-	scheduler.SetOnRun(api.RecordSchedulerRun)
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%s", cfg.Port),
@@ -471,9 +466,8 @@ Commands:
   help                 Show this help
 
 Environment:
-  DATABASE_URL               PostgreSQL connection string — admin/migration role (or the
-                             split DB_HOST/DB_NAME/DB_USER/DB_PASSWORD shape; every setting is in
-                             docs/settings.md)
+  DATABASE_URL               PostgreSQL connection string — admin/migration role
+                             (every setting is in docs/settings.md)
   APP_DATABASE_URL           Runtime connection for the least-privilege hardcount_app role (RLS
                              enforced). Used verbatim; REQUIRED in staging/production. Local
                              dev derives hardcount_app:hardcount_app from DATABASE_URL when unset.

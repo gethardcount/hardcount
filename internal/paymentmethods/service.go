@@ -27,9 +27,8 @@ type StripeAPI interface {
 	// embedding Stripe Elements.
 	CreateSetupCheckoutSession(ctx context.Context, stripeCustomerID, successURL, cancelURL string, metadata map[string]string) (checkoutURL, sessionID string, err error)
 
-	// EnsureStripeCustomer returns the existing Stripe customer ID from
-	// customer_payment_setups, or creates one if absent and writes it back
-	// to the setup row. Needed because a customer might not have a Stripe
+	// EnsureStripeCustomer returns the customer's Stripe customer ID, or
+	// creates one if absent and saves it on the customer. Needed because a customer might not have a Stripe
 	// customer yet when they first land on the portal.
 	EnsureStripeCustomer(ctx context.Context, tenantID, customerID string) (string, error)
 
@@ -80,10 +79,10 @@ type MethodDetails struct {
 // queries customers + payment_methods directly. No more dual-write.
 
 type Service struct {
-	store         Store
-	stripe        StripeAPI
-	portalBaseURL string // SPA base URL; setup-session return URL is portalBaseURL + setupCompletePath when caller doesn't pass one
-	auditLogger   AuditWriter
+	store            Store
+	stripe           StripeAPI
+	customerPagesURL string // SPA base URL; setup-session return URL is customerPagesURL + setupCompletePath when caller doesn't pass one
+	auditLogger      AuditWriter
 }
 
 // setupCompletePath is the SPA route Stripe Checkout redirects to
@@ -108,12 +107,13 @@ func NewService(store Store, stripe StripeAPI, _ any) *Service {
 	return &Service{store: store, stripe: stripe}
 }
 
-// SetPortalBaseURL sets the dashboard address (CUSTOMER_PORTAL_URL) that a
+// SetCustomerPagesURL sets the address of the customer pages
+// (HOSTED_INVOICE_BASE_URL) that a
 // setup session returns the customer to when the caller passes no
 // return_url. Empty means there is no such page, so CreateSetupSession
 // refuses those calls.
-func (s *Service) SetPortalBaseURL(u string) {
-	s.portalBaseURL = strings.TrimSpace(u)
+func (s *Service) SetCustomerPagesURL(u string) {
+	s.customerPagesURL = strings.TrimSpace(u)
 }
 
 // SetAuditLogger wires the audit-log writer. Without it, paymentmethods
@@ -145,21 +145,21 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	if tenantID == "" || customerID == "" {
 		return "", "", errs.Required("tenant_id, customer_id")
 	}
-	// With no return_url and no CUSTOMER_PORTAL_URL, Stripe would have no
+	// With no return_url and no HOSTED_INVOICE_BASE_URL, Stripe would have no
 	// page to send the customer back to. Refuse before any Stripe call.
-	if returnURL == "" && s.portalBaseURL == "" {
-		return "", "", errs.ReturnAddressNotSet("CUSTOMER_PORTAL_URL")
+	if returnURL == "" && s.customerPagesURL == "" {
+		return "", "", errs.ReturnAddressNotSet("HOSTED_INVOICE_BASE_URL")
 	}
 	// A caller's own return_url is the caller's input: one Stripe cannot send
 	// a customer back to is refused here, before any Stripe call.
 	if returnURL != "" && !isFullURL(returnURL) {
 		return "", "", errs.Invalid("return_url", "must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added")
 	}
-	// The default return URL is the public success page on the dashboard
-	// address. The path must be a route the SPA has, or the customer lands
+	// The default return URL is the public success page on the customer
+	// pages' address. The path must be a route the SPA has, or the customer lands
 	// on a blank page after Stripe.
 	if returnURL == "" {
-		if returnURL, err = weblink.Build(s.portalBaseURL, nil, setupCompletePath); err != nil {
+		if returnURL, err = weblink.Build(s.customerPagesURL, nil, setupCompletePath); err != nil {
 			return "", "", err
 		}
 	}
@@ -232,14 +232,14 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 }
 
 // isFullURL reports whether s is an absolute http or https URL with a host,
-// the rule start-up applies to CUSTOMER_PORTAL_URL.
+// the rule start-up applies to HOSTED_INVOICE_BASE_URL.
 func isFullURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
-// SetDefault flips is_default atomically in payment_methods AND refreshes
-// the customer_payment_setups summary row so billing sees the new card.
+// SetDefault flips is_default atomically in payment_methods, which billing
+// reads.
 func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error) {
 	pm, err := s.store.SetDefault(ctx, tenantID, customerID, pmID)
 	if err != nil {

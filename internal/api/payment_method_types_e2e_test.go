@@ -187,7 +187,6 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 func TestE2E_CheckoutOffersNoLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.no-link.test")
-	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.no-link.test")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
 

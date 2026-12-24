@@ -19,7 +19,6 @@ type Server struct {
 
 	// Hardcount's own public addresses (publicAddressSettings).
 	DashboardBaseURL     string // DASHBOARD_BASE_URL
-	CustomerPortalURL    string // CUSTOMER_PORTAL_URL
 	HostedInvoiceBaseURL string // HOSTED_INVOICE_BASE_URL
 	APIBaseURL           string // HARDCOUNT_API_BASE_URL
 
@@ -49,7 +48,6 @@ func ServerFromEnv() Server {
 	return Server{
 		EncryptionKey:        trimmed("HARDCOUNT_ENCRYPTION_KEY"),
 		DashboardBaseURL:     trimmed("DASHBOARD_BASE_URL"),
-		CustomerPortalURL:    trimmed("CUSTOMER_PORTAL_URL"),
 		HostedInvoiceBaseURL: trimmed("HOSTED_INVOICE_BASE_URL"),
 		APIBaseURL:           trimmed("HARDCOUNT_API_BASE_URL"),
 		CookieDomain:         trimmed("HARDCOUNT_COOKIE_DOMAIN"),
@@ -127,7 +125,6 @@ func (s Server) checkPublicAddresses() error {
 func (s Server) publicAddresses() map[string]string {
 	return map[string]string{
 		"DASHBOARD_BASE_URL":      s.DashboardBaseURL,
-		"CUSTOMER_PORTAL_URL":     s.CustomerPortalURL,
 		"HOSTED_INVOICE_BASE_URL": s.HostedInvoiceBaseURL,
 		"HARDCOUNT_API_BASE_URL":  s.APIBaseURL,
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	vtestutil "github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -112,10 +111,6 @@ func gaugeValue(t *testing.T, name string, labels map[string]string) float64 {
 // the saved ones. Rows that only look like failures (a record for
 // another due instant, a record on a canceled row) count as what they really
 // are.
-//
-// The gauge predicate is a hand copy of domain.SubscriptionBillingFailingSQL.
-// The last assertion pins the copy to the original on these rows; drift in
-// either (say, dropping the due-instant key from one) breaks it.
 func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	db := vtestutil.SetupTestDB(t)
 	registerGauges(db)
@@ -184,16 +179,6 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 	// grace is 47h.
 	if age := gaugeValue(t, "hardcount_billing_oldest_due_age_seconds", test); age < 47*3600-300 || age > 47*3600+300 {
 		t.Errorf("oldest due age = %vs, want about 47h (48h since the due instant, less the 1h grace)", age)
-	}
-
-	// The hand copy agrees with the domain predicate.
-	var byDomain float64
-	if err := vtestutil.AdminPool(t).QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM subscriptions s WHERE `+domain.SubscriptionBillingFailingSQL("s")+` AND s.livemode = false`).Scan(&byDomain); err != nil {
-		t.Fatalf("count by domain predicate: %v", err)
-	}
-	if byDomain != failing {
-		t.Errorf("gauge predicate counts %v failing, domain.SubscriptionBillingFailingSQL counts %v: the hand copy in queue_gauges.go has drifted", failing, byDomain)
 	}
 }
 

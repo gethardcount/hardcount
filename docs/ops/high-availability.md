@@ -34,7 +34,7 @@ Each copy answers API requests. Background jobs are different: billing runs and 
    curl -fsS https://your-hardcount-host/health/ready
    ```
 
-   **You see:** `{"checks":{"api":"ok","database":"ok","scheduler":"..."},"status":"ok"}`, with status 200.
+   **You see:** `{"checks":{"api":"ok","database":"ok"},"status":"ok"}`, with status 200.
 
 2. Set `TRUST_PROXY` on every copy to the address range (CIDR) of the load balancer. Separate several ranges with commas.
 
@@ -61,7 +61,7 @@ Each copy answers API requests. Background jobs are different: billing runs and 
 | Endpoint | What it tells you |
 |---|---|
 | `GET /health` | Liveness: 200 while the process runs. |
-| `GET /health/ready` | Readiness: 200 when the database is reachable. 503 when it is not, or when the copy is shutting down. The body also reports the billing scheduler, which does not change the status code. |
+| `GET /health/ready` | Readiness: 200 when the database is reachable. 503 when it is not, or when the copy is shutting down. |
 
 Neither endpoint is rate limited or written to the audit log.
 

@@ -719,21 +719,21 @@ func TestNoPaymentMethodCopy_StripeConnected(t *testing.T) {
 		off     = "This server can't send email, so the invoice was not emailed to the customer."
 	)
 	cases := []struct {
-		name                        string
-		hasEmail, emailOff, copyOff bool
-		message, detail             string
+		name                         string
+		hasEmail, emailOff, pagesOff bool
+		message, detail              string
 	}{
 		{"email", true, false, false, line1 + "\n" + sent, "The customer page sends the customer a link to add a card."},
 		{"no email", false, false, false, line1 + "\n" + noEmail, "The customer page sends"},
 		{"email off", true, true, false, line1 + "\n" + off, "The customer page sends"},
 		{"no email and email off", false, true, false, line1 + "\n" + noEmail, "The customer page sends"},
-		{"no customer page link", true, false, true, line1 + "\n" + sent, "set CUSTOMER_PORTAL_URL"},
+		{"no address for the customer pages", true, false, true, line1 + "\n" + sent, "set HOSTED_INVOICE_BASE_URL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			att := classifyInvoiceAttention(noPMInvoice(), attentionContext{
 				StripeConnected: true, CustomerHasEmail: tc.hasEmail, InvoiceEmailOff: tc.emailOff,
-				SetupLinkCopyOff: tc.copyOff,
+				HostedPayOff: tc.pagesOff,
 			})
 			if att == nil || att.Reason != domain.AttentionReasonNoPaymentMethod {
 				t.Fatalf("got %+v, want %s", att, domain.AttentionReasonNoPaymentMethod)

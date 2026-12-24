@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -48,7 +47,7 @@ func main() {
 	}
 	defer func() { _ = pool.Close() }()
 
-	db := postgres.NewDB(pool, 5*time.Second)
+	db := postgres.NewDB(pool)
 	ctx := context.Background() //nolint:forbidigo // ctx-root: a command
 
 	bootstrapEmail := strings.TrimSpace(os.Getenv("HARDCOUNT_BOOTSTRAP_EMAIL"))

@@ -137,16 +137,11 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	}
 	stripeClients := payment.NewStripeClients(stripeCreds)
 
-	// Payment methods. Card status is read from customers and payment_methods,
-	// never from the deprecated customer_payment_setups table.
+	// Payment methods. Card status is read from customers and payment_methods.
 	paymentMethodsStripe := paymentmethods.NewStripeAdapter(stripeClients, customerStore)
 	paymentMethodsStore := paymentmethods.NewPostgresStore(db)
 	paymentMethodsSvc := paymentmethods.NewService(paymentMethodsStore, paymentMethodsStripe, customerStore)
-	customerPortalURL := srv.CustomerPortalURL
-	if customerPortalURL == "" {
-		slog.Warn("CUSTOMER_PORTAL_URL NOT SET — setup links (Send setup link, and setup sessions with no return_url) are refused with return_address_not_set, because Stripe would have no page to send the customer back to. Set this to your dashboard's address, e.g. https://app.example.com")
-	}
-	paymentMethodsSvc.SetPortalBaseURL(customerPortalURL)
+	paymentMethodsSvc.SetCustomerPagesURL(srv.HostedInvoiceBaseURL)
 	paymentSetupStore := &compositePaymentSetupStore{customers: customerStore, pms: paymentMethodsSvc}
 
 	// Pricing, customers, subscriptions, usage and credit.
@@ -293,7 +288,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		slog.Info("SMTP configured", "host", emailSender.SMTPHost())
 	}
 	if hostedInvoiceBaseURL == "" {
-		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, and the hosted invoice page offers no Pay button. Set this to your hosted invoice page's address (e.g. https://billing.example.com).")
+		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
 	emailOutboxStore := email.NewOutboxStore(db)
 	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
@@ -305,7 +300,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	customerEmailAdapter := &customerEmailFetcherAdapter{store: customerStore}
 	stripeAdapter.SetEmailReceipt(outboxSender, customerEmailAdapter)
 	invoiceSvc.SetHostedPayConfigured(hostedInvoiceBaseURL != "")
-	invoiceSvc.SetSetupLinkCopyConfigured(customerPortalURL != "")
 	invoiceSvc.SetInvoiceEmailConfigured(emailSender.IsConfigured())
 	stripeAdapter.SetEmailPaymentFailed(outboxSender, customerEmailAdapter)
 
