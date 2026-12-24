@@ -121,7 +121,7 @@ Why `max_prepared_statements` matters: the Go database driver reuses prepared st
 
 With RDS Proxy, size it for the number of copies × `DB_MAX_OPEN_CONNS` connections, and watch `DatabaseConnectionsCurrentlySessionPinned`.
 
-### Connection pool size
+### Connection pool settings
 
 | Setting | Default | When to change it |
 |---|---|---|
