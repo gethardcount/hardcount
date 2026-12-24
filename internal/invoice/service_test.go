@@ -98,7 +98,7 @@ func (m *memStore) ListChargeAttemptsByInvoice(_ context.Context, _, _ string) (
 // Void: the fake ignores tx. check and fn see the in-memory invoice as the
 // locked row, exact since the fake is single-threaded, and an fn error puts
 // the invoice back, as the rollback does.
-func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+func (m *memStore) Void(_ context.Context, tenantID, id string, check, effects func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	prev, ok := m.invoices[id]
 	if !ok || prev.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
@@ -113,8 +113,8 @@ func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(t
 	inv.AutoChargePending = false
 	inv.UpdatedAt = time.Now().UTC()
 	m.invoices[id] = inv
-	if fn != nil {
-		if err := fn(nil, prev); err != nil {
+	if effects != nil {
+		if err := effects(nil, prev); err != nil {
 			m.invoices[id] = prev
 			return domain.Invoice{}, err
 		}
@@ -346,11 +346,11 @@ func (m *memStore) insert(tenantID string, inv domain.Invoice, items []domain.In
 func (m *memStore) LinkTaxCalculationTx(context.Context, *sql.Tx, string, string) error { return nil }
 
 // CreateWithLineItems mirrors the store contract (ADR-090): number runs
-// first and names the invoice, emit runs after the rows exist and before
-// "commit"; an emit error rolls the write back and surfaces. The fake has no
+// first and names the invoice, afterInsert runs after the rows exist and before
+// "commit"; its error rolls the write back and surfaces. The fake has no
 // tx, so both closures get a nil *sql.Tx — enough to prove the service passes
 // them and propagates their errors.
-func (m *memStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error) {
+func (m *memStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), afterInsert func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	if number != nil {
 		num, err := number(nil)
 		if err != nil {
@@ -359,8 +359,8 @@ func (m *memStore) CreateWithLineItems(ctx context.Context, tenantID string, inv
 		inv.InvoiceNumber = num
 	}
 	out := m.insert(tenantID, inv, items)
-	if emit != nil {
-		if err := emit(nil, out); err != nil {
+	if afterInsert != nil {
+		if err := afterInsert(nil, out); err != nil {
 			delete(m.invoices, out.ID) // shared fate: roll the write back
 			delete(m.lineItems, out.ID)
 			return domain.Invoice{}, fmt.Errorf("audit emission: %w", err)

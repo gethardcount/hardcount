@@ -40,7 +40,7 @@ import (
 // gate, which was file-keyed and therefore blind to new calls in declared files.)
 // MIGRATED (no longer here): "finalize". As of 2026-07-15 every engine finalize
 // path emits its audit row IN the invoice-create transaction
-// (CreateInvoiceWithLineItemsAudited on the own-tx paths; LogInTx on the
+// (CreateWithLineItems on the own-tx paths; LogInTx on the
 // coordinator tx for the cross-interval swap and the atomic cancel) — shared
 // fate, ADR-090. It was the highest-value row and the first domain migrated off
 // the post-commit Log; the textual finalize sites (cycle close, subscription

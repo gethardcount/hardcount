@@ -94,11 +94,11 @@ both-or-neither), via a narrow service-level granter interface mirroring
   `GrantForCreditNoteTx`'s documented contract).
 - **Deferred to phase 2** (trigger: first DP asks pending-until-paid, or
   the self-serve/auto-top-up build, which hard-defaults to gated): the
-  per-commit payment gate, the `markPaidReportingTransition` funder hook,
+  per-commit payment gate, the `markPaidTx` funder hook,
   and any pending-block state. Verified safe to defer: gating is opt-in
   default-off at Orb and Metronome too, and the paid-transition
   chokepoint (all 11 MarkPaid callers converge at
-  `markPaidReportingTransition`) is additive later.
+  `markPaidTx`) is additive later.
 - The funder hooks ONLY the finalize transition. It is never wired into
   `MarkPaymentFailed` (verified: a stale
   payment.failed cannot un-pay or touch grants).
@@ -364,7 +364,7 @@ kind-split reporting · per-block drain attribution.
   mark_uncollectible (dunning/service.go:31-50); void = operator
   manual-resolve only (dunning/handler.go:34-42).
 - Paid-transition chokepoint: 11 callers converge at
-  `markPaidReportingTransition` (FOR UPDATE + already-paid early return
+  `markPaidTx` (FOR UPDATE + already-paid early return
   verified safe for redelivery).
 - Credit store outbox wiring: none today — injection required (D8).
 - Next migration 0136; ADR-078 free across branches.

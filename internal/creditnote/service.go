@@ -435,9 +435,10 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 	return s.reverseNoteTax(ctx, cn, inv.TaxTransactionID)
 }
 
-// errNoReversal is a tax reversal answered with neither a reversal's
-// transaction id nor an error. Stripe Tax always gives one of the two, so such
-// an answer proves no reversal, and the note stays in the sweep.
+// errNoReversal is the failure recorded when a tax reversal is answered with
+// neither a transaction id nor an error. Stripe Tax always gives one of the
+// two, so the reversal is not known to exist: the note stays pending, and the
+// scheduled retry tries again.
 var errNoReversal = errors.New("the tax provider returned no reversal transaction")
 
 // reverseNoteTax reverses cn's share of the tax of the invoice's transaction

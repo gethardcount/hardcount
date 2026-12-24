@@ -27,8 +27,8 @@ func (d dispSettings) Get(_ context.Context, _ string) (domain.TenantSettings, e
 // in Kolkata but "May 1 – May 31" in New_York, so the assertion can't pass
 // vacuously.
 //
-// Mutation-verify: make invoiceDisplayLoc ignore inv.BillingTimezone (always
-// return s.invoiceLocation) — the snapshot case renders the New_York range and
+// Mutation-verify: make displayZone ignore inv.BillingTimezone (always
+// return s.tenantZone) — the snapshot case renders the New_York range and
 // fails.
 func TestInvoice_PeriodDisplay_AnchoredInBillingTZ(t *testing.T) {
 	ctx := context.Background()

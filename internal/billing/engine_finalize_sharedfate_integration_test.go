@@ -99,7 +99,7 @@ func TestFinalizeAudit_SharedFate(t *testing.T) {
 
 		_, err := store.CreateWithLineItems(ctx, tenantID, finalized("INV-SF-FAIL"), nil, nil, e.finalizeAuditEmit(ctx))
 		if err == nil {
-			t.Fatal("CreateWithLineItemsAudited returned nil — a failed finalize audit must abort the invoice (shared fate)")
+			t.Fatal("CreateWithLineItems returned nil — a failed finalize audit must abort the invoice (shared fate)")
 		}
 		if invoiceExists(t, "INV-SF-FAIL") {
 			t.Error("the invoice was persisted despite the audit emission failing — this is exactly the orphan-invoice / lost-evidence state ADR-090 removes")

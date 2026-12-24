@@ -500,7 +500,7 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, ef
 }
 
 // FinalizeInput is the dates and the tax that Finalize writes on the draft it
-// issues. An operator's invoice gets both at finalize.
+// issues. The dates replace the ones the draft got when it was created.
 type FinalizeInput struct {
 	IssuedAt, DueAt time.Time
 	Tax             domain.InvoiceTax

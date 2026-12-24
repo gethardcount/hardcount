@@ -28,10 +28,11 @@ type TaxProviderResolver interface {
 //
 //   - Record writes one answer and returns the row's id. invoiceID is empty for
 //     a top-up, which is not stored yet.
-//   - LookupCalculationUsableUntil returns when Stripe stops accepting a commit
-//     of the calculation: 90 days after it was made. errs.ErrNotFound when no
-//     row matches. The manual and none providers' answers have no calculation
-//     id, so they are never looked up.
+//   - LookupCalculationUsableUntil returns when the calculation can no longer be
+//     committed: Stripe's expires_at, 90 days after it was made, or 24 hours
+//     after the row was written when the stored answer has none.
+//     errs.ErrNotFound when no row matches. The manual and none providers'
+//     answers have no calculation id, so they are never looked up.
 type TaxCalculationStore interface {
 	Record(ctx context.Context, tenantID, invoiceID string, req tax.Request, res *tax.Result) (string, error)
 	LookupCalculationUsableUntil(ctx context.Context, tenantID, invoiceID, providerRef string) (time.Time, error)
@@ -60,10 +61,12 @@ func (e *Engine) SetTaxCalculationStore(s TaxCalculationStore) {
 // invoice, so a later credit note or void can reverse it. It goes to Stripe Tax
 // whatever provider the tenant has selected since (settingsForTaxDocument).
 //
-// An error means nothing was committed. The invoice stands either way, and the
-// commit sweep tries again (invoice.Service.RetryPendingTaxCommit). When only
-// the save fails, that is logged and the sweep finds the invoice still without
-// its transaction id.
+// An error does not prove that nothing was committed: Stripe's answer can be
+// lost. The invoice stands either way, and the job that retries failed commits
+// (invoice.Service.RetryPendingTaxCommit) tries again until the calculation
+// expires; a second commit finds the first one's transaction. When only the
+// save fails, that is logged, nil is returned, and the same job saves the id
+// later.
 func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error {
 	// Put the tenant on ctx: the Stripe Tax provider finds the tenant's Stripe
 	// keys by auth.TenantID(ctx), which a background worker's ctx lacks.
@@ -187,8 +190,7 @@ type TaxApplication struct {
 	DiscountCents int64
 	Buyer         domain.CustomerBillingProfile
 	// CalculationRecordID is the tax_calculations row the provider's answer
-	// was written to; empty when none was written. A finalize's row names its
-	// invoice. A top-up's names none until the top-up's create links it
+	// was written to. A finalize's row names its invoice. A top-up's names none until the top-up's create links it
 	// (invoice.LinkTaxCalculationTx).
 	CalculationRecordID string
 }

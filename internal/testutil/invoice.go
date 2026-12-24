@@ -11,7 +11,7 @@ import (
 // needs. The type is not named here because the invoice package's own tests
 // import testutil.
 type invoiceCreator interface {
-	CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error)
+	CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), afterInsert func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 }
 
 // CreateInvoice stores an invoice and its lines as given, in any status, with

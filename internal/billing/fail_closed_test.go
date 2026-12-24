@@ -73,6 +73,27 @@ func TestTaxCalculationUsable_FailsClosedOnErrors(t *testing.T) {
 
 }
 
+// failingSettings is taxSettings whose Get fails.
+type failingSettings struct{ taxSettings }
+
+func (*failingSettings) Get(context.Context, string) (domain.TenantSettings, error) {
+	return domain.TenantSettings{}, errBlip
+}
+
+// A commit whose settings read or provider fails returns the error, so the
+// retry job keeps the invoice.
+func TestCommitTax_SettingsOrProviderErrorFails(t *testing.T) {
+	noProvider := resolverFunc(func(context.Context, domain.TenantSettings) (tax.Provider, error) { return nil, errBlip })
+	for name, e := range map[string]*Engine{
+		"settings": {settings: &failingSettings{}, taxProviders: stubResolver(&stubProvider{})},
+		"provider": {settings: &taxSettings{provider: "stripe_tax"}, taxProviders: noProvider},
+	} {
+		if err := wireBaseTax(e).CommitTax(context.Background(), "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
+			t.Errorf("%s: err = %v, want the read error", name, err)
+		}
+	}
+}
+
 // A meter whose read fails ONCE fails the close; it retries next tick.
 type blipOncePricing struct {
 	*mockPricing

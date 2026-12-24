@@ -1318,10 +1318,10 @@ func (s *Service) logFinalized(ctx context.Context, tx *sql.Tx, finalized domain
 // and before the tax commit, so it carries no tax_transaction_id recorded
 // here.
 //
-// The tax is then recorded at Stripe Tax (CommitTax). The manual and none
-// providers give no calculation id, so there is nothing to record, nor for an
-// invoice that already names its tax transaction. A failed
-// commit does not undo the finalize: RetryPendingTaxCommit commits it later.
+// The tax is then recorded at Stripe Tax (CommitTax), unless there is nothing
+// to record: the manual and none providers give no calculation id, and an
+// invoice that names its tax transaction is already recorded. A failed commit
+// does not undo the finalize: RetryPendingTaxCommit commits it later.
 //
 // If the final read fails, the row the finalize committed is returned: the
 // finalize stands.
@@ -1412,9 +1412,10 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 	}
 	res, err := s.taxReverser.ReverseTax(ctx, tenantID, req)
 	if err == nil && (res == nil || res.TransactionID == "") {
-		// Stripe Tax answers with a reversal's transaction id or an error, so
-		// an answer with neither proves no reversal. Treat it as a failure:
-		// tax_reversed_at would take the invoice out of the sweep for good.
+		// Treat an answer with neither a transaction id nor an error as a
+		// failure: nothing shows that the tax was reversed, and stamping
+		// tax_reversed_at would stop RetryPendingTaxReversal from ever trying
+		// again.
 		err = errors.New("the tax provider returned no reversal transaction")
 	}
 	if err != nil {
