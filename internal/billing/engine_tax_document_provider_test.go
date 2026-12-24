@@ -63,11 +63,11 @@ func TestTaxDocument_GoesToTheProviderThatMadeIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := &taggingResolver{}
-			e := &Engine{
+			e := wireBaseTax(&Engine{
 				settings:     &taxSettings{provider: "manual"}, // switched away from Stripe Tax
 				taxProviders: res,
 				taxCalcStore: &fakeCalcStore{createdAt: time.Now().UTC()},
-			}
+			})
 			if err := tc.call(e); err != nil {
 				t.Fatalf("call: %v", err)
 			}
@@ -90,10 +90,10 @@ func (noStripeClients) ResolveCtx(context.Context) (*stripe.Client, error) { ret
 // Resolved from the tenant's setting, both answered "nothing to do" with no
 // error, and the document was marked done.
 func TestTaxDocument_StripeDisconnected_FailsInsteadOfDoingNothing(t *testing.T) {
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "manual"},
 		taxProviders: tax.NewResolver(noStripeClients{}),
-	}
+	})
 	res, err := e.ReverseTax(context.Background(), "t1", tax.ReversalRequest{OriginalTransactionID: "tax_123", Reference: "inv_void_1"})
 	if err == nil || !strings.Contains(err.Error(), "no Stripe credentials") {
 		t.Fatalf("ReverseTax = (%+v, %v), want the no-Stripe-credentials error", res, err)

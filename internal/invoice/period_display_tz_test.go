@@ -57,9 +57,9 @@ func TestInvoice_PeriodDisplay_AnchoredInBillingTZ(t *testing.T) {
 				BillingPeriodEnd:   end,
 			}
 			var tenantLoc *time.Location
-			loc := s.invoiceDisplayLocCached(ctx, inv, &tenantLoc)
+			loc := s.displayZone(ctx, inv, &tenantLoc)
 			if got := loc.String(); got != tc.wantLoc {
-				t.Errorf("invoiceDisplayLocCached: got %q, want %q", got, tc.wantLoc)
+				t.Errorf("displayZone: got %q, want %q", got, tc.wantLoc)
 			}
 			got := domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, loc)
 			if got != tc.wantDisplay {

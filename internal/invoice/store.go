@@ -13,12 +13,12 @@ import (
 // Service calls; other packages reach the PostgresStore methods they need
 // through their own interfaces.
 type Store interface {
-	// CreateNumberedAudited inserts an invoice with its lines on one
+	// CreateWithLineItems inserts an invoice with its lines on one
 	// transaction. number runs first and returns the invoice number, so a
-	// create that fails gives the number back and leaves no gap. emit runs
-	// last, with the stored invoice, and writes the audit row; its error rolls
-	// the invoice back (ADR-090). nil emit writes no audit row.
-	CreateNumberedAudited(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error)
+	// create that fails gives the number back and leaves no gap. afterInsert
+	// runs last, with the stored invoice, and writes what must commit with it,
+	// such as the audit row; its error rolls the invoice back (ADR-090).
+	CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), afterInsert func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// LinkTaxCalculationTx links the tax_calculations row recordID, written
 	// before the invoice existed, to invoiceID on tx. A no-op when recordID
 	// is empty.
@@ -26,9 +26,9 @@ type Store interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error)
 	// Void voids the invoice on one transaction: check runs on the locked
-	// row before the flip, fn after it (such as the credit reversal), and an
+	// row before the flip, effects after it (such as the credit reversal), and an
 	// error from either rolls the void back. Either may be nil.
-	Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
+	Void(ctx context.Context, tenantID, id string, check, effects func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error)
 	// Finalize issues an operator's draft on one transaction: in's dates and
 	// tax, and onFinalized (the finalize audit row) before the commit. An error
 	// rolls it back.
@@ -40,13 +40,13 @@ type Store interface {
 	// error rolls the payment back. Never for a card settlement.
 	MarkPaidOffline(ctx context.Context, tenantID, id string, paidAt time.Time, check func(tx *sql.Tx, locked domain.Invoice) error, record func(tx *sql.Tx, paid domain.Invoice) error) (domain.Invoice, error)
 	// SettleZeroDue marks paid, under the invoice's row lock, a finalized
-	// invoice whose payment is pending or failed, with exactly nothing due
-	// and tax ok, and returns the paid row. Anything else is refused with an
+	// invoice whose payment is pending or failed, with exactly nothing due,
+	// and returns the paid row. Anything else is refused with an
 	// error that says why (zeroDueRefusal) and writes nothing.
 	SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error)
-	// ChargeHeldTx: the charge hold — live, or none when it is unset or has
+	// ChargeHoldStateTx: the charge hold — live, or none when it is unset or has
 	// ended (ADR-127). Caller holds the row lock on tx.
-	ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
+	ChargeHoldStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error)
 	// HostedPaymentUnsettledTx reports whether the invoice has a hosted
 	// payment page that may still take the customer's money, or a hosted
 	// payment not recorded yet, with no time limit
@@ -57,8 +57,8 @@ type Store interface {
 	// before madeBy, with no payment in flight. It pages by (created_at, id)
 	// after after, for walk.Walk.
 	ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error)
-	// ChargeHoldStateOf reads the hold outside any lock, to word a refusal.
-	ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
+	// ChargeHoldState reads the hold outside any lock, to word a refusal.
+	ChargeHoldState(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error)
 	// ChargesHeld reports which of the invoices have a live charge hold, read
 	// outside any lock for the attention notice.
 	ChargesHeld(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]bool, error)
@@ -104,9 +104,9 @@ type Store interface {
 
 	// SetPublicToken writes (or overwrites) the hosted-invoice-URL token for
 	// an invoice. The rotate-public-token endpoint calls it; the finalize
-	// writes mint the first token themselves. Invoice must exist and be
-	// non-draft; drafts never carry a token. Returns errs.ErrNotFound if the
-	// invoice is missing or still draft.
+	// writes mint the first token themselves. Returns errs.ErrNotFound for a
+	// missing invoice, and for a draft that is not a top-up: only a top-up has
+	// a token before it is issued.
 	SetPublicToken(ctx context.Context, tenantID, invoiceID, token string) error
 
 	// GetByPublicToken resolves the hosted-invoice-URL token to its invoice

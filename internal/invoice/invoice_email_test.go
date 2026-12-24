@@ -113,10 +113,7 @@ func TestSendEmail_TopupPastItsPayWindow(t *testing.T) {
 	inv := unpaidTopup()
 	inv.CustomerID = "cus_auto"
 	granted := int64(5000)
-	inv, err := h.svc.store.(*memStore).CreateWithLineItems(ctx, "t1", inv, []domain.InvoiceLineItem{{Description: "Prepaid credit", CommitGrantedCents: &granted}})
-	if err != nil {
-		t.Fatalf("seed top-up: %v", err)
-	}
+	inv = h.svc.store.(*memStore).insert("t1", inv, []domain.InvoiceLineItem{{Description: "Prepaid credit", CommitGrantedCents: &granted}})
 	send := func() (int, string) {
 		rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`)
 		return rr.Code, rr.Body.String()

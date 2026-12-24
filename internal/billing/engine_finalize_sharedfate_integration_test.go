@@ -97,7 +97,7 @@ func TestFinalizeAudit_SharedFate(t *testing.T) {
 		e := &Engine{}
 		e.SetAuditLogger(erroringEngineAudit{}) // LogInTx returns an error
 
-		_, err := store.CreateNumberedAudited(ctx, tenantID, finalized("INV-SF-FAIL"), nil, nil, e.finalizeAuditEmit(ctx))
+		_, err := store.CreateWithLineItems(ctx, tenantID, finalized("INV-SF-FAIL"), nil, nil, e.finalizeAuditEmit(ctx))
 		if err == nil {
 			t.Fatal("CreateWithLineItemsAudited returned nil — a failed finalize audit must abort the invoice (shared fate)")
 		}
@@ -110,7 +110,7 @@ func TestFinalizeAudit_SharedFate(t *testing.T) {
 		e := &Engine{}
 		e.SetAuditLogger(logger) // real writer, real LogInTx
 
-		out, err := store.CreateNumberedAudited(ctx, tenantID, finalized("INV-SF-OK"), nil, nil, e.finalizeAuditEmit(ctx))
+		out, err := store.CreateWithLineItems(ctx, tenantID, finalized("INV-SF-OK"), nil, nil, e.finalizeAuditEmit(ctx))
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}

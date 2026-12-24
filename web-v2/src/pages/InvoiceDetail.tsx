@@ -555,7 +555,7 @@ export default function InvoiceDetailPage() {
   // An unpaid top-up is the one draft that is sent: its email is its pay link.
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
   // An unpaid top-up's menu offers the payment link only when its notice does.
-  const showEmailInvoice = sendable && invoice.status !== 'voided' && !invoicePaymentInFlight(invoice) && menuOffersLink(invoice, 'send_reminder')
+  const showEmailInvoice = sendable && invoice.status !== 'voided' && !invoicePaymentInFlight(invoice) && menuOffersLink(invoice, 'email_payment_link')
   const emailItem = emailActionState(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
   // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
@@ -879,10 +879,10 @@ export default function InvoiceDetailPage() {
         <InvoiceAttention
           invoice={invoice as unknown as ApiInvoice}
           onChargeNow={() => setShowCollectConfirm(true)}
-          // send_reminder opens the email dialog to send the hosted-invoice
+          // email_payment_link opens the email dialog to send the hosted-invoice
           // "pay" link, where the operator confirms the recipient.
-          onSendReminder={() => setShowEmailModal(true)}
-          sendReminderOff={emailItem.note}
+          onEmailPaymentLink={() => setShowEmailModal(true)}
+          emailPaymentLinkOff={emailItem.note}
           // An unpaid top-up's notice offers the menu's own copy-link and
           // record-payment actions; a payment the customer must confirm
           // offers copy-link when the server can't send email.

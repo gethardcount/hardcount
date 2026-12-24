@@ -512,7 +512,7 @@ type mockInvoiceUpdaterHandler struct {
 	invoices    map[string]mockInvoice
 	byPI        map[string]string
 	failNotedPI map[string]string // invoice ID -> PI whose failure notifications fired
-	markPaidErr error             // when set, MarkPaidCardSettlementTransition returns this (a transient DB failure)
+	markPaidErr error             // when set, MarkPaidByCard returns this (a transient DB failure)
 }
 
 func (m *mockInvoiceUpdaterHandler) StampPendingConfirm(_ context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, _ int64) (domain.Invoice, bool, error) {
@@ -605,7 +605,7 @@ func (m *mockInvoiceUpdaterHandler) markPaid(id string, piID string, paidAt time
 // does inside its transaction (nil tx: these fakes have none). A fake that
 // accepted the hook and dropped it would make every settlement-email
 // assertion in this package read zero and pass forever.
-func (m *mockInvoiceUpdaterHandler) MarkPaidCardSettlementTransition(_ context.Context, _, id, piID string, paidAt time.Time, _ int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (m *mockInvoiceUpdaterHandler) MarkPaidByCard(_ context.Context, _, id, piID string, paidAt time.Time, _ int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	inv, transitioned, err := m.markPaid(id, piID, paidAt)
 	if err == nil && transitioned && then != nil {
 		_ = then(nil, inv)
@@ -613,7 +613,7 @@ func (m *mockInvoiceUpdaterHandler) MarkPaidCardSettlementTransition(_ context.C
 	return inv, transitioned, err
 }
 
-func (m *mockInvoiceUpdaterHandler) MarkPaymentFailedReportingTransition(_ context.Context, _, id string, report domain.PaymentFailureReport, _ func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
+func (m *mockInvoiceUpdaterHandler) MarkPaymentFailed(_ context.Context, _, id string, report domain.PaymentFailureReport, _ func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
 	piID := report.PaymentIntentID
 	inv, ok := m.invoices[id]
 	if !ok {

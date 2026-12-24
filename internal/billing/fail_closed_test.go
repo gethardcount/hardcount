@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,40 +48,29 @@ func (g *guardCalcStore) LookupCalculationUsableUntil(context.Context, string, s
 }
 
 // The commit's expiry check fails closed on a read error: it cannot tell
-// whether the calculation has expired. "No row" and "no committing provider"
-// pass; an expired calculation keeps its stable code.
-func TestCheckTaxCalculationUsable_FailsClosedOnErrors(t *testing.T) {
+// whether the calculation has expired. A calculation with no row passes; an
+// expired one keeps its stable code.
+func TestTaxCalculationUsable_FailsClosedOnErrors(t *testing.T) {
 	fresh := time.Now().UTC()
 	newE := func(store *guardCalcStore) *Engine {
-		return &Engine{settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(&stubProvider{}), taxCalcStore: store}
+		return &Engine{taxCalcStore: store}
 	}
 	ctx := context.Background()
 
-	if err := newE(&guardCalcStore{lookupErr: errBlip}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
+	if err := newE(&guardCalcStore{lookupErr: errBlip}).checkTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
 		t.Errorf("lookup fails: err = %v, want the read error", err)
 	}
-	if err := newE(&guardCalcStore{lookupErr: errs.ErrNotFound}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err != nil {
+	if err := newE(&guardCalcStore{lookupErr: errs.ErrNotFound}).checkTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err != nil {
 		t.Errorf("no audit row: err = %v, want nil", err)
 	}
-	if err := newE(&guardCalcStore{createdAt: fresh}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err != nil {
+	if err := newE(&guardCalcStore{createdAt: fresh}).checkTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err != nil {
 		t.Errorf("fresh calc: err = %v, want nil", err)
 	}
-	err := newE(&guardCalcStore{createdAt: fresh.Add(-30 * time.Hour)}).CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1")
-	if errs.Code(err) != "tax_calculation_expired" {
-		t.Errorf("expired calc: err = %v, want code tax_calculation_expired", err)
+	err := newE(&guardCalcStore{createdAt: fresh.Add(-30 * time.Hour)}).checkTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1")
+	if !errors.Is(err, errs.ErrInvalidState) || errs.Code(err) != "tax_calculation_expired" {
+		t.Errorf("expired calc: err = %v, want an invalid-state error with code tax_calculation_expired", err)
 	}
 
-	settingsErr := &Engine{settings: &failingSettings{}, taxProviders: stubResolver(&stubProvider{}), taxCalcStore: &guardCalcStore{createdAt: fresh}}
-	if err := settingsErr.CheckTaxCalculationUsable(ctx, "t1", "inv_1", "taxcalc_1"); err == nil || !strings.Contains(err.Error(), "read settings") {
-		t.Errorf("settings read fails: err = %v, want a settings error", err)
-	}
-}
-
-// failingSettings is taxSettings whose Get fails.
-type failingSettings struct{ taxSettings }
-
-func (f *failingSettings) Get(context.Context, string) (domain.TenantSettings, error) {
-	return domain.TenantSettings{}, errBlip
 }
 
 // A meter whose read fails ONCE fails the close; it retries next tick.
@@ -109,20 +97,6 @@ func TestRunCycle_MeterReadBlipFailsTheClose(t *testing.T) {
 	}
 	if len(invoices.invoices) != 0 {
 		t.Fatalf("%d invoice(s) stored; a meter read blip must not bill", len(invoices.invoices))
-	}
-}
-
-// A provider that cannot be resolved fails the expiry guard too.
-func TestCheckTaxCalculationUsable_ResolveErrorFails(t *testing.T) {
-	e := &Engine{
-		settings: &taxSettings{provider: "stripe_tax"},
-		taxProviders: resolverFunc(func(context.Context, domain.TenantSettings) (tax.Provider, error) {
-			return nil, errBlip
-		}),
-		taxCalcStore: &guardCalcStore{createdAt: time.Now().UTC()},
-	}
-	if err := e.CheckTaxCalculationUsable(context.Background(), "t1", "inv_1", "taxcalc_1"); !errors.Is(err, errBlip) {
-		t.Fatalf("err = %v, want the resolve error", err)
 	}
 }
 

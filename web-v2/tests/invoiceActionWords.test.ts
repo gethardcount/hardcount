@@ -35,9 +35,9 @@ test('a paid top-up and an ordinary invoice keep public link', () => {
 // and email works for Email). Other invoices keep their own rules.
 test('an unpaid top-up offers the link in the menu only when its notice does', () => {
   const topup = (codes: string[] | null) => ({ status: 'draft', billing_reason: 'topup', attention: codes ? { actions: codes.map(code => ({ code })) } : null })
-  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['copy_payment_link', 'send_reminder', 'record_payment']), c)), [true, true])
-  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['copy_payment_link', 'record_payment']), c)), [true, false])
-  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(['record_payment']), c)), [false, false])
-  assert.deepEqual(['copy_payment_link', 'send_reminder'].map(c => menuOffersLink(topup(null), c)), [false, false])
+  assert.deepEqual(['copy_payment_link', 'email_payment_link'].map(c => menuOffersLink(topup(['copy_payment_link', 'email_payment_link', 'record_payment']), c)), [true, true])
+  assert.deepEqual(['copy_payment_link', 'email_payment_link'].map(c => menuOffersLink(topup(['copy_payment_link', 'record_payment']), c)), [true, false])
+  assert.deepEqual(['copy_payment_link', 'email_payment_link'].map(c => menuOffersLink(topup(['record_payment']), c)), [false, false])
+  assert.deepEqual(['copy_payment_link', 'email_payment_link'].map(c => menuOffersLink(topup(null), c)), [false, false])
   assert.equal(menuOffersLink({ status: 'finalized', billing_reason: 'manual', attention: null }, 'copy_payment_link'), true)
 })

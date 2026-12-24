@@ -48,7 +48,7 @@
  * - `topup_awaiting_payment`: a top-up nobody has paid yet, with
  *   nothing charged. Nothing collects it on its own. The actions are
  *   what can work on this server and mode: `copy_payment_link` and
- *   `send_reminder` only when its payment page can take a card, the
+ *   `email_payment_link` only when its payment page can take a card, the
  *   latter only when the server can send email, and `record_payment`
  *   unless the offer has expired. It shows only while nothing is charged and no
  *   payment page is open: while the customer has the page open, the

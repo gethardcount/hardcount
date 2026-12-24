@@ -209,7 +209,21 @@ func wireBaseTax(e *Engine) *Engine {
 	if e.profiles == nil {
 		e.profiles = noProfile{}
 	}
+	if e.taxCalcStore == nil {
+		e.taxCalcStore = quietCalcs{}
+	}
 	return e
+}
+
+// quietCalcs keeps no calculation row and names none.
+type quietCalcs struct{}
+
+func (quietCalcs) Record(context.Context, string, string, tax.Request, *tax.Result) (string, error) {
+	return "", nil
+}
+
+func (quietCalcs) LookupCalculationUsableUntil(context.Context, string, string, string) (time.Time, error) {
+	return time.Time{}, errs.ErrNotFound
 }
 
 // WireTestDefaults is wireBaseTax for the tests of package billing_test.

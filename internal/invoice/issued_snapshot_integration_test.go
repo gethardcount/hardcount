@@ -100,7 +100,7 @@ func newSnapRigWith(t *testing.T, name string, enc *crypto.Encryptor) *snapRig {
 	}
 	store := NewPostgresStore(db)
 	svc := testparts.Fill(NewService(store, clock.Real(), settings))
-	svc.SetTaxComputer(taxOnProfile{customers: customers})
+	svc.SetInvoiceTaxer(taxOnProfile{customers: customers})
 	if enc != nil {
 		store.SetEncryptor(enc)
 	}
@@ -293,8 +293,8 @@ func TestIssuedInvoice_ReverseChargeLegendUsesSnapshot(t *testing.T) {
 // edits, then renders: a writer that skipped the stamp prints eraAfter.
 //
 // Go path → SQL site:
-//   - cycle close, operator create: CreateWithLineItems(Audited) → createWithLineItemsInTx
-//   - final-on-cancel: CreateWithLineItemsTx → createWithLineItemsInTx
+//   - a stored invoice: CreateWithLineItems → CreateWithLineItemsTx
+//   - period close, cancel: CreateWithLineItemsTx
 //   - an operator's draft: Service.Finalize → Finalize
 //
 // The billing engine's own entry points are covered end-to-end in
@@ -306,13 +306,6 @@ func TestIssuedInvoice_EveryFinalizeWriterStamps(t *testing.T) {
 	}{
 		{"born finalized: CreateWithLineItems", func(t *testing.T, r *snapRig) string {
 			return r.createFinalized(t, "SNAP-W-1").ID
-		}},
-		{"born finalized: CreateWithLineItemsAudited", func(t *testing.T, r *snapRig) string {
-			inv, err := r.store.CreateNumberedAudited(r.ctx, r.tenantID, r.protoInvoice("SNAP-W-2", domain.InvoiceFinalized, domain.BillingReasonSubscriptionCycle), nil, nil, nil)
-			if err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			return inv.ID
 		}},
 		{"born finalized: CreateWithLineItemsTx (coordinator tx)", func(t *testing.T, r *snapRig) string {
 			var id string

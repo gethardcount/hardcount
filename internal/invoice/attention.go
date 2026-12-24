@@ -138,7 +138,7 @@ type attentionContext struct {
 	UnusedCreditCents *int64
 
 	// Location is the zone a date in a notice is shown in, the invoice's
-	// display zone. decorateInvoice always sets it (invoiceDisplayLocCached
+	// display zone. decorateInvoice always sets it (displayZone
 	// never returns nil).
 	Location *time.Location
 
@@ -390,7 +390,7 @@ func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since t
 	howPay := "The customer pays on the hosted invoice page, where their bank may ask them to confirm. "
 	message := "The customer's bank needs them to confirm this payment; email them the payment link to pay and confirm it."
 	actions := []domain.AttentionActionItem{
-		{Code: domain.AttentionActionSendReminder, Label: "Email payment link"},
+		{Code: domain.AttentionActionEmailPaymentLink, Label: "Email payment link"},
 	}
 	switch {
 	case atc.HostedPayOff:
@@ -522,14 +522,14 @@ func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.
 		att.Code = "payment.stripe_key_refused"
 		att.Message = "Stripe refused this mode's API key, so the card on file can't be charged now; each billing run tries again and charges it once Stripe takes the key."
 		att.Detail = "Update the key under Settings → Payments. When the customer pays another way, record the payment on this invoice."
-		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectTaxProvider, Label: "Update Stripe key"}}
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectStripe, Label: "Update Stripe key"}}
 	case !atc.StripeConnected:
 		att.Severity = domain.AttentionSeverityWarning
 		att.Code = "payment.stripe_not_connected"
 		att.Message = "Stripe isn't connected in this mode, so the card on file can't be charged."
 		att.Detail = "To collect by card, connect Stripe under Settings. " +
 			"When the customer pays another way, record the payment on this invoice. Hardcount emails the customer the invoice once, if it can; the invoice's activity shows whether it was sent."
-		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectTaxProvider, Label: "Connect Stripe"}}
+		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionConnectStripe, Label: "Connect Stripe"}}
 	}
 	return att
 }
@@ -582,7 +582,7 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 		if atc.InvoiceEmailOff {
 			att.Message += "\nThis server can't send email, so copy the link and send it yourself."
 		} else {
-			att.Actions = append(att.Actions, domain.AttentionActionItem{Code: domain.AttentionActionSendReminder, Label: "Email payment link"})
+			att.Actions = append(att.Actions, domain.AttentionActionItem{Code: domain.AttentionActionEmailPaymentLink, Label: "Email payment link"})
 		}
 	}
 	att.Actions = append(att.Actions, record)

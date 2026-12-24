@@ -284,12 +284,8 @@ type AuditEmitter interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-func NewService(store Store, invoices InvoiceReader, refunder Refunder, credits ...CreditGranter) *Service {
-	s := &Service{store: store, invoices: invoices, refunder: refunder, clock: clock.Real()}
-	if len(credits) > 0 {
-		s.credits = credits[0]
-	}
-	return s
+func NewService(store Store, invoices InvoiceReader, refunder Refunder, credits CreditGranter) *Service {
+	return &Service{store: store, invoices: invoices, refunder: refunder, credits: credits, clock: clock.Real()}
 }
 
 // SetAuditLogger wires in-tx audit emission for the note writes (ADR-090).
@@ -439,10 +435,9 @@ func (s *Service) reversePendingTax(ctx context.Context, cn domain.CreditNote) e
 	return s.reverseNoteTax(ctx, cn, inv.TaxTransactionID)
 }
 
-// errNoReversal is a tax reversal answered with no reversal transaction.
-// Stripe Tax answers with a reversal or an error, so it comes only from a
-// reverser not wired to a provider: the note is not reversed (HA-13,
-// 2026-08-30).
+// errNoReversal is a tax reversal answered with neither a reversal's
+// transaction id nor an error. Stripe Tax always gives one of the two, so such
+// an answer proves no reversal, and the note stays in the sweep.
 var errNoReversal = errors.New("the tax provider returned no reversal transaction")
 
 // reverseNoteTax reverses cn's share of the tax of the invoice's transaction

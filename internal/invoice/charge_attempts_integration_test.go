@@ -202,7 +202,7 @@ func TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically(t *testing.T) {
 	// the transition itself must create the row — it is the only record of a
 	// hosted attempt, which never moves the invoice.
 	failed := mk("HC-ATOMIC-FAIL")
-	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, failed.ID,
+	if _, _, err := store.MarkPaymentFailed(ctx, tenantID, failed.ID,
 		domain.PaymentFailureReport{PaymentIntentID: "pi_atomic_fail", Message: "Your card was declined.", External: true}, nil); err != nil {
 		t.Fatalf("mark failed: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestChargeAttempt_SettleTransitionsResolveOutcomeAtomically(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("chokepoint insert: %v", err)
 	}
-	if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, paid.ID, "pi_atomic_ok", time.Now().UTC(), 0, nil); err != nil {
+	if _, _, err := store.MarkPaidByCard(ctx, tenantID, paid.ID, "pi_atomic_ok", time.Now().UTC(), 0, nil); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
 	got, err = store.ListChargeAttemptsByInvoice(ctx, tenantID, paid.ID)

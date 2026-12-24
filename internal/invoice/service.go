@@ -27,19 +27,17 @@ type InvoiceNumberer interface {
 	NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error)
 }
 
-// TaxCommitter finalizes an upstream tax calculation into a tax_transaction
-// (Stripe Tax) at invoice finalize time. Failures here do NOT block finalize;
-// they only get logged, because invoice finalize must remain idempotent and a
-// transient Stripe error shouldn't leave the invoice stuck in draft.
+// TaxCommitter records a finalized invoice's tax at Stripe Tax
+// (billing.Engine.CommitTax). A failure does not undo the finalize:
+// RetryPendingTaxCommit commits the tax later.
 type TaxCommitter interface {
 	CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error
 }
 
-// TaxReverser issues a reversal of the invoice's committed tax transaction
-// when the invoice is voided. Without this call, finalized-but-unpaid
-// invoices that get voided would leave the tax transaction committed
-// upstream — over-reporting tax collected to the authority. Failures
-// here log but do not block the void.
+// TaxReverser reverses a voided invoice's committed tax at Stripe Tax
+// (billing.Engine.ReverseTax). Without it Stripe's tax reports would still count
+// the voided sale. A failure does not undo the void: RetryPendingTaxReversal
+// reverses the tax later.
 type TaxReverser interface {
 	ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error)
 }
@@ -62,9 +60,9 @@ type CreditNoteTotaler interface {
 // call that can still succeed is not cut.
 const stepsBudget = 5 * time.Minute
 
-// TaxComputer works out the tax of an operator's draft at finalize. Satisfied
+// InvoiceTaxer works out the tax of an operator's draft at finalize. Satisfied
 // by billing.Engine.
-type TaxComputer interface {
+type InvoiceTaxer interface {
 	// TaxInvoice returns the tax of inv and its lines and changes nothing on
 	// the invoice. Its error is the answer to the operator: 422 for the
 	// customer's details, 503 otherwise.
@@ -135,12 +133,9 @@ type TenantSettingsStore interface {
 	InvoiceNumberer
 }
 
-// CreditReverser restores customer-balance credits that were applied to an
-// invoice when that invoice is voided. Void calls the in-tx variants so both
-// ledger legs commit in the SAME transaction as the status flip — a void
-// either lands all its ledger effects or doesn't happen. Satisfied by
-// *credit.Service. Kept as a local interface so this package doesn't
-// import internal/credit.
+// CreditReverser hands back the credit applied to an invoice when it is voided,
+// on the void's transaction, so the two commit together. Satisfied by
+// *credit.Service, which this package may not import.
 type CreditReverser interface {
 	// ReverseForInvoiceTx hands the invoice's applied credit back to the
 	// blocks it was drawn from (ADR-132) and says what it did: a share
@@ -164,7 +159,7 @@ type Service struct {
 	taxReverser    TaxReverser
 	creditNotes    CreditNoteTotaler
 	creditReverser CreditReverser
-	taxComputer    TaxComputer
+	invoiceTaxer   InvoiceTaxer
 	topupTaxer     TopupTaxer
 	paymentMethods PaymentMethodReader
 	stripeChecker  StripeChecker
@@ -180,7 +175,7 @@ type Service struct {
 	audit          AuditLogger
 	// collectionStopper is AfterVoid's Stripe leg. It also expires the
 	// Checkout sessions after an offline payment.
-	collectionStopper PaymentCanceler
+	collectionStopper CollectionStopper
 	// invoiceEmailOff is true when this server cannot send email at all
 	// (SMTP_HOST unset), so the collector's invoice email for an invoice no
 	// card can pay is refused. Read by the no-payment-method, unpaid top-up
@@ -214,7 +209,7 @@ func (s *Service) SetSetupLinkCopyConfigured(configured bool) { s.setupLinkCopyO
 // (AfterVoid): expire the invoice's live Checkout sessions, then cancel its
 // PaymentIntent. A committed offline payment runs the session expiry alone.
 // Satisfied by *payment.Stripe.
-func (s *Service) SetCollectionStopper(p PaymentCanceler) { s.collectionStopper = p }
+func (s *Service) SetCollectionStopper(p CollectionStopper) { s.collectionStopper = p }
 
 // AuditLogger is the narrow audit-write interface the service uses to
 // record state-changing operations that are reachable from multiple
@@ -259,13 +254,12 @@ var ErrCurrencyUnavailable = errors.New("could not read the customer's billing c
 // a currency the customer is not billed in would sell credit (a commit line)
 // or take a payment that none of the customer's other money can meet.
 func (s *Service) resolveCurrency(ctx context.Context, tenantID, customerID, requested, workspaceDefault string) (string, error) {
-	var profile, plan string
-	p, pl, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
+	profile, plan, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrCurrencyUnavailable, err)
 	}
-	profile = strings.ToUpper(strings.TrimSpace(p))
-	plan = strings.ToUpper(strings.TrimSpace(pl))
+	profile = strings.ToUpper(strings.TrimSpace(profile))
+	plan = strings.ToUpper(strings.TrimSpace(plan))
 	currency := requested
 	switch {
 	case currency != "":
@@ -308,15 +302,12 @@ func NewService(store Store, clk clock.Clock, settings TenantSettingsStore) *Ser
 	return &Service{store: store, clock: clk, settings: settings}
 }
 
-// SetTaxCommitter wires the upstream tax-transaction committer. Called from
-// wire.go with the billing engine so finalize can commit Stripe tax calcs.
+// SetTaxCommitter wires the tax commit after a finalize: billing.Engine.
 func (s *Service) SetTaxCommitter(tc TaxCommitter) {
 	s.taxCommitter = tc
 }
 
-// SetTaxReverser wires the upstream tax-transaction reverser. Called from
-// wire.go with the billing engine so Void on a finalized-but-unpaid
-// invoice can reverse the tax_transaction committed at finalize time.
+// SetTaxReverser wires the tax reversal after a void: billing.Engine.
 func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxReverser = tr
 }
@@ -327,17 +318,16 @@ func (s *Service) SetCreditNoteTotaler(c CreditNoteTotaler) {
 	s.creditNotes = c
 }
 
-// SetCreditReverser wires the consumed-credit reverser used by Void to restore
-// applied customer credits atomically with the status flip. Called from
-// wire.go with the credit service.
+// SetCreditReverser wires the return of applied credit on a void:
+// *credit.Service.
 func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
 }
 
-// SetTaxComputer wires the tax calculation Finalize runs for an operator's
-// draft: billing.Engine.
-func (s *Service) SetTaxComputer(r TaxComputer) {
-	s.taxComputer = r
+// SetInvoiceTaxer wires the tax of an operator's draft at its finalize:
+// billing.Engine.
+func (s *Service) SetInvoiceTaxer(t InvoiceTaxer) {
+	s.invoiceTaxer = t
 }
 
 // SetTopupTaxer wires the tax at a top-up's create: billing.Engine.
@@ -700,7 +690,9 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	inv.SubtotalCents = subtotal
 	inv.TotalAmountCents = subtotal
 	inv.AmountDueCents = subtotal
-	return s.store.CreateNumberedAudited(ctx, tenantID, inv, items, number, s.createEmission(ctx, len(items)))
+	return s.store.CreateWithLineItems(ctx, tenantID, inv, items, number, func(tx *sql.Tx, created domain.Invoice) error {
+		return s.logCreated(ctx, tx, created, len(items))
+	})
 }
 
 // createTopup creates a top-up: a draft that sells prepaid credit, frozen at
@@ -745,38 +737,33 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 		AmountDueCents:     total,
 		CustomerStarted:    input.customerStarted,
 	}
-	audit := s.createEmission(ctx, 1)
-	emit := func(tx *sql.Tx, out domain.Invoice) error {
-		if err := s.store.LinkTaxCalculationTx(ctx, tx, out.ID, taxed.CalculationRecordID); err != nil {
+	return s.store.CreateWithLineItems(ctx, tenantID, inv, []domain.InvoiceLineItem{taxed.Line}, nil, func(tx *sql.Tx, created domain.Invoice) error {
+		if err := s.store.LinkTaxCalculationTx(ctx, tx, created.ID, taxed.CalculationRecordID); err != nil {
 			return err
 		}
-		return audit(tx, out)
-	}
-	return s.store.CreateNumberedAudited(ctx, tenantID, inv, []domain.InvoiceLineItem{taxed.Line}, nil, emit)
+		return s.logCreated(ctx, tx, created, 1)
+	})
 }
 
-// createEmission builds the in-tx audit emission for an operator/API invoice
-// create (POST /v1/invoices). Engine/cycle invoices reach the store through the
-// un-audited variants: their canonical evidence is the finalize row, and
-// double-emitting a 'create' there would fabricate an operator action.
+// logCreated writes the audit row of an invoice an operator or API caller
+// created, on the create's transaction (ADR-090). The engine's invoices get a
+// finalize row instead (billing.finalizeAuditEntry).
 //
-// Wire strings (action "create", resource "invoice") and metadata keys are
-// FROZEN — the dashboard's filter vocabulary and badges key on them.
-func (s *Service) createEmission(ctx context.Context, lineItemCount int) func(tx *sql.Tx, out domain.Invoice) error {
-	return func(tx *sql.Tx, out domain.Invoice) error {
-		return s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionCreate,
-			ResourceType:  "invoice",
-			ResourceID:    out.ID,
-			ResourceLabel: out.InvoiceNumber,
-			Metadata: map[string]any{
-				"customer_id":        out.CustomerID,
-				"total_amount_cents": out.TotalAmountCents,
-				"currency":           out.Currency,
-				"line_item_count":    lineItemCount,
-			},
-		})
-	}
+// Do not rename the action, the resource or the metadata keys: the dashboard's
+// audit log reads them.
+func (s *Service) logCreated(ctx context.Context, tx *sql.Tx, created domain.Invoice, lineItemCount int) error {
+	return s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionCreate,
+		ResourceType:  "invoice",
+		ResourceID:    created.ID,
+		ResourceLabel: created.InvoiceNumber,
+		Metadata: map[string]any{
+			"customer_id":        created.CustomerID,
+			"total_amount_cents": created.TotalAmountCents,
+			"currency":           created.Currency,
+			"line_item_count":    lineItemCount,
+		},
+	})
 }
 
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
@@ -857,7 +844,7 @@ func (s *Service) ReleaseChargeHold(ctx context.Context, tenantID, id string, ho
 // ChargeHoldState reads the invoice's charge hold outside any lock. It words
 // a refused claim; it is never a gate.
 func (s *Service) ChargeHoldState(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
-	return s.store.ChargeHoldStateOf(ctx, tenantID, id)
+	return s.store.ChargeHoldState(ctx, tenantID, id)
 }
 
 // attachAttention computes the unified Attention surface from durable
@@ -1143,7 +1130,7 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 
 // decorateInvoice sets one invoice's Attention and BillingPeriodDisplay
 // from its row and the page's facts. tenantLoc caches
-// the tenant timezone across the page.
+// the tenant's zone across the page.
 func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f attentionFacts, tenantLoc **time.Location) domain.Invoice {
 	atc := attentionContext{HasPaymentMethod: inv.CustomerID != "" && f.paymentReady[inv.CustomerID]}
 	if queuedWithNoCard(inv, atc.HasPaymentMethod) {
@@ -1165,7 +1152,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 		atc.StripeRefundReview, atc.StripeRefundsFlagged = &r.Shown, r.Count
 	}
 	s.readTopupDisputeFigures(ctx, inv, &atc)
-	atc.Location = s.invoiceDisplayLocCached(ctx, inv, tenantLoc)
+	atc.Location = s.displayZone(ctx, inv, tenantLoc)
 	atc.StripeConnected = f.stripeKey == domain.StripeKeyConnected || f.stripeKey == domain.StripeKeyRefused
 	atc.StripeKeyRefused = f.stripeKey == domain.StripeKeyRefused
 	atc.InvoiceEmailOff = s.invoiceEmailOff
@@ -1186,7 +1173,7 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 // after the tenant changes its timezone; an invoice with none uses the
 // tenant's, cached in tenantLoc.
 func (s *Service) periodDisplay(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) string {
-	return domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, s.invoiceDisplayLocCached(ctx, inv, tenantLoc))
+	return domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, s.displayZone(ctx, inv, tenantLoc))
 }
 
 // invoiceZone is the zone a stored date of the invoice is worked out in: its
@@ -1199,16 +1186,15 @@ func (s *Service) invoiceZone(ctx context.Context, inv domain.Invoice) (*time.Lo
 	return s.tenantZone(ctx, inv.TenantID)
 }
 
-// invoiceDisplayLocCached resolves the timezone an invoice's period is shown
-// in: the denormalized snapshot (ADR-077) when present, else the live tenant
-// TZ, for ad-hoc/manual invoices with no owning subscription and legacy rows
-// created before the snapshot column existed (preserving their prior display
-// exactly). It reads the tenant TZ at most once into *tenantLoc, so a list
-// page of one tenant's invoices pays one settings read, not one per row.
+// displayZone is the zone an invoice's dates are shown in: its own (ADR-077),
+// else the tenant's, for a row from before invoices carried one. It reads the
+// tenant's zone at most once into *tenantLoc, so a list page pays one settings
+// read, not one per row.
 //
-// A failed read is shown in UTC: the display is computed on every read and
-// never stored, so the next read shows the tenant's zone again.
-func (s *Service) invoiceDisplayLocCached(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) *time.Location {
+// A failed read is shown in UTC: the display is worked out on every read and
+// never stored, so the next read shows the tenant's zone again. invoiceZone,
+// for a date that is stored, returns the error instead.
+func (s *Service) displayZone(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) *time.Location {
 	if inv.BillingTimezone != "" {
 		return domain.LoadLocationOrUTC(inv.BillingTimezone)
 	}
@@ -1287,45 +1273,39 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, errs.InvalidState("This draft has no lines, so there is nothing to bill. Void it, and create a new invoice with its lines.")
 	}
 	issuedAt := s.clock.Now(ctx)
-	t, err := s.taxComputer.TaxInvoice(ctx, tenantID, inv, lines)
+	t, err := s.invoiceTaxer.TaxInvoice(ctx, tenantID, inv, lines)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	in := FinalizeInput{IssuedAt: issuedAt, DueAt: domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc), Tax: t}
-	finalized, err := s.store.Finalize(ctx, tenantID, id, in, s.finalizeHook(ctx, tenantID))
+	finalized, err := s.store.Finalize(ctx, tenantID, id, in, func(tx *sql.Tx, finalized domain.Invoice) error {
+		return s.logFinalized(ctx, tx, finalized)
+	})
 	if err != nil {
 		return domain.Invoice{}, err
 	}
 	return s.afterFinalize(ctx, tenantID, finalized), nil
 }
 
-// finalizeHook builds the hook a finalize transaction runs after the flip,
-// for an operator's Finalize.
-// On that transaction it writes the finalize audit row (ADR-090), so every
-// finalize through this service leaves exactly one row, and a finalize
-// without its row does not commit. The actor comes from ctx: the operator on
-// the HTTP path, system on a sweep.
-//
-// A failure rolls the finalize back: the invoice stays a draft and nothing is
-// charged. ctx is the transaction's.
-func (s *Service) finalizeHook(ctx context.Context, tenantID string) func(tx *sql.Tx, inv domain.Invoice) error {
-	return func(tx *sql.Tx, flipped domain.Invoice) error {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionFinalize,
-			ResourceType:  "invoice",
-			ResourceID:    flipped.ID,
-			ResourceLabel: flipped.InvoiceNumber,
-			Metadata: map[string]any{
-				"invoice_number":     flipped.InvoiceNumber,
-				"customer_id":        flipped.CustomerID,
-				"total_amount_cents": flipped.TotalAmountCents,
-				"currency":           flipped.Currency,
-			},
-		}); err != nil {
-			return fmt.Errorf("write the finalize audit row: %w", err)
-		}
-		return nil
+// logFinalized writes the finalize audit row on the finalize's transaction
+// (ADR-090), so an invoice is never finalized without it: its error leaves the
+// draft as it was. The actor comes from ctx.
+func (s *Service) logFinalized(ctx context.Context, tx *sql.Tx, finalized domain.Invoice) error {
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionFinalize,
+		ResourceType:  "invoice",
+		ResourceID:    finalized.ID,
+		ResourceLabel: finalized.InvoiceNumber,
+		Metadata: map[string]any{
+			"invoice_number":     finalized.InvoiceNumber,
+			"customer_id":        finalized.CustomerID,
+			"total_amount_cents": finalized.TotalAmountCents,
+			"currency":           finalized.Currency,
+		},
+	}); err != nil {
+		return fmt.Errorf("write the finalize audit row: %w", err)
 	}
+	return nil
 }
 
 // afterFinalize runs a finalize's steps after its commit and returns the
@@ -1338,11 +1318,10 @@ func (s *Service) finalizeHook(ctx context.Context, tenantID string) func(tx *sq
 // and before the tax commit, so it carries no tax_transaction_id recorded
 // here.
 //
-// The Stripe Tax calculation is committed to a tax transaction. A missing
-// calculation id is the manual or none provider, skipped. A commit failure
-// does not unwind the finalize: the invoice is already authoritative, and the
-// tax_commit sweep commits it later. An already-committed calculation (the
-// build-time commit succeeded) has nothing left to commit.
+// The tax is then recorded at Stripe Tax (CommitTax). The manual and none
+// providers give no calculation id, so there is nothing to record, nor for an
+// invoice that already names its tax transaction. A failed
+// commit does not undo the finalize: RetryPendingTaxCommit commits it later.
 //
 // If the final read fails, the row the finalize committed is returned: the
 // finalize stands.
@@ -1433,11 +1412,9 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 	}
 	res, err := s.taxReverser.ReverseTax(ctx, tenantID, req)
 	if err == nil && (res == nil || res.TransactionID == "") {
-		// tax_reversed_at is stamped only on a named reversal. Stripe Tax
-		// answers with a transaction id or an error, so a result that names
-		// none comes only from a reverser that is not wired to a provider.
-		// It reversed nothing, and is a failure here as in the credit-note
-		// sweep.
+		// Stripe Tax answers with a reversal's transaction id or an error, so
+		// an answer with neither proves no reversal. Treat it as a failure:
+		// tax_reversed_at would take the invoice out of the sweep for good.
 		err = errors.New("the tax provider returned no reversal transaction")
 	}
 	if err != nil {
@@ -1555,7 +1532,7 @@ func voidRefusal(inv domain.Invoice) error {
 // that crashed before confirming, or could not end its attempt, an operator
 // waits until its hold ends, at most 5 minutes after the claim (ADR-127).
 func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked domain.Invoice, action domain.InvoiceAction) error {
-	state, err := s.store.ChargeHeldTx(ctx, tx, locked.ID)
+	state, err := s.store.ChargeHoldStateTx(ctx, tx, locked.ID)
 	if err != nil {
 		return err
 	}
@@ -1864,7 +1841,7 @@ func buildLineItem(input LineItemInput, currency string) (domain.InvoiceLineItem
 	// A line that buys credit (CommitGrantedCents set, ADR-078): its own
 	// rules are checked here. The rules about its invoice (a top-up only,
 	// and the line alone on it) are checked in the store, which every new
-	// invoice goes through (createWithLineItemsInTx).
+	// invoice goes through (CreateWithLineItemsTx).
 	if input.CommitGrantedCents != nil {
 		if *input.CommitGrantedCents <= 0 {
 			return domain.InvoiceLineItem{}, errs.Invalid("commit_granted_cents", "must be greater than 0")

@@ -285,8 +285,8 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	if !strings.Contains(msg, "bank needs them to confirm") || strings.Contains(strings.ToLower(msg), "declined") {
 		t.Errorf("attention message %q, want it to say the bank needs the customer to confirm, and not call it a decline", msg)
 	}
-	if codes := actionCodes(att); len(codes) != 1 || codes[0] != "send_reminder" {
-		t.Errorf("attention actions %v, want only send_reminder (email the payment link); Retry would charge off-session again", codes)
+	if codes := actionCodes(att); len(codes) != 1 || codes[0] != "email_payment_link" {
+		t.Errorf("attention actions %v, want only email_payment_link (email the payment link); Retry would charge off-session again", codes)
 	}
 	noDevText("attention detail", flowStr(att, "detail"))
 

@@ -59,7 +59,7 @@ type Engine struct {
 	creditBalances CreditBalanceReader
 	customerSubs   ActiveSubscriptionReader
 	taxProviders   TaxProviderResolver
-	taxCalcStore   TaxCalculationWriter
+	taxCalcStore   TaxCalculationStore
 	clock          clock.Clock
 	stripeReady    StripeReadiness
 	invoiceEmailer InvoiceEmailer
@@ -109,8 +109,7 @@ func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 // created already finalized (a period close or a cancel's final invoice).
 //
 // Engine invoices are born finalized and never pass through
-// invoice.Service.finalizeHook, so without this row they leave no audit
-// trace.
+// invoice.Service.Finalize, so without this row they leave no audit trace.
 //
 // LogInTx takes tenant_id and actor from ctx and the transaction's GUC, and
 // created_at is the machine's time, so the Entry carries only the row's own

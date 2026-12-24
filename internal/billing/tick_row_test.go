@@ -124,10 +124,10 @@ func (s liveTaxStore) SetTaxTransaction(ctx context.Context, tenantID, id, txID 
 func TestCommitTax_AnsweredAtTheEnd_IsSaved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		invoices := &mockInvoices{invoices: []domain.Invoice{{ID: "inv_1", TenantID: "t1"}}}
-		e := &Engine{
+		e := wireBaseTax(&Engine{
 			settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(&lateCommit{}),
 			invoices: liveTaxStore{invoices}, clock: clock.Real(),
-		}
+		})
 		ctx, cancel := run.Limit(context.Background(), time.Minute)
 		defer cancel()
 		if err := e.CommitTax(ctx, "t1", "inv_1", "taxcalc_1"); err != nil || invoices.invoices[0].TaxTransactionID != "tx_late" {

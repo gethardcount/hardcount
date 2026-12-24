@@ -26,7 +26,7 @@ func stampOutcome(t *testing.T, db *postgres.DB, store *invoice.PostgresStore, c
 		// A decline naming its PaymentIntent is the charge call's report, not
 		// a stamp — the path production takes.
 		seq := cur.ChargeAttemptSeq
-		if _, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+		if _, res, err := store.MarkPaymentFailed(ctx, tenantID, id,
 			domain.PaymentFailureReport{PaymentIntentID: pi, Message: msg, ChargedAtSeq: &seq}, nil); err != nil || !res.Recorded {
 			t.Fatalf("report decline %q: recorded=%v err=%v", pi, res.Recorded, err)
 		}
@@ -69,7 +69,7 @@ func TestStampChargeRefused_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 	// markPaid pays by card with PaymentIntent pi.
 	markPaid := func(pi string) step {
 		return func(t *testing.T, id string) {
-			if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, 0, nil); err != nil {
+			if _, _, err := store.MarkPaidByCard(ctx, tenantID, id, pi, paidAt, 0, nil); err != nil {
 				t.Fatalf("mark paid: %v", err)
 			}
 		}
@@ -81,8 +81,8 @@ func TestStampChargeRefused_OutcomeRecordedDuringTheCallWins(t *testing.T) {
 	}
 	markFailed := func(pi string) step {
 		return func(t *testing.T, id string) {
-			if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id, failureReport(pi, "card_declined"), nil); err != nil {
-				t.Fatalf("MarkPaymentFailedReportingTransition: %v", err)
+			if _, _, err := store.MarkPaymentFailed(ctx, tenantID, id, failureReport(pi, "card_declined"), nil); err != nil {
+				t.Fatalf("MarkPaymentFailed: %v", err)
 			}
 		}
 	}

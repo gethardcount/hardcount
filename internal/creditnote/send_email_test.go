@@ -97,7 +97,7 @@ func TestCreditNoteSendEmail(t *testing.T) {
 
 	newH := func() (*Handler, *cnCapturingSender) {
 		sender := &cnCapturingSender{}
-		h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{
+		h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil, nil)), HandlerDeps{
 			Customers: cnStaticCustomers{cust: domain.Customer{
 				ID: "cus_1", DisplayName: "Acme", Email: "ap@acme.test",
 				AdditionalEmails: []string{"finance@acme.test"},

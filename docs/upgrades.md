@@ -262,6 +262,19 @@ WHERE status = 'uncollectible' AND tax_provider = 'stripe_tax'
   AND tax_amount_cents > 0 AND tax_reversed_at IS NOT NULL;
 ```
 
+### Two actions in an invoice's notice have new names
+
+This matters only if your code reads `attention.actions` of an invoice. The
+two codes now say what the action does:
+
+| Old code | New code | What it does |
+|---|---|---|
+| `send_reminder` | `email_payment_link` | emails the customer the invoice with its payment link |
+| `connect_tax_provider` | `connect_stripe` | opens Settings → Payments, to connect Stripe or update its key |
+
+Change the code that matches the old names when you upgrade. No stored data
+changes.
+
 ### Finalize works the tax out and issues the invoice in one step
 
 `POST /v1/invoices/{id}/finalize` now issues the invoice with its tax, or

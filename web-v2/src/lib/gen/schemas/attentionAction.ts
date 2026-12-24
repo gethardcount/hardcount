@@ -18,12 +18,13 @@
  * - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
  * - `reconcile_payment`: open the payment in Stripe and refund or
  *   correct it there. Offered on `payment_anomaly`.
- * - `send_reminder`: email the customer the invoice with its payment
- *   link (`POST /v1/invoices/{id}/send`).
+ * - `email_payment_link`: email the customer the invoice, or a top-up's
+ *   offer, with its payment link
+ *   (`POST /v1/invoices/{id}/send`).
  * - `add_payment_method`: add a card for the customer.
  * - `update_payment_method`: send the customer a link to replace a
  *   card that was declined.
- * - `connect_tax_provider`: open Settings → Payments, to connect
+ * - `connect_stripe`: open Settings → Payments, to connect
  *   Stripe or update a key Stripe refused.
  * - `record_stripe_refund`: `POST /v1/credit-notes` with
  *   `stripe_refund_id` set to the action's `target_id`. Offered on a
@@ -42,10 +43,10 @@ export const AttentionAction = {
   retry_payment: 'retry_payment',
   reconcile_payment: 'reconcile_payment',
   charge_now: 'charge_now',
-  send_reminder: 'send_reminder',
+  email_payment_link: 'email_payment_link',
   add_payment_method: 'add_payment_method',
   update_payment_method: 'update_payment_method',
-  connect_tax_provider: 'connect_tax_provider',
+  connect_stripe: 'connect_stripe',
   record_stripe_refund: 'record_stripe_refund',
   copy_payment_link: 'copy_payment_link',
   record_payment: 'record_payment',

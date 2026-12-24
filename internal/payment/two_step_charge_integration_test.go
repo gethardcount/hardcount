@@ -44,7 +44,7 @@ func (r *chargeRig) assertPaidAndHoldFreed(invoiceID, piID string) {
 	if n := r.fake.countPIs(); n != 1 {
 		r.t.Errorf("PaymentIntents at Stripe = %d, want 1", n)
 	}
-	if state, err := r.invoices.ChargeHoldStateOf(r.ctx, r.tenantID, invoiceID); err != nil || state != domain.ChargeHoldNone {
+	if state, err := r.invoices.ChargeHoldState(r.ctx, r.tenantID, invoiceID); err != nil || state != domain.ChargeHoldNone {
 		r.t.Errorf("charge hold after the settle paid the invoice: state=%v err=%v, want none", state, err)
 	}
 	r.ageHold(invoiceID, endedHoldAge)

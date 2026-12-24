@@ -104,7 +104,7 @@ type Collector interface {
 	CollectInvoice(ctx context.Context, tenantID, invoiceID string, asOf *time.Time)
 }
 
-// PaymentCanceler stops an invoice from being payable at Stripe. Satisfied by
+// CollectionStopper stops an invoice from being paid at Stripe. Satisfied by
 // *payment.Stripe.
 //
 // StopCollection is a void's: expire any live Checkout session, then cancel
@@ -114,7 +114,7 @@ type Collector interface {
 //
 // ExpireCheckoutSessions is the same session expiry, without the
 // PaymentIntent cancel. Service.RecordOfflinePayment runs it.
-type PaymentCanceler interface {
+type CollectionStopper interface {
 	StopCollection(ctx context.Context, tenantID string, inv domain.Invoice)
 	ExpireCheckoutSessions(ctx context.Context, tenantID string, inv domain.Invoice)
 }
@@ -470,7 +470,7 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// service.Finalize's transaction queued invoice.finalized (the store) and
-	// wrote the finalize audit row (finalizeHook).
+	// wrote the finalize audit row (logFinalized).
 
 	// Finalize emails nothing itself. The collector below emails the invoice
 	// once when no card pays it: a usage invoice, which credit pays, or a
@@ -699,7 +699,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// Collect takes only an invoice open for payment (collectRefusal): a
 	// finalized invoice, or an unpaid top-up, which stays a draft until it is
 	// paid. A written-off invoice is not charged here (ADR-113): its debt comes
-	// back through a new recovery invoice, or is settled by recording an
+	// back through a new invoice, or is settled by recording an
 	// offline payment or a payment Stripe reports.
 	//
 	// A team's own code may call this route for a top-up; its Idempotency-Key
@@ -848,7 +848,7 @@ func collectRefusal(inv domain.Invoice) error {
 // for one no payment may be taken for. The zero-due settle answers them too.
 var (
 	errAlreadyPaid = errs.InvalidState("invoice is already paid").WithCode(domain.InvoiceAlreadyPaidCode)
-	errNotPayable  = errs.InvalidState("can only collect payment on a finalized invoice or an unpaid top-up — for a written-off debt, issue a recovery invoice or record an offline payment").WithCode("not_payable")
+	errNotPayable  = errs.InvalidState("can only collect payment on a finalized invoice or an unpaid top-up — for a written-off debt, record an offline payment or create a new invoice").WithCode("not_payable")
 )
 
 // paymentInFlightRefusal is the 409 for a payment whose result is not known
@@ -1084,14 +1084,6 @@ func sortInvoiceTimeline(events []TimelineEvent) {
 // TimelineEvent is one event of GET /v1/invoices/{id}/payment-timeline.
 type TimelineEvent struct {
 	Timestamp string `json:"timestamp"`
-	// sortAt/tieRank are ordering-only, never serialized. sortAt is the
-	// FULL-PRECISION source instant (the serialized Timestamp truncates
-	// to seconds — sorting it inverted same-second pairs, the 2026-07-19
-	// subscription-timeline class). tieRank orders true same-instant
-	// cascades causally: one action's writes share its instant (a failed
-	// charge and the payment-failed email it causes), and source-major
-	// insertion rendered the email above the charge that caused it. See
-	// sortInvoiceTimeline.
 	// ID is a stable per-row key for the SPA. Source rows use their own
 	// row id (outbox id, attempt id, credit-note id);
 	// synthesized lifecycle rows derive a deterministic one from the
@@ -1106,8 +1098,13 @@ type TimelineEvent struct {
 	AmountCents     *int64 `json:"amount_cents,omitempty"`
 	Currency        string `json:"currency,omitempty"`
 	PaymentIntentID string `json:"payment_intent_id,omitempty"`
-	sortAt          time.Time
-	tieRank         int
+	// sortAt and tieRank order the events and are never serialized
+	// (sortInvoiceTimeline). sortAt is the full-precision instant, because
+	// Timestamp drops the fraction of a second. tieRank puts a cause before
+	// its effect when both share an instant: a failed charge, then the email
+	// about it.
+	sortAt  time.Time
+	tieRank int
 	// Detail is a sub-line rendered beneath the row's main
 	// description. Used today on invoice.paid for the payment
 	// instrument ("via Visa •••• 4242"); generic enough that

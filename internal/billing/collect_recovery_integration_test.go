@@ -55,7 +55,7 @@ func (c *countingCharger) ChargeInvoice(ctx context.Context, tenantID string, in
 	c.n[inv.ID]++
 	c.seqs[inv.ID] = inv.ChargeAttemptSeq
 	if c.store != nil {
-		paid, _, err := c.store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_test_"+inv.ID, time.Now().UTC(), 0, nil)
+		paid, _, err := c.store.MarkPaidByCard(ctx, tenantID, inv.ID, "pi_test_"+inv.ID, time.Now().UTC(), 0, nil)
 		if err != nil {
 			return inv, err
 		}

@@ -70,7 +70,7 @@ func TestTopupCardSettle_ConcurrentRedelivery_GrantsOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, inv.ID, "pi_concurrent_settle", time.Now(), 0, nil)
+			_, _, err := h.invStore.MarkPaidByCard(ctx, h.tenantID, inv.ID, "pi_concurrent_settle", time.Now(), 0, nil)
 			errCh <- err
 		}()
 	}

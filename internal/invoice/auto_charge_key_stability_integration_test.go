@@ -119,11 +119,11 @@ func TestChargeKey_MovesOnEveryRecordedOutcome(t *testing.T) {
 		}
 	})
 
-	t.Run("MarkPaymentFailedReportingTransition", func(t *testing.T) {
+	t.Run("MarkPaymentFailed", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-KEY-ADV-2")
 		before := chargeKey(t, store, ctx, tenantID, inv.ID)
 
-		if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID,
+		if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID,
 			failureReport("pi_declined_2", "card_declined"), nil); err != nil {
 			t.Fatalf("mark payment failed: %v", err)
 		}

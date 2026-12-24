@@ -124,7 +124,7 @@ func TestApplyRefundWebhook_SharedFate(t *testing.T) {
 	store := creditnote.NewPostgresStore(db)
 	logger := audit.NewLogger(db)
 	newSvc := func(a creditnote.AuditEmitter) *creditnote.Service {
-		svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil))
+		svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil, nil))
 		svc.SetAuditLogger(a)
 		return svc
 	}

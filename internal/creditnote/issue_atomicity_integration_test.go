@@ -130,7 +130,7 @@ func (f *reversalFixture) recordRefund(svc *creditnote.Service, inv domain.Invoi
 // recorder is a service that records refunds made in Stripe on f's stores,
 // reversing tax with rev.
 func (f *reversalFixture) recorder(rev creditnote.TaxReverser) *creditnote.Service {
-	svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil))
+	svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil, nil))
 	svc.SetNumberGenerator(&seqNumbers{prefix: "REV"})
 	svc.SetStripeRefundRecording(f.invoices, nopOutbox{})
 	svc.SetTaxReverser(rev)

@@ -39,7 +39,7 @@ func newDisputeHarness(t *testing.T, db *postgres.DB, name string) *disputeHarne
 	store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 	pi := "pi_dsp_" + invID
-	if _, transitioned, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, pi,
+	if _, transitioned, err := store.MarkPaidByCard(ctx, tenantID, invID, pi,
 		time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), 0, nil); err != nil || !transitioned {
 		t.Fatalf("settle the invoice by card: transitioned=%v err=%v", transitioned, err)
 	}

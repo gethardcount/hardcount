@@ -153,7 +153,7 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 		t.Helper()
 		pi := "pi_" + suffix
 		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, pi)
-		svc := testparts.Fill(creditnote.NewService(store, invStore, nil))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, nil, nil))
 		svc.SetNumberGenerator(&seqNumbers{prefix: strings.ToUpper(suffix)})
 		svc.SetAuditLogger(emitter)
 		svc.SetStripeRefundRecording(invStore, nopOutbox{})
@@ -278,7 +278,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		cn := seedIssuedRefundCN(t, "retry-ok", domain.RefundFailed, "")
 
 		refunder := &stubRefunder{refundID: "re_retry_ok", status: domain.RefundSucceeded}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYOK"})
 		svc.SetAuditLogger(logger)
 
@@ -340,7 +340,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		// is unchanged, and the operator gets a clear refusal. The reconcile
 		// that hit the provider is still recorded, flagged as no-change.
 		refunder := &stubRefunder{getStatus: domain.RefundPending}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYNOOP"})
 		svc.SetAuditLogger(logger)
 
@@ -378,7 +378,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 
 		emitter := &failingCNEmitter{}
 		refunder := &stubRefunder{refundID: "re_retry_fail", status: domain.RefundSucceeded}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYFAIL"})
 		svc.SetAuditLogger(emitter)
 
@@ -420,7 +420,7 @@ func TestRetryRefundAudit_SharedFate(t *testing.T) {
 		// unclear answer records unknown instead (#965,
 		// refund_unknown_integration_test.go).
 		refunder := &stubRefunder{err: refusedRefundErr{msg: "stripe: card_declined"}}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 		svc.SetNumberGenerator(&seqNumbers{prefix: "RETRYSTRIPEFAIL"})
 		svc.SetAuditLogger(logger)
 

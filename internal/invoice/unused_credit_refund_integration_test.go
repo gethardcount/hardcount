@@ -112,7 +112,7 @@ func (r *stripeRefunds) refuseNext(code string) { r.refuse.Store(&code) }
 // payByCard pays the invoice by card, as the card settle does.
 func payByCard(t *testing.T, h *commitHarness, ctx context.Context, invoiceID, pi string) {
 	t.Helper()
-	if _, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, invoiceID, pi, time.Now().UTC(), 0, nil); err != nil {
+	if _, _, err := h.invStore.MarkPaidByCard(ctx, h.tenantID, invoiceID, pi, time.Now().UTC(), 0, nil); err != nil {
 		t.Fatalf("pay by card: %v", err)
 	}
 }

@@ -23,9 +23,9 @@ type stampTimeUpdater struct {
 	failedAt time.Time
 }
 
-func (u *stampTimeUpdater) MarkPaymentFailedReportingTransition(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
+func (u *stampTimeUpdater) MarkPaymentFailed(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
 	u.failedAt = clock.Now(ctx)
-	return u.mockInvoiceUpdater.MarkPaymentFailedReportingTransition(ctx, tenantID, id, report, then)
+	return u.mockInvoiceUpdater.MarkPaymentFailed(ctx, tenantID, id, report, then)
 }
 
 // sweepHarness is the reconciler wired as production wires it, with the real

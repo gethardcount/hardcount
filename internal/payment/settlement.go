@@ -38,7 +38,7 @@ const settleBudget = 5 * time.Minute
 // follow. The webhook, the reconciler and the charge itself all report
 // through it, so the effects are the same whichever comes first (ADR-049).
 //
-// MarkPaidCardSettlementTransition writes the paid row, invoice.paid,
+// MarkPaidByCard writes the paid row, invoice.paid,
 // payment.succeeded and the receipt in one transaction. For an unpaid top-up
 // that transaction also issues it (its number, invoice.finalized) and grants
 // the credit it sells: invoice.PostgresStore's payInvoice, which calls
@@ -85,7 +85,7 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	// The receipt's address is looked up here, before the settle's
 	// transaction, so no lookup runs while the invoice row is locked.
 	receipt := s.buildReceiptHook(ctx, tenantID, inv, capturedCents)
-	fresh, paidNow, err := s.invoices.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, paymentIntentID, clock.Now(ctx), capturedCents, receipt)
+	fresh, paidNow, err := s.invoices.MarkPaidByCard(ctx, tenantID, inv.ID, paymentIntentID, clock.Now(ctx), capturedCents, receipt)
 	if errors.Is(err, errs.ErrInvalidState) {
 		// The invoice was voided and the customer paid anyway, through a page
 		// that could not be expired. No retry can record that payment, so it
@@ -109,7 +109,7 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 		return nil
 	}
 
-	// The settle's transaction recorded a mismatch (MarkPaidCardSettlementTransition).
+	// The settle's transaction recorded a mismatch (MarkPaidByCard).
 	// This is its log line, as the other anomalies have.
 	if capturedCents > 0 && capturedCents != fresh.AmountPaidCents {
 		logPaymentAnomaly(ctx, tenantID, fresh, domain.EventPaymentAmountMismatch, paymentIntentID, capturedCents,
@@ -213,7 +213,7 @@ func customerFailureReason(f PaymentFailure) string {
 //
 // The store decides whether the report moves the invoice: only a report about
 // the attempt the invoice is waiting on does (see
-// MarkPaymentFailedReportingTransition). A late decline for an older attempt,
+// MarkPaymentFailed). A late decline for an older attempt,
 // or a decline on the hosted Checkout page, lands on its own attempt row and
 // nothing else.
 //
@@ -273,7 +273,7 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 		failedTx = s.buildPaymentFailedHook(ctx, tenantID, inv, customerFailureReason(f), domain.DeclineAskOf(f.DeclineCode))
 	}
 
-	fresh, res, err := s.invoices.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, report, failedTx)
+	fresh, res, err := s.invoices.MarkPaymentFailed(ctx, tenantID, inv.ID, report, failedTx)
 	if err != nil {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("update payment status: %w", err)
 	}

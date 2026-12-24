@@ -35,7 +35,7 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 	}{
 		{"a bank declined it", "INV-EAF-DECLINED", func(t *testing.T, id string, _ domain.ChargeHold) {
 			inFlight(t, id, "pi_first")
-			_, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+			_, res, err := store.MarkPaymentFailed(ctx, tenantID, id,
 				domain.PaymentFailureReport{PaymentIntentID: "pi_first", Message: "Your card has insufficient funds.", DeclineCode: "insufficient_funds"}, nil)
 			if err != nil || !res.Recorded {
 				t.Fatalf("decline: recorded=%v err=%v", res.Recorded, err)
@@ -43,7 +43,7 @@ func TestEndAttemptWithoutPayment_LeavesFailedWhatOnlyTheOperatorCharges(t *test
 		}},
 		{"a bank declined it, and an earlier release left it queued", "INV-EAF-OLDQUEUE", func(t *testing.T, id string, _ domain.ChargeHold) {
 			inFlight(t, id, "pi_first")
-			if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+			if _, _, err := store.MarkPaymentFailed(ctx, tenantID, id,
 				domain.PaymentFailureReport{PaymentIntentID: "pi_first", Message: "Your card has insufficient funds."}, nil); err != nil {
 				t.Fatalf("decline: %v", err)
 			}

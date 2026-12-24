@@ -46,11 +46,11 @@ func (s *answersStore) Get(ctx context.Context, tenantID, id string) (domain.Inv
 	return s.memStore.Get(ctx, tenantID, id)
 }
 
-func (s *answersStore) ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
+func (s *answersStore) ChargeHoldState(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
 	if s.holdErr != nil {
 		return domain.ChargeHoldNone, s.holdErr
 	}
-	return s.memStore.ChargeHoldStateOf(ctx, tenantID, id)
+	return s.memStore.ChargeHoldState(ctx, tenantID, id)
 }
 
 func (s *answersStore) anotherWriter(tenantID, id string) {

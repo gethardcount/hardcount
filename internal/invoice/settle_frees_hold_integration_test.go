@@ -44,7 +44,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	}
 	held := func(t *testing.T, id string) bool {
 		t.Helper()
-		state, err := store.ChargeHoldStateOf(ctx, tenantID, id)
+		state, err := store.ChargeHoldState(ctx, tenantID, id)
 		if err != nil {
 			t.Fatalf("read hold: %v", err)
 		}
@@ -64,7 +64,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 	}
 	fail := func(t *testing.T, id, pi string) domain.PaymentFailureResult {
 		t.Helper()
-		_, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id,
+		_, res, err := store.MarkPaymentFailed(ctx, tenantID, id,
 			domain.PaymentFailureReport{PaymentIntentID: pi, Message: "payment failed", DeclineCode: "insufficient_funds"}, nil)
 		if err != nil {
 			t.Fatalf("failure settle: %v", err)
@@ -89,7 +89,7 @@ func TestSettle_FreesTheChargeHoldOfTheAttemptItEnds(t *testing.T) {
 
 	t.Run("a payment that succeeds frees the hold", func(t *testing.T) {
 		inv := inFlight(t, "INV-SFH-paid", "5 minutes")
-		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, inv.ID, "pi_slow", time.Now().UTC(), 0, nil); err != nil {
+		if _, _, err := store.MarkPaidByCard(ctx, tenantID, inv.ID, "pi_slow", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatalf("mark paid: %v", err)
 		}
 		if held(t, inv.ID) {
@@ -217,7 +217,7 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 	a := stamp(h1, inv.ChargeAttemptSeq, "pi_A")
 
 	// pi_A's failure arrives by webhook and is settled: A's hold is freed.
-	if _, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID,
+	if _, res, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID,
 		domain.PaymentFailureReport{PaymentIntentID: "pi_A", Message: "card declined", DeclineCode: "insufficient_funds"}, nil); err != nil || !res.Recorded {
 		t.Fatalf("webhook settle of pi_A: recorded=%v err=%v", res.Recorded, err)
 	}
@@ -238,7 +238,7 @@ func TestSettle_FirstChargersTailLeavesTheNextAttemptAlone(t *testing.T) {
 
 	// A's confirm returns. Its tail, in each form it can take:
 	seqA := a.ChargeAttemptSeq
-	if _, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID,
+	if _, res, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID,
 		domain.PaymentFailureReport{PaymentIntentID: "pi_A", Message: "card declined", DeclineCode: "insufficient_funds", ChargedAtSeq: &seqA}, nil); err != nil || res.Recorded {
 		t.Fatalf("A's own decline report: recorded=%v err=%v, want it not recorded as the invoice's current attempt", res.Recorded, err)
 	}

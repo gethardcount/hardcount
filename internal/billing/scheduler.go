@@ -252,7 +252,7 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 // partitions.
 //
 // There is NO scheduled "approaching-due"/reminder step here, and never has
-// been: a payment reminder is the operator's (AttentionActionSendReminder).
+// been: a payment reminder is the operator's (AttentionActionEmailPaymentLink).
 //
 // Each step runs under panics' guard (see runBillingTick). live is the only
 // source of the mode: every step reads it off ctx, set here.

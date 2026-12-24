@@ -18,12 +18,12 @@ import (
 // retried, and no invoice is written with a wrapped amount.
 
 func noneEngine() *Engine {
-	return &Engine{
+	return wireBaseTax(&Engine{
 		settings: &taxSettings{provider: "none"},
 		taxProviders: resolverFunc(func(_ context.Context, _ domain.TenantSettings) (tax.Provider, error) {
 			return tax.NewNoneProvider(), nil
 		}),
-	}
+	})
 }
 
 func TestApplyTax_LinesTooLargeToSum(t *testing.T) {
@@ -72,7 +72,7 @@ func TestApplyTax_TotalWithTaxTooLarge(t *testing.T) {
 		Provider: "stub", TotalTaxCents: math.MaxInt64,
 		Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 10, TaxAmountCents: math.MaxInt64}},
 	}}
-	e = &Engine{settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(stub)}
+	e = wireBaseTax(&Engine{settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(stub)})
 	_, err = e.taxLines(context.Background(), "t1", "cus_1", "USD", 10,
 		[]domain.InvoiceLineItem{{AmountCents: 10, Quantity: 1}})
 	if !errors.Is(err, domain.ErrAmountOverflow) {
@@ -89,7 +89,7 @@ func TestApplyTax_TotalWithTaxTooLarge(t *testing.T) {
 			{Ref: "line_1", NetAmountCents: 10, TaxAmountCents: -math.MaxInt64},
 		},
 	}}
-	e = &Engine{settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(stub)}
+	e = wireBaseTax(&Engine{settings: &taxSettings{provider: "stripe_tax"}, taxProviders: stubResolver(stub)})
 	_, err = e.taxLines(context.Background(), "t1", "cus_1", "USD", 20,
 		[]domain.InvoiceLineItem{{AmountCents: 10, Quantity: 1}, {AmountCents: 10, Quantity: 1}})
 	if !errors.Is(err, domain.ErrAmountOverflow) {

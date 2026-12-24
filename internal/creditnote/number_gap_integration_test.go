@@ -25,7 +25,7 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 
 	store := creditnote.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
-	svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil))
+	svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil, nil))
 	svc.SetNumberGenerator(settings)
 	linkRefund(svc, db, "re_number_gap", "pi_number_gap", 100)
 

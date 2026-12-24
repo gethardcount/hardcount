@@ -100,7 +100,7 @@ both-or-neither), via a narrow service-level granter interface mirroring
   chokepoint (all 11 MarkPaid callers converge at
   `markPaidReportingTransition`) is additive later.
 - The funder hooks ONLY the finalize transition. It is never wired into
-  `MarkPaymentFailedReportingTransition` (verified: a stale
+  `MarkPaymentFailed` (verified: a stale
   payment.failed cannot un-pay or touch grants).
 
 ### D3. Unwind: retire on VOID only

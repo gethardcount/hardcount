@@ -21,7 +21,7 @@ func TestIssuedCreditedCents_CountsOnlyIssued(t *testing.T) {
 	} {
 		store.notes[id] = domain.CreditNote{ID: id, TenantID: "t1", InvoiceID: "inv_1", Status: st, TotalCents: 1000}
 	}
-	s := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{}}, nil))
+	s := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{}}, nil, nil))
 	got, err := s.IssuedCreditedCents(context.Background(), "t1", "inv_1")
 	if err != nil {
 		t.Fatalf("IssuedCreditedCents: %v", err)

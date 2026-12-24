@@ -58,7 +58,7 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 				tc.facts(&f)
 			}
 			reader := &fakeRefundReader{facts: f}
-			s := testparts.Fill(NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil))
+			s := testparts.Fill(NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil, nil))
 			s.SetRefundReader(reader)
 			link, err := s.checkLinkedStripeRefund(context.Background(), "t1", input)
 			if tc.field == "" {

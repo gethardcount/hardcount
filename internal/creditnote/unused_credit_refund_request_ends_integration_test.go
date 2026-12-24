@@ -88,7 +88,7 @@ func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *te
 			if err != nil {
 				t.Fatalf("create the top-up: %v", err)
 			}
-			if _, _, err := invStore.MarkPaidCardSettlementTransition(ctx, tenantID, topup.ID, "pi_unused_credit_refund_ends", time.Now().UTC(), 0, nil); err != nil {
+			if _, _, err := invStore.MarkPaidByCard(ctx, tenantID, topup.ID, "pi_unused_credit_refund_ends", time.Now().UTC(), 0, nil); err != nil {
 				t.Fatalf("pay the top-up by card: %v", err)
 			}
 

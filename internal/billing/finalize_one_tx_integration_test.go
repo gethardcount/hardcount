@@ -122,7 +122,7 @@ func newFinalizeRig(t *testing.T, name string) *finalizeRig {
 		tax: &hookedTax{Provider: tax.NewManualProvider(10, "VAT")}, audit: &failingAudit{Logger: audit.NewLogger(db)}}
 	engine.SetTaxProviderResolver(fixedTaxResolver{r.tax})
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
-	r.svc.SetTaxComputer(engine)
+	r.svc.SetInvoiceTaxer(engine)
 	r.svc.SetTaxCommitter(r)
 	r.svc.SetAuditLogger(r.audit)
 	r.moveBuyer("Alte Strasse 1", "Berlin", "10115", "DE111111111")
