@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // refundUnusedCredit posts body to the refund of a top-up's unused credit,
@@ -20,7 +21,7 @@ import (
 func refundUnusedCredit(t *testing.T, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	srv := chi.NewRouter()
-	srv.Post("/{id}", NewHandler(nil, HandlerDeps{}).RefundUnusedCredit)
+	srv.Post("/{id}", testparts.Fill(NewHandler(nil, HandlerDeps{})).RefundUnusedCredit)
 	req := httptest.NewRequest(http.MethodPost, "/inv_1", strings.NewReader(body))
 	req = req.WithContext(auth.WithTenantID(req.Context(), "t1"))
 	rr := httptest.NewRecorder()

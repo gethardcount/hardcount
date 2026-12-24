@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // recordingStopper is the Stripe leg of a void (StopCollection), recorded.
@@ -33,7 +34,7 @@ func TestVoid_StopsCollectionOnce(t *testing.T) {
 
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-VOID-FX-A")
 	stopper := &recordingStopper{}
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetCollectionStopper(stopper)
 
 	if _, err := svc.Void(ctx, tenantID, inv.ID); err != nil {

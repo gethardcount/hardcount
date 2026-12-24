@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 var readyCard = domain.CustomerPaymentSetup{
@@ -190,12 +191,12 @@ func TestCollect_EachRefusalHasItsOwnCode(t *testing.T) {
 			}
 			store := &answersStore{memStore: mem, refuseClaim: tc.refuse, changedTo: tc.changedTo}
 			charger := &fakeCharger{}
-			svc := NewService(store, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 			if tc.pageLive {
 				svc.SetPaymentPageReader(&countingPages{live: map[string]bool{inv.ID: true}})
 			}
 			svc.SetStripeChecker(&countingStripe{state: tc.key}) // "" answers connected
-			h := &Handler{svc: svc, charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}}
+			h := testparts.Fill(&Handler{svc: svc, charger: charger, paymentSetups: &fakePaymentSetups{setup: setup}})
 			rr := collectOnce(t, h, inv.ID)
 			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), `"code":"`+tc.wantCode+`"`) {
 				t.Errorf("%d %s, want 409 %s", rr.Code, rr.Body.String(), tc.wantCode)
@@ -262,13 +263,13 @@ func TestCollect_FaultBeforeStripeIs503(t *testing.T) {
 			}
 			store := tc.store
 			store.memStore = mem
-			svc := NewService(&store, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(&store, nil, newMemNumberer()))
 			svc.SetCreditApplier(failingCredit{tc.creditErr})
 			if tc.covered {
 				svc.SetCreditApplier(coveringCredit{mem})
 			}
 			svc.SetCardRefusalReader(failingRefusals{err: tc.refusalErr})
-			h := &Handler{svc: svc, charger: &fakeCharger{err: tc.chargeErr}, paymentSetups: &fakePaymentSetups{setup: readyCard, err: tc.setupErr}}
+			h := testparts.Fill(&Handler{svc: svc, charger: &fakeCharger{err: tc.chargeErr}, paymentSetups: &fakePaymentSetups{setup: readyCard, err: tc.setupErr}})
 
 			rr := collectOnce(t, h, inv.ID)
 			if rr.Code != tc.wantStatus {
@@ -301,7 +302,7 @@ func TestCollectFromCredit_MarksOnlyTheApplyError(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc := NewService(&answersStore{memStore: mem, settleErr: settleErr}, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(&answersStore{memStore: mem, settleErr: settleErr}, nil, newMemNumberer()))
 		svc.SetCreditApplier(credit(mem))
 		_, err = svc.CollectFromCredit(context.Background(), "t1", inv.ID, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
 		return err

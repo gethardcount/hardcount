@@ -11,6 +11,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Collect refuses a card the bank refused for good on this invoice (#966;
@@ -40,17 +41,17 @@ func TestCollectPayment_RefusesACardRefusedForGood(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seed invoice: %v", err)
 			}
-			svc := NewService(store, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 			svc.SetCardRefusalReader(refusedCards{inv.ID: tc.lastDecline})
 			charger := &ctxCapturingCharger{}
-			h := &Handler{
+			h := testparts.Fill(&Handler{
 				svc:     svc,
 				charger: charger,
 				paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{
 					SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1", StripePaymentMethodID: "pm_1",
 				}},
 				auditLogger: &capturingInvoiceAudit{},
-			}
+			})
 
 			req := httptest.NewRequest(http.MethodPost, "/v1/invoices/"+inv.ID+"/collect", nil)
 			rctx := chi.NewRouteContext()
@@ -123,7 +124,7 @@ func TestTopupFailedPayment_NoticeFollowsTheDecline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seed top-up: %v", err)
 			}
-			svc := NewService(store, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 			svc.SetCardRefusalReader(refusedCards{inv.ID: decline})
 			got, err := svc.Get(ctx, "t1", inv.ID)
 			if err != nil {

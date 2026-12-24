@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 var errLostAnswer = errors.New("connection reset by peer")
@@ -108,13 +109,13 @@ func TestCollect_Unavailable_TheSameKeyRunsAgainAndDoesNothingTwice(t *testing.T
 			if tc.store != nil {
 				store = tc.store(r.store.PostgresStore)
 			}
-			svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+			svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 			svc.SetCreditApplier(credits)
 			if tc.loseCredit {
 				svc.SetCreditApplier(&creditLosesItsAnswer{Service: credits})
 			}
 			charger := &chargedCents{}
-			h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
+			h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}}))
 			r.srv = requesttest.Root(middleware.Idempotency(db, nil)(h.Routes()))
 
 			first := r.post("collect", "idem-unavailable", "")

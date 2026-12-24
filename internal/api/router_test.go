@@ -32,7 +32,7 @@ import (
 
 // newTestServer builds the production Server on a zero DB, so a test may send
 // only requests answered without the database, such as /health or one with no
-// credentials. NewServer runs engine.MustValidate, so every test that calls
+// credentials. NewServer runs wired.Must, so every test that calls
 // this also proves no engine collaborator is missing.
 func newTestServer() *Server {
 	return NewServer(&postgres.DB{}, nil, nil)

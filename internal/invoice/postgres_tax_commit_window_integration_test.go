@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -263,7 +264,7 @@ func TestRetryPendingTaxCommit_CommitsAVoidedInvoiceOnlyIfIssued(t *testing.T) {
 	cust := seedAuditCustomer(t, db, tenantID, "voided_draft_commit")
 	store := invoice.NewPostgresStore(db)
 	store.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	committed := &committedInvoices{}
 	svc.SetTaxCommitter(committed)
 

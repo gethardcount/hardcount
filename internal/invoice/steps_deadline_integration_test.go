@@ -12,6 +12,7 @@ import (
 	detached "github.com/gethardcount/hardcount/internal/platform/run" // run is a test helper here
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // lockedStopper waits for the customer's row, which the test holds, before it
@@ -43,7 +44,7 @@ func TestVoid_StuckStep_EndsAtItsDeadline(t *testing.T) {
 
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-STUCK-void")
 	stopper := &lockedStopper{db: db}
-	svc := invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db)))
 	svc.SetCollectionStopper(stopper)
 	testutil.HoldLock(t, testutil.AdminPool(t), `SELECT 1 FROM customers WHERE id = $1 FOR NO KEY UPDATE`, inv.CustomerID)
 	short, cancel := detached.Detach(ctx, time.Second)

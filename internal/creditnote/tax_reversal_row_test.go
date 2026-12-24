@@ -8,6 +8,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // lateReverser answers the first reversal when the row's time is used up.
@@ -43,7 +44,7 @@ func TestCreditNoteTaxReversal_AnsweredAtTheEnd_IsSaved(t *testing.T) {
 		for _, id := range []string{"cn_1", "cn_2"} {
 			store.notes[id] = domain.CreditNote{ID: id, TenantID: "t1", InvoiceID: "inv_1", Status: domain.CreditNoteIssued, TaxReversalPending: true, TotalCents: 1000}
 		}
-		svc := NewService(liveStore{store}, invoices, nil)
+		svc := testparts.Fill(NewService(liveStore{store}, invoices, nil))
 		svc.SetTaxReverser(&lateReverser{})
 		if n, errs := svc.RetryPendingCreditNoteTaxReversal(postgres.WithLivemode(context.Background(), true), 50); n != 2 || len(errs) != 0 {
 			t.Errorf("%d reversed, errors %v; want both notes", n, errs)
@@ -71,7 +72,7 @@ func TestIssue_ReversalAnsweredAsTheRequestEnds_IsSaved(t *testing.T) {
 	inv := domain.Invoice{ID: "inv_1", TenantID: "t1", TaxTransactionID: "tx_upstream"}
 	store.notes["cn_1"] = domain.CreditNote{ID: "cn_1", TenantID: "t1", InvoiceID: "inv_1", Status: domain.CreditNoteIssued,
 		TaxReversalPending: true, TotalCents: 1000, RefundAmountCents: 1000, StripeRefundID: "re_1"}
-	svc := NewService(liveStore{store}, &memInvoiceReader{invoices: map[string]domain.Invoice{"inv_1": inv}}, nil)
+	svc := testparts.Fill(NewService(liveStore{store}, &memInvoiceReader{invoices: map[string]domain.Invoice{"inv_1": inv}}, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	svc.SetTaxReverser(endsTheRequest{cancel})

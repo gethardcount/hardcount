@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestGet_ChargeHeld_NoticeOffersNoRetry: while a retry holds a failed
@@ -21,7 +22,7 @@ func TestGet_ChargeHeld_NoticeOffersNoRetry(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Charge Held Notice")
 	store := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HELD-NOTICE")
 	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
 		t.Fatalf("report decline: %v", err)

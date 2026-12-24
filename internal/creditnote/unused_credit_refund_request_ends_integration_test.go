@@ -24,6 +24,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -78,7 +79,7 @@ func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *te
 				t.Fatal(err)
 			}
 			grant := int64(10000)
-			topups := invoice.NewService(invStore, nil, settings)
+			topups := testparts.Fill(invoice.NewService(invStore, nil, settings))
 			topups.SetTopupTaxer(testutil.UntaxedTopups{})
 			topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 				CustomerID: cust.ID, Currency: "usd",
@@ -96,13 +97,13 @@ func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *te
 			creds := &endingCreds{inner: tenantstripe.NewService(tenantstripe.NewStore(db), nil), end: endRequest}
 			refunder := payment.NewStripeRefunder(payment.NewStripeClientsWithHTTPClient(creds, &http.Client{Transport: stripeAPI}))
 			cnStore := creditnote.NewPostgresStore(db)
-			svc := creditnote.NewService(cnStore, invStore, refunder, credits)
+			svc := testparts.Fill(creditnote.NewService(cnStore, invStore, refunder, credits))
 			svc.SetNumberGenerator(settings)
 			svc.SetUnbilledUsageReader(noUnbilledUsage{})
 			svc.SetStripeRefundRecording(invStore, webhook.NewOutboxStore(db))
 
 			route := chi.NewRouter()
-			route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
+			route.Post("/{id}", testparts.Fill(creditnote.NewHandler(svc, creditnote.HandlerDeps{})).RefundUnusedCredit)
 			req := httptest.NewRequest(http.MethodPost, "/"+topup.ID, strings.NewReader(`{"all_unused_credit":true}`))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()

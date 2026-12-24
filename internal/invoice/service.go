@@ -28,11 +28,9 @@ type InvoiceNumberer interface {
 }
 
 // TaxCommitter finalizes an upstream tax calculation into a tax_transaction
-// (Stripe Tax) at invoice finalize time. Optional: when nil, finalize proceeds
-// without a tax commit — fine for manual/none providers or when the invoice
-// has no CalculationID. Failures here do NOT block finalize; they only get
-// logged, because invoice finalize must remain idempotent and a transient
-// Stripe error shouldn't leave the invoice stuck in draft.
+// (Stripe Tax) at invoice finalize time. Failures here do NOT block finalize;
+// they only get logged, because invoice finalize must remain idempotent and a
+// transient Stripe error shouldn't leave the invoice stuck in draft.
 type TaxCommitter interface {
 	CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error
 }
@@ -40,23 +38,20 @@ type TaxCommitter interface {
 // TaxReverser issues a reversal of the invoice's committed tax transaction
 // when the invoice is voided. Without this call, finalized-but-unpaid
 // invoices that get voided would leave the tax transaction committed
-// upstream — over-reporting tax collected to the authority. Optional —
-// when unset, Void proceeds without the upstream reversal (suitable for
-// none/manual providers and for narrow tests). Failures here log but
-// do not block the void.
+// upstream — over-reporting tax collected to the authority. Failures
+// here log but do not block the void.
 type TaxReverser interface {
 	ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error)
 }
 
 // CreditNoteTotaler reports the sum of ISSUED credit-note totals against an
 // invoice — the credit notes that reversed (or will reverse, under their own
-// reference) their slice of its tax. OPTIONAL — when wired, reverseInvoiceTax
-// reverses exactly the gross no credit note covers (total − issued) on a void,
-// which is correct even when customer credit was applied to the invoice
-// (applied credit reduces amount_due without reversing tax). A DRAFT credit
+// reference) their slice of its tax. On a void, reverseInvoiceTax reverses
+// exactly the gross no credit note covers (total − issued), which is correct
+// even when customer credit was applied to the invoice (applied credit reduces
+// amount_due without reversing tax). A DRAFT credit
 // note is not counted: it has reversed nothing, and once its invoice is voided
-// it is voided too without ever issuing. Unwired (narrow tests) → falls back to
-// the amount_paid+amount_due proxy. Satisfied by *creditnote.Service.
+// it is voided too without ever issuing. Satisfied by *creditnote.Service.
 type CreditNoteTotaler interface {
 	IssuedCreditedCents(ctx context.Context, tenantID, invoiceID string) (int64, error)
 }
@@ -143,9 +138,8 @@ type TenantSettingsStore interface {
 // CreditReverser restores customer-balance credits that were applied to an
 // invoice when that invoice is voided. Void calls the in-tx variants so both
 // ledger legs commit in the SAME transaction as the status flip — a void
-// either lands all its ledger effects or doesn't happen. Optional: when nil
-// (narrow tests, none-credit tenants) Void proceeds without them. Satisfied
-// by *credit.Service. Kept as a local interface so this package doesn't
+// either lands all its ledger effects or doesn't happen. Satisfied by
+// *credit.Service. Kept as a local interface so this package doesn't
 // import internal/credit.
 type CreditReverser interface {
 	// ReverseForInvoiceTx hands the invoice's applied credit back to the
@@ -185,8 +179,7 @@ type Service struct {
 	currencyFacts  CustomerCurrencyFacts
 	audit          AuditLogger
 	// collectionStopper is AfterVoid's Stripe leg. It also expires the
-	// Checkout sessions after an offline payment. Only a test leaves it
-	// unwired.
+	// Checkout sessions after an offline payment.
 	collectionStopper PaymentCanceler
 	// invoiceEmailOff is true when this server cannot send email at all
 	// (SMTP_HOST unset), so the collector's invoice email for an invoice no
@@ -248,8 +241,7 @@ type CustomerCurrencyFacts interface {
 }
 
 // SetCustomerCurrencyFacts wires the currency facts Create checks a manual
-// invoice against. Production wires it at boot; an unwired reader (narrow
-// unit tests) skips the check.
+// invoice against.
 func (s *Service) SetCustomerCurrencyFacts(f CustomerCurrencyFacts) { s.currencyFacts = f }
 
 // ErrCurrencyUnavailable is a Create whose currency could not be read. It is
@@ -268,14 +260,12 @@ var ErrCurrencyUnavailable = errors.New("could not read the customer's billing c
 // or take a payment that none of the customer's other money can meet.
 func (s *Service) resolveCurrency(ctx context.Context, tenantID, customerID, requested, workspaceDefault string) (string, error) {
 	var profile, plan string
-	if s.currencyFacts != nil {
-		p, pl, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
-		if err != nil {
-			return "", fmt.Errorf("%w: %v", ErrCurrencyUnavailable, err)
-		}
-		profile = strings.ToUpper(strings.TrimSpace(p))
-		plan = strings.ToUpper(strings.TrimSpace(pl))
+	p, pl, err := s.currencyFacts.CustomerCurrencyFacts(ctx, tenantID, customerID)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrCurrencyUnavailable, err)
 	}
+	profile = strings.ToUpper(strings.TrimSpace(p))
+	plan = strings.ToUpper(strings.TrimSpace(pl))
 	currency := requested
 	switch {
 	case currency != "":
@@ -327,45 +317,37 @@ func (s *Service) SetTaxCommitter(tc TaxCommitter) {
 // SetTaxReverser wires the upstream tax-transaction reverser. Called from
 // wire.go with the billing engine so Void on a finalized-but-unpaid
 // invoice can reverse the tax_transaction committed at finalize time.
-// Without this, voided invoices leave their tax recorded as collected
-// with the authority — over-reporting tax revenue.
 func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxReverser = tr
 }
 
 // SetCreditNoteTotaler wires the credit-note totals that the tax reversal of
-// a voided invoice subtracts. Unset, the reversal uses
-// amount paid plus amount due, which reverses too little when customer credit
-// was applied; wire.go always sets it.
+// a voided invoice subtracts.
 func (s *Service) SetCreditNoteTotaler(c CreditNoteTotaler) {
 	s.creditNotes = c
 }
 
 // SetCreditReverser wires the consumed-credit reverser used by Void to restore
 // applied customer credits atomically with the status flip. Called from
-// wire.go with the credit service. Without it, Void still voids but reverses
-// no credits (correct for tenants that never apply customer credit).
+// wire.go with the credit service.
 func (s *Service) SetCreditReverser(r CreditReverser) {
 	s.creditReverser = r
 }
 
 // SetTaxComputer wires the tax calculation Finalize runs for an operator's
-// draft.
-// Production passes billing.Engine (api/wire.go). Unset, Finalize issues
-// such a draft with no tax.
+// draft: billing.Engine.
 func (s *Service) SetTaxComputer(r TaxComputer) {
 	s.taxComputer = r
 }
 
-// SetTopupTaxer wires the tax at a top-up's create. Production passes
-// billing.Engine. Without it a top-up's create is refused.
+// SetTopupTaxer wires the tax at a top-up's create: billing.Engine.
 func (s *Service) SetTopupTaxer(t TopupTaxer) {
 	s.topupTaxer = t
 }
 
 // SetPaymentMethodReader wires the customer payment-setup lookup used
 // by the attention classifier to tell no_payment_method from
-// payment_scheduled. Without it every customer reads as having no card.
+// payment_scheduled.
 func (s *Service) SetPaymentMethodReader(r PaymentMethodReader) {
 	s.paymentMethods = r
 }
@@ -380,8 +362,7 @@ type CustomerSearcher interface {
 }
 
 // SetCustomerSearcher wires the customer lookup behind invoice search
-// (List with a Search). Without it, a search matches the invoice number
-// only; the router always wires it.
+// (List with a Search).
 func (s *Service) SetCustomerSearcher(c CustomerSearcher) {
 	s.customerSearch = c
 }
@@ -400,20 +381,9 @@ type TopupCreditReader interface {
 	UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error)
 }
 
-// SetTopupCreditReader wires the reads behind the dispute notices on a
-// top-up. Required: boot refuses a server without it
-// (MustHaveTopupCreditReader), and a service without it logs an error for
-// each such notice, which then names no figure.
+// SetTopupCreditReader wires the reads behind a top-up's dispute notices.
 func (s *Service) SetTopupCreditReader(r TopupCreditReader) {
 	s.topupCredit = r
-}
-
-// MustHaveTopupCreditReader stops boot when the dispute notices on a top-up
-// have no reader for their figures.
-func (s *Service) MustHaveTopupCreditReader() {
-	if s.topupCredit == nil {
-		panic("invoice.Service: no top-up credit reader is wired (SetTopupCreditReader)")
-	}
 }
 
 // PaymentPageReader reports whether an invoice has a hosted payment page that
@@ -426,8 +396,6 @@ type PaymentPageReader interface {
 }
 
 // SetPaymentPageReader wires the payment-page lookup for the attention banner.
-// Optional: when nil no page is reported open, and the banner keeps offering
-// Retry, which a live page would refuse with a clear 422.
 func (s *Service) SetPaymentPageReader(r PaymentPageReader) {
 	s.paymentPages = r
 }
@@ -445,9 +413,7 @@ type CardRefusalReader interface {
 }
 
 // SetCardRefusalReader wires the refused-card lookup for the attention
-// banner and Collect's refusal. Optional: when nil a refused card reads as an
-// ordinary decline, whose banner still offers Update payment method first,
-// and Collect charges it.
+// banner and Collect's refusal.
 func (s *Service) SetCardRefusalReader(r CardRefusalReader) {
 	s.cardRefusals = r
 }
@@ -458,9 +424,6 @@ func (s *Service) SetCardRefusalReader(r CardRefusalReader) {
 // merchants for retrying it. A decline that asks the customer to confirm the
 // payment is not a refusal, and returns "".
 func (s *Service) CardRefusedForGood(ctx context.Context, tenantID, invoiceID, stripePaymentMethodID string) (string, error) {
-	if s.cardRefusals == nil {
-		return "", nil
-	}
 	code, err := s.cardRefusals.RetryBlockingDecline(ctx, tenantID, invoiceID, stripePaymentMethodID)
 	if err != nil {
 		return "", err
@@ -480,18 +443,13 @@ type DisputeReader interface {
 }
 
 // SetDisputeReader wires the dispute records behind the dispute notices, the
-// timeline's dispute rows and GET /v1/invoices/{id}/disputes. Optional: when
-// nil no dispute is reported.
+// timeline's dispute rows and GET /v1/invoices/{id}/disputes.
 func (s *Service) SetDisputeReader(r DisputeReader) {
 	s.disputes = r
 }
 
-// ListDisputes returns the invoice's card disputes, oldest first. Empty when
-// no dispute reader is wired.
+// ListDisputes returns the invoice's card disputes, oldest first.
 func (s *Service) ListDisputes(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceDispute, error) {
-	if s.disputes == nil {
-		return []domain.InvoiceDispute{}, nil
-	}
 	return s.disputes.ListDisputesByInvoice(ctx, tenantID, invoiceID)
 }
 
@@ -507,17 +465,13 @@ type StripeRefunds interface {
 
 // SetStripeRefunds wires the refunds behind the refunded_in_stripe notice,
 // the timeline's refund rows and the invoice's stripe-refunds routes.
-// Optional: when nil no refund made in Stripe is reported.
 func (s *Service) SetStripeRefunds(r StripeRefunds) {
 	s.stripeRefunds = r
 }
 
 // ListStripeRefunds returns the refunds made in Stripe outside Hardcount on
-// the invoice's payments, oldest first. Empty when none is wired.
+// the invoice's payments, oldest first.
 func (s *Service) ListStripeRefunds(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceStripeRefund, error) {
-	if s.stripeRefunds == nil {
-		return []domain.InvoiceStripeRefund{}, nil
-	}
 	return s.stripeRefunds.ListStripeRefunds(ctx, tenantID, invoiceID)
 }
 
@@ -535,9 +489,6 @@ func (s *Service) ListInvoiceStripeRefunds(ctx context.Context, tenantID, invoic
 // Stripe, flagged on this invoice, outside Hardcount. errs.ErrNotFound when
 // the invoice or the refund does not exist on it.
 func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, stripeRefundID, note string) (domain.InvoiceStripeRefund, error) {
-	if s.stripeRefunds == nil {
-		return domain.InvoiceStripeRefund{}, errs.ErrNotFound
-	}
 	if _, err := s.store.Get(ctx, tenantID, invoiceID); err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
@@ -555,8 +506,6 @@ func (s *Service) ListInvoiceDisputes(ctx context.Context, tenantID, invoiceID s
 
 // SetCustomerReader wires the customer lookup used to (a) check the customer
 // at Create and (b) pick the no-PM banner variant from email presence at read.
-// Optional — when nil (narrow unit tests), Create skips the check and the no-PM
-// banner falls back to the no-email variant; production always wires it.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customerReader = r
 }
@@ -564,12 +513,8 @@ func (s *Service) SetCustomerReader(r CustomerReader) {
 // requireCustomer confirms the customer exists in the caller's tenant and
 // mode. The foreign key on invoices.customer_id is on the id alone and
 // foreign-key checks do not apply row-level security, so the insert would
-// accept another tenant's or the other mode's customer. Unwired reader
-// (narrow unit tests) skips the read.
+// accept another tenant's or the other mode's customer.
 func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID string) error {
-	if s.customerReader == nil {
-		return nil
-	}
 	_, err := s.customerReader.Get(ctx, tenantID, customerID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return errs.NotFound("customer")
@@ -580,8 +525,7 @@ func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID stri
 	return nil
 }
 
-// SetStripeChecker wires the StripeChecker. Production always wires it
-// (api/wire.go), and Collect's answers need it (stripeKeyStored).
+// SetStripeChecker wires the StripeChecker.
 func (s *Service) SetStripeChecker(c StripeChecker) {
 	s.stripeChecker = c
 }
@@ -777,9 +721,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // stored with none.
 func (s *Service) createTopup(ctx context.Context, tenantID string, input CreateInput, ts domain.TenantSettings, billingLoc *time.Location, periodStart, periodEnd time.Time, line domain.InvoiceLineItem) (domain.Invoice, error) {
 	line.CreditValidDays = ts.TopupCreditValidDays
-	if s.topupTaxer == nil {
-		return domain.Invoice{}, fmt.Errorf("invoice: top-up taxer not wired (SetTopupTaxer), so a top-up's tax cannot be worked out")
-	}
 	taxed, err := s.topupTaxer.TaxTopup(ctx, tenantID, input.CustomerID, line.Currency, line)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -809,9 +750,6 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 		if err := s.store.LinkTaxCalculationTx(ctx, tx, out.ID, taxed.CalculationRecordID); err != nil {
 			return err
 		}
-		if audit == nil {
-			return nil
-		}
 		return audit(tx, out)
 	}
 	return s.store.CreateNumberedAudited(ctx, tenantID, inv, []domain.InvoiceLineItem{taxed.Line}, nil, emit)
@@ -824,11 +762,7 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 //
 // Wire strings (action "create", resource "invoice") and metadata keys are
 // FROZEN — the dashboard's filter vocabulary and badges key on them.
-// nil when no logger is wired (unit tests): the store then skips emission.
 func (s *Service) createEmission(ctx context.Context, lineItemCount int) func(tx *sql.Tx, out domain.Invoice) error {
-	if s.audit == nil {
-		return nil
-	}
 	return func(tx *sql.Tx, out domain.Invoice) error {
 		return s.audit.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionCreate,
@@ -886,7 +820,7 @@ func (s *Service) CollectFromCredit(ctx context.Context, tenantID, id string, as
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if inv.AmountDueCents > 0 && s.creditApplier != nil {
+	if inv.AmountDueCents > 0 {
 		if _, err := s.creditApplier.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, inv.ID, inv.AmountDueCents, asOf, inv.InvoiceNumber); err != nil {
 			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
 		}
@@ -934,10 +868,7 @@ func (s *Service) ChargeHoldState(ctx context.Context, tenantID, id string) (dom
 // serializers, and hosted-invoice rendering all see the same shape.
 //
 // One invoice is a page of one: the same reads, the same classifier, as a
-// list page (attachAttentionAll). When a reader isn't wired (older test
-// fixtures, isolated unit tests), its fact stays false — HasPaymentMethod
-// false → no_payment_method shows up — but that's safe: tests that exercise
-// specific reasons override the field anyway.
+// list page (attachAttentionAll).
 func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domain.Invoice {
 	return s.attachAttentionAll(ctx, []domain.Invoice{inv})[0]
 }
@@ -1002,7 +933,7 @@ func queuedWithNoCard(inv domain.Invoice, ready bool) bool {
 func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page []domain.Invoice) attentionFacts {
 	f := attentionFacts{}
 
-	if s.stripeChecker != nil && tenantID != "" {
+	if tenantID != "" {
 		// Livemode comes off ctx (auth middleware set it) — invoice
 		// rows don't carry the column on the domain struct since the
 		// DB trigger derives it from app.livemode at insert time. The
@@ -1019,11 +950,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
-	if s.paymentMethods != nil {
-		if ids := distinct(page, func(inv domain.Invoice) string { return inv.CustomerID }); len(ids) > 0 {
-			if ready, err := s.paymentMethods.PaymentReadyCustomers(ctx, tenantID, ids); err == nil {
-				f.paymentReady = ready
-			}
+	if ids := distinct(page, func(inv domain.Invoice) string { return inv.CustomerID }); len(ids) > 0 {
+		if ready, err := s.paymentMethods.PaymentReadyCustomers(ctx, tenantID, ids); err == nil {
+			f.paymentReady = ready
 		}
 	}
 
@@ -1036,19 +965,16 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// harmless. On a read error CustomerHasEmail stays false: the classifier's
 	// false-branch copy states engine behavior rather than asserting the
 	// customer's email state, so the banner is honest even when undetermined.
-	if s.customerReader != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
-				return inv.CustomerID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			if custs, err := s.customerReader.GetMany(ctx, tenantID, ids); err == nil {
-				f.hasEmail = make(map[string]bool, len(custs))
-				for _, c := range custs {
-					f.hasEmail[c.ID] = c.Email != ""
-				}
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
+			return inv.CustomerID
+		}
+		return ""
+	}); len(ids) > 0 {
+		if custs, err := s.customerReader.GetMany(ctx, tenantID, ids); err == nil {
+			f.hasEmail = make(map[string]bool, len(custs))
+			for _, c := range custs {
+				f.hasEmail[c.ID] = c.Email != ""
 			}
 		}
 	}
@@ -1058,39 +984,33 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// invoices open for payment, unpaid top-ups among them, join the read. A
 	// read error leaves it empty: the notice then shows the ordinary decline,
 	// which still leads with Update payment method.
-	if s.cardRefusals != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
-				return inv.ID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			refused, err := s.cardRefusals.RetryBlockingDeclinesOnDefaultCards(ctx, tenantID, ids)
-			if err != nil {
-				slog.Warn("invoice: attention could not read refused cards", "error", err,
-					"tenant_id", tenantID, "invoices", len(ids))
-			}
-			f.refusedCard = refused
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
+			return inv.ID
 		}
+		return ""
+	}); len(ids) > 0 {
+		refused, err := s.cardRefusals.RetryBlockingDeclinesOnDefaultCards(ctx, tenantID, ids)
+		if err != nil {
+			slog.Warn("invoice: attention could not read refused cards", "error", err,
+				"tenant_id", tenantID, "invoices", len(ids))
+		}
+		f.refusedCard = refused
 	}
 
 	// A live hosted payment page holds every Hardcount charge (ADR-068). Only an
 	// unpaid invoice open for payment (domain.Invoice.OpenForPayment) can have
 	// one that matters. A read error leaves it false: the banner then offers
 	// Retry, which a live page refuses with a clear message.
-	if s.paymentPages != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.OpenForPayment() &&
-				(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
-				return inv.ID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			if live, err := s.paymentPages.PaymentPagesLive(ctx, tenantID, ids); err == nil {
-				f.pageLive = live
-			}
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.OpenForPayment() &&
+			(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
+			return inv.ID
+		}
+		return ""
+	}); len(ids) > 0 {
+		if live, err := s.paymentPages.PaymentPagesLive(ctx, tenantID, ids); err == nil {
+			f.pageLive = live
 		}
 	}
 
@@ -1135,42 +1055,36 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// page. A read error leaves the map empty and the notice off (logged);
 	// the dispute itself stays on the invoice's timeline and in its disputes
 	// list.
-	if s.disputes != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.Status != domain.InvoiceDraft {
-				return inv.ID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			disputes, err := s.disputes.NoticeDisputesByInvoices(ctx, tenantID, ids)
-			if err != nil {
-				slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read disputes", "error", err,
-					"tenant_id", tenantID, "invoices", len(ids))
-			}
-			f.dispute = disputes
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.Status != domain.InvoiceDraft {
+			return inv.ID
 		}
+		return ""
+	}); len(ids) > 0 {
+		disputes, err := s.disputes.NoticeDisputesByInvoices(ctx, tenantID, ids)
+		if err != nil {
+			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read disputes", "error", err,
+				"tenant_id", tenantID, "invoices", len(ids))
+		}
+		f.dispute = disputes
 	}
 
 	// A refund made in Stripe that Hardcount flagged (ADR-134) sits on a paid
 	// invoice, so every non-draft row joins the read: one indexed query for
 	// the page. A read error leaves the notice off (logged); the refund stays
 	// on the invoice's timeline and in its stripe-refunds list.
-	if s.stripeRefunds != nil {
-		ids := distinct(page, func(inv domain.Invoice) string {
-			if inv.Status != domain.InvoiceDraft {
-				return inv.ID
-			}
-			return ""
-		})
-		if len(ids) > 0 {
-			review, err := s.stripeRefunds.StripeRefundsNeedingReview(ctx, tenantID, ids)
-			if err != nil {
-				slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read refunds made in Stripe", "error", err,
-					"tenant_id", tenantID, "invoices", len(ids))
-			}
-			f.refundReview = review
+	if ids := distinct(page, func(inv domain.Invoice) string {
+		if inv.Status != domain.InvoiceDraft {
+			return inv.ID
 		}
+		return ""
+	}); len(ids) > 0 {
+		review, err := s.stripeRefunds.StripeRefundsNeedingReview(ctx, tenantID, ids)
+		if err != nil {
+			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read refunds made in Stripe", "error", err,
+				"tenant_id", tenantID, "invoices", len(ids))
+		}
+		f.refundReview = review
 	}
 
 	return f
@@ -1201,10 +1115,6 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 	lost, open := atc.LostDispute, atc.OpenChargeback
 	onTopup := func(d *domain.InvoiceDispute) bool { return d != nil && d.OnTopupPayment(inv) }
 	if !onTopup(lost) && !onTopup(open) {
-		return
-	}
-	if s.topupCredit == nil {
-		slog.ErrorContext(ctx, "invoice: the dispute notice on a top-up has no credit reader wired (SetTopupCreditReader)", "invoice_id", inv.ID)
 		return
 	}
 	switch {
@@ -1327,7 +1237,7 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Invoice
 	// A search matches the invoice number, or the customer's name or email.
 	// The customers are matched first, by the customer store (see
 	// CustomerSearcher); the invoice query takes their ids.
-	if strings.TrimSpace(filter.Search) != "" && s.customerSearch != nil {
+	if strings.TrimSpace(filter.Search) != "" {
 		ids, err := s.customerSearch.SearchIDsByNameOrEmail(ctx, filter.TenantID, filter.Search)
 		if err != nil {
 			return nil, 0, fmt.Errorf("search customers by name or email: %w", err)
@@ -1377,14 +1287,11 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 		return domain.Invoice{}, errs.InvalidState("This draft has no lines, so there is nothing to bill. Void it, and create a new invoice with its lines.")
 	}
 	issuedAt := s.clock.Now(ctx)
-	in := FinalizeInput{IssuedAt: issuedAt, DueAt: domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc)}
-	if s.taxComputer != nil {
-		t, err := s.taxComputer.TaxInvoice(ctx, tenantID, inv, lines)
-		if err != nil {
-			return domain.Invoice{}, err
-		}
-		in.Tax = &t
+	t, err := s.taxComputer.TaxInvoice(ctx, tenantID, inv, lines)
+	if err != nil {
+		return domain.Invoice{}, err
 	}
+	in := FinalizeInput{IssuedAt: issuedAt, DueAt: domain.AddDaysIn(issuedAt, inv.NetPaymentTermDays, dueLoc), Tax: t}
 	finalized, err := s.store.Finalize(ctx, tenantID, id, in, s.finalizeHook(ctx, tenantID))
 	if err != nil {
 		return domain.Invoice{}, err
@@ -1403,21 +1310,19 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 // charged. ctx is the transaction's.
 func (s *Service) finalizeHook(ctx context.Context, tenantID string) func(tx *sql.Tx, inv domain.Invoice) error {
 	return func(tx *sql.Tx, flipped domain.Invoice) error {
-		if s.audit != nil {
-			if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionFinalize,
-				ResourceType:  "invoice",
-				ResourceID:    flipped.ID,
-				ResourceLabel: flipped.InvoiceNumber,
-				Metadata: map[string]any{
-					"invoice_number":     flipped.InvoiceNumber,
-					"customer_id":        flipped.CustomerID,
-					"total_amount_cents": flipped.TotalAmountCents,
-					"currency":           flipped.Currency,
-				},
-			}); err != nil {
-				return fmt.Errorf("write the finalize audit row: %w", err)
-			}
+		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+			Action:        domain.AuditActionFinalize,
+			ResourceType:  "invoice",
+			ResourceID:    flipped.ID,
+			ResourceLabel: flipped.InvoiceNumber,
+			Metadata: map[string]any{
+				"invoice_number":     flipped.InvoiceNumber,
+				"customer_id":        flipped.CustomerID,
+				"total_amount_cents": flipped.TotalAmountCents,
+				"currency":           flipped.Currency,
+			},
+		}); err != nil {
+			return fmt.Errorf("write the finalize audit row: %w", err)
 		}
 		return nil
 	}
@@ -1442,7 +1347,7 @@ func (s *Service) finalizeHook(ctx context.Context, tenantID string) func(tx *sq
 // If the final read fails, the row the finalize committed is returned: the
 // finalize stands.
 func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized domain.Invoice) domain.Invoice {
-	if s.taxCommitter != nil && finalized.TaxCalculationID != "" && finalized.TaxTransactionID == "" {
+	if finalized.TaxCalculationID != "" && finalized.TaxTransactionID == "" {
 		if err := s.taxCommitter.CommitTax(ctx, tenantID, finalized.ID, finalized.TaxCalculationID); err != nil {
 			slog.Warn("invoice: tax commit failed at finalize",
 				"error", err, "tenant_id", tenantID, "invoice_id", finalized.ID,
@@ -1472,17 +1377,17 @@ func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized 
 // its own ModePartial reversal for its gross slice; an unconditional ModeFull
 // here would double-reverse that slice and under-remit the tenant's output
 // tax. The remaining un-reversed gross = total − Σ(issued credit-note
-// totals), read via the optional creditNotes reader (IssuedCreditedCents).
+// totals), read by IssuedCreditedCents.
 // INVARIANT (guarded by this code, enforced by the reader): tax is
 // reversed ONLY by credit notes — payments and applied customer credit reduce
 // amount_due WITHOUT reversing tax — so the credited total, not amount_due, is
 // the basis. Equals total when no credit note exists (→ ModeFull, unchanged);
 // zero when fully credit-noted (skip).
 //
-// Preconditions: taxReverser wired (skipped for narrow tests + none/manual
-// providers) and a committed upstream transaction (TaxTransactionID non-empty).
+// An invoice with no committed upstream transaction (TaxTransactionID empty)
+// has nothing to reverse.
 func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv domain.Invoice, reference string) error {
-	if s.taxReverser == nil || inv.TaxTransactionID == "" {
+	if inv.TaxTransactionID == "" {
 		return nil
 	}
 	req := tax.ReversalRequest{
@@ -1493,26 +1398,21 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 	}
 	// Remaining un-reversed gross = total minus what prior CREDIT NOTES already
 	// reversed. ONLY credit notes reverse tax — both card payments AND applied
-	// customer credit reduce amount_due WITHOUT reversing tax — so prefer the
-	// credited total read directly. (amount_paid + amount_due is only a fallback
-	// proxy; it equals the credited remainder when no customer credit was
-	// applied, but UNDER-reverses when it was — the audit-confirmed bug.) With no
-	// credit note this is the full total → ModeFull (unchanged); fully
+	// customer credit reduce amount_due WITHOUT reversing tax — so read
+	// the credited total. amount_paid + amount_due would UNDER-reverse an
+	// invoice customer credit was applied to. With no credit note this is the full total → ModeFull (unchanged); fully
 	// credit-noted → zero, nothing to reverse.
 	if inv.TotalAmountCents > 0 {
-		remainingGross := inv.AmountPaidCents + inv.AmountDueCents
-		if s.creditNotes != nil {
-			creditNoted, cerr := s.creditNotes.IssuedCreditedCents(ctx, tenantID, inv.ID)
-			if cerr != nil {
-				// Fail, never guess: the amount-due proxy UNDER-reverses when
-				// customer credit was applied, and the short reversal would be
-				// filed for good under the one inv_taxrev_<id> reference. Failing
-				// leaves tax_reversed_at NULL, so RetryPendingTaxReversal re-drives
-				// it with the real credited total.
-				return fmt.Errorf("read credit-noted total for tax reversal: %w", cerr)
-			}
-			remainingGross = inv.TotalAmountCents - creditNoted
+		creditNoted, cerr := s.creditNotes.IssuedCreditedCents(ctx, tenantID, inv.ID)
+		if cerr != nil {
+			// Fail, never guess: the amount-due proxy UNDER-reverses when
+			// customer credit was applied, and the short reversal would be
+			// filed for good under the one inv_taxrev_<id> reference. Failing
+			// leaves tax_reversed_at NULL, so RetryPendingTaxReversal re-drives
+			// it with the real credited total.
+			return fmt.Errorf("read credit-noted total for tax reversal: %w", cerr)
 		}
+		remainingGross := inv.TotalAmountCents - creditNoted
 		if remainingGross < 0 {
 			remainingGross = 0
 		}
@@ -1671,7 +1571,7 @@ func (s *Service) refuseWhileChargeHeld(ctx context.Context, tx *sql.Tx, locked 
 // from.
 func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	var reversed domain.CreditReturn
-	if s.creditReverser != nil && inv.CustomerID != "" {
+	if inv.CustomerID != "" {
 		var rerr error
 		reversed, rerr = s.creditReverser.ReverseForInvoiceTx(ctx, tx, tenantID, inv.CustomerID, inv.ID, inv.InvoiceNumber)
 		if rerr != nil {
@@ -1681,36 +1581,34 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 	// ADR-090 in-tx emission — one canonical void row. The reversal amounts
 	// ride the row so the ledger effects of the void are readable without
 	// cross-referencing the ledger.
-	if s.audit != nil {
-		meta := map[string]any{
-			"invoice_number":     inv.InvoiceNumber,
-			"customer_id":        inv.CustomerID,
-			"total_amount_cents": inv.TotalAmountCents,
-			"currency":           inv.Currency,
-			"status_before":      string(inv.Status),
-		}
-		if inv.BillingReason == domain.BillingReasonTopup {
-			// A voided top-up was withdrawn unpaid, and has no number: the
-			// audit log reads the row as withdrawing a top-up.
-			meta["billing_reason"] = string(domain.BillingReasonTopup)
-		}
-		if reversed.ReturnedCents > 0 {
-			meta["credits_reversed_cents"] = reversed.ReturnedCents
-		}
-		// ADR-132: of the credit handed back, what expired at once (its
-		// grant was past expiry). It is inside credits_reversed_cents.
-		if reversed.ExpiredOnReturnCents > 0 {
-			meta["expired_on_return_cents"] = reversed.ExpiredOnReturnCents
-		}
-		if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionVoid,
-			ResourceType:  "invoice",
-			ResourceID:    inv.ID,
-			ResourceLabel: inv.InvoiceNumber,
-			Metadata:      meta,
-		}); auditErr != nil {
-			return fmt.Errorf("audit emission: %w", auditErr)
-		}
+	meta := map[string]any{
+		"invoice_number":     inv.InvoiceNumber,
+		"customer_id":        inv.CustomerID,
+		"total_amount_cents": inv.TotalAmountCents,
+		"currency":           inv.Currency,
+		"status_before":      string(inv.Status),
+	}
+	if inv.BillingReason == domain.BillingReasonTopup {
+		// A voided top-up was withdrawn unpaid, and has no number: the
+		// audit log reads the row as withdrawing a top-up.
+		meta["billing_reason"] = string(domain.BillingReasonTopup)
+	}
+	if reversed.ReturnedCents > 0 {
+		meta["credits_reversed_cents"] = reversed.ReturnedCents
+	}
+	// ADR-132: of the credit handed back, what expired at once (its
+	// grant was past expiry). It is inside credits_reversed_cents.
+	if reversed.ExpiredOnReturnCents > 0 {
+		meta["expired_on_return_cents"] = reversed.ExpiredOnReturnCents
+	}
+	if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionVoid,
+		ResourceType:  "invoice",
+		ResourceID:    inv.ID,
+		ResourceLabel: inv.InvoiceNumber,
+		Metadata:      meta,
+	}); auditErr != nil {
+		return fmt.Errorf("audit emission: %w", auditErr)
 	}
 	return nil
 }
@@ -1736,9 +1634,7 @@ func (s *Service) AfterVoid(ctx context.Context, tenantID string, voided domain.
 	// ends (an API timeout, a client disconnect).
 	ctx, cancel := run.Detach(ctx, stepsBudget)
 	defer cancel()
-	if s.collectionStopper != nil {
-		s.collectionStopper.StopCollection(ctx, tenantID, voided)
-	}
+	s.collectionStopper.StopCollection(ctx, tenantID, voided)
 	// Invoice-stable reversal reference (inv_taxrev_<id>): every reversal of
 	// the invoice uses it, so a retry dedups at Stripe (same reference and
 	// idempotency key) and the tax is reversed exactly once. Void also takes
@@ -1840,9 +1736,7 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 	// Stripe would take a second payment through it. Expire it. A failed
 	// expiry leaves the page until it ends (at most an hour); a payment
 	// through it raises the duplicate-charge alarm.
-	if s.collectionStopper != nil {
-		s.collectionStopper.ExpireCheckoutSessions(stepsCtx, tenantID, updated)
-	}
+	s.collectionStopper.ExpireCheckoutSessions(stepsCtx, tenantID, updated)
 	return updated, nil
 }
 
@@ -1851,9 +1745,6 @@ func (s *Service) RecordOfflinePayment(ctx context.Context, tenantID, id, note s
 // back together. amount_cents is what the paid flip booked, AmountPaidCents;
 // AmountDueCents is 0 by then.
 func (s *Service) logPaymentRecorded(ctx context.Context, tx *sql.Tx, paid domain.Invoice, from domain.InvoiceStatus, note string) error {
-	if s.audit == nil {
-		return nil
-	}
 	meta := map[string]any{
 		"action":                "payment_recorded",
 		"customer_id":           paid.CustomerID,
@@ -2014,9 +1905,6 @@ func buildLineItem(input LineItemInput, currency string) (domain.InvoiceLineItem
 //
 // Runs on the scheduler tick. Per-row errors collected, not aborted-on.
 func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error) {
-	if s.taxCommitter == nil {
-		return 0, nil
-	}
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
@@ -2088,9 +1976,6 @@ func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
 //
 // Runs on the scheduler tick. Per-row errors collected, not aborted-on.
 func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, []error) {
-	if s.taxReverser == nil {
-		return 0, nil
-	}
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}

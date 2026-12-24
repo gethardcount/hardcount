@@ -13,6 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Lane fakes: each side-source either errors or returns canned rows.
@@ -56,7 +57,7 @@ func TestPaymentTimeline_DegradationDisclosure(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed invoice: %v", err)
 		}
-		return &Handler{svc: NewService(store, nil, newMemNumberer())}, inv
+		return testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailEvents: &emailLaneFake{}}), inv
 	}
 
 	fetch := func(t *testing.T, h *Handler, invID string) timelineResp {
@@ -105,11 +106,11 @@ func TestPaymentTimeline_DegradationDisclosure(t *testing.T) {
 		}
 	})
 
-	t.Run("unwired lanes are a deployment shape, not degradation", func(t *testing.T) {
+	t.Run("lanes with nothing in them are not degraded", func(t *testing.T) {
 		h, inv := seed(t)
 		resp := fetch(t, h, inv.ID)
 		if len(resp.Degraded) != 0 {
-			t.Errorf("nil listers must not read as failures: %v", resp.Degraded)
+			t.Errorf("empty lanes must not read as failures: %v", resp.Degraded)
 		}
 		if resp.Degraded == nil {
 			t.Error("degraded must serialize as [], not null")

@@ -21,9 +21,9 @@ import (
 // fail loudly at compile time instead." BOTH HALVES OF THAT WERE FALSE. MOST of
 // those handlers take an INTERFACE (pricing.AuditWriter,
 // invoice.auditWriter, …), so a nil emitter does not even
-// fail to type-check — and every one of them, INCLUDING the two that do hold the
-// concrete *audit.Logger (customerH, creditNoteH), nil-GUARDS its emission and
-// silently skips it. A concrete type buys nothing when the field is still nil-able
+// fail to type-check — and most of them, INCLUDING the one that holds the
+// concrete *audit.Logger (customerH), nil-GUARD their emission and
+// silently skip it. A concrete type buys nothing when the field is still nil-able
 // and the call site tolerates nil: a missing emitter compiles, boots, serves
 // traffic, and writes nothing.
 //

@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Marking one failed refund as returned another way many times at once, when
@@ -28,7 +29,7 @@ func TestPoolConnections_OneRefundMarkedManyTimesAtOnce(t *testing.T) {
 	_, inv := seedInvoiceForCN(t, db, tenantID, "pool-marks", domain.InvoicePaid, domain.PaymentSucceeded, "pi_pool_marks")
 	store := creditnote.NewPostgresStore(db)
 	invStore := invoice.NewPostgresStore(db)
-	svc := creditnote.NewService(store, invStore, nil)
+	svc := testparts.Fill(creditnote.NewService(store, invStore, nil))
 	cnID := testutil.EarlierReleaseRefundNote(t, ctx, db, tenantID, inv.ID, "CN-POOL-MARKS", 10000, domain.RefundFailed, "")
 
 	held, err := admin.BeginTx(ctx, nil)

@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // emailerFixture is a handler wired as the operator's "Email invoice" is,
@@ -28,8 +29,8 @@ func emailerFixture(t *testing.T, status domain.InvoiceStatus, cust domain.Custo
 	}
 	sender := &ccCapturingSender{}
 	aud := &capturingInvoiceAudit{}
-	h := &Handler{svc: NewService(store, nil, newMemNumberer()), customers: staticCustomerGetter{cust: cust},
-		emailSender: sender, auditLogger: aud, emailConfigured: true}
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), customers: staticCustomerGetter{cust: cust},
+		emailSender: sender, auditLogger: aud, emailConfigured: true})
 	return h, sender, aud, inv
 }
 

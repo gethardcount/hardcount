@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // entryDecidedAt is the instant a caller bound (a cycle's boundary, say).
@@ -41,7 +42,7 @@ func TestEntryPoints_RunOnTheDecidedTime(t *testing.T) {
 	newSvc := func() (*Service, *instantStore, *steppingClock) {
 		store := &instantStore{memStore: newMemStore()}
 		res := &steppingClock{at: entryDecidedAt.Add(72 * time.Hour)}
-		svc := NewService(store, res, newMemNumberer())
+		svc := testparts.Fill(NewService(store, res, newMemNumberer()))
 		return svc, store, res
 	}
 	seed := func(t *testing.T, store *instantStore, inv domain.Invoice) domain.Invoice {

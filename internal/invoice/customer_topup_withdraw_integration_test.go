@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/tenant"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -150,7 +151,7 @@ func TestWithdrawAbandonedTopups_PageOpenedAfterTheListKeepsIt(t *testing.T) {
 	inv := h.startCustomerTopup(t, ctx, 3*time.Hour)
 
 	opened := 0
-	svc := invoice.NewService(pageOpensAfterTheList{PostgresStore: h.invStore, h: h, t: t, opened: &opened}, nil, tenant.NewSettingsStore(h.db))
+	svc := testparts.Fill(invoice.NewService(pageOpensAfterTheList{PostgresStore: h.invStore, h: h, t: t, opened: &opened}, nil, tenant.NewSettingsStore(h.db)))
 	n, errs := svc.WithdrawAbandonedTopups(ctx, 50)
 	if opened != 1 || n != 0 || len(errs) != 0 {
 		t.Fatalf("opened %d pages, withdrew %d, errors %v; want 1, 0 and none", opened, n, errs)

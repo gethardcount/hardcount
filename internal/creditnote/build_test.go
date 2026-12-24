@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A create with no refund made in Stripe is refused before it reads
@@ -16,7 +17,7 @@ import (
 func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 	inv := cardInvoice()
 	store := newMemStore()
-	svc := NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, nil)
+	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, nil))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 
 	for name, id := range map[string]string{"no stripe_refund_id": "", "a blank one": "  "} {
@@ -125,16 +126,12 @@ func TestSplitNote_Flat(t *testing.T) {
 
 // The note's number comes from the generator on the note's transaction. A
 // failed allocation fails the note, with no number made up in its place (a
-// timestamp number once was, out of order and able to collide), and a
-// service with no generator wired says so.
+// timestamp number once was, out of order and able to collide).
 func TestNextNumberTx(t *testing.T) {
 	if n, err := nextNumberTx(context.Background(), nil, "t1", &fakeCNNumbers{}); err != nil || n != "CN-TEST-0001" {
 		t.Errorf("number %q, err %v; want CN-TEST-0001", n, err)
 	}
 	if _, err := nextNumberTx(context.Background(), nil, "t1", &fakeCNNumbers{err: errors.New("sequence unavailable")}); err == nil || !strings.Contains(err.Error(), "allocate credit note number") {
 		t.Errorf("a failed allocation: err = %v, want it wrapped", err)
-	}
-	if _, err := nextNumberTx(context.Background(), nil, "t1", nil); err == nil || !strings.Contains(err.Error(), "not wired") {
-		t.Errorf("no generator: err = %v, want the not-wired error", err)
 	}
 }

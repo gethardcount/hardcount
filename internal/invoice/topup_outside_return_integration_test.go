@@ -17,9 +17,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -977,7 +977,7 @@ func TestTopupStripeRefund_AFailedReadIsNotZero(t *testing.T) {
 // first Get.
 func flakySvc(r *outsideRig) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(r.h.db)
-	svc := creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore}, r.cards, r.h.creditSvc)
+	svc := testparts.Fill(creditnote.NewService(cnStore, &flakyInvoices{InvoiceReader: r.h.invStore}, r.cards, r.h.creditSvc))
 	svc.SetNumberGenerator(tenant.NewSettingsStore(r.h.db))
 	svc.SetUnbilledUsageReader(r.unbilled)
 	svc.SetStripeRefundRecording(r.h.invStore, webhook.NewOutboxStore(r.h.db))
@@ -1047,31 +1047,5 @@ func TestTopupLostDispute_ThenWon(t *testing.T) {
 	}
 	if got.Attention != nil {
 		t.Errorf("notice after the win: %+v, want none", got.Attention)
-	}
-}
-
-// TestTopupLostDispute_UnwiredRecorderRefuses: a store with no loss recorder
-// wired refuses a loss on a top-up, which Stripe then sends again, instead
-// of recording it with no note and no notice of why; a loss on an ordinary
-// invoice needs no recorder. Boot refuses such a server
-// (MustHaveDisputeLossRecorder).
-func TestTopupLostDispute_UnwiredRecorderRefuses(t *testing.T) {
-	r := newOutsideRig(t, "Unwired Loss Recorder")
-	store := invoice.NewPostgresStore(r.h.db)
-	inv, pi := r.topup(t, 9000, 10000, 0)
-	snap := domain.DisputeSnapshot{StripeEventID: "evt_unwired", EventAt: r.next(), StripeDisputeID: "du_unwired",
-		StripePaymentIntentID: pi, Status: domain.DisputeLost, AmountCents: 9000, Currency: "usd", OpenedAt: r.at}
-	if _, err := store.RecordStripeDispute(r.ctx, r.h.tenantID, snap); err == nil || !strings.Contains(err.Error(), "SetDisputeLossRecorder") {
-		t.Errorf("loss on a top-up with no recorder: %v, want an error naming SetDisputeLossRecorder", err)
-	}
-	if ds, err := r.h.invStore.ListDisputesByInvoice(r.ctx, r.h.tenantID, inv.ID); err != nil || len(ds) != 0 {
-		t.Errorf("disputes %+v, %v; want none recorded", ds, err)
-	}
-	r.n++
-	ordinary := r.h.seedPayable(t, r.ctx, r.h.custID, 9000, 960)
-	payByCard(t, r.h, r.ctx, ordinary, "pi_unwired_ordinary")
-	snap.StripeEventID, snap.StripeDisputeID, snap.StripePaymentIntentID = "evt_unwired_ord", "du_unwired_ord", "pi_unwired_ordinary"
-	if _, err := store.RecordStripeDispute(r.ctx, r.h.tenantID, snap); err != nil {
-		t.Errorf("loss on an ordinary invoice with no recorder: %v, want it recorded", err)
 	}
 }

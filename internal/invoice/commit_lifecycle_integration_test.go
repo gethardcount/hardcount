@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -50,7 +51,7 @@ func newCommitHarness(t *testing.T, name string) (*commitHarness, context.Contex
 	invStore := invoice.NewPostgresStore(db)
 	invStore.SetCommitFunder(creditSvc)
 	invStore.SetInvoiceNumberer(settings)
-	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc := testparts.Fill(invoice.NewService(invStore, nil, settings))
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	invSvc.SetCreditReverser(creditSvc)
 

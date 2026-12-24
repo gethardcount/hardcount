@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -78,7 +77,7 @@ type Engine struct {
 // AuditWriter is the narrow audit surface the engine needs. Defined
 // here (not imported from internal/audit) so billing doesn't gain a
 // reverse import of the audit package — production wires
-// *audit.Logger via SetAuditLogger in wire.go. Required: MustValidate and
+// *audit.Logger via SetAuditLogger in wire.go. Required: wired.Must and
 // audit.MustWired refuse to boot without it.
 type AuditWriter interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
@@ -333,42 +332,6 @@ type InvoiceWriter interface {
 	// transaction's lines (nil when they could not be read). Required for
 	// later reversal when a credit note is issued against the invoice.
 	SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error
-}
-
-// MustValidate panics unless every collaborator field on the Engine is
-// wired, naming ALL nil fields in one message. The composition root calls it
-// after the last Set* — so a production boot with a missing collaborator
-// fails closed at startup instead of silently changing money math at 3am
-// (the 2026-07-10 design review found ~10 prod paths whose nil-collaborator
-// arms diverge on money).
-//
-// Why boot-time and not construction-time: the engine and its peer services
-// are mutually referential (invoiceSvc needs the engine as tax committer;
-// the engine needs the invoice emailer, built on invoiceSvc), so a fully-populated
-// construction-time deps struct is not achievable without restructuring the
-// services — the setters exist BECAUSE of that cycle. Boot-validate is the
-// minimal complete mechanism: same guarantee, no restructuring. Tests that
-// construct partial engines deliberately do not call this.
-//
-// Reflection walks the struct's interface fields so a new collaborator
-// cannot be forgotten here (drift-guarded by
-// TestMustValidate_CoversEveryCollaborator).
-func (e *Engine) MustValidate() {
-	v := reflect.ValueOf(e).Elem()
-	t := v.Type()
-	var missing []string
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if f.Type.Kind() != reflect.Interface {
-			continue // collaborators are interfaces; other fields are settings
-		}
-		if v.Field(i).IsNil() {
-			missing = append(missing, f.Name)
-		}
-	}
-	if len(missing) > 0 {
-		panic(fmt.Sprintf("billing.Engine misconfigured — nil collaborators: %s (every field must be wired before serving; see MustValidate doc)", strings.Join(missing, ", ")))
-	}
 }
 
 func NewEngine(subs SubscriptionReader, usage UsageAggregator, pricing PricingReader, invoices InvoiceWriter, credits CreditCollector, settings SettingsReader, paymentSetups PaymentReadiness, charger InvoiceCharger, clk clock.Clock, profiles ...BillingProfileReader) *Engine {

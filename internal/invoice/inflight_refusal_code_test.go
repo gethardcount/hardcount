@@ -12,6 +12,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestInFlightRefusalsAnswerOneCode pins the HTTP half of the single-source
@@ -50,12 +51,12 @@ func TestInFlightRefusalsAnswerOneCode(t *testing.T) {
 				t.Fatalf("seed invoice: %v", err)
 			}
 
-			h := &Handler{
-				svc:           NewService(store, nil, newMemNumberer()),
+			h := testparts.Fill(&Handler{
+				svc:           testparts.Fill(NewService(store, nil, newMemNumberer())),
 				charger:       &fakeCharger{},
 				paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1"}},
 				auditLogger:   &capturingInvoiceAudit{},
-			}
+			})
 
 			req := httptest.NewRequest(http.MethodPost, "/v1/invoices/"+inv.ID+"/x", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")

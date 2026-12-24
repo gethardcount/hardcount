@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -72,7 +73,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 	)
 	engine.WireTestDefaults()
 
-	invoiceSvc := invoice.NewService(invoiceStore, clock.Real(), settingsStore)
+	invoiceSvc := testparts.Fill(invoice.NewService(invoiceStore, clock.Real(), settingsStore))
 	invoiceSvc.SetTaxComputer(engine)
 
 	// Atomic create-with-lines: $33.33 + $33.33 + $33.34 = $100.00.
@@ -189,7 +190,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 	)
 	engine.WireTestDefaults()
 
-	invoiceSvc := invoice.NewService(invoiceStore, clock.Real(), settingsStore)
+	invoiceSvc := testparts.Fill(invoice.NewService(invoiceStore, clock.Real(), settingsStore))
 	invoiceSvc.SetTaxComputer(engine)
 
 	// Operator enters a GROSS $118.00 line; at 18% inclusive that decomposes

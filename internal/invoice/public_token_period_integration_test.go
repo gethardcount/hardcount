@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The hosted page looks its invoice up by token on a context with no mode,
@@ -59,7 +60,7 @@ func TestGetByPublicToken_PeriodInTheTenantsZone(t *testing.T) {
 		t.Fatalf("set public token: %v", err)
 	}
 
-	svc := invoice.NewService(store, clock.Real(), settings)
+	svc := testparts.Fill(invoice.NewService(store, clock.Real(), settings))
 	got, live, err := svc.GetByPublicToken(context.Background(), token)
 	if err != nil {
 		t.Fatalf("GetByPublicToken: %v", err)

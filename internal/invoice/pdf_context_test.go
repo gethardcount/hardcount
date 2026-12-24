@@ -18,6 +18,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // P6: PDF context consolidation + comms correctness (audit High #11 +
@@ -193,9 +194,9 @@ func TestEmailInvoice_TopupOfferReadsNoCreditNotes(t *testing.T) {
 		t.Fatalf("seed top-up: %v", err)
 	}
 	sender := &ccCapturingSender{}
-	h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailSender: sender, emailConfigured: true,
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailSender: sender, emailConfigured: true,
 		customers:      staticCustomerGetter{cust: domain.Customer{ID: "cus_cc", Email: "ap@acme.test"}},
-		pdfCreditNotes: failingCreditNotes{}}
+		pdfCreditNotes: failingCreditNotes{}})
 	h.svc.SetHostedPayConfigured(true)
 	h.svc.SetStripeChecker(stripeConnection(true))
 
@@ -260,7 +261,7 @@ func TestSendEmail_StatesAmountDueNotTotal(t *testing.T) {
 	}
 
 	sender := &capturingEmailSender{}
-	h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailConfigured: true}
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailConfigured: true})
 	h.emailSender = sender
 
 	body := bytes.NewBufferString(`{"email":"ap@acme.test"}`)

@@ -193,8 +193,8 @@ func (s *PostgresStore) RecordStripeDispute(ctx context.Context, tenantID string
 // loss needs a note is decided under the locks (recordLossTx), and only then
 // does unread fail the event.
 func (s *PostgresStore) lossUsage(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) (cents int64, unread error) {
-	if snap.Status != domain.DisputeLost || s.disputeLoss == nil {
-		return 0, nil // no note, or recordLossTx refuses the event
+	if snap.Status != domain.DisputeLost {
+		return 0, nil // no note
 	}
 	inv, err := s.disputedInvoice(ctx, tenantID, snap)
 	if err != nil {
@@ -242,9 +242,6 @@ func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID s
 	}
 	if d.CreditNoteID != "" || !d.LossTakesCredit(inv) {
 		return d, nil
-	}
-	if s.disputeLoss == nil {
-		return d, errors.New("no loss recorder is wired (call SetDisputeLossRecorder)")
 	}
 	if unread != nil {
 		return d, fmt.Errorf("the usage not invoiced yet was not read: %w", unread)

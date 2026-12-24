@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // scriptedCharges is the Stripe side of the charge path: each charge (its
@@ -113,7 +114,7 @@ func newHardDeclineRig(t *testing.T, name string) *hardDeclineRig {
 	r.charger.SetCardFetcher(r.cards)
 	r.charger.SetPaymentMethodAttacher(r.pmSvc)
 	r.charger.SetCustomerResolver(&stripeCustomerResolverAdapter{customers: r.customers})
-	r.invSvc = invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(db))
+	r.invSvc = testparts.Fill(invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(db)))
 	r.invSvc.SetPaymentMethodReader(r.setups)
 	r.invSvc.SetCardRefusalReader(r.invoices)
 	return r
@@ -203,7 +204,7 @@ func (r *hardDeclineRig) chargeAsCycle(inv domain.Invoice, stripeCustomerID, pm 
 // on this invoice, and charges the rest. It returns the HTTP status and body.
 func (r *hardDeclineRig) collect(invID string) (int, string) {
 	r.t.Helper()
-	h := invoice.NewHandler(r.invSvc, nil, nil, invoice.HandlerDeps{Charger: r.charger, PaymentSetups: r.setups})
+	h := testparts.Fill(invoice.NewHandler(r.invSvc, nil, nil, invoice.HandlerDeps{Charger: r.charger, PaymentSetups: r.setups}))
 	req := httptest.NewRequest(http.MethodPost, "/"+invID+"/collect", nil)
 	req = req.WithContext(auth.WithTenantID(r.ctx, r.tenantID))
 	rec := httptest.NewRecorder()

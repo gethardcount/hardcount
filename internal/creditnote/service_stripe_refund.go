@@ -66,13 +66,12 @@ type RefundReader interface {
 
 // SetStripeRefundRecording wires what RecordStripeRefund needs beside the
 // credit-note store: the invoice lookup by PaymentIntent, and the outbox that
-// carries payment.refunded_in_stripe. Both are required.
+// carries payment.refunded_in_stripe.
 func (s *Service) SetStripeRefundRecording(invoices PaymentIntentInvoiceFinder, outbox OutboxEnqueuer) {
 	s.piInvoices, s.outbox = invoices, outbox
 }
 
-// SetRefundReader wires the Stripe read the operator's create makes. Without it
-// a create that names stripe_refund_id is refused.
+// SetRefundReader wires the Stripe read the operator's create and attach make.
 func (s *Service) SetRefundReader(r RefundReader) { s.refundReader = r }
 
 // errRefundInvoiceNotPaidYet asks Stripe to deliver a refund event again: the
@@ -116,9 +115,6 @@ var errRefundInvoiceNotPaidYet = errors.New("refund of a payment on an invoice n
 // the note's credit is the only credit ledger write. Nothing here emails
 // the customer.
 func (s *Service) RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error) {
-	if s.piInvoices == nil || s.outbox == nil {
-		return domain.StripeRefundRecordResult{}, fmt.Errorf("recording refunds made in Stripe is not wired (call SetStripeRefundRecording)")
-	}
 	if snap.StripeRefundID == "" || snap.StripePaymentIntentID == "" {
 		return domain.StripeRefundRecordResult{}, fmt.Errorf("refund snapshot needs a refund id and a payment intent id")
 	}
@@ -326,27 +322,25 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 		domain.InvoiceWebhookData(inv, map[string]any{"refund": rec})); err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("enqueue %s: %w", domain.EventPaymentRefundedInStripe, err)
 	}
-	if s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:        domain.AuditActionUpdate,
-			ResourceType:  "invoice",
-			ResourceID:    inv.ID,
-			ResourceLabel: inv.InvoiceNumber,
-			Metadata: withoutEmpty(map[string]any{
-				"action":                   "refunded_in_stripe",
-				"stripe_refund_id":         rec.StripeRefundID,
-				"stripe_payment_intent_id": rec.StripePaymentIntentID,
-				"amount_cents":             rec.AmountCents,
-				"currency":                 rec.Currency,
-				"stripe_status":            string(rec.Status),
-				"outcome":                  string(rec.Outcome),
-				"review_reason":            string(rec.ReviewReason),
-				"credit_note_id":           rec.CreditNoteID,
-				"customer_id":              inv.CustomerID,
-			}),
-		}); err != nil {
-			return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
-		}
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:        domain.AuditActionUpdate,
+		ResourceType:  "invoice",
+		ResourceID:    inv.ID,
+		ResourceLabel: inv.InvoiceNumber,
+		Metadata: withoutEmpty(map[string]any{
+			"action":                   "refunded_in_stripe",
+			"stripe_refund_id":         rec.StripeRefundID,
+			"stripe_payment_intent_id": rec.StripePaymentIntentID,
+			"amount_cents":             rec.AmountCents,
+			"currency":                 rec.Currency,
+			"stripe_status":            string(rec.Status),
+			"outcome":                  string(rec.Outcome),
+			"review_reason":            string(rec.ReviewReason),
+			"credit_note_id":           rec.CreditNoteID,
+			"customer_id":              inv.CustomerID,
+		}),
+	}); err != nil {
+		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("audit emission: %w", err)
 	}
 	return domain.StripeRefundRecordResult{Refund: &rec, CreditNoteID: cn.ID}, cn, nil
 }
@@ -636,22 +630,20 @@ func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, 
 	if row, err = s.store.DismissStripeRefundTx(ctx, tx, row.ID, note, clock.Now(ctx)); err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
-	if s.audit != nil {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:       domain.AuditActionUpdate,
-			ResourceType: "invoice",
-			ResourceID:   invoiceID,
-			Metadata: map[string]any{
-				"action":           "stripe_refund_dismissed",
-				"stripe_refund_id": row.StripeRefundID,
-				"amount_cents":     row.AmountCents,
-				"currency":         row.Currency,
-				"review_reason":    string(row.ReviewReason),
-				"note":             note,
-			},
-		}); err != nil {
-			return domain.InvoiceStripeRefund{}, fmt.Errorf("audit emission: %w", err)
-		}
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:       domain.AuditActionUpdate,
+		ResourceType: "invoice",
+		ResourceID:   invoiceID,
+		Metadata: map[string]any{
+			"action":           "stripe_refund_dismissed",
+			"stripe_refund_id": row.StripeRefundID,
+			"amount_cents":     row.AmountCents,
+			"currency":         row.Currency,
+			"review_reason":    string(row.ReviewReason),
+			"note":             note,
+		},
+	}); err != nil {
+		return domain.InvoiceStripeRefund{}, fmt.Errorf("audit emission: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.InvoiceStripeRefund{}, err
@@ -689,9 +681,6 @@ type linkedStripeRefund struct {
 // allows it, it fits what the invoice has left) run under the credit-note
 // lock in createAndIssueLinked.
 func (s *Service) checkLinkedStripeRefund(ctx context.Context, tenantID string, input CreateInput) (*linkedStripeRefund, error) {
-	if s.refundReader == nil {
-		return nil, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be linked")
-	}
 	inv, err := s.invoices.Get(ctx, tenantID, input.InvoiceID)
 	if err != nil {
 		return nil, fmt.Errorf("invoice not found: %w", err)
@@ -939,9 +928,6 @@ func (s *Service) AttachStripeRefund(ctx context.Context, tenantID, creditNoteID
 	stripeRefundID = strings.TrimSpace(stripeRefundID)
 	if stripeRefundID == "" {
 		return domain.CreditNote{}, errs.Required("stripe_refund_id")
-	}
-	if s.refundReader == nil {
-		return domain.CreditNote{}, errs.InvalidState("Stripe is not connected, so a refund made in Stripe cannot be attached")
 	}
 	cn, err := s.store.Get(ctx, tenantID, creditNoteID)
 	if err != nil {

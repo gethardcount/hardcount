@@ -110,9 +110,6 @@ func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domai
 	if ts.CustomerTopupMinCents == nil {
 		return ts, errs.InvalidState("This account doesn't sell credit from this link.").WithCode(CustomerTopupOffCode)
 	}
-	if s.stripeChecker == nil {
-		return ts, errors.New("invoice: Stripe checker not wired (SetStripeChecker), so a purchase cannot tell whether Stripe is connected")
-	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return ts, err

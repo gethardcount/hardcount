@@ -7,6 +7,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 var errBlip = errors.New("connection reset")
@@ -23,7 +24,7 @@ func (failingCreditNoteTotaler) IssuedCreditedCents(context.Context, string, str
 // reversal was filed for good under the one inv_taxrev_<id> reference.
 func TestTaxReversal_CreditedTotalReadErrorFails(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
 	svc.SetCreditNoteTotaler(failingCreditNoteTotaler{})
@@ -52,7 +53,7 @@ func TestTaxReversal_CreditedTotalReadErrorFails(t *testing.T) {
 // customer is in the caller's tenant and mode.
 func TestCreate_CustomerReadErrorFails(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	svc.SetCustomerReader(&spyCustomerReader{err: errBlip})
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		CustomerID: "cus_1",

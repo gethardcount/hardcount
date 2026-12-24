@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The issued sum adds up an invoice's issued credit notes: the tax they
@@ -39,7 +40,7 @@ func newSumsRig(t *testing.T, name string) *sumsRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	invoices := invoice.NewPostgresStore(db)
-	svc := creditnote.NewService(creditnote.NewPostgresStore(db), invoices, nil)
+	svc := testparts.Fill(creditnote.NewService(creditnote.NewPostgresStore(db), invoices, nil))
 	return &sumsRig{
 		db:       db,
 		ctx:      postgres.WithLivemode(context.Background(), false),
@@ -119,7 +120,7 @@ func TestVoid_ReversesTaxNoIssuedNoteCovered(t *testing.T) {
 	r.notes(t, inv, moreThanAPage, 1, domain.CreditNoteIssued)
 
 	rec := &reversalRecorder{}
-	invSvc := invoice.NewService(r.invoices, clock.Real(), tenant.NewSettingsStore(r.db))
+	invSvc := testparts.Fill(invoice.NewService(r.invoices, clock.Real(), tenant.NewSettingsStore(r.db)))
 	invSvc.SetTaxReverser(rec)
 	invSvc.SetCreditNoteTotaler(r.svc)
 	if _, err := invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {

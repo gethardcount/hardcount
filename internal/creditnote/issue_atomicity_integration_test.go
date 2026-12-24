@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // reversalFixture is one tenant and customer with the two stores the tax
@@ -129,7 +130,7 @@ func (f *reversalFixture) recordRefund(svc *creditnote.Service, inv domain.Invoi
 // recorder is a service that records refunds made in Stripe on f's stores,
 // reversing tax with rev.
 func (f *reversalFixture) recorder(rev creditnote.TaxReverser) *creditnote.Service {
-	svc := creditnote.NewService(f.notes, f.invoices, nil)
+	svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil))
 	svc.SetNumberGenerator(&seqNumbers{prefix: "REV"})
 	svc.SetStripeRefundRecording(f.invoices, nopOutbox{})
 	svc.SetTaxReverser(rev)
@@ -361,7 +362,7 @@ func TestCreditNoteTaxReversal_TheSweepKeepsTheRefundsAge(t *testing.T) {
 				t.Fatal("setup: a refund pending for 80 hours must need attention")
 			}
 
-			svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
+			svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil, nil))
 			svc.SetTaxReverser(tc.rev)
 			if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != tc.reversed || len(sweepErrs) != tc.failed {
 				t.Fatalf("sweep: reversed=%d errs=%v, want %d and %d errors", n, sweepErrs, tc.reversed, tc.failed)
@@ -391,7 +392,7 @@ func TestCreditNoteTaxReversal_OwedReversalIsTriedUntilItIsMade(t *testing.T) {
 	f := newReversalFixture(t, "CN Reversal Unbounded")
 	cn := f.issue("CN-UNBOUNDED", f.invoice("INV-UNBOUNDED", "stripe_tax", 1000, "tx_upstream_unbounded"), 5500)
 
-	svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
+	svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil, nil))
 	svc.SetTaxReverser(failingReverser{})
 	if n, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); n != 0 || len(sweepErrs) != 1 {
 		t.Fatalf("sweep with the provider down: reversed=%d errs=%v — want 0 and exactly the re-drive error", n, sweepErrs)
@@ -448,7 +449,7 @@ func TestCreditNoteTaxReversal_AFailureAfterTheReversalIsStoredChangesNothing(t 
 	f := newReversalFixture(t, "CN Reversal Race")
 	cn := f.issue("CN-RACE", f.invoice("INV-RACE", "stripe_tax", 1000, "tx_upstream_race"), 5500)
 
-	svc := creditnote.NewService(f.notes, f.invoices, nil, nil)
+	svc := testparts.Fill(creditnote.NewService(f.notes, f.invoices, nil, nil))
 	svc.SetTaxReverser(storedMeanwhile{f: f, reversal: "tx_by_the_other_copy"})
 	if _, sweepErrs := svc.RetryPendingCreditNoteTaxReversal(f.ctx, 50); len(sweepErrs) != 1 {
 		t.Fatalf("errs=%v, want the failed try's error", sweepErrs)

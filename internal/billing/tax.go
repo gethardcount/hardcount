@@ -48,14 +48,14 @@ type TaxCalculationWriter interface {
 const taxCalculationExpiryMargin = time.Hour
 
 // SetTaxProviderResolver wires the per-tenant tax provider resolver. It is
-// required: MustValidate refuses to boot without it. Without it a new
+// required: wired.Must refuses to boot without it. Without it a new
 // invoice's tax fails (loadTaxSettings) rather than bill zero tax.
 func (e *Engine) SetTaxProviderResolver(r TaxProviderResolver) {
 	e.taxProviders = r
 }
 
 // SetTaxCalculationStore wires the writer of tax_calculations rows. It is
-// required: MustValidate refuses to boot without it, and the expiry check
+// required: wired.Must refuses to boot without it, and the expiry check
 // (CheckTaxCalculationUsable) reads its rows.
 func (e *Engine) SetTaxCalculationStore(s TaxCalculationWriter) {
 	e.taxCalcStore = s

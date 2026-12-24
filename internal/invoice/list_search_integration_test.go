@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestList_SearchMatchesTheCustomer: the invoice list's search matches the
@@ -24,7 +25,7 @@ import (
 func TestList_SearchMatchesTheCustomer(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetCustomerSearcher(customer.NewPostgresStore(db))
 	ctx := postgres.WithLivemode(context.Background(), false)
 

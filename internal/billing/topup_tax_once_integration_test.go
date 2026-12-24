@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // With a tax provider on, prepaid credit is taxed once: when it is bought,
@@ -58,7 +59,7 @@ func buyTopup(t *testing.T, ctx context.Context, svc *invoice.Service, tenantID,
 
 func newUnusedCreditRefundService(db *postgres.DB, invStore *invoice.PostgresStore, creditSvc *credit.Service, settings *tenant.SettingsStore) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(db)
-	svc := creditnote.NewService(cnStore, invStore, nil, creditSvc)
+	svc := testparts.Fill(creditnote.NewService(cnStore, invStore, nil, creditSvc))
 	svc.SetNumberGenerator(settings)
 	svc.SetUnbilledUsageReader(noUnbilledUsage{})
 	return svc
@@ -87,7 +88,7 @@ func TestCommitTax_PurchaseTaxed_UsageUntaxed_E2E(t *testing.T) {
 	// and its payment numbers it and grants the credit in its transaction.
 	lf.invStore.SetCommitFunder(lf.creditSvc)
 	lf.invStore.SetInvoiceNumberer(lf.settings)
-	invSvc := invoice.NewService(lf.invStore, clock.Real(), lf.settings)
+	invSvc := testparts.Fill(invoice.NewService(lf.invStore, clock.Real(), lf.settings))
 	invSvc.SetTopupTaxer(lf.engine)
 
 	// 1. The purchase carries the tax, on the price paid.

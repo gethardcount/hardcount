@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // reversalDouble stands in for Stripe's tax-transaction reversal over HTTP,
@@ -98,7 +99,7 @@ func switchedTenant(t *testing.T, name, now string) (f *meteredFixture, ctx cont
 	if err := f.invStore.SetTaxTransaction(ctx, f.tenantID, inv.ID, "tax_upstream_switched", nil); err != nil {
 		t.Fatalf("record the tax transaction: %v", err)
 	}
-	svc = invoice.NewService(f.invStore, clock.Real(), f.settings)
+	svc = testparts.Fill(invoice.NewService(f.invStore, clock.Real(), f.settings))
 	svc.SetTaxReverser(f.engine)
 	return f, ctx, svc, stripeTax, inv.ID
 }

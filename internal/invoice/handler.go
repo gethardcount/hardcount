@@ -244,23 +244,20 @@ func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = conf
 func (h *Handler) SetAuditStamps(f AuditStampFetcher) { h.auditStamps = f }
 
 // SetSubscriptionLabeler wires the subscription name the timeline links to
-// (ADR-128). Optional: when nil, rows carry no subscription link.
+// (ADR-128).
 func (h *Handler) SetSubscriptionLabeler(l SubscriptionLabeler) { h.subscriptions = l }
 
-// SetCollector wires the collector that finalize calls right after the
-// commit. Optional; nil leaves a finalized invoice to the auto-charge sweep.
+// SetCollector wires the collector finalize calls right after its commit.
 func (h *Handler) SetCollector(c Collector) { h.collector = c }
 
 // SetEmailEvents wires the email_outbox lister used by the timeline
-// to surface customer-notification events. Optional — when nil, the
-// timeline omits the email rows but the rest of it (lifecycle,
-// charge attempts, credit notes) renders unchanged.
+// to surface customer-notification events.
 func (h *Handler) SetEmailEvents(lister EmailEventLister) {
 	h.emailEvents = lister
 }
 
 // SetTopupGrants wires the read of a paid top-up's grant, for its "Credit
-// added" row. When nil, the timeline has no such row.
+// added" row.
 func (h *Handler) SetTopupGrants(r TopupGrantReader) {
 	h.topupGrants = r
 }
@@ -437,7 +434,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	// A paid top-up's credit is the grant it funded: its line is only the
 	// offer, and a top-up from before credit_valid_days has no validity on
 	// its line while its grant may expire.
-	if h.topupGrants != nil && inv.IsPaidTopup() {
+	if inv.IsPaidTopup() {
 		cents, expires, found, err := h.topupGrants.TopupGrant(r.Context(), tenantID, inv.ID)
 		if err != nil {
 			respond.InternalError(w, r)
@@ -483,20 +480,18 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 
 	// Collect now through the billing engine's one collector: credit for a
 	// usage invoice, the card for an operator's invoice, or the invoice email.
-	// The finalize write already queued the invoice, so if this is unwired or
-	// the process dies mid-call the auto-charge sweep collects it on its next
-	// tick. It runs on the request's instant, so the invoice email it may
-	// enqueue carries the invoice's billing anchor (ADR-104).
-	if h.collector != nil {
-		h.collector.CollectInvoice(r.Context(), tenantID, inv.ID, nil)
-		// Respond with the post-collection state (paid, failed, or still
-		// queued), as the caller saw it before collection moved here.
-		if collected, err := h.svc.Get(r.Context(), tenantID, inv.ID); err == nil {
-			inv = collected
-		} else {
-			slog.WarnContext(r.Context(), "reload after collect failed; responding with the finalized invoice",
-				"invoice_id", inv.ID, "error", err)
-		}
+	// The finalize write already queued the invoice, so if the process dies
+	// mid-call the auto-charge sweep collects it on its next tick. It runs on
+	// the request's instant, so the invoice email it may enqueue carries the
+	// invoice's billing anchor (ADR-104).
+	h.collector.CollectInvoice(r.Context(), tenantID, inv.ID, nil)
+	// Respond with the post-collection state (paid, failed, or still
+	// queued), as the caller saw it before collection moved here.
+	if collected, err := h.svc.Get(r.Context(), tenantID, inv.ID); err == nil {
+		inv = collected
+	} else {
+		slog.WarnContext(r.Context(), "reload after collect failed; responding with the finalized invoice",
+			"invoice_id", inv.ID, "error", err)
 	}
 
 	respond.JSON(w, r, http.StatusOK, inv)
@@ -590,18 +585,16 @@ func (h *Handler) rotatePublicToken(w http.ResponseWriter, r *http.Request) {
 	}
 	inv.PublicToken = token
 
-	if h.auditLogger != nil {
-		// Audit the rotation but NOT the token values themselves —
-		// plaintext tokens in the audit log would turn the log into an
-		// attractive target for credential harvesting. Record only that
-		// a rotation happened.
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "invoice", inv.ID, inv.InvoiceNumber, map[string]any{
-			"invoice_number":           inv.InvoiceNumber,
-			"customer_id":              inv.CustomerID,
-			"field":                    "public_token",
-			"previous_token_was_unset": previousToken == "",
-		})
-	}
+	// Audit the rotation but NOT the token values themselves —
+	// plaintext tokens in the audit log would turn the log into an
+	// attractive target for credential harvesting. Record only that
+	// a rotation happened.
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "invoice", inv.ID, inv.InvoiceNumber, map[string]any{
+		"invoice_number":           inv.InvoiceNumber,
+		"customer_id":              inv.CustomerID,
+		"field":                    "public_token",
+		"previous_token_was_unset": previousToken == "",
+	})
 
 	respond.JSON(w, r, http.StatusOK, inv)
 }
@@ -670,11 +663,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 func resolveSendCC(ctx context.Context, customers CustomerGetter, tenantID, customerID, to string, override *[]string) ([]string, error) {
 	if override != nil {
 		return domain.NormalizeAdditionalEmails(*override, to)
-	}
-	if customers == nil {
-		// JSON-only handler wiring (tests) — no stored list to default
-		// from. Production always wires the customer getter.
-		return nil, nil
 	}
 	cust, err := customers.Get(ctx, tenantID, customerID)
 	if err != nil {
@@ -830,14 +818,12 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 	// operator row). payment_status says which outcome the click had. A
 	// declined Collect returns above and writes no row here; its charge
 	// attempt records the actor.
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCollect, "invoice", charged.ID, charged.InvoiceNumber, map[string]any{
-			"invoice_number": charged.InvoiceNumber,
-			"amount_cents":   inv.AmountDueCents,
-			"currency":       inv.Currency,
-			"payment_status": string(charged.PaymentStatus),
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCollect, "invoice", charged.ID, charged.InvoiceNumber, map[string]any{
+		"invoice_number": charged.InvoiceNumber,
+		"amount_cents":   inv.AmountDueCents,
+		"currency":       inv.Currency,
+		"payment_status": string(charged.PaymentStatus),
+	})
 
 	respond.JSON(w, r, http.StatusOK, charged)
 }
@@ -994,9 +980,6 @@ func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tena
 // with no card charge. It is the row the card path writes too: the one an
 // auditor looks for to see how an invoice was paid outside a billing run.
 func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, settled domain.Invoice, paidWith string) {
-	if h.auditLogger == nil {
-		return
-	}
 	_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionCollect, "invoice", settled.ID, settled.InvoiceNumber, map[string]any{
 		"invoice_number":        settled.InvoiceNumber,
 		"credits_applied_cents": settled.CreditsAppliedCents,
@@ -1357,9 +1340,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	// auditRows reads one resource's audit trail; a failure degrades the
 	// audit lane (once) and the rows it would have enriched name no actor.
 	auditRows := func(resourceType, resourceID string) []domain.AuditEntry {
-		if h.auditStamps == nil {
-			return nil
-		}
 		entries, err := h.auditStamps.ListByResource(ctx, tenantID, resourceType, resourceID)
 		if err != nil {
 			degrade("audit", err)
@@ -1378,31 +1358,27 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	// Credit notes. Issued notes only — drafts aren't activity yet, voided
 	// notes vanish from the story the same way Stripe's do.
 	var cns []domain.CreditNote
-	if h.creditNotes != nil {
-		if list, err := h.creditNotes.List(ctx, tenantID, inv.ID); err != nil {
-			degrade("credit_notes", err)
-		} else {
-			// The lister fetches at most CreditNoteLaneCap notes; at the
-			// cap we can't know what fell off, only that something may
-			// have (the interface carries no total).
-			if len(list) >= CreditNoteLaneCap {
-				truncated = true
-			}
-			// Store returns created_at DESC — reverse so residual
-			// exact-tie insertion order is causal (oldest first).
-			slices.Reverse(list)
-			cns = list
+	if list, err := h.creditNotes.List(ctx, tenantID, inv.ID); err != nil {
+		degrade("credit_notes", err)
+	} else {
+		// The lister fetches at most CreditNoteLaneCap notes; at the
+		// cap we can't know what fell off, only that something may
+		// have (the interface carries no total).
+		if len(list) >= CreditNoteLaneCap {
+			truncated = true
 		}
+		// Store returns created_at DESC — reverse so residual
+		// exact-tie insertion order is causal (oldest first).
+		slices.Reverse(list)
+		cns = list
 	}
 
 	// Customer emails.
 	var emails []EmailEventRow
-	if h.emailEvents != nil {
-		if list, err := h.emailEvents.ListByInvoice(ctx, tenantID, inv.ID, inv.InvoiceNumber); err != nil {
-			degrade("emails", err)
-		} else {
-			emails = list
-		}
+	if list, err := h.emailEvents.ListByInvoice(ctx, tenantID, inv.ID, inv.InvoiceNumber); err != nil {
+		degrade("emails", err)
+	} else {
+		emails = list
 	}
 
 	// Card disputes (#979).
@@ -1419,7 +1395,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	// The credit a paid top-up granted, in its payment's transaction.
 	var grant *topupGrant
-	if h.topupGrants != nil && inv.IsPaidTopup() {
+	if inv.IsPaidTopup() {
 		if cents, expires, found, err := h.topupGrants.TopupGrant(ctx, tenantID, inv.ID); err != nil {
 			degrade("credit", err)
 		} else if found {
@@ -1657,10 +1633,10 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 }
 
 // subscriptionLink is the link part to the invoice's subscription, or nil
-// when it has none, no labeler is wired, or the subscription is gone. A
-// failed lookup draws no link: the row still says everything else.
+// when it has none or the subscription is gone. A failed lookup draws no
+// link: the row still says everything else.
 func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv domain.Invoice) *activity.Part {
-	if inv.SubscriptionID == "" || h.subscriptions == nil {
+	if inv.SubscriptionID == "" {
 		return nil
 	}
 	label, err := h.subscriptions.SubscriptionLabel(ctx, tenantID, inv.SubscriptionID)

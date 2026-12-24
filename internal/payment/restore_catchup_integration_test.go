@@ -29,6 +29,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -699,7 +700,7 @@ func TestCatchUp_AppliesThePaymentOfAnUnpaidTopup(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	grant := int64(6000)
-	topups := invoice.NewService(r.invoices, nil, settings)
+	topups := testparts.Fill(invoice.NewService(r.invoices, nil, settings))
 	topups.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID, Currency: "USD",

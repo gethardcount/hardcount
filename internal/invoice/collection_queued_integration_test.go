@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestFinalizeWritesQueueCollection pins the intent-in-the-same-write rule on
@@ -70,7 +71,7 @@ func TestFinalizeWritesQueueCollection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create draft: %v", err)
 		}
-		if _, err := store.Finalize(ctx, tenantID, draft.ID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
+		if _, err := store.Finalize(ctx, tenantID, draft.ID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC(), Tax: testparts.NoTax(draft)}, nil); err != nil {
 			t.Fatalf("finalize: %v", err)
 		}
 		if !queued(t, draft.ID) {

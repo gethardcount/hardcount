@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // rowStore is a Store with one refund row (or none). Only the
@@ -55,7 +56,7 @@ func TestLinkUnderLockTx(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil)
+			s := testparts.Fill(NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil))
 			got, err := s.linkUnderLockTx(context.Background(), nil, "inv_1", "re_1", tc.existing)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {

@@ -7,6 +7,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // cnDecidedAt is the instant a caller bound, far from the machine's time, so
@@ -21,7 +22,7 @@ func cnAtDecidedTime() context.Context {
 // generator, and clk as the server's clock when one is given (else the
 // default, the machine's).
 func cnService(store Store, inv domain.Invoice, clk clock.Clock) *Service {
-	svc := NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, &fakeRefunder{})
+	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, &fakeRefunder{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	if clk != nil {
 		svc.SetClock(clk)

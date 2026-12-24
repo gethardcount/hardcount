@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // stopperRecorder records both Stripe legs: StopCollection (a void's) and
@@ -68,7 +69,7 @@ func TestRecordOfflinePayment_ExpiresCheckoutSessions(t *testing.T) {
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-OFFLINE-EXPIRE")
 
 	rec := &stopperRecorder{}
-	svc := invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db)))
 	svc.SetCollectionStopper(rec)
 
 	if _, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "wire"); err != nil {
@@ -103,7 +104,7 @@ func TestRecordOfflinePayment_CallerContextEnds_ExpiryStillRuns(t *testing.T) {
 	ctx, cancel := context.WithCancel(base)
 	defer cancel()
 	stopper := &endingStopper{}
-	svc := invoice.NewService(endingStore{PostgresStore: invoice.NewPostgresStore(db), endCaller: cancel}, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(endingStore{PostgresStore: invoice.NewPostgresStore(db), endCaller: cancel}, nil, tenant.NewSettingsStore(db)))
 	svc.SetCollectionStopper(stopper)
 
 	got, err := svc.RecordOfflinePayment(ctx, tenantID, inv.ID, "")

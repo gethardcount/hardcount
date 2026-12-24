@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -46,7 +47,7 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
-	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc := testparts.Fill(invoice.NewService(invStore, nil, settings))
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, store: invStore,
 		invSvc: invSvc, creditSvc: creditSvc}

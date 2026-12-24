@@ -10,9 +10,9 @@ import (
 // emitter. Components wire their emitter via Set* injection after
 // construction (the router's dependency cycles force two-phase wiring), so
 // a forgotten SetAuditLogger line compiles fine and silently drops the
-// component's audit coverage — services deliberately skip emission on a nil
-// emitter so unit tests stay fake-friendly. This is the loud boot-time
-// counterpart (same shape as engine.MustValidate): call it from the
+// component's audit coverage: most components skip the row on a nil emitter,
+// so unit tests can leave it out. This is the loud boot-time
+// counterpart (same shape as wired.Must): call it from the
 // composition root after the SetAuditLogger cluster, and add every newly
 // audited component to that call.
 //

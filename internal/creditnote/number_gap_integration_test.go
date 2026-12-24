@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A credit note created on a caller's transaction that rolls back (the
@@ -24,7 +25,7 @@ func TestCreditNoteNumber_RolledBackCreateLeavesNoGap(t *testing.T) {
 
 	store := creditnote.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
-	svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+	svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil))
 	svc.SetNumberGenerator(settings)
 	linkRefund(svc, db, "re_number_gap", "pi_number_gap", 100)
 

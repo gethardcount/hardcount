@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestRetryPendingTaxReversal drives the recovery sweep for a void whose
@@ -21,7 +22,7 @@ func TestRetryPendingTaxReversal(t *testing.T) {
 
 	seed := func() (*Service, *memStore, *fakeTaxReverser) {
 		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		rev := &fakeTaxReverser{}
 		svc.SetTaxReverser(rev)
 		// A voided stripe_tax invoice with a committed transaction and no
@@ -97,19 +98,6 @@ func TestRetryPendingTaxReversal(t *testing.T) {
 			t.Fatalf("retry after the wait: recovered=%d errs=%d, want 1/0", recovered2, len(errs2))
 		}
 	})
-
-	t.Run("no reverser wired → inert", func(t *testing.T) {
-		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
-		store.invoices["inv_rev"] = domain.Invoice{
-			ID: "inv_rev", TenantID: "t1", Status: domain.InvoiceVoided,
-			TaxFacts: domain.TaxFacts{TaxProvider: "stripe_tax"}, TaxTransactionID: "tx_1", TotalAmountCents: 1000, AmountDueCents: 1000,
-		}
-		recovered, errs := svc.RetryPendingTaxReversal(ctx, 50)
-		if recovered != 0 || len(errs) != 0 {
-			t.Fatalf("unwired reverser must no-op; recovered=%d errs=%d", recovered, len(errs))
-		}
-	})
 }
 
 // timePasses ends the wait a failed tax commit or reversal put on an invoice.
@@ -126,7 +114,7 @@ func timePasses(store *memStore, id string) {
 // invoices held the head of the list and no other tenant's tax was committed.
 func TestRetryPendingTaxCommit_AFailedCommitWaits(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	committer := &recordingTaxCommitter{err: errors.New("stripe: the key cannot write tax transactions")}
 	svc.SetTaxCommitter(committer)
 	ctx := postgres.WithLivemode(context.Background(), true)
@@ -160,7 +148,7 @@ func TestRetryPendingTaxCommit_AFailedCommitWaits(t *testing.T) {
 func TestRetryPendingTaxReversal_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	base := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	store := newMemStore()
-	svc := NewService(store, &steppingClock{at: base}, newMemNumberer())
+	svc := testparts.Fill(NewService(store, &steppingClock{at: base}, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
 	for _, id := range []string{"inv_rev_1", "inv_rev_2"} {

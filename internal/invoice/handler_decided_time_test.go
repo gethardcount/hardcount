@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A request reaches an invoice handler on the request's instant;
@@ -76,7 +77,7 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 
 	t.Run("the collect a finalize starts runs on the request's time", func(t *testing.T) {
 		store := newMemStore()
-		svc := NewService(store, clock.Real(), newMemNumberer())
+		svc := testparts.Fill(NewService(store, clock.Real(), newMemNumberer()))
 		draft, err := svc.Create(atDecidedTime(), "t1", CreateInput{
 			CustomerID: "cus_1",
 			LineItems:  []LineItemInput{{Description: "Consulting", Quantity: 1, UnitAmountCents: 10000}},
@@ -85,7 +86,7 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 			t.Fatalf("create: %v", err)
 		}
 		col := &simCollector{}
-		h := &Handler{svc: svc, collector: col}
+		h := testparts.Fill(&Handler{svc: svc, collector: col})
 		rr := httptest.NewRecorder()
 		h.finalize(rr, requestAtDecidedTime(http.MethodPost, "/v1/invoices/"+draft.ID+"/finalize", draft.ID, nil))
 		if rr.Code != http.StatusOK {
@@ -112,8 +113,8 @@ func TestHandlers_WorkRunsOnTheRequestsTime(t *testing.T) {
 		store := newMemStore()
 		inv := seed(t, store, domain.Invoice{InvoiceNumber: "INV-0", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending})
 		aud := &simAudit{rows: map[string]time.Time{}}
-		h := &Handler{svc: NewService(store, clock.Real(), newMemNumberer()), charger: &fakeCharger{}, auditLogger: aud,
-			paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1"}}}
+		h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, clock.Real(), newMemNumberer())), charger: &fakeCharger{}, auditLogger: aud,
+			paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1"}}})
 		rr := httptest.NewRecorder()
 		h.collectPayment(rr, requestAtDecidedTime(http.MethodPost, "/v1/invoices/"+inv.ID+"/collect", inv.ID, nil))
 		if rr.Code != http.StatusOK {

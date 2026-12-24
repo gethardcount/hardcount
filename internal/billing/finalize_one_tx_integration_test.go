@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -117,7 +118,7 @@ func newFinalizeRig(t *testing.T, name string) *finalizeRig {
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(), customers,
 	)
 	r := &finalizeRig{t: t, ctx: ctx, db: db, tenantID: tenantID, customers: customers, custID: cust.ID, store: store,
-		svc: invoice.NewService(store, clock.Real(), settings),
+		svc: testparts.Fill(invoice.NewService(store, clock.Real(), settings)),
 		tax: &hookedTax{Provider: tax.NewManualProvider(10, "VAT")}, audit: &failingAudit{Logger: audit.NewLogger(db)}}
 	engine.SetTaxProviderResolver(fixedTaxResolver{r.tax})
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))

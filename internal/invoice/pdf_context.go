@@ -25,7 +25,7 @@ import (
 // Brand color, the support URL and the period timezone are read live either
 // way: they are not part of the issued document's content.
 //
-// Every dependency is optional (nil-tolerant). A failed read of the customer,
+// creditNotes is nil for a document that prints none. A failed read of the customer,
 // the billing profile or the settings leaves that block thin. A failed read
 // of the credit notes is an error: without them the PDF would print as if the
 // invoice had none. inv comes from a Service read (GetWithLineItems or

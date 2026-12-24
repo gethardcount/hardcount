@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeDisputeReader reports one dispute for every invoice it is asked about,
@@ -65,7 +66,7 @@ func TestGetByPublicToken_ComputesNoAttention(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	credit := &spyTopupCredit{unused: 6000}
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	svc.SetDisputeReader(fakeDisputeReader{dispute: &domain.InvoiceDispute{StripeDisputeID: "du_1", StripePaymentIntentID: "pi_1", Status: domain.DisputeLost, AmountCents: 9000, Currency: "USD"}})
 	svc.SetTopupCreditReader(credit)
 
@@ -115,7 +116,7 @@ func TestAttention_TopupDispute_ReadsWhatItsNoticeShows(t *testing.T) {
 				t.Fatalf("seed: %v", err)
 			}
 			credit := &spyTopupCredit{unused: 6000}
-			svc := NewService(store, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 			svc.SetDisputeReader(fakeDisputeReader{dispute: tc.dispute})
 			svc.SetTopupCreditReader(credit)
 			got, err := svc.Get(ctx, "t1", inv.ID)

@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreditNotePDF_IssuedKeepsIssueTimeParties (ADR-109, #964): a credit note
@@ -98,7 +99,7 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 
 	setParties("After AG", "Neue Strasse 9", "AT", "ATU99999999", "Seller After Inc", "2 New Avenue", "US-EIN-99")
 
-	h := NewHandler(nil, HandlerDeps{Customers: customers, Settings: settings, Invoices: invoices})
+	h := testparts.Fill(NewHandler(nil, HandlerDeps{Customers: customers, Settings: settings, Invoices: invoices}))
 	render := func(id string) (BillToInfo, CompanyInfo) {
 		t.Helper()
 		cn, err := store.Get(ctx, tenantID, id)

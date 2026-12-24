@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestRefundMove_TheStoreFollowsTheTable runs every move of a credit note's
@@ -24,7 +25,7 @@ func TestRefundMove_TheStoreFollowsTheTable(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "CN Refund Moves")
 	store := creditnote.NewPostgresStore(db)
-	events := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+	events := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil))
 	statuses := []domain.RefundStatus{domain.RefundNone, domain.RefundPending, domain.RefundSucceeded, domain.RefundFailed, domain.RefundUnknown}
 	keyFor := func(s domain.RefundStatus) string {
 		if s == domain.RefundUnknown {

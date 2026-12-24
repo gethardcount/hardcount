@@ -13,6 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestPaymentTimeline_RefundRowReportsOutcomeNotIntent locks the 2026-08-03
@@ -51,7 +52,7 @@ func TestPaymentTimeline_RefundRowReportsOutcomeNotIntent(t *testing.T) {
 		cn.TenantID = "t1"
 		cn.Status = domain.CreditNoteIssued
 		cn.IssuedAt = &issuedAt
-		h := &Handler{svc: NewService(store, nil, newMemNumberer())}
+		h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailEvents: &emailRowsFake{}})
 		h.creditNotes = &cnLaneFake{cns: []domain.CreditNote{cn}}
 
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
