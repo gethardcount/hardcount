@@ -288,7 +288,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		slog.Info("SMTP configured", "host", emailSender.SMTPHost())
 	}
 	if hostedInvoiceBaseURL == "" {
-		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, and the hosted invoice page offers no Pay button. Set this to your hosted invoice page's address (e.g. https://billing.example.com).")
+		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
 	emailOutboxStore := email.NewOutboxStore(db)
 	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
