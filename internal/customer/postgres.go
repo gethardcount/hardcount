@@ -547,7 +547,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	defer postgres.Rollback(tx)
 
 	// Default 50 for unset/invalid; clamp to 100 when over-cap. See
-	// invoice/postgres.go for the no-silent-fallbacks rationale.
+	// invoice/postgres_list.go for the no-silent-fallbacks rationale.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50

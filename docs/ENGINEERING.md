@@ -86,7 +86,7 @@ Each lock is held until its transaction ends, except the charge hold, which is a
 
 **When the charge hold ends without an answer,** an invoice you made can be voided, or take a payment recorded by hand. If the card payment then succeeds, it is flagged for you to refund. A top-up waits for Stripe's answer. [The full rule](payments.md#cases)
 
-**The order:** the invoice row, the customer's credit, the number row. Every writer that takes more than one of these three was checked against it, so none waits for another in a circle. The reasons are on `payInvoice` in [`internal/invoice/postgres.go`](../internal/invoice/postgres.go).
+**The order:** the invoice row, the customer's credit, the number row. Every writer that takes more than one of these three was checked against it, so none waits for another in a circle. The reasons are on `payInvoice` in [`internal/invoice/postgres_payment.go`](../internal/invoice/postgres_payment.go).
 
 The [leader lease](dev/glossary.md) is not in the table. It keeps two servers from doing the same work, and the bill is still right if two run at once: [four at once were tested](benchmarks/failure-correctness.md#2-four-leaders-racing-at-once).
 

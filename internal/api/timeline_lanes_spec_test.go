@@ -14,7 +14,7 @@ import (
 // generated TypeScript types reject a response the server really sends. The lanes are read from the handler's degrade("…") calls, so a new
 // lane fails here until the spec lists it.
 func TestOpenAPISpec_TimelineDegradedLanes(t *testing.T) {
-	src, err := os.ReadFile("../invoice/handler.go")
+	src, err := os.ReadFile("../invoice/handler_timeline.go")
 	if err != nil {
 		t.Fatalf("read the timeline handler: %v", err)
 	}
@@ -23,7 +23,7 @@ func TestOpenAPISpec_TimelineDegradedLanes(t *testing.T) {
 		lanes[m[1]] = true
 	}
 	if len(lanes) < 5 {
-		t.Fatalf("found %d degrade(\"…\") lanes in internal/invoice/handler.go, want at least 5: the pattern no longer matches the handler", len(lanes))
+		t.Fatalf("found %d degrade(\"…\") lanes in internal/invoice/handler_timeline.go, want at least 5: the pattern no longer matches the handler", len(lanes))
 	}
 
 	raw, err := os.ReadFile(specPath)
