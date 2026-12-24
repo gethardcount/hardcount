@@ -940,8 +940,9 @@ export default function InvoiceDetailPage() {
           </div>
 
           {/* The status, and the date it was paid or voided, are in the summary
-              strip above; the document carries only the seller-details nudge. */}
-          {noSeller && (
+              strip above; the document carries only the seller-details nudge.
+              Settings no longer change an issued invoice, so it has no nudge. */}
+          {noSeller && !invoice.supplier_snapshot && (
             <div className="flex items-center gap-2 mt-5">
               <Link
                 to={SELLER_SETTINGS_PATH}
@@ -960,6 +961,11 @@ export default function InvoiceDetailPage() {
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">From</p>
               {seller.name ? (
                 <p className="text-sm font-medium text-foreground">{seller.name}</p>
+              ) : noSeller && invoice.supplier_snapshot ? (
+                <p className="text-sm text-warning-foreground">
+                  Issued without a business name. An issued invoice&apos;s details no longer change.{' '}
+                  <Link to={SELLER_SETTINGS_PATH} className="underline">Set the name in Settings</Link> for later invoices.
+                </p>
               ) : noSeller ? (
                 <p className="text-sm text-warning-foreground">
                   No business name set. <Link to={SELLER_SETTINGS_PATH} className="underline">Add it in Settings</Link> so

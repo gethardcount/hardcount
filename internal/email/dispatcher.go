@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -111,15 +112,14 @@ func (d *Dispatcher) tick(ctx context.Context) {
 	}
 }
 
-// InvoiceSettledChecker answers whether an action-required email
-// referencing an invoice is obsolete (invoice settled or gone). Satisfied
+// InvoiceSettledChecker reads the final state of the invoice a queued email
+// names, so the dispatcher can skip an obsolete one (obsoleteStates). Satisfied
 // by the invoice store through a composition-root adapter — the email
 // package never imports a peer domain. Optional: nil skips the gate.
 type InvoiceSettledChecker interface {
 	// InvoiceTerminalState returns "" while the invoice is still live,
-	// else "paid" / "voided" / "uncollectible" / "gone". The dispatcher
-	// needs the specific state because ONE email type survives one of
-	// them — see handle().
+	// else "paid" / "voided" / "uncollectible" / "gone". Which of them makes
+	// an email obsolete depends on its type (obsoleteStates).
 	InvoiceTerminalState(ctx context.Context, tenantID, invoiceNumber string) (string, error)
 	// InvoiceTerminalStateByID is InvoiceTerminalState by the invoice's id,
 	// for a row naming an invoice with no number (a top-up's offer).
@@ -129,16 +129,17 @@ type InvoiceSettledChecker interface {
 // SetSettledChecker wires the staleness gate (see handle).
 func (d *Dispatcher) SetSettledChecker(c InvoiceSettledChecker) { d.settled = c }
 
-// actionRequiredTypes are the email types whose ENTIRE purpose collapses
-// once the invoice settles: the payment-failed email and a top-up's offer.
-// The informational types (invoice document, receipt, credit note) stay
-// deliverable regardless — a paid invoice's document is still the
-// customer's record.
-var actionRequiredTypes = map[string]bool{
-	TypePaymentFailed: true,
+// obsoleteStates lists, for each email type, the invoice states in which a
+// queued email is skipped. A type not listed (a receipt, a credit note) is
+// always sent.
+var obsoleteStates = map[string][]string{
+	TypePaymentFailed: SkipReasons(),
 	// A top-up's offer asks the customer to buy credit: once the top-up is
 	// paid or withdrawn, the link sells nothing.
-	TypeTopupOffer: true,
+	TypeTopupOffer: SkipReasons(),
+	// The invoice email asks for money that a voided invoice no longer owes. A
+	// paid or uncollectible invoice's PDF is still the customer's record.
+	TypeInvoice: {SkipReasonVoided},
 }
 
 // handle is the per-row handler. It demarshals the payload based on
@@ -157,13 +158,11 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		return fmt.Errorf("%w: %v", ErrPayloadDecode, err)
 	}
 
-	// Staleness gate: a queued action-required email whose invoice
-	// settled while the row waited (SMTP outage, paused dispatcher) must
-	// not deliver — "action required: update your payment method" landing
-	// AFTER the customer paid erodes trust (found live, FLOW E
-	// 2026-07-19). FAIL-OPEN on checker errors: a DB blip must never eat
-	// customer mail; the pre-gate behavior (send) is the fallback.
-	if d.settled != nil && actionRequiredTypes[row.EmailType] && (msg.InvoiceNumber != "" || msg.InvoiceID != "") {
+	// Skip an email that its invoice's state has made obsolete while the row
+	// waited, such as "update your payment method" after the customer paid.
+	// If the state cannot be read, the email is sent: a database error must
+	// not lose a customer's mail.
+	if skipIn := obsoleteStates[row.EmailType]; d.settled != nil && len(skipIn) > 0 && (msg.InvoiceNumber != "" || msg.InvoiceID != "") {
 		livemodeCtx := postgres.WithLivemode(ctx, row.Livemode)
 		invoice := msg.InvoiceNumber
 		var state string
@@ -178,7 +177,7 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 			slog.Warn("email staleness check failed — sending anyway (fail-open)",
 				"outbox_id", row.ID, "email_type", row.EmailType,
 				"invoice", invoice, "error", cerr)
-		} else if state != "" {
+		} else if slices.Contains(skipIn, state) {
 			return &ObsoleteError{InvoiceNumber: invoice, State: state}
 		}
 	}

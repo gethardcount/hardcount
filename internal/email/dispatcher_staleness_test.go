@@ -74,7 +74,7 @@ func rowOf(emailType string) OutboxRow {
 // TestDispatcherStalenessGate locks the 2026-07-19 FLOW E finding: an
 // action-required email whose invoice settled while queued (SMTP outage)
 // must be SKIPPED, not delivered — "update your payment method" after the
-// customer paid erodes trust. Informational types always deliver, and a
+// customer paid erodes trust. A receipt and a credit note always deliver, and a
 // checker failure fails OPEN (a DB blip must never eat customer mail).
 func TestDispatcherStalenessGate(t *testing.T) {
 	ctx := context.Background()
@@ -142,8 +142,33 @@ func TestDispatcherStalenessGate(t *testing.T) {
 		}
 	})
 
+	t.Run("an invoice email is skipped only when the invoice is voided", func(t *testing.T) {
+		for _, c := range []struct {
+			name    string
+			checker recordingChecker
+			skipped bool
+		}{
+			{"voided", recordingChecker{state: "voided"}, true},
+			{"paid", recordingChecker{state: "paid"}, false},
+			{"uncollectible", recordingChecker{state: "uncollectible"}, false},
+			{"open", recordingChecker{}, false},
+			{"state read failed", recordingChecker{err: errors.New("db blip")}, false},
+		} {
+			sender := &recordingDeliverer{}
+			d := NewDispatcher(nil, sender, DispatcherConfig{}, leader.AlwaysLead{})
+			d.SetSettledChecker(&c.checker)
+			err := d.handle(ctx, rowOf(TypeInvoice))
+			if got := errors.Is(err, ErrEmailObsolete); got != c.skipped || (err != nil && !got) {
+				t.Errorf("%s: handle = %v, want skipped %v", c.name, err, c.skipped)
+			}
+			if sent := len(sender.sent) == 1; sent == c.skipped {
+				t.Errorf("%s: sent %v, want skipped %v", c.name, sender.sent, c.skipped)
+			}
+		}
+	})
+
 	t.Run("informational types never consult the checker", func(t *testing.T) {
-		for _, typ := range []string{TypeInvoice, TypePaymentReceipt} {
+		for _, typ := range []string{TypePaymentReceipt, TypeCreditNote} {
 			sender := &recordingDeliverer{}
 			checker := &recordingChecker{state: "paid"}
 			d := NewDispatcher(nil, sender, DispatcherConfig{}, leader.AlwaysLead{})

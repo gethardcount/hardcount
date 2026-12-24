@@ -48,7 +48,7 @@ func newTopupHarness(t *testing.T, name string) *topupHarness {
 		t.Fatalf("create customer: %v", err)
 	}
 	invSvc := testparts.Fill(invoice.NewService(invStore, nil, settings))
-	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
+	invSvc.SetTopupTaxer(testutil.UntaxedTopups{DB: db})
 	return &topupHarness{db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID, store: invStore,
 		invSvc: invSvc, creditSvc: creditSvc}
 }
@@ -84,7 +84,7 @@ func (m missingCalcTopups) TaxTopup(ctx context.Context, tenantID, customerID, c
 // Mutation: accept any row count in LinkTaxCalculationTx → it is created.
 func TestTopup_CreateFailsWhenItsCalculationCannotBeLinked(t *testing.T) {
 	h := newTopupHarness(t, "Topup Calc Link")
-	h.invSvc.SetTopupTaxer(missingCalcTopups{})
+	h.invSvc.SetTopupTaxer(missingCalcTopups{testutil.UntaxedTopups{DB: h.db}})
 	grant := int64(10000)
 	if _, err := h.create(t, h.ctx, invoice.LineItemInput{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}); err == nil {
 		t.Fatal("create: no error, want the calculation link to refuse")

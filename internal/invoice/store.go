@@ -20,8 +20,8 @@ type Store interface {
 	// such as the audit row; its error rolls the invoice back (ADR-090).
 	CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), afterInsert func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error)
 	// LinkTaxCalculationTx links the tax_calculations row recordID, written
-	// before the invoice existed, to invoiceID on tx. A no-op when recordID
-	// is empty.
+	// before the invoice existed, to invoiceID on tx. It fails unless that one
+	// unlinked row changed.
 	LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	List(ctx context.Context, filter ListFilter) ([]domain.Invoice, int, error)

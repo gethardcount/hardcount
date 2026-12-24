@@ -80,7 +80,7 @@ func TestUnusedCreditRefund_RequestEndsAfterTheCommit_TheRefundIsStillSent(t *te
 			}
 			grant := int64(10000)
 			topups := testparts.Fill(invoice.NewService(invStore, nil, settings))
-			topups.SetTopupTaxer(testutil.UntaxedTopups{})
+			topups.SetTopupTaxer(testutil.UntaxedTopups{DB: db})
 			topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 				CustomerID: cust.ID, Currency: "usd",
 				LineItems: []invoice.LineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: 9000, CommitGrantedCents: &grant}},

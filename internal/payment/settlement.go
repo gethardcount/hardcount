@@ -460,7 +460,15 @@ func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, in
 		if sc == nil {
 			continue
 		}
-		if err := ExpireStripeSession(ctx, sc, c.StripeSessionID); err != nil {
+		err = ExpireStripeSession(ctx, sc, c.StripeSessionID)
+		if errors.Is(err, ErrSessionCompleted) {
+			// The usual case when the payment being settled came from this
+			// page: nothing to expire, and its webhook records the session.
+			slog.DebugContext(ctx, "settle: checkout session already completed",
+				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID)
+			continue
+		}
+		if err != nil {
 			slog.WarnContext(ctx, "settle: best-effort session expire failed (ExpiresAt backstop applies)",
 				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID, "error", err)
 			continue

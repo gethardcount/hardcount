@@ -701,7 +701,7 @@ func TestCatchUp_AppliesThePaymentOfAnUnpaidTopup(t *testing.T) {
 	}
 	grant := int64(6000)
 	topups := testparts.Fill(invoice.NewService(r.invoices, nil, settings))
-	topups.SetTopupTaxer(testutil.UntaxedTopups{})
+	topups.SetTopupTaxer(testutil.UntaxedTopups{DB: r.db})
 	topup, err := topups.Create(ctx, tenantID, invoice.CreateInput{
 		CustomerID: cust.ID, Currency: "USD",
 		LineItems: []invoice.LineItemInput{{Description: "Prepaid credit", Quantity: 1, UnitAmountCents: catchUpDue, CommitGrantedCents: &grant}},

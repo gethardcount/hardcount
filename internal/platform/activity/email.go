@@ -120,8 +120,8 @@ func Outcome(e Email) EmailOutcome {
 	case "failed":
 		return EmailOutcome{Word: "couldn't be sent", Tone: ToneFailure, Problem: sendFailureProblem(e.SendFailure)}
 	case "skipped":
-		// The dispatcher skips an action-required email whose invoice reached
-		// a final state while the row sat queued.
+		// The dispatcher skips an email that its invoice's state has made
+		// obsolete while the row sat queued (email.obsoleteStates).
 		reason, ok := skipReasonFor(e.Type, e.SkipReason)
 		if !ok {
 			reason = skippedBeforeTheReason
