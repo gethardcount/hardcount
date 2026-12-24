@@ -78,7 +78,7 @@ Hardcount no longer reads these. One still set does nothing, so check your
 | Setting | Now |
 |---|---|
 | `CUSTOMER_PORTAL_URL` | `HOSTED_INVOICE_BASE_URL`. Set it if you had only the other: without it, setup links are refused with `return_address_not_set`. A customer who saves a card from a setup link returns to that address. |
-| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_SSLMODE` | `DATABASE_URL`, as `postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require`. Percent-encode special characters in the password, such as `@` as `%40`. Without `DATABASE_URL`, start-up stops. |
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_SSLMODE` | `DATABASE_URL`, as `postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require`. Percent-encode special characters in the password, such as `@` as `%40`. Without `DATABASE_URL`, start-up stops. **If you set both,** Hardcount ignored `DATABASE_URL` until now: check that it names the same database before you start this release, or it runs on, and may migrate, another one. |
 | `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME_MIN`, `DB_CONN_MAX_IDLE_TIME_SEC` | Fixed: 5 idle connections, replaced after 5 minutes (it was 30), closed after 2 minutes idle. |
 | `DB_PING_TIMEOUT_SEC`, `DB_QUERY_TIMEOUT_MS` | The first is fixed at 5 seconds. The second limited one lookup; a request's own time limit covers it. |
 

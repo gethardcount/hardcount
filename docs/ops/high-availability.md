@@ -61,7 +61,7 @@ Each copy answers API requests. Background jobs are different: billing runs and 
 | Endpoint | What it tells you |
 |---|---|
 | `GET /health` | Liveness: 200 while the process runs. |
-| `GET /health/ready` | Readiness: 200 when the database is reachable. 503 when it is not, or when the copy is shutting down. The body also reports the billing scheduler, which does not change the status code. |
+| `GET /health/ready` | Readiness: 200 when the database is reachable. 503 when it is not, or when the copy is shutting down. |
 
 Neither endpoint is rate limited or written to the audit log.
 

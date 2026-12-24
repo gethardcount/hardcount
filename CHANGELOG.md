@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **Twelve settings are gone; check your `.env` before you upgrade.** `HOSTED_INVOICE_BASE_URL` replaces `CUSTOMER_PORTAL_URL`: without it, setup links are refused. `DATABASE_URL` replaces the `DB_HOST` set. Five connection settings are now fixed. The [upgrade notes](docs/upgrades.md#settings-that-are-gone) name each one. ([#2231](https://github.com/gethardcount/hardcount/pull/2231))
+- **Twelve settings are gone; check your `.env` before you upgrade.** `HOSTED_INVOICE_BASE_URL` replaces `CUSTOMER_PORTAL_URL`: without it, setup links are refused. `DATABASE_URL` replaces the `DB_HOST` set; if you set both, check that it names the same database. Five connection settings are now fixed. The [upgrade notes](docs/upgrades.md#settings-that-are-gone) name each one. ([#2231](https://github.com/gethardcount/hardcount/pull/2231))
 - **`DB_MAX_OPEN_CONNS` below 1 stops start-up.** It logged a warning, and 0 meant no limit. ([#2231](https://github.com/gethardcount/hardcount/pull/2231))
 - **`GET /health/ready` no longer has a `scheduler` check, and `hardcount_scheduler_last_run_timestamp_seconds` is gone.** Both looked healthy while billing was paused. Alert on `hardcount_leader_last_tick_age_seconds` ([upgrade notes](docs/upgrades.md#the-health-check-no-longer-reports-the-billing-scheduler)). ([#2231](https://github.com/gethardcount/hardcount/pull/2231))
 - **A Velox database is refused as one with no migration record.** Nothing in it changes, as before. ([#2231](https://github.com/gethardcount/hardcount/pull/2231))
