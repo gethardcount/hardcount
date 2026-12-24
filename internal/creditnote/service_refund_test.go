@@ -172,7 +172,7 @@ func setupRefundSvc(t *testing.T) (*Service, *memStore, *memInvoiceReader, *fake
 		},
 	}
 	refunder := &fakeRefunder{}
-	svc := testparts.Fill(NewService(store, invoices, refunder))
+	svc := testparts.Fill(NewService(store, invoices, refunder, nil))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	return svc, store, invoices, refunder
 }

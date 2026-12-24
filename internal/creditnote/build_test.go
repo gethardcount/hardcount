@@ -17,7 +17,7 @@ import (
 func TestCreate_RefusesANoteWithoutARefund(t *testing.T) {
 	inv := cardInvoice()
 	store := newMemStore()
-	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, nil))
+	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, nil, nil))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 
 	for name, id := range map[string]string{"no stripe_refund_id": "", "a blank one": "  "} {

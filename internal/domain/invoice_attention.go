@@ -141,11 +141,10 @@ const (
 	// the existing collect-payment endpoint). Operators use this to
 	// short-circuit the scheduler when they want to bill now.
 	AttentionActionChargeNow AttentionAction = "charge_now"
-	// AttentionActionSendReminder dispatches an invoice email to the
-	// customer (calls the existing send-invoice-email endpoint). Used
-	// in customer-pay collection mode when the invoice is sitting
-	// unpaid and a nudge is appropriate.
-	AttentionActionSendReminder AttentionAction = "send_reminder"
+	// AttentionActionEmailPaymentLink emails the customer the invoice's payment
+	// link (POST /v1/invoices/{id}/send). Offered on an unpaid top-up, and when
+	// the bank asks the customer to confirm a payment.
+	AttentionActionEmailPaymentLink AttentionAction = "email_payment_link"
 	// AttentionActionAddPaymentMethod deep-links the dashboard to the
 	// customer's billing surface to attach a PM. Surfaced when an
 	// invoice is awaiting payment AND the customer has no PaymentSetup
@@ -162,11 +161,10 @@ const (
 	// setup-session endpoint — the customer completes the Stripe-
 	// hosted setup themselves; nothing opens in the operator's tab.
 	AttentionActionUpdatePaymentMethod AttentionAction = "update_payment_method"
-	// AttentionActionConnectTaxProvider deep-links the dashboard to
-	// Settings → Payments, to connect Stripe or update a key Stripe
-	// refused. Offered on an invoice queued for the automatic charge with no
-	// usable Stripe key.
-	AttentionActionConnectTaxProvider AttentionAction = "connect_tax_provider"
+	// AttentionActionConnectStripe opens Settings → Payments, to connect Stripe
+	// or update a key Stripe refused. Offered on an invoice queued for the
+	// automatic charge with no usable Stripe key.
+	AttentionActionConnectStripe AttentionAction = "connect_stripe"
 	// AttentionActionRecordStripeRefund records a refund made in Stripe that
 	// Hardcount flagged as a credit note linked to it (POST /v1/credit-notes
 	// with stripe_refund_id). Its TargetID is the refund's Stripe id.

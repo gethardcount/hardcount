@@ -77,7 +77,7 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 // the two actions that settle what is owed: void and offline payment
 // (ADR-127). A charge sets the hold on the invoice while it works
 // (charge_hold.go). hold is read in the same transaction as inv with the
-// invoice row locked (ChargeHeldTx). On any other copy it answers a question
+// invoice row locked (ChargeHoldStateTx). On any other copy it answers a question
 // about the past. The card settlement path must never call this, because the
 // charge that holds the hold must be able to record its own success.
 //

@@ -98,7 +98,7 @@ func (m *memStore) ListChargeAttemptsByInvoice(_ context.Context, _, _ string) (
 // Void: the fake ignores tx. check and fn see the in-memory invoice as the
 // locked row, exact since the fake is single-threaded, and an fn error puts
 // the invoice back, as the rollback does.
-func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+func (m *memStore) Void(_ context.Context, tenantID, id string, check, effects func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	prev, ok := m.invoices[id]
 	if !ok || prev.TenantID != tenantID {
 		return domain.Invoice{}, errs.ErrNotFound
@@ -113,8 +113,8 @@ func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(t
 	inv.AutoChargePending = false
 	inv.UpdatedAt = time.Now().UTC()
 	m.invoices[id] = inv
-	if fn != nil {
-		if err := fn(nil, prev); err != nil {
+	if effects != nil {
+		if err := effects(nil, prev); err != nil {
 			m.invoices[id] = prev
 			return domain.Invoice{}, err
 		}
@@ -122,10 +122,10 @@ func (m *memStore) Void(_ context.Context, tenantID, id string, check, fn func(t
 	return inv, nil
 }
 
-// ChargeHeldTx: the fake does not model the charge hold (its claims ignore
+// ChargeHoldStateTx: the fake does not model the charge hold (its claims ignore
 // it too), so no charge ever holds an invoice here. The hold is pinned
 // against real Postgres in charge_hold_guard_integration_test.go.
-func (m *memStore) ChargeHeldTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {
+func (m *memStore) ChargeHoldStateTx(_ context.Context, _ *sql.Tx, _ string) (domain.ChargeHoldState, error) {
 	return domain.ChargeHoldNone, nil
 }
 
@@ -137,7 +137,7 @@ func (m *memStore) ListAbandonedCustomerTopups(context.Context, time.Time, walk.
 	return nil, nil
 }
 
-func (m *memStore) ChargeHoldStateOf(_ context.Context, _, _ string) (domain.ChargeHoldState, error) {
+func (m *memStore) ChargeHoldState(_ context.Context, _, _ string) (domain.ChargeHoldState, error) {
 	return domain.ChargeHoldNone, nil
 }
 
@@ -327,7 +327,7 @@ func (m *memStore) MarkTaxReversed(_ context.Context, tenantID, id string) error
 	return nil
 }
 
-func (m *memStore) CreateWithLineItems(_ context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (m *memStore) insert(tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) domain.Invoice {
 	inv.ID = fmt.Sprintf("hc_inv_%d", len(m.invoices)+1)
 	inv.TenantID = tenantID
 	now := time.Now().UTC()
@@ -340,17 +340,17 @@ func (m *memStore) CreateWithLineItems(_ context.Context, tenantID string, inv d
 		item.TenantID = tenantID
 		m.lineItems[inv.ID] = append(m.lineItems[inv.ID], item)
 	}
-	return inv, nil
+	return inv
 }
 
 func (m *memStore) LinkTaxCalculationTx(context.Context, *sql.Tx, string, string) error { return nil }
 
-// CreateNumberedAudited mirrors the store contract (ADR-090): number runs
-// first and names the invoice, emit runs after the rows exist and before
-// "commit"; an emit error rolls the write back and surfaces. The fake has no
+// CreateWithLineItems mirrors the store contract (ADR-090): number runs
+// first and names the invoice, afterInsert runs after the rows exist and before
+// "commit"; its error rolls the write back and surfaces. The fake has no
 // tx, so both closures get a nil *sql.Tx — enough to prove the service passes
 // them and propagates their errors.
-func (m *memStore) CreateNumberedAudited(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), emit func(tx *sql.Tx, out domain.Invoice) error) (domain.Invoice, error) {
+func (m *memStore) CreateWithLineItems(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, number func(tx *sql.Tx) (string, error), afterInsert func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	if number != nil {
 		num, err := number(nil)
 		if err != nil {
@@ -358,12 +358,9 @@ func (m *memStore) CreateNumberedAudited(ctx context.Context, tenantID string, i
 		}
 		inv.InvoiceNumber = num
 	}
-	out, err := m.CreateWithLineItems(ctx, tenantID, inv, items)
-	if err != nil {
-		return domain.Invoice{}, err
-	}
-	if emit != nil {
-		if err := emit(nil, out); err != nil {
+	out := m.insert(tenantID, inv, items)
+	if afterInsert != nil {
+		if err := afterInsert(nil, out); err != nil {
 			delete(m.invoices, out.ID) // shared fate: roll the write back
 			delete(m.lineItems, out.ID)
 			return domain.Invoice{}, fmt.Errorf("audit emission: %w", err)
@@ -1008,13 +1005,10 @@ func TestRecordOfflinePayment(t *testing.T) {
 	t.Run("rejects a finalized usage invoice", func(t *testing.T) {
 		store := newMemStore()
 		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
-		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
+		inv := store.insert("t1", domain.Invoice{
 			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
 		}, nil)
-		if err != nil {
-			t.Fatalf("store the usage invoice: %v", err)
-		}
 		if _, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, "Wire"); errs.Code(err) != domain.PaidFromCreditCode {
 			t.Fatalf("RecordOfflinePayment: %v (code %q), want code %q", err, errs.Code(err), domain.PaidFromCreditCode)
 		}
@@ -1028,13 +1022,10 @@ func TestRecordOfflinePayment(t *testing.T) {
 	t.Run("takes a payment on a written-off usage invoice", func(t *testing.T) {
 		store := newMemStore()
 		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
-		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
+		inv := store.insert("t1", domain.Invoice{
 			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceUncollectible, PaymentStatus: domain.PaymentFailed,
 			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
 		}, nil)
-		if err != nil {
-			t.Fatalf("store the usage invoice: %v", err)
-		}
 		got, err := svc.RecordOfflinePayment(ctx, "t1", inv.ID, "Wire")
 		if err != nil || got.Status != domain.InvoicePaid {
 			t.Fatalf("RecordOfflinePayment: %s, %v; want paid", got.Status, err)

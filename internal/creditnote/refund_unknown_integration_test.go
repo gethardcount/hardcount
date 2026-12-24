@@ -133,7 +133,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 	t.Run("an unclear answer is stored as unknown, and Retry resends the same key", func(t *testing.T) {
 		cn := seedCardRefund(t, "unk-resend", domain.RefundNone, "")
 		refunder := &keyRecordingRefunder{err: outcomeRefundErr{unknown: true}, refundID: "re_unk_resent"}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 
 		if _, err := svc.RetryRefund(ctx, tenantID, cn.ID); err == nil {
 			t.Fatal("RetryRefund returned no error for an unclear answer")
@@ -181,7 +181,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 
 		// Each of these is a redelivery or a late event about re_unk_dead.
 		// None of them is news about the attempt whose result is unknown.
-		svc := testparts.Fill(creditnote.NewService(store, invStore, nil))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, nil, nil))
 		for _, st := range []domain.RefundStatus{domain.RefundFailed, domain.RefundSucceeded, domain.RefundPending} {
 			if err := svc.ApplyRefundWebhook(ctx, tenantID, "re_unk_dead", st, ""); err != nil {
 				t.Fatalf("webhook %s: %v (want nil: the refund id is Hardcount's, the event is just not news)", st, err)
@@ -236,7 +236,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 	t.Run("a request that ends during the Stripe call still stores unknown on retry", func(t *testing.T) {
 		cn := seedCardRefund(t, "unk-deadline-retry", domain.RefundFailed, "")
 		refunder := &keyRecordingRefunder{}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 		svc.SetAuditLogger(audit.NewLogger(db)) // its row rides the same write
 		reqCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -263,7 +263,7 @@ func TestRefundUnknown_RealStore(t *testing.T) {
 	t.Run("Retry from none resends the issue request", func(t *testing.T) {
 		cn := seedCardRefund(t, "unk-none-resend", domain.RefundNone, "")
 		refunder := &keyRecordingRefunder{refundID: "re_unk_none_resend"}
-		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder))
+		svc := testparts.Fill(creditnote.NewService(store, invStore, refunder, nil))
 
 		out, err := svc.RetryRefund(ctx, tenantID, cn.ID)
 		if err != nil {

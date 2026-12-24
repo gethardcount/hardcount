@@ -624,7 +624,7 @@ func TestInterruptedCharge_StalledCharger_SendsNothing(t *testing.T) {
 		snapshotA := r.get(inv.ID)
 		// An older attempt's late success lands while A stalls, its hold
 		// still live.
-		if _, _, err := r.invoices.MarkPaidCardSettlementTransition(r.ctx, r.tenantID, inv.ID, "pi_older_attempt", time.Now().UTC(), 0, nil); err != nil {
+		if _, _, err := r.invoices.MarkPaidByCard(r.ctx, r.tenantID, inv.ID, "pi_older_attempt", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatal(err)
 		}
 		_, err = r.chargeUnder(r.ctx, a, snapshotA, "pm_card_1")

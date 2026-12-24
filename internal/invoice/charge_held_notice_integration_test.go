@@ -24,7 +24,7 @@ func TestGet_ChargeHeld_NoticeOffersNoRetry(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-HELD-NOTICE")
-	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
+	if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
 		t.Fatalf("report decline: %v", err)
 	}
 

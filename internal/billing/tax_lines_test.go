@@ -53,10 +53,10 @@ func (p *countingProvider) Calculate(ctx context.Context, req tax.Request) (*tax
 // The lines are a proration pair as old proration drafts store it.
 func TestApplyTax_LineBelowZeroRefusedBeforeTheProvider(t *testing.T) {
 	provider := &countingProvider{stubProvider: stubProvider{result: &tax.Result{Provider: "stub"}}}
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "stripe_tax", rateBP: 1000, name: "Sales Tax"},
 		taxProviders: stubResolver(provider),
-	}
+	})
 	lines := []domain.InvoiceLineItem{
 		{Description: "Unused time on Starter", AmountCents: -1200, Quantity: 1},
 		{Description: "Remaining time on Pro", AmountCents: 3000, Quantity: 1},
@@ -75,13 +75,13 @@ func TestApplyTax_LineBelowZeroRefusedBeforeTheProvider(t *testing.T) {
 // position, and a line the provider returned no result for, or one with an
 // empty Ref, keeps its amounts.
 func TestApplyTax_LineWithNoResultLeftUntouched(t *testing.T) {
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings: &taxSettings{provider: "stripe_tax", rateBP: 1000, name: "Sales Tax"},
 		taxProviders: stubResolver(&stubProvider{result: &tax.Result{
 			Provider: "stub", TotalTaxCents: 100,
 			Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000, TaxAmountCents: 100}, {}},
 		}}),
-	}
+	})
 	lines := []domain.InvoiceLineItem{
 		{AmountCents: 1000, Quantity: 1, TotalAmountCents: 1000},
 		{AmountCents: 2000, Quantity: 1, TotalAmountCents: 2000},

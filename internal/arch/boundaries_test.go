@@ -44,7 +44,7 @@ var allowedCrossDomainImports = map[string][]string{
 	"email":          {"audit"}, // audit = ResolveActor stamps each outbox row's actor (ADR-128 PR 6)
 	"gate":           {"auth"},
 	"hostedinvoice":  {"auth", "invoice"},                      // auth = customer-actor ctx stamping for the public checkout audit row (ADR-090 PR4)
-	"invoice":        {"audit", "auth", "tax"},                 // audit = in-tx Void and finalize emission (ADR-090 PR4; the finalize row in finalizeHook, ADR-017); the payment edge went with the finalize decline arm (collection moved to the billing engine's one collector)
+	"invoice":        {"audit", "auth", "tax"},                 // audit = in-tx Void and finalize emission (ADR-090 PR4; the finalize row in logFinalized, ADR-017); the payment edge went with the finalize decline arm (collection moved to the billing engine's one collector)
 	"payment":        {"audit", "auth", "tax", "tenantstripe"}, // audit = in-tx emissions: checkout PM flip, token consume/restore (ADR-090 PR4)
 	"paymentmethods": {"auth", "payment"},                      // audit edge GONE with MarkHandled (ADR-090 uninstall): the service emits through its own narrow interface
 	"pricing":        {"audit", "auth"},                        // audit = in-tx emissions: every meter, plan and price write (ADR-090)

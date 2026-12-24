@@ -23,61 +23,51 @@ type TaxProviderResolver interface {
 	Resolve(ctx context.Context, ts domain.TenantSettings) (tax.Provider, error)
 }
 
-// TaxCalculationWriter persists a provider calculation to the
-// tax_calculations audit table. Separate interface so engine tests can
-// skip persistence without wiring a full postgres store.
+// TaxCalculationStore keeps each provider answer in the tax_calculations table.
+// Satisfied by *tax.PostgresStore.
 //
-// LookupCalculationUsableUntil powers the CommitTax expiry guard. A Stripe
-// Tax calculation expires 90 days after it is made (the expires_at Stripe
-// returns with it), and Stripe refuses to commit it after that. A commit
-// still failing by then leaves the invoice with tax_calculation_id but no
-// tax_transaction_id, so Stripe Tax reporting misses it. Returning the
-// calculation's expiry lets CommitTax fail with tax_calculation_expired
-// before it sends Stripe a calculation Stripe would refuse. Returns
-// errs.ErrNotFound when no row matches; the caller skips the check. Manual
-// and none results have no calculation id, so they are never looked up.
-type TaxCalculationWriter interface {
+//   - Record writes one answer and returns the row's id. invoiceID is empty for
+//     a top-up, which is not stored yet.
+//   - LookupCalculationUsableUntil returns when the calculation can no longer be
+//     committed: Stripe's expires_at, 90 days after it was made, or 24 hours
+//     after the row was written when the stored answer has none.
+//     errs.ErrNotFound when no row matches. The manual and none providers'
+//     answers have no calculation id, so they are never looked up.
+type TaxCalculationStore interface {
 	Record(ctx context.Context, tenantID, invoiceID string, req tax.Request, res *tax.Result) (string, error)
 	LookupCalculationUsableUntil(ctx context.Context, tenantID, invoiceID, providerRef string) (time.Time, error)
 }
 
 // taxCalculationExpiryMargin is how long before a calculation's expiry the
-// commit guard stops using it, so one about to expire isn't sent to Stripe
-// just to bounce. The expiry itself is the calculation's own: Stripe Tax's
+// commit stops using it, so one about to expire isn't sent to Stripe just to
+// be refused. The expiry itself is the calculation's own: Stripe Tax's
 // expires_at, 90 days after it was made (tax.CalculationUsableUntilSQL).
 const taxCalculationExpiryMargin = time.Hour
 
-// SetTaxProviderResolver wires the per-tenant tax provider resolver. It is
-// required: wired.Must refuses to boot without it. Without it a new
-// invoice's tax fails (loadTaxSettings) rather than bill zero tax.
+// SetTaxProviderResolver wires the reader of each tenant's tax provider.
+// Required: wired.Must refuses to boot without it.
 func (e *Engine) SetTaxProviderResolver(r TaxProviderResolver) {
 	e.taxProviders = r
 }
 
-// SetTaxCalculationStore wires the writer of tax_calculations rows. It is
-// required: wired.Must refuses to boot without it, and the expiry check
-// (CheckTaxCalculationUsable) reads its rows.
-func (e *Engine) SetTaxCalculationStore(s TaxCalculationWriter) {
+// SetTaxCalculationStore wires the tax_calculations table. Required: wired.Must
+// refuses to boot without it.
+func (e *Engine) SetTaxCalculationStore(s TaxCalculationStore) {
 	e.taxCalcStore = s
 }
 
-// CommitTax commits the named calculation to a tax_transaction, at the
-// provider that made it: a calculation id is a Stripe Tax reference, so the
-// commit goes to Stripe Tax whatever provider the tenant has selected since
-// (settingsForTaxDocument). Used after invoice finalize to finalize Stripe Tax
-// reporting. Returns nil when no resolver or settings reader is wired; an
-// error when the tenant's settings can't be loaded or the commit fails. The invoice still
-// exists either way, so the caller logs and does not unwind.
+// CommitTax records a finalized invoice's tax at Stripe Tax: it commits the
+// calculation to a tax transaction, and saves the transaction's id on the
+// invoice, so a later credit note or void can reverse it. It goes to Stripe Tax
+// whatever provider the tenant has selected since (settingsForTaxDocument).
 //
-// On success, the returned upstream transaction id (Stripe: tx_xxx) is
-// persisted onto the invoice so a later credit note can issue a tax
-// reversal against it. Persistence failures are logged but non-fatal —
-// the tax is still committed upstream and the calculation row + Stripe
-// dashboard let an operator reconcile manually.
+// An error does not prove that nothing was committed: Stripe's answer can be
+// lost. The invoice stands either way, and the job that retries failed commits
+// (invoice.Service.RetryPendingTaxCommit) tries again until the calculation
+// expires; a second commit finds the first one's transaction. When only the
+// save fails, that is logged, nil is returned, and the same job saves the id
+// later.
 func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculationID string) error {
-	if e.taxProviders == nil || e.settings == nil {
-		return nil
-	}
 	// Put the tenant on ctx: the Stripe Tax provider finds the tenant's Stripe
 	// keys by auth.TenantID(ctx), which a background worker's ctx lacks.
 	ctx = auth.WithTenantID(ctx, tenantID)
@@ -89,11 +79,7 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 	if err != nil {
 		return fmt.Errorf("resolve provider: %w", err)
 	}
-	if provider == nil {
-		return nil
-	}
-	// Refuses an expired calculation before Stripe does.
-	if err := e.CheckTaxCalculationUsable(ctx, tenantID, invoiceID, calculationID); err != nil {
+	if err := e.checkTaxCalculationUsable(ctx, tenantID, invoiceID, calculationID); err != nil {
 		return err
 	}
 	committed, err := provider.Commit(ctx, calculationID, invoiceID)
@@ -113,39 +99,16 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 	return nil
 }
 
-// CheckTaxCalculationUsable returns an error when the invoice's Stripe Tax
-// calculation can no longer be committed. A calculation is valid until its
-// expires_at, 90 days after it was made; the check stops
-// taxCalculationExpiryMargin before that. Stripe refuses to commit an
-// expired calculation ("calculation expired"). That error has code
-// tax_calculation_expired.
+// checkTaxCalculationUsable refuses, with the code tax_calculation_expired, a
+// Stripe Tax calculation that Stripe no longer commits, or will stop
+// committing within taxCalculationExpiryMargin. CommitTax asks it before it
+// calls Stripe.
 //
-// CommitTax runs it, so an expired calculation is never sent to Stripe. No
-// finalize needs it: an operator's invoice gets a fresh calculation at
-// finalize (TaxInvoice), and a usage invoice carries none.
-//
-// Returns nil when there is nothing to check: the store, resolver or settings
-// reader is not wired, there is no calculation, or no tax_calculations row
-// matches it. A failed read is an error, so the commit is tried again later
-// rather than sent on an unreadable check.
-func (e *Engine) CheckTaxCalculationUsable(ctx context.Context, tenantID, invoiceID, calculationID string) error {
-	if e.taxCalcStore == nil || calculationID == "" || e.taxProviders == nil || e.settings == nil {
-		return nil
-	}
-	ctx = auth.WithTenantID(ctx, tenantID)
-	// Resolve the tenant's selected provider. The expiry check applies
-	// whatever provider is selected, because the calculation is Stripe Tax's.
-	// The resolver never returns a nil provider, so the nil check below only
-	// serves a stub resolver in tests.
-	ts, err := e.settings.Get(ctx, tenantID)
-	if err != nil {
-		return fmt.Errorf("tax expiry guard: read settings: %w", err)
-	}
-	provider, perr := e.taxProviders.Resolve(ctx, ts)
-	if perr != nil {
-		return fmt.Errorf("tax expiry guard: resolve provider: %w", perr)
-	}
-	if provider == nil {
+// It returns nil when no tax_calculations row matches: the expiry is not known,
+// so Stripe decides. A failed read is an error, so the commit is tried again
+// later rather than sent unchecked.
+func (e *Engine) checkTaxCalculationUsable(ctx context.Context, tenantID, invoiceID, calculationID string) error {
+	if calculationID == "" {
 		return nil
 	}
 	usableUntil, lookupErr := e.taxCalcStore.LookupCalculationUsableUntil(ctx, tenantID, invoiceID, calculationID)
@@ -166,19 +129,15 @@ func (e *Engine) CheckTaxCalculationUsable(ctx context.Context, tenantID, invoic
 	return nil
 }
 
-// ReverseTax issues a reversal against a previously committed
-// tax_transaction, at the provider that made it: a transaction id is a Stripe
-// Tax reference, so the reversal goes to Stripe Tax whatever provider the
-// tenant has selected since (settingsForTaxDocument). Called from the void
-// path, the credit note issue path and their sweeps. Stripe Tax answers a
-// reversal with a transaction id or an error, for a zero-tax transaction too
-// (checked in test mode, 2026-11-10). An empty ReversalResult comes back only
-// when no resolver is wired or the request names no transaction; a caller
-// that holds a committed transaction treats it as a failure.
+// ReverseTax reverses a committed tax transaction, all of it or a part, for a
+// void or a credit note. It goes to Stripe Tax whatever provider the tenant
+// has selected since (settingsForTaxDocument).
+//
+// Stripe Tax answers with the reversal's transaction id or an error, for a
+// zero-tax transaction too (checked in test mode, 2026-11-10). A request that
+// names no transaction goes to the tenant's own provider, and the manual and
+// none providers answer it with an empty result.
 func (e *Engine) ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
-	if e.taxProviders == nil || e.settings == nil {
-		return &tax.ReversalResult{}, nil
-	}
 	// Put the tenant on ctx: the Stripe Tax provider finds the tenant's Stripe
 	// keys by auth.TenantID(ctx), which a background worker's ctx lacks.
 	ctx = auth.WithTenantID(ctx, tenantID)
@@ -189,9 +148,6 @@ func (e *Engine) ReverseTax(ctx context.Context, tenantID string, req tax.Revers
 	provider, err := e.taxProviders.Resolve(ctx, settingsForTaxDocument(ts, req.OriginalTransactionID))
 	if err != nil {
 		return nil, fmt.Errorf("resolve provider: %w", err)
-	}
-	if provider == nil {
-		return &tax.ReversalResult{}, nil
 	}
 	return provider.Reverse(ctx, req)
 }
@@ -234,8 +190,7 @@ type TaxApplication struct {
 	DiscountCents int64
 	Buyer         domain.CustomerBillingProfile
 	// CalculationRecordID is the tax_calculations row the provider's answer
-	// was written to; empty when none was written. A finalize's row names its
-	// invoice. A top-up's names none until the top-up's create links it
+	// was written to. A finalize's row names its invoice. A top-up's names none until the top-up's create links it
 	// (invoice.LinkTaxCalculationTx).
 	CalculationRecordID string
 }
@@ -293,24 +248,11 @@ func domesticReverseCharge(status domain.CustomerTaxStatus, customerCountry, reg
 	return strings.EqualFold(c, r)
 }
 
-// loadTaxSettings checks the tax wiring, puts the tenant on ctx and reads
-// the tenant's settings: the provider and the tax name. Whether prices
-// include tax is never read from them: a stored invoice's own TaxInclusive
-// decides its terms (TaxInvoice), and a top-up is always before tax (TaxTopup).
+// loadTaxSettings puts the tenant on ctx and reads the tenant's settings: the
+// provider and the tax name. Whether prices include tax is never read from
+// them: a stored invoice's own TaxInclusive decides its terms (TaxInvoice), and
+// a top-up is always before tax (TaxTopup).
 func (e *Engine) loadTaxSettings(ctx context.Context, tenantID string) (context.Context, domain.TenantSettings, error) {
-	// Wiring is required, not optional. Tests that don't need tax
-	// must wire NoneProvider explicitly (e.NewResolver(nil) +
-	// e.SetTaxProviderResolver) — the previous silent zero-tax
-	// fallback masked misconfiguration in production. Fail loudly
-	// here so the caller sees the misconfiguration in the log
-	// instead of getting a $0-tax invoice.
-	if e.taxProviders == nil {
-		return ctx, domain.TenantSettings{}, fmt.Errorf("tax provider resolver not wired (call SetTaxProviderResolver)")
-	}
-	if e.settings == nil {
-		return ctx, domain.TenantSettings{}, fmt.Errorf("settings store not wired")
-	}
-
 	// Put tenant_id on ctx before resolving the provider. The
 	// StripeTaxProvider's clientForCtx reads auth.TenantID(ctx) to find the
 	// tenant's Stripe keys, and a background worker's ctx (the scheduler
@@ -382,7 +324,7 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	app.TaxProvider = provider.Name()
 
 	var profile domain.CustomerBillingProfile
-	if e.profiles != nil && customerID != "" {
+	if customerID != "" {
 		bp, err := e.profiles.GetBillingProfile(ctx, tenantID, customerID)
 		switch {
 		case err == nil:
@@ -524,16 +466,14 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 			errTotalBelowZero, total, app.SubtotalCents, app.DiscountCents, app.TaxAmountCents, app.TaxProvider)
 	}
 
-	if e.taxCalcStore != nil {
-		recordID, err := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, res)
-		if err != nil {
-			// Fail when the row cannot be written. CheckTaxCalculationUsable
-			// reads the calculation's expiry from it before the commit, and
-			// lets a calculation with no row through.
-			return TaxApplication{}, fmt.Errorf("persist tax calculation %q: %w", res.CalculationID, err)
-		}
-		app.CalculationRecordID = recordID
+	recordID, err := e.taxCalcStore.Record(ctx, tenantID, invoiceID, req, res)
+	if err != nil {
+		// Fail when the row cannot be written. checkTaxCalculationUsable
+		// reads the calculation's expiry from it before the commit, and
+		// lets a calculation with no row through.
+		return TaxApplication{}, fmt.Errorf("persist tax calculation %q: %w", res.CalculationID, err)
 	}
+	app.CalculationRecordID = recordID
 
 	return app, nil
 }

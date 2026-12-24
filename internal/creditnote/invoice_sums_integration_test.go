@@ -40,7 +40,7 @@ func newSumsRig(t *testing.T, name string) *sumsRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	invoices := invoice.NewPostgresStore(db)
-	svc := testparts.Fill(creditnote.NewService(creditnote.NewPostgresStore(db), invoices, nil))
+	svc := testparts.Fill(creditnote.NewService(creditnote.NewPostgresStore(db), invoices, nil, nil))
 	return &sumsRig{
 		db:       db,
 		ctx:      postgres.WithLivemode(context.Background(), false),

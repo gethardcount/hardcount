@@ -146,7 +146,7 @@ func TestChargeAttemptActor_SettleReports(t *testing.T) {
 		inv := r.invoice()
 		// A report reaching the store on a request that carries an identity
 		// still does not name who paid.
-		if _, _, err := r.store.MarkPaymentFailedReportingTransition(operator, r.tenantID, inv, domain.PaymentFailureReport{
+		if _, _, err := r.store.MarkPaymentFailed(operator, r.tenantID, inv, domain.PaymentFailureReport{
 			PaymentIntentID: "pi_hosted", Message: "Your card was declined.", External: true,
 		}, nil); err != nil {
 			t.Fatalf("report: %v", err)
@@ -159,7 +159,7 @@ func TestChargeAttemptActor_SettleReports(t *testing.T) {
 		inv := r.invoice()
 		r.record(operator, inv, "pi_mine", domain.ChargeTriggerChargeNow, domain.ChargeAttemptPending)
 		// The webhook arrives on a background context.
-		if _, _, err := r.store.MarkPaymentFailedReportingTransition(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
+		if _, _, err := r.store.MarkPaymentFailed(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
 			PaymentIntentID: "pi_mine", Message: "Your card was declined.",
 		}, nil); err != nil {
 			t.Fatalf("report: %v", err)
@@ -170,7 +170,7 @@ func TestChargeAttemptActor_SettleReports(t *testing.T) {
 	t.Run("the charge call fills in the actor when its report came first", func(t *testing.T) {
 		r.t = t
 		inv := r.invoice()
-		if _, _, err := r.store.MarkPaymentFailedReportingTransition(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
+		if _, _, err := r.store.MarkPaymentFailed(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
 			PaymentIntentID: "pi_raced", Message: "Your card was declined.",
 		}, nil); err != nil {
 			t.Fatalf("report: %v", err)
@@ -196,7 +196,7 @@ func TestChargeNowAttempt_CountsAsHardcountsOwn(t *testing.T) {
 			oldPI, newPI := "pi_old_"+string(trigger), "pi_new_"+string(trigger)
 			r.record(operator, inv, oldPI, trigger, domain.ChargeAttemptPending)
 			r.record(operator, inv, newPI, trigger, domain.ChargeAttemptPending)
-			_, res, err := r.store.MarkPaymentFailedReportingTransition(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
+			_, res, err := r.store.MarkPaymentFailed(r.ctx, r.tenantID, inv, domain.PaymentFailureReport{
 				PaymentIntentID: oldPI, Message: "Your card was declined.",
 			}, nil)
 			if err != nil {

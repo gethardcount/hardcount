@@ -36,7 +36,7 @@ func (h *Handler) invoiceEmailRefusal(ctx context.Context, inv domain.Invoice) e
 		return errs.InvalidState(b.Message).WithCode(b.Code)
 	}
 	// The email says "Your invoice is ready" over the amount due and a pay
-	// button. A draft is not issued yet and its lines can still change; a
+	// button. A draft is not issued yet, and its tax is not worked out; a
 	// voided invoice is cancelled. Either way the customer would be asked for
 	// money they do not owe.
 	switch {

@@ -120,7 +120,7 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 	)
 	engine.WireTestDefaults()
 	svc := testparts.Fill(invoice.NewService(invoices, clock.Real(), settings))
-	svc.SetTaxComputer(engine)
+	svc.SetInvoiceTaxer(engine)
 	return composedRig{ctx: ctx, tenantID: tenantID, custID: cust.ID, invoices: invoices, engine: engine, svc: svc}
 }
 

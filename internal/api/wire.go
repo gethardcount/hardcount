@@ -392,7 +392,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// A void reverses only the tax no credit note already covers.
 	invoiceSvc.SetCreditNoteTotaler(creditNoteSvc)
 	invoiceSvc.SetCreditReverser(creditSvc)
-	invoiceSvc.SetTaxComputer(engine)
+	invoiceSvc.SetInvoiceTaxer(engine)
 	invoiceSvc.SetTopupTaxer(engine)
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
 	invoiceSvc.SetStripeChecker(stripeClients)

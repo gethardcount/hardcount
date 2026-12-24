@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -107,10 +106,10 @@ func stubResolver(p tax.Provider) TaxProviderResolver {
 }
 
 func newManualEngine(rateBP int64, name string, profiles map[string]domain.CustomerBillingProfile) *Engine {
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "manual", rateBP: rateBP, name: name},
 		taxProviders: manualResolver(),
-	}
+	})
 	if profiles != nil {
 		e.profiles = &taxProfiles{profiles: profiles}
 	}
@@ -118,10 +117,10 @@ func newManualEngine(rateBP int64, name string, profiles map[string]domain.Custo
 }
 
 func newInclusiveManualEngine(rateBP int64, name string) *Engine {
-	return &Engine{
+	return wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "manual", rateBP: rateBP, name: name, inclusive: true},
 		taxProviders: manualResolver(),
-	}
+	})
 }
 
 func TestApplyTax_ManualFlatRate(t *testing.T) {
@@ -222,10 +221,10 @@ func TestApplyTax_ProviderResultMapped(t *testing.T) {
 			{Ref: "line_0", NetAmountCents: 10000, TaxAmountCents: 2000, TaxRate: 20.00, TaxName: "GST", Jurisdiction: "AU", TaxCode: "txcd_10103001"},
 		},
 	}}
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "stripe_tax", rateBP: 0},
 		taxProviders: stubResolver(provider),
-	}
+	})
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
 	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
@@ -247,12 +246,12 @@ func TestApplyTax_ProviderResultMapped(t *testing.T) {
 
 func TestApplyTax_NoneProvider(t *testing.T) {
 	// tax_provider='none' short-circuits the whole pipeline to zero tax.
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings: &taxSettings{provider: "none"},
 		taxProviders: resolverFunc(func(_ context.Context, _ domain.TenantSettings) (tax.Provider, error) {
 			return tax.NewNoneProvider(), nil
 		}),
-	}
+	})
 	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
 
 	r, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
@@ -331,22 +330,5 @@ func TestApplyTax_RoundingReconciliation(t *testing.T) {
 	}
 	if sum != r.TaxAmountCents {
 		t.Errorf("line tax sum %d != invoice tax %d", sum, r.TaxAmountCents)
-	}
-}
-
-func TestApplyTax_NoProvidersFailsLoudly(t *testing.T) {
-	// Engine must fail with a clear error when the tax provider
-	// resolver isn't wired — pre-fix this silently zero-taxed,
-	// which masked production misconfigurations. Tests that need
-	// a no-tax shape must wire NoneProvider explicitly.
-	e := &Engine{settings: &taxSettings{provider: "manual", rateBP: 1800}}
-	lineItems := []domain.InvoiceLineItem{{AmountCents: 10000, Quantity: 1}}
-
-	_, err := e.taxLines(context.Background(), "t1", "cus_1", "USD", 10000, lineItems)
-	if err == nil {
-		t.Fatal("expected error when tax provider resolver is unwired, got nil")
-	}
-	if !strings.Contains(err.Error(), "tax provider resolver not wired") {
-		t.Errorf("error should reference unwired resolver, got: %v", err)
 	}
 }

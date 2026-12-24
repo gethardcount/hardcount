@@ -129,7 +129,7 @@ func TestClassifyInvoiceAttention_PaymentScheduled_NoStripeKey(t *testing.T) {
 			if att.Severity != domain.AttentionSeverityWarning || att.Message != tc.msg {
 				t.Errorf("got %s %q, want warning %q", att.Severity, att.Message, tc.msg)
 			}
-			if len(att.Actions) != 1 || att.Actions[0].Code != domain.AttentionActionConnectTaxProvider || att.Actions[0].Label != tc.label {
+			if len(att.Actions) != 1 || att.Actions[0].Code != domain.AttentionActionConnectStripe || att.Actions[0].Label != tc.label {
 				t.Errorf("actions = %+v, want only %q to Settings → Payments", att.Actions, tc.label)
 			}
 		})
@@ -777,8 +777,8 @@ func TestNeedsConfirmationAttention(t *testing.T) {
 	if !strings.Contains(att.Message, "bank needs them to confirm") || strings.Contains(strings.ToLower(att.Message), "declin") {
 		t.Errorf("message %q, want the bank's request and no decline", att.Message)
 	}
-	if !sameActions(actionCodes(att), domain.AttentionActionSendReminder) {
-		t.Errorf("actions %v, want only send_reminder", actionCodes(att))
+	if !sameActions(actionCodes(att), domain.AttentionActionEmailPaymentLink) {
+		t.Errorf("actions %v, want only email_payment_link", actionCodes(att))
 	}
 	if att.Severity != domain.AttentionSeverityWarning {
 		t.Errorf("severity %s, want warning", att.Severity)
@@ -1303,7 +1303,7 @@ func TestNoCardNotices_RefusedKey(t *testing.T) {
 				t.Errorf("detail %q does not name the fix", att.Detail)
 			}
 			for _, a := range actionCodes(att) {
-				if a == domain.AttentionActionCopyPaymentLink || a == domain.AttentionActionSendReminder {
+				if a == domain.AttentionActionCopyPaymentLink || a == domain.AttentionActionEmailPaymentLink {
 					t.Errorf("actions %v offer a payment link that can't work", actionCodes(att))
 				}
 			}
@@ -1327,7 +1327,7 @@ func TestTopupAwaitingPaymentAttention(t *testing.T) {
 		actions []domain.AttentionAction
 	}{
 		{"can pay", unpaidTopup(), attentionContext{StripeConnected: true}, "topup.awaiting_payment", false,
-			[]domain.AttentionAction{domain.AttentionActionCopyPaymentLink, domain.AttentionActionSendReminder, domain.AttentionActionRecordPayment}},
+			[]domain.AttentionAction{domain.AttentionActionCopyPaymentLink, domain.AttentionActionEmailPaymentLink, domain.AttentionActionRecordPayment}},
 		{"email off", unpaidTopup(), attentionContext{StripeConnected: true, InvoiceEmailOff: true}, "topup.awaiting_payment", true,
 			[]domain.AttentionAction{domain.AttentionActionCopyPaymentLink, domain.AttentionActionRecordPayment}},
 		{"no Stripe", unpaidTopup(), attentionContext{}, "topup.stripe_not_connected", false,

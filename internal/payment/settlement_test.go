@@ -115,7 +115,7 @@ func TestSettleSucceeded_MarksPaidFromAnySource(t *testing.T) {
 // Two deliveries of one payment_intent.payment_failed webhook at the same
 // moment, both holding a stale `unknown` copy of the invoice, queue
 // payment.failed and the customer email once.
-// MarkPaymentFailedReportingTransition decides which is first, by
+// MarkPaymentFailed decides which is first, by
 // PaymentIntent.
 func TestSettleFailed_ConcurrentRedeliveryFiresSideEffectsOnce(t *testing.T) {
 	invoices := newMockInvoiceUpdater()
@@ -512,9 +512,9 @@ func (o *lookupOrder) GetCustomerEmail(ctx context.Context, tenantID, customerID
 	return staticCustomerEmail{}.GetCustomerEmail(ctx, tenantID, customerID)
 }
 
-func (o *lookupOrder) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (o *lookupOrder) MarkPaidByCard(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	o.steps = append(o.steps, "settle starts")
-	inv, paidNow, err := o.mockInvoiceUpdater.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, capturedCents, then)
+	inv, paidNow, err := o.mockInvoiceUpdater.MarkPaidByCard(ctx, tenantID, id, pi, paidAt, capturedCents, then)
 	o.steps = append(o.steps, "settle ends")
 	return inv, paidNow, err
 }

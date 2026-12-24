@@ -180,7 +180,7 @@ export function invoiceActionWords(inv: { status?: string | null; billing_reason
 
 /**
  * Whether the invoice page's menu offers the payment link's action (code
- * copy_payment_link or send_reminder). On an unpaid top-up, only when its
+ * copy_payment_link or email_payment_link). On an unpaid top-up, only when its
  * server notice does: the notice knows whether the payment page can take a
  * card and whether email works, and the menu must not contradict it. Any
  * other invoice keeps the page's own rules (true here).

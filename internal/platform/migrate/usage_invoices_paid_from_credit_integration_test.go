@@ -148,7 +148,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	srv := api.NewServer(postgres.NewDB(db, 30*time.Second), clock.NewFake(at), nil)
 	ctx = postgres.WithLivemode(clock.WithEffectiveNow(ctx, at), true)
 	// Stripe redelivers B-1's decline: it is recorded, and B-1 stays queued.
-	if _, _, err := invoice.NewPostgresStore(postgres.NewDB(db, 30*time.Second)).MarkPaymentFailedReportingTransition(ctx, "ten_u", "inv_b",
+	if _, _, err := invoice.NewPostgresStore(postgres.NewDB(db, 30*time.Second)).MarkPaymentFailed(ctx, "ten_u", "inv_b",
 		domain.PaymentFailureReport{PaymentIntentID: "pi_b1", Message: "Your card was declined."}, nil); err != nil {
 		t.Fatalf("redeliver B-1's decline: %v", err)
 	}

@@ -23,7 +23,7 @@ import (
 // It fails when one of these is removed:
 //   - payInvoice's row lock: the second success books 0 as paid;
 //   - its already-paid return: the second success raises a false notice;
-//   - MarkPaymentFailedReportingTransition's row lock, or MovesInvoice's paid
+//   - MarkPaymentFailed's row lock, or MovesInvoice's paid
 //     case: the failure marks the paid invoice failed.
 func TestSucceededAndFailed_AtOnce_PaidOnce(t *testing.T) {
 	const rounds = 10 // per kind of invoice and order

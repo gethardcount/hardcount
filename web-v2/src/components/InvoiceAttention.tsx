@@ -30,8 +30,8 @@ import { invoiceDueCents, openForPayment } from '@/lib/invoiceTerminal'
 export function InvoiceAttention({
   invoice,
   onChargeNow,
-  onSendReminder,
-  sendReminderOff,
+  onEmailPaymentLink,
+  emailPaymentLinkOff,
   onCopyPaymentLink,
   onRecordPayment,
   acting,
@@ -42,10 +42,10 @@ export function InvoiceAttention({
 }: {
   invoice: Invoice
   onChargeNow?: () => void
-  onSendReminder?: () => void
+  onEmailPaymentLink?: () => void
   // The note under Email payment link when the server can't send email; the
   // button is then disabled.
-  sendReminderOff?: string
+  emailPaymentLinkOff?: string
   // The page's own copy-link and record-payment actions, the ones its menu
   // calls (offered on an unpaid top-up; copy-link also on a payment the
   // customer must confirm when the server can't send email).
@@ -105,8 +105,8 @@ export function InvoiceAttention({
               primary={idx === 0}
               invoice={invoice}
               onChargeNow={onChargeNow}
-              onSendReminder={onSendReminder}
-              sendReminderOff={sendReminderOff}
+              onEmailPaymentLink={onEmailPaymentLink}
+              emailPaymentLinkOff={emailPaymentLinkOff}
               onCopyPaymentLink={onCopyPaymentLink}
               onRecordPayment={onRecordPayment}
               charging={charging}
@@ -165,7 +165,7 @@ export function InvoiceAttention({
 }
 
 // ActionButton dispatches typed action codes to the right UI element.
-// add_payment_method and connect_tax_provider are links; charge_now and the
+// add_payment_method and connect_stripe are links; charge_now and the
 // others the page acts on use its callbacks. Unknown codes fall through to a labeled
 // no-op button so a server-added action doesn't render as broken.
 function ActionButton({
@@ -174,8 +174,8 @@ function ActionButton({
   primary,
   invoice,
   onChargeNow,
-  onSendReminder,
-  sendReminderOff,
+  onEmailPaymentLink,
+  emailPaymentLinkOff,
   onCopyPaymentLink,
   onRecordPayment,
   charging,
@@ -185,8 +185,8 @@ function ActionButton({
   primary: boolean
   invoice: Invoice
   onChargeNow?: () => void
-  onSendReminder?: () => void
-  sendReminderOff?: string
+  onEmailPaymentLink?: () => void
+  emailPaymentLinkOff?: string
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
   charging?: boolean
@@ -201,7 +201,7 @@ function ActionButton({
           {display}
         </Button>
       )
-    case 'connect_tax_provider':
+    case 'connect_stripe':
       // Deep-link to Settings → Payments tab. The Payments tab is
       // mode-scoped (see the Settings audit) so landing the operator
       // there in the active mode lets them connect the right
@@ -227,18 +227,18 @@ function ActionButton({
           {charging ? 'Charging…' : display}
         </Button>
       )
-    case 'send_reminder':
+    case 'email_payment_link':
       return (
         <span className="inline-flex flex-col items-start gap-0.5">
           <Button
             variant={variant}
             size="sm"
-            onClick={onSendReminder}
-            disabled={!onSendReminder || !!sendReminderOff}
+            onClick={onEmailPaymentLink}
+            disabled={!onEmailPaymentLink || !!emailPaymentLinkOff}
           >
             {display}
           </Button>
-          {sendReminderOff && <span className="text-xs text-muted-foreground">{sendReminderOff}</span>}
+          {emailPaymentLinkOff && <span className="text-xs text-muted-foreground">{emailPaymentLinkOff}</span>}
         </span>
       )
     case 'copy_payment_link':
@@ -340,14 +340,14 @@ function defaultLabel(action: AttentionAction): string {
     retry_payment: 'Retry payment',
     reconcile_payment: 'Open in Stripe',
     charge_now: 'Charge now',
-    // send_reminder = server-side email to the customer with a
+    // email_payment_link = server-side email to the customer with a
     // payment link. Verb is "Email" not "Share" — operators
     // mistakenly expected a clipboard action with the older "Share
     // invoice link" copy. It opens the invoice email dialog.
-    send_reminder: 'Email payment link',
+    email_payment_link: 'Email payment link',
     add_payment_method: 'Add payment method',
     update_payment_method: 'Update payment method',
-    connect_tax_provider: 'Connect Stripe',
+    connect_stripe: 'Connect Stripe',
     // Drawn by the notice's own buttons (genericActions leaves it out).
     record_stripe_refund: 'Record as credit note',
     copy_payment_link: 'Copy payment link',

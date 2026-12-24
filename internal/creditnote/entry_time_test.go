@@ -22,7 +22,7 @@ func cnAtDecidedTime() context.Context {
 // generator, and clk as the server's clock when one is given (else the
 // default, the machine's).
 func cnService(store Store, inv domain.Invoice, clk clock.Clock) *Service {
-	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, &fakeRefunder{}))
+	svc := testparts.Fill(NewService(store, &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}, &fakeRefunder{}, nil))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	if clk != nil {
 		svc.SetClock(clk)

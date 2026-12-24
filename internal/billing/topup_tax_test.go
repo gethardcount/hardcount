@@ -38,10 +38,10 @@ func (*recordingProvider) Reverse(_ context.Context, _ tax.ReversalRequest) (*ta
 
 func newRecordingEngine(rateBP int64, inclusive bool) (*Engine, *recordingProvider) {
 	prov := &recordingProvider{inner: tax.NewManualProvider(float64(rateBP)/100, "VAT")}
-	return &Engine{
+	return wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "manual", rateBP: rateBP, name: "VAT", inclusive: inclusive},
 		taxProviders: stubResolver(prov),
-	}, prov
+	}), prov
 }
 
 func commitLine(amountCents, grantCents int64) domain.InvoiceLineItem {
@@ -133,11 +133,11 @@ func TestTaxTopup_RefusesWhenTheProviderCannotAnswer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calcs := &recordingCalcs{}
-			e := &Engine{
+			e := wireBaseTax(&Engine{
 				settings:     &taxSettings{provider: "stripe_tax"},
 				taxProviders: stubResolver(&stubProvider{err: tc.err}),
 				taxCalcStore: calcs,
-			}
+			})
 			_, err := e.TaxTopup(context.Background(), "t1", "cus_1", "USD", commitLine(10000, 10000))
 			if !errors.Is(err, tc.wantKind) || errs.Code(err) != tc.wantCode || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("err = %v (code %q), want kind %v code %q saying %q", err, errs.Code(err), tc.wantKind, tc.wantCode, tc.says)
@@ -173,14 +173,14 @@ func TestTaxTopup_RefusesWhenItsCalculationIsNotSaved(t *testing.T) {
 // here, -2000 on a 1000 line.
 func TestTaxTopup_TotalBelowZeroRefused(t *testing.T) {
 	calcs := &recordingCalcs{}
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings: &taxSettings{provider: "stripe_tax"},
 		taxProviders: stubResolver(&stubProvider{result: &tax.Result{
 			Provider: "stub", TotalTaxCents: -2000,
 			Lines: []tax.ResultLine{{Ref: "line_0", NetAmountCents: 1000, TaxAmountCents: -2000}},
 		}}),
 		taxCalcStore: calcs,
-	}
+	})
 	if _, err := e.TaxTopup(context.Background(), "t1", "cus_1", "USD", commitLine(1000, 1000)); !errors.Is(err, errTotalBelowZero) || errs.Code(err) != "tax_unavailable" {
 		t.Fatalf("err = %v (code %q), want the total below zero refused as 503 tax_unavailable", err, errs.Code(err))
 	}
@@ -193,7 +193,7 @@ func TestTaxTopup_TotalBelowZeroRefused(t *testing.T) {
 // provider; under none no tax was ever due, and the line says nothing.
 func TestUntaxedUsage_NamesWhyOnlyWhenTheAccountTaxes(t *testing.T) {
 	for provider, want := range map[string]string{"manual": domain.TaxReasonPaidFromCredit, "stripe_tax": domain.TaxReasonPaidFromCredit, "none": ""} {
-		e := &Engine{settings: &taxSettings{provider: provider, rateBP: 2000}}
+		e := wireBaseTax(&Engine{settings: &taxSettings{provider: provider, rateBP: 2000}})
 		lines := []domain.InvoiceLineItem{{Quantity: 1, AmountCents: 1000, TaxRate: 20, TaxAmountCents: 200}}
 		if err := e.untaxedUsage(context.Background(), "t1", lines); err != nil {
 			t.Fatalf("%s: %v", provider, err)

@@ -56,7 +56,7 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 
 // mintPublicTokenTx stores a hosted-page token for inv on tx when it has
 // none, and returns the row. A finalized invoice always has one, the rule
-// createWithLineItemsInTx applies to an invoice born finalized. The write
+// CreateWithLineItemsTx applies to an invoice born finalized. The write
 // leaves updated_at alone: it is part of the finalize, which stamped it.
 func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice) (domain.Invoice, error) {
 	if inv.PublicToken != "" {

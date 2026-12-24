@@ -61,7 +61,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	// The engine is the TaxComputer the invoice service calls at finalize. No
+	// The engine is the InvoiceTaxer the invoice service calls at finalize. No
 	// billing-profile dep wired — the manual provider is flat-rate and needs
 	// no jurisdiction lookup.
 	engine := billing.NewEngine(
@@ -74,7 +74,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 	engine.WireTestDefaults()
 
 	invoiceSvc := testparts.Fill(invoice.NewService(invoiceStore, clock.Real(), settingsStore))
-	invoiceSvc.SetTaxComputer(engine)
+	invoiceSvc.SetInvoiceTaxer(engine)
 
 	// Atomic create-with-lines: $33.33 + $33.33 + $33.34 = $100.00.
 	inv, err := invoiceSvc.Create(ctx, tenantID, invoice.CreateInput{
@@ -191,7 +191,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 	engine.WireTestDefaults()
 
 	invoiceSvc := testparts.Fill(invoice.NewService(invoiceStore, clock.Real(), settingsStore))
-	invoiceSvc.SetTaxComputer(engine)
+	invoiceSvc.SetInvoiceTaxer(engine)
 
 	// Operator enters a GROSS $118.00 line; at 18% inclusive that decomposes
 	// to $100.00 net + $18.00 tax embedded in the price.

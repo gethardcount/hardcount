@@ -1440,9 +1440,9 @@ components:
       enum: [draft, finalized, paid, voided, uncollectible]
       description: |
         Where the invoice is in its life.
-        - `draft`: not issued yet. Lines can still be added to an invoice
-          you make, and nothing is charged. A top-up stays a draft until it
-          is paid.
+        - `draft`: not issued yet, and nothing is charged. An invoice you
+          make stays a draft until you finalize or void it. A top-up stays a
+          draft until it is paid.
         - `finalized`: issued and owed. Hardcount collects it.
         - `paid`: settled, by card, credit, an offline payment or a credit
           note that left nothing due.
@@ -1533,7 +1533,7 @@ components:
         - `topup_awaiting_payment`: a top-up nobody has paid yet, with
           nothing charged. Nothing collects it on its own. The actions are
           what can work on this server and mode: `copy_payment_link` and
-          `send_reminder` only when its payment page can take a card, the
+          `email_payment_link` only when its payment page can take a card, the
           latter only when the server can send email, and `record_payment`
           unless the offer has expired. It shows only while nothing is charged and no
           payment page is open: while the customer has the page open, the
@@ -1595,10 +1595,10 @@ components:
         - retry_payment
         - reconcile_payment
         - charge_now
-        - send_reminder
+        - email_payment_link
         - add_payment_method
         - update_payment_method
-        - connect_tax_provider
+        - connect_stripe
         - record_stripe_refund
         - copy_payment_link
         - record_payment
@@ -1608,12 +1608,13 @@ components:
         - `retry_payment` and `charge_now`: `POST /v1/invoices/{id}/collect`.
         - `reconcile_payment`: open the payment in Stripe and refund or
           correct it there. Offered on `payment_anomaly`.
-        - `send_reminder`: email the customer the invoice with its payment
-          link (`POST /v1/invoices/{id}/send`).
+        - `email_payment_link`: email the customer the invoice, or a top-up's
+          offer, with its payment link
+          (`POST /v1/invoices/{id}/send`).
         - `add_payment_method`: add a card for the customer.
         - `update_payment_method`: send the customer a link to replace a
           card that was declined.
-        - `connect_tax_provider`: open Settings → Payments, to connect
+        - `connect_stripe`: open Settings → Payments, to connect
           Stripe or update a key Stripe refused.
         - `record_stripe_refund`: `POST /v1/credit-notes` with
           `stripe_refund_id` set to the action's `target_id`. Offered on a

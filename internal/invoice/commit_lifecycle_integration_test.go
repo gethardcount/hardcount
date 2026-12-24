@@ -177,7 +177,7 @@ func TestVoid_RefusesAPaidInvoice(t *testing.T) {
 	h, ctx := newCommitHarness(t, "CAS Paid To Void")
 
 	inv := h.createTopup(t, ctx, "USD", 10000, 10000)
-	if _, _, err := h.invStore.MarkPaidCardSettlementTransition(ctx, h.tenantID, inv.ID, "pi_cas_test", time.Now(), 0, nil); err != nil {
+	if _, _, err := h.invStore.MarkPaidByCard(ctx, h.tenantID, inv.ID, "pi_cas_test", time.Now(), 0, nil); err != nil {
 		t.Fatalf("pay by card: %v", err)
 	}
 

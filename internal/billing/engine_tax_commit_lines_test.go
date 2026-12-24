@@ -25,11 +25,11 @@ func (p *committingProvider) Commit(context.Context, string, string) (tax.Commit
 func TestCommitTax_StoresTheTransactionsLines(t *testing.T) {
 	lines := []domain.TaxTransactionLine{{ID: "tax_li_a", Ref: "line_0", AmountCents: 1000, TaxCents: 89}}
 	invoices := &mockInvoices{invoices: []domain.Invoice{{ID: "inv_1", TenantID: "t1"}}}
-	e := &Engine{
+	e := wireBaseTax(&Engine{
 		settings:     &taxSettings{provider: "stripe_tax"},
 		taxProviders: stubResolver(&committingProvider{result: tax.CommitResult{TransactionID: "tax_1", Lines: lines}}),
 		invoices:     invoices, clock: clock.Real(),
-	}
+	})
 	if err := e.CommitTax(context.Background(), "t1", "inv_1", "taxcalc_1"); err != nil {
 		t.Fatalf("CommitTax: %v", err)
 	}

@@ -708,8 +708,8 @@ const TaxReasonPaidFromCredit = "paid_from_prepaid_credit"
 
 // TopupTax is a top-up's line priced by the tax provider before the top-up
 // is stored: the line with its tax, the top-up's subtotal and tax facts, and
-// the tax_calculations row the answer was written to (empty when none was),
-// which the top-up's create links to it.
+// the tax_calculations row the answer was written to, which the top-up's
+// create links to it.
 type TopupTax struct {
 	Line          InvoiceLineItem
 	SubtotalCents int64

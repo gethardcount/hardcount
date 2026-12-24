@@ -70,7 +70,7 @@ func (r *hardDeclineStoreRig) decline(invID, pi, code, pm string) {
 		r.t.Fatalf("get: %v", err)
 	}
 	seq := cur.ChargeAttemptSeq
-	if _, res, err := r.store.MarkPaymentFailedReportingTransition(r.ctx, r.tenantID, invID, domain.PaymentFailureReport{
+	if _, res, err := r.store.MarkPaymentFailed(r.ctx, r.tenantID, invID, domain.PaymentFailureReport{
 		PaymentIntentID: pi, Message: "Your card was declined.", DeclineCode: code, PaymentMethodID: pm, ChargedAtSeq: &seq,
 	}, nil); err != nil || !res.Recorded {
 		r.t.Fatalf("report %s: recorded=%v err=%v", pi, res.Recorded, err)
@@ -130,7 +130,7 @@ func TestHardDecline_AttemptRowAndReads_RealStore(t *testing.T) {
 	// A later source that does not know them — the reconciler, a redelivered
 	// webhook without last_payment_error, the chokepoint's own upsert —
 	// leaves them as they are.
-	if _, _, err := r.store.MarkPaymentFailedReportingTransition(ctx, r.tenantID, inv,
+	if _, _, err := r.store.MarkPaymentFailed(ctx, r.tenantID, inv,
 		domain.PaymentFailureReport{PaymentIntentID: "pi_a1", Message: "reconciled: requires_payment_method"}, nil); err != nil {
 		t.Fatalf("re-report: %v", err)
 	}

@@ -80,7 +80,7 @@ func TestRetryRefund_OfflinePaid_FailsCleanlyInsteadOfForever(t *testing.T) {
 	store := newMemStore()
 	invoices := &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}
 	refunder := &fakeRefunder{}
-	svc := testparts.Fill(NewService(store, invoices, refunder))
+	svc := testparts.Fill(NewService(store, invoices, refunder, nil))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 
 	legacy := domain.CreditNote{

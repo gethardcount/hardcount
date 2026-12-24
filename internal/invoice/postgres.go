@@ -422,10 +422,10 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 // queues invoice.voided. An error from check or fn, or a status that cannot
 // be voided, rolls all of it back.
 //
-// check and fn get the row as locked, not the caller's earlier read, which a
+// check and effects get the row as locked, not the caller's earlier read, which a
 // payment can have moved since (#975). check runs before the flip, because
 // the flip closes the checkout claims a check may read
-// (HostedPaymentUnsettledTx does). fn runs after the flip, on the same
+// (HostedPaymentUnsettledTx does). effects runs after the flip, on the same
 // transaction, for writes that must commit with it, such as the credit
 // reversal, so a void never leaves the customer's applied credit used up.
 // Either may be nil.
@@ -433,7 +433,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 // The write names the statuses a void may come from: a draft, a finalized
 // invoice, or one written off before write-offs were removed. A paid
 // invoice is never voided.
-func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
+func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, effects func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.Invoice{}, err
@@ -478,12 +478,12 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 		WHERE invoice_id = $1 AND status = 'open'`, id); err != nil {
 		return domain.Invoice{}, fmt.Errorf("close checkout claims on void: %w", err)
 	}
-	if fn != nil {
-		if err := fn(tx, locked); err != nil {
+	if effects != nil {
+		if err := effects(tx, locked); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
-	// The row is read again so the event shows fn's writes. A void's tax
+	// The row is read again so the event shows what effects wrote. A void's tax
 	// reversal stamps the row after the commit, so the event never carries
 	// that stamp.
 	var inv domain.Invoice
@@ -499,8 +499,8 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 	return inv, nil
 }
 
-// FinalizeInput is what Finalize writes on the draft it issues. An operator's
-// invoice is dated and taxed when it is finalized.
+// FinalizeInput is the dates and the tax that Finalize writes on the draft it
+// issues. The dates replace the ones the draft got when it was created.
 type FinalizeInput struct {
 	IssuedAt, DueAt time.Time
 	Tax             domain.InvoiceTax
@@ -609,7 +609,7 @@ func errTopupFinalize() error {
 // StampChargeRefused records that Stripe refused a charge outright, with no
 // PaymentIntent to follow: payment_status 'failed' with Stripe's reason. A
 // decline names its PaymentIntent and goes through
-// MarkPaymentFailedReportingTransition, which its webhook and the reconciler
+// MarkPaymentFailed, which its webhook and the reconciler
 // also report through.
 //
 // It applies only while charge_attempt_seq is still attemptSeq, the value the
@@ -668,7 +668,7 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 	return inv, applied, nil
 }
 
-// MarkPaymentFailedReportingTransition records one report that a
+// MarkPaymentFailed records one report that a
 // PaymentIntent failed, and says whether it moved the invoice and whether it
 // was the first notice for that PaymentIntent. It is the one writer of a
 // failure that carries a PaymentIntent: the charge call's own decline, the
@@ -702,7 +702,7 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 //
 // A paid invoice is never touched: a failure arriving after a success would
 // otherwise null paid_at, relink a stale PaymentIntent and dun a paid invoice.
-func (s *PostgresStore) MarkPaymentFailedReportingTransition(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
+func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error) {
 	if report.PaymentIntentID == "" {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("mark payment failed: a failure report needs a PaymentIntent id")
 	}
@@ -889,8 +889,8 @@ type payment struct {
 type settleKind int
 
 const (
-	// settleOther: nothing was left due, so no money moved (SettleZeroDue).
-	settleOther settleKind = iota
+	// settleNothingDue: no money moved (SettleZeroDue).
+	settleNothingDue settleKind = iota
 	// settleCard: a card charge. Queues payment.succeeded.
 	settleCard
 	// settleOffline: a payment an operator recorded. Sets paid_out_of_band
@@ -917,7 +917,7 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 	return inv, nil
 }
 
-// MarkPaidCardSettlementTransition records a card payment Stripe took
+// MarkPaidByCard records a card payment Stripe took
 // (payment.SettleSucceeded) and queues invoice.paid and payment.succeeded.
 //
 // The bool is true when this call moved the invoice to paid. When it is
@@ -931,7 +931,7 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 // The invoice books amount_paid = amount_due. When capturedCents is known
 // and differs, the same transaction records the anomaly and queues
 // payment.amount_mismatch (ADR-068).
-func (s *PostgresStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (s *PostgresStore) MarkPaidByCard(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	return s.payInvoice(ctx, tenantID, id, payment{
 		kind: settleCard, paidAt: paidAt,
 		paymentIntentID: stripePaymentIntentID, capturedCents: capturedCents, receipt: then,
@@ -1037,11 +1037,10 @@ func (s *PostgresStore) payInvoice(ctx context.Context, tenantID, id string, p p
 	return inv, true, nil
 }
 
-// payRefusal says why an unpaid invoice may not be marked paid, or nil. A
-// payment needs final amounts:
-//   - the invoice is finalized or uncollectible. An unpaid top-up is the one
-//     draft that may be paid: its amounts were decided when it was created,
-//     and its payment issues it. A voided invoice never is.
+// payRefusal says why an unpaid invoice may not be marked paid, or nil. It must
+// be finalized or uncollectible, so its amounts are final. An unpaid top-up is
+// the one draft that may be paid: its amounts were decided when it was created,
+// and its payment issues it. A voided invoice never may.
 func payRefusal(inv domain.Invoice) error {
 	issued := inv.Status == domain.InvoiceFinalized || inv.Status == domain.InvoiceUncollectible
 	if !issued && !inv.UnpaidTopup() {
@@ -1211,7 +1210,7 @@ func queueSettleEmailTx(ctx context.Context, tx *sql.Tx, tenantID string, inv do
 }
 
 // SetPaymentCard stamps the card brand + last4 used to settle an
-// invoice. SettleSucceeded calls it after MarkPaidCardSettlementTransition
+// invoice. SettleSucceeded calls it after MarkPaidByCard
 // commits.
 // Best-effort: card resolution failure leaves the columns empty, which
 // renders no sub-line in the timeline.
@@ -1284,7 +1283,7 @@ func zeroDueRefusal(inv domain.Invoice) error {
 // and queues invoice.paid in the same transaction.
 //
 // It settles only a finalized invoice whose payment is pending or failed,
-// with exactly nothing due and tax ok. Otherwise it writes nothing and
+// with exactly nothing due. Otherwise it writes nothing and
 // returns zeroDueRefusal's error, which says why.
 //
 // It reads no charge hold: no charge can take money for an invoice with
@@ -1308,7 +1307,7 @@ func (s *PostgresStore) SettleZeroDue(ctx context.Context, tenantID, id string, 
 	if err := zeroDueRefusal(inv); err != nil {
 		return domain.Invoice{}, err
 	}
-	paid, err := s.markPaidTx(ctx, tx, tenantID, id, payment{kind: settleOther, paidAt: paidAt})
+	paid, err := s.markPaidTx(ctx, tx, tenantID, id, payment{kind: settleNothingDue, paidAt: paidAt})
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -1447,23 +1446,21 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	return out, nil
 }
 
-// CreateNumberedAudited numbers an invoice and inserts it with its lines, on
-// one transaction it opens and commits. number runs first, on that
-// transaction, and its result becomes inv.InvoiceNumber. emit is the in-tx
-// audit emission (ADR-090): it runs after the header and line INSERTs and
-// before the commit. A failure anywhere in the transaction (number, the
-// insert, a line, emit, the commit) rolls the number back with the invoice,
-// so the tenant's numbers keep no gap. nil number keeps the number inv
-// carries. nil emit means an unaudited write.
+// CreateWithLineItems numbers an invoice and inserts it with its lines, on
+// one transaction it opens and commits. number runs first and returns the
+// invoice number; nil keeps the number inv carries. afterInsert runs last,
+// before the commit, and writes what must commit with the invoice, such as its
+// audit row (ADR-090); nil writes nothing more. A failure anywhere rolls the
+// number back with the invoice, so the tenant's numbers keep no gap.
 //
 // number locks the tenant's number row until the commit, and every writer
 // that numbers an invoice or a credit note for the tenant waits for that
 // row. So the caller does its reads and checks before this call, and the
 // transaction runs only the writes.
-func (s *PostgresStore) CreateNumberedAudited(
+func (s *PostgresStore) CreateWithLineItems(
 	ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem,
 	number func(tx *sql.Tx) (string, error),
-	emit func(tx *sql.Tx, out domain.Invoice) error,
+	afterInsert func(tx *sql.Tx, inv domain.Invoice) error,
 ) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -1477,13 +1474,12 @@ func (s *PostgresStore) CreateNumberedAudited(
 		}
 		inv.InvoiceNumber = num
 	}
-	out, err := s.createWithLineItemsInTx(ctx, tx, tenantID, inv, items)
+	out, err := s.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	if emit != nil {
-		// emit writes the audit row, and a top-up's calculation link first.
-		if err := emit(tx, out); err != nil {
+	if afterInsert != nil {
+		if err := afterInsert(tx, out); err != nil {
 			return domain.Invoice{}, fmt.Errorf("after the insert: %w", err)
 		}
 	}
@@ -1491,15 +1487,6 @@ func (s *PostgresStore) CreateNumberedAudited(
 		return domain.Invoice{}, err
 	}
 	return out, nil
-}
-
-// CreateWithLineItemsTx is the in-transaction variant the engine's
-// coordinator transactions use (a period close, a cancel), so a
-// failure here rolls back the caller's change too. An invoice born
-// finalized queues invoice.finalized on the caller's tx, so the event
-// commits or rolls back with the caller's change.
-func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return s.createWithLineItemsInTx(ctx, tx, tenantID, inv, items)
 }
 
 // LinkTaxCalculationTx links the tax_calculations row recordID to invoiceID
@@ -1521,10 +1508,12 @@ func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, in
 	return nil
 }
 
-// createWithLineItemsInTx is the shared body. The exported wrappers
-// differ only in tx ownership. Every invoice goes through it. bornFinalizedTx
-// queues invoice.finalized for one inserted finalized.
-func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
+// CreateWithLineItemsTx inserts an invoice and its lines on the caller's
+// transaction. Every new invoice goes through it: the operator's
+// (CreateWithLineItems), and the engine's at a period close or a cancel, whose
+// other writes then commit or roll back with the invoice. For an invoice
+// inserted finalized it also queues invoice.finalized (bornFinalizedTx).
+func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	id := postgres.NewID("hc_inv")
 	// Canonical UPPERCASE ISO-4217 — normalize the header and every line so
 	// origin (manual vs cycle) can't change the casing and the stored value
@@ -1660,7 +1649,7 @@ func (s *PostgresStore) createWithLineItemsInTx(ctx context.Context, tx *sql.Tx,
 }
 
 // collectionQueuedAtFinalize is the auto_charge_pending value of an invoice
-// inserted finalized with its payment pending (createWithLineItemsInTx).
+// inserted finalized with its payment pending (CreateWithLineItemsTx).
 // PostgresStore.Finalize's UPDATE sets the flag by the same rule, and keeps
 // one already set. Setting the flag in the write that finalizes the invoice,
 // not after the commit, is what makes collection crash-safe: an invoice
@@ -1962,13 +1951,13 @@ func (s *PostgresStore) EndUnstampedAttempt(ctx context.Context, tenantID, id st
 	return tx.Commit()
 }
 
-// ChargeHeldTx reports whether the invoice's hold is live (ADR-127). The
+// ChargeHoldStateTx reads whether the invoice's charge hold is live (ADR-127). The
 // caller must hold the invoice's row lock on tx — every claim takes that lock
 // before it writes the hold, so the answer cannot change before tx commits.
 // Read on the database's clock (the claims write the hold with now(), so a
 // Go-side compare would mix clocks). Void and offline payment refuse on it
 // (#975, PaymentBlocksActionHeld).
-func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
+func (s *PostgresStore) ChargeHoldStateTx(ctx context.Context, tx *sql.Tx, id string) (domain.ChargeHoldState, error) {
 	var live bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT `+domain.ChargeHoldLiveSQL("invoices")+` FROM invoices WHERE id = $1`, id,
@@ -1984,16 +1973,15 @@ func (s *PostgresStore) ChargeHeldTx(ctx context.Context, tx *sql.Tx, id string)
 	return domain.ChargeHoldNone, nil
 }
 
-// ChargeHoldStateOf reads the invoice's hold outside any lock. Only for
+// ChargeHoldState reads the invoice's hold outside any lock. Only for
 // choosing what to tell an operator whose claim was refused; never a gate.
-func (s *PostgresStore) ChargeHoldStateOf(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
+func (s *PostgresStore) ChargeHoldState(ctx context.Context, tenantID, id string) (domain.ChargeHoldState, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return domain.ChargeHoldNone, err
 	}
 	defer postgres.Rollback(tx)
-	state, err := s.ChargeHeldTx(ctx, tx, id)
-	return state, err
+	return s.ChargeHoldStateTx(ctx, tx, id)
 }
 
 // ChargesHeld reports which of the invoices have a live charge hold, read

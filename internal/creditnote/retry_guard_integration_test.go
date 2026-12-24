@@ -175,7 +175,7 @@ func TestUpdateRefundStatusAudited_AttemptScopedWrites(t *testing.T) {
 		}
 		// No refund webhook moves a claimed note: a late event for its old
 		// refund leaves the claim as it is.
-		events := testparts.Fill(creditnote.NewService(store, nil, nil))
+		events := testparts.Fill(creditnote.NewService(store, nil, nil, nil))
 		for _, status := range []domain.RefundStatus{domain.RefundFailed, domain.RefundSucceeded} {
 			if err := events.ApplyRefundWebhook(ctx, tenantID, "re_seq_1", status, ""); err != nil {
 				t.Fatalf("webhook %s: %v", status, err)

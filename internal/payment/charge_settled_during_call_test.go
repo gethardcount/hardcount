@@ -43,7 +43,7 @@ func declinedMidCharge(t *testing.T) (*mockInvoiceUpdater, domain.Invoice, func(
 	snapshot := pendingSnapshot()
 	invoices.invoices["inv_1"] = snapshot
 	decline := func(pi string) {
-		_, res, err := invoices.MarkPaymentFailedReportingTransition(context.Background(), "t1", "inv_1",
+		_, res, err := invoices.MarkPaymentFailed(context.Background(), "t1", "inv_1",
 			domain.PaymentFailureReport{PaymentIntentID: pi, Message: "Your card was declined."}, nil)
 		if err != nil || !res.Recorded {
 			t.Errorf("the webhook's decline of %s was not recorded (err %v)", pi, err)

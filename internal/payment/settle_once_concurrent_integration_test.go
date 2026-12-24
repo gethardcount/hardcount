@@ -123,12 +123,12 @@ type overlapStore struct {
 	overlapped atomic.Bool
 }
 
-func (c *overlapStore) MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (c *overlapStore) MarkPaidByCard(ctx context.Context, tenantID, id, pi string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	if c.inside.Add(1) > 1 {
 		c.overlapped.Store(true)
 	}
 	defer c.inside.Add(-1)
-	return c.InvoiceUpdater.MarkPaidCardSettlementTransition(ctx, tenantID, id, pi, paidAt, capturedCents, then)
+	return c.InvoiceUpdater.MarkPaidByCard(ctx, tenantID, id, pi, paidAt, capturedCents, then)
 }
 
 type settleRaceRig struct {

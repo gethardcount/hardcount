@@ -71,7 +71,7 @@ func TestCreditNotePDF_FailedInvoiceReadIs500(t *testing.T) {
 		t.Fatalf("seed CN: %v", err)
 	}
 	sender := &cnCapturingSender{}
-	h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{
+	h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil, nil)), HandlerDeps{
 		Customers: cnStaticCustomers{cust: domain.Customer{ID: "cus_1", Email: "ap@acme.test"}},
 		Invoices:  cnStaticInvoices{err: errors.New("connection reset")},
 	}))

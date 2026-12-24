@@ -56,7 +56,7 @@ func TestLinkUnderLockTx(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := testparts.Fill(NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil))
+			s := testparts.Fill(NewService(&rowStore{row: tc.row}, &memInvoiceReader{}, nil, nil))
 			got, err := s.linkUnderLockTx(context.Background(), nil, "inv_1", "re_1", tc.existing)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {

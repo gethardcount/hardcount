@@ -22,7 +22,7 @@ import (
 // different event ids. The paid flip sets amount_paid_cents =
 // amount_due_cents, which is 0 after the first settle, so a rerun would zero
 // the paid amount and block card refunds (they size against it).
-func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
+func TestMarkPaidByCard_DuplicateKeepsAmountPaid(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -32,7 +32,7 @@ func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
 
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	first, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_reconciler", now, 0, nil)
+	first, _, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_reconciler", now, 0, nil)
 	if err != nil {
 		t.Fatalf("first settle: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
 	// Duplicate settle — the late webhook with a different PI id resolving
 	// the same charge the reconciler already settled. Must be a no-op on the
 	// money fields.
-	second, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_late_webhook", now.Add(time.Minute), 0, nil)
+	second, _, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_late_webhook", now.Add(time.Minute), 0, nil)
 	if err != nil {
 		t.Fatalf("second (duplicate) settle: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestMarkPaidCardSettlement_DuplicateKeepsAmountPaid(t *testing.T) {
 // succeeded payment counts as paid whatever the status says. The other order
 // would refuse it, and the settle would report a repeated webhook as a payment
 // on a voided invoice. No code writes this row: the paid write sets both.
-func TestMarkPaidCardSettlement_SucceededPaymentIsAlreadyPaid(t *testing.T) {
+func TestMarkPaidByCard_SucceededPaymentIsAlreadyPaid(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	store := invoice.NewPostgresStore(db)
@@ -86,13 +86,13 @@ func TestMarkPaidCardSettlement_SucceededPaymentIsAlreadyPaid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, paidNow, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_again", time.Now().UTC(), 0, nil)
+	got, paidNow, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_again", time.Now().UTC(), 0, nil)
 	if err != nil || paidNow || got.Status != domain.InvoiceVoided || got.AmountDueCents != 1000 {
 		t.Fatalf("settle: status %s, due %d, paidNow %v, err %v; want the row unchanged and no error", got.Status, got.AmountDueCents, paidNow, err)
 	}
 }
 
-// TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification locks the
+// TestMarkPaymentFailed_FlagsTheRealNotification locks the
 // store-level signal the SettleFailed concurrent-dedup relies on. Failure is
 // non-terminal, so the dedup key is the PaymentIntent id (failure_notified_pi),
 // not the status: the first failure for a PI reports firstForThisPI=true; a
@@ -100,7 +100,7 @@ func TestMarkPaidCardSettlement_SucceededPaymentIsAlreadyPaid(t *testing.T) {
 // and integrators don't get two payment.failed events); a fresh PI from a later
 // retry reports true again; and an out-of-order failure for an already-paid
 // invoice leaves it paid and reports false.
-func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testing.T) {
+func TestMarkPaymentFailed_FlagsTheRealNotification(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -126,7 +126,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	}
 
 	// First failure for pi_a → first notification for this PI.
-	inv, firstRes, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil)
+	inv, firstRes, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil)
 	if err != nil {
 		t.Fatalf("first failure: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	}
 
 	// Duplicate delivery of the SAME PI → not a fresh notification.
-	_, dup, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil)
+	_, dup, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil)
 	if err != nil {
 		t.Fatalf("duplicate failure: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	}
 
 	// A later retry fails on a fresh PI → a genuinely new event.
-	_, retry, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, ownDecline(t, store, ctx, tenantID, invID, "pi_b", "card declined again"), nil)
+	_, retry, err := store.MarkPaymentFailed(ctx, tenantID, invID, ownDecline(t, store, ctx, tenantID, invID, "pi_b", "card declined again"), nil)
 	if err != nil {
 		t.Fatalf("retry failure: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	if _, err := store.MarkPaidOffline(ctx, tenantID, invID, now, nil, nil); err != nil {
 		t.Fatalf("mark paid: %v", err)
 	}
-	stale, staleFirst, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil)
+	stale, staleFirst, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil)
 	if err != nil {
 		t.Fatalf("stale failure: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 
 		// First failure for pi_a → one payment.failed enqueued in the same tx.
-		if _, first, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil); err != nil || !first.FirstNotice {
+		if _, first, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil); err != nil || !first.FirstNotice {
 			t.Fatalf("first failure: first=%v err=%v", first, err)
 		}
 		if want := []string{domain.EventPaymentFailed}; !reflect.DeepEqual(rec.events, want) {
@@ -201,7 +201,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 		}
 
 		// Same-PI redelivery → no second enqueue.
-		if _, dup, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil); err != nil || dup.FirstNotice {
+		if _, dup, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_a", "card declined"), nil); err != nil || dup.FirstNotice {
 			t.Fatalf("duplicate failure: dup=%v err=%v", dup, err)
 		}
 		if len(rec.events) != 1 {
@@ -209,7 +209,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 		}
 
 		// A retry's failure on a fresh PI is a genuinely new event → fires again.
-		if _, retry, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, ownDecline(t, store, ctx, tenantID, invID, "pi_b", "declined again"), nil); err != nil || !retry.FirstNotice {
+		if _, retry, err := store.MarkPaymentFailed(ctx, tenantID, invID, ownDecline(t, store, ctx, tenantID, invID, "pi_b", "declined again"), nil); err != nil || !retry.FirstNotice {
 			t.Fatalf("retry failure: retry=%v err=%v", retry, err)
 		}
 		if len(rec.events) != 2 {
@@ -222,7 +222,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 			t.Fatalf("mark paid: %v", err)
 		}
 		preStale := len(rec.events)
-		if _, staleFirst, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil); err != nil || staleFirst.FirstNotice || staleFirst.Recorded {
+		if _, staleFirst, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_stale", "late decline"), nil); err != nil || staleFirst.FirstNotice || staleFirst.Recorded {
 			t.Fatalf("stale failure: first=%v err=%v", staleFirst, err)
 		}
 		// preStale includes the invoice.paid enqueue from the payment.
@@ -237,7 +237,7 @@ func TestMarkPaymentFailed_EnqueuesPaymentFailedInTx(t *testing.T) {
 		store.SetOutboxEnqueuer(&failingOutbox{failOn: domain.EventPaymentFailed})
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 
-		if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_x", "declined"), nil); err == nil {
+		if _, _, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_x", "declined"), nil); err == nil {
 			t.Fatal("a failed in-tx enqueue must surface an error")
 		}
 		after, err := store.Get(ctx, tenantID, invID)
@@ -317,11 +317,11 @@ func markUsageInvoice(t *testing.T, db *postgres.DB, ctx context.Context, tenant
 	}
 }
 
-// TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx is the regression for
+// TestMarkPaidByCard_EnqueuesPaymentSucceededInTx is the regression for
 // the 2026-06-22 hybrid fix: on the CARD path, payment.succeeded is enqueued
 // IN-TX alongside invoice.paid (so it's crash-safe with the paid-flip), exactly
 // once (gated on the transition).
-func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
+func TestMarkPaidByCard_EnqueuesPaymentSucceededInTx(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -335,9 +335,9 @@ func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
 		store.SetOutboxEnqueuer(rec)
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 
-		_, transitioned, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_card", now, 0, nil)
+		_, transitioned, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_card", now, 0, nil)
 		if err != nil {
-			t.Fatalf("MarkPaidCardSettlementTransition: %v", err)
+			t.Fatalf("MarkPaidByCard: %v", err)
 		}
 		if !transitioned {
 			t.Fatal("first call must report transitioned=true")
@@ -348,9 +348,9 @@ func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
 		}
 
 		// Duplicate (already paid) → no new enqueues.
-		_, transitioned2, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_card2", now.Add(time.Minute), 0, nil)
+		_, transitioned2, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_card2", now.Add(time.Minute), 0, nil)
 		if err != nil {
-			t.Fatalf("duplicate MarkPaidCardSettlementTransition: %v", err)
+			t.Fatalf("duplicate MarkPaidByCard: %v", err)
 		}
 		if transitioned2 {
 			t.Error("duplicate must report transitioned=false")
@@ -361,11 +361,11 @@ func TestMarkPaidCardSettlement_EnqueuesPaymentSucceededInTx(t *testing.T) {
 	})
 }
 
-// TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails proves the
+// TestMarkPaidByCard_RollsBackPaidFlipIfEventEnqueueFails proves the
 // atomicity the fix buys: because payment.succeeded is enqueued INSIDE the
 // paid-flip tx, a failure of that enqueue rolls the whole tx back — the invoice
 // stays finalized, never stranded as paid-without-its-event.
-func TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails(t *testing.T) {
+func TestMarkPaidByCard_RollsBackPaidFlipIfEventEnqueueFails(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "MarkPaid Card Rollback")
@@ -374,7 +374,7 @@ func TestMarkPaidCardSettlement_RollsBackPaidFlipIfEventEnqueueFails(t *testing.
 	invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_card", now, 0, nil); err == nil {
+	if _, _, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_card", now, 0, nil); err == nil {
 		t.Fatal("expected an error when the in-tx payment.succeeded enqueue fails")
 	}
 
@@ -497,7 +497,7 @@ func TestMarkPaidOffline_ClearsLastPaymentError(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-PAID-CLEARS")
 
-	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
+	if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID, failureReport("pi_declined", "Your card was declined."), nil); err != nil {
 		t.Fatalf("report decline: %v", err)
 	}
 	paid, err := store.MarkPaidOffline(ctx, tenantID, inv.ID, time.Now().UTC(), nil, nil)

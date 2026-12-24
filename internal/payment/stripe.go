@@ -253,7 +253,7 @@ type InvoiceUpdater interface {
 	// PaymentIntent to follow: the invoice is failed with Stripe's reason. It
 	// applies only while the counter is the one the attempt read.
 	StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error)
-	// MarkPaidCardSettlementTransition marks the invoice paid by a card and
+	// MarkPaidByCard marks the invoice paid by a card and
 	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
 	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
 	// transitioned is true only when this call moved the invoice into paid:
@@ -262,17 +262,17 @@ type InvoiceUpdater interface {
 	// capturedCents is the amount Stripe captured (0 = unknown): when it
 	// differs from the amount due, the same transaction records the anomaly
 	// and queues payment.amount_mismatch (ADR-068).
-	MarkPaidCardSettlementTransition(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error)
-	// MarkPaymentFailedReportingTransition records one report that a
+	MarkPaidByCard(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error)
+	// MarkPaymentFailed records one report that a
 	// PaymentIntent failed. It moves the invoice only for the attempt the
 	// invoice is waiting on, and reports whether this was the first notice
 	// for that PaymentIntent, so the charge response, a webhook redelivery
 	// and the reconciler notify once between them.
-	MarkPaymentFailedReportingTransition(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error)
+	MarkPaymentFailed(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error)
 	// SetPaymentCard stamps the card brand + last4 used to settle
 	// an invoice. Optional — empty values render no sub-line in
 	// the timeline. Called by SettleSucceeded after
-	// MarkPaidCardSettlementTransition commits. ADR-020.
+	// MarkPaidByCard commits. ADR-020.
 	SetPaymentCard(ctx context.Context, tenantID, id, brand, last4 string) error
 	GetByStripePaymentIntentID(ctx context.Context, tenantID, stripePaymentIntentID string) (domain.Invoice, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)

@@ -65,7 +65,7 @@ func TestLinkAtCreate_IssueFailureLeavesNoHiddenDraft(t *testing.T) {
 	_, inv := seedInvoiceForCN(t, db, tenantID, "link-f1", domain.InvoicePaid, domain.PaymentSucceeded, "pi_link_f1")
 
 	auditor := &failingIssueAudit{}
-	svc := testparts.Fill(creditnote.NewService(store, invStore, nil))
+	svc := testparts.Fill(creditnote.NewService(store, invStore, nil, nil))
 	svc.SetNumberGenerator(&seqNumbers{prefix: "LINKF1"})
 	svc.SetAuditLogger(auditor)
 	svc.SetStripeRefundRecording(invStore, nopOutbox{})

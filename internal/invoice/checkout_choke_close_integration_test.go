@@ -61,7 +61,7 @@ func TestChokePointCloses(t *testing.T) {
 		store := invoice.NewPostgresStore(db)
 		invID := seedFinalizedInvoice(t, db, ctx, tenantID)
 		claimID := seedOpenClaim(t, db, ctx, tenantID, invID)
-		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_x", now, 0, nil); err != nil {
+		if _, _, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_x", now, 0, nil); err != nil {
 			t.Fatalf("card settle: %v", err)
 		}
 		if got := claimStatus(t, db, ctx, tenantID, claimID); got != "invoice_settled" {

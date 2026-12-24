@@ -69,7 +69,7 @@ func TestSettleTransitions_EmailRidesTheTx(t *testing.T) {
 	t.Run("paid flip and receipt commit together", func(t *testing.T) {
 		tenantID, invID, store := settleFixture(t, db, ctx, "settle-paid")
 		var sawAmount int64
-		_, transitioned, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_ok", time.Now().UTC(), 0,
+		_, transitioned, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_ok", time.Now().UTC(), 0,
 			func(tx *sql.Tx, fresh domain.Invoice) error {
 				sawAmount = fresh.AmountPaidCents // the row this tx wrote
 				_, e := outbox.Enqueue(ctx, tx, tenantID, email.TypePaymentReceipt, map[string]any{"to": "c@example.test"})
@@ -88,11 +88,11 @@ func TestSettleTransitions_EmailRidesTheTx(t *testing.T) {
 
 	t.Run("hook is skipped when the transition is lost", func(t *testing.T) {
 		tenantID, invID, store := settleFixture(t, db, ctx, "settle-dup")
-		if _, _, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_first", time.Now().UTC(), 0, nil); err != nil {
+		if _, _, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_first", time.Now().UTC(), 0, nil); err != nil {
 			t.Fatalf("first settle: %v", err)
 		}
 		ran := false
-		_, transitioned, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_first", time.Now().UTC(), 0,
+		_, transitioned, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_first", time.Now().UTC(), 0,
 			func(tx *sql.Tx, _ domain.Invoice) error {
 				ran = true
 				_, e := outbox.Enqueue(ctx, tx, tenantID, email.TypePaymentReceipt, map[string]any{"to": "c@example.test"})
@@ -111,7 +111,7 @@ func TestSettleTransitions_EmailRidesTheTx(t *testing.T) {
 
 	t.Run("a failing hook never vetoes the money write", func(t *testing.T) {
 		tenantID, invID, store := settleFixture(t, db, ctx, "settle-veto")
-		fresh, transitioned, err := store.MarkPaidCardSettlementTransition(ctx, tenantID, invID, "pi_veto", time.Now().UTC(), 0,
+		fresh, transitioned, err := store.MarkPaidByCard(ctx, tenantID, invID, "pi_veto", time.Now().UTC(), 0,
 			func(tx *sql.Tx, _ domain.Invoice) error {
 				if _, e := outbox.Enqueue(ctx, tx, tenantID, email.TypePaymentReceipt, map[string]any{"to": "c@example.test"}); e != nil {
 					return e
@@ -131,7 +131,7 @@ func TestSettleTransitions_EmailRidesTheTx(t *testing.T) {
 
 	t.Run("decline notice rides the fail stamp", func(t *testing.T) {
 		tenantID, invID, store := settleFixture(t, db, ctx, "settle-failed")
-		_, first, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_decline", "card_declined"),
+		_, first, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_decline", "card_declined"),
 			func(tx *sql.Tx, _ domain.Invoice) error {
 				_, e := outbox.Enqueue(ctx, tx, tenantID, email.TypePaymentFailed, map[string]any{"to": "c@example.test"})
 				return e
@@ -144,7 +144,7 @@ func TestSettleTransitions_EmailRidesTheTx(t *testing.T) {
 		}
 		// A same-PI redelivery is not the first report: no second notice.
 		ran := false
-		if _, again, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, invID, failureReport("pi_decline", "card_declined"),
+		if _, again, err := store.MarkPaymentFailed(ctx, tenantID, invID, failureReport("pi_decline", "card_declined"),
 			func(tx *sql.Tx, _ domain.Invoice) error { ran = true; return nil }); err != nil || again.FirstNotice || ran {
 			t.Fatalf("same-PI redelivery must not re-notify: again=%v hookRan=%v err=%v", again, ran, err)
 		}

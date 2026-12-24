@@ -112,7 +112,7 @@ func TestTopupFailedPayment_NoticeFollowsTheDecline(t *testing.T) {
 		code    string
 		actions []domain.AttentionAction
 	}{
-		"authentication_required": {"payment.authentication_required", []domain.AttentionAction{domain.AttentionActionSendReminder}},
+		"authentication_required": {"payment.authentication_required", []domain.AttentionAction{domain.AttentionActionEmailPaymentLink}},
 		"lost_card":               {"payment.card_refused", []domain.AttentionAction{domain.AttentionActionUpdatePaymentMethod}},
 	} {
 		t.Run(decline, func(t *testing.T) {

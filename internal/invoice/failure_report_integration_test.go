@@ -34,7 +34,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 	none := func(*testing.T, string) {}
 	webhook := func(pi string) step {
 		return func(t *testing.T, id string) {
-			if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, id, failureReport(pid(pi), "declined"), nil); err != nil {
+			if _, _, err := store.MarkPaymentFailed(ctx, tenantID, id, failureReport(pid(pi), "declined"), nil); err != nil {
 				t.Fatalf("webhook report %s: %v", pi, err)
 			}
 		}
@@ -78,7 +78,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 			if pi == "" {
 				_, err = store.MarkPaidOffline(ctx, tenantID, id, at, nil, nil)
 			} else {
-				_, _, err = store.MarkPaidCardSettlementTransition(ctx, tenantID, id, pid(pi), at, 0, nil)
+				_, _, err = store.MarkPaidByCard(ctx, tenantID, id, pid(pi), at, 0, nil)
 			}
 			if err != nil {
 				t.Fatalf("mark paid: %v", err)
@@ -164,7 +164,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 			case hostedReport:
 				report.External = true
 			}
-			got, res, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, report, nil)
+			got, res, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID, report, nil)
 			if err != nil {
 				t.Fatalf("report: %v", err)
 			}
@@ -233,7 +233,7 @@ func TestFailureReport_MovesOnlyTheAttemptTheInvoiceWaitsOn(t *testing.T) {
 
 	t.Run("a report needs a PaymentIntent", func(t *testing.T) {
 		inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-FR-NOPI")
-		if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("", "declined"), nil); err == nil {
+		if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID, failureReport("", "declined"), nil); err == nil {
 			t.Fatal("reported a failure with no PaymentIntent; want a refusal — it is stamped, not reported")
 		}
 	})
@@ -251,7 +251,7 @@ func TestRecordChargeAttempt_ClaimsARowAReportInsertedFirst(t *testing.T) {
 	store := invoice.NewPostgresStore(db)
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-TRIG-1")
 
-	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID, failureReport("pi_first", "declined"), nil); err != nil {
+	if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID, failureReport("pi_first", "declined"), nil); err != nil {
 		t.Fatalf("webhook report: %v", err)
 	}
 	if err := store.RecordChargeAttempt(ctx, tenantID, domain.InvoiceChargeAttempt{
@@ -269,7 +269,7 @@ func TestRecordChargeAttempt_ClaimsARowAReportInsertedFirst(t *testing.T) {
 	}
 
 	// A hosted attempt's row stays 'external': nothing claims it.
-	if _, _, err := store.MarkPaymentFailedReportingTransition(ctx, tenantID, inv.ID,
+	if _, _, err := store.MarkPaymentFailed(ctx, tenantID, inv.ID,
 		domain.PaymentFailureReport{PaymentIntentID: "pi_hosted", Message: "declined", External: true}, nil); err != nil {
 		t.Fatalf("hosted report: %v", err)
 	}
