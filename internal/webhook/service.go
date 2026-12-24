@@ -1353,5 +1353,5 @@ func (s *Service) StartRetryWorker(ctx context.Context, interval time.Duration, 
 		if err := s.RetryPendingDeliveries(ctx); err != nil {
 			slog.Error("webhook retry worker error", "error", err)
 		}
-	}, nil)
+	})
 }

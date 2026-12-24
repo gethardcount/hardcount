@@ -52,9 +52,8 @@ import (
 //
 // The audit-log export is the exception. It takes ?date_from and ?date_to,
 // the params of the audit-log read route, so the dashboard's on-screen
-// filters and its Export select the same rows. Passing ?from and ?to there
-// is silently ignored, and you get the whole log. This trap is written down
-// on purpose, since the two routes sit side by side in the same handler.
+// filters and its Export select the same rows. Passing ?from or ?to there
+// is refused as an unknown field (422).
 //
 // Audit (ADR-090 §7): every export here emits an action=export audit row
 // before the first byte streams, and fails closed if it cannot. This is the
@@ -757,7 +756,7 @@ func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) 
 		// column cannot be cleaned afterwards. It can only be shown safely.
 		//
 		// ip_address gets the same treatment, for the same reason. An
-		// exemption would rest on "TrustedRealIP only ever yields a
+		// exemption would rest on "TrustedClientIP only ever yields a
 		// net.ParseIP-validated value". That is an argument about what the
 		// code writes today, and the append-only rule defeats it: the log
 		// outlives its writers. csvSafe on a well-formed IP changes nothing

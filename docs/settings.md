@@ -9,9 +9,9 @@ The code is the source: [`internal/config/config.go`](../internal/config/config.
 
 | Program | Reads |
 |---|---|
-| `hardcount migrate`, `migrate status`, `migrate rollback` | `DATABASE_URL` or the `DB_HOST` set, the pool settings and `MIGRATION_LOCK_TIMEOUT`, all in [Database](#database). `migrate rollback` also reads `APP_ENV` and runs only when it is `local`. |
+| `hardcount migrate`, `migrate status`, `migrate rollback` | `DATABASE_URL`, `DB_MAX_OPEN_CONNS` and `MIGRATION_LOCK_TIMEOUT`, all in [Database](#database). `migrate rollback` also reads `APP_ENV` and runs only when it is `local`. |
 | `hardcount-bootstrap` (`make bootstrap`) | Every setting the server checks at start-up, so the production checks apply to it too. It always applies migrations first. It also reads the three [first-account](#first-account) settings. |
-| `hardcount-doctor` | `DATABASE_URL` only. Required: without it the doctor exits with status 2. It does not read the `DB_HOST` set. |
+| `hardcount-doctor` | `DATABASE_URL` only. Required: without it the doctor exits with status 2. |
 | `hardcount-bench-seed` | Every setting the server checks at start-up, plus the two `BENCH_*` settings in [Development and tests](#development-and-tests-only). |
 | `hardcount-docs-run` | No environment variables; only its command-line flags. |
 
@@ -23,23 +23,15 @@ Hardcount uses two database users. The admin user runs migrations; the limited u
 
 | Setting | What it does | Default |
 |---|---|---|
-| `DATABASE_URL` | Postgres URL of the admin user. Migrations and start-up checks use it. | Required, unless the `DB_HOST` set below is given. Without either, start-up stops. |
-| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The admin connection given in parts instead of `DATABASE_URL`. When any of the four is set, all four are required and `DATABASE_URL` is ignored. | Unset. Setting only some of them stops start-up. |
-| `DB_PORT` | Port for the `DB_HOST` set. | `5432` |
-| `DB_SSLMODE` | Postgres `sslmode` for the `DB_HOST` set. | `require` |
+| `DATABASE_URL` | Postgres URL of the admin user. Migrations and start-up checks use it. | Required: without it, start-up stops. |
 | `APP_DATABASE_URL` | Postgres URL of the limited user that requests run as. Used exactly as written. If it is set and cannot connect, start-up stops. | Local: built from `DATABASE_URL` with user and password `hardcount_app`; if that fails, the server runs on the admin connection with a warning and RLS is not enforced. Outside local: required. Start-up also stops if its password is empty, is `hardcount_app` or equals the user name, or if the user can bypass RLS. |
-| `DB_MAX_OPEN_CONNS` | Most open connections in each pool. The server opens two: the admin pool, used only while it starts (the schema check, and migrations when `RUN_MIGRATIONS_ON_BOOT` is on), and the limited pool, which serves requests and background work. So a running copy holds up to this many. | `20`. Below 1 logs a warning. |
-| `DB_MAX_IDLE_CONNS` | Most idle connections kept in each pool. | `5`. Above `DB_MAX_OPEN_CONNS` logs a warning. |
-| `DB_CONN_MAX_LIFETIME_MIN` | Minutes before a connection is closed and replaced. | `30` |
-| `DB_CONN_MAX_IDLE_TIME_SEC` | Seconds an idle connection is kept. | `120` |
-| `DB_PING_TIMEOUT_SEC` | Seconds the start-up connection check waits for Postgres. | `5` |
-| `DB_QUERY_TIMEOUT_MS` | Milliseconds one account lookup may run: reading the account's name for a team invite email or invite page. Other queries have no limit of their own: a request's queries stop when the request's time limit ends, 30 seconds for most routes, and the steps after a saved change within 5 minutes more. For a limit on every query, see [Timeouts on the limited user](ops/postgres-requirements.md#timeouts-on-the-limited-user). | `5000`. Below 100 logs a warning. |
+| `DB_MAX_OPEN_CONNS` | Most open connections in each pool. The server opens two: the admin pool, used only while it starts (the schema check, and migrations when `RUN_MIGRATIONS_ON_BOOT` is on), and the limited pool, which serves requests and background work. So a running copy holds up to this many. | `20`. A value that is not a whole number of 1 or more stops start-up. |
 | `RUN_MIGRATIONS_ON_BOOT` | Apply new migrations when the server starts. Accepts `true`, `false`, `yes`, `no`, `1`, `0`. | `false`: then run `hardcount migrate` first, because the server refuses to start while a migration is missing. Any other value stops start-up. |
 | `MIGRATION_LOCK_TIMEOUT` | How long one migration waits for a table lock before it stops. A Go duration such as `30s`, or `0` for no limit. Read by `hardcount migrate`, `hardcount-bootstrap`, and the server when `RUN_MIGRATIONS_ON_BOOT` is on. | `5s`. Any other value stops the migration. |
 
-Every whole-number setting above stops start-up when its value is not a whole number, such as `5s`.
+Each pool keeps up to 5 idle connections, for 2 minutes, and replaces a connection after 5 minutes. A request's queries stop when the request's time limit ends, 30 seconds for most routes, and the steps after a saved change within 5 minutes more. For a limit on every query, see [Timeouts on the limited user](ops/postgres-requirements.md#timeouts-on-the-limited-user).
 
-Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In the user name and password, percent-encode each special character, such as `@` as `%40` and `/` as `%2F`. When the user name or password holds an unencoded `@`, Hardcount refuses to start, and the error names the setting. When a parameter such as `sslmode` appears twice, the last value counts. `DB_PASSWORD` needs no encoding: Hardcount encodes it.
+Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In the user name and password, percent-encode each special character, such as `@` as `%40` and `/` as `%2F`. When the user name or password holds an unencoded `@`, Hardcount refuses to start, and the error names the setting. When a parameter such as `sslmode` appears twice, the last value counts.
 
 ## Server and network
 
@@ -58,7 +50,7 @@ Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In th
 | `HARDCOUNT_RATE_LIMIT_GATE_PER_SEC` | Requests a second to the gate (`GET /v1/gate`), for each API key. | `200`. A value that is not a whole number of 1 or more stops start-up. |
 | `SHUTDOWN_DRAIN_DELAY` | On shutdown, how long a copy keeps serving after `/health/ready` turns to 503, so a load balancer stops sending it traffic first. A Go duration. See [High availability](ops/high-availability.md). | Outside local: `5s`. Local: `0`. A value that does not parse, or is negative, stops start-up. |
 
-Public addresses (`DASHBOARD_BASE_URL`, `CUSTOMER_PORTAL_URL`, `HOSTED_INVOICE_BASE_URL`, `HARDCOUNT_API_BASE_URL`): in staging and production, one that starts with `http://` logs a warning, because the sign-in cookie there needs HTTPS.
+Public addresses (`DASHBOARD_BASE_URL`, `HOSTED_INVOICE_BASE_URL`, `HARDCOUNT_API_BASE_URL`): in staging and production, one that starts with `http://` logs a warning, because the sign-in cookie there needs HTTPS.
 
 If Redis goes down after start-up in production, API and dashboard requests answer 429 until it is back. Usage keeps being accepted, and each copy counts sign-ins and gate asks on its own. More: [Redis going down after boot](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot).
 
@@ -86,14 +78,8 @@ Without `SMTP_HOST`, Hardcount sends no email: every send fails with "SMTP not c
 | `SMTP_TLS` | `starttls` (port 587), `implicit` (port 465) or `none`. | `starttls`. Any other value stops start-up. In production, `none` makes every send fail. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Login for the email server. | Unset: Hardcount sends without logging in. |
 | `SMTP_FROM` | The sender address on every email. | `billing@hardcount.local` |
-| `HOSTED_INVOICE_BASE_URL` | Address of the hosted invoice page: the invoice link in emails, and where Stripe Checkout returns a customer who paid there. | Unset: emails have no invoice link, the page shows no **Pay** button, with a warning, and customers cannot buy credit from their credit page. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
+| `HOSTED_INVOICE_BASE_URL` | The address of your customers' pages, with no path: the invoice link in emails, and where Stripe returns a customer who paid, or who saved a card from a setup link you send or make on the customer's page (`send-setup-email`, `setup-session`). | Unset, with a warning: emails have no invoice link, the invoice page shows no **Pay** button, customers cannot buy credit from their credit page, and setup links are refused with `return_address_not_set`. A `setup-session` call that sends its own `return_url` still works. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 | `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset and team-invite links. | Unset: password-reset emails are not sent and invites are refused, with a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
-
-## Stripe and payments
-
-| Setting | What it does | Default |
-|---|---|---|
-| `CUSTOMER_PORTAL_URL` | The dashboard's address, with no path. Stripe returns a customer here after they save a card from a setup link you send or make on the customer's page (`send-setup-email`, `setup-session`). Hardcount adds `/payment-method-added`. | Unset: those setup links are refused with `return_address_not_set`, with a warning. A `setup-session` call that sends its own `return_url` still works. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 
 ## Background jobs
 
@@ -144,7 +130,7 @@ These are read by Docker Compose from [`deploy/compose/.env`](../deploy/compose/
 
 How Compose differs from running the binary:
 
-- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. `DB_SSLMODE` and the `DB_HOST` set are not listed: the stack's own Postgres needs neither. To pass another name, use the [override file](#your-own-changes-the-override-file).
+- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, use the [override file](#your-own-changes-the-override-file).
 - **Some values are fixed.** `PORT` is `8080`, `RUN_MIGRATIONS_ON_BOOT` is `true`, and `DATABASE_URL` and `APP_DATABASE_URL` point at the in-stack Postgres. A `DATABASE_URL` in `.env` is ignored.
 - **Some defaults differ.** `APP_ENV` is `production`, `REDIS_URL` is `redis://redis:6379`, `TRUST_PROXY` is `172.16.0.0/12,192.168.0.0/16`, and `SMTP_FROM` is `billing@example.com`. `quickstart.sh` sets `APP_ENV=local`.
 - **A name set in the shell wins over `.env`.** A value exported in the shell, or given on the command line as in `NGINX_HTTP_PORT=8080 docker compose up -d`, replaces the `.env` line. `quickstart.sh` runs Compose without these names and without any `COMPOSE_` setting from your shell, so it uses its `.env` only.

@@ -34,7 +34,7 @@ Each copy answers API requests. Background jobs are different: billing runs and 
    curl -fsS https://your-hardcount-host/health/ready
    ```
 
-   **You see:** `{"checks":{"api":"ok","database":"ok","scheduler":"..."},"status":"ok"}`, with status 200.
+   **You see:** `{"checks":{"api":"ok","database":"ok"},"status":"ok"}`, with status 200.
 
 2. Set `TRUST_PROXY` on every copy to the address range (CIDR) of the load balancer. Separate several ranges with commas.
 

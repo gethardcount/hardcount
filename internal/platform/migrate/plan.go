@@ -30,9 +30,6 @@ const (
 	// the baseline, 259. `hardcount migrate` refuses it
 	// (ErrNoMigrationRecord).
 	PlanUnrecorded PlanState = "no migration record"
-	// PlanVelox means a build of Velox made the database.
-	// `hardcount migrate` refuses it (ErrVeloxDatabase).
-	PlanVelox PlanState = "made by Velox"
 )
 
 // PlanFile is one migration `hardcount migrate` would apply.
@@ -144,8 +141,6 @@ func planFor(st state, files []PlanFile) Plan {
 	}
 	p.Database = st.gooseVersion()
 	switch {
-	case decide(st) == actRefuseVelox:
-		p.State, p.Pending, p.Ahead = PlanVelox, nil, nil
 	case decide(st) == actRefuse:
 		p.State, p.Pending, p.Ahead = PlanUnrecorded, nil, nil
 	case decide(st) == actBaseline:
@@ -200,8 +195,6 @@ func FormatPlan(p Plan, release string) string {
 	case PlanUnrecorded:
 		found, _ := noRecordAdvice(p.Database)
 		row("database", "tables, "+found)
-	case PlanVelox:
-		row("database", "made by Velox (new rows get vlx_ ids)")
 	default:
 		row("database", fmt.Sprintf("%d (goose_db_version)", p.Database))
 	}
@@ -218,8 +211,6 @@ func FormatPlan(p Plan, release string) string {
 		row("state", "up to date, nothing to apply")
 	case PlanUnrecorded:
 		row("state", "no migration record, hardcount migrate will not run")
-	case PlanVelox:
-		row("state", "made by Velox, hardcount migrate will not run")
 	case PlanAhead:
 		row("state", "ahead, the database has migrations this release does not ship")
 		for _, a := range p.Ahead {
@@ -248,9 +239,6 @@ func FormatPlan(p Plan, release string) string {
 	case PlanUnrecorded:
 		_, next := noRecordAdvice(p.Database)
 		b.WriteString("next: " + next + " Steps: " + RunbookPath + "\n")
-	case PlanVelox:
-		b.WriteString("next: install fresh on an empty database; Hardcount does not take over a Velox database. Steps: " +
-			VeloxRunbookPath + "\n")
 	}
 	return b.String()
 }

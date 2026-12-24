@@ -74,7 +74,7 @@ func (unfinishedCharger) ChargeInvoice(_ context.Context, _ string, inv domain.I
 func TestCollectQueuedInvoices_ChargeWithNoResultYetIsNotCounted(t *testing.T) {
 	_, _, engine := retryHarness(t, nil)
 	engine.charger = unfinishedCharger{}
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if charged != 0 || len(errs) != 0 {
 		t.Errorf("charged/errs: got %d/%v, want 0/none", charged, errs)
 	}
@@ -113,7 +113,7 @@ func TestCollectQueuedInvoices_FullyCreditCovered_MarksPaidWithoutCharge(t *test
 	inv, charger, engine := retryHarness(t, applier)
 	inv.invoices[0].BillingReason = domain.BillingReasonSubscriptionCycle
 
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
@@ -142,7 +142,7 @@ func TestCollectQueuedInvoices_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 	// What the store answers after the hold is released: still queued.
 	inv.claimState = map[string]domain.ChargeClaimState{"inv_1": domain.ChargeClaimable}
 
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) != 0 {
 		t.Fatalf("a credit-apply failure is a skip, not an escalated error: %v", errs)
 	}
@@ -162,7 +162,7 @@ func TestCollectQueuedInvoices_CreditApplyFailure_LeavesItQueued(t *testing.T) {
 func TestCollectQueuedInvoices_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 	_, charger, engine := retryHarness(t, nil)
 
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) != 0 || charged != 1 {
 		t.Fatalf("charged/errs: got %d/%v, want 1/none", charged, errs)
 	}
@@ -176,7 +176,7 @@ func TestCollectQueuedInvoices_NoCreditsWired_ChargesAsBefore(t *testing.T) {
 func TestCollect_LiveZeroDueInvoiceIsPaidNow(t *testing.T) {
 	inv, _, engine := retryHarness(t, nil)
 	inv.invoices[0].AmountDueCents, inv.invoices[0].BillingReason = 0, domain.BillingReasonSubscriptionCycle
-	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50, nil)
+	charged, errs := engine.CollectQueuedInvoices(postgres.WithLivemode(context.Background(), true), 50)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}

@@ -99,7 +99,6 @@ type Scheduler struct {
 	gate              leader.Gate
 	interval          time.Duration
 	batch             int
-	onRun             func() // liveness stamp: every poll, and every page the billing run or auto-charge sweep reads (see SetOnRun)
 	clock             clock.Clock
 }
 
@@ -176,15 +175,6 @@ func (s *Scheduler) SetGate(gate leader.Gate) {
 	s.gate = gate
 }
 
-// SetOnRun registers this replica's liveness stamp (the API health check and
-// hardcount_scheduler_last_run_timestamp_seconds). It fires on every poll of
-// the billing loop, after each page of due subscriptions the billing run
-// bills, and each time the auto-charge sweep reads a page of invoices, since
-// one tick can run for hours.
-func (s *Scheduler) SetOnRun(fn func()) {
-	s.onRun = fn
-}
-
 // Start runs the billing role as a leader-gated loop (ADR-114), and blocks
 // until ctx is cancelled. A Postgres failover or a frozen process never
 // leaves the role running twice.
@@ -197,12 +187,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 		"interval", s.interval.String(),
 		"batch_size", s.batch,
 	)
-	// onRun fires on every poll, also on a replica that does not lead
-	// billing: /health/ready and
-	// hardcount_scheduler_last_run_timestamp_seconds mean "this replica's
-	// loop is alive". When billing last ran in the cluster is in the
-	// leader_leases row.
-	scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingTick, s.onRun)
+	scheduler.Run(ctx, leader.RoleBilling, s.interval, s.gate, s.runBillingTick)
 }
 
 // runBillingTick runs one tick of the billing role, the leader-gated loop
@@ -277,11 +262,10 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 	// that owes nothing, charge an operator's invoice to the card, or email the
 	// invoice once (a usage invoice credit leaves due, or no card). Visits
 	// every queued invoice, page by page, so the ones that stay queued never
-	// hold back the rest. The engine logs the sweep summary; it stamps
-	// liveness each time it reads a page of invoices, before working it.
+	// hold back the rest. The engine logs the sweep summary.
 	func() {
 		defer panics.Guard("step", "auto_charge_retry", "mode", mode)
-		collected, collectErrs := s.engine.CollectQueuedInvoices(ctx, s.batch, s.onRun)
+		collected, collectErrs := s.engine.CollectQueuedInvoices(ctx, s.batch)
 		for i := 0; i < collected; i++ {
 			recordAutoChargeRetry("succeeded")
 		}
@@ -293,17 +277,14 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panic
 
 	// 1. Billing cycle: bill every due sub before moving on. The run can
 	// outlast the interval (thousands of subs due on the 1st, each collected
-	// from credit inline), so it stamps this replica's liveness after every
-	// page. The stamp normally fires between ticks, and the scheduler-stalled
-	// alert (hardcount_scheduler_last_run_timestamp_seconds) and the
-	// /health/ready body report it stale once it is 2x the interval old.
+	// from credit inline).
 	//
 	// A subscription whose bill panics is saved as failed, the run bills the
 	// rest, and RunCycle then raises the panic again (drainDue). This step's
 	// metrics below are then not recorded for that mode.
 	func() {
 		defer panics.Guard("step", "billing_cycle", "mode", mode)
-		generated, errs := s.engine.RunCycle(ctx, s.batch, s.onRun)
+		generated, errs := s.engine.RunCycle(ctx, s.batch)
 		// Record the cycle execution + its invoice count. Per-mode (live, then
 		// test), so billing_cycles_total counts mode-passes and invoices_generated
 		// accumulates the per-mode totals. Recorded unconditionally — a run with

@@ -152,7 +152,6 @@ func TestTopup_FinalizeIsRefused(t *testing.T) {
 func TestTopup_HostedPageAndCheckout(t *testing.T) {
 	// The hosted page takes payment only with these addresses set.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.topup.test")
-	t.Setenv("CUSTOMER_PORTAL_URL", "https://app.topup.test")
 	e := newTopupEnv(t, "Topup Hosted Co")
 	if _, err := tenantstripe.NewStore(e.db).Upsert(callerCtx(e.tenantID, false), tenantstripe.UpsertInput{
 		TenantID: e.tenantID, Livemode: false, SecretKey: "sk_test_topup_hosted", PublishableKey: "pk_test_topup_hosted",

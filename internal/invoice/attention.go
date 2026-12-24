@@ -56,15 +56,11 @@ type attentionContext struct {
 	// hosted invoice page offers no Pay button (Stripe would have no page to
 	// send the customer back to), and invoice emails carry no payment link. The
 	// payment-failure notices then stop sending the operator to that page,
-	// and the unpaid top-up notice offers no payment link. Zero value (false)
-	// means the page takes payment.
+	// the unpaid top-up notice offers no payment link, and the
+	// no-payment-method notice does not offer a link to add a card, because
+	// the setup session is refused (return_address_not_set). Zero value
+	// (false) means the page takes payment.
 	HostedPayOff bool
-
-	// SetupLinkCopyOff is true when this server has no CUSTOMER_PORTAL_URL:
-	// the customer page cannot make a setup link to copy, because the setup
-	// session is refused (return_address_not_set). The no-payment-method
-	// notice then stops offering that. Zero value (false) means it works.
-	SetupLinkCopyOff bool
 
 	// InvoiceEmailOff is true when this server cannot send email at all (SMTP
 	// is not set up). Read by the no-payment-method notices: the collector
@@ -636,8 +632,8 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		// Card details are always a customer action, on Stripe's page; the
 		// customer page emails or copies the link to it.
 		detail = "The invoice's activity shows whether the email was sent. The customer page sends the customer a link to add a card."
-		if atc.SetupLinkCopyOff {
-			detail = "The invoice's activity shows whether the email was sent. To send the customer a link to add a card from the customer page, set CUSTOMER_PORTAL_URL to your dashboard's address."
+		if atc.HostedPayOff {
+			detail = "The invoice's activity shows whether the email was sent. To send the customer a link to add a card from the customer page, set HOSTED_INVOICE_BASE_URL to the address of your customer pages."
 		}
 	default:
 		lead = "Stripe isn't connected in this mode, so no card can be added online."

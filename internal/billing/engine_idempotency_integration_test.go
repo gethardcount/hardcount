@@ -131,7 +131,7 @@ func TestCycleClose_InvoiceNumberCollision_FailsBillKeepsPeriod(t *testing.T) {
 	r := newCycleRig(t, "Number Collision Corp", periodStart, time.Date(2026, 4, 1, 0, 0, 0, 1, time.UTC))
 	repair := takeNextInvoiceNumber(t, r.ctx, r.db, r.invoices, r.tenantID, r.custID)
 
-	count, runErrs := r.engine.RunCycle(r.ctx, 50, nil)
+	count, runErrs := r.engine.RunCycle(r.ctx, 50)
 	if count != 0 || len(runErrs) != 1 || errs.Code(runErrs[0]) != "invoice_number_taken" {
 		t.Fatalf("run = %d invoices, errors %v; want 0 and one with code invoice_number_taken", count, runErrs)
 	}
@@ -144,7 +144,7 @@ func TestCycleClose_InvoiceNumberCollision_FailsBillKeepsPeriod(t *testing.T) {
 
 	repair()
 	r.clk.Advance(16 * time.Minute) // past the first retry wait (ADR-119)
-	count, runErrs = r.engine.RunCycle(r.ctx, 50, nil)
+	count, runErrs = r.engine.RunCycle(r.ctx, 50)
 	if len(runErrs) != 0 || count != 3 {
 		t.Fatalf("retry = %d invoices, errors %v; want 3 and none", count, runErrs)
 	}
@@ -168,12 +168,12 @@ func TestBilling_PeriodSlotTaken_FailsBillKeepsPeriod(t *testing.T) {
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	r := newCycleRig(t, "Period Slot Corp", periodStart, periodEnd.Add(time.Nanosecond))
 
-	if count, runErrs := r.engine.RunCycle(r.ctx, 50, nil); count != 1 || len(runErrs) != 0 {
+	if count, runErrs := r.engine.RunCycle(r.ctx, 50); count != 1 || len(runErrs) != 0 {
 		t.Fatalf("run 1 = %d invoices, errors %v; want 1, none", count, runErrs)
 	}
 	subscriptiontest.SetBillingCycle(t, r.ctx, r.db, r.tenantID, r.subID, periodStart, periodEnd)
 
-	count, runErrs := r.engine.RunCycle(r.ctx, 50, nil)
+	count, runErrs := r.engine.RunCycle(r.ctx, 50)
 	if count != 0 || len(runErrs) != 1 || errs.Code(runErrs[0]) != errs.CodeInvoiceBillingPeriodTaken {
 		t.Fatalf("run 2 = %d invoices, errors %v; want 0 and one with code %s", count, runErrs, errs.CodeInvoiceBillingPeriodTaken)
 	}

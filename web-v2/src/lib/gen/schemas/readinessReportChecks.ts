@@ -14,8 +14,7 @@
 
 /**
  * One entry per check. `api` is `ok` or `draining`. `database` is
- * `ok` or `error`. `scheduler` starts with `ok` or `degraded`,
- * followed by detail such as `ok: last run 12s ago`. While
+ * `ok` or `error`. While
  * draining, only `api` is sent.
  */
 export type ReadinessReportChecks = {[key: string]: string};

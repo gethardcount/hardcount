@@ -136,7 +136,7 @@ func TestAutoChargeSweep_RefusedKey_StaysQueuedAndRecovers(t *testing.T) {
 	e := h.newEng(testPaymentSetupsReady{}, liveCharger(h, stub))
 
 	for tick := 0; tick < 2; tick++ {
-		e.CollectQueuedInvoices(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50)
 	}
 	if calls, _ := stub.counts(); calls != 2 {
 		t.Errorf("Stripe received %d creates over 2 ticks, want 2 (one per due invoice per tick)", calls)
@@ -145,7 +145,7 @@ func TestAutoChargeSweep_RefusedKey_StaysQueuedAndRecovers(t *testing.T) {
 
 	// The operator pastes the new key; Stripe now charges the card.
 	stub.set(http.StatusOK, `{"id":"pi_after_key_fix","object":"payment_intent","status":"succeeded","amount":5000,"currency":"usd"}`)
-	e.CollectQueuedInvoices(h.ctx, 50, nil)
+	e.CollectQueuedInvoices(h.ctx, 50)
 	got, err := h.invoices.Get(h.ctx, h.tenantID, inv.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -190,7 +190,7 @@ func TestAutoChargeSweepAndCollect_RefusedKey_OneAtATimeNoWrites(t *testing.T) {
 	}
 	for i := 0; i < 3; i++ {
 		wg.Add(2)
-		go func() { defer wg.Done(); e.CollectQueuedInvoices(h.ctx, 50, nil) }()
+		go func() { defer wg.Done(); e.CollectQueuedInvoices(h.ctx, 50) }()
 		go func() { defer wg.Done(); collect() }()
 	}
 	wg.Wait()

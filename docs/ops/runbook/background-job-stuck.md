@@ -8,11 +8,6 @@ the [runbook index](index.md).
 
 ## Symptom
 
-- The `scheduler` check in the `/health/ready` body starts with
-  `degraded`: this replica's billing loop stopped polling. The status code
-  stays 200. The check reads `ok` on every replica whose loop is alive,
-  even while billing itself is paused, waiting or wedged on another
-  replica, so it cannot show those.
 - Subscriptions due for billing are not being invoiced. On the hourly tick
   `hardcount_billing_cycles_total` moves only when a tick ends, so a quiet
   hour is normal; `hardcount_billing_oldest_due_age_seconds` is the signal.
@@ -22,7 +17,7 @@ the [runbook index](index.md).
 
 Before you treat a gap in invoices as an outage, check the tick interval
 in [Scheduler interval and batch size](#scheduler-interval-and-batch-size).
-`/health/ready` reports `degraded` only after 2× that interval.
+`/health/ready` says nothing about the jobs: it is for the load balancer.
 
 ## Why
 
@@ -37,8 +32,7 @@ in [Scheduler interval and batch size](#scheduler-interval-and-batch-size).
   alive) while its work is stuck outside those items, for example on a list
   query behind a table lock.
 - **No replica is polling** for the role.
-- **A panic.** The poll loop survives it, so the `/health/ready` scheduler
-  check stays `ok`; it shows as
+- **A panic.** The poll loop survives it. It shows as
   `hardcount_leader_lease_lost_total{reason="panicked"}`. See [Fix](#fix).
 
 A long tick is not a stuck one. A billing tick bills every subscription

@@ -74,3 +74,6 @@ require (
 // v0.1.0 and v0.2.0 ship two commands that were later deleted (velox-bench,
 // velox-cli) and predate the billing fixes in v0.4.0. Use v0.4.0 or later.
 retract [v0.1.0, v0.2.0]
+
+// Some npm packages carry Go files, which ./... would otherwise match.
+ignore ./web-v2/node_modules

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -324,7 +323,6 @@ func (s *Server) routes() chi.Router {
 	})
 
 	finder.root = r
-	mustListEveryRoute(r)
 
 	return r
 }
@@ -400,20 +398,4 @@ const litellmPathPrefix = "/v1/integrations/litellm"
 var routeMethods = []string{
 	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
 	http.MethodPatch, http.MethodDelete, http.MethodOptions,
-}
-
-// mustListEveryRoute refuses to build a server that serves a route the route
-// table does not list, and names the route. Such a route would run with no
-// clock decision, no audit and no retry key, and its record could not tell it
-// from a path no route serves. TestRouteTable_MatchesLiveRoutes holds the same
-// rule in CI.
-func mustListEveryRoute(router chi.Routes) {
-	// Walk returns only the walk function's error, and this one has none.
-	_ = chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		key := routeKey{Method: method, Pattern: canonicalRoute(route)}
-		if _, ok := routeTable[key]; !ok {
-			panic(fmt.Sprintf("route %s %s is served but not in the route table (route_table.go)", key.Method, key.Pattern))
-		}
-		return nil
-	})
 }

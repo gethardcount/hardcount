@@ -86,7 +86,7 @@ func Run(ctx context.Context, db *sql.DB, checks []Check) Result {
 // superuser nor BYPASSRLS, the tables' owner included, reads no tenant rows.
 // The checks read every tenant on purpose and filter by none.
 func beginRead(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
-	tx, err := postgres.NewDB(db, 0).BeginTx(ctx, postgres.TxBypass, "")
+	tx, err := postgres.NewDB(db).BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ func TestCollectQueuedInvoices_UsageInvoice_PaidFromCreditOnly(t *testing.T) {
 			engine.SetInvoiceEmailer(emailer)
 			ctx := postgres.WithLivemode(context.Background(), true)
 			for i := range 2 {
-				if _, errs := engine.CollectQueuedInvoices(ctx, 50, nil); len(errs) != 0 {
+				if _, errs := engine.CollectQueuedInvoices(ctx, 50); len(errs) != 0 {
 					t.Fatalf("sweep %d: %v", i+1, errs)
 				}
 				applier.applyCents = 0 // the first sweep drew all the credit there was

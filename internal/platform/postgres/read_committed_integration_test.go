@@ -18,7 +18,7 @@ func TestBeginTx_ReadCommittedWhateverTheDefault(t *testing.T) {
 		t.Fatalf("the connection's default is %q (err %v), want repeatable read", def, err)
 	}
 
-	tx, err := postgres.NewDB(pool, 0).BeginTx(ctx, postgres.TxBypass, "")
+	tx, err := postgres.NewDB(pool).BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}

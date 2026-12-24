@@ -22,6 +22,17 @@ func waitFor(t *testing.T, cond func() bool, within time.Duration, msg string) {
 	}
 }
 
+// countedGate counts the polls that reach the gate it wraps.
+type countedGate struct {
+	leader.Gate
+	polls atomic.Int32
+}
+
+func (g *countedGate) Lead(ctx context.Context, role leader.Role, interval time.Duration, work func(context.Context)) (bool, error) {
+	g.polls.Add(1)
+	return g.Gate.Lead(ctx, role, interval, work)
+}
+
 // TestRun_PanicRecoveryContinuesLoop pins the load-bearing claim of
 // this helper: a panic in one tick must NOT kill the runner goroutine.
 // Without recover(), the panic would unwind out of the for-select loop
@@ -44,7 +55,7 @@ func TestRun_PanicRecoveryContinuesLoop(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, leader.AlwaysLead{}, work, nil)
+		Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, leader.AlwaysLead{}, work)
 		close(done)
 	}()
 
@@ -95,7 +106,7 @@ func TestRun_PanicUnwindsThroughTheGate(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, gate, work, nil)
+		Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, gate, work)
 		close(done)
 	}()
 
@@ -116,7 +127,7 @@ func TestRun_StopsOnContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		Run(ctx, leader.Role("test_worker"), 10*time.Millisecond, leader.AlwaysLead{}, func(context.Context) {}, nil)
+		Run(ctx, leader.Role("test_worker"), 10*time.Millisecond, leader.AlwaysLead{}, func(context.Context) {})
 		close(done)
 	}()
 	cancel()
@@ -135,28 +146,11 @@ func TestRun_FollowerNeverRunsWork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var ran int32
-	var polls int32
-	go Run(ctx, leader.Role("test_worker"), 2*time.Millisecond, leader.NeverLead{}, func(context.Context) { atomic.AddInt32(&ran, 1) },
-		func() { atomic.AddInt32(&polls, 1) })
-	waitFor(t, func() bool { return atomic.LoadInt32(&polls) >= 5 }, 500*time.Millisecond, "onPoll never fired 5 times")
+	gate := &countedGate{Gate: leader.NeverLead{}}
+	go Run(ctx, leader.Role("test_worker"), 2*time.Millisecond, gate, func(context.Context) { atomic.AddInt32(&ran, 1) })
+	waitFor(t, func() bool { return gate.polls.Load() >= 5 }, 500*time.Millisecond, "the loop never polled 5 times")
 	if got := atomic.LoadInt32(&ran); got != 0 {
 		t.Fatalf("follower ran the work %d times; want 0", got)
-	}
-}
-
-// TestRun_OnPollFiresOnEveryPollIncludingFollowers: the liveness stamp
-// (billing's onRun → /health/ready) must keep firing on a follower, or a
-// healthy follower reads as a stalled scheduler. Covered by the previous
-// test's polls counter; this one pins the leader side too.
-func TestRun_OnPollFiresOnEveryPollIncludingFollowers(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var polls, ran int32
-	go Run(ctx, leader.Role("test_worker"), 2*time.Millisecond, leader.AlwaysLead{}, func(context.Context) { atomic.AddInt32(&ran, 1) },
-		func() { atomic.AddInt32(&polls, 1) })
-	waitFor(t, func() bool { return atomic.LoadInt32(&ran) >= 3 }, 500*time.Millisecond, "leader never ran 3 ticks")
-	if p, r := atomic.LoadInt32(&polls), atomic.LoadInt32(&ran); p < r {
-		t.Fatalf("polls=%d < ticks led=%d: onPoll must fire on every poll", p, r)
 	}
 }
 
@@ -166,11 +160,10 @@ func TestRun_OnPollFiresOnEveryPollIncludingFollowers(t *testing.T) {
 func TestRun_GateErrorSkipsTickAndContinues(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var ran, polls int32
-	gate := leader.ErrGate{Err: errors.New("db down")}
-	go Run(ctx, leader.Role("test_worker"), 2*time.Millisecond, gate, func(context.Context) { atomic.AddInt32(&ran, 1) },
-		func() { atomic.AddInt32(&polls, 1) })
-	waitFor(t, func() bool { return atomic.LoadInt32(&polls) >= 5 }, 500*time.Millisecond, "loop died after a gate error")
+	var ran int32
+	gate := &countedGate{Gate: leader.ErrGate{Err: errors.New("db down")}}
+	go Run(ctx, leader.Role("test_worker"), 2*time.Millisecond, gate, func(context.Context) { atomic.AddInt32(&ran, 1) })
+	waitFor(t, func() bool { return gate.polls.Load() >= 5 }, 500*time.Millisecond, "loop died after a gate error")
 	if got := atomic.LoadInt32(&ran); got != 0 {
 		t.Fatalf("work ran %d times on gate error; want 0 (never run ungated)", got)
 	}
@@ -185,7 +178,7 @@ func TestRun_NilGateRefusesToLoop(t *testing.T) {
 	var ran int32
 	done := make(chan struct{})
 	go func() {
-		Run(ctx, leader.Role("test_worker"), time.Millisecond, nil, func(context.Context) { atomic.AddInt32(&ran, 1) }, nil)
+		Run(ctx, leader.Role("test_worker"), time.Millisecond, nil, func(context.Context) { atomic.AddInt32(&ran, 1) })
 		close(done)
 	}()
 	select {
@@ -224,7 +217,7 @@ func TestRun_TickRunsWithoutInstant(t *testing.T) {
 		}
 		cancel()
 	}
-	Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, leader.AlwaysLead{}, work, nil)
+	Run(ctx, leader.Role("test_worker"), 5*time.Millisecond, leader.AlwaysLead{}, work)
 	if !<-unbound {
 		t.Error("the tick's ctx carries an instant")
 	}

@@ -193,7 +193,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 
 	// 4. Run the cycle → invoice for the elapsed period.
 	engine := newRealEngine(db, clock.NewFake(periodEnd.Add(time.Nanosecond)))
-	if _, errs := engine.RunCycle(ctx, 50, nil); len(errs) > 0 {
+	if _, errs := engine.RunCycle(ctx, 50); len(errs) > 0 {
 		t.Fatalf("RunCycle: %v", errs)
 	}
 

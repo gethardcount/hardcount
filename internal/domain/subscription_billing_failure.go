@@ -53,8 +53,7 @@ func SubscriptionDueInstantSQL(alias string) string {
 // a subscription that can still bill, whose record was saved for the due
 // instant the row has now. The three billing_* columns are not cleared
 // when the due instant moves, so reading them without this predicate reads
-// stale data. Every reader goes through it: the list filters and the gauges (a
-// hand copy, which a test checks against this predicate).
+// stale data. Every reader goes through it: the list filters and the gauges.
 //
 // Every term is two-valued (never NULL), so the predicate is safe under NOT.
 func SubscriptionBillingFailingSQL(alias string) string {

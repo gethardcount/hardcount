@@ -243,7 +243,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 // mustFail runs the scheduler's billing run and asserts that subID failed.
 func (env *billFailureEnv) mustFail(t *testing.T, subID string) {
 	t.Helper()
-	_, errs := env.engine.RunCycle(env.ctx, 50, nil)
+	_, errs := env.engine.RunCycle(env.ctx, 50)
 	onlyFailure(t, errs, subID)
 }
 
@@ -330,7 +330,7 @@ func TestBillingFailure_EveryRunTriesAgain(t *testing.T) {
 	saved("operator's run")
 
 	env.pricing.failing.Store(false)
-	if gen, errs := env.engine.RunCycle(env.ctx, 50, nil); gen != 1 || len(errs) != 0 {
+	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {
 		t.Fatalf("run after the fix: generated=%d errors=%v, want 1 and none", gen, errs)
 	}
 	if n, bf := env.invoiceCount(t, a.ID), env.get(t, a.ID).BillingFailure; n != 1 || bf != nil {
@@ -365,7 +365,7 @@ func TestBillingFailure_CleanBillVoidsWithTheClose(t *testing.T) {
 
 	// The clean bill: one invoice, and the record is gone in the same read.
 	env.invs.onCreateTx = nil
-	if _, errs := env.engine.RunCycle(env.ctx, 50, nil); len(errs) != 0 {
+	if _, errs := env.engine.RunCycle(env.ctx, 50); len(errs) != 0 {
 		t.Fatalf("clean run: %v", errs)
 	}
 	sub = env.get(t, a.ID)
@@ -408,7 +408,7 @@ func TestBillingFailure_MultiPeriodCatchupRecordsTheFailingPeriod(t *testing.T) 
 	}
 
 	// Fixed: the next attempt bills the two periods still owed.
-	if _, errs := env.engine.RunCycle(env.ctx, 50, nil); len(errs) != 0 {
+	if _, errs := env.engine.RunCycle(env.ctx, 50); len(errs) != 0 {
 		t.Fatalf("catch-up run: %v", errs)
 	}
 	if n := env.invoiceCount(t, a.ID); n != 3 {
@@ -460,7 +460,7 @@ func TestBillingFailure_UncountedFailuresSaveNothing(t *testing.T) {
 		defer cancel()
 		env.pricing.onBad = cancel
 		attempted(t, func() {
-			if _, errs := env.engine.RunCycle(ctx, 50, nil); len(errs) == 0 {
+			if _, errs := env.engine.RunCycle(ctx, 50); len(errs) == 0 {
 				t.Fatal("an interrupted run returned no error")
 			}
 		})
@@ -471,7 +471,7 @@ func TestBillingFailure_UncountedFailuresSaveNothing(t *testing.T) {
 		defer cancel(nil)
 		env.pricing.onBad = func() { cancel(leader.ErrLeaseLost) }
 		attempted(t, func() {
-			if _, errs := env.engine.RunCycle(ctx, 50, nil); len(errs) == 0 {
+			if _, errs := env.engine.RunCycle(ctx, 50); len(errs) == 0 {
 				t.Fatal("a run that lost its lease returned no error")
 			}
 		})
@@ -522,7 +522,7 @@ func TestBillingFailure_LateFailureCannotLandOnABilledPeriod(t *testing.T) {
 			}
 		})
 	}
-	_, errs := loser.RunCycle(env.ctx, 50, nil)
+	_, errs := loser.RunCycle(env.ctx, 50)
 	onlyFailure(t, errs, a.ID)
 
 	if n := env.invoiceCount(t, a.ID); n != 1 {
@@ -559,7 +559,7 @@ func TestBillingFailure_PanicAfterAnInvoiceLogsTheRealCount(t *testing.T) {
 	logs := captureLogs(t)
 	recovered := func() (r any) {
 		defer func() { r = recover() }()
-		env.engine.RunCycle(env.ctx, 50, nil)
+		env.engine.RunCycle(env.ctx, 50)
 		return nil
 	}()
 	if recovered == nil {
@@ -594,7 +594,7 @@ func TestBillingFailure_StillDueAfterACleanAttemptIsCounted(t *testing.T) {
 			t.Fatalf("%s: failure = %+v, want the no-progress text, saved now", by, bf)
 		}
 	}
-	_, errs := engine.RunCycle(env.ctx, 50, nil)
+	_, errs := engine.RunCycle(env.ctx, 50)
 	onlyFailure(t, errs, a.ID)
 	saved("the billing run")
 	env.clock.Advance(time.Minute)
@@ -650,7 +650,7 @@ func TestBillingFailure_PanicIsRecordedThenRepanics(t *testing.T) {
 
 	recovered := func() (r any) {
 		defer func() { r = recover() }()
-		env.engine.RunCycle(env.ctx, 50, nil)
+		env.engine.RunCycle(env.ctx, 50)
 		return nil
 	}()
 	if recovered != "boom: secret panic value idx_secret" {
@@ -678,7 +678,7 @@ func TestBillingFailure_RecordWriteFails_RunEnds_NextLeaderRecords(t *testing.T)
 	b := env.dueSub(t, "sub-b-healthy", env.planOK, env.periodEnd.Add(time.Second))
 
 	broken := &observedSubs{subStoreAdapter: &subStoreAdapter{env.subs}, recordErr: errors.New("injected: failure write failed")}
-	_, errs := env.newEngine(broken, env.pricing).RunCycle(env.ctx, 50, nil)
+	_, errs := env.newEngine(broken, env.pricing).RunCycle(env.ctx, 50)
 	onlyFailure(t, errs, a.ID)
 	if !strings.Contains(errs[0].Error(), "plan lookup refused") {
 		t.Fatalf("the run returned %v, want the original billing error", errs[0])
@@ -692,7 +692,7 @@ func TestBillingFailure_RecordWriteFails_RunEnds_NextLeaderRecords(t *testing.T)
 
 	// A successor: a fresh engine under a new lease token.
 	next := leadertest.Token(t, env.admin, postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
-	_, errs = env.newEngine(&subStoreAdapter{env.subs}, env.pricing).RunCycle(next, 50, nil)
+	_, errs = env.newEngine(&subStoreAdapter{env.subs}, env.pricing).RunCycle(next, 50)
 	onlyFailure(t, errs, a.ID)
 	if bf := env.get(t, a.ID).BillingFailure; bf == nil {
 		t.Fatal("the successor did not record")

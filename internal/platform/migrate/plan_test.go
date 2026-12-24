@@ -37,7 +37,6 @@ func TestPlanFor(t *testing.T) {
 		{"tables, no record", state{tenantsTable: true}, PlanUnrecorded, 0, nil, nil},
 		{"tables, goose row 0 only", state{tenantsTable: true, gooseTable: true}, PlanUnrecorded, 0, nil, nil},
 		{"a release before v0.11.0", state{tenantsTable: true, gooseTable: true, applied: v0110Record()[:79]}, PlanUnrecorded, 258, nil, nil},
-		{"made by Velox", state{tenantsTable: true, veloxSchema: true, gooseTable: true, applied: []int64{180, 181}}, PlanVelox, 181, nil, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,16 +115,6 @@ this release: 261 (hardcount v0.9.1)
 state:        no migration record, hardcount migrate will not run
 running now:  no
 next: run the release that made it, or restore the backup taken before the upgrade. Steps: docs/ops/runbook/migration-failed-midway.md
-`,
-		},
-		{
-			name: "made by Velox",
-			plan: Plan{State: PlanVelox, Database: 261, Latest: 261},
-			want: `database:     made by Velox (new rows get vlx_ ids)
-this release: 261 (hardcount v0.9.1)
-state:        made by Velox, hardcount migrate will not run
-running now:  no
-next: install fresh on an empty database; Hardcount does not take over a Velox database. Steps: docs/ops/runbook/migration-failed-midway.md#the-database-was-made-by-velox
 `,
 		},
 		{

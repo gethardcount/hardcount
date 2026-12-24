@@ -80,11 +80,11 @@ func (e *Engine) finalizeAuditEmit(ctx context.Context) func(tx *sql.Tx, out dom
 
 // RunCycleWithin is RunCycle with each period's close limited to limit.
 func RunCycleWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
-	return e.runCycle(ctx, 50, nil, limit)
+	return e.runCycle(ctx, 50, limit)
 }
 
 // CollectQueuedInvoicesWithin is CollectQueuedInvoices with each invoice limited to
 // limit.
 func CollectQueuedInvoicesWithin(e *Engine, ctx context.Context, limit time.Duration) (int, []error) {
-	return e.collectQueuedInvoices(ctx, 50, nil, limit)
+	return e.collectQueuedInvoices(ctx, 50, limit)
 }

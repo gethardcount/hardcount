@@ -95,7 +95,7 @@ func TestCustomerDetail_ReadErrorIs500(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = pool.Close()
-	closed := postgres.NewDB(pool, time.Second)
+	closed := postgres.NewDB(pool)
 
 	for name, h := range map[string]*customerDetailHandler{
 		"subscription read": newCustomerDetailHandler(customers, subscription.NewPostgresStore(closed), invoice.NewPostgresStore(db)),

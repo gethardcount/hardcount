@@ -1,7 +1,7 @@
 # ADR-006: Background Scheduler vs. Message Queue
 
 **Date:** 2026-04-15
-**Status:** Accepted (amended 2026-10-10, 2026-10-12, 2026-12-16, 2026-12-23)
+**Status:** Accepted (amended 2026-10-10, 2026-10-12, 2026-12-16, 2026-12-23, 2026-12-24)
 
 ## Status
 Accepted
@@ -64,7 +64,7 @@ Two claims above were false.
 
 - The rest of the billing tick waits for the drain: reconcilers, charge retries and the test-mode pass. The dunning loop is a separate role and keeps running.
 - The lease does not expire, because ADR-114 heartbeats every 3 s for the whole tick.
-- The replica's liveness stamp (`/health/ready`, `hardcount_scheduler_last_run_timestamp_seconds`) normally fires only between ticks. The drain now stamps it after every page. Without that, a drain longer than 2× the interval reads as a stalled scheduler. A tick wedged inside one subscription completes no page, so it still goes stale. *(Amended 2026-10-13: when this was written a stale stamp also made `/health/ready` answer 503, which on a single replica took the API out of the load balancer. A stale stamp now shows in the `/health/ready` body and in the metric only; the status code stays 200.)*
+- The replica's liveness stamp (`/health/ready`, `hardcount_scheduler_last_run_timestamp_seconds`) normally fires only between ticks. The drain now stamps it after every page. Without that, a drain longer than 2× the interval reads as a stalled scheduler. A tick wedged inside one subscription completes no page, so it still goes stale. *(Amended 2026-10-13: when this was written a stale stamp also made `/health/ready` answer 503, which on a single replica took the API out of the load balancer. A stale stamp now shows in the `/health/ready` body and in the metric only; the status code stays 200.)* *(Amended 2026-12-24: the stamp, its metric and the `scheduler` line of `/health/ready` are gone. They said a loop was polling, also while billing was paused. `hardcount_leader_last_tick_age_seconds` says when billing last ran.)*
 - `hardcount_leader_last_tick_age_seconds{role="billing"}` grows during a long drain, the same as for a wedged tick. `hardcount_billing_due_subscriptions{mode}` tells the two apart: it falls during a drain and stays flat when the tick is wedged.
 
 **No circuit breaker.** A drain does not stop after N consecutive failures. A breaker would bring back the head-of-line block this change removes: a run of failing subscriptions at the front would end the tick before the healthy ones. The broad failures that could make a whole-set drain expensive are already handled. A tax provider outage defers the invoice's tax (`tax_status=pending`) instead of failing the subscription. A database outage fails the page fetch, which ends the drain.

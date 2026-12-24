@@ -257,5 +257,5 @@ func lockLimitedServer(t *testing.T, clk *clock.Fake) *Server {
 	if err := pool.QueryRowContext(ctx, `SHOW lock_timeout`).Scan(&limit); err != nil || limit != "300ms" {
 		t.Fatalf("lock-limited pool: lock_timeout %q (%v), want 300ms", limit, err)
 	}
-	return NewServer(postgres.NewDB(pool, 5*time.Second), clk, nil)
+	return NewServer(postgres.NewDB(pool), clk, nil)
 }

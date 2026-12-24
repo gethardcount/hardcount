@@ -37,9 +37,9 @@ func newStrictRig(t *testing.T) *strictRig {
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "strict-bodies-bootstrap")
 	t.Setenv("DASHBOARD_BASE_URL", "http://dash.strict-bodies.test")
 	t.Setenv("SMTP_HOST", "smtp.strict-bodies.invalid")
-	// Set CUSTOMER_PORTAL_URL so the setup-link routes get past it to the
+	// Set HOSTED_INVOICE_BASE_URL so the setup-link routes get past it to the
 	// Stripe check TestStripeNotConnected_Answers409 asserts.
-	t.Setenv("CUSTOMER_PORTAL_URL", "http://dash.strict-bodies.test")
+	t.Setenv("HOSTED_INVOICE_BASE_URL", "http://dash.strict-bodies.test")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	t.Cleanup(ts.Close)
 

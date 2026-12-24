@@ -101,14 +101,20 @@ type DBConfig struct {
 	// used exactly as given (ADR-073). When it is empty, local dev derives
 	// hardcount_app:hardcount_app from URL, and in staging or production the
 	// server refuses to start (see openAppPool in cmd/hardcount).
-	AppURL          string
-	MaxOpenConns    int
-	MaxIdleConns    int
-	ConnMaxLifetime time.Duration
-	ConnMaxIdleTime time.Duration
-	PingTimeout     time.Duration
-	QueryTimeout    time.Duration
+	AppURL string
+	// MaxOpenConns is DB_MAX_OPEN_CONNS. loadDBConfig refuses one below 1,
+	// because database/sql reads 0 as no limit.
+	MaxOpenConns int
 }
+
+// The rest of each pool's limits. A connection is replaced after 5 minutes,
+// so it does not outlive a pooler's own limit on it.
+const (
+	maxIdleConns    = 5
+	connMaxLifetime = 5 * time.Minute
+	connMaxIdleTime = 2 * time.Minute
+	pingTimeout     = 5 * time.Second
+)
 
 // AppEnv is APP_ENV, trimmed and lower-cased, and "local" when unset. Load
 // and the `hardcount migrate rollback` check read it through this one function,
@@ -180,10 +186,9 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// validateFatal returns an error for a misconfiguration that must not be
-// tolerated at start-up. These are a strict subset of Validate's warnings:
-// the cases where going on would risk silent data loss, a compliance
-// violation or secret exposure.
+// validateFatal returns an error for a misconfiguration that stops start-up,
+// because going on would risk silent data loss, a compliance violation or
+// secret exposure. Validate has the ones that only warn.
 func (c Config) validateFatal() error {
 	encKey := c.Server.EncryptionKey
 
@@ -248,26 +253,14 @@ func (c Config) validateFatal() error {
 // production.
 var publicAddressSettings = []string{
 	"DASHBOARD_BASE_URL",
-	"CUSTOMER_PORTAL_URL",
 	"HOSTED_INVOICE_BASE_URL",
 	"HARDCOUNT_API_BASE_URL",
 }
 
-// Validate checks the config for common misconfigurations and returns a
-// warning for each one it finds.
+// Validate returns a warning for each misconfiguration the server can start
+// with. validateFatal has the ones that stop it.
 func (c Config) Validate() []string {
 	var warnings []string
-
-	if c.Server.EncryptionKey == "" && c.Env == "production" {
-		warnings = append(warnings, "HARDCOUNT_ENCRYPTION_KEY is not set — customer PII will be stored in plaintext")
-	}
-
-	if c.Server.TrustProxy == "" && c.Env == "production" {
-		warnings = append(warnings, "TRUST_PROXY is not set — in production every per-IP rate limit collapses into one bucket behind a balancer; boot refuses (set the ingress CIDR, or TRUST_PROXY=none)")
-	}
-	if c.RedisURL == "" && c.Env == "production" {
-		warnings = append(warnings, "REDIS_URL is not set — in production the general and hosted-invoice rate limiters fail CLOSED (every covered request 429); boot refuses")
-	}
 
 	switch c.Env {
 	case "local", "staging", "production":
@@ -293,17 +286,6 @@ func (c Config) Validate() []string {
 	if port, err := strconv.Atoi(c.Port); err != nil || port < 1 || port > 65535 {
 		warnings = append(warnings, fmt.Sprintf("PORT=%q is not a valid port number", c.Port))
 	}
-
-	if c.DB.MaxOpenConns < 1 {
-		warnings = append(warnings, "DB_MAX_OPEN_CONNS must be at least 1")
-	}
-	if c.DB.MaxIdleConns > c.DB.MaxOpenConns {
-		warnings = append(warnings, fmt.Sprintf("DB_MAX_IDLE_CONNS (%d) exceeds DB_MAX_OPEN_CONNS (%d) — idle conns will be capped", c.DB.MaxIdleConns, c.DB.MaxOpenConns))
-	}
-	if c.DB.QueryTimeout < 100*time.Millisecond {
-		warnings = append(warnings, fmt.Sprintf("DB_QUERY_TIMEOUT_MS=%d is very low — queries may time out unnecessarily", c.DB.QueryTimeout.Milliseconds()))
-	}
-
 	return warnings
 }
 
@@ -317,34 +299,19 @@ func LoadDBOnly() (DBConfig, error) {
 	return loadDBConfig(dbURL)
 }
 
-// loadDBConfig reads the DB_* pool settings shared by Load and LoadDBOnly.
-// The first setting that is not an integer is returned as an error.
+// loadDBConfig reads the pool setting shared by Load and LoadDBOnly.
 func loadDBConfig(dbURL string) (DBConfig, error) {
-	var firstErr error
-	n := func(key string, fallback int) int {
-		v, err := intEnv(key, fallback)
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-		return v
+	maxOpen, err := intEnv("DB_MAX_OPEN_CONNS", 20)
+	if err != nil {
+		return DBConfig{}, err
 	}
-	cfg := DBConfig{
-		URL:             dbURL,
-		MaxOpenConns:    n("DB_MAX_OPEN_CONNS", 20),
-		MaxIdleConns:    n("DB_MAX_IDLE_CONNS", 5),
-		ConnMaxLifetime: time.Duration(n("DB_CONN_MAX_LIFETIME_MIN", 30)) * time.Minute,
-		ConnMaxIdleTime: time.Duration(n("DB_CONN_MAX_IDLE_TIME_SEC", 120)) * time.Second,
-		PingTimeout:     time.Duration(n("DB_PING_TIMEOUT_SEC", 5)) * time.Second,
-		QueryTimeout:    time.Duration(n("DB_QUERY_TIMEOUT_MS", 5000)) * time.Millisecond,
+	if maxOpen < 1 {
+		return DBConfig{}, fmt.Errorf("DB_MAX_OPEN_CONNS=%d must be 1 or more; unset it for the default, 20", maxOpen)
 	}
-	if firstErr != nil {
-		return DBConfig{}, firstErr
-	}
-	return cfg, nil
+	return DBConfig{URL: dbURL, MaxOpenConns: maxOpen}, nil
 }
 
-// OpenPostgres opens a pool with cfg's limits and pings it within
-// cfg.PingTimeout. When the ping fails, it closes the pool and returns the
+// OpenPostgres opens a pool on cfg.URL and pings it within pingTimeout. When the ping fails, it closes the pool and returns the
 // error.
 func OpenPostgres(cfg DBConfig) (*sql.DB, error) {
 	db, err := sql.Open("pgx", cfg.URL)
@@ -353,11 +320,11 @@ func OpenPostgres(cfg DBConfig) (*sql.DB, error) {
 	}
 
 	db.SetMaxOpenConns(cfg.MaxOpenConns)
-	db.SetMaxIdleConns(cfg.MaxIdleConns)
-	db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
-	db.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
+	db.SetMaxIdleConns(maxIdleConns)
+	db.SetConnMaxLifetime(connMaxLifetime)
+	db.SetConnMaxIdleTime(connMaxIdleTime)
 
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.PingTimeout) //nolint:forbidigo // ctx-root: start-up, the first ping
+	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout) //nolint:forbidigo // ctx-root: start-up, the first ping
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -368,31 +335,9 @@ func OpenPostgres(cfg DBConfig) (*sql.DB, error) {
 }
 
 func loadDatabaseURL() (string, error) {
-	host := strings.TrimSpace(os.Getenv("DB_HOST"))
-	name := strings.TrimSpace(os.Getenv("DB_NAME"))
-	user := strings.TrimSpace(os.Getenv("DB_USER"))
-	pass := strings.TrimSpace(os.Getenv("DB_PASSWORD"))
-
-	if host != "" || name != "" || user != "" || pass != "" {
-		if host == "" || name == "" || user == "" || pass == "" {
-			return "", fmt.Errorf("DB_HOST, DB_NAME, DB_USER, DB_PASSWORD are all required together")
-		}
-		port := envOr("DB_PORT", "5432")
-		sslMode := envOr("DB_SSLMODE", "require")
-		query := neturl.Values{}
-		query.Set("sslmode", sslMode)
-		return (&neturl.URL{
-			Scheme:   "postgres",
-			User:     neturl.UserPassword(user, pass),
-			Host:     net.JoinHostPort(host, port),
-			Path:     name,
-			RawQuery: query.Encode(),
-		}).String(), nil
-	}
-
 	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if dbURL == "" {
-		return "", errors.New("DATABASE_URL or DB_HOST/DB_NAME/DB_USER/DB_PASSWORD required in the environment: the server does not read a .env file (make dev loads one)")
+		return "", errors.New("DATABASE_URL is required in the environment: the server does not read a .env file (make dev loads one)")
 	}
 	if err := CheckDatabaseURL("DATABASE_URL", dbURL); err != nil {
 		return "", err
@@ -443,7 +388,7 @@ func envOr(key, fallback string) string {
 
 // intEnv reads an integer setting: unset → fallback. A value that does not
 // parse is a configuration error, not a silent default. Otherwise an
-// operator who wrote DB_QUERY_TIMEOUT_MS=5s would run on a number they never
+// operator who wrote DB_MAX_OPEN_CONNS=2O would run on a number they never
 // set.
 func intEnv(key string, fallback int) (int, error) {
 	v := strings.TrimSpace(os.Getenv(key))

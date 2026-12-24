@@ -39,7 +39,6 @@ func TestLoad_Defaults(t *testing.T) {
 
 func TestLoad_MissingDatabaseURL(t *testing.T) {
 	_ = os.Unsetenv("DATABASE_URL")
-	_ = os.Unsetenv("DB_HOST")
 
 	_, err := Load()
 	if err == nil {
@@ -62,25 +61,6 @@ func TestLoad_CustomPort(t *testing.T) {
 	}
 }
 
-func TestValidate_ProductionWarnsMissingRedis(t *testing.T) {
-	cfg := Config{
-		Server: ServerFromEnv(),
-		Port:   "8080",
-		Env:    "production",
-		DB:     DBConfig{MaxOpenConns: 20, MaxIdleConns: 5, QueryTimeout: 5 * time.Second},
-	}
-	warnings := cfg.Validate()
-	var found bool
-	for _, w := range warnings {
-		if w == "REDIS_URL is not set — in production the general and hosted-invoice rate limiters fail CLOSED (every covered request 429); boot refuses" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("expected warning about missing REDIS_URL in production")
-	}
-}
-
 func TestValidate_ValidConfig(t *testing.T) {
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	for _, name := range publicAddressSettings {
@@ -92,62 +72,11 @@ func TestValidate_ValidConfig(t *testing.T) {
 		Env:      "production",
 		RedisURL: "redis://localhost:6379",
 		Server:   envServer("none"),
-		DB:       DBConfig{MaxOpenConns: 20, MaxIdleConns: 5, QueryTimeout: 5 * time.Second},
+		DB:       DBConfig{MaxOpenConns: 20},
 	}
 	warnings := cfg.Validate()
 	if len(warnings) > 0 {
 		t.Errorf("expected no warnings for valid config, got: %v", warnings)
-	}
-}
-
-func TestValidate_EncryptionKeyWarnings(t *testing.T) {
-	_ = os.Unsetenv("HARDCOUNT_ENCRYPTION_KEY")
-	cfg := Config{
-		Server: ServerFromEnv(),
-		Env:    "production", Port: "8080",
-		RedisURL: "redis://localhost:6379",
-		DB:       DBConfig{MaxOpenConns: 20, MaxIdleConns: 5, QueryTimeout: 5 * time.Second},
-	}
-	warnings := cfg.Validate()
-	found := false
-	for _, w := range warnings {
-		if w == "HARDCOUNT_ENCRYPTION_KEY is not set — customer PII will be stored in plaintext" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("expected warning about missing encryption key in production")
-	}
-
-	localCfg := Config{
-		Server: ServerFromEnv(),
-		Env:    "local", Port: "8080",
-		DB: DBConfig{MaxOpenConns: 20, MaxIdleConns: 5, QueryTimeout: 5 * time.Second},
-	}
-	warnings = localCfg.Validate()
-	for _, w := range warnings {
-		if w == "HARDCOUNT_ENCRYPTION_KEY is not set — customer PII will be stored in plaintext" {
-			t.Error("should not warn about missing encryption key in local env")
-		}
-	}
-}
-
-func TestValidate_DBPoolSanity(t *testing.T) {
-	cfg := Config{
-		Server: ServerFromEnv(),
-		Port:   "8080",
-		Env:    "local",
-		DB:     DBConfig{MaxOpenConns: 5, MaxIdleConns: 10, QueryTimeout: 5 * time.Second},
-	}
-	warnings := cfg.Validate()
-	found := false
-	for _, w := range warnings {
-		if w == "DB_MAX_IDLE_CONNS (10) exceeds DB_MAX_OPEN_CONNS (5) — idle conns will be capped" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("expected warning about idle > open conns")
 	}
 }
 
@@ -179,28 +108,6 @@ func TestLoad_InvalidEncryptionKeyFormat(t *testing.T) {
 		if err := ServerFromEnv().Check(); err == nil || !strings.Contains(err.Error(), "HARDCOUNT_ENCRYPTION_KEY") {
 			t.Errorf("Check with HARDCOUNT_ENCRYPTION_KEY=%q: %v, want a refusal naming the setting", bad, err)
 		}
-	}
-}
-
-func TestLoad_DiscreteDBVars(t *testing.T) {
-	_ = os.Unsetenv("DATABASE_URL")
-	_ = os.Setenv("DB_HOST", "localhost")
-	_ = os.Setenv("DB_NAME", "hardcount")
-	_ = os.Setenv("DB_USER", "hardcount")
-	_ = os.Setenv("DB_PASSWORD", "secret")
-	defer func() {
-		_ = os.Unsetenv("DB_HOST")
-		_ = os.Unsetenv("DB_NAME")
-		_ = os.Unsetenv("DB_USER")
-		_ = os.Unsetenv("DB_PASSWORD")
-	}()
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if cfg.DB.URL == "" {
-		t.Error("DB URL should be constructed from discrete vars")
 	}
 }
 
@@ -416,10 +323,10 @@ func TestValidate_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
 		Port:     "8080",
 		RedisURL: "redis://localhost:6379",
 		Server:   envServer("none"),
-		DB:       DBConfig{MaxOpenConns: 20, MaxIdleConns: 5, QueryTimeout: 5 * time.Second},
+		DB:       DBConfig{MaxOpenConns: 20},
 	}
 	settings := []string{
-		"DASHBOARD_BASE_URL", "CUSTOMER_PORTAL_URL", "HOSTED_INVOICE_BASE_URL",
+		"DASHBOARD_BASE_URL", "HOSTED_INVOICE_BASE_URL",
 		"HARDCOUNT_API_BASE_URL",
 	}
 	for _, name := range settings {
@@ -609,28 +516,23 @@ func TestParseTrustProxy(t *testing.T) {
 	}
 }
 
-// A DB_* pool setting that is not an integer used to fall back to the default
-// without a word. It is a configuration error, for the server and for the
-// migrate command alike.
-func TestLoad_RejectsUnparseableInt(t *testing.T) {
+// DB_MAX_OPEN_CONNS stops start-up when it is not a whole number of 1 or
+// more, for the server and for the migrate command alike. database/sql reads
+// 0 as no limit.
+func TestLoad_RejectsBadMaxOpenConns(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_ENV", "local")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "")
 	t.Setenv("TRUST_PROXY", "")
 
-	for _, key := range []string{
-		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MIN",
-		"DB_CONN_MAX_IDLE_TIME_SEC", "DB_PING_TIMEOUT_SEC", "DB_QUERY_TIMEOUT_MS",
-	} {
-		t.Run(key, func(t *testing.T) {
-			t.Setenv(key, "5s")
-			if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
-				t.Errorf("Load with %s=5s must fail naming it, got: %v", key, err)
-			}
-			if _, err := LoadDBOnly(); err == nil || !strings.Contains(err.Error(), key) {
-				t.Errorf("LoadDBOnly with %s=5s must fail naming it, got: %v", key, err)
-			}
-		})
+	for _, bad := range []string{"5s", "0", "-1"} {
+		t.Setenv("DB_MAX_OPEN_CONNS", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DB_MAX_OPEN_CONNS") {
+			t.Errorf("Load with DB_MAX_OPEN_CONNS=%s must fail naming it, got: %v", bad, err)
+		}
+		if _, err := LoadDBOnly(); err == nil || !strings.Contains(err.Error(), "DB_MAX_OPEN_CONNS") {
+			t.Errorf("LoadDBOnly with DB_MAX_OPEN_CONNS=%s must fail naming it, got: %v", bad, err)
+		}
 	}
 
 	t.Setenv("DB_MAX_OPEN_CONNS", " 40 ")

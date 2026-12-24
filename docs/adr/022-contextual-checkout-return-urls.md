@@ -11,6 +11,8 @@ Stripe Checkout started from the operator's `/checkout/setup` returns to the pag
 
 **2026-11-04:** None of these return addresses has a default any more: not `CUSTOMER_PORTAL_URL`, not `PAYMENT_UPDATE_RETURN_URL`, and not `HOSTED_INVOICE_BASE_URL` for the hosted invoice page's Pay. While one is unset, the flow it serves is refused before any Stripe call, so no customer is sent to `http://localhost:5173`. See the amendment at the end.
 
+**2026-12-24:** `CUSTOMER_PORTAL_URL` is gone. A setup session with no `return_url` returns to `/payment-method-added` on `HOSTED_INVOICE_BASE_URL`, because that page is a customer's page in the same build as the invoice page. Without the setting, the session is refused as before.
+
 ## Context
 
 Operator-reported bug: setting up a payment method from the customer

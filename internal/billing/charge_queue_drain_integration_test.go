@@ -42,17 +42,13 @@ func TestCollectQueuedInvoices_CardlessHeadDoesNotBlockNewerInvoices(t *testing.
 	charger := &countingCharger{store: h.invoices}
 	e := h.newEng(cardFor{chargeable.CustomerID: true}, charger)
 
-	pages := 0
-	charged, errs := e.CollectQueuedInvoices(h.ctx, 50, func() { pages++ })
+	charged, errs := e.CollectQueuedInvoices(h.ctx, 50)
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
 	if charged != 1 || charger.count(chargeable.ID) != 1 {
 		t.Fatalf("charged = %d, charges of the newer invoice = %d; want 1 and 1 (it sits behind 50 card-less invoices)",
 			charged, charger.count(chargeable.ID))
-	}
-	if pages != 2 {
-		t.Errorf("pages = %d, want 2 (50, then 1)", pages)
 	}
 	queued, err := h.invoices.ListAutoChargePending(h.ctx, walk.Key{}, 100)
 	if err != nil {
@@ -64,7 +60,7 @@ func TestCollectQueuedInvoices_CardlessHeadDoesNotBlockNewerInvoices(t *testing.
 
 	// Later ticks visit the card-less invoices again, but never re-charge.
 	for tick := 0; tick < 2; tick++ {
-		e.CollectQueuedInvoices(h.ctx, 50, nil)
+		e.CollectQueuedInvoices(h.ctx, 50)
 	}
 	if got := charger.count(chargeable.ID); got != 1 {
 		t.Errorf("the paid invoice was charged %d times across 3 ticks, want 1", got)
@@ -154,7 +150,7 @@ func TestCollectQueuedInvoices_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	e := h.newEng(testPaymentSetupsReady{}, charger)
 
 	start := h.clock.Now(h.ctx)
-	if _, errs := e.CollectQueuedInvoices(h.ctx, 50, nil); len(errs) != 0 {
+	if _, errs := e.CollectQueuedInvoices(h.ctx, 50); len(errs) != 0 {
 		t.Fatalf("sweep: %v", errs)
 	}
 	paid, err := h.invoices.Get(h.ctx, h.tenantID, first.ID)

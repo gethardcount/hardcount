@@ -20,6 +20,5 @@ export type GetEmailSettings200LinksItemEnv = typeof GetEmailSettings200LinksIte
 
 export const GetEmailSettings200LinksItemEnv = {
   HOSTED_INVOICE_BASE_URL: 'HOSTED_INVOICE_BASE_URL',
-  CUSTOMER_PORTAL_URL: 'CUSTOMER_PORTAL_URL',
   DASHBOARD_BASE_URL: 'DASHBOARD_BASE_URL',
 } as const;

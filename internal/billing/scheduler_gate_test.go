@@ -4,9 +4,7 @@ import (
 	"time"
 
 	"context"
-	"errors"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
@@ -64,9 +62,7 @@ func waitFor(t *testing.T, cond func() bool, within time.Duration, msg string) {
 // polls and fails.
 func TestScheduler_Start_RefusesWithoutGate(t *testing.T) {
 	t.Parallel()
-	var polls atomic.Int32
 	s := &Scheduler{engine: &Engine{}, batch: 1, interval: time.Millisecond}
-	s.SetOnRun(func() { polls.Add(1) })
 	done := make(chan struct{})
 	go func() { s.Start(context.Background()); close(done) }()
 	select {
@@ -74,47 +70,22 @@ func TestScheduler_Start_RefusesWithoutGate(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("Start without a gate kept running")
 	}
-	if got := polls.Load(); got != 0 {
-		t.Fatalf("the ungated loop polled %d times", got)
-	}
 }
 
-// TestScheduler_Start_FollowerPollsBillingAndStaysLive: a replica that never
-// leads asks for the billing role, and only that role, on every poll, and
-// still stamps onRun, because /health/ready means "this replica's loop is
-// alive", not "this replica is the leader" (a healthy follower must not read
-// as a stalled scheduler).
-func TestScheduler_Start_FollowerPollsBillingAndStaysLive(t *testing.T) {
+// TestScheduler_Start_FollowerPollsOnlyBilling: a replica that never leads
+// asks for the billing role, and only that role, on every poll.
+func TestScheduler_Start_FollowerPollsOnlyBilling(t *testing.T) {
 	t.Parallel()
 	gate := newRoleGate()
-	var polls atomic.Int32
 	s := &Scheduler{engine: &Engine{}, batch: 1, interval: 2 * time.Millisecond}
 	s.SetGate(gate)
-	s.SetOnRun(func() { polls.Add(1) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go s.Start(ctx)
-	waitFor(t, func() bool { return polls.Load() >= 5 }, time.Second, "follower stopped stamping liveness")
-	if gate.callsFor(leader.RoleBilling) < 2 {
-		t.Fatal("the billing role was never polled")
-	}
+	waitFor(t, func() bool { return gate.callsFor(leader.RoleBilling) >= 5 }, time.Second, "the follower stopped polling")
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
 	if len(gate.calls) != 1 {
 		t.Fatalf("roles polled %v, want only billing", gate.calls)
 	}
-}
-
-// TestScheduler_Start_GateErrorKeepsTheLoop: DB down at the gate skips the
-// poll and keeps the loop alive.
-func TestScheduler_Start_GateErrorKeepsTheLoop(t *testing.T) {
-	t.Parallel()
-	var polls atomic.Int32
-	s := &Scheduler{engine: &Engine{}, batch: 1, interval: 2 * time.Millisecond}
-	s.SetGate(leader.ErrGate{Err: errors.New("db down")})
-	s.SetOnRun(func() { polls.Add(1) })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.Start(ctx)
-	waitFor(t, func() bool { return polls.Load() >= 5 }, time.Second, "loop died on gate error")
 }

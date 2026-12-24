@@ -145,10 +145,10 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 
 	at := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	addColumnsTheCodeReads(t, db)
-	srv := api.NewServer(postgres.NewDB(db, 30*time.Second), clock.NewFake(at), nil)
+	srv := api.NewServer(postgres.NewDB(db), clock.NewFake(at), nil)
 	ctx = postgres.WithLivemode(clock.WithEffectiveNow(ctx, at), true)
 	// Stripe redelivers B-1's decline: it is recorded, and B-1 stays queued.
-	if _, _, err := invoice.NewPostgresStore(postgres.NewDB(db, 30*time.Second)).MarkPaymentFailed(ctx, "ten_u", "inv_b",
+	if _, _, err := invoice.NewPostgresStore(postgres.NewDB(db)).MarkPaymentFailed(ctx, "ten_u", "inv_b",
 		domain.PaymentFailureReport{PaymentIntentID: "pi_b1", Message: "Your card was declined."}, nil); err != nil {
 		t.Fatalf("redeliver B-1's decline: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	}
 
 	execBypass(t, db, `UPDATE customers SET stop_when_credit_runs_out = TRUE WHERE id IN ('cus_a', 'cus_b')`)
-	gates := gate.NewService(gate.NewPostgresStore(postgres.NewDB(db, 30*time.Second)), srv.BillingEngine)
+	gates := gate.NewService(gate.NewPostgresStore(postgres.NewDB(db)), srv.BillingEngine)
 	ask := func(customer string, serve bool, left int64) {
 		t.Helper()
 		d, err := gates.Ask(ctx, "ten_u", customer)
@@ -174,7 +174,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 	}
 	collect := func() {
 		t.Helper()
-		if _, errs := srv.BillingEngine.CollectQueuedInvoices(ctx, 50, nil); len(errs) > 0 {
+		if _, errs := srv.BillingEngine.CollectQueuedInvoices(ctx, 50); len(errs) > 0 {
 			t.Logf("billing run: %v", errs) // C-HELD's hold refuses its claim
 		}
 	}

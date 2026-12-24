@@ -9,7 +9,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
@@ -37,8 +36,7 @@ func subsMock(subs ...domain.Subscription) *mockSubs {
 	return m
 }
 
-// More due subs than one page: a single RunCycle call bills all of them, and
-// stamps liveness once per page.
+// More due subs than one page: a single RunCycle call bills all of them.
 func TestRunCycle_DrainsEveryDueSubInOneCall(t *testing.T) {
 	var due []domain.Subscription
 	for _, id := range []string{"sub_1", "sub_2", "sub_3", "sub_4", "sub_5", "sub_6", "sub_7"} {
@@ -47,8 +45,7 @@ func TestRunCycle_DrainsEveryDueSubInOneCall(t *testing.T) {
 	subs := subsMock(due...)
 	engine := tenantRunEngine(subs)
 
-	pages := 0
-	generated, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 3, func() { pages++ })
+	generated, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 3)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -60,10 +57,6 @@ func TestRunCycle_DrainsEveryDueSubInOneCall(t *testing.T) {
 			t.Errorf("%s was not billed", id)
 		}
 	}
-	// Pages of 3, 3, 1; the empty fetch that ends the run is not a page.
-	if pages != 3 {
-		t.Errorf("onPage ran %d times, want 3 (once per non-empty page)", pages)
-	}
 }
 
 // Failing subs are the oldest due, so they lead every page. They must be
@@ -71,7 +64,7 @@ func TestRunCycle_DrainsEveryDueSubInOneCall(t *testing.T) {
 func TestDrain_FailingSubsAtTheHeadDoNotBlockHealthyOnes(t *testing.T) {
 	runs := map[string]func(e *Engine) (int, []error){
 		"scheduled": func(e *Engine) (int, []error) {
-			return e.RunCycle(postgres.WithLivemode(context.Background(), true), 2, nil)
+			return e.RunCycle(postgres.WithLivemode(context.Background(), true), 2)
 		},
 		"manual": func(e *Engine) (int, []error) {
 			n, f := e.RunCycleForTenant(postgres.WithLivemode(context.Background(), true), "t1", 2)
@@ -121,7 +114,7 @@ func TestDrain_SubStillDueAfterCleanAttemptIsReportedOnce(t *testing.T) {
 	var generated int
 	var errs []error
 	go func() {
-		generated, errs = engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+		generated, errs = engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 		close(done)
 	}()
 	select {
@@ -140,22 +133,6 @@ func TestDrain_SubStillDueAfterCleanAttemptIsReportedOnce(t *testing.T) {
 	}
 }
 
-// The scheduler must hand its liveness stamp to the drain. The stamp normally
-// fires between ticks; the scheduler-stalled alert and the /health/ready body
-// report it stale when it is 2x the interval old. A drain of thousands of
-// subs (each charged inline) can run that long, so it stamps after every page.
-func TestScheduler_BillingDrainStampsLivenessPerPage(t *testing.T) {
-	subs := subsMock(dueSubFixture("sub_1"), dueSubFixture("sub_2"), dueSubFixture("sub_3"))
-	stamps := 0
-	s := &Scheduler{engine: tenantRunEngine(subs), batch: 1, onRun: func() { stamps++ }}
-
-	s.runBillingCycleForMode(postgres.WithLivemode(context.Background(), true), true, &scheduler.Panics{})
-
-	if stamps != 3 {
-		t.Fatalf("liveness stamped %d times during a 3-page drain, want 3", stamps)
-	}
-}
-
 // Shutdown or a lost lease in the middle of a page: the drain stops at the
 // next sub instead of failing every remaining sub with the same ctx error.
 func TestDrain_StopsAtTheNextSubWhenCtxEnds(t *testing.T) {
@@ -165,7 +142,7 @@ func TestDrain_StopsAtTheNextSubWhenCtxEnds(t *testing.T) {
 	subs.beforeCloserTx = func(*mockSubs) { cancel() } // ctx ends while sub_1 closes
 	engine := tenantRunEngine(subs)
 
-	_, errs := engine.RunCycle(ctx, 4, nil) // one page holds all four
+	_, errs := engine.RunCycle(ctx, 4) // one page holds all four
 
 	// sub_1 was mid-billing when ctx ended, so it fails with ctx; the run
 	// adds one error of its own. Subs 2-4 must not be attempted at all.
@@ -181,26 +158,6 @@ func TestDrain_StopsAtTheNextSubWhenCtxEnds(t *testing.T) {
 	}
 	if len(errs) != 2 {
 		t.Errorf("got %d errors, want 2 (sub_1 in flight + the stopped run): %v", len(errs), errs)
-	}
-}
-
-// The auto-charge sweep pages through the whole queue, so the scheduler hands
-// it the same liveness stamp as the billing drain.
-func TestScheduler_CollectSweepStampsLivenessPerPage(t *testing.T) {
-	_, invoices, _, inv := collectFixture() // one queued, card-less invoice
-	for _, id := range []string{"inv_c2", "inv_c3"} {
-		more := inv
-		more.ID = id
-		invoices.invoices = append(invoices.invoices, more)
-	}
-	e := wireBaseTax(NewEngine(&mockSubs{}, &mockUsage{}, &mockPricing{}, invoices, nil, &mockSettings{}, nil, nil, billingTestClock()))
-	stamps := 0
-	s := &Scheduler{engine: e, batch: 1, onRun: func() { stamps++ }}
-
-	s.runBillingCycleForMode(postgres.WithLivemode(context.Background(), true), true, &scheduler.Panics{})
-
-	if stamps != 3 {
-		t.Fatalf("liveness stamped %d times while sweeping 3 queued invoices one per page, want 3", stamps)
 	}
 }
 

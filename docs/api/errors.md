@@ -208,7 +208,7 @@ first:
 |---|---|---|
 | `email_not_configured` | An action that sends email, on a server with no email set up (`SMTP_HOST`). Nothing was sent. | The person who runs your server sets up email: [Email setup](../ops/email-setup.md) |
 | `stripe_not_connected` | An action that needs Stripe, in a mode with no Stripe keys | Connect Stripe under **Settings** |
-| `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `CUSTOMER_PORTAL_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `CUSTOMER_PORTAL_URL`: [Settings](../settings.md) |
+| `return_address_not_set` | A setup link (`send-setup-email`, or `setup-session` with no `return_url`) on a server with no `HOSTED_INVOICE_BASE_URL`, so Stripe would have no page to send the customer back to. Nothing was created at Stripe. | The person who runs your server sets `HOSTED_INVOICE_BASE_URL`: [Settings](../settings.md) |
 | `online_payment_unavailable` | The hosted invoice page cannot take a card, or a customer's purchase from their credit page cannot start: the seller has not connected Stripe for this mode, or the server has no address for Stripe to send the customer back to (`HOSTED_INVOICE_BASE_URL`) | The customer pays another way. For a purchase: connect Stripe, or set `HOSTED_INVOICE_BASE_URL` |
 
 **Rare: a record that must be unique already exists**

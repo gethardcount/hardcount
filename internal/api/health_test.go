@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
@@ -34,69 +33,25 @@ func (pingConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("n
 func (pingConn) Close() error                        { return nil }
 func (pingConn) Begin() (driver.Tx, error)           { return nil, errors.New("not supported") }
 
-// Readiness reports a stale billing tick in its body but answers 200, and
-// answers a failed database ping 503 with a fixed word in the body, never the
-// driver's error, which names the database user, database and host.
-func TestReadiness_AStaleTickStays200AndAFailedPingIs503WithNoDetail(t *testing.T) {
-	setScheduler := func(t *testing.T, lastRun time.Time, interval time.Duration) {
-		t.Helper()
-		schedulerMu.Lock()
-		prevRun, prevInterval := schedulerLastRun, schedulerInterval
-		schedulerLastRun, schedulerInterval = lastRun, interval
-		schedulerMu.Unlock()
-		t.Cleanup(func() {
-			schedulerMu.Lock()
-			schedulerLastRun, schedulerInterval = prevRun, prevInterval
-			schedulerMu.Unlock()
-		})
-	}
-	get := func(t *testing.T, c pingConnector) (int, string, map[string]any) {
+// Readiness answers 200 with only the api and database checks, and a failed
+// database ping 503 with a fixed word in the body, never the driver's error,
+// which names the database user, database and host.
+func TestReadiness_AFailedPingIs503WithNoDetail(t *testing.T) {
+	get := func(t *testing.T, c pingConnector) (int, string) {
 		t.Helper()
 		pool := sql.OpenDB(c)
 		t.Cleanup(func() { _ = pool.Close() })
 		rec := httptest.NewRecorder()
-		handleDeepHealth(postgres.NewDB(pool, 0))(rec, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("body is not JSON: %v (%s)", err, rec.Body.String())
-		}
-		return rec.Code, rec.Body.String(), body
+		handleDeepHealth(postgres.NewDB(pool))(rec, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+		return rec.Code, strings.TrimSpace(rec.Body.String())
 	}
-
-	t.Run("stale scheduler tick is reported but stays 200", func(t *testing.T) {
-		setScheduler(t, time.Now().Add(-10*time.Minute), time.Minute)
-
-		code, raw, body := get(t, pingConnector{})
-		if code != http.StatusOK {
-			t.Fatalf("status = %d, want 200 (a stale tick must not fail readiness); body %s", code, raw)
-		}
-		checks, _ := body["checks"].(map[string]any)
-		if sched, _ := checks["scheduler"].(string); !strings.HasPrefix(sched, "degraded") {
-			t.Fatalf("checks.scheduler = %q, want it to still report the stale tick", sched)
-		}
-		if checks["database"] != "ok" {
-			t.Fatalf("checks.database = %v, want ok", checks["database"])
-		}
-	})
-
-	t.Run("failed database ping is 503 with no error text", func(t *testing.T) {
-		setScheduler(t, time.Time{}, 0)
-		const detail = "failed to connect to `user=hardcount_app database=hardcount`: 10.0.0.7:5432: connection refused"
-
-		code, raw, body := get(t, pingConnector{err: errors.New(detail)})
-		if code != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want 503; body %s", code, raw)
-		}
-		checks, _ := body["checks"].(map[string]any)
-		if checks["database"] != "error" {
-			t.Fatalf("checks.database = %v, want the fixed word \"error\"", checks["database"])
-		}
-		for _, leak := range []string{"hardcount_app", "10.0.0.7", "connection refused"} {
-			if strings.Contains(raw, leak) {
-				t.Fatalf("body carries database error detail %q: %s", leak, raw)
-			}
-		}
-	})
+	if code, body := get(t, pingConnector{}); code != http.StatusOK || body != `{"checks":{"api":"ok","database":"ok"},"status":"ok"}` {
+		t.Errorf("database up: %d %s", code, body)
+	}
+	const detail = "failed to connect to `user=hardcount_app database=hardcount`: 10.0.0.7:5432: connection refused"
+	if code, body := get(t, pingConnector{err: errors.New(detail)}); code != http.StatusServiceUnavailable || body != `{"checks":{"api":"ok","database":"error"},"status":"degraded"}` {
+		t.Errorf("database down: %d %s, want 503 with the fixed word \"error\"", code, body)
+	}
 }
 
 // TestHealth_AnswersOKWithoutADatabase runs /health on a server with no

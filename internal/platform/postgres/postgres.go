@@ -18,26 +18,14 @@ import (
 	"github.com/rs/xid"
 )
 
-const (
-	// DefaultQueryTimeout is the QueryTimeout that NewDB uses when it is
-	// given zero or less.
-	DefaultQueryTimeout     = 5 * time.Second
-	DefaultMigrationTimeout = 60 * time.Second
-)
-
-// DB wraps *sql.DB with a query timeout and RLS-aware transactions.
+// DB wraps *sql.DB with RLS-aware transactions.
 type DB struct {
-	Pool         *sql.DB
-	QueryTimeout time.Duration
+	Pool *sql.DB
 }
 
-// NewDB returns a DB on pool. A queryTimeout of zero or less means
-// DefaultQueryTimeout.
-func NewDB(pool *sql.DB, queryTimeout time.Duration) *DB {
-	if queryTimeout <= 0 {
-		queryTimeout = DefaultQueryTimeout
-	}
-	return &DB{Pool: pool, QueryTimeout: queryTimeout}
+// NewDB returns a DB on pool.
+func NewDB(pool *sql.DB) *DB {
+	return &DB{Pool: pool}
 }
 
 // TxMode controls how a transaction sets RLS session variables.

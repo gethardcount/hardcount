@@ -10,15 +10,14 @@ import (
 )
 
 // TestE2E_ReturnAddressesUnset walks every flow that sends a customer to
-// Stripe and back, over the real router, on a server with neither return
-// address set: HOSTED_INVOICE_BASE_URL and CUSTOMER_PORTAL_URL. Each used to
-// fall back to http://localhost:5173 in every environment, so in production a
-// customer paid or saved a card and landed on "site can't be reached". Now
-// each flow refuses before any Stripe call.
+// Stripe and back, over the real router, on a server with no
+// HOSTED_INVOICE_BASE_URL. Each used to fall back to http://localhost:5173 in
+// every environment, so in production a customer paid or saved a card and
+// landed on "site can't be reached". Now each flow refuses before any Stripe
+// call.
 func TestE2E_ReturnAddressesUnset(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "smtp.return-address.invalid")
-	t.Setenv("CUSTOMER_PORTAL_URL", "")
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "")
 	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
 	defer ts.Close()
@@ -57,7 +56,7 @@ func TestE2E_ReturnAddressesUnset(t *testing.T) {
 
 	// The operator's setup links are refused with a code that names the
 	// cause. A setup session with the caller's own return_url still works
-	// without CUSTOMER_PORTAL_URL, so that is not tried here.
+	// without HOSTED_INVOICE_BASE_URL, so that is not tried here.
 	if res := flowDo(t, ts, "POST", "/v1/customers/"+customerID+"/payment-methods/setup-session", flowReq{bearer: key, body: map[string]any{}}).want(t, 409, "setup session with no return_url"); res.errCode() != "return_address_not_set" {
 		t.Errorf("setup-session code %q, want return_address_not_set", res.errCode())
 	}

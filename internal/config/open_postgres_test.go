@@ -39,7 +39,7 @@ func TestOpenPostgres_RefusesServerThatSkipsAuthentication(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := startNoAuthServer(t)
 			url := "postgres://hardcount:secret@" + srv.addr + "/hardcount?" + tc.params
-			db, err := OpenPostgres(DBConfig{URL: url, MaxOpenConns: 1, MaxIdleConns: 1, PingTimeout: 5 * time.Second})
+			db, err := OpenPostgres(DBConfig{URL: url, MaxOpenConns: 1})
 			queries := srv.queries.Load()
 			if err == nil {
 				if cerr := db.Close(); cerr != nil {

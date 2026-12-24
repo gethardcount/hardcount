@@ -611,9 +611,6 @@ type dueFetch func(ctx context.Context, exclude []string, limit int) ([]domain.S
 // first time or put in exclude. A new branch must do one of the two, or the
 // next page returns the same sub forever.
 //
-// onPage, if set, runs after every page. The scheduler records there that it
-// is alive, because one tick can run for hours.
-//
 // The run uses the engine's invoice grace (INVOICE_GRACE_PERIOD, ADR-120)
 // and passes it to billSubscription, whose checks must use the same grace as
 // fetch's query.
@@ -623,7 +620,7 @@ type dueFetch func(ctx context.Context, exclude []string, limit int) ([]domain.S
 // bills the rest and raises the first panic again when it returns, so the
 // caller still sees it (the scheduler's tick ends as panicked; the operator's
 // run answers 500). One panicking sub never stops the subs after it.
-func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, onPage func(), limit time.Duration, logArgs ...any) (int, []SubBillError) {
+func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, limit time.Duration, logArgs ...any) (int, []SubBillError) {
 	if batchSize <= 0 {
 		batchSize = 50
 	}
@@ -686,9 +683,6 @@ func (e *Engine) drainDue(ctx context.Context, batchSize int, fetch dueFetch, on
 				failures = append(failures, SubBillError{SubscriptionID: sub.ID, Err: err})
 			}
 		}
-		if onPage != nil {
-			onPage()
-		}
 	}
 }
 
@@ -749,7 +743,7 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
 		return e.subs.GetDueBillingForTenant(ctx, tenantID, dueBy, exclude, limit)
 	}
-	generated, failures := e.drainDue(ctx, batchSize, fetch, nil, rowBudget, "run", "manual")
+	generated, failures := e.drainDue(ctx, batchSize, fetch, rowBudget, "run", "manual")
 
 	span.SetAttributes(attribute.Int("generated", generated))
 	return generated, failures
@@ -764,14 +758,13 @@ func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSi
 // once INVOICE_GRACE_PERIOD has passed after its end, so usage that arrives in
 // that time is on its invoice (ADR-120).
 //
-// onPage runs after each page; the scheduler passes its liveness stamp.
 // Returns the invoices generated and the per-sub errors.
-func (e *Engine) RunCycle(ctx context.Context, batchSize int, onPage func()) (int, []error) {
-	return e.runCycle(ctx, batchSize, onPage, rowBudget)
+func (e *Engine) RunCycle(ctx context.Context, batchSize int) (int, []error) {
+	return e.runCycle(ctx, batchSize, rowBudget)
 }
 
 // runCycle is RunCycle with each period's close limited to limit.
-func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), limit time.Duration) (int, []error) {
+func (e *Engine) runCycle(ctx context.Context, batchSize int, limit time.Duration) (int, []error) {
 	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.RunCycle",
 		trace.WithAttributes(attribute.Int("batch_size", batchSize)),
 	)
@@ -784,7 +777,7 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, onPage func(), lim
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
 		return e.subs.GetDueBilling(ctx, dueBy, exclude, limit)
 	}
-	generated, failures := e.drainDue(ctx, batchSize, fetch, onPage, limit, "run", "scheduled")
+	generated, failures := e.drainDue(ctx, batchSize, fetch, limit, "run", "scheduled")
 
 	span.SetAttributes(attribute.Int("generated", generated))
 	if len(failures) > 0 {
@@ -1391,19 +1384,17 @@ func (e *Engine) writeFinalOnCancel(ctx context.Context, tx *sql.Tx, sub domain.
 // (auto_charge_pending): a usage invoice from credit, an operator's from the
 // card. This is the sweep, which other comments and the logs call the
 // auto-charge sweep. It reads the queue pageSize at a time to its end, once
-// per call, and the scheduler calls it every tick. onPage runs after each
-// page is read; the scheduler passes the function that stamps it as alive,
-// because a sweep can outlast the interval.
+// per call, and the scheduler calls it every tick.
 //
 // Some invoices stay queued on purpose: a usage invoice waits for more
 // credit, an operator's for a card. They do not hold back the ones behind
 // them, because the sweep reads the whole queue.
-func (e *Engine) CollectQueuedInvoices(ctx context.Context, pageSize int, onPage func()) (int, []error) {
-	return e.collectQueuedInvoices(ctx, pageSize, onPage, rowBudget)
+func (e *Engine) CollectQueuedInvoices(ctx context.Context, pageSize int) (int, []error) {
+	return e.collectQueuedInvoices(ctx, pageSize, rowBudget)
 }
 
 // collectQueuedInvoices is CollectQueuedInvoices with each invoice limited to limit.
-func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, onPage func(), limit time.Duration) (int, []error) {
+func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, limit time.Duration) (int, []error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
@@ -1416,9 +1407,6 @@ func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, onPage
 		pending, err := e.invoices.ListAutoChargePending(ctx, after, limit)
 		if err != nil {
 			return nil, fmt.Errorf("list pending charges: %w", err)
-		}
-		if len(pending) > 0 && onPage != nil {
-			onPage() // stamps when a page of invoices is read, before it is worked
 		}
 		return pending, nil
 	}

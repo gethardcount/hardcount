@@ -18,9 +18,8 @@ func v0110Record() []int64 {
 // Mutations: decide on the goose table's presence instead (a rolled-back
 // baseline, row 0 only, then skips the baseline), decide on any goose row
 // instead of 259 (a database before v0.11.0 then runs goose, which runs the
-// baseline over its tables), drop the refusal (tables then get the
-// baseline), or key the Velox refusal on row 259 (a Velox database, whose
-// record starts at 180, then gets the v0.11.0 advice).
+// baseline over its tables), or drop the refusal (tables then get the
+// baseline).
 func TestDecide(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -37,8 +36,7 @@ func TestDecide(t *testing.T) {
 		{"tables, goose table with only row 0", state{tenantsTable: true, gooseTable: true}, actRefuse},
 		{"a release before v0.11.0: goose rows 180 to 258", state{tenantsTable: true, gooseTable: true, applied: v0110Record()[:79]}, actRefuse},
 		{"tables, goose rows but not 259", state{tenantsTable: true, gooseTable: true, applied: []int64{260}}, actRefuse},
-		{"made by Velox: goose has 180", state{tenantsTable: true, veloxSchema: true, gooseTable: true, applied: []int64{180, 181}}, actRefuseVelox},
-		{"made by Velox, no goose record", state{tenantsTable: true, veloxSchema: true}, actRefuse},
+		{"made by Velox, whose last build stopped at 216", state{tenantsTable: true, gooseTable: true, applied: v0110Record()[:37]}, actRefuse},
 	} {
 		if got := decide(tc.st); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)

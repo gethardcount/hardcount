@@ -56,7 +56,7 @@ func TestCreditLedger_TheCloseEntryIsDatedWhenWritten(t *testing.T) {
 			}
 
 			x.clock.Set(x.periodEnd.Add(time.Hour))
-			x.eng.RunCycle(x.ctx, 50, nil)
+			x.eng.RunCycle(x.ctx, 50)
 			x.expire(t)
 
 			inv := x.periodInvoice(t, sub.ID)

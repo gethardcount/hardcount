@@ -30,7 +30,6 @@ Hardcount sends about 20 to 30 emails a minute, and you cannot change that. Emai
    ```bash
    HOSTED_INVOICE_BASE_URL=https://billing.example.com
    DASHBOARD_BASE_URL=https://billing.example.com
-   CUSTOMER_PORTAL_URL=https://billing.example.com
    ```
 
    What each one is for: [What breaks when a setting is missing](#what-breaks-when-a-setting-is-missing).
@@ -66,9 +65,8 @@ Hardcount starts without any of these. It logs one warning at start-up for each 
 | Setting | What Hardcount uses it for | Without it |
 |---|---|---|
 | `SMTP_HOST` | Your provider's SMTP server | No email is sent. Receipts, payment-failed notices and, with `DASHBOARD_BASE_URL` set, password resets are still queued, and each is marked failed at its first try. Set it on every replica: an email marked failed stays failed. Actions that send email right away (send an invoice or a credit note, send a setup link, invite a teammate) refuse with 409 `email_not_configured`. |
-| `HOSTED_INVOICE_BASE_URL` | The "View & pay invoice" and "View receipt" buttons. Hardcount adds `/invoice/<token>`. Stripe also sends a customer who paid on that page back there. It is also the address of a customer's credit page, `/credit/<token>`. | Invoice, receipt and payment-failed emails have no link in their button, and the hosted invoice page shows no **Pay** button. The credit page's address is a path, and it sells no credit. |
+| `HOSTED_INVOICE_BASE_URL` | The "View & pay invoice" and "View receipt" buttons. Hardcount adds `/invoice/<token>`. Stripe also sends a customer who paid on that page back there, and one who saved a card from a setup link to `/payment-method-added`. It is also the address of a customer's credit page, `/credit/<token>`. | Invoice, receipt and payment-failed emails have no link in their button, and the hosted invoice page shows no **Pay** button. The credit page's address is a path, and it sells no credit. Setup links are refused with 409 `return_address_not_set`; a `setup-session` call that sends its own `return_url` still works. |
 | `DASHBOARD_BASE_URL` | Password-reset and team-invite links | Password-reset emails are not sent, and team invites are refused. Hardcount never builds these links from the address in a request. |
-| `CUSTOMER_PORTAL_URL` | Not an email link: where Stripe sends a customer after they save a card from a card-setup page you started: the setup-link email you send (`send-setup-email`), or a `setup-session` link. Hardcount adds `/payment-method-added`. | Those setup links are refused with 409 `return_address_not_set`. A `setup-session` call that sends its own `return_url` still works. |
 
 ## Settings for each provider
 
@@ -187,7 +185,6 @@ Mailpit is a local email catcher with a web inbox. It comes with the source code
    SMTP_FROM=billing@local.test
    SMTP_TLS=none
    HOSTED_INVOICE_BASE_URL=http://localhost:5173
-   CUSTOMER_PORTAL_URL=http://localhost:5173
    DASHBOARD_BASE_URL=http://localhost:5173
    ```
 

@@ -146,7 +146,7 @@ them a link to it:
 
   An error with `return_address_not_set` instead? Hardcount has no
   address to send the customer back to. The quick start sets one. On
-  another install, set `CUSTOMER_PORTAL_URL`
+  another install, set `HOSTED_INVOICE_BASE_URL`
   ([below](#addresses-stripe-sends-customers-back-to)), or pass
   `"return_url"`.
 - **By email from Hardcount:**
@@ -222,13 +222,13 @@ More: [Card disputes](../ops/runbook/card-disputes.md).
 ## Addresses Stripe sends customers back to
 
 After a customer saves a card or pays, Stripe sends them to a page of
-your dashboard. Set these on your Hardcount server. None has a default:
-while one is unset, the flow it serves is refused, so no customer is sent
-to an address that doesn't exist.
+Hardcount. Set its address on your Hardcount server. It has no default:
+while it is unset, both flows are refused, so no customer is sent to an
+address that doesn't exist.
 
 | Setting | The page after | Where the customer lands | While it is unset |
 |---|---|---|---|
-| `CUSTOMER_PORTAL_URL` | a setup link from step 3, with no `return_url` | `<CUSTOMER_PORTAL_URL>/payment-method-added?status=success` (or `cancel`) | The setup link is refused with `return_address_not_set` |
+| `HOSTED_INVOICE_BASE_URL` | a setup link from step 3, with no `return_url` | `<HOSTED_INVOICE_BASE_URL>/payment-method-added?status=success` (or `cancel`) | The setup link is refused with `return_address_not_set` |
 | `HOSTED_INVOICE_BASE_URL` | **Pay** on the hosted invoice page | `<HOSTED_INVOICE_BASE_URL>/invoice/<token>?paid=1`, the invoice's own page | The page shows no **Pay** button |
 
 More: [Settings](../settings.md).

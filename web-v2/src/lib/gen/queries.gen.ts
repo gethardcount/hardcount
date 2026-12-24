@@ -360,12 +360,9 @@ export const getGetHealthReadyUrl = () => {
 /**
  * Tells a load balancer whether this server can take requests. It
  * returns 503 when the server is shutting down (`draining`) or cannot
- * reach the database. A late billing scheduler shows as `degraded` in
- * the body but keeps the status at 200: taking the server out of the
- * balancer would not restart the scheduler. Alert on the scheduler
- * metrics instead (see [Monitoring](https://gethardcount.com/docs/self-host/monitoring/)).
- * The database
- * check waits at most 3 seconds. Not rate limited.
+ * reach the database. It says nothing about the background jobs: alert
+ * on their metrics (see [Monitoring](https://gethardcount.com/docs/self-host/monitoring/)).
+ * The database check waits at most 3 seconds. Not rate limited.
  * @summary Check that the server can take requests
  */
 export const getHealthReady = async ( options?: RequestInit): Promise<ReadinessReport> => {

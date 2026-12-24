@@ -153,7 +153,7 @@ var (
 
 // tableAccess is the route table as auth.RequirePermission reads it: each
 // request's access, from its route's entry. A request with no entry is one no
-// route serves (mustListEveryRoute).
+// route serves (TestRouteTable_MatchesLiveRoutes).
 type tableAccess struct{}
 
 func (tableAccess) Lookup(r *http.Request) (auth.Access, bool) {

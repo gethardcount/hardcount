@@ -66,7 +66,7 @@ func SetupTestDB(t *testing.T) *postgres.DB {
 
 	// The app connection runs the actual queries, with RLS enforced.
 	appPool := openPool(t, appURL)
-	db := postgres.NewDB(appPool, 5*time.Second)
+	db := postgres.NewDB(appPool)
 
 	t.Cleanup(func() {
 		_ = appPool.Close()
@@ -91,7 +91,7 @@ func OpenTracedDB(t *testing.T, tracer pgx.QueryTracer) *postgres.DB {
 	pool := stdlib.OpenDB(*cfg)
 	pool.SetMaxOpenConns(5)
 	t.Cleanup(func() { _ = pool.Close() })
-	return postgres.NewDB(pool, 5*time.Second)
+	return postgres.NewDB(pool)
 }
 
 // OpenExecModeDB opens an app-user connection to the test database that sends

@@ -186,7 +186,7 @@ const CodeReturnAddressNotSet = "return_address_not_set"
 // ReturnAddressNotSet is the 409 for an operator action that would send a
 // customer to Stripe from a server with no address for Stripe to send them
 // back to. It is returned before any Stripe call. setting names the server
-// setting that holds the address, such as CUSTOMER_PORTAL_URL.
+// setting that holds the address, such as HOSTED_INVOICE_BASE_URL.
 func ReturnAddressNotSet(setting string) *DomainError {
 	return InvalidState(setting + " isn't set on this server, so Stripe has no page to send the customer back to. Set it to your dashboard's address, then restart.").WithCode(CodeReturnAddressNotSet)
 }

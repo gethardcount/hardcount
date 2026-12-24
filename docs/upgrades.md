@@ -38,13 +38,12 @@ names v0.11.0.
 
 Hardcount was called Velox before v0.9.0. v0.9.0 installs fresh only: it
 refuses a database made by Velox, a 0.8.x release or a build of Velox's
-`main` ([why](ops/runbook/migration-failed-midway.md#the-database-was-made-by-velox)).
+`main` ([why](ops/runbook/migration-failed-midway.md#tables-but-no-migration-record)).
 A Velox install on one VM does not get that far: its `.env` names `VELOX_*`
 settings, so `docker compose pull` (or `build`, from source) stops with
 `required variable HARDCOUNT_APP_DB_PASSWORD is missing a value`.
 A backup made by Velox cannot be restored into Hardcount either:
-`hardcount migrate status` reports `no migration record` for a Velox 0.8.x
-backup, and `made by Velox` for one from a later build.
+`hardcount migrate status` reports `no migration record`.
 
 Install Hardcount fresh, with an empty database: a new VM, or a new Compose
 data volume. Start from [Install a pinned release](production-one-vm.md#1-install-a-pinned-release).
@@ -70,6 +69,29 @@ Then go on one of two ways:
    release, do the steps the section gives, and upgrade again.
 
 ## Upgrade to the next release
+
+### Settings that are gone
+
+Hardcount no longer reads these. One still set does nothing, so check your
+`.env` or deployment before you upgrade.
+
+| Setting | Now |
+|---|---|
+| `CUSTOMER_PORTAL_URL` | `HOSTED_INVOICE_BASE_URL`. Set it if you had only the other: without it, setup links are refused with `return_address_not_set`. A customer who saves a card from a setup link returns to that address. |
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_SSLMODE` | `DATABASE_URL`, as `postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require`. Percent-encode special characters in the password, such as `@` as `%40`. Without `DATABASE_URL`, start-up stops. |
+| `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME_MIN`, `DB_CONN_MAX_IDLE_TIME_SEC` | Fixed: 5 idle connections, replaced after 5 minutes (it was 30), closed after 2 minutes idle. |
+| `DB_PING_TIMEOUT_SEC`, `DB_QUERY_TIMEOUT_MS` | The first is fixed at 5 seconds. The second limited one lookup; a request's own time limit covers it. |
+
+`DB_MAX_OPEN_CONNS` below 1 now stops start-up. It logged a warning, and 0
+meant no limit.
+
+### The health check no longer reports the billing scheduler
+
+`GET /health/ready` answers only `api` and `database`. Its `scheduler` line
+said `ok` while billing was paused. The metric
+`hardcount_scheduler_last_run_timestamp_seconds` is gone too. Alert on
+`hardcount_leader_last_tick_age_seconds{role="billing"}` instead
+([monitoring](ops/runbook/monitoring.md)), or run `SELECT * FROM leader_status`.
 
 ### Credit a credit note removes is "revoked"
 
@@ -2043,8 +2065,7 @@ ORDER BY tenant_id, livemode, expires_at;
 - drops the tokens and `invoices.no_pm_notified_at`.
 
 **After the upgrade,** remove `PAYMENT_UPDATE_URL` and
-`PAYMENT_UPDATE_RETURN_URL` from your `.env`: nothing reads them. Keep
-`CUSTOMER_PORTAL_URL`, which the customer page's links need. If
+`PAYMENT_UPDATE_RETURN_URL` from your `.env`: nothing reads them. If
 `HOSTED_INVOICE_BASE_URL` is not set, set it to your hosted invoice page's
 address ([Email setup](ops/email-setup.md#what-breaks-when-a-setting-is-missing)),
 so the email of an invoice you make can be paid online.

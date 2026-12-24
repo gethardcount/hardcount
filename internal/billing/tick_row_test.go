@@ -61,7 +61,7 @@ func threePeriodsDue(wait func(read int) time.Duration) (*Engine, *slowReads, *m
 func TestRunCycle_EachPeriodOfACatchUpHasItsOwnLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, subs, invoices := threePeriodsDue(func(int) time.Duration { return 3 * time.Minute })
-		n, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+		n, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 		if n != 3 || len(errs) != 0 || len(invoices.invoices) != 3 || len(subs.saved) != 0 {
 			t.Errorf("%d billed, errors %v, %d invoices, failures %+v; want three and none", n, errs, len(invoices.invoices), subs.saved)
 		}
@@ -78,7 +78,7 @@ func TestRunCycle_APeriodOutOfTime_CountsAgainstThatPeriod(t *testing.T) {
 			}
 			return 0
 		})
-		n, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50, nil)
+		n, errs := e.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
 		if n != 1 || len(errs) != 1 || len(invoices.invoices) != 1 {
 			t.Fatalf("%d billed, errors %v, %d invoices; want the first period and one error", n, errs, len(invoices.invoices))
 		}

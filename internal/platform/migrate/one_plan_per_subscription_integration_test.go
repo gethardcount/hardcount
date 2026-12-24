@@ -281,7 +281,7 @@ func TestOnePlanPerSubscription_UpAndDown(t *testing.T) {
 	closeAt := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
 	clk := clock.NewFake(closeAt)
 	addColumnsTheCodeReads(t, db)
-	srv := api.NewServer(postgres.NewDB(db, 30*time.Second), clk, nil)
+	srv := api.NewServer(postgres.NewDB(db), clk, nil)
 	split := onePlanScalar[string](t, db, `SELECT id FROM subscriptions WHERE code = 'multi-3' AND livemode`)
 	at := postgres.WithLivemode(clock.WithEffectiveNow(ctx, closeAt), true)
 	if n, err := srv.BillingEngine.BillDueNow(at, "ten_op", split); err != nil || n != 1 {

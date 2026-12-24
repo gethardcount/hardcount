@@ -14,8 +14,7 @@ import (
 // an empty database. Without that migration, the app would fail on any
 // query that touches a new column or table. It also returns
 // ErrNoMigrationRecord for tables without the baseline's record (a
-// database from a release before v0.11.0 among them), and
-// ErrVeloxDatabase for a database that a build of Velox made.
+// database from a release before v0.11.0 among them).
 //
 // Call it at start-up, after Up when RUN_MIGRATIONS_ON_BOOT is on, and
 // before serving. Refusing is safer than serving: the orchestrator
@@ -34,8 +33,6 @@ func CheckSchemaReady(db *sql.DB) error {
 	switch p.State {
 	case PlanUnrecorded:
 		return noRecordError(p.Database)
-	case PlanVelox:
-		return ErrVeloxDatabase
 	case PlanEmpty, PlanBehind:
 		return fmt.Errorf("schema behind code: %s to apply; run `hardcount migrate`", countMigrations(len(p.Pending)))
 	case PlanAhead:
