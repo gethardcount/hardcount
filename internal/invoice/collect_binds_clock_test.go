@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // ctxCapturingCharger records the ctx the charge ran under.
@@ -36,14 +37,14 @@ func TestCollectPayment_ChargesOnTheRequestsInstant(t *testing.T) {
 		t.Fatalf("seed invoice: %v", err)
 	}
 	frozen := time.Date(2027, 6, 5, 0, 0, 0, 0, time.UTC)
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	charger := &ctxCapturingCharger{}
-	h := &Handler{
+	h := testparts.Fill(&Handler{
 		svc:           svc,
 		charger:       charger,
 		paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1"}},
 		auditLogger:   &capturingInvoiceAudit{},
-	}
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/invoices/"+inv.ID+"/collect", nil)
 	rctx := chi.NewRouteContext()

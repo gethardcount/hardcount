@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreateInvoice_UnknownFieldRefused: `amount_cents` on a composer line
@@ -32,8 +33,8 @@ func TestCreateInvoice_UnknownFieldRefused(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 
-	svc := invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db))
-	srv := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{}).Routes()
+	svc := testparts.Fill(invoice.NewService(invoice.NewPostgresStore(db), nil, tenant.NewSettingsStore(db)))
+	srv := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{})).Routes()
 
 	post := func(path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

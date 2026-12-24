@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The invoice page's banner reads the live payment page through the same
@@ -23,7 +24,7 @@ func TestGet_PaymentPageOpenBanner_RealStore(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "Payment Page Banner")
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-PAGE-OPEN")
 	store := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetTopupTaxer(testutil.UntaxedTopups{})
 	svc.SetPaymentPageReader(store)
 

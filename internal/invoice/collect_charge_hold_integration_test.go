@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Collect payment and the charge hold (#976, ADR-127), on the real store
@@ -103,7 +104,7 @@ func TestCollect_ChargeHold_LiveRefusedWith409_EndedTaken(t *testing.T) {
 	}
 
 	charger := &collectCharger{}
-	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
+	h := testparts.Fill(invoice.NewHandler(testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db))), nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}}))
 	rr := postCollect(t, h, tenantID, inv.ID)
 	if charger.calls != 0 {
 		t.Fatalf("Collect charged %d times while another charge held the invoice", charger.calls)
@@ -143,10 +144,10 @@ func TestCollect_CreditsCoverIt_SettledAndHoldReleased(t *testing.T) {
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-CREDIT")
 	markUsageInvoice(t, db, ctx, tenantID, inv.ID)
 
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetCreditApplier(creditsCoverAll{db: db})
 	charger := &collectCharger{}
-	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
+	h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}}))
 	rr := postCollect(t, h, tenantID, inv.ID)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200. body=%s", rr.Code, rr.Body.String())
@@ -201,9 +202,9 @@ func TestCollect_CreditsCoverIt_PaidByAnother_NoAuditRow(t *testing.T) {
 	inv := seedClaimableInvoice(t, db, ctx, tenantID, "INV-COLLECT-CREDIT-OTHER")
 	markUsageInvoice(t, db, ctx, tenantID, inv.ID)
 
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetCreditApplier(paidByAnotherAfterCredit{creditsCoverAll: creditsCoverAll{db: db}, store: store})
-	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}})
+	h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}}))
 	aud := &auditActions{}
 	h.SetAuditLogger(aud)
 

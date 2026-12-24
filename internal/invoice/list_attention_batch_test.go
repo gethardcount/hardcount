@@ -9,6 +9,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Fakes keyed by id, each counting its reads, so the test can pin both what a
@@ -133,7 +134,7 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 		}
 	}
 
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	svc.SetPaymentMethodReader(pms)
 	svc.SetCustomerReader(custs)
 	svc.SetPaymentPageReader(pages)
@@ -183,7 +184,7 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 		ID: "inv_1", TenantID: "t1", CustomerID: "cus_1", SubscriptionID: "sub_1", InvoiceNumber: "INV-1",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, AutoChargePending: true, Currency: "USD", AmountDueCents: 1000,
 	}
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	svc.SetCustomerReader(&countingCustomers{email: map[string]string{"cus_1": "a@acme.test"}})
 	svc.SetStripeChecker(&countingStripe{})
 

@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // errInjectedEmit is the fault injected into the in-tx emission hooks — the
@@ -123,7 +124,7 @@ func TestApplyRefundWebhook_SharedFate(t *testing.T) {
 	store := creditnote.NewPostgresStore(db)
 	logger := audit.NewLogger(db)
 	newSvc := func(a creditnote.AuditEmitter) *creditnote.Service {
-		svc := creditnote.NewService(store, invoice.NewPostgresStore(db), nil)
+		svc := testparts.Fill(creditnote.NewService(store, invoice.NewPostgresStore(db), nil))
 		svc.SetAuditLogger(a)
 		return svc
 	}

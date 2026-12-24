@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // POST /v1/invoices writes its audit row on the transaction that inserts the
@@ -50,7 +51,7 @@ func (n *fixedNumberer) NextInvoiceNumberTx(context.Context, *sql.Tx, string) (s
 
 func newAuditedInvoiceService(t *testing.T, db *postgres.DB, logger invoice.AuditLogger, number string) *invoice.Service {
 	t.Helper()
-	svc := invoice.NewService(invoice.NewPostgresStore(db), nil, &fixedNumberer{number: number})
+	svc := testparts.Fill(invoice.NewService(invoice.NewPostgresStore(db), nil, &fixedNumberer{number: number}))
 	svc.SetAuditLogger(logger)
 	return svc
 }

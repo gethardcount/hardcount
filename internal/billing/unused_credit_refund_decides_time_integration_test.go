@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // refundUnusedCreditThroughTheRoute buys a top-up and refunds its unused
@@ -39,12 +40,12 @@ func refundUnusedCreditThroughTheRoute(t *testing.T, name string, at time.Time) 
 	invStore := invoice.NewPostgresStore(db)
 	invStore.SetCommitFunder(creditSvc)
 	invStore.SetInvoiceNumberer(settings)
-	invSvc := invoice.NewService(invStore, clock.Real(), settings)
+	invSvc := testparts.Fill(invoice.NewService(invStore, clock.Real(), settings))
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	topup := buyTopup(t, ctx, invSvc, tenantID, cust.ID, 10000, 10000)
 	svc := newUnusedCreditRefundService(db, invStore, creditSvc, settings)
 	route := chi.NewRouter()
-	route.Post("/{id}", creditnote.NewHandler(svc, creditnote.HandlerDeps{}).RefundUnusedCredit)
+	route.Post("/{id}", testparts.Fill(creditnote.NewHandler(svc, creditnote.HandlerDeps{})).RefundUnusedCredit)
 	req := httptest.NewRequest("POST", "/"+topup.ID, strings.NewReader(`{"reason":"Lost card dispute","all_unused_credit":true}`))
 	req = req.WithContext(clock.WithEffectiveNow(auth.WithTenantID(ctx, tenantID), at))
 	rec := httptest.NewRecorder()

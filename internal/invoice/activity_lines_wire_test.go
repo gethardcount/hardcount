@@ -13,6 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The activity line standard (ADR-128) on the invoice timeline's wire: every
@@ -108,11 +109,11 @@ func wireHandler(t *testing.T, c wireCase) (*Handler, string) {
 		inv.CreatedAt = c.inv.CreatedAt
 	}
 	mem.invoices[created.ID] = inv
-	svc := NewService(&attemptsStore{memStore: mem, attempts: c.attempts}, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(&attemptsStore{memStore: mem, attempts: c.attempts}, nil, newMemNumberer()))
 	if c.disputes != nil {
 		svc.SetDisputeReader(&disputesFake{disputes: c.disputes})
 	}
-	h := &Handler{svc: svc}
+	h := testparts.Fill(&Handler{svc: svc, emailEvents: &emailRowsFake{}})
 	if c.cns != nil {
 		for i := range c.cns {
 			c.cns[i].InvoiceID = created.ID

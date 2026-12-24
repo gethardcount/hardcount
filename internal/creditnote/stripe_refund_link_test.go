@@ -7,6 +7,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type fakeRefundReader struct {
@@ -57,7 +58,7 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 				tc.facts(&f)
 			}
 			reader := &fakeRefundReader{facts: f}
-			s := NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil)
+			s := testparts.Fill(NewService(newMemStore(), &memInvoiceReader{invoices: map[string]domain.Invoice{i.ID: i}}, nil))
 			s.SetRefundReader(reader)
 			link, err := s.checkLinkedStripeRefund(context.Background(), "t1", input)
 			if tc.field == "" {
@@ -71,14 +72,5 @@ func TestCheckLinkedStripeRefund(t *testing.T) {
 				t.Fatalf("err = %v, want a validation error on %s", err, tc.field)
 			}
 		})
-	}
-}
-
-// TestCheckLinkedStripeRefund_NotConnected: without a Stripe read wired the
-// link is refused, never made on Hardcount's word alone.
-func TestCheckLinkedStripeRefund_NotConnected(t *testing.T) {
-	s := NewService(newMemStore(), &memInvoiceReader{}, nil)
-	if _, err := s.checkLinkedStripeRefund(context.Background(), "t1", CreateInput{InvoiceID: "inv_1", StripeRefundID: "re_1"}); !errors.Is(err, errs.ErrInvalidState) {
-		t.Fatalf("err = %v, want invalid state", err)
 	}
 }

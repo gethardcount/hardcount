@@ -9,6 +9,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeCreditReverser records the in-tx consumed-credit reversal Void threads
@@ -58,7 +59,7 @@ func TestVoid_CreditReversalAtomic(t *testing.T) {
 
 	setup := func() (*Service, *memStore, *fakeCreditReverser, *fakeTaxReverser, string) {
 		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		taxRev := &fakeTaxReverser{}
 		svc.SetTaxReverser(taxRev)
 		rev := &fakeCreditReverser{}
@@ -163,29 +164,6 @@ func TestVoid_CreditReversalAtomic(t *testing.T) {
 					}
 				}
 			})
-		}
-	})
-
-	t.Run("no reverser wired → void still commits", func(t *testing.T) {
-		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
-		// No SetCreditReverser: a tenant that never applies customer credit.
-		inv, err := svc.Create(ctx, "t1", CreateInput{
-			CustomerID: "c", LineItems: oneLine,
-			BillingPeriodStart: time.Now(), BillingPeriodEnd: time.Now().AddDate(0, 1, 0),
-		})
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		if _, err := svc.Finalize(ctx, "t1", inv.ID); err != nil {
-			t.Fatalf("finalize: %v", err)
-		}
-		voided, err := svc.Void(ctx, "t1", inv.ID)
-		if err != nil {
-			t.Fatalf("Void: %v", err)
-		}
-		if voided.Status != domain.InvoiceVoided {
-			t.Errorf("status=%s, want voided", voided.Status)
 		}
 	})
 }

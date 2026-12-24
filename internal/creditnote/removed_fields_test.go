@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreate_RemovedFieldsAreUnknown: a create that sends a field the request
 // no longer has, with any value, gets the unknown-field 422 naming it, before
 // the service runs (the handler has none here).
 func TestCreate_RemovedFieldsAreUnknown(t *testing.T) {
-	srv := NewHandler(nil, HandlerDeps{}).Routes()
+	srv := testparts.Fill(NewHandler(nil, HandlerDeps{})).Routes()
 	for _, c := range []struct{ field, value string }{
 		{"lines", `[]`},
 		{"refund_amount_cents", `100`},

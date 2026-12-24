@@ -26,7 +26,7 @@ type CoverageReader interface {
 
 // SetCoverageReader sets the engine's billing_intervals reader. It panics on
 // nil: billing_intervals is the only record of what to bill, so an engine
-// without it cannot bill. MustValidate refuses to boot without it; the panic
+// without it cannot bill. wired.Must refuses to boot without it; the panic
 // also stops a test that passes a nil reader.
 func (e *Engine) SetCoverageReader(r CoverageReader) {
 	if r == nil {

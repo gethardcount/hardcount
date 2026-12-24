@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"math/big"
-	"slices"
 	"strings"
 	"time"
 
@@ -74,13 +73,9 @@ func issuedMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
 }
 
 // auditNoteTx writes one audit row on cn, on tx, so it commits with the
-// write it records (ADR-090). With no audit logger wired, which only unit
-// tests do, it writes nothing. It returns the logger's error as it is: a
+// write it records (ADR-090). It returns the logger's error as it is: a
 // store's emit callback returns it to the store, which wraps it.
 func (s *Service) auditNoteTx(ctx context.Context, tx *sql.Tx, action string, cn domain.CreditNote, md map[string]any) error {
-	if s.audit == nil {
-		return nil
-	}
 	return s.audit.LogInTx(ctx, tx, audit.Entry{
 		Action:        action,
 		ResourceType:  "credit_note",
@@ -242,9 +237,7 @@ type CreditGranter interface {
 // Called once a note is issued, when the invoice has a non-empty
 // TaxTransactionID. The implementation (billing.Engine.ReverseTax) sends the
 // reversal to the provider that made the transaction, Stripe Tax, whatever
-// provider the tenant has selected since. Optional — when nil, notes are
-// issued without reversing upstream tax (for tests; production always wires
-// it).
+// provider the tenant has selected since.
 type TaxReverser interface {
 	ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error)
 }
@@ -300,7 +293,6 @@ func NewService(store Store, invoices InvoiceReader, refunder Refunder, credits 
 }
 
 // SetAuditLogger wires in-tx audit emission for the note writes (ADR-090).
-// Optional — nil skips emission (unit-test fakes).
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
 
 // SetClock wires the server's clock (see the clock field). The router passes
@@ -309,43 +301,16 @@ func (s *Service) SetClock(c clock.Clock) { s.clock = c }
 
 // SetUnbilledUsageReader wires the unbilled usage an unused credit refund
 // counts as used. A setter because the billing engine that reads it is built
-// with this service. The refund refuses to run without it.
+// with this service.
 func (s *Service) SetUnbilledUsageReader(r UnbilledUsageReader) { s.unbilled = r }
 
-// SetNumberGenerator wires the tenant's credit-note numbering. Every note
-// needs it: a create without it returns an error, and MustRecordTopupReturns
-// refuses to boot without it.
+// SetNumberGenerator wires the tenant's credit-note numbering.
 func (s *Service) SetNumberGenerator(ng NumberGenerator) {
 	s.numbers = ng
 }
 
-// MustRecordTopupReturns stops boot when a note on a top-up could not be
-// written: the credit granter revokes its credit, the number generator
-// numbers it, the unbilled usage reader counts the credit already used, and
-// a refund made in Stripe needs its invoice found and its event queued. Each
-// path that needs one also returns an error without it.
-func (s *Service) MustRecordTopupReturns() {
-	var missing []string
-	for name, nilValue := range map[string]bool{
-		"credit granter (NewService)":                    s.credits == nil,
-		"number generator (SetNumberGenerator)":          s.numbers == nil,
-		"unbilled usage reader (SetUnbilledUsageReader)": s.unbilled == nil,
-		"invoice finder (SetStripeRefundRecording)":      s.piInvoices == nil,
-		"outbox (SetStripeRefundRecording)":              s.outbox == nil,
-	} {
-		if nilValue {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) > 0 {
-		slices.Sort(missing)
-		panic("creditnote.Service: not wired: " + strings.Join(missing, ", "))
-	}
-}
-
 // SetTaxReverser wires the billing engine (or test stub) that issues
-// upstream tax reversals when a credit note is issued. Optional — when
-// unset, the reversal step is skipped.
+// upstream tax reversals when a credit note is issued.
 func (s *Service) SetTaxReverser(tr TaxReverser) {
 	s.taxRev = tr
 }
@@ -424,9 +389,6 @@ func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
 // hardcount_tax_rev_<cn.ID> reference; on success the marker is cleared and the
 // reversal transaction id stamped. Per-row errors are collected, not aborted-on.
 func (s *Service) RetryPendingCreditNoteTaxReversal(ctx context.Context, batch int) (int, []error) {
-	if s.taxRev == nil {
-		return 0, nil
-	}
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
@@ -779,9 +741,6 @@ func (s *Service) checkUnusedCreditRefund(ctx context.Context, tenantID string, 
 	}
 	if !input.AllUnusedCredit && input.CreditCents <= 0 {
 		return domain.Invoice{}, 0, errs.Invalid("credit_cents", "credit_cents is not a positive amount of credit; send a positive amount, or set all_unused_credit.")
-	}
-	if s.numbers == nil || s.credits == nil || s.unbilled == nil {
-		return domain.Invoice{}, 0, fmt.Errorf("the unused credit refund is not wired: it needs the number generator, the credit granter and the unbilled usage reader")
 	}
 	inv, err = s.invoices.Get(ctx, tenantID, input.InvoiceID)
 	if err != nil {
@@ -1168,7 +1127,7 @@ func (s *Service) callStripeAfterIssue(ctx context.Context, tenantID string, cn 
 	// already marked the note tax_reversal_pending, and the sweep retries a
 	// failed try under the same key. A lost dispute's note reverses no tax
 	// (RevokeForLostDisputeTx).
-	if s.taxRev != nil && inv.TaxTransactionID != "" && cn.TaxTransactionID == "" && cn.TotalCents > 0 && !cn.ReturnedByBank {
+	if inv.TaxTransactionID != "" && cn.TaxTransactionID == "" && cn.TotalCents > 0 && !cn.ReturnedByBank {
 		if err := s.reverseNoteTax(ctx, cn, inv.TaxTransactionID); err != nil {
 			slog.ErrorContext(ctx, "tax reversal failed; the sweep retries it while the credit note is marked tax_reversal_pending",
 				"credit_note_id", cn.ID,

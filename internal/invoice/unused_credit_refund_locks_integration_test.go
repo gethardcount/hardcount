@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The lock order of every note on a top-up against every writer that shares
@@ -347,7 +348,7 @@ func TestUnusedCreditRefund_LockOrder(t *testing.T) {
 		{"the Stripe refund recorder, holding the invoice row", false, true, func(t *testing.T, inv domain.Invoice, pi string) (func(), *run) {
 			p := newPause()
 			cnStore := creditnote.NewPostgresStore(r.h.db)
-			svc := creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, r.h.creditSvc)
+			svc := testparts.Fill(creditnote.NewService(cnStore, pausedInvoices{r.h.invStore, p}, r.refunds, r.h.creditSvc))
 			svc.SetNumberGenerator(r.settings)
 			svc.SetStripeRefundRecording(r.h.invStore, nopOutboxWriter{})
 			w := start(r.ctx, r.recorder(svc, pi))

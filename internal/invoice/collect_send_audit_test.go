@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type auditCall struct {
@@ -63,12 +64,12 @@ func TestCollectPayment_WritesCollectAuditRow(t *testing.T) {
 	}
 
 	aud := &capturingInvoiceAudit{}
-	h := &Handler{
-		svc:           NewService(store, nil, newMemNumberer()),
+	h := testparts.Fill(&Handler{
+		svc:           testparts.Fill(NewService(store, nil, newMemNumberer())),
 		charger:       &fakeCharger{},
 		paymentSetups: &fakePaymentSetups{setup: domain.CustomerPaymentSetup{SetupStatus: domain.PaymentSetupReady, StripeCustomerID: "cus_stripe_1"}},
 		auditLogger:   aud,
-	}
+	})
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/invoices/"+inv.ID+"/collect", nil)
 	rctx := chi.NewRouteContext()

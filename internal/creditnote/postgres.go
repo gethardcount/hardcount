@@ -227,9 +227,6 @@ func (s *PostgresStore) InsertNoteTx(ctx context.Context, tx *sql.Tx, tenantID s
 // are, so there is no fallback: a duplicate document number corrupts
 // accounting downstream, while a failed create just retries.
 func nextNumberTx(ctx context.Context, tx *sql.Tx, tenantID string, numbers NumberGenerator) (string, error) {
-	if numbers == nil {
-		return "", fmt.Errorf("credit-note number generator not wired (call SetNumberGenerator)")
-	}
 	n, err := numbers.NextCreditNoteNumberTx(ctx, tx, tenantID)
 	if err != nil {
 		return "", fmt.Errorf("allocate credit note number: %w", err)

@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -81,7 +82,7 @@ func newChargeRig(t *testing.T, name string) *chargeRig {
 	outbox := webhook.NewOutboxStore(db)
 	r.invoices.SetOutboxEnqueuer(outbox)
 	r.customers = customer.NewPostgresStore(db)
-	r.invSvc = invoice.NewService(r.invoices, clock.Real(), tenant.NewSettingsStore(db))
+	r.invSvc = testparts.Fill(invoice.NewService(r.invoices, clock.Real(), tenant.NewSettingsStore(db)))
 	sender := email.NewOutboxSender(email.NewOutboxStore(db))
 	emails := shEmails{store: r.customers}
 	r.fake = newFakeStripe()

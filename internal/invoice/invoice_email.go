@@ -73,9 +73,6 @@ func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) erro
 	if inv.PublicToken == "" {
 		return errs.InvalidState("This top-up's email is a link to its payment page, and the link can't be built: its link token could not be read. Withdraw it and create another.")
 	}
-	if h.svc.stripeChecker == nil {
-		return nil
-	}
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return err
@@ -151,21 +148,19 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 	// middleware is deleted — ADR-090 — so this row is now the only record.)
 	// No recipient address in the append-only row (GDPR erasure) — the email
 	// outbox is the delivery record; the row links the invoice + customer.
-	if h.auditLogger != nil {
-		meta := map[string]any{
-			"invoice_number": inv.InvoiceNumber,
-			"customer_id":    inv.CustomerID,
-		}
-		if trigger != "" {
-			meta["trigger"] = trigger
-		}
-		if inv.UnpaidTopup() {
-			// It has no number to name it: the audit log reads the row as
-			// sending a top-up's link.
-			meta["billing_reason"] = string(domain.BillingReasonTopup)
-		}
-		_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSend, "invoice", inv.ID, inv.InvoiceNumber, meta)
+	meta := map[string]any{
+		"invoice_number": inv.InvoiceNumber,
+		"customer_id":    inv.CustomerID,
 	}
+	if trigger != "" {
+		meta["trigger"] = trigger
+	}
+	if inv.UnpaidTopup() {
+		// It has no number to name it: the audit log reads the row as
+		// sending a top-up's link.
+		meta["billing_reason"] = string(domain.BillingReasonTopup)
+	}
+	_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSend, "invoice", inv.ID, inv.InvoiceNumber, meta)
 	return nil
 }
 
@@ -190,9 +185,6 @@ func (m *Emailer) EmailInvoice(ctx context.Context, tenantID, invoiceID string) 
 	inv, items, err := h.svc.GetWithLineItems(ctx, tenantID, invoiceID)
 	if err != nil {
 		return "", fmt.Errorf("load invoice %s: %w", invoiceID, err)
-	}
-	if h.customers == nil {
-		return "", errors.New("invoice email: no customer reader wired")
 	}
 	cust, err := h.customers.Get(ctx, tenantID, inv.CustomerID)
 	if err != nil {

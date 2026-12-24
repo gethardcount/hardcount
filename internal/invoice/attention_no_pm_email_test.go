@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // spyCustomerReader returns a fixed customer (or an error) and counts lookups,
@@ -69,7 +70,7 @@ func finalizedUnpaidNoPM() domain.Invoice {
 // refused, the no-card notice says so rather than promising a charge.
 func TestAttachAttention_RefusedKey(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
-	svc := NewService(newMemStore(), nil, newMemNumberer())
+	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 	svc.SetCustomerReader(&spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}})
 	svc.SetStripeChecker(&countingStripe{state: domain.StripeKeyRefused})
 
@@ -92,7 +93,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("customer has email -> emailed variant, one lookup", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 
@@ -110,7 +111,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("customer has no email -> no-address variant", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: ""}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 
@@ -127,7 +128,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		// behavior-stated variant that never asserts this customer's email
 		// state, so it's correct even though we couldn't determine it.
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}, err: errors.New("db blip")}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 
@@ -142,7 +143,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		// The server flag, not the customer: an address on file is no use when
 		// nothing can be sent.
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 		svc.SetInvoiceEmailConfigured(false)
@@ -162,7 +163,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("paid invoice -> no customer lookup (lazy guard: status)", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 
@@ -176,7 +177,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("finalized but not pending -> no customer lookup (lazy guard: payment_status)", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 
@@ -190,7 +191,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 
 	t.Run("has payment method -> no customer lookup (lazy guard: HasPaymentMethod)", func(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
 		svc.SetStripeChecker(&countingStripe{})
 		svc.SetPaymentMethodReader(readyPMReader{}) // customer has a ready PM

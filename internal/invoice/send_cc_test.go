@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // ccCapturingSender records the cc list and the flags handed to SendInvoice.
@@ -89,7 +90,7 @@ func TestSendEmail_CCTriState(t *testing.T) {
 
 	newHandler := func() (*Handler, *ccCapturingSender) {
 		sender := &ccCapturingSender{}
-		h := &Handler{svc: NewService(store, nil, newMemNumberer())}
+		h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer()))})
 		h.customers = staticCustomerGetter{cust: domain.Customer{
 			ID: "cus_cc", DisplayName: "CC Co", Email: "ap@acme.test",
 			AdditionalEmails: []string{"finance@acme.test", "eng@acme.test"},
@@ -174,7 +175,7 @@ func TestSendEmail_SaysWhyThePageHasNoPay(t *testing.T) {
 				t.Fatalf("seed invoice: %v", err)
 			}
 			sender := &ccCapturingSender{}
-			h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailSender: sender, emailConfigured: true}
+			h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailSender: sender, emailConfigured: true})
 			h.customers = staticCustomerGetter{cust: domain.Customer{ID: "cus_cc", DisplayName: "CC Co", Email: "ap@acme.test"}}
 			if rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`); rr.Code != http.StatusOK {
 				t.Fatalf("status %d; body=%s", rr.Code, rr.Body.String())
@@ -202,7 +203,7 @@ func TestSendEmail_RefusesWhenEmailNotConfigured(t *testing.T) {
 		t.Fatalf("seed invoice: %v", err)
 	}
 	sender := &ccCapturingSender{}
-	h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailSender: sender} // emailConfigured: false
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailSender: sender}) // emailConfigured: false
 
 	rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`)
 	if rr.Code != http.StatusConflict {
@@ -261,7 +262,7 @@ func TestSendEmail_RefusesDraftAndVoided(t *testing.T) {
 				t.Fatalf("seed invoice: %v", err)
 			}
 			sender := &ccCapturingSender{}
-			h := &Handler{svc: NewService(store, nil, newMemNumberer()), emailSender: sender, emailConfigured: true}
+			h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailSender: sender, emailConfigured: true})
 			h.svc.SetHostedPayConfigured(tc.topupWithout != "link")
 			var checker StripeChecker = stripeConnection(tc.topupWithout != "stripe")
 			if tc.topupWithout == "key" {

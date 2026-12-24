@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -61,10 +60,16 @@ type Handler struct {
 	settings    SettingsGetter
 	invoices    InvoiceGetter
 	emailSender EmailSender
-	auditLogger *audit.Logger
+	auditLogger auditWriter
 	// emailConfigured is whether this server can send email (SMTP_HOST
 	// set). Zero value refuses the send with 409 email_not_configured.
 	emailConfigured bool
+}
+
+// auditWriter writes the audit row of a sent credit note. *audit.Logger
+// satisfies it.
+type auditWriter interface {
+	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
 func NewHandler(svc *Service, deps HandlerDeps) *Handler {
@@ -77,11 +82,9 @@ func NewHandler(svc *Service, deps HandlerDeps) *Handler {
 }
 
 // SetAuditLogger configures audit logging for financial operations.
-func (h *Handler) SetAuditLogger(l *audit.Logger) { h.auditLogger = l }
+func (h *Handler) SetAuditLogger(l auditWriter) { h.auditLogger = l }
 
-// SetEmailSender wires the outbox-backed CN email path. Without it the
-// send endpoint returns 503 email-not-configured semantics (loud, not
-// silent).
+// SetEmailSender wires the outbox-backed credit note email.
 func (h *Handler) SetEmailSender(s EmailSender) { h.emailSender = s }
 
 // SetEmailConfigured records whether this server can send email
@@ -384,39 +387,36 @@ func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn do
 		ci.SupportURL = p.Settings.SupportURL
 	}
 
-	// Original invoice reference. Every production handler has an invoice
-	// getter (api/wire.go); a test may build one without it.
+	// Original invoice reference.
 	var orig OriginalInvoiceInfo
-	if h.invoices != nil {
-		inv, err := h.invoices.Get(ctx, tenantID, cn.InvoiceID)
+	inv, err := h.invoices.Get(ctx, tenantID, cn.InvoiceID)
+	if err != nil {
+		return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice: %w", err)
+	}
+	orig = OriginalInvoiceInfo{
+		Number:          inv.InvoiceNumber,
+		IssuedAt:        inv.IssuedAt,
+		Currency:        inv.Currency,
+		BillingTimezone: inv.BillingTimezone,
+		TaxCountry:      inv.TaxCountry,
+		TaxName:         inv.TaxName,
+		TaxRate:         inv.TaxRate,
+		ExemptReason:    inv.TaxExemptReason,
+	}
+	if inv.TaxReverseCharge {
+		// Decided from the invoice's parties and lines, as on the
+		// invoice. bt and ci above are the note's own copies, taken at
+		// its issue, and may differ.
+		lines, err := h.invoices.ListLineItems(ctx, tenantID, inv.ID)
 		if err != nil {
-			return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice: %w", err)
+			return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice lines: %w", err)
 		}
-		orig = OriginalInvoiceInfo{
-			Number:          inv.InvoiceNumber,
-			IssuedAt:        inv.IssuedAt,
-			Currency:        inv.Currency,
-			BillingTimezone: inv.BillingTimezone,
-			TaxCountry:      inv.TaxCountry,
-			TaxName:         inv.TaxName,
-			TaxRate:         inv.TaxRate,
-			ExemptReason:    inv.TaxExemptReason,
+		ip := pdfdoc.ReadParties(ctx, h.customers, h.settings, tenantID, inv.CustomerID, inv.BillToSnapshot, inv.SupplierSnapshot)
+		var supplierCountry string
+		if ip.Supplier != nil {
+			supplierCountry = ip.Supplier.Country
 		}
-		if inv.TaxReverseCharge {
-			// Decided from the invoice's parties and lines, as on the
-			// invoice. bt and ci above are the note's own copies, taken at
-			// its issue, and may differ.
-			lines, err := h.invoices.ListLineItems(ctx, tenantID, inv.ID)
-			if err != nil {
-				return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice lines: %w", err)
-			}
-			ip := pdfdoc.ReadParties(ctx, h.customers, h.settings, tenantID, inv.CustomerID, inv.BillToSnapshot, inv.SupplierSnapshot)
-			var supplierCountry string
-			if ip.Supplier != nil {
-				supplierCountry = ip.Supplier.Country
-			}
-			orig.ReverseCharge = pdfdoc.ReverseChargeSentence(inv, supplierCountry, ip.BillTo.Country, lines)
-		}
+		orig.ReverseCharge = pdfdoc.ReverseChargeSentence(inv, supplierCountry, ip.BillTo.Country, lines)
 	}
 	return bt, ci, orig, nil
 }
@@ -482,10 +482,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		respond.ValidationField(w, r, "email", "email is required")
 		return
 	}
-	if h.emailSender == nil {
-		respond.FromError(w, r, errs.InvalidState("credit-note email is not configured on this deployment"), "credit_note_email")
-		return
-	}
 	// The To address gets the same check as a customer's stored email.
 	to, err := domain.ValidateEmail("email", body.Email)
 	if err != nil {
@@ -522,7 +518,7 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 			respond.FromError(w, r, err, "credit_note_email")
 			return
 		}
-	} else if h.customers != nil {
+	} else {
 		cust, err := h.customers.Get(r.Context(), tenantID, cn.CustomerID)
 		if err != nil {
 			respond.FromError(w, r, fmt.Errorf("resolve customer additional emails: %w", err), "credit_note_email")
@@ -556,13 +552,11 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 
 	// Same GDPR convention as the invoice send: record THAT it was sent,
 	// never the recipient addresses (audit_log is append-only).
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionSend, "credit_note", cn.ID, cn.CreditNoteNumber, map[string]any{
-			"credit_note_number": cn.CreditNoteNumber,
-			"invoice_id":         cn.InvoiceID,
-			"customer_id":        cn.CustomerID,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionSend, "credit_note", cn.ID, cn.CreditNoteNumber, map[string]any{
+		"credit_note_number": cn.CreditNoteNumber,
+		"invoice_id":         cn.InvoiceID,
+		"customer_id":        cn.CustomerID,
+	})
 
 	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "sent"})
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type settingsWith domain.TenantSettings
@@ -46,7 +47,7 @@ func (c *countingTaxer) TaxTopup(_ context.Context, _, _, _ string, line domain.
 }
 
 func newPurchaseService(ts domain.TenantSettings, stripe stripeIs, pageAddress bool, taxer *countingTaxer) *Service {
-	svc := NewService(newMemStore(), nil, newMemNumberer().withSettings(settingsWith(ts)))
+	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer().withSettings(settingsWith(ts))))
 	svc.SetStripeChecker(stripe)
 	svc.SetHostedPayConfigured(pageAddress)
 	svc.SetTopupTaxer(taxer)

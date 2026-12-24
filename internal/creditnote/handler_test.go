@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A credit note prints its invoice's reverse-charge sentence, decided from the
@@ -30,11 +31,11 @@ func TestCreditNotePDF_ReverseChargeInItsInvoicesWords(t *testing.T) {
 		{"a line of the invoice was taxed in India", cnStaticInvoices{inv: rc, lines: []domain.InvoiceLineItem{{TaxJurisdiction: "IN-MH"}}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := NewHandler(nil, HandlerDeps{
+			h := testparts.Fill(NewHandler(nil, HandlerDeps{
 				Customers: cnStaticCustomers{cust: domain.Customer{DisplayName: "Acme Corp"}},
 				Settings:  cnStaticSettings{ts: domain.TenantSettings{CompanyName: "Seller Ltd", CompanyCountry: "IE"}},
 				Invoices:  c.invoices,
-			})
+			}))
 			cn, items := longCreditNote(2, domain.CreditNoteIssued)
 			cn.SupplierSnapshot = &domain.DocumentSupplier{Name: "Seller Ltd", Country: "IE"}
 			bt, ci, orig, err := h.assemblePDFContext(context.Background(), "t1", cn)
@@ -70,10 +71,10 @@ func TestCreditNotePDF_FailedInvoiceReadIs500(t *testing.T) {
 		t.Fatalf("seed CN: %v", err)
 	}
 	sender := &cnCapturingSender{}
-	h := NewHandler(NewService(store, nil, nil), HandlerDeps{
+	h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{
 		Customers: cnStaticCustomers{cust: domain.Customer{ID: "cus_1", Email: "ap@acme.test"}},
 		Invoices:  cnStaticInvoices{err: errors.New("connection reset")},
-	})
+	}))
 	h.SetEmailSender(sender)
 	h.SetEmailConfigured(true)
 

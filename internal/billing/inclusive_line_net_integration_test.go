@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -118,7 +119,7 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.WireTestDefaults()
-	svc := invoice.NewService(invoices, clock.Real(), settings)
+	svc := testparts.Fill(invoice.NewService(invoices, clock.Real(), settings))
 	svc.SetTaxComputer(engine)
 	return composedRig{ctx: ctx, tenantID: tenantID, custID: cust.ID, invoices: invoices, engine: engine, svc: svc}
 }

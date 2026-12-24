@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // The invariant under test: refund money may only target a REAL card
@@ -79,7 +80,7 @@ func TestRetryRefund_OfflinePaid_FailsCleanlyInsteadOfForever(t *testing.T) {
 	store := newMemStore()
 	invoices := &memInvoiceReader{invoices: map[string]domain.Invoice{inv.ID: inv}}
 	refunder := &fakeRefunder{}
-	svc := NewService(store, invoices, refunder)
+	svc := testparts.Fill(NewService(store, invoices, refunder))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 
 	legacy := domain.CreditNote{

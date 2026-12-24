@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -861,7 +862,7 @@ func TestCreditReturn_VoidedInvoiceDoesNotHoldItsGrant(t *testing.T) {
 	r.apply(cust, inv.ID, 3000)
 	r.backdate(g, time.Now().UTC().Add(-time.Hour)) // after the issue, before now
 
-	invSvc := invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(r.db))
+	invSvc := testparts.Fill(invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(r.db)))
 	invSvc.SetCreditReverser(r.svc)
 	if _, err := invSvc.Void(r.ctx, r.tenantID, inv.ID); err != nil {
 		t.Fatalf("void: %v", err)

@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // ADR-109 (#964): an issued invoice keeps the buyer and supplier details it
@@ -57,6 +58,22 @@ type snapRig struct {
 	settings  *tenant.SettingsStore
 }
 
+// taxOnProfile charges no tax, and names the customer's billing profile as the
+// one the tax was worked out from, as billing.Engine does.
+type taxOnProfile struct {
+	testparts.None
+	customers *customer.PostgresStore
+}
+
+func (c taxOnProfile) TaxInvoice(ctx context.Context, tenantID string, inv domain.Invoice, lines []domain.InvoiceLineItem) (domain.InvoiceTax, error) {
+	t, err := c.None.TaxInvoice(ctx, tenantID, inv, lines)
+	if err != nil {
+		return t, err
+	}
+	t.Buyer, err = c.customers.GetBillingProfile(ctx, tenantID, inv.CustomerID)
+	return t, err
+}
+
 func newSnapRig(t *testing.T, name string) *snapRig {
 	t.Helper()
 	return newSnapRigWith(t, name, nil)
@@ -82,12 +99,14 @@ func newSnapRigWith(t *testing.T, name string, enc *crypto.Encryptor) *snapRig {
 		t.Fatalf("create customer: %v", err)
 	}
 	store := NewPostgresStore(db)
+	svc := testparts.Fill(NewService(store, clock.Real(), settings))
+	svc.SetTaxComputer(taxOnProfile{customers: customers})
 	if enc != nil {
 		store.SetEncryptor(enc)
 	}
 	r := &snapRig{
 		db: db, ctx: ctx, tenantID: tenantID, custID: cust.ID,
-		store: store, svc: NewService(store, clock.Real(), settings),
+		store: store, svc: svc,
 		customers: customers, settings: settings,
 	}
 	r.applyEra(t, eraBefore)

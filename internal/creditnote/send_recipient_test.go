@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreditNoteSend_RefusesNonBareRecipient: the "email" field of
@@ -26,10 +27,10 @@ func TestCreditNoteSend_RefusesNonBareRecipient(t *testing.T) {
 	}
 	newH := func() (*Handler, *cnCapturingSender) {
 		sender := &cnCapturingSender{}
-		h := NewHandler(NewService(store, nil, nil), HandlerDeps{
+		h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{
 			Customers: cnStaticCustomers{cust: domain.Customer{ID: "cus_1", DisplayName: "Acme", Email: "ap@acme.test"}},
 			Invoices:  cnStaticInvoices{inv: domain.Invoice{InvoiceNumber: "INV-9", Currency: "USD"}},
-		})
+		}))
 		h.SetEmailSender(sender)
 		h.SetEmailConfigured(true)
 		return h, sender

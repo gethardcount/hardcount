@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // flakySettings is a New York tenant on Net 30 whose settings read fails
@@ -39,7 +40,7 @@ var (
 // zone it read. A second read that fails cannot move it to UTC.
 func TestCreate_DueDateInTheZoneItRead_ASecondReadCannotFail(t *testing.T) {
 	settings := &flakySettings{failFrom: 2}
-	svc := NewService(newMemStore(), clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
+	svc := testparts.Fill(NewService(newMemStore(), clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings)))
 	inv, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -60,7 +61,7 @@ func TestCreate_DueDateInTheZoneItRead_ASecondReadCannotFail(t *testing.T) {
 func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 	settings := &flakySettings{}
 	store := newMemStore()
-	svc := NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
+	svc := testparts.Fill(NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings)))
 	taxes := &countingTaxes{}
 	svc.SetTaxComputer(taxes)
 	ctx := context.Background()
@@ -92,7 +93,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 
 	// The settings can be read again: the retry finalizes it.
 	settings.failFrom = 0
-	svc.SetTaxComputer(nil)
+	svc.SetTaxComputer(testparts.None{})
 	final, err = svc.Finalize(ctx, "t1", inv.ID)
 	if err != nil {
 		t.Fatalf("finalize again: %v", err)
@@ -107,7 +108,7 @@ func TestFinalize_UnzonedDraft_SettingsUnreadable_Refused(t *testing.T) {
 func TestFinalize_ZonedDraft_DueInItsOwnZone_WithoutReadingSettings(t *testing.T) {
 	settings := &flakySettings{}
 	store := newMemStore()
-	svc := NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings))
+	svc := testparts.Fill(NewService(store, clock.NewFake(zoneTestNow), newMemNumberer().withSettings(settings)))
 	ctx := context.Background()
 	inv, err := svc.Create(ctx, "t1", CreateInput{
 		CustomerID: "cus_1",

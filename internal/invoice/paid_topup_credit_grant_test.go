@@ -12,6 +12,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fixedGrant is the grant a paid top-up funded, as the credit store reads it.
@@ -42,7 +43,7 @@ func TestGetInvoice_PaidTopupReadsItsGrant(t *testing.T) {
 	mem.lineItems = map[string][]domain.InvoiceLineItem{inv.ID: {{InvoiceID: inv.ID, LineType: domain.LineTypeAddOn, Description: "Prepaid credit",
 		Quantity: 1, UnitAmountCents: 9000, AmountCents: 9000, TotalAmountCents: 9000, CommitGrantedCents: &grant}}}
 	expires := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
-	h := &Handler{svc: NewService(mem, nil, newMemNumberer()), topupGrants: fixedGrant{cents: 10000, expiresAt: &expires}}
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(mem, nil, newMemNumberer())), topupGrants: fixedGrant{cents: 10000, expiresAt: &expires}})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rctx := chi.NewRouteContext()

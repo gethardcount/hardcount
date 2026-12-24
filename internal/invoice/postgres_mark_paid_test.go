@@ -120,7 +120,8 @@ func TestMarkPaymentFailedReportingTransition_FlagsTheRealNotification(t *testin
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit seed tx: %v", err)
 	}
-	if _, err := store.Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
+	if _, err := store.Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC(),
+		Tax: domain.InvoiceTax{SubtotalCents: 1000, TotalAmountCents: 1000}}, nil); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 
@@ -292,7 +293,8 @@ func seedFinalizedInvoice(t *testing.T, db *postgres.DB, ctx context.Context, te
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit seed tx: %v", err)
 	}
-	if _, err := invoice.NewPostgresStore(db).Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC()}, nil); err != nil {
+	if _, err := invoice.NewPostgresStore(db).Finalize(ctx, tenantID, invID, invoice.FinalizeInput{IssuedAt: time.Now().UTC(), DueAt: time.Now().UTC(),
+		Tax: domain.InvoiceTax{SubtotalCents: 1000, TotalAmountCents: 1000}}, nil); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 	return invID

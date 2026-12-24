@@ -19,12 +19,8 @@ func (s *Service) TopupPayRefusal(ctx context.Context, inv domain.Invoice) error
 }
 
 // PaymentPageLive reports whether a hosted payment for the invoice may still
-// take, or has taken, the customer's money (PaymentPageReader). Unwired, it
-// reports none.
+// take, or has taken, the customer's money (PaymentPageReader).
 func (s *Service) PaymentPageLive(ctx context.Context, tenantID, id string) (bool, error) {
-	if s.paymentPages == nil {
-		return false, nil
-	}
 	live, err := s.paymentPages.PaymentPagesLive(ctx, tenantID, []string{id})
 	return live[id], err
 }

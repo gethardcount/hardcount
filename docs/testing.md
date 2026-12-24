@@ -61,6 +61,7 @@ A test double is a hand-written stand-in for a real dependency.
 
 - A double is for an outside service, such as Stripe or email, or for a peer domain behind the small interface its caller defines.
 - A double never copies a rule that lives in our SQL: a `WHERE` clause, a lock, a unique index or a conditional update. A Go copy proves the copy, not the query. Test that rule on the real store.
+- The server sets every part of a service, so the code has no nil checks for them. Build an invoice or credit-note service or handler in a test with `testparts.Fill(...)`: it fills each part the test does not set with one that does nothing.
 - Assert the resulting state. Count calls only when the call is the effect you check, such as "one email was queued".
 - Some packages have an in-memory copy of their own store (`memStore`). Do not write a new one, and add no SQL rule to an old one.
 

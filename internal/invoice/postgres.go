@@ -58,8 +58,7 @@ func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 // A top-up's payment calls it inside the settle transaction
 // (payInvoice), so the grant commits or rolls back with the
 // payment (ADR-078 D2). Satisfied by *credit.Service; declared consumer-side
-// so the invoice store needs no credit import. Unlike the outbox, this
-// dependency is NOT optional: paying a top-up fails loud with no funder wired.
+// so the invoice store needs no credit import.
 type CommitFunder interface {
 	GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber, currency string, amountCents int64, expiresAt *time.Time) (domain.CreditLedgerEntry, error)
 	// LockCustomerCreditTx takes the customer's credit lock, which the grant
@@ -77,7 +76,7 @@ func errCommitLineAlone() error {
 func (s *PostgresStore) SetCommitFunder(f CommitFunder) { s.commitFunder = f }
 
 // SetInvoiceNumberer wires the number a top-up takes when its payment issues
-// it. Unwired, paying a top-up fails loud and nothing is written.
+// it.
 func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 
 // DisputeLossRecorder writes the credit note that records a lost dispute on
@@ -88,7 +87,6 @@ func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 // RevokeForLostDisputeTx returns the note's id, or "" when the payment's
 // credit notes already return all of it. Satisfied by *creditnote.Service;
 // declared consumer-side so the invoice store needs no creditnote import.
-// Unwired, a loss on a top-up is refused, and boot refuses the server.
 type DisputeLossRecorder interface {
 	UnbilledUsageCents(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
 	RevokeForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (creditNoteID string, err error)
@@ -98,14 +96,6 @@ type DisputeLossRecorder interface {
 // top-up. A setter, because the credit-note service is built after this
 // store.
 func (s *PostgresStore) SetDisputeLossRecorder(r DisputeLossRecorder) { s.disputeLoss = r }
-
-// MustHaveDisputeLossRecorder stops boot when a lost dispute on a top-up
-// could not be recorded as its credit note.
-func (s *PostgresStore) MustHaveDisputeLossRecorder() {
-	if s.disputeLoss == nil {
-		panic("invoice.PostgresStore: no dispute loss recorder is wired (SetDisputeLossRecorder)")
-	}
-}
 
 // SetEncryptor wires AES-256-GCM encryption for the hosted-invoice public_token
 // at rest. When set (non-noop), the raw token is encrypted before storage and
@@ -513,9 +503,7 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, fn
 // invoice is dated and taxed when it is finalized.
 type FinalizeInput struct {
 	IssuedAt, DueAt time.Time
-	// Tax is nil only where no tax calculation is wired: the invoice then
-	// keeps the amounts it has.
-	Tax *domain.InvoiceTax
+	Tax             domain.InvoiceTax
 }
 
 // Finalize issues an operator's draft in one transaction: the status and
@@ -556,14 +544,10 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, in Fi
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	var buyer *domain.CustomerBillingProfile
-	if in.Tax != nil {
-		buyer = &in.Tax.Buyer
-		if err := writeTaxTx(ctx, tx, id, *in.Tax); err != nil {
-			return domain.Invoice{}, err
-		}
+	if err := writeTaxTx(ctx, tx, id, in.Tax); err != nil {
+		return domain.Invoice{}, err
 	}
-	if err := s.stampIssuedPartiesTx(ctx, tx, &inv, buyer); err != nil {
+	if err := s.stampIssuedPartiesTx(ctx, tx, &inv, &in.Tax.Buyer); err != nil {
 		return domain.Invoice{}, err
 	}
 	if onFinalized != nil {
@@ -1073,9 +1057,6 @@ func payRefusal(inv domain.Invoice) error {
 // issued parties and invoice.finalized. due_at stays NULL: a top-up has no
 // due date. The caller holds the row lock and pays the top-up next.
 func (s *PostgresStore) issueTopupTx(ctx context.Context, tx *sql.Tx, tenantID string, topup domain.Invoice, paidAt time.Time) error {
-	if s.numberer == nil || s.commitFunder == nil {
-		return errors.New("no invoice numberer or commit funder is wired")
-	}
 	// Writing invoice_number, a unique-key column, needs the full row lock.
 	// Take it now, before the customer and number locks, so this transaction
 	// never waits on the invoice row while it holds either. The upgrade from

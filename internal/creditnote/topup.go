@@ -243,9 +243,6 @@ const disputeLossReason = "Payment reversed in a dispute"
 // amendment): "Stripe won't: ... Automatically create a tax reversal for
 // disputes" (docs.stripe.com/tax/payment-intent/simplified).
 func (s *Service) RevokeForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (string, error) {
-	if s.credits == nil || s.numbers == nil {
-		return "", fmt.Errorf("recording a lost dispute on a top-up is not wired: it needs the credit granter and the number generator")
-	}
 	ctx = clock.EnsureEffectiveNow(ctx, s.clock)
 	cn, err := s.issueLostDisputeNoteTx(ctx, tx, tenantID, inv, d, unbilledCents)
 	if err != nil {
@@ -312,9 +309,6 @@ func (s *Service) issueLostDisputeNoteTx(ctx context.Context, tx *sql.Tx, tenant
 // invoice's currency (billing's figure), which a note on a top-up counts as
 // credit already used. It is read before the note's transaction.
 func (s *Service) UnbilledUsageCents(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error) {
-	if s.unbilled == nil {
-		return 0, fmt.Errorf("the unbilled usage reader is not wired (call SetUnbilledUsageReader)")
-	}
 	byCurrency, err := s.unbilled.UnbilledUsage(ctx, tenantID, inv.CustomerID)
 	if err != nil {
 		return 0, fmt.Errorf("read the usage not invoiced yet: %w", err)
@@ -327,9 +321,6 @@ func (s *Service) UnbilledUsageCents(ctx context.Context, tenantID string, inv d
 // notice says how much the customer can still spend. 0 when the invoice
 // funded no grant.
 func (s *Service) UnusedCredit(ctx context.Context, tenantID, invoiceID string, at time.Time) (int64, error) {
-	if s.credits == nil {
-		return 0, fmt.Errorf("the credit granter is not wired")
-	}
 	inv, err := s.invoices.Get(ctx, tenantID, invoiceID)
 	if err != nil {
 		return 0, err

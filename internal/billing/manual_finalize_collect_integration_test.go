@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -56,7 +57,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	settings := tenant.NewSettingsStore(db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(db))
 	customers := customer.NewPostgresStore(db)
-	svc := invoice.NewService(invoiceStore, clock.Real(), settings)
+	svc := testparts.Fill(invoice.NewService(invoiceStore, clock.Real(), settings))
 	svc.SetCreditApplier(creditSvc)
 
 	charger := &amountCharger{}
@@ -67,7 +68,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	)
 	engine.WireTestDefaults()
 
-	h := invoice.NewHandler(svc, customers, settings, invoice.HandlerDeps{})
+	h := testparts.Fill(invoice.NewHandler(svc, customers, settings, invoice.HandlerDeps{}))
 	h.SetCollector(engine)
 	routes := h.Routes()
 

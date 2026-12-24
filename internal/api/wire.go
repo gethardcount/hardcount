@@ -25,6 +25,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/wired"
 	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/session"
@@ -375,7 +376,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	// emitter or outbox writes nothing and reports nothing, so each is listed;
 	// TestMustWired_CoversEveryAuditedComponent and
 	// TestMustWiredOutbox_CoversEveryOutboxHolder pin the lists.
-	engine.MustValidate()
 	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
 		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
 		customerSvc, pricingSvc, priceListSvc, providerCostH)
@@ -385,11 +385,6 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	stripeAdapter.MustHaveAnomalyRecorder()
 	stripeAdapter.MustHandleRefunds()
 	stripeAdapter.MustHandleDisputes()
-	// Money returned outside Hardcount on a top-up is a credit note that
-	// revokes its credit; the dispute notices on a top-up read its figures.
-	invoiceStore.MustHaveDisputeLossRecorder()
-	invoiceSvc.MustHaveTopupCreditReader()
-	creditNoteSvc.MustRecordTopupReturns()
 
 	// Tax goes through the engine, which owns the tax provider.
 	invoiceSvc.SetTaxCommitter(engine)
@@ -402,6 +397,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
 	invoiceSvc.SetStripeChecker(stripeClients)
 	creditNoteSvc.SetTaxReverser(engine)
+	wired.Must(engine, invoiceStore, invoiceSvc, invoiceH, creditNoteSvc, creditNoteH)
 
 	billingH := billing.NewHandler(engine)
 	createPreviewH := billing.NewCreatePreviewHandler(

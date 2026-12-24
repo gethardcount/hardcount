@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A charge Stripe refuses for the key, not the card, is "not attempted"
@@ -237,7 +238,7 @@ func TestCollectPayment_RefusedKey_SaysWhatToFix(t *testing.T) {
 	r := newKeyRefusedRig(t, "Key Refused Collect", true, http.StatusUnauthorized, keyStripe401)
 	custID := r.customerWithCard("keycollect", "pm_keycollect")
 	inv := r.finalizedInvoice(custID, "INV-KEY-COLLECT")
-	h := invoice.NewHandler(r.invSvc, nil, nil, invoice.HandlerDeps{Charger: r.live, PaymentSetups: r.setups})
+	h := testparts.Fill(invoice.NewHandler(r.invSvc, nil, nil, invoice.HandlerDeps{Charger: r.live, PaymentSetups: r.setups}))
 
 	req := httptest.NewRequest(http.MethodPost, "/"+inv.ID+"/collect", nil)
 	req = req.WithContext(auth.WithTenantID(r.ctx, r.tenantID))

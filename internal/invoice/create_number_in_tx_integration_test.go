@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreate_FailedCreateUsesNoNumber: a manual invoice takes its number on
@@ -49,7 +50,7 @@ func TestCreate_FailedCreateUsesNoNumber(t *testing.T) {
 		return total
 	}
 
-	svc := invoice.NewService(store, nil, settings)
+	svc := testparts.Fill(invoice.NewService(store, nil, settings))
 	first, err := svc.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine})
 	if err != nil {
 		t.Fatalf("first create: %v", err)
@@ -60,7 +61,7 @@ func TestCreate_FailedCreateUsesNoNumber(t *testing.T) {
 	seqBefore := nextSeq()
 
 	emitter := &failingEmitter{}
-	failing := invoice.NewService(store, nil, settings)
+	failing := testparts.Fill(invoice.NewService(store, nil, settings))
 	failing.SetAuditLogger(emitter)
 	if _, err := failing.Create(ctx, tenantID, invoice.CreateInput{CustomerID: cust.ID, Currency: "USD", LineItems: oneLine}); !errors.Is(err, errEmitBoom) {
 		t.Fatalf("want the injected audit failure; got %v", err)
@@ -101,7 +102,7 @@ func TestCreate_TwoAtOnceTakeConsecutiveNumbers(t *testing.T) {
 	cust := seedAuditCustomer(t, db, tenantID, "two_at_once")
 	settings := tenant.NewSettingsStore(db)
 	store := invoice.NewPostgresStore(db)
-	newService := func() *invoice.Service { return invoice.NewService(store, nil, settings) }
+	newService := func() *invoice.Service { return testparts.Fill(invoice.NewService(store, nil, settings)) }
 
 	for i, want := range [][2]string{{"HC-000001", "HC-000002"}, {"HC-000003", "HC-000004"}} {
 		a, b := createTwoAtOnce(t, ctx, db, newService, tenantID, cust.ID)

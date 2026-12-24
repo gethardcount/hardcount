@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A manual invoice's issued_at and due_at anchor to the FINALIZE moment, not
@@ -17,7 +18,7 @@ func TestFinalize_ManualInvoice_AnchorsIssuedAndDueToFinalize(t *testing.T) {
 	t1 := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
 	t2 := t1.AddDate(0, 0, 5) // operator finalizes 5 days after composing the draft
 	fake := clock.NewFake(t1)
-	svc := NewService(newMemStore(), fake, newMemNumberer())
+	svc := testparts.Fill(NewService(newMemStore(), fake, newMemNumberer()))
 	ctx := context.Background()
 
 	inv, err := svc.Create(ctx, "t1", CreateInput{
@@ -54,7 +55,7 @@ func TestFinalize_ManualInvoice_DueOnReceiptDueEqualsIssued(t *testing.T) {
 	t1 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	t2 := t1.AddDate(0, 0, 2)
 	fake := clock.NewFake(t1)
-	svc := NewService(newMemStore(), fake, newMemNumberer())
+	svc := testparts.Fill(NewService(newMemStore(), fake, newMemNumberer()))
 	ctx := context.Background()
 
 	inv, err := svc.Create(ctx, "t1", CreateInput{

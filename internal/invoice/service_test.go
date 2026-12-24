@@ -17,6 +17,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/tax"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type memStore struct {
@@ -436,15 +437,15 @@ func TestNewService_RefusesNilSettings(t *testing.T) {
 			t.Errorf("panic = %q, want one naming the settings argument", msg)
 		}
 	}()
-	NewService(newMemStore(), nil, nil)
-	t.Fatal("NewService(nil settings) returned")
+	testparts.Fill(NewService(newMemStore(), nil, nil))
+	t.Fatal("testparts.Fill(NewService(nil settings)) returned")
 }
 
 // oneLine is the line of a new invoice in a test about something else.
 var oneLine = []LineItemInput{{Description: "Setup", Quantity: 1, UnitAmountCents: 5000}}
 
 func TestCreate(t *testing.T) {
-	svc := NewService(newMemStore(), nil, newMemNumberer())
+	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 	ctx := context.Background()
 
 	t.Run("valid", func(t *testing.T) {
@@ -505,7 +506,7 @@ func TestCreate(t *testing.T) {
 // it can still be voided.
 func TestFinalize_ADraftWithNoLinesIsRefused(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	ctx := context.Background()
 	inv, err := testutil.CreateInvoice(ctx, store, "t1", domain.Invoice{
 		CustomerID: "c", Status: domain.InvoiceDraft, BillingReason: domain.BillingReasonManual, BillingTimezone: "UTC",
@@ -522,7 +523,7 @@ func TestFinalize_ADraftWithNoLinesIsRefused(t *testing.T) {
 }
 
 func TestFinalizeAndVoid(t *testing.T) {
-	svc := NewService(newMemStore(), nil, newMemNumberer())
+	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
@@ -644,7 +645,7 @@ func (f *fakeTaxReverser) ReverseTax(ctx context.Context, _ string, req tax.Reve
 // transaction to keep your tax records accurate."
 func TestVoid_ReversesUpstreamTaxTransaction(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
 	ctx := context.Background()
@@ -768,9 +769,10 @@ func TestVoid_PartialTaxReversalAfterPriorCreditNote(t *testing.T) {
 	// transaction again. An unconditional ModeFull would double-reverse the
 	// already-reversed slice and under-remit the tenant's output tax.
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
+	svc.SetCreditNoteTotaler(&fakeCreditNoteTotaler{credited: 5000})
 	ctx := context.Background()
 
 	inv, _ := svc.Create(ctx, "t1", CreateInput{
@@ -824,7 +826,7 @@ func (f *fakeCreditNoteTotaler) IssuedCreditedCents(_ context.Context, _, _ stri
 // evidence left that the test had gone.
 func TestVoid_CreditApplied_TaxNotUnderReversed(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
 	svc.SetCreditNoteTotaler(&fakeCreditNoteTotaler{credited: 0}) // no credit note exists
@@ -867,7 +869,7 @@ func TestVoid_CreditApplied_TaxNotUnderReversed(t *testing.T) {
 // of it converge (RetryPendingTaxReversal re-drives it).
 func TestVoid_WrittenOffInvoice_ReversesTaxOnce(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	rev := &fakeTaxReverser{}
 	svc.SetTaxReverser(rev)
 	ctx := context.Background()
@@ -909,7 +911,7 @@ func TestVoid_WrittenOffInvoice_ReversesTaxOnce(t *testing.T) {
 // (TestRecordOfflinePayment_ProcessStopsAfterCommit_EventsAndAuditSaved).
 func TestRecordOfflinePayment(t *testing.T) {
 	mkSvc := func() (*Service, *captureAuditInvoice) {
-		svc := NewService(newMemStore(), nil, newMemNumberer())
+		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		audit := &captureAuditInvoice{}
 		svc.SetAuditLogger(audit)
 		return svc, audit
@@ -1005,7 +1007,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 	// Mutation: drop the refusal in RecordOfflinePayment → it is paid.
 	t.Run("rejects a finalized usage invoice", func(t *testing.T) {
 		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
 			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending,
 			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
@@ -1025,7 +1027,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 	// still takes a payment.
 	t.Run("takes a payment on a written-off usage invoice", func(t *testing.T) {
 		store := newMemStore()
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		inv, err := store.CreateWithLineItems(ctx, "t1", domain.Invoice{
 			CustomerID: "c", SubscriptionID: "s", Status: domain.InvoiceUncollectible, PaymentStatus: domain.PaymentFailed,
 			BillingReason: domain.BillingReasonSubscriptionCycle, Currency: "USD", TotalAmountCents: 1000, AmountDueCents: 1000,
@@ -1069,7 +1071,7 @@ func TestRecordOfflinePayment(t *testing.T) {
 			ID: "inv_amt", TenantID: "t1", CustomerID: "c", InvoiceNumber: "HC-42",
 			Status: domain.InvoiceFinalized, AmountDueCents: 4200, Currency: "USD",
 		}
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		audit := &captureAuditInvoice{}
 		svc.SetAuditLogger(audit)
 
@@ -1104,7 +1106,7 @@ func (r *recordingTaxCommitter) CommitTax(ctx context.Context, _, invoiceID, _ s
 // transaction id — and leaves already-committed / non-stripe invoices alone.
 func TestRetryPendingTaxCommit(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	committer := &recordingTaxCommitter{}
 	svc.SetTaxCommitter(committer)
 	ctx := postgres.WithLivemode(context.Background(), true)
@@ -1152,7 +1154,7 @@ func TestRetryPendingTaxCommit(t *testing.T) {
 func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 	base := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	store := newMemStore()
-	svc := NewService(store, &steppingClock{at: base}, newMemNumberer())
+	svc := testparts.Fill(NewService(store, &steppingClock{at: base}, newMemNumberer()))
 	committer := &recordingTaxCommitter{}
 	svc.SetTaxCommitter(committer)
 	for _, id := range []string{"orphan_1", "orphan_2"} {
@@ -1181,7 +1183,7 @@ func TestRetryPendingTaxCommit_EachInvoiceOnItsOwnInstant(t *testing.T) {
 func TestServiceReads_SetBillingPeriodDisplay(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer().withSettings(dispSettings{tz: "America/New_York"}))
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer().withSettings(dispSettings{tz: "America/New_York"})))
 
 	start := time.Date(2026, 5, 1, 18, 30, 0, 0, time.UTC) // May 2 00:00 IST
 	end := time.Date(2026, 5, 31, 18, 30, 0, 0, time.UTC)  // Jun 1 00:00 IST

@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -38,7 +39,7 @@ func eventsWired(db *postgres.DB) (*invoice.PostgresStore, *invoice.Service) {
 	outbox := webhook.NewOutboxStore(db)
 	store := invoice.NewPostgresStore(db)
 	store.SetOutboxEnqueuer(outbox)
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	return store, svc
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -110,10 +111,10 @@ func newDeadlockInvoiceRig(t *testing.T, db *postgres.DB, name string) *deadlock
 	pg := invoice.NewPostgresStore(db)
 	pg.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 	store := &deadlockOnceInvoices{PostgresStore: pg}
-	svc := invoice.NewService(store, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	credits := &deadlockOnceCredits{CreditApplier: credit.NewService(credit.NewPostgresStore(db))}
 	svc.SetCreditApplier(credits)
-	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}})
+	h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: &collectCharger{}, PaymentSetups: readyPaymentSetup{}}))
 	return &deadlockInvoiceRig{
 		t: t, db: db, ctx: ctx, tenantID: tenantID, store: store, credits: credits, inv: inv,
 		srv: requesttest.Root(middleware.Idempotency(db, nil)(h.Routes())),

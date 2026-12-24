@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A void stamps voided_at at the instant its caller bound, not at a later
@@ -27,7 +28,7 @@ func TestVoid_StampsTheDecidedTime(t *testing.T) {
 		t.Fatalf("create customer: %v", err)
 	}
 	invStore := invoice.NewPostgresStore(db)
-	svc := invoice.NewService(invStore, clock.Real(), tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(invStore, clock.Real(), tenant.NewSettingsStore(db)))
 	inv, err := testutil.CreateInvoice(ctx, invStore, tenantID, domain.Invoice{
 		CustomerID: cust.ID, InvoiceNumber: "INV-VOID-DECIDED",
 		Status: domain.InvoiceFinalized, PaymentStatus: domain.PaymentPending, Currency: "USD",

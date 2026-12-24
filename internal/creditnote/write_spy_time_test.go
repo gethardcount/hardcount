@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // refundWriteStore records the instant a refund-status write's ctx carries:
@@ -99,10 +100,10 @@ func spiedWrites() []spiedWrite {
 			if err != nil {
 				t.Fatalf("seed: %v", err)
 			}
-			h := NewHandler(cnService(store, cardInvoice(), nil), HandlerDeps{
+			h := testparts.Fill(NewHandler(cnService(store, cardInvoice(), nil), HandlerDeps{
 				Customers: cnStaticCustomers{cust: domain.Customer{ID: "cus_1", DisplayName: "Acme", Email: "ap@acme.test"}},
 				Invoices:  cnStaticInvoices{inv: domain.Invoice{InvoiceNumber: "INV-9", Currency: "USD"}},
-			})
+			}))
 			sender := &instantSender{}
 			h.SetEmailSender(sender)
 			h.SetEmailConfigured(true)

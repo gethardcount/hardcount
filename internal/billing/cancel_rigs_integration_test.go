@@ -22,6 +22,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -143,7 +144,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	invStore := invoice.NewPostgresStore(db)
 	settings := tenant.NewSettingsStore(db)
 	creditSvc := credit.NewService(credit.NewPostgresStore(db))
-	cnSvc := creditnote.NewService(creditnote.NewPostgresStore(db), invStore, nil, creditSvc)
+	cnSvc := testparts.Fill(creditnote.NewService(creditnote.NewPostgresStore(db), invStore, nil, creditSvc))
 	cnSvc.SetNumberGenerator(settings)
 	if o.taxRate > 0 {
 		if _, err := settings.Update(ctx, tenantID, func(ts *domain.TenantSettings) error {
@@ -206,7 +207,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 	ingest(o.usageUnits, periodStart.AddDate(0, 0, 2))
 
 	subSvc := newSubService(db, subStore, clock.NewFake(rigCancelAt), e)
-	invSvc := invoice.NewService(invStore, clock.Real(), settings)
+	invSvc := testparts.Fill(invoice.NewService(invStore, clock.Real(), settings))
 	invSvc.SetTaxComputer(e)
 	return &usageCancelRig{
 		ctx: ctx, db: db, tenantID: tenantID, customerID: cust.ID, subID: sub.ID, lastPaidID: last.ID,

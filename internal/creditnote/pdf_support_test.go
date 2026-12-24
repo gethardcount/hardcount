@@ -6,6 +6,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type cnStaticSettings struct{ ts domain.TenantSettings }
@@ -23,11 +24,11 @@ func TestCreditNotePDF_PrintsSupportURL(t *testing.T) {
 		CompanyName: "Seller Now Ltd",
 		SupportURL:  "https://seller.test/help",
 	}}
-	h := NewHandler(nil, HandlerDeps{
+	h := testparts.Fill(NewHandler(nil, HandlerDeps{
 		Customers: cnStaticCustomers{cust: domain.Customer{DisplayName: "Acme Corp"}},
 		Settings:  settings,
 		Invoices:  cnStaticInvoices{inv: domain.Invoice{InvoiceNumber: "HC-202604-0042", Currency: "USD"}},
-	})
+	}))
 
 	for _, c := range []struct {
 		name     string

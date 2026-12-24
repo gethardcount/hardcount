@@ -12,7 +12,7 @@ import (
 // a forgotten SetAuditLogger line compiles fine and silently drops the
 // component's audit coverage — services deliberately skip emission on a nil
 // emitter so unit tests stay fake-friendly. This is the loud boot-time
-// counterpart (same shape as engine.MustValidate): call it from the
+// counterpart (same shape as wired.Must): call it from the
 // composition root after the SetAuditLogger cluster, and add every newly
 // audited component to that call.
 //

@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -96,7 +97,7 @@ func newTopupRig(t *testing.T, name string) *topupRig {
 	settings := tenant.NewSettingsStore(db)
 	invStore.SetInvoiceNumberer(settings)
 	customers := customer.NewPostgresStore(db)
-	invSvc := invoice.NewService(invStore, nil, settings)
+	invSvc := testparts.Fill(invoice.NewService(invStore, nil, settings))
 	invSvc.SetTopupTaxer(testutil.UntaxedTopups{})
 	invSvc.SetCustomerReader(customers)
 

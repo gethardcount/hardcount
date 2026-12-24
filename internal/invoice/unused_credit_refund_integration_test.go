@@ -21,6 +21,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -39,7 +40,7 @@ func newUnusedCreditRefundCNService(h *commitHarness) *creditnote.Service {
 // some.
 func newCardUnusedCreditRefundService(h *commitHarness, refunds creditnote.Refunder) *creditnote.Service {
 	cnStore := creditnote.NewPostgresStore(h.db)
-	cnSvc := creditnote.NewService(cnStore, h.invStore, refunds, h.creditSvc)
+	cnSvc := testparts.Fill(creditnote.NewService(cnStore, h.invStore, refunds, h.creditSvc))
 	cnSvc.SetNumberGenerator(tenant.NewSettingsStore(h.db))
 	cnSvc.SetUnbilledUsageReader(fixedUnbilled{})
 	cnSvc.SetStripeRefundRecording(h.invStore, webhook.NewOutboxStore(h.db))

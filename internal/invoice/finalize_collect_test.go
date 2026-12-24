@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeCharger records whether the auto-charge was attempted.
@@ -73,7 +74,7 @@ func TestFinalize_QueuesThenCollectsThroughTheOneCollector(t *testing.T) {
 		t.Fatalf("seed invoice: %v", err)
 	}
 	collector := &recordingCollector{store: store}
-	h := &Handler{svc: NewService(store, nil, newMemNumberer())}
+	h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer()))})
 	h.SetCollector(collector)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/invoices/"+inv.ID+"/finalize", nil)

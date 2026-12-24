@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeRefunder records refund calls so tests can assert the Stripe leg ran
@@ -171,7 +172,7 @@ func setupRefundSvc(t *testing.T) (*Service, *memStore, *memInvoiceReader, *fake
 		},
 	}
 	refunder := &fakeRefunder{}
-	svc := NewService(store, invoices, refunder)
+	svc := testparts.Fill(NewService(store, invoices, refunder))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	return svc, store, invoices, refunder
 }

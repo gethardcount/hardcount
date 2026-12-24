@@ -15,6 +15,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // noCardSetup answers that the customer has saved no card.
@@ -49,11 +50,11 @@ func TestCollect_AnInvoiceYouMakeIsPaidInMoney(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("grant credit: %v", err)
 			}
-			svc := invoice.NewService(r.store, nil, tenant.NewSettingsStore(db))
+			svc := testparts.Fill(invoice.NewService(r.store, nil, tenant.NewSettingsStore(db)))
 			svc.SetStripeChecker(stripeConnected{})
 			svc.SetCreditApplier(credits)
 			charger := &chargedCents{}
-			h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: tc.setups})
+			h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: tc.setups}))
 			r.srv = requesttest.Root(middleware.Idempotency(db, nil)(h.Routes()))
 
 			res := r.post("collect", "idem-paid-in-money", "")
@@ -101,9 +102,9 @@ func (s *amountFallsAtTheClaim) ClaimManualCollect(ctx context.Context, tenantID
 func TestCollect_ChargesTheAmountDueAfterTheClaim(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	r := newDeadlockInvoiceRig(t, db, "Amount After Claim")
-	svc := invoice.NewService(&amountFallsAtTheClaim{PostgresStore: r.store.PostgresStore, db: db}, nil, tenant.NewSettingsStore(db))
+	svc := testparts.Fill(invoice.NewService(&amountFallsAtTheClaim{PostgresStore: r.store.PostgresStore, db: db}, nil, tenant.NewSettingsStore(db)))
 	charger := &chargedCents{}
-	h := invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}})
+	h := testparts.Fill(invoice.NewHandler(svc, nil, nil, invoice.HandlerDeps{Charger: charger, PaymentSetups: readyPaymentSetup{}}))
 	r.srv = requesttest.Root(middleware.Idempotency(db, nil)(h.Routes()))
 
 	if res := r.post("collect", "idem-amount-after-claim", ""); res.Code != http.StatusOK {

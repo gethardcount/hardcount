@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeSettingsReader returns a fixed tenant net-term default, or err.
@@ -44,7 +45,7 @@ func TestCreate_NetPaymentTermResolution(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			svc := NewService(newMemStore(), nil, newMemNumberer().withSettings(tc.settings))
+			svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer().withSettings(tc.settings)))
 			inv, err := svc.Create(ctx, "t1", CreateInput{
 				CustomerID:         "cus_1",
 				NetPaymentTermDays: tc.input,
@@ -73,7 +74,7 @@ func TestCreate_NetPaymentTermResolution(t *testing.T) {
 func TestCreate_NetTermsUnreadableFailsCreate(t *testing.T) {
 	t.Parallel()
 	numberer := newMemNumberer()
-	svc := NewService(newMemStore(), nil, numberer.withSettings(fakeSettingsReader{err: errors.New("settings read: connection reset")}))
+	svc := testparts.Fill(NewService(newMemStore(), nil, numberer.withSettings(fakeSettingsReader{err: errors.New("settings read: connection reset")})))
 
 	if _, err := svc.Create(context.Background(), "t1", CreateInput{CustomerID: "cus_1", LineItems: oneLine}); err == nil {
 		t.Fatal("create succeeded with unreadable tenant settings; want an error")

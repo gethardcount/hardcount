@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -70,7 +71,7 @@ func newOpenAtZeroRig(t *testing.T, db *postgres.DB, name string, paymentStatus 
 		pg.SetOutboxEnqueuer(webhook.NewOutboxStore(db))
 		store = pg
 	}
-	h := invoice.NewHandler(invoice.NewService(store, nil, tenant.NewSettingsStore(db)), nil, nil, invoice.HandlerDeps{})
+	h := testparts.Fill(invoice.NewHandler(testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db))), nil, nil, invoice.HandlerDeps{}))
 	aud := &auditActions{}
 	h.SetAuditLogger(aud)
 	return &openAtZeroRig{t: t, db: db, ctx: ctx, tenantID: tenantID, inv: inv, h: h, audit: aud}

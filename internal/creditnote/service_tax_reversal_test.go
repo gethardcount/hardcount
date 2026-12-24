@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // issueRecordedRefund issues on inv a note recording a refund made in Stripe
@@ -84,7 +85,7 @@ func TestIssue_TaxReversalOnPaidInvoiceWithTransaction(t *testing.T) {
 	}
 	refunder := &fakeRefunder{}
 	rev := &fakeTaxReverser{returnID: "tx_reversal_1"}
-	svc := NewService(store, invoices, refunder, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, refunder, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	svc.SetTaxReverser(rev)
 
@@ -136,7 +137,7 @@ func TestIssue_NoReversalWhenInvoiceHasNoTransactionID(t *testing.T) {
 	}
 	refunder := &fakeRefunder{}
 	rev := &fakeTaxReverser{}
-	svc := NewService(store, invoices, refunder, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, refunder, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	svc.SetTaxReverser(rev)
 
@@ -158,7 +159,7 @@ func TestIssue_NoReversalForABanksReturn(t *testing.T) {
 		StripePaymentIntentID: "pi_3", TaxTransactionID: "tx_upstream_3",
 	}}}
 	rev := &fakeTaxReverser{}
-	svc := NewService(newMemStore(), invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(newMemStore(), invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	svc.SetTaxReverser(rev)
 
@@ -189,7 +190,7 @@ func TestIssue_NoReverserWiredDoesNotCall(t *testing.T) {
 		},
 	}
 	refunder := &fakeRefunder{}
-	svc := NewService(store, invoices, refunder, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, refunder, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 
 	cn := issueRecordedRefund(t, svc, invoices.invoices["inv_paid"], 0)
@@ -232,7 +233,7 @@ func TestIssue_ReversalFailureStillIssuesCN(t *testing.T) {
 			store.invoices = invoices
 			// Every separate marker write fails: the marker must not depend on one.
 			store.setPendingErr = errors.New("db: connection reset")
-			svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+			svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 			svc.SetNumberGenerator(&fakeCNNumbers{})
 			svc.SetTaxReverser(tc.rev)
 
@@ -278,7 +279,7 @@ func TestRetryPendingCreditNoteTaxReversal_ReDrivesAndClears(t *testing.T) {
 	}
 	store.invoices = invoices
 	rev := &fakeTaxReverser{failWith: errors.New("stripe: transient")}
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	svc.SetTaxReverser(rev)
 
@@ -329,7 +330,7 @@ func TestRetryPendingCreditNoteTaxReversal_EachNoteOnItsOwnInstant(t *testing.T)
 	base := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	server := clock.NewFake(base)
 	rev := &fakeTaxReverser{failWith: errors.New("stripe: transient")}
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
 	svc.SetTaxReverser(rev)
 	svc.SetClock(server)
@@ -347,8 +348,8 @@ func TestRetryPendingCreditNoteTaxReversal_EachNoteOnItsOwnInstant(t *testing.T)
 	}
 }
 
-// A note is issued and the process stops before the reversal call (here: no
-// reverser is wired while it is issued, so the call is never made). The issue
+// A note is issued and the process stops before the reversal call (here: the
+// call fails, and what the store held as it began is checked). The issue
 // statement already marked the reversal as owed, so the sweep makes it on a
 // later tick. Before, the marker was written only after a failed call, and
 // such a note was found only for 24 hours, by a second arm of the list.
@@ -368,13 +369,22 @@ func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNever
 		},
 	}
 	store.invoices = invoices
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetNumberGenerator(&fakeCNNumbers{})
+	stopped := &stoppedReverser{store: store}
+	svc.SetTaxReverser(stopped)
 
 	cn := issueRecordedRefund(t, svc, invoices.invoices["inv_tax"], 0)
+	if !stopped.owedAtCall {
+		t.Error("the reversal was not marked as owed before the call")
+	}
 	if !cn.TaxReversalPending || cn.TaxTransactionID != "" {
 		t.Fatalf("after issue: pending=%v tx=%q, want the reversal marked as owed and not yet made", cn.TaxReversalPending, cn.TaxTransactionID)
 	}
+	// The process stopped, so the failure was not recorded either, and set no wait.
+	owed := store.notes[cn.ID]
+	owed.TaxReversalNextTryAt = nil
+	store.notes[cn.ID] = owed
 
 	rev := &fakeTaxReverser{returnID: "tx_reversal_recovered"}
 	svc.SetTaxReverser(rev)
@@ -389,6 +399,19 @@ func TestRetryPendingCreditNoteTaxReversal_RecoversANoteWhoseInlineReversalNever
 	if len(rev.calls) != 1 {
 		t.Errorf("reverse calls: got %d, want 1", len(rev.calls))
 	}
+}
+
+// stoppedReverser fails, and records whether the note was already marked as
+// owing its reversal when the call began.
+type stoppedReverser struct {
+	store      *memStore
+	owedAtCall bool
+}
+
+func (s *stoppedReverser) ReverseTax(ctx context.Context, tenantID string, req tax.ReversalRequest) (*tax.ReversalResult, error) {
+	cn, err := s.store.Get(ctx, tenantID, req.CreditNoteID)
+	s.owedAtCall = err == nil && cn.TaxReversalPending
+	return nil, errors.New("the process stopped")
 }
 
 // fakeCreditGranter is a CreditGranter that holds no top-up grant.
@@ -432,7 +455,7 @@ func TestRetryPendingCreditNoteTaxReversal_ZeroTaxInvoice_IsReversedLikeAnyOther
 		},
 	}
 	rev := &fakeTaxReverser{returnID: "tx_reversal_zero_tax"}
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 
@@ -484,7 +507,7 @@ func TestRetryPendingCreditNoteTaxReversal_OneWriteStoresTheReversalAndClearsThe
 		},
 	}
 	rev := &fakeTaxReverser{returnID: "tx_reversal_ok"}
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 
@@ -546,7 +569,7 @@ func TestRetryPendingCreditNoteTaxReversal_AFailedReDriveRecordsWhyAndWhen(t *te
 	store := newMemStore()
 	rev := &fakeTaxReverser{failWith: errors.New("stripe 503")}
 	invoices := taxInvoiceReader()
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 	cn := seedTaxOrphan(t, store, true)
@@ -578,7 +601,7 @@ func TestRetryPendingCreditNoteTaxReversal_EmptyResultOnTaxBearingInvoiceIsFailu
 	store := newMemStore()
 	rev := &fakeTaxReverser{emptyResult: true} // provider returned no transaction
 	invoices := taxInvoiceReader()
-	svc := NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{})
+	svc := testparts.Fill(NewService(store, invoices, &fakeRefunder{}, &fakeCreditGranter{}))
 	svc.SetTaxReverser(rev)
 	store.invoices = invoices
 	cnPending := seedTaxOrphan(t, store, true)

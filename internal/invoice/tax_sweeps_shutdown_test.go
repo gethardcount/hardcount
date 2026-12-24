@@ -9,6 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // cancellingCommitter cancels the caller's ctx on its first call: a SIGTERM or
@@ -63,7 +64,7 @@ func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 					TaxFacts: domain.TaxFacts{TaxProvider: "stripe_tax", TaxCalculationID: "taxcalc_" + id},
 				}
 			}
-			svc := NewService(mem, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(mem, nil, newMemNumberer()))
 			f := &cancellingCommitter{cancel: cancel}
 			svc.SetTaxCommitter(f)
 			n, errs := svc.RetryPendingTaxCommit(ctx, 50)
@@ -78,7 +79,7 @@ func TestTaxSweeps_StopBetweenRowsOnceCtxIsDone(t *testing.T) {
 					TaxTransactionID: "tx_" + id, TotalAmountCents: 1000, AmountDueCents: 1000,
 				}
 			}
-			svc := NewService(mem, nil, newMemNumberer())
+			svc := testparts.Fill(NewService(mem, nil, newMemNumberer()))
 			f := &cancellingReverser{cancel: cancel}
 			svc.SetTaxReverser(f)
 			n, errs := svc.RetryPendingTaxReversal(ctx, 50)
@@ -167,7 +168,7 @@ func TestRetryPendingTaxReversal_AnsweredAtTheEnd_IsStamped(t *testing.T) {
 			TaxTransactionID: "tx_1", TotalAmountCents: 1000, AmountDueCents: 1000,
 		}
 		store := &liveStamps{memStore: mem}
-		svc := NewService(store, nil, newMemNumberer())
+		svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 		svc.SetTaxReverser(lateReverser{})
 		n, errs := svc.RetryPendingTaxReversal(postgres.WithLivemode(context.Background(), true), 50)
 		if n != 1 || len(errs) != 0 || len(store.stamped) != 1 {
@@ -213,7 +214,7 @@ func TestTaxSweeps_HangingRow_TheNextIsWorked(t *testing.T) {
 				for _, id := range []string{"inv_1", "inv_2"} {
 					mem.invoices[id] = tc.row(id)
 				}
-				n, errs := tc.run(NewService(deferLog{mem}, nil, newMemNumberer()), mem)
+				n, errs := tc.run(testparts.Fill(NewService(deferLog{mem}, nil, newMemNumberer())), mem)
 				if n != 1 || len(errs) != 1 {
 					t.Errorf("%d worked, errors %v; want 1 and the hanging row's", n, errs)
 				}

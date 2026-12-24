@@ -12,6 +12,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // currencyFactsFake is CustomerCurrencyFacts: a profile currency and the
@@ -38,9 +39,9 @@ func (f currencySettingsFake) Get(context.Context, string) (domain.TenantSetting
 // currencyHandler is the create route over a service whose currency facts
 // and workspace default are the given ones.
 func currencyHandler(store *memStore, facts currencyFactsFake, settings currencySettingsFake) *Handler {
-	svc := NewService(store, nil, newMemNumberer().withSettings(settings))
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer().withSettings(settings)))
 	svc.SetCustomerCurrencyFacts(facts)
-	return &Handler{svc: svc}
+	return testparts.Fill(&Handler{svc: svc})
 }
 
 func postCreate(t *testing.T, h *Handler, body string) *httptest.ResponseRecorder {

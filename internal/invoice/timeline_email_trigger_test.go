@@ -12,6 +12,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type emailRowsFake struct{ rows []EmailEventRow }
@@ -36,13 +37,13 @@ func TestPaymentTimeline_SetupLinkRowsCarryTheirCause(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	at := time.Now().UTC()
-	h := &Handler{
-		svc: NewService(store, nil, newMemNumberer()),
+	h := testparts.Fill(&Handler{
+		svc: testparts.Fill(NewService(store, nil, newMemNumberer())),
 		emailEvents: &emailRowsFake{rows: []EmailEventRow{
 			{ID: "em1", EmailType: "payment_setup_request", Status: "dispatched", EffectiveAt: at, Trigger: "finalize_no_pm"},
 			{ID: "em2", EmailType: "payment_setup_request", Status: "skipped", EffectiveAt: at.Add(time.Minute), Trigger: "operator_resend"},
 		}},
-	}
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rctx := chi.NewRouteContext()

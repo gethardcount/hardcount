@@ -13,6 +13,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // cnCapturingSender records the SendCreditNote call.
@@ -96,13 +97,13 @@ func TestCreditNoteSendEmail(t *testing.T) {
 
 	newH := func() (*Handler, *cnCapturingSender) {
 		sender := &cnCapturingSender{}
-		h := NewHandler(NewService(store, nil, nil), HandlerDeps{
+		h := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{
 			Customers: cnStaticCustomers{cust: domain.Customer{
 				ID: "cus_1", DisplayName: "Acme", Email: "ap@acme.test",
 				AdditionalEmails: []string{"finance@acme.test"},
 			}},
 			Invoices: cnStaticInvoices{inv: domain.Invoice{InvoiceNumber: "INV-9", Currency: "USD"}},
-		})
+		}))
 		h.SetEmailSender(sender)
 		h.SetEmailConfigured(true)
 		return h, sender
@@ -160,7 +161,7 @@ func TestCreditNoteSendEmail(t *testing.T) {
 	if rr := cnSendReq(t, h, issued.ID, `{"email":"a@b.co","cc":["c@d.co"]}`); rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), `"param":"cc"`) {
 		t.Fatalf("unknown key: status %d %s, want 422 on cc", rr.Code, rr.Body.String())
 	}
-	bare := NewHandler(NewService(store, nil, nil), HandlerDeps{})
+	bare := testparts.Fill(NewHandler(testparts.Fill(NewService(store, nil, nil)), HandlerDeps{}))
 	if rr := cnSendReq(t, bare, issued.ID, `{"email":"a@b.co"}`); rr.Code != http.StatusConflict {
 		t.Fatalf("no sender wired: status %d, want 409", rr.Code)
 	}

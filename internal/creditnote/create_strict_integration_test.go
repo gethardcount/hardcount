@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCreateCreditNote_UnknownFieldRefused: POST /v1/credit-notes refuses a
@@ -31,10 +32,10 @@ func TestCreateCreditNote_UnknownFieldRefused(t *testing.T) {
 	tenantID := testutil.CreateTestTenant(t, db, "CN Strict Create")
 	_, inv := seedInvoiceForCN(t, db, tenantID, "strict", domain.InvoicePaid, domain.PaymentSucceeded, "pi_strict")
 
-	svc := creditnote.NewService(creditnote.NewPostgresStore(db), invoice.NewPostgresStore(db), nil)
+	svc := testparts.Fill(creditnote.NewService(creditnote.NewPostgresStore(db), invoice.NewPostgresStore(db), nil))
 	svc.SetNumberGenerator(tenant.NewSettingsStore(db))
 	linkRefund(svc, db, "re_strict", "pi_strict", 3000)
-	srv := middleware.Idempotency(db, nil)(creditnote.NewHandler(svc, creditnote.HandlerDeps{}).Routes())
+	srv := middleware.Idempotency(db, nil)(testparts.Fill(creditnote.NewHandler(svc, creditnote.HandlerDeps{})).Routes())
 
 	post := func(body, key string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))

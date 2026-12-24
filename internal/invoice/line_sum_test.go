@@ -7,6 +7,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A manual invoice's lines are each checked (quantity × unit amount must
@@ -15,7 +16,7 @@ import (
 // Amounts this large (near 9.2 × 10^18 cents) are not realistic.
 func TestCreate_LinesPastInt64Refused(t *testing.T) {
 	store := newMemStore()
-	svc := NewService(store, nil, newMemNumberer())
+	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	_, err := svc.Create(context.Background(), "t1", CreateInput{
 		CustomerID: "cus_1",
 		LineItems: []LineItemInput{
