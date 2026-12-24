@@ -104,8 +104,8 @@ type Server struct {
 	OutboxStore      *webhook.OutboxStore
 	EmailOutboxStore *email.OutboxStore
 	EmailSender      *email.Sender
-	// EmailSettledChecker lets the email dispatcher skip an action-required
-	// email whose invoice was settled while it was queued.
+	// EmailSettledChecker lets the email dispatcher skip an email that
+	// its invoice's state made obsolete while it was queued.
 	EmailSettledChecker email.InvoiceSettledChecker
 	CreditSvc           *credit.Service
 	CreditWarner        *gate.Warner // the credit_warning job

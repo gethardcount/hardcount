@@ -75,6 +75,8 @@ original text.
 
 ### Fixed
 
+- **An invoice voided before its email was sent is no longer emailed as due.** Its Activity says the email was not sent, and why. A paid or uncollectible invoice is still emailed. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))
+- **The dashboard no longer says that Settings can add a business name to an invoice already issued without one.** An issued invoice's details do not change; the name you set is on later invoices. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))
 - **The log no longer warns of "credit ledger drift" when a customer's credit has only just expired.** The warning now means that credit was taken without being recorded against a grant. No amount changes. ([#2222](https://github.com/gethardcount/hardcount/pull/2222))
 - **A streamed Gemini call from LiteLLM 1.112.0 no longer has a provider cost of 0.** Your provider costs price it, so set them for Gemini, or the margin report counts it as unresolved. No charge changes. ([#2216](https://github.com/gethardcount/hardcount/pull/2216))
 - **A plan refused because two of its prices clash names the other price by its place in the request,** such as `prices[0]`. Before, the error named the ID of a price that was never saved. ([#2215](https://github.com/gethardcount/hardcount/pull/2215))

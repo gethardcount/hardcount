@@ -291,10 +291,10 @@ func splitTopLevelCommas(s string) []string {
 	return out
 }
 
-// InvoiceTerminalState reports the terminal state an action-required
-// email's invoice has reached — "" when it is still live, otherwise
-// "paid", "voided", "uncollectible", or "gone" (row deleted). The
-// dispatcher skips the email once the invoice has reached one.
+// InvoiceTerminalState reports the terminal state a queued email's invoice
+// has reached — "" when it is still live, otherwise "paid", "voided",
+// "uncollectible", or "gone" (row deleted). The email dispatcher skips an
+// email that the state has made obsolete.
 func (s *PostgresStore) InvoiceTerminalState(ctx context.Context, tenantID, invoiceNumber string) (string, error) {
 	return s.invoiceTerminalState(ctx, tenantID, `invoice_number = $1`, invoiceNumber)
 }
@@ -1493,11 +1493,8 @@ func (s *PostgresStore) CreateWithLineItems(
 // on tx: the row is written when the tax is worked out, before the invoice
 // exists, and its invoice_id references the invoice. It fails unless exactly
 // that one unlinked row changed, so a top-up never stands without the
-// calculation its tax came from. A no-op when recordID is empty.
+// calculation its tax came from.
 func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error {
-	if recordID == "" {
-		return nil
-	}
 	res, err := tx.ExecContext(ctx, `UPDATE tax_calculations SET invoice_id = $1 WHERE id = $2 AND invoice_id IS NULL`, invoiceID, recordID)
 	if err != nil {
 		return fmt.Errorf("link tax calculation %s to invoice: %w", recordID, err)

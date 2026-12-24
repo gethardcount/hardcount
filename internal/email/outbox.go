@@ -137,8 +137,8 @@ var ErrPayloadDecode = errors.New("email outbox: payload decode failed")
 // (ha-readiness hazard 2).
 var ErrUnknownEmailType = errors.New("email outbox: unknown email_type")
 
-// ErrEmailObsolete marks an action-required row whose invoice settled (or
-// was torn down) while the row sat queued. ProcessBatch marks it 'skipped'
+// ErrEmailObsolete marks a row that its invoice's state made obsolete while
+// the row sat queued (obsoleteStates). ProcessBatch marks it 'skipped'
 // — deliberately not sent; nothing failed, nothing was delivered.
 var ErrEmailObsolete = errors.New("email outbox: obsolete — invoice settled before delivery")
 
@@ -154,8 +154,8 @@ const (
 	SkipReasonGone = "gone"
 )
 
-// SkipReasons lists every skip reason, for the tests that keep the CHECK
-// constraint and the activity words in step with it.
+// SkipReasons lists every skip reason. Tests keep the CHECK constraint and the
+// activity words in step with it.
 func SkipReasons() []string {
 	return []string{SkipReasonPaid, SkipReasonVoided, SkipReasonUncollectible, SkipReasonGone}
 }

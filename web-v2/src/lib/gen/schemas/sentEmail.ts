@@ -44,9 +44,10 @@ export interface SentEmail {
      * it. `failed`: it could not be sent, and Hardcount stopped
      * trying.
      * `skipped`: Hardcount did not send it because its invoice was
-     * paid, voided or `uncollectible` by then. Only two kinds are
-     * skipped: the failed payment notice, and a top-up's link to buy
-     * credit once the top-up is paid or withdrawn.
+     * paid, voided or `uncollectible` by then. Three kinds are
+     * skipped: the failed payment notice; a top-up's link to buy
+     * credit, once the top-up is paid or withdrawn; and an invoice's
+     * own email, only when the invoice is voided.
      */
   status: SentEmailStatus;
   /** The number of the invoice the email is about. */
