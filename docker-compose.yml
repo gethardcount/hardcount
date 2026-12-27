@@ -1,5 +1,5 @@
 # Services for local development. Every port is published on 127.0.0.1
-# only: Postgres has a well-known password and Redis and Mailpit have none,
+# only: Postgres has a well-known password and Mailpit has none,
 # so another machine on your network must not reach them.
 services:
   postgres:
@@ -19,16 +19,6 @@ services:
       - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U hardcount"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:8.10.3-alpine
-    ports:
-      - "127.0.0.1:6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5

@@ -505,10 +505,9 @@ func restoreCatchUp(args []string) int {
 
 	appPool, closeAppPool := openAppPool(ctx, cfg, pool)
 	defer closeAppPool()
-	server := api.NewServer(postgres.NewDB(appPool), nil, nil,
+	server := api.NewServer(postgres.NewDB(appPool), nil,
 		api.WithInvoiceGrace(cfg.InvoiceGracePeriod),
 		api.WithAppEnv(cfg.Env),
-		api.WithRateLimits(cfg.RateLimits),
 		api.WithStripeKeys(keys))
 
 	extra := make([]tenantstripe.Account, 0, len(keys))

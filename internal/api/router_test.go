@@ -31,7 +31,7 @@ import (
 // credentials. NewServer runs wired.Must, so every test that calls
 // this also proves no engine collaborator is missing.
 func newTestServer() *Server {
-	return NewServer(&postgres.DB{}, nil, nil)
+	return NewServer(&postgres.DB{}, nil)
 }
 
 // fakeLinkToken stands in for the link token a public link carries in its
@@ -54,7 +54,7 @@ func handlersOf(mws []func(http.Handler) http.Handler) []http.Handler {
 }
 
 // makesSame reports whether m makes the same handler as want: the same type
-// with the same fields, such as an mw.RateLimited on the same limiter.
+// with the same fields, such as an mw.TimeLimit of the same duration.
 func makesSame(m, want func(http.Handler) http.Handler) bool {
 	return m(chainStub) == want(chainStub)
 }
@@ -76,7 +76,7 @@ var (
 	permissionMW  = chainStep{"the permission check", is[auth.PermissionRequired]}
 	timeoutMW     = chainStep{"the timeout", is[mw.TimeLimit]}
 	idempotencyMW = chainStep{"Idempotency", is[mw.IdempotencyGuard]}
-	limiterMW     = chainStep{"the rate limit", is[mw.RateLimited]}
+	limiterMW     = chainStep{"the address limit", is[mw.AddressLimited]}
 	queryMW       = chainStep{"the query check", is[queryChecked]}
 	requestTimeMW = chainStep{"the request's time", is[requestTimeBound]}
 )
@@ -92,10 +92,8 @@ func chainIndex(mws []func(http.Handler) http.Handler, step chainStep) int {
 	return -1
 }
 
-// A /v1 request with no credentials answers 401 before the rate limit runs,
-// so the answer carries no rate-limit headers, on a route and on a path no
-// route matches.
-func TestRouter_AV1RequestWithNoCredentialsIs401BeforeTheRateLimit(t *testing.T) {
+// A /v1 request with no credentials answers 401.
+func TestRouter_AV1RequestWithNoCredentialsIs401(t *testing.T) {
 	srv := newTestServer()
 	for _, r := range []struct{ method, path string }{
 		{"GET", "/v1/customers"},
@@ -116,38 +114,34 @@ func TestRouter_AV1RequestWithNoCredentialsIs401BeforeTheRateLimit(t *testing.T)
 		if rec.Code != http.StatusUnauthorized || body.Error.Type != "authentication_error" {
 			t.Errorf("%s %s: %d %s, want 401 authentication_error", r.method, r.path, rec.Code, body.Error.Type)
 		}
-		if got := rec.Header().Get("X-RateLimit-Limit"); got != "" {
-			t.Errorf("%s %s: X-RateLimit-Limit = %q on an unauthenticated request, want none", r.method, r.path, got)
-		}
 	}
 }
 
 // On every route the chain runs in this order, each step where the route has
-// it: the CSRF guard, authentication, the permission check, the rate limit,
-// the query check, Idempotency, the timeout, then binding the request's time.
-// Every route has the query check. Each
-// authenticated route is in one of the four /v1 groups, read from its
-// limiter, its Idempotency and its time limit: the ingest, gate and
-// export groups hold exactly the routes listed here, and every other authenticated
-// route is an ordinary one.
+// it: the CSRF guard, authentication, the permission check, the address
+// limit, the query check, Idempotency, the timeout, then binding the request's
+// time. Every route has the query check. A route has the address limit or
+// authentication, never both; only the probes, /metrics and the Stripe
+// webhook have neither. Each authenticated route is in one of the three /v1
+// groups, read from its Idempotency and its time limit: the usage and gate
+// group and the exports hold exactly the routes listed here, and every other
+// authenticated route is an ordinary one.
 func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 	srv := newTestServer()
 	type group struct {
 		name        string
-		limiter     *mw.RateLimiter
 		idempotency bool
 		timeout     time.Duration // 0: none
 	}
-	ordinary := group{"ordinary", srv.rateLimiter, true, 30 * time.Second}
-	ingest := group{"ingest", srv.ingestLimiter, false, 30 * time.Second}
-	gate := group{"gate", srv.gateLimiter, false, 30 * time.Second}
-	exports := group{"exports", srv.rateLimiter, false, exportTimeout}
+	ordinary := group{"ordinary", true, 30 * time.Second}
+	usageAndGate := group{"usage and gate", false, 30 * time.Second}
+	exports := group{"exports", false, exportTimeout}
+	unlimited := map[string]bool{"/health": true, "/health/ready": true, "/metrics": true}
 	want := map[group][]string{
-		ingest: {
-			"GET /v1/usage-events", "GET /v1/usage-events/aggregate",
+		usageAndGate: {
+			"GET /v1/gate", "GET /v1/usage-events", "GET /v1/usage-events/aggregate",
 			"POST /v1/integrations/litellm/spend", "POST /v1/usage-events", "POST /v1/usage-events/batch",
 		},
-		gate: {"GET /v1/gate"},
 		exports: {
 			"GET /v1/exports/audit-log.csv", "GET /v1/exports/customers.csv", "GET /v1/exports/invoices.csv",
 			"GET /v1/exports/subscriptions.csv", "GET /v1/exports/usage-events.csv",
@@ -172,10 +166,17 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 		if at[query] < 0 {
 			t.Errorf("%s: without %s", key, steps[query].name)
 		}
-		if at[authn] < 0 {
-			return nil // a public route: only the order and the query check apply
+		if at[authn] < 0 { // a public route
+			open := unlimited[canonicalRoute(route)] || strings.HasPrefix(route, "/v1/webhooks")
+			if limited := at[limit] >= 0; limited == open {
+				t.Errorf("%s: takes no sign-in, and its address limit is %v", key, limited)
+			}
+			return nil
 		}
-		for _, i := range []int{csrf, perm, limit, requestTime} {
+		if at[limit] >= 0 {
+			t.Errorf("%s: takes a signed-in caller and has the address limit", key)
+		}
+		for _, i := range []int{csrf, perm, requestTime} {
 			if at[i] < 0 {
 				t.Errorf("%s: authenticated but without %s", key, steps[i].name)
 				return nil
@@ -185,11 +186,6 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 			t.Errorf("%s: the permission check does not come right after authentication", key)
 		}
 		g := group{idempotency: at[idem] >= 0}
-		for _, l := range []*mw.RateLimiter{srv.rateLimiter, srv.ingestLimiter, srv.gateLimiter} {
-			if makesSame(mws[at[limit]], l.Middleware()) {
-				g.limiter = l
-			}
-		}
 		if at[timeout] >= 0 {
 			for _, d := range []time.Duration{30 * time.Second, 5 * time.Minute} {
 				if makesSame(mws[at[timeout]], mw.Timeout(d)) {
@@ -197,13 +193,13 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 				}
 			}
 		}
-		for _, known := range []group{ordinary, ingest, gate, exports} {
-			if g.limiter == known.limiter && g.idempotency == known.idempotency && g.timeout == known.timeout {
+		for _, known := range []group{ordinary, usageAndGate, exports} {
+			if g.idempotency == known.idempotency && g.timeout == known.timeout {
 				got[known] = append(got[known], key)
 				return nil
 			}
 		}
-		t.Errorf("%s: in none of the four groups: its limiter, Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
+		t.Errorf("%s: in none of the three groups: its Idempotency %v and time limit %v match none", key, g.idempotency, g.timeout)
 		return nil
 	}); err != nil {
 		t.Fatalf("walk: %v", err)

@@ -22,7 +22,7 @@ import (
 func TestE2E_BodyOverTheCap_Answers413WithOrWithoutIdempotencyKey(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "body-cap-bootstrap")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

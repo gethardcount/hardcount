@@ -35,7 +35,7 @@ You do not need Go, Node, jq or a database. Docker downloads everything else.
    three at the same version.
 
    The script makes a private `.env` file with new secrets. Then it starts
-   five containers: the Hardcount server, its dashboard, Postgres, Redis and
+   four containers: the Hardcount server, its dashboard, Postgres and
    nginx (a web server that puts the server and the dashboard on one
    address). The first start
    downloads the images, which can take a few minutes. Hardcount listens

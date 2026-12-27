@@ -35,7 +35,7 @@ func newStripeModeRig(t *testing.T) *stripeModeRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "stripe-mode-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	// Connect checks the saved key with GET /v1/account.
 	stub := installStripeStub(t)

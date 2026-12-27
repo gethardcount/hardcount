@@ -165,31 +165,9 @@ func serve() {
 		leader.RecordLeaseLost(string(role), reason)
 	})
 
-	// Production refuses to start without a reachable Redis. Without Redis
-	// the general and hosted-invoice rate limiters fail closed, so a copy
-	// with no Redis would pass /health/ready and still answer 429 to its
-	// share of traffic, hosted invoice pay pages included.
-	// config.validateFatal already rejects an unset REDIS_URL in production;
-	// this check catches an invalid or unreachable one. Other environments
-	// warn and fail open, except /v1/auth, whose limiter counts in this
-	// process.
-	pingCtx, cancelPing := context.WithTimeout(root, redisPingLimit)
-	rdb, err := mw.OpenRedis(pingCtx, cfg.RedisURL)
-	cancelPing()
-	if redisBootFatal(cfg.Env, err) {
-		slog.Error("refusing to start: REDIS_URL is set but Redis is invalid or unreachable — in production the general and hosted-invoice rate limiters fail CLOSED without it (every covered request 429); fix REDIS_URL or the network path", "error", err)
-		os.Exit(1)
-	}
-	if err != nil {
-		slog.Warn("redis unavailable — rate limiting fails open in this environment, except /v1/auth, which counts in this process", "env", cfg.Env, "error", err)
-	} else if rdb != nil {
-		slog.Info("redis connected for rate limiting")
-	}
-
-	server := api.NewServer(db, nil, rdb,
+	server := api.NewServer(db, nil,
 		api.WithInvoiceGrace(cfg.InvoiceGracePeriod),
-		api.WithAppEnv(cfg.Env),
-		api.WithRateLimits(cfg.RateLimits))
+		api.WithAppEnv(cfg.Env))
 	billingInterval := 1 * time.Hour
 	if cfg.Env == "local" {
 		billingInterval = 5 * time.Minute
@@ -352,7 +330,7 @@ func serve() {
 }
 
 // loadDSN loads only the database URL, for the migrate subcommands. It skips
-// the Stripe, Redis and encryption checks, which migrations do not need.
+// the checks of the other settings, which migrations do not need.
 func loadDSN() string {
 	cfg, err := config.LoadDBOnly()
 	if err != nil {
@@ -467,8 +445,7 @@ Environment:
   APP_ENV                    Environment: local, staging, production (default: local)
   RUN_MIGRATIONS_ON_BOOT     Run migrations on server start (default: false)
   HARDCOUNT_BOOTSTRAP_TOKEN  Token for POST /v1/bootstrap endpoint (min 16 chars outside local)
-  HARDCOUNT_ENCRYPTION_KEY   64-char hex key for PII encryption at rest
-  REDIS_URL                  Redis URL for distributed rate limiting`)
+  HARDCOUNT_ENCRYPTION_KEY   64-char hex key for PII encryption at rest`)
 }
 
 // deriveAppURL replaces the user:password in a DATABASE_URL with
@@ -528,12 +505,8 @@ func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err 
 	return derived, "", nil
 }
 
-// redisPingLimit and roleCheckLimit bound start-up's first call to Redis and
-// its reads of the app role.
-const (
-	redisPingLimit = 5 * time.Second
-	roleCheckLimit = 30 * time.Second
-)
+// roleCheckLimit bounds start-up's reads of the app role.
+const roleCheckLimit = 30 * time.Second
 
 // checkRLSCapability reports whether the pool's role can bypass RLS.
 // Superuser and BYPASSRLS defeat row-level security wholesale; table
@@ -637,10 +610,4 @@ func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sq
 
 	slog.Info("using app database connection (RLS enforced)", "role", role)
 	return appPool, func() { _ = appPool.Close() }
-}
-
-// redisBootFatal is the one place that decides whether a Redis error stops
-// the boot. An error opening or pinging Redis is fatal in production only.
-func redisBootFatal(env string, err error) bool {
-	return err != nil && env == "production"
 }

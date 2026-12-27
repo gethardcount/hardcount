@@ -27,8 +27,8 @@ type Server struct {
 
 	// TrustProxy is TRUST_PROXY, trimmed: the proxies whose forwarded client
 	// addresses the router honours. It is required in production. Behind a
-	// balancer with it unset, every client address is the balancer's, so the
-	// per-IP limits collapse into one bucket. "none" declares that there is
+	// balancer with it unset, every client address is the balancer's, so all
+	// clients share one request limit. "none" declares that there is
 	// no proxy. TrustedProxies parses it.
 	TrustProxy string
 	// CORSAllowedOrigins is CORS_ALLOWED_ORIGINS as set. CORSOrigins parses it.

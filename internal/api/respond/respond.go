@@ -7,9 +7,12 @@ package respond
 import (
 	"encoding/json"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 
@@ -145,9 +148,11 @@ func Forbidden(w http.ResponseWriter, r *http.Request, message string) {
 	Error(w, r, http.StatusForbidden, "forbidden", message)
 }
 
-// RateLimited writes a 429 rate_limit_error with code rate_limited.
-func RateLimited(w http.ResponseWriter, r *http.Request) {
-	Error(w, r, http.StatusTooManyRequests, "rate_limited", "too many requests — please retry after the rate limit resets")
+// RateLimited writes a 429 rate_limit_error with code rate_limited, and wait
+// as Retry-After: whole seconds, rounded up, at least 1.
+func RateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration, message string) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(wait.Seconds())), 1)))
+	Error(w, r, http.StatusTooManyRequests, "rate_limited", message)
 }
 
 // ErrorBody is the error envelope: {"error": {...}}.

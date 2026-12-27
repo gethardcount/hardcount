@@ -23,9 +23,9 @@ import (
 // before it.
 func TestE2E_Gate(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
-	replica := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	replica := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(replica.Close)
 	tenantID := testutil.CreateTestTenant(t, db, "Gate Co")
 	secret := createAPIKeyWithMode(t, db, tenantID, false)
@@ -186,7 +186,7 @@ func TestE2E_Gate(t *testing.T) {
 // gateOnTwoServers asks the gate about the rig's customer at an instant, on the
 // rig's server and on a second one over its database, and checks what is left.
 func gateOnTwoServers(r *lagRig) func(when string, at time.Time, cents int64) {
-	first, replica := r.srv, NewServer(r.db, r.clk, nil)
+	first, replica := r.srv, NewServer(r.db, r.clk)
 	return func(when string, at time.Time, cents int64) {
 		r.t.Helper()
 		for i, srv := range []*Server{first, replica} {
@@ -388,7 +388,7 @@ func TestGate_PeriodClose(t *testing.T) {
 // about the name it reports asks about the customer it bills.
 func TestGate_TakesANameAsIngestDoes(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	secret := createAPIKeyWithMode(t, db, testutil.CreateTestTenant(t, db, "Gate names"), false)
 	do := func(status int, method, path string, body any) map[string]any {

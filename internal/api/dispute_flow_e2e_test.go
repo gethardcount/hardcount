@@ -28,7 +28,7 @@ import (
 //     Stripe sends it again.
 func TestE2E_CardDispute_RecordedNeverActedOn(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Dispute Flow Co")

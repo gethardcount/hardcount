@@ -16,7 +16,7 @@ import (
 func TestAccessLog_ThroughTheServer(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "access-log-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 
 	const email, password = "owner@access-log.test", "access-log-pw-12"

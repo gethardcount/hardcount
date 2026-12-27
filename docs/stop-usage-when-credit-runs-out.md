@@ -13,7 +13,7 @@ it longer. While Hardcount cannot read a customer's figure, it gives their last
 answer for up to 5 minutes, also when that answer says serve. And when Hardcount
 does not answer at all, your gateway serves or refuses, as you choose
 ([how far](#how-far-past-zero-a-customer-can-go),
-[when Hardcount is down](#when-hardcount-postgres-or-redis-is-down)).
+[when Hardcount is down](#when-hardcount-or-postgres-is-down)).
 
 What the customer sees from the cut-off to paying again:
 [Sell prepaid credit](guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out).
@@ -147,13 +147,12 @@ answer. A read is cut off at 30 seconds, so a customer whose read takes longer
 always meets it. When Hardcount's database is down, every ask answers `503` with
 code `authentication_unavailable`: Hardcount cannot check your key.
 
-### When Hardcount, Postgres or Redis is down
+### When Hardcount or Postgres is down
 
 | What is down | The gate | The LiteLLM plugin, by default | Usage sent meanwhile |
 |---|---|---|---|
 | Hardcount: stopped, restarting or out of reach | No answer, or a `502` from a proxy in front of it. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Not taken. With the retry settings of [step 3](integrations/litellm.md#3-add-hardcount-to-the-proxy-config), LiteLLM tries again for up to 75 seconds, or about 20 when its queue is full, then drops it ([how](integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)). |
 | Postgres | `503` `authentication_unavailable` on every ask: Hardcount cannot check the key. | The same as no answer. | `503` `authentication_unavailable`. LiteLLM drops or retries it as above. |
-| Redis, in production | Answers. Each server copy counts the gate's limit on its own. | Not affected. | Accepted, with no limit. The rest of the API, the dashboard included, and the customer's credit page and invoice pages answer `429` until Redis is back: the customer cannot buy credit then ([runbook](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot)). |
 
 - **To refuse while Hardcount cannot answer,** set `HARDCOUNT_ON_ERROR=refuse`
   in the plugin: a customer with no recent answer then gets `503`, or `424` on
@@ -168,9 +167,8 @@ the routes LiteLLM gates through its deployment hook. Serving
 
 ### How many customers
 
-- **Asks:** 200 a second for each API key, its own limit
-  ([Rate limits](api/rate-limits.md)). A gateway that asks about each active
-  customer every 2 to 5 seconds asks about 400 to 1,000.
+- **Asks:** no limit. A gateway with 1,000 active customers, asking about each
+  every 2 to 5 seconds, sends 200 to 500 asks a second.
 - **Reads:** 5 figures at once for each server copy, all accounts together. A
   customer who is asked about takes the time of one read in each 5 seconds, or
   in each 10 reads' time when that is longer. Past that, figures are read later
@@ -286,25 +284,12 @@ read works again. Add the gaps in
 [What the figure leaves out](#what-the-figure-leaves-out). Poll faster for a
 customer who is close to zero if that matters to you.
 
-#### The rate limit
+#### How often you can poll
 
-Each read counts toward the API's general limit: 1,000 requests a minute
-for each API key. A poller that reads 1,000 customers a minute uses all of
-it. Every limit, its headers and the `429` answer:
-[Rate limits](api/rate-limits.md).
-
-- **The reads never slow the gateway's usage or its asks.** A key has one
-  count for the usage routes, one for the gate, and one for every other
-  route, the live balance included. Polling never uses up what the
-  gateway needs to send usage or to ask.
-- **On a `429`, wait the number of seconds in `Retry-After`**, then read
-  that customer again. That is when the next request passes.
-- **More than about 1,000 customers to poll each minute?** Poll less often,
-  or raise `HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN` on your Hardcount server
-  ([Change a limit](api/rate-limits.md#change-a-limit)).
-- **In production, the limit needs Redis.** While Redis is down, every
-  read answers `429` with `Retry-After: 60`. The poller below then waits,
-  and keeps each customer's last figure until it is `STALE_AFTER` old.
+Hardcount does not limit the reads. The poller below reads one customer at a
+time. If one loop takes longer than you want, send several reads at once. A
+`429` comes only from a limit in your own proxy
+([Rate limits](api/rate-limits.md)).
 
 #### A poller you can run
 
@@ -343,7 +328,7 @@ def read_remaining(customer_id):
             with urllib.request.urlopen(req, timeout=35) as resp:
                 body = json.load(resp)
         except urllib.error.HTTPError as err:
-            if err.code == 429:   # too many requests: wait as long as Hardcount says
+            if err.code == 429:   # a limit in your proxy: wait as long as it says
                 time.sleep(int(err.headers.get("Retry-After", "1")))
                 continue
             print(f"{customer_id}: HTTP {err.code}, kept the last figure", file=sys.stderr)
@@ -402,7 +387,7 @@ clock in sync with it.
 
 The read answers `500` when Hardcount cannot work the figure out,
 including when it is cut off at 30 seconds. It never returns part of a
-figure. A read over the rate limit answers `429`.
+figure.
 
 - Keep the last figure you stored for that customer. Do not clear it. Once
   it is older than `STALE_AFTER`, treat the customer as unknown.

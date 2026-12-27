@@ -68,11 +68,10 @@ func TestValidate_ValidConfig(t *testing.T) {
 	}
 
 	cfg := Config{
-		Port:     "8080",
-		Env:      "production",
-		RedisURL: "redis://localhost:6379",
-		Server:   envServer("none"),
-		DB:       DBConfig{MaxOpenConns: 20},
+		Port:   "8080",
+		Env:    "production",
+		Server: envServer("none"),
+		DB:     DBConfig{MaxOpenConns: 20},
 	}
 	warnings := cfg.Validate()
 	if len(warnings) > 0 {
@@ -111,54 +110,16 @@ func TestLoad_InvalidEncryptionKeyFormat(t *testing.T) {
 	}
 }
 
-// TestLoad_ProductionRequiresRedisURL pins HA-1 (2026-08-30): production
-// refuses to boot without REDIS_URL, because the general and hosted-invoice
-// limiters fail CLOSED without Redis and a Redis-less replica would boot
-// green and 429 its share of traffic. Mutation-verify: change the env
-// check in validateFatal to "staging" → this fails.
-func TestLoad_ProductionRequiresRedisURL(t *testing.T) {
+// Production starts with its required settings alone.
+func TestLoad_ProductionLoads(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "")
-
-	_, err := Load()
-	if err == nil {
-		t.Fatal("expected error when REDIS_URL is missing in production")
-	}
-	if !strings.Contains(err.Error(), "REDIS_URL is required in production") {
-		t.Errorf("error should name REDIS_URL, got: %v", err)
-	}
-}
-
-func TestLoad_ProductionWithRedisURLLoads(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
-	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
-	t.Setenv("APP_ENV", "production")
-	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "redis://redis:6379")
 	t.Setenv("TRUST_PROXY", "none")
 
 	if _, err := Load(); err != nil {
-		t.Fatalf("production with REDIS_URL set must load: %v", err)
-	}
-}
-
-func TestLoad_StagingWithoutRedisLoadsFailOpen(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
-	t.Setenv("APP_ENV", "staging")
-	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "")
-	t.Setenv("REDIS_URL", "")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("staging without Redis must load (fail-open): %v", err)
-	}
-	for _, w := range cfg.Validate() {
-		if strings.Contains(w, "REDIS_URL") {
-			t.Errorf("staging must not warn about REDIS_URL, got %q", w)
-		}
+		t.Fatalf("production with its required settings must load: %v", err)
 	}
 }
 
@@ -169,10 +130,10 @@ func TestLoad_AppEnvIsCaseNormalised(t *testing.T) {
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
 	t.Setenv("APP_ENV", " Production ")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "")
+	t.Setenv("TRUST_PROXY", "")
 
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "REDIS_URL is required in production") {
+	if err == nil || !strings.Contains(err.Error(), "TRUST_PROXY is required in production") {
 		t.Fatalf("' Production ' must normalise to production and hit the fatal check, got: %v", err)
 	}
 }
@@ -267,15 +228,13 @@ func TestLoad_InvoiceGracePeriod(t *testing.T) {
 	}
 }
 
-// TestLoad_ProductionRequiresTrustProxy: sweep-2026-08-30 S3. Behind a
-// balancer with TRUST_PROXY unset, every per-IP bucket is one bucket for the
-// whole install; production refuses to boot. "none" is the explicit "no
+// Production refuses to start with TRUST_PROXY unset: behind a balancer, all
+// clients would share one request limit. "none" is the explicit "no
 // proxy in front" declaration and passes.
 func TestLoad_ProductionRequiresTrustProxy(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "redis://localhost:6379")
 
 	t.Setenv("TRUST_PROXY", "")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "TRUST_PROXY") {
@@ -296,7 +255,6 @@ func TestLoad_ProductionRequiresTrustProxy(t *testing.T) {
 func TestLoad_RejectsNearMissOfProduction(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "")
-	t.Setenv("REDIS_URL", "")
 	t.Setenv("TRUST_PROXY", "")
 
 	for _, env := range []string{"prod", " Prod ", "production-eu", "prodution", "productoin"} {
@@ -320,10 +278,9 @@ func TestLoad_RejectsNearMissOfProduction(t *testing.T) {
 // is plain HTTP by design and stays quiet.
 func TestValidate_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
 	base := Config{
-		Port:     "8080",
-		RedisURL: "redis://localhost:6379",
-		Server:   envServer("none"),
-		DB:       DBConfig{MaxOpenConns: 20},
+		Port:   "8080",
+		Server: envServer("none"),
+		DB:     DBConfig{MaxOpenConns: 20},
 	}
 	settings := []string{
 		"DASHBOARD_BASE_URL", "HOSTED_INVOICE_BASE_URL",
@@ -374,7 +331,6 @@ func TestLoad_TrustProxyMustParse(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "redis://localhost:6379")
 
 	for _, env := range []string{"production", "local"} {
 		t.Setenv("APP_ENV", env)
@@ -404,7 +360,6 @@ func TestLoad_CORSAllowedOriginsMustBeUsable(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "redis://localhost:6379")
 	t.Setenv("TRUST_PROXY", "none")
 
 	for _, env := range []string{"production", "local"} {
@@ -545,64 +500,6 @@ func TestLoad_RejectsBadMaxOpenConns(t *testing.T) {
 	}
 }
 
-// HARDCOUNT_RATE_LIMIT_* used to be read by the router, which fell back to the
-// default without a word on a value it could not parse, or on 0. Load now
-// owns them, and a bad value stops start-up naming the setting.
-func TestLoad_RateLimits(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
-	t.Setenv("APP_ENV", "local")
-	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "")
-	t.Setenv("TRUST_PROXY", "")
-	const (
-		general = "HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN"
-		authKey = "HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN"
-		ingest  = "HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC"
-		gate    = "HARDCOUNT_RATE_LIMIT_GATE_PER_SEC"
-	)
-
-	t.Setenv(general, "")
-	t.Setenv(authKey, "")
-	t.Setenv(ingest, "")
-	t.Setenv(gate, "")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("unset: %v", err)
-	}
-	// The general limit is sized for the dashboard (about 10 requests a
-	// page); sign-in and bootstrap keep 100 a minute per address.
-	if want := (RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000, GatePerSecond: 200}); cfg.RateLimits != want || DefaultRateLimits() != want {
-		t.Fatalf("unset: got %+v, defaults %+v, want %+v", cfg.RateLimits, DefaultRateLimits(), want)
-	}
-
-	t.Setenv(general, " 250 ")
-	t.Setenv(authKey, "30")
-	t.Setenv(ingest, "5000")
-	t.Setenv(gate, "50")
-	cfg, err = Load()
-	if err != nil {
-		t.Fatalf("set: %v", err)
-	}
-	if want := (RateLimits{GeneralPerMinute: 250, AuthPerMinute: 30, IngestPerSecond: 5000, GatePerSecond: 50}); cfg.RateLimits != want {
-		t.Fatalf("set: got %+v, want %+v", cfg.RateLimits, want)
-	}
-
-	for _, key := range []string{general, authKey, ingest, gate} {
-		for _, bad := range []string{"abc", "0", "-5", "1.5", "100/min"} {
-			t.Run(key+"="+bad, func(t *testing.T) {
-				t.Setenv(general, "")
-				t.Setenv(authKey, "")
-				t.Setenv(ingest, "")
-				t.Setenv(gate, "")
-				t.Setenv(key, bad)
-				_, err := Load()
-				if err == nil || !strings.Contains(err.Error(), key+"=") {
-					t.Fatalf("Load with %s=%q must fail naming it, got: %v", key, bad, err)
-				}
-			})
-		}
-	}
-}
-
 // RUN_MIGRATIONS_ON_BOOT=ture used to start without the upgrades. A value
 // that is not true or false now stops start-up.
 func TestLoad_RunMigrationsOnBootMustParse(t *testing.T) {
@@ -638,7 +535,6 @@ func TestLoad_RefusesUnknownSMTPTLS(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("APP_DATABASE_URL", "postgres://app:app@localhost/test")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", strings.Repeat("ab", 32))
-	t.Setenv("REDIS_URL", "redis://localhost:6379")
 	t.Setenv("TRUST_PROXY", "none")
 	t.Setenv("CORS_ALLOWED_ORIGINS", "")
 

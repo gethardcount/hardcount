@@ -82,8 +82,7 @@ create a live secret key. Only a session can:
 | A browser, a mobile app or any code your customers can read | No key. Call Hardcount from your server instead. |
 
 Give each server or gateway its own key. You can then rotate or revoke one
-without touching the others, and each has its own
-[rate limit](rate-limits.md).
+without touching the others.
 
 ### If a key leaks
 

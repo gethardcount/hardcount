@@ -76,7 +76,7 @@ A release is a tested version with a number, such as `v0.15.0`. Production runs 
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** five containers start, then `hardcount v0.15.0`.
+   **You see:** four containers start, then `hardcount v0.15.0`.
 
 4. Check that it is healthy. On the first start Hardcount sets up its database (runs its migrations), which takes about 10 seconds. Until then the check fails with a 502, so this command retries every 2 seconds and gives up after 2 minutes.
 
@@ -138,10 +138,10 @@ Caddy is a web server that gets a free HTTPS certificate from Let's Encrypt and 
 Hardcount reads each visitor's real address from the headers that Caddy and the stack's nginx forward. nginx is the web server container in front of the Hardcount API. Caddy's requests reach Hardcount through Docker's private network, which the Compose stack's default `TRUST_PROXY` already trusts, so leave that setting as it is.
 
 **A limit per address, ready to switch on.** The stack's nginx (`deploy/compose/nginx.conf`) carries two limits, switched off. Each counts per client address:
-- 2,000 requests a second, in bursts of up to 4,000, on usage ingest, the gate (`GET /v1/gate`) and the Stripe webhook. That is twice Hardcount's own ingest limit for one key and ten times its gate limit, so one key sending from one address at the default rates meets Hardcount's limit first.
+- 2,000 requests a second, in bursts of up to 4,000, on usage ingest, the gate (`GET /v1/gate`) and the Stripe webhook.
 - 100 a second, in bursts of up to 1,000, on the rest of the API, `/health` included.
 
-They bound requests Hardcount refuses before counting them, such as ones with bad keys ([rate limits](api/rate-limits.md)).
+Hardcount itself limits only sign-in, first setup and the public pages, 200 requests a minute for each address ([rate limits](api/rate-limits.md)).
 
 To switch them on:
 1. Uncomment the lines between each pair of `opt-in limit` markers in that file. The pair in the server block holds the real-address lines, set for Docker's networks, which Caddy comes through here. Without them, nginx sees Caddy's address for every visitor, and every client shares one bucket.
@@ -338,7 +338,7 @@ Anyone who can open your address and knows a team member's password can sign in.
 
 - **Passwords are stored only as bcrypt hashes,** which are slow to crack.
 - **About 30,000 common leaked passwords are refused** when a password is set or reset.
-- **Sign-in is rate-limited:** one address can try only so many times a minute.
+- **Sign-in is limited for each address:** 200 requests a minute, together with first setup and the public pages.
 - **Repeated wrong passwords slow down,** from one address or spread over many, instead of locking the account. A browser that signed in before is not slowed by other people's guesses ([how it works](ops/runbook/sign-in-throttled.md)).
 - **The sign-in cookie travels only over HTTPS** outside `localhost`, because `.env` sets `APP_ENV=production` ([step 3](#3-add-https-with-caddy)).
 

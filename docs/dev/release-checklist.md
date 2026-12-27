@@ -17,7 +17,7 @@ clean.
 
 ## Setup
 
-- `cp .env.example .env`, then `make up` (Postgres, Redis, Mailpit), `make bootstrap` (prints the sign-in and the test keys), `make dev` (API on :8080) and `cd web-v2 && npm run dev` (dashboard on :5173).
+- `cp .env.example .env`, then `make up` (Postgres, Mailpit), `make bootstrap` (prints the sign-in and the test keys), `make dev` (API on :8080) and `cd web-v2 && npm run dev` (dashboard on :5173).
 - The `.env.example` defaults send email to Mailpit and point email links at the dashboard on :5173. Read mail at http://localhost:8025.
 - Settings → Payments: paste the Stripe test keys. Run the `stripe listen` command that page shows (it names the events to forward) and paste its `whsec_…` back.
 - Stripe test cards:
@@ -146,7 +146,7 @@ The `upgrade` CI job runs steps 1 to 5 and 7 on every pull request ([What CI run
    **You see:** the demo's invoice link. Open it and note the invoice number, total and line amounts. Download its PDF.
 2. Check out the new release tag. In `deploy/compose/.env`, change the tag on the `HARDCOUNT_IMAGE` and `HARDCOUNT_DASHBOARD_IMAGE` lines to the new release. Run `docker compose pull`, then `docker compose run --rm hardcount-api migrate status`.
    **You see:** the plan, with `running now:  no`. The state is `behind`, listing the release's new migrations.
-3. Run `docker compose up -d --no-build`.
+3. Run `docker compose up -d --no-build --remove-orphans`.
    **You see:** `hardcount-api` is recreated, and `hardcount version` prints the new release.
 4. Check the migrations: `docker compose logs hardcount-api | grep migration`.
    **You see:** one `migration applied` line per migration, then `migrations applied`, with `version` set to the new release's last migration number, and no error. `hardcount migrate status` now says `up to date`.

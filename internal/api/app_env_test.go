@@ -24,7 +24,7 @@ func TestNewServer_AppEnvComesFromTheOption(t *testing.T) {
 		return rec
 	}
 
-	prod := NewServer(&postgres.DB{}, nil, nil, WithAppEnv("production"))
+	prod := NewServer(&postgres.DB{}, nil, WithAppEnv("production"))
 	if get(prod, "/health").Header().Get("Strict-Transport-Security") == "" {
 		t.Error("production: /health has no HSTS header")
 	}
@@ -32,7 +32,7 @@ func TestNewServer_AppEnvComesFromTheOption(t *testing.T) {
 		t.Errorf("production without METRICS_TOKEN: /metrics = %d, want 401", code)
 	}
 
-	local := NewServer(&postgres.DB{}, nil, nil)
+	local := NewServer(&postgres.DB{}, nil)
 	if hsts := get(local, "/health").Header().Get("Strict-Transport-Security"); hsts != "" {
 		t.Errorf("no WithAppEnv: /health sent HSTS %q; want none, as in local", hsts)
 	}
@@ -43,7 +43,7 @@ func TestNewServer_AppEnvComesFromTheOption(t *testing.T) {
 // then refuses a scrape without the token and serves one with it.
 func TestNewServer_MetricsTokenComesFromTheEnvironment(t *testing.T) {
 	t.Setenv("METRICS_TOKEN", " s3cret-scrape ")
-	srv := NewServer(&postgres.DB{}, nil, nil)
+	srv := NewServer(&postgres.DB{}, nil)
 	scrape := func(authorization string) int {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)

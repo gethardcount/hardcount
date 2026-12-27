@@ -167,7 +167,7 @@ SMTP_TLS=starttls
 
 ### Mailpit (local development)
 
-Mailpit is a local email catcher with a web inbox. It comes with the source code: the repository's root `docker-compose.yml` runs it next to Postgres and Redis. The steps below are for Hardcount run from source on the same computer (`go run ./cmd/hardcount` or `make dev`).
+Mailpit is a local email catcher with a web inbox. It comes with the source code: the repository's root `docker-compose.yml` runs it next to Postgres. The steps below are for Hardcount run from source on the same computer (`go run ./cmd/hardcount` or `make dev`).
 
 1. Start it, from the repository's root folder.
 

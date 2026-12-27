@@ -158,7 +158,7 @@ func checkEventResource(t *testing.T, what string, ev outboxEvent, api map[strin
 // webhooks.
 func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Webhook Payload Co")
@@ -438,7 +438,7 @@ func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 // subscription.* emitter through the API.
 func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Webhook Payload Subs Co")
@@ -503,7 +503,7 @@ func TestE2E_WebhookPayloads_Subscription(t *testing.T) {
 // credit_warning job for the live figure.
 func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -579,7 +579,7 @@ func TestE2E_WebhookPayloads_Engine(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	start := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	wall := clock.NewFake(start)
-	srv := NewServer(db, wall, nil)
+	srv := NewServer(db, wall)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

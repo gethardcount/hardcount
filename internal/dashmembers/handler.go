@@ -48,9 +48,9 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// RegisterPublicRoutes attaches the unauthenticated accept-flow
-// endpoints onto the /v1/auth block (they share its rate limiter —
-// token guessing gets the same throttle as credential stuffing).
+// RegisterPublicRoutes adds the two invite routes that need no sign-in to r,
+// which must have the address limit (mw.LimitByAddress): it slows guessing at
+// invite tokens.
 func (h *Handler) RegisterPublicRoutes(r chi.Router) {
 	r.Get("/invite/{token}", h.previewInvite)
 	r.Post("/accept-invite", h.acceptInvite)

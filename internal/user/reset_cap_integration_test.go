@@ -12,11 +12,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/user"
 )
 
-// The per-account password-reset send cap lives in password_reset_tokens
-// itself: the rows ARE the record of what was sent, so the budget is
-// cluster-wide by construction and needs no Redis. Real Postgres because the
-// guarantee is one transaction's lock + count + insert; a fake would only
-// prove the fake.
+// The cap on password-reset emails for one account counts its rows in
+// password_reset_tokens. These tests need real Postgres: the promise is one
+// transaction's lock, count and insert.
 
 func mkResetUser(t *testing.T, db *postgres.DB, tenantID, email string) string {
 	t.Helper()

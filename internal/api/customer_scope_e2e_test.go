@@ -34,7 +34,7 @@ import (
 // keeps a check that refuses everything from passing.
 func TestE2E_CustomerIDIsTenantAndModeScoped(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, clock.NewFake(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)), nil)
+	srv := NewServer(db, clock.NewFake(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -166,7 +166,7 @@ func TestE2E_ReferencedIDsAreTenantAndModeScoped(t *testing.T) {
 	// The own-customer setup session (no return_url) needs the dashboard
 	// address; it has no default.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://app.scope.test")
-	srv := NewServer(db, clock.NewFake(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)), nil)
+	srv := NewServer(db, clock.NewFake(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)))
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

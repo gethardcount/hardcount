@@ -8,7 +8,6 @@ Downtime during a restart is fine for you? Use [Production on one VM](../product
 
 - Two or more copies of the Hardcount server behind a load balancer that ends HTTPS. In the Compose stack this is the `hardcount-api` service.
 - A managed Postgres with automatic failover and point-in-time restore.
-- A managed Redis. Hardcount uses it only for rate limiting, and all copies share its counts. If Redis goes down after start-up, see [Redis going down after boot](runbook/replica-will-not-start.md#redis-going-down-after-boot).
 - A connection pooler is optional: [Postgres requirements → Connection poolers](postgres-requirements.md#connection-poolers).
 
 The settings for each copy are in [Settings](../settings.md). Every copy uses the same settings and the same database.

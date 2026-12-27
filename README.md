@@ -24,7 +24,7 @@ Your customers buy credit first, and your gateway stops them when it runs out.</
 
 Hardcount is billing software you run on your own servers. It sells your customers prepaid credit, prices the AI tokens they use, and tells your gateway when a customer's credit has run out. Each month it invoices the usage and pays the invoice from the credit. You also see what each customer costs you.
 
-It is one program with a dashboard, and needs Postgres and Redis. It is free and open source (MIT). There is no paid edition and no fee on what you bill. Stripe charges its normal card fee. [Why Hardcount exists →](docs/why-hardcount.md)
+It is one program with a dashboard, and needs Postgres. It is free and open source (MIT). There is no paid edition and no fee on what you bill. Stripe charges its normal card fee. [Why Hardcount exists →](docs/why-hardcount.md)
 
 ## Who it is for
 
@@ -155,7 +155,7 @@ curl -X POST http://localhost:8080/v1/usage-events \
 
 - **A crash during billing bills nobody twice.** We killed the billing process at five different points while it billed 40 customers' plans, then let a second one finish. Each time there were 40 invoices, none twice and none missing (2026-08-15). [The test and its limits](docs/benchmarks/failure-correctness.md)
 - **A lost answer from Stripe does not charge a card twice.** Hardcount writes the payment on the invoice before any money moves. If no answer comes, it asks Stripe about that payment before it charges again. [Every payment failure, and what happens](docs/payments.md)
-- **If Hardcount is down, your gateway keeps working.** By default, the LiteLLM plugin repeats a customer's last answer for up to 5 minutes, then serves. You can make it refuse instead. Usage sent meanwhile can be lost: LiteLLM retries for up to 75 seconds, and older versions drop it. You can send it again from LiteLLM's spend log. [When Hardcount is down](docs/stop-usage-when-credit-runs-out.md#when-hardcount-postgres-or-redis-is-down)
+- **If Hardcount is down, your gateway keeps working.** By default, the LiteLLM plugin repeats a customer's last answer for up to 5 minutes, then serves. You can make it refuse instead. Usage sent meanwhile can be lost: LiteLLM retries for up to 75 seconds, and older versions drop it. You can send it again from LiteLLM's spend log. [When Hardcount is down](docs/stop-usage-when-credit-runs-out.md#when-hardcount-or-postgres-is-down)
 - **If you run two or more servers, another one takes over billing in about 10 seconds** (measured on one computer, 2026-08-30). [How we measured it](docs/benchmarks/failure-correctness.md#5-how-fast-a-dead-leader-is-replaced)
 
 For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENGINEERING.md).

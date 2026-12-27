@@ -145,7 +145,7 @@ func TestUsageInvoicesPaidFromCredit_RequeuesOpenUsageInvoices(t *testing.T) {
 
 	at := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	addColumnsTheCodeReads(t, db)
-	srv := api.NewServer(postgres.NewDB(db), clock.NewFake(at), nil)
+	srv := api.NewServer(postgres.NewDB(db), clock.NewFake(at))
 	ctx = postgres.WithLivemode(clock.WithEffectiveNow(ctx, at), true)
 	// Stripe redelivers B-1's decline: it is recorded, and B-1 stays queued.
 	if _, _, err := invoice.NewPostgresStore(postgres.NewDB(db)).MarkPaymentFailed(ctx, "ten_u", "inv_b",

@@ -27,7 +27,7 @@ type ccyEnv struct {
 func newCcyEnv(t *testing.T, name string) ccyEnv {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 	return ccyEnv{ts: ts, db: db, tenantID: tenantID, key: createAPIKeyWithMode(t, db, tenantID, false)}

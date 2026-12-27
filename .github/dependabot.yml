@@ -33,7 +33,7 @@ updates:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
 
-  # Compose files (Postgres, Redis, nginx). The docker ecosystem above does
+  # Compose files (Postgres, nginx). The docker ecosystem above does
   # not read them.
   - package-ecosystem: docker-compose
     directories: ["/", "/deploy/compose"]

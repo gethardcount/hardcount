@@ -11,7 +11,7 @@ import (
 
 // Every port the root docker-compose.yml publishes listens on 127.0.0.1 only.
 // A port written as "5432:5432" listens on every network interface, so anyone
-// on the same network reaches the dev Postgres, Redis and Mailpit, and the
+// on the same network reaches the dev Postgres and Mailpit, and the
 // Postgres password is the well-known "hardcount".
 func TestDevCompose_PortsListenOnLoopbackOnly(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docker-compose.yml"))

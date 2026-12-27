@@ -1,11 +1,10 @@
 # Hardcount single-VM self-host stack
 #
-# Five containers behind one nginx reverse proxy:
+# Four containers behind one nginx reverse proxy:
 #   nginx           :80    -> /v1,/health -> hardcount-api:8080; everything else -> hardcount-dashboard:80
-#   hardcount-api       :8080  -> postgres:5432, redis:6379
+#   hardcount-api       :8080  -> postgres:5432
 #   hardcount-dashboard :80    (no host port — the built web-v2 SPA; same origin as the API)
 #   postgres        :5432  (no host port — internal only)
-#   redis           :6379  (no host port — internal only; rate limiting)
 #
 # Migrations run on first boot via RUN_MIGRATIONS_ON_BOOT=true.
 # A separate worker binary is intentionally not split out: in v1 the
@@ -58,23 +57,6 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    # Rate limiting backend. APP_ENV=production fail-closes the general
-    # and hosted-invoice limiters, so the stack ships Redis in-stack —
-    # without it /v1/bootstrap and most API surfaces would 429. Usage
-    # ingest rides a deliberately fail-OPEN limiter (a Redis blip must not
-    # drop billable events), and /v1/auth counts in the hardcount-api process
-    # while Redis is down (a blip must not lock out login or lift its
-    # limit) — see internal/api/router.go. Used for rate limiting only.
-    image: redis:8.10.3-alpine
-    restart: unless-stopped
-    logging: *logging
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   hardcount-api:
     # Shutdown budget is 60s worst case after the readiness drain delay
     # (HTTP drain 30s → worker drain 30s), typically under 2s. Docker's 10s
@@ -101,8 +83,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
     environment:
       # Core
       APP_ENV: ${APP_ENV:-production}
@@ -127,20 +107,12 @@ services:
       HARDCOUNT_ENCRYPTION_KEY: ${HARDCOUNT_ENCRYPTION_KEY}
       # Bootstrap token for POST /v1/bootstrap (min 16 chars outside local)
       HARDCOUNT_BOOTSTRAP_TOKEN: ${HARDCOUNT_BOOTSTRAP_TOKEN}
-      # Rate limiting backend (in-stack; fail-closed in production without it)
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      # nginx fronts the API: trust its X-Forwarded-For so rate limits and
-      # audit logs key on the real client IP, not the proxy. Hardcount does not
+      # nginx fronts the API: trust its X-Forwarded-For so the request limit and
+      # the audit log use the real client IP, not the proxy. Hardcount does not
       # read X-Real-IP.
       # Compose networks come from Docker's private pools; narrow this if
       # you pin a custom subnet.
       TRUST_PROXY: ${TRUST_PROXY:-172.16.0.0/12,192.168.0.0/16}
-      # Optional — request limits (empty = the defaults: 1000 a minute,
-      # 100 a minute, 1000 and 200 a second; see docs/api/rate-limits.md).
-      HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN: ${HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN:-}
-      HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN: ${HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN:-}
-      HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC: ${HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC:-}
-      HARDCOUNT_RATE_LIMIT_GATE_PER_SEC: ${HARDCOUNT_RATE_LIMIT_GATE_PER_SEC:-}
       # Optional — how long a stopping API keeps serving after /health/ready
       # turns 503 (empty = 5s, or 0 with APP_ENV=local). Keep
       # stop_grace_period above it plus 60s.

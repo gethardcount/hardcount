@@ -32,7 +32,7 @@ import (
 // revenue chart → that figure reads 99.00.
 func TestE2E_Revenue_CountsWhatPaidTheInvoice(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Waived Revenue Co")

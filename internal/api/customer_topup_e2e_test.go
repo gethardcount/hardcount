@@ -22,7 +22,7 @@ func TestE2E_CustomerBuysCreditFromTheCostLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	const pages = "https://billing.bob-buys.test"
 	t.Setenv("HOSTED_INVOICE_BASE_URL", pages)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Bob Buys Co")

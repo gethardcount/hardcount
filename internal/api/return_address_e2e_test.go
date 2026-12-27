@@ -19,7 +19,7 @@ func TestE2E_ReturnAddressesUnset(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "smtp.return-address.invalid")
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Return Address Co")

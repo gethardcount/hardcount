@@ -84,7 +84,7 @@ func newRefundServer(t *testing.T) (*postgres.DB, *httptest.Server, *stripeStub,
 func newRefundServerOn(t *testing.T, clk clock.Clock) (*postgres.DB, *httptest.Server, *stripeStub, func(*refundFlow)) {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clk, nil))
+	ts := httptest.NewServer(NewServer(db, clk))
 	t.Cleanup(ts.Close)
 	stub := installStripeStub(t)
 	var flows []*refundFlow

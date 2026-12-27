@@ -23,10 +23,10 @@ import (
 // writes nothing, and an expiry is found with no usage and no entry.
 func TestE2E_CreditWarning(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	replica := NewServer(db, clock.Real(), nil)
+	replica := NewServer(db, clock.Real())
 	tenantID := testutil.CreateTestTenant(t, db, "Credit Warning Co")
 	key := createAPIKeyWithMode(t, db, tenantID, false)
 	do := func(status int, method, path string, body any) map[string]any {

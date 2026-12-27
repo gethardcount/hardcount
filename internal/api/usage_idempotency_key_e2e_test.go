@@ -29,7 +29,7 @@ func TestUsageIngest_IdempotencyKeyRequired_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	now := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
 	clk := clock.NewFake(now)
-	ts := httptest.NewServer(NewServer(db, clk, nil))
+	ts := httptest.NewServer(NewServer(db, clk))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Usage Key Required")

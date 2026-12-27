@@ -2,7 +2,7 @@
 
 Hardcount is one Go server program (`cmd/hardcount`) on one PostgreSQL database, with a React dashboard in `web-v2/`. Many accounts share the database. The code calls an account a **tenant**.
 
-CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to work ([Postgres requirements](ops/postgres-requirements.md#which-postgres-works)). Production also needs Redis (`REDIS_URL`), only for rate limiting.
+CI and `docker compose` run PostgreSQL 16. Versions 15 to 18 are expected to work ([Postgres requirements](ops/postgres-requirements.md#which-postgres-works)).
 
 ## From a usage event to a paid invoice
 
@@ -38,15 +38,14 @@ Every request passes the root chain, then its group's chain, then its handler. I
 | Group | Steps, in order |
 |---|---|
 | `/health`, `/metrics` | query check, the request's time (`/metrics` also checks its token) |
-| `/v1/bootstrap` | bootstrap rate limit, query check, 30 s, the request's time |
-| `/v1/auth` | CSRF guard, sign-in rate limit, query check, 30 s, the request's time |
+| `/v1/bootstrap` | address limit, query check, 30 s, the request's time |
+| `/v1/auth` | CSRF guard, address limit, query check, 30 s, the request's time |
 | `/v1/webhooks` | query check, 30 s, the request's time; Stripe's signature check runs in its handler |
-| `/v1/public/…` (hosted invoice, cost dashboard) | public-page rate limit, query check, 30 s, the request's time |
+| `/v1/public/…` (hosted invoice, cost dashboard) | address limit, query check, 30 s, the request's time |
 | every other `/v1` route: | CSRF guard, authentication, the route's permission, then one of: |
-| — ordinary | general rate limit, query check, Idempotency, 30 s, the request's time |
-| — usage ingest | ingest rate limit, query check, 30 s, the request's time |
-| — the gate | gate rate limit, query check, 30 s, the request's time |
-| — exports | general rate limit, query check, 5 minutes, the request's time |
+| — ordinary | query check, Idempotency, 30 s, the request's time |
+| — usage and the gate | query check, 30 s, the request's time |
+| — exports | query check, 5 minutes, the request's time |
 
 The query check (`refuseUnknownQuery`) refuses a query parameter the route table does not list for the route. In the signed-in `/v1` groups it comes after authentication, so a caller who is not signed in gets `401` and learns nothing about the route. It comes before Idempotency, so a refused request holds no key. A query string that does not parse is refused whole.
 
@@ -72,7 +71,7 @@ The request's time is bound last, so it is read just before the handler runs: ti
 
 ### Adding a route
 
-1. **Register it** in its handler's `Routes()`, such as `invoice.Handler.Routes`, which `router.go` mounts at `/v1/invoices`. A new handler also needs a mount in `router.go`, in the group whose rate limit, Idempotency and time limit fit it ([the groups](#the-path-of-a-request)): the ordinary group, unless the route sends usage, asks the gate or exports.
+1. **Register it** in its handler's `Routes()`, such as `invoice.Handler.Routes`, which `router.go` mounts at `/v1/invoices`. A new handler also needs a mount in `router.go`, in the group whose Idempotency and time limit fit it ([the groups](#the-path-of-a-request)): the ordinary group, unless the route sends usage, asks the gate or exports.
 2. **Add its entry** to `routeTable`, such as:
    ```go
    {"POST", "/v1/invoices/{id}/finalize"}: needs(invoiceWrite).withAudit(explicit("invoice.Service.Finalize (LogInTx)")),
@@ -105,8 +104,8 @@ The access log and the metrics name each request by its route's pattern when it 
 | `403` cross-site request blocked | the CSRF guard | a write from another site, unless it carries a Bearer key and no session cookie |
 | `401` | authentication | `missing credentials`: no key, and no session cookie that is still signed in (an expired or signed-out session included); `invalid or expired API key`: a key that is not valid |
 | `503 authentication_unavailable` | authentication | the session or key store could not be read |
-| `403`, `500` | the route's permission check | `403`: the caller lacks the route's permission, or the route takes only a dashboard session; it comes before the rate limit, Idempotency and the request's time. `500`: the route's entry names no caller, a fault in the table |
-| `429` | the group's rate limit | over the bucket, or any request while a fail-closed limiter cannot reach Redis |
+| `403`, `500` | the route's permission check | `403`: the caller lacks the route's permission, or the route takes only a dashboard session; it comes before Idempotency and the request's time. `500`: the route's entry names no caller, a fault in the table |
+| `429` | the address limit (`mw.LimitByAddress`) | the client address sent more than 200 requests in a minute to `/v1/auth`, `/v1/bootstrap` and `/v1/public`, which share one count in this copy's memory |
 | `422 validation_error` | the query check | a query parameter the route does not take; `param` names the first in sorted order |
 | `409 conflict_idempotency` | Idempotency | the first request with the key is still running or did not finish; answered at once, without waiting for it |
 | `409 conflict_idempotency_unresolved` | Idempotency | the first request's owner died before it stored an answer, so the outcome is unknown |

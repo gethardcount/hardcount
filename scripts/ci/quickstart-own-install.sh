@@ -125,11 +125,11 @@ check "destroy with another name runs no docker command" no_calls
 [ -e "$dir/.env" ] || qs ""
 qs $'hardcount-quickstart\n' destroy
 check "destroy with the typed name succeeds" test "$status" -eq 0
-check "destroy with the typed name deletes its own project" called "compose -p hardcount-quickstart down -v"
+check "destroy with the typed name deletes its own project" called "compose -p hardcount-quickstart down -v --remove-orphans"
 check "destroy with the typed name removes the .env" test ! -e "$dir/.env"
 [ -e "$dir/.env" ] || qs ""
 qs "" destroy --yes
-check "destroy --yes deletes its own project" called "compose -p hardcount-quickstart down -v"
+check "destroy --yes deletes its own project" called "compose -p hardcount-quickstart down -v --remove-orphans"
 check "destroy --yes removes the .env" test ! -e "$dir/.env"
 check "destroy --yes removes the credentials" test ! -e "$dir/quickstart-credentials.json"
 

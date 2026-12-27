@@ -165,7 +165,7 @@ func printEmailExistsGuidance(email, signIn string) {
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, "  3. Wipe and re-bootstrap (loses all dev data):")
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, "       docker compose down -v && docker compose up -d postgres redis mailpit")
+	fmt.Fprintln(os.Stderr, "       docker compose down -v && docker compose up -d postgres mailpit")
 	fmt.Fprintln(os.Stderr, "       make bootstrap")
 	os.Exit(1)
 }

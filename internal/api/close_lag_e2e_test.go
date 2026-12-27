@@ -96,7 +96,7 @@ func newLagRigBare(t *testing.T, grantCents int64, opts ...ServerOption) *lagRig
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	clk := clock.NewFake(lagP0)
-	r := &lagRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil, opts...), custExt: "lag_cust"}
+	r := &lagRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, opts...), custExt: "lag_cust"}
 	tenantID := testutil.CreateTestTenant(t, db, "close lag")
 	r.tenantID = tenantID
 	r.auth = "Bearer " + createTestAPIKey(t, db, tenantID)

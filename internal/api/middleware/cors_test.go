@@ -80,7 +80,7 @@ func TestCORS_ExposesHardcountHeaders(t *testing.T) {
 
 	// Browsers match header names in this list case-insensitively.
 	exposed := strings.Split(rec.Header().Get("Access-Control-Expose-Headers"), ",")
-	for _, want := range []string{"Hardcount-Version", "Hardcount-Request-Id", "Idempotent-Replayed", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"} {
+	for _, want := range []string{"Hardcount-Version", "Hardcount-Request-Id", "Idempotent-Replayed", "Retry-After"} {
 		found := false
 		for _, h := range exposed {
 			if strings.EqualFold(strings.TrimSpace(h), want) {

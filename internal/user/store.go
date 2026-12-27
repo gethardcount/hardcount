@@ -18,20 +18,12 @@ import (
 var ErrResetSendCapped = errors.New("user: password-reset send cap reached for this account")
 
 const (
-	// ResetSendsPerWindow / ResetSendWindow bound how many reset EMAILS one
-	// account can be sent. The per-IP limiter on /v1/auth slows credential
-	// stuffing but does nothing against one caller pointing many requests at
-	// a single victim's address, each inside the IP budget — flooding their
-	// inbox and burning SMTP quota.
+	// One account is sent at most ResetSendsPerWindow password-reset emails
+	// in any ResetSendWindow, so nobody can flood its inbox. The limit on
+	// requests per address (mw.LimitByAddress) is far too high to stop that.
 	//
-	// The budget is derived from password_reset_tokens itself: the rows ARE
-	// the record of what was sent, so the cap is cluster-wide by
-	// construction, survives restarts, and needs no Redis. It replaced a
-	// Redis bucket (ha-14 PR-B) that silently vanished wherever Redis was
-	// unreachable — verified 2026-08-31: 8 consecutive sends, 0 refusals —
-	// and before that an in-process map that degraded to 3xN per hour at N
-	// replicas. Keyed on the ACCOUNT rather than the typed string, so it
-	// counts what was actually delivered.
+	// The count is the account's rows in password_reset_tokens, so every copy
+	// of the server shares it and a restart keeps it.
 	ResetSendsPerWindow = 3
 	ResetSendWindow     = time.Hour
 )

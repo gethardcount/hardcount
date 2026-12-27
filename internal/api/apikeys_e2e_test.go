@@ -25,7 +25,7 @@ import (
 func TestE2E_APIKeyLifecycle(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "apikey-flow-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@apikey-flow.test", "apikey-flow-pw-12"
@@ -204,7 +204,7 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 func TestE2E_APIKeyIssue_SecretIsNotStoredForReplay(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "apikey-issue-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@apikey-issue.test", "apikey-issue-pw-12"
@@ -253,7 +253,7 @@ func TestE2E_APIKeyIssue_SecretIsNotStoredForReplay(t *testing.T) {
 func TestE2E_APIKeyRotate_NeverLengthensTheOldKeysLife(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "apikey-rotate-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@apikey-rotate.test", "apikey-rotate-pw-12"
@@ -310,7 +310,7 @@ func TestE2E_APIKeyRotate_NeverLengthensTheOldKeysLife(t *testing.T) {
 func TestE2E_APIKeyRoutes_OneNotFoundWordingAndOneNameRule(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "key-wording-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@key-wording.test", "key-wording-pw-123"

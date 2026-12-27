@@ -17,7 +17,7 @@ import (
 func TestE2E_APaymentIsDatedByTheServersClock(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	past := time.Date(2025, 1, 10, 12, 0, 0, 0, time.UTC)
-	ts := httptest.NewServer(NewServer(db, clock.NewFake(past), nil))
+	ts := httptest.NewServer(NewServer(db, clock.NewFake(past)))
 	t.Cleanup(ts.Close)
 
 	tenantID := testutil.CreateTestTenant(t, db, "Payment Server Clock Co")

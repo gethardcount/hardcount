@@ -27,7 +27,7 @@ func TestActivityParity_InvoiceOperatorScenarios(t *testing.T) {
 	// A configured server queues the invoice email; no dispatcher runs in
 	// the test, so the lines read "queued".
 	t.Setenv("SMTP_HOST", "smtp.parity-e2e.invalid")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Activity Parity Co")

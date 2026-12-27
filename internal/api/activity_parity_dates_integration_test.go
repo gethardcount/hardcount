@@ -35,7 +35,7 @@ type datesRig struct {
 func newDatesRigOn(t *testing.T, name string, clk clock.Clock) *datesRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, clk, nil)
+	srv := NewServer(db, clk)
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, name)
@@ -169,7 +169,7 @@ func TestActivityDates_BornFinalized(t *testing.T) {
 // and the collision arm fails.
 func TestActivityDates_HostedPageAttempts(t *testing.T) {
 	hr := newHardDeclineRig(t, "Activity Dates Hosted")
-	srv := NewServer(hr.db, clock.Real(), nil)
+	srv := NewServer(hr.db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	key := createAPIKeyWithMode(t, hr.db, hr.tenantID, false)

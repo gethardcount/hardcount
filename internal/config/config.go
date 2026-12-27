@@ -25,15 +25,6 @@ type Config struct {
 	DB      DBConfig
 	Migrate bool
 
-	// RedisURL is REDIS_URL, and it is required in production. In
-	// production, the general and hosted-invoice rate limiters fail closed
-	// without Redis, and every request they cover gets a 429. A replica with
-	// no Redis would start normally and serve its share (1/N) of traffic that
-	// way. So production refuses to start without a reachable Redis
-	// (validateFatal and cmd/hardcount/main.go). Elsewhere Redis is optional:
-	// the limiters fail open, except the one on /v1/auth, which counts in the
-	// process.
-	RedisURL string
 	// Server is what the API server reads (ServerFromEnv), checked here.
 	Server Server
 
@@ -54,43 +45,9 @@ type Config struct {
 	// period as soon as it is due.
 	InvoiceGracePeriod time.Duration
 
-	// RateLimits are the HARDCOUNT_RATE_LIMIT_* request limits (internal/api).
-	RateLimits RateLimits
-
 	// BootstrapToken is HARDCOUNT_BOOTSTRAP_TOKEN, the token the HTTP
 	// bootstrap route requires. validateFatal checks its length.
 	BootstrapToken string
-}
-
-// RateLimits are the request limits the API enforces: per API key, per
-// tenant for dashboard sessions, or per client address before sign-in. Each
-// must be a whole number of 1 or more, and anything else stops start-up. A
-// bad value does not fall back to the default, so the install never runs on
-// a limit nobody chose.
-type RateLimits struct {
-	// GeneralPerMinute is HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN, default 1000:
-	// the API and dashboard bucket, per API key, or per account and mode for
-	// dashboard sessions. One dashboard page sends about 10 requests, so a
-	// limit of 100 a minute would stop one operator after about 10 pages
-	// (ADR-095, amendment of 2026-10-31).
-	GeneralPerMinute int
-	// AuthPerMinute is HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN, default 100: the
-	// per-address limit on /v1/auth (sign-in, password reset, invites) and
-	// /v1/bootstrap, before anyone has signed in. Kept apart from the general
-	// limit so raising that one never loosens sign-in.
-	AuthPerMinute int
-	// IngestPerSecond is HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC, default 1000:
-	// usage events and LiteLLM callbacks.
-	IngestPerSecond int
-	// GatePerSecond is HARDCOUNT_RATE_LIMIT_GATE_PER_SEC, default 200: GET
-	// /v1/gate, which a gateway asks for each active customer every few
-	// seconds.
-	GatePerSecond int
-}
-
-// DefaultRateLimits are the limits when no HARDCOUNT_RATE_LIMIT_* is set.
-func DefaultRateLimits() RateLimits {
-	return RateLimits{GeneralPerMinute: 1000, AuthPerMinute: 100, IngestPerSecond: 1000, GatePerSecond: 200}
 }
 
 // DBConfig is the database connection and pool settings.
@@ -147,19 +104,13 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	rateLimits, err := loadRateLimits()
-	if err != nil {
-		return Config{}, err
-	}
 
 	cfg := Config{
 		Port:           envOr("PORT", "8080"),
 		Env:            env,
 		Migrate:        migrateOnBoot,
 		DB:             db,
-		RedisURL:       strings.TrimSpace(os.Getenv("REDIS_URL")),
 		Server:         ServerFromEnv(),
-		RateLimits:     rateLimits,
 		BootstrapToken: strings.TrimSpace(os.Getenv("HARDCOUNT_BOOTSTRAP_TOKEN")),
 	}
 	drain, err := loadShutdownDrainDelay(env)
@@ -203,11 +154,8 @@ func (c Config) validateFatal() error {
 	if c.Env == "production" && encKey == "" {
 		return fmt.Errorf("HARDCOUNT_ENCRYPTION_KEY is required in production — refusing to start with plaintext PII storage")
 	}
-	if c.Env == "production" && c.RedisURL == "" {
-		return fmt.Errorf("REDIS_URL is required in production — the general and hosted-invoice rate limiters fail CLOSED without Redis, so every dashboard, export, bootstrap and hosted-invoice request would answer 429 while /health/ready reports ok; point REDIS_URL at a managed Redis (docs/settings.md)")
-	}
 	if c.Env == "production" && c.Server.TrustProxy == "" {
-		return fmt.Errorf("TRUST_PROXY is required in production — behind a load balancer or ingress every request's client address is the balancer's, so the per-IP limits on the public pay pages (60/min) and on /v1/auth (100/min) become ONE bucket shared by every customer and operator of the install; set TRUST_PROXY to the balancer/ingress CIDR(s), or TRUST_PROXY=none if replicas accept client connections directly (docs/ops/high-availability.md)")
+		return fmt.Errorf("TRUST_PROXY is required in production — behind a load balancer or ingress every request's client address is the balancer's, so the limit on requests from one address becomes one count shared by every customer and operator of the install; set TRUST_PROXY to the balancer/ingress CIDR(s), or TRUST_PROXY=none if replicas accept client connections directly (docs/ops/high-availability.md)")
 	}
 
 	// A set TRUST_PROXY, CORS_ALLOWED_ORIGINS, HARDCOUNT_ENCRYPTION_KEY or
@@ -289,8 +237,7 @@ func (c Config) Validate() []string {
 	return warnings
 }
 
-// LoadDBOnly loads just the database config, without validating Stripe,
-// Redis and the rest.
+// LoadDBOnly loads just the database config, without validating the rest.
 func LoadDBOnly() (DBConfig, error) {
 	dbURL, err := loadDatabaseURL()
 	if err != nil {
@@ -559,37 +506,6 @@ func boolEnv(key string, fallback bool) (bool, error) {
 	default:
 		return false, fmt.Errorf("%s=%q must be true or false", key, raw)
 	}
-}
-
-// loadRateLimits reads HARDCOUNT_RATE_LIMIT_*: unset → DefaultRateLimits; a
-// value that is not a whole number of 1 or more stops start-up.
-func loadRateLimits() (RateLimits, error) {
-	def := DefaultRateLimits()
-	general, err := rateLimitEnv("HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN", def.GeneralPerMinute)
-	if err != nil {
-		return RateLimits{}, err
-	}
-	authPerMin, err := rateLimitEnv("HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN", def.AuthPerMinute)
-	if err != nil {
-		return RateLimits{}, err
-	}
-	ingest, err := rateLimitEnv("HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC", def.IngestPerSecond)
-	if err != nil {
-		return RateLimits{}, err
-	}
-	gate, err := rateLimitEnv("HARDCOUNT_RATE_LIMIT_GATE_PER_SEC", def.GatePerSecond)
-	if err != nil {
-		return RateLimits{}, err
-	}
-	return RateLimits{GeneralPerMinute: general, AuthPerMinute: authPerMin, IngestPerSecond: ingest, GatePerSecond: gate}, nil
-}
-
-func rateLimitEnv(key string, fallback int) (int, error) {
-	n, err := intEnv(key, fallback)
-	if err != nil || n < 1 {
-		return 0, fmt.Errorf("%s=%q must be a whole number of 1 or more; unset it for the default, %d", key, strings.TrimSpace(os.Getenv(key)), fallback)
-	}
-	return n, nil
 }
 
 // DefaultInvoiceGracePeriod and MaxInvoiceGracePeriod bound

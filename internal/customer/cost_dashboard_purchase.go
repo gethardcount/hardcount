@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
@@ -17,9 +16,8 @@ import (
 )
 
 // PurchasesPerHour is how fast one customer can start purchases from their
-// cost link, whoever holds the link: 10 at once, then one every 6 minutes as
-// the bucket refills. It bounds the tax-provider calls a leaked link can
-// cause.
+// cost link, whoever holds the link: 10 at once, then one every 6 minutes. It
+// bounds the tax-provider calls a leaked link can cause.
 const PurchasesPerHour = 10
 
 // TopupStarter starts a purchase of credit the customer asked for from their
@@ -30,11 +28,10 @@ type TopupStarter interface {
 	StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (pageURL string, err error)
 }
 
-// KeyLimiter spends one request from key's bucket and, when it refuses, says
-// how long until the next one may pass. Satisfied by
-// *middleware.RateLimiter.
+// KeyLimiter counts one request of key and, when it refuses, says how long
+// until one is allowed. *ratelimit.Limiter is the real one.
 type KeyLimiter interface {
-	AllowKeyRetry(ctx context.Context, key string) (retryIn time.Duration, allowed bool)
+	Allow(key string) (wait time.Duration, ok bool)
 }
 
 // SetPurchases wires POST /v1/public/cost-dashboard/{token}/topups: starter
@@ -100,13 +97,12 @@ func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, r, http.StatusConflict, "customer_topup_off", "This account doesn't sell credit from this link.")
 		return
 	}
-	if retryIn, allowed := h.purchaseLimit.AllowKeyRetry(r.Context(), "customer-topup:"+cust.TenantID+":"+cust.ID); !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(retryIn.Seconds())), 1)))
-		wait := "1 minute"
-		if minutes := int(math.Ceil(retryIn.Minutes())); minutes > 1 {
-			wait = fmt.Sprintf("%d minutes", minutes)
+	if wait, ok := h.purchaseLimit.Allow(cust.ID); !ok {
+		in := "1 minute"
+		if minutes := int(math.Ceil(wait.Minutes())); minutes > 1 {
+			in = fmt.Sprintf("%d minutes", minutes)
 		}
-		respond.Error(w, r, http.StatusTooManyRequests, "rate_limited", "This link has started too many purchases. Try again in "+wait+".")
+		respond.RateLimited(w, r, wait, "This link has started too many purchases. Try again in "+in+".")
 		return
 	}
 

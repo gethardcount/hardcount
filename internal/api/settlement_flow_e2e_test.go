@@ -37,7 +37,7 @@ import (
 // recorded its PaymentIntent on the invoice.
 func TestE2E_InvoiceSettlement_OfflineAndStripeWebhook(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Settlement Flow Co")
@@ -289,7 +289,7 @@ const webhookSettlesSecret = "whsec_webhook_settles"
 func newWebhookSettles(t *testing.T) *webhookSettles {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	r := &webhookSettles{t: t, db: db, ts: httptest.NewServer(NewServer(db, clock.Real(), nil))}
+	r := &webhookSettles{t: t, db: db, ts: httptest.NewServer(NewServer(db, clock.Real()))}
 	// The server closes before the stub is removed, so a request still running
 	// never reaches Stripe: cleanups run last one first.
 	installStripeStub(t)

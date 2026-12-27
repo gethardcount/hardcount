@@ -1,7 +1,7 @@
 # ADR-073: Self-host boot contract — one bootstrap writer, honored APP_DATABASE_URL, serialized hybrid migrations
 
 **Date:** 2026-07-03
-**Status:** Accepted (shipped in P7; design amended by a 2-lens adversarial panel — both SHIP-WITH-FIXES; amended 2026-08-30, 2026-10-17, 2026-10-18 and 2026-10-28). Decision 3, the migration runner, is replaced by [ADR-125](125-goose-migrations-from-one-v081-baseline.md) (goose, from v0.9.0), which superseded ADR-124.
+**Status:** Accepted (shipped in P7; design amended by a 2-lens adversarial panel — both SHIP-WITH-FIXES; amended 2026-08-30, 2026-10-17, 2026-10-18, 2026-10-28 and 2026-12-27). Decision 3, the migration runner, is replaced by [ADR-125](125-goose-migrations-from-one-v081-baseline.md) (goose, from v0.9.0), which superseded ADR-124.
 
 ## Summary
 
@@ -11,8 +11,8 @@ it. The app's database pool uses `APP_DATABASE_URL` as given. Outside
 local development, Hardcount refuses to start when it is unset, when its
 password is empty, `hardcount_app` or the user name, or when it connects as
 a role that can bypass Row-Level Security.
-Production also refuses to start without a reachable Redis (amendment
-2026-08-30).
+From 2026-08-30 to 2026-12-27, production also refused to start without a
+reachable Redis. Hardcount no longer uses Redis (amendment 2026-12-27).
 
 Decision 3 is corrected (amendment 2026-10-17). It says Postgres cannot
 detect the wait between a migrator blocked on the migration lock and a
@@ -233,3 +233,12 @@ one-migrator rule that ADR-124 planned. The 2026-10-17 correction of the
 deadlock claim still stands. Decision 3 describes the code up to v0.8.1;
 from v0.9.0 the runner and its lock key (76540007) are gone.
 
+## Amendment 2026-12-27: Redis leaves the boot contract
+
+Hardcount no longer uses Redis, so the two Redis guards of the 2026-08-30
+amendment are gone. It only counted requests. The limits on calls with an API
+key or a session are removed: they protected no money or data, and an operator
+who wants one sets it in the proxy. The limit before sign-in counts in each
+copy's memory ([ADR-095](095-login-security-roadmap-and-mfa.md#amendment-2026-12-27-one-limit-before-sign-in-in-memory)).
+A copy can no longer be healthy and answer 429 to everything, which is what
+the guards were for.

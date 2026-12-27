@@ -153,8 +153,7 @@ answer it and what stays done.
 **Some answers come before the key is checked and are never stored.** A
 retry with the same key runs normally after them:
 
-- `401` (no key or a bad key) and `429` `rate_limited` (the
-  [rate limit](rate-limits.md)).
+- `401` (no key or a bad key).
 - `404` and `405` for a path or a method no route serves: nothing can run
   there, so the request holds no key.
 - `403` for a browser request from another site.
@@ -228,8 +227,8 @@ and run every time:
 1. Make the key before the first attempt, and keep it with the job.
 2. On a network error, or when your own client timed out with no answer, send
    the same request with the same key.
-3. On `429`, wait the seconds in `Retry-After`, then send it with the same
-   key. See [Rate limits](rate-limits.md).
+3. On `429`, which only a [limit in your own proxy](rate-limits.md) sends,
+   wait, then send it with the same key.
 4. On `409` `conflict_idempotency`, the first request with the key is still
    running or did not finish. Wait a second or two, then send it with the
    same key. Wait longer before each later try.

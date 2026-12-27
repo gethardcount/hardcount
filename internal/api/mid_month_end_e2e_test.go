@@ -23,7 +23,7 @@ import (
 func TestE2E_MidMonthEnd_RealignsToTheFirst(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	wall := clock.NewFake(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC))
-	srv := NewServer(db, wall, nil)
+	srv := NewServer(db, wall)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	// The doctor and this test's own reads and writes run on the admin pool,

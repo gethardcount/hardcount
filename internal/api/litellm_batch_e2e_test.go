@@ -29,7 +29,7 @@ import (
 func TestE2E_LiteLLM_FullDefaultBatchLands(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "litellm-batch-bootstrap")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@litellm-batch.test", "litellm-batch-pw-12"
