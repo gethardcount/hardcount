@@ -1,4 +1,4 @@
-package api
+package payment
 
 import (
 	"slices"
@@ -8,11 +8,10 @@ import (
 	"github.com/stripe/stripe-go/v82/form"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/payment"
 )
 
-func hostedCheckoutTestInputs() (payment.CheckoutClaim, domain.Invoice) {
-	claim := payment.CheckoutClaim{
+func hostedCheckoutTestInputs() (CheckoutClaim, domain.Invoice) {
+	claim := CheckoutClaim{
 		ID:          "hc_cks_1",
 		TenantID:    "t1",
 		AmountCents: 1029,
@@ -23,7 +22,7 @@ func hostedCheckoutTestInputs() (payment.CheckoutClaim, domain.Invoice) {
 	return claim, inv
 }
 
-func encodeHostedCheckoutParams(claim payment.CheckoutClaim, inv domain.Invoice) *form.Values {
+func encodeHostedCheckoutParams(claim CheckoutClaim, inv domain.Invoice) *form.Values {
 	v := &form.Values{}
 	form.AppendTo(v, hostedInvoiceCheckoutParams(claim, "cus_stripe_1", inv,
 		"https://pay.example/success", "https://pay.example/cancel"))
@@ -46,7 +45,7 @@ func TestHostedInvoiceCheckoutParams_ChargesInInvoiceCurrency(t *testing.T) {
 		"mode":                                                "payment",
 		"line_items[0][price_data][currency]":                 "usd",
 		"line_items[0][price_data][unit_amount]":              "1029",
-		"payment_intent_data[metadata][hardcount_purpose]":    payment.PurposeHostedInvoicePay,
+		"payment_intent_data[metadata][hardcount_purpose]":    PurposeHostedInvoicePay,
 		"payment_intent_data[metadata][hardcount_invoice_id]": "inv_1",
 	} {
 		if got := v.Get(key); !slices.Equal(got, []string{want}) {

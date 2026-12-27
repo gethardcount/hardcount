@@ -294,7 +294,7 @@ var routeTable = map[routeKey]routeDecl{
 
 	// --- public pages ---------------------------------------------------
 	{"GET", "/v1/public/invoices/{token}"}:           outsideAuth(),
-	{"POST", "/v1/public/invoices/{token}/checkout"}: outsideAuth().withAudit(explicit("api.hostedInvoiceStripeAdapter.CreateInvoicePaymentSession (LogInTx)")),
+	{"POST", "/v1/public/invoices/{token}/checkout"}: outsideAuth().withAudit(explicit("payment.PaymentPage.CreateInvoicePaymentSession (LogInTx)")),
 	{"GET", "/v1/public/invoices/{token}/pdf"}:       outsideAuth(),
 	// The cost dashboard's URL is given to the tenant's customers, who open it
 	// in a browser from a mail or a chat; those add their own tracking

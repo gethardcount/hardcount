@@ -23,7 +23,7 @@ func TestServer_DoesNotStartWithAPartMissing(t *testing.T) {
 		"invoice.PostgresStore.outbox",
 		"creditnote.Service.audit",
 		"customer.Handler.auditLogger",
-		"api.hostedInvoiceStripeAdapter.audit",
+		"payment.PaymentPage.audit",
 		"tenant.BootstrapDeps.Audit",
 		"billing.Engine.taxProviders",
 		"customer.Handler.purchases",
