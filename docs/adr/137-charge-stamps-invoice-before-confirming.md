@@ -1,7 +1,7 @@
 # ADR-137: A charge puts its PaymentIntent on the invoice before confirming it
 
 **Date:** 2026-11-10
-**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-22: the circuit breaker is removed; amended 2026-12-22, later: one rule for every interrupted charge)
+**Status:** Accepted (amended 2026-12-07: void and a recorded payment are the exits of an unclear charge; amended 2026-12-15: an unclear create ends its attempt, and Collect answers a stop before the confirm `503`; amended 2026-12-15, later: an ended hold is free; amended 2026-12-15, last: the stamp checks the hold and the counter only; amended 2026-12-22: the circuit breaker is removed; amended 2026-12-22, later: one rule for every interrupted charge; amended 2026-12-27: why two calls, and Indian cards)
 **Supersedes:** [ADR-107](107-unknown-is-terminal-until-a-human.md)'s parked
 state and [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md)'s customer-list
 check, for charges this version makes.
@@ -199,6 +199,8 @@ gives no cancel.
 - A confirm and a cancel racing at Stripe: Stripe guarantees one loses; which
   one, and how it reports, needs a live test-mode check.
 - Stripe India e-mandates (debits 24+ hours after the call) are untested.
+  *(2026-12-27: Hardcount makes no mandate; see the
+  [amendment](#amendment-2026-12-27-why-two-calls-and-indian-cards).)*
 - Four independent reviews (2026-11-10). The fourth, of this form, found no
   path to a confirm without the stamp, and four gaps, fixed with tests: the
   unknown sweep's cool-off was measured on a test clock's simulated instant;
@@ -471,3 +473,31 @@ flag, and so does the write that records a decline or a refusal. Before, a
 failed invoice could keep it: a **Collect payment** that ended with no payment
 could then return the invoice to `pending`, and the automatic charge would
 take the card unasked.
+
+## Amendment 2026-12-27: why two calls, and Indian cards
+
+**Why two calls, when Stripe's guide uses one.** Stripe's guide for charging a
+saved card
+([save and reuse](https://docs.stripe.com/payments/save-and-reuse)) creates
+and confirms in one call, and so do most providers and open-source billing
+engines. One call is enough when its answer arrives. When the answer is lost,
+the invoice has no payment id to read or cancel, and Stripe's search is
+delayed and is not offered to accounts in India. Hardcount would then have to
+send the same request again under the same key while Stripe still keeps it,
+with the card and amount saved, and to handle a payment it cannot find. With
+two calls the invoice has the id before money moves, so a lost answer is
+settled by reading or canceling that one payment. The cost is one more
+request for each charge. One call was considered again on 2026-12-14 and not
+taken. The two calls alone do not prevent a second charge: the charge hold
+and the stamp do.
+
+**Indian cards.** India requires a mandate for a charge the customer is not
+present for. Without one, the payment is declined, and with one, Stripe waits
+26 hours before it charges
+([Stripe](https://docs.stripe.com/india-recurring-payments), read
+2026-12-27). The rule follows the card, so it also covers an Indian card
+charged by an account elsewhere. Hardcount asks Stripe for no mandate, so a
+later automatic charge on such a card is declined, and the customer pays on
+the hosted invoice page. This is from Stripe's documentation; it was not run.
+Supporting mandates would also need a rule for a PaymentIntent that is
+`processing` for 26 hours and cannot be canceled.

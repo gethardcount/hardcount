@@ -22,9 +22,9 @@ const ourPackages = "github.com/gethardcount/hardcount/"
 // what a function value captured. optional lists the pointer types that may
 // stay unset, each as a nil pointer: (*crypto.Encryptor)(nil).
 //
-// Without this check, a forgotten setter would still build and start. Some parts then
-// fail at the first request that needs them. Others skip the work without a
-// word: no audit row, no webhook event. The constructors cannot check this,
+// Without this check, a forgotten setter would still build and start. Some
+// parts then fail at the first request that needs them. Others skip the work
+// without a word: no audit row, no webhook event. The constructors cannot check this,
 // because the parts need each other: the invoice service needs the billing
 // engine for tax, and the engine needs the invoice service to collect.
 func Must(root any, optional ...any) {

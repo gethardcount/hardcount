@@ -21,6 +21,8 @@ func TestClassify_TableDriven(t *testing.T) {
 		{"jurisdiction-not-supported", errors.New("not supported in this jurisdiction"), ErrCodeJurisdictionUnsupported},
 		{"not-registered", errors.New("seller not registered for this region"), ErrCodeJurisdictionUnsupported},
 		{"503-service-unavailable", errors.New("stripe: 503 service unavailable"), ErrCodeProviderOutage},
+		{"http-503", errors.New("the Stripe call failed without a readable answer (HTTP 503)"), ErrCodeProviderOutage},
+		{"request-id-holds-503", errors.New("Stripe refused the request (HTTP 400, request req_a503b)"), ErrCodeUnknown},
 		{"timed-out", errors.New("request timed out"), ErrCodeProviderOutage},
 		{"context-deadline", errors.New("context deadline exceeded"), ErrCodeProviderOutage},
 		{"invalid-api-key", errors.New("Invalid API Key provided: sk_test_***"), ErrCodeProviderAuth},

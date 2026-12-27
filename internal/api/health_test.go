@@ -42,7 +42,7 @@ func TestReadiness_AFailedPingIs503WithNoDetail(t *testing.T) {
 		pool := sql.OpenDB(c)
 		t.Cleanup(func() { _ = pool.Close() })
 		rec := httptest.NewRecorder()
-		handleDeepHealth(postgres.NewDB(pool))(rec, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+		handleReady(postgres.NewDB(pool))(rec, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
 		return rec.Code, strings.TrimSpace(rec.Body.String())
 	}
 	if code, body := get(t, pingConnector{}); code != http.StatusOK || body != `{"checks":{"api":"ok","database":"ok"},"status":"ok"}` {

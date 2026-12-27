@@ -20,13 +20,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 	}
 	defer postgres.Rollback(tx)
 
-	// Limit: default to 50 when unset/invalid; clamp to 100 when caller
-	// asks for more. Pre-2026-05-28 the over-cap branch silently fell
-	// back to 50 — surprising for any caller asking for >100 (e.g. the
-	// CSV export's exportPageSize=1000 only ever got 50 back, then the
-	// pagination loop broke early on len(rows)<requested). Explicit
-	// clamp preserves the runaway-query protection without lying about
-	// what was returned. See ADR-030 / feedback_no_silent_fallbacks.
+	// A page holds 50 rows when the caller names no limit, and 100 at most.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50

@@ -81,7 +81,7 @@ func AppEnv() string {
 	return strings.ToLower(strings.TrimSpace(envOr("APP_ENV", "local")))
 }
 
-// Load reads the settings from the environment. It logs each Validate
+// Load reads the settings from the environment. It logs each
 // warning, and returns an error for a value that must stop start-up.
 func Load() (Config, error) {
 	env := AppEnv()
@@ -124,10 +124,8 @@ func Load() (Config, error) {
 	}
 	cfg.InvoiceGracePeriod = grace
 
-	if warnings := cfg.Validate(); len(warnings) > 0 {
-		for _, w := range warnings {
-			slog.Warn("config validation", "warning", w)
-		}
+	for _, w := range cfg.warnings() {
+		slog.Warn("config validation", "warning", w)
 	}
 
 	if err := cfg.validateFatal(); err != nil {
@@ -139,14 +137,14 @@ func Load() (Config, error) {
 
 // validateFatal returns an error for a misconfiguration that stops start-up,
 // because going on would risk silent data loss, a compliance violation or
-// secret exposure. Validate has the ones that only warn.
+// secret exposure. warnings has the ones that only warn.
 func (c Config) validateFatal() error {
 	encKey := c.Server.EncryptionKey
 
 	// The production checks below, and everything the server hands Config.Env
 	// to, test for exactly "production". A near-miss such as "prod" or
 	// "production-eu" would pass them all and run with those checks off, so
-	// it is refused. Any other unrecognised name keeps its Validate warning.
+	// it is refused. Any other unrecognised name only gets a warning.
 	if c.Env != "production" && strings.HasPrefix(c.Env, "prod") {
 		return fmt.Errorf("APP_ENV=%q is not a recognized environment — did you mean \"production\"? Refusing to start because the production safety checks apply only when APP_ENV is exactly \"production\" (expected: local, staging, production)", c.Env)
 	}
@@ -197,17 +195,17 @@ func (c Config) validateFatal() error {
 // publicAddressSettings are the settings that hold Hardcount's own public
 // addresses: the dashboard, the customer pages and the API. internal/api
 // and internal/email read them. Server.Check refuses a set one that is not a
-// full http or https URL, and Validate warns on http:// in staging and
-// production.
+// full http or https URL. The server starts with an http:// one in staging or
+// production, and logs a warning.
 var publicAddressSettings = []string{
 	"DASHBOARD_BASE_URL",
 	"HOSTED_INVOICE_BASE_URL",
 	"HARDCOUNT_API_BASE_URL",
 }
 
-// Validate returns a warning for each misconfiguration the server can start
-// with. validateFatal has the ones that stop it.
-func (c Config) Validate() []string {
+// warnings returns one sentence for each misconfiguration the server can
+// start with. validateFatal has the ones that stop it.
+func (c Config) warnings() []string {
 	var warnings []string
 
 	switch c.Env {
@@ -258,8 +256,8 @@ func loadDBConfig(dbURL string) (DBConfig, error) {
 	return DBConfig{URL: dbURL, MaxOpenConns: maxOpen}, nil
 }
 
-// OpenPostgres opens a pool on cfg.URL and pings it within pingTimeout. When the ping fails, it closes the pool and returns the
-// error.
+// OpenPostgres opens a pool on cfg.URL and pings it within pingTimeout. When
+// the ping fails, it closes the pool and returns the error.
 func OpenPostgres(cfg DBConfig) (*sql.DB, error) {
 	db, err := sql.Open("pgx", cfg.URL)
 	if err != nil {
