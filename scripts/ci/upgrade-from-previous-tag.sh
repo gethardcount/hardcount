@@ -23,7 +23,7 @@
 #      on a clock must answer 404.
 #   5. On the upgraded database HEAD renders each old invoice's PDF, bills a
 #      new month with its own scripts/demo.sh, leaves the old invoices
-#      unchanged while doing it, and hardcount-doctor finds no broken money
+#      unchanged while doing it, and hardcount doctor finds no broken money
 #      invariant.
 #
 # Needs Docker, Go, git, curl and jq on the host. It starts its own Postgres
@@ -97,7 +97,7 @@ git -C "$ROOT" worktree add --detach --quiet "$PREV_SRC" "$PREV_TAG"
 WORKTREE_ADDED=1
 mkdir -p "$WORK/prev" "$WORK/head"
 (cd "$PREV_SRC" && go build -o "$WORK/prev/" ./cmd/hardcount ./cmd/hardcount-bootstrap)
-(cd "$ROOT" && go build -o "$WORK/head/" ./cmd/hardcount ./cmd/hardcount-doctor)
+(cd "$ROOT" && go build -o "$WORK/head/" ./cmd/hardcount)
 echo "previous release: $PREV_TAG ($(git -C "$ROOT" rev-parse --short "$PREV_TAG^{commit}")); HEAD: $(git -C "$ROOT" rev-parse --short HEAD)"
 
 # The previous release's own Compose init makes hardcount_app, as an install
@@ -360,8 +360,8 @@ HARDCOUNT_BASE="$BASE" "$ROOT/scripts/demo.sh" "$TEST_KEY" > "$OUT/head-demo.txt
 echo "HEAD's demo billed a new month on the upgraded database"
 snapshot after-demo
 compare after-demo true
-DATABASE_URL="$ADMIN_URL" "$WORK/head/hardcount-doctor" | tee "$OUT/doctor.txt" \
-  || fail "hardcount-doctor found a broken money invariant on the upgraded database"
+DATABASE_URL="$ADMIN_URL" "$WORK/head/hardcount" doctor | tee "$OUT/doctor.txt" \
+  || fail "hardcount doctor found a broken money invariant on the upgraded database"
 stop_api head
 
 say "upgrade from $PREV_TAG: all checks passed in ${SECONDS}s"

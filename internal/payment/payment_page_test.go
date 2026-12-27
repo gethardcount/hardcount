@@ -1,4 +1,4 @@
-package api
+package payment
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 )
@@ -20,11 +19,11 @@ func (noStripeKeys) GetPlaintext(context.Context, string, bool) (tenantstripe.Pl
 
 // The hosted Pay session create with no Stripe keys for the mode answers the
 // typed stripe_not_connected, which the public page turns into its own 409.
-// A bare error here became a 502 "failed to create checkout session".
-func TestHostedInvoiceAdapter_NotConnectedIsTyped(t *testing.T) {
-	a := &hostedInvoiceStripeAdapter{
-		clients:  payment.NewStripeClients(noStripeKeys{}),
-		sessions: payment.NewCheckoutSessionStore(nil),
+// A bare error would reach the customer as a 502.
+func TestPaymentPage_NotConnectedIsTyped(t *testing.T) {
+	a := &PaymentPage{
+		clients:  NewStripeClients(noStripeKeys{}),
+		sessions: NewCheckoutSessionStore(nil),
 	}
 	ctx := postgres.WithLivemode(context.Background(), false)
 	_, err := a.CreateInvoicePaymentSession(ctx, "t_1", domain.Invoice{ID: "hc_inv_1", CustomerID: "cus_1"}, "https://s", "https://c")

@@ -113,7 +113,7 @@ func newHardDeclineRig(t *testing.T, name string) *hardDeclineRig {
 	r.cards = &latestCardFetcher{}
 	r.charger.SetCardFetcher(r.cards)
 	r.charger.SetPaymentMethodAttacher(r.pmSvc)
-	r.charger.SetCustomerResolver(&stripeCustomerResolverAdapter{customers: r.customers})
+	r.charger.SetCustomerResolver(r.customers)
 	r.invSvc = testparts.Fill(invoice.NewService(r.invoices, nil, tenant.NewSettingsStore(db)))
 	r.invSvc.SetPaymentMethodReader(r.setups)
 	r.invSvc.SetCardRefusalReader(r.invoices)

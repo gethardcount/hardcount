@@ -20,7 +20,7 @@ import (
 // nothing.
 type countingResetEmail struct{ calls int }
 
-func (c *countingResetEmail) SendPasswordReset(context.Context, string, string, string) error {
+func (c *countingResetEmail) SendPasswordReset(context.Context, string, string, string, string) error {
 	c.calls++
 	return nil
 }

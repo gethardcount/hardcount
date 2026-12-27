@@ -241,7 +241,7 @@ func (quietAudit) LogInTx(context.Context, *sql.Tx, audit.Entry) error { return 
 type noCredit struct{ invoices InvoiceWriter }
 
 func (c noCredit) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
-	inv, err := c.invoices.GetInvoice(ctx, tenantID, id)
+	inv, err := c.invoices.Get(ctx, tenantID, id)
 	if err != nil || inv.AmountDueCents > 0 {
 		return inv, err
 	}
@@ -601,10 +601,10 @@ type mockInvoices struct {
 	// taxLines is the Stripe Tax lines SetTaxTransaction stored, by invoice.
 	taxLines  map[string][]domain.TaxTransactionLine
 	lineItems []domain.InvoiceLineItem
-	// createErr, when set, is returned by CreateInvoiceWithLineItems[Tx] instead
+	// createErr, when set, is returned by CreateWithLineItemsTx instead
 	// of inserting: it drives the insert-failure tests.
 	createErr error
-	// getErr, when set, is returned by GetInvoice — drives the
+	// getErr, when set, is returned by Get: it drives the
 	// collector's reload-failure arms without breaking the mock's
 	// other by-ID lookups (they still succeed).
 	getErr error
@@ -644,8 +644,8 @@ func (m *mockInvoices) ApplyCreditAmount(_ context.Context, _, id string, amount
 	return domain.Invoice{}, fmt.Errorf("not found")
 }
 
-// GetInvoice fails on an ended context, as the Postgres store does.
-func (m *mockInvoices) GetInvoice(ctx context.Context, _, id string) (domain.Invoice, error) {
+// Get fails on an ended context, as the Postgres store does.
+func (m *mockInvoices) Get(ctx context.Context, _, id string) (domain.Invoice, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Invoice{}, err
 	}
@@ -703,7 +703,7 @@ type collectorOver struct {
 }
 
 func (c collectorOver) CollectFromCredit(ctx context.Context, tenantID, id string, at time.Time) (domain.Invoice, error) {
-	inv, err := c.inv.GetInvoice(ctx, tenantID, id)
+	inv, err := c.inv.Get(ctx, tenantID, id)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -711,7 +711,7 @@ func (c collectorOver) CollectFromCredit(ctx context.Context, tenantID, id strin
 		if _, err := c.credits.ApplyToInvoiceAt(ctx, tenantID, inv.CustomerID, id, inv.AmountDueCents, at, inv.InvoiceNumber); err != nil {
 			return domain.Invoice{}, fmt.Errorf("%w: %w", domain.ErrCreditNotApplied, err)
 		}
-		if inv, err = c.inv.GetInvoice(ctx, tenantID, id); err != nil {
+		if inv, err = c.inv.Get(ctx, tenantID, id); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
@@ -721,9 +721,9 @@ func (c collectorOver) CollectFromCredit(ctx context.Context, tenantID, id strin
 	return c.inv.SettleZeroDue(ctx, tenantID, id, at)
 }
 
-// CreateInvoiceWithLineItemsTx stores the invoice and its lines, or returns
+// CreateWithLineItemsTx stores the invoice and its lines, or returns
 // createErr. (The tx is ignored.)
-func (m *mockInvoices) CreateInvoiceWithLineItemsTx(_ context.Context, _ *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (m *mockInvoices) CreateWithLineItemsTx(_ context.Context, _ *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	if m.createErr != nil {
 		return domain.Invoice{}, m.createErr
 	}

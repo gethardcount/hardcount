@@ -163,7 +163,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	useEveryMonth(t, ctx, db, tenantID, cust.ID, meter.ID, periodStart, 100)
 
 	subs := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{subStore}}
-	invs := &failableInvoiceAdapter{invoiceStoreAdapter: &invoiceStoreAdapter{invoiceStore}}
+	invs := &failableInvoiceAdapter{PostgresStore: invoiceStore}
 	engine := billing.NewEngine(
 		subs, &usageStoreAdapter{usage.NewPostgresStore(db)},
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invs,

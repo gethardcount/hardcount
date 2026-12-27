@@ -329,10 +329,6 @@ func belowMinimumOf(err error) *BelowMinimumError {
 	return nil
 }
 
-// BelowMinimumOf is belowMinimumOf for the hosted page's Checkout Session
-// create, which calls stripe-go itself (api/adapters.go).
-func BelowMinimumOf(err error) *BelowMinimumError { return belowMinimumOf(err) }
-
 // IsDefiniteRefusal reports whether Stripe answered a create request with a
 // refusal that proves it created nothing: a 4xx other than 409 (a request
 // with the same idempotency key may still be running, #976) and 429 (it

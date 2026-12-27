@@ -33,7 +33,7 @@ func TestDoctor_CleanSchemaIsQuiet_AndSeededViolationsAreCaught(t *testing.T) {
 
 	// The sweep runs on the admin pool here. The doctor reads every tenant's
 	// rows under any role that can read the tables (see beginRead in
-	// doctor.go). The tests in cmd/hardcount-doctor run it as a non-superuser
+	// doctor.go). The tests in cmd/hardcount run it as a non-superuser
 	// owner.
 	adminURL := strings.TrimSpace(os.Getenv("TEST_ADMIN_DATABASE_URL"))
 	if adminURL == "" {

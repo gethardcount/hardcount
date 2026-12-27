@@ -75,7 +75,7 @@ func wireLive(t *testing.T, f *meteredFixture, ctx context.Context) *liveFixture
 		&usageStoreAdapter{usage.NewPostgresStore(f.db)},
 		&pricingStoreAdapter{store: pricing.NewPostgresStore(f.db)},
 		f.invAdapter,
-		creditCollector(f.db, f.invAdapter.store, creditSvc), f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
+		creditCollector(f.db, f.invAdapter.PostgresStore, creditSvc), f.settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
 	engine.SetCoverageReader(f.subStore)
 	engine.WireTestDefaults()

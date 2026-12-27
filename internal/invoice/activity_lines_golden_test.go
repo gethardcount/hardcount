@@ -388,7 +388,7 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 	// trigger; a classified send failure; a credit note email naming its note.
 	for _, et := range w.emailTypes {
 		for _, st := range w.outboxStatuses {
-			l, ok := emailLine(EmailEventRow{EmailType: et, Status: st, To: "billing@acme.test"}, nil)
+			l, ok := emailLine(domain.CustomerEmail{EmailType: et, Status: st, To: "billing@acme.test"}, nil)
 			if !ok {
 				t.Fatalf("email type %q on the invoice timeline's allowlist has no name", et)
 			}
@@ -396,15 +396,15 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		}
 	}
 	for _, tr := range w.emailTriggers {
-		l, _ := emailLine(EmailEventRow{EmailType: "payment_setup_request", Status: "dispatched", Trigger: tr, To: "billing@acme.test"}, nil)
+		l, _ := emailLine(domain.CustomerEmail{EmailType: "payment_setup_request", Status: "dispatched", Trigger: tr, To: "billing@acme.test"}, nil)
 		add("email/setup trigger/"+tr, l)
 	}
 	for _, f := range []string{activity.SendFailureSMTPNotConfigured, activity.SendFailureRecipientSuppressed, activity.SendFailureInvalidRecipient} {
-		l, _ := emailLine(EmailEventRow{EmailType: "invoice", Status: "failed", SendFailure: f, To: "billing@acme.test"}, nil)
+		l, _ := emailLine(domain.CustomerEmail{EmailType: "invoice", Status: "failed", SendFailure: f, To: "billing@acme.test"}, nil)
 		add("email/send failure/"+f, l)
 	}
 	cnLink := activity.L(activity.LinkCreditNote, "hc_cn_1", "CN-000012")
-	l, _ := emailLine(EmailEventRow{EmailType: "credit_note", Status: "dispatched", To: "billing@acme.test"}, &cnLink)
+	l, _ := emailLine(domain.CustomerEmail{EmailType: "credit_note", Status: "dispatched", To: "billing@acme.test"}, &cnLink)
 	add("email/credit note email names its note", l)
 	// Every recorded skip reason, and a row skipped before the reason was
 	// recorded.
@@ -413,13 +413,13 @@ func buildGoldenCases(t *testing.T, w writerTokens) []goldenCase {
 		if name == "" {
 			name = "(not recorded)"
 		}
-		l, _ := emailLine(EmailEventRow{EmailType: "payment_failed", Status: "skipped", SkipReason: r, To: "billing@acme.test"}, nil)
+		l, _ := emailLine(domain.CustomerEmail{EmailType: "payment_failed", Status: "skipped", SkipReason: r, To: "billing@acme.test"}, nil)
 		add("email/skipped because/"+name, l)
 	}
 	// A top-up's link is dropped once the top-up is paid or withdrawn, and
 	// says so in a top-up's words.
 	for _, r := range []string{"paid", "voided"} {
-		l, _ := emailLine(EmailEventRow{EmailType: "topup_offer", Status: "skipped", SkipReason: r, To: "billing@acme.test"}, nil)
+		l, _ := emailLine(domain.CustomerEmail{EmailType: "topup_offer", Status: "skipped", SkipReason: r, To: "billing@acme.test"}, nil)
 		add("email/top-up link skipped because/"+r, l)
 	}
 

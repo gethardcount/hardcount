@@ -9,13 +9,14 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
 type notFoundLookup struct{}
 
-func (notFoundLookup) GetForSetupLink(context.Context, string, string) (string, string, error) {
-	return "", "", errs.ErrNotFound
+func (notFoundLookup) Get(context.Context, string, string) (domain.Customer, error) {
+	return domain.Customer{}, errs.ErrNotFound
 }
 
 // TestOperatorList_UnknownCustomer404s pins the existence check on

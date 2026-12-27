@@ -32,7 +32,7 @@
 //
 // Dependencies are declared as narrow interfaces so the handler can be
 // tested with in-memory fakes and coupling flows one way: hostedinvoice
-// consumes invoice, customer, settings, credit-note, and a Stripe adapter,
+// consumes invoice, customer, settings, credit-note, and the Stripe payment page,
 // never the reverse.
 package hostedinvoice
 
@@ -93,11 +93,10 @@ type CreditNoteLister interface {
 	ListIssued(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error)
 }
 
-// CheckoutSessionCreator is the adapter the Pay button calls. The concrete
-// implementation (in adapters.go) wraps *payment.StripeClients and handles
-// the livemode lookup from the invoice row before picking the right Stripe
-// key. Kept behind an interface so tests don't need a live Stripe client
-// and so this package avoids importing internal/payment directly.
+// CheckoutSessionCreator opens the Stripe page the Pay button leads to, and
+// returns its address. *payment.PaymentPage is the real one. It is an
+// interface so that tests need no Stripe client and this package does not
+// import internal/payment.
 type CheckoutSessionCreator interface {
 	CreateInvoicePaymentSession(ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string) (string, error)
 }

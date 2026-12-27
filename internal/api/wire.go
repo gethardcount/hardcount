@@ -245,7 +245,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
-		EmailEvents:       &invoiceEmailEventsAdapter{store: emailOutboxStore},
+		EmailEvents:       emailOutboxStore,
 		AuditStamps:       &invoiceAuditStampsAdapter{logger: auditLogger},
 		Subscriptions:     &invoiceSubscriptionLabelAdapter{store: subStore},
 		TopupGrants:       creditStore,
@@ -258,14 +258,14 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 
 	// The public page: the hosted invoice.
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
-	hostedInvoiceStripe := &hostedInvoiceStripeAdapter{clients: stripeClients, ensurer: paymentMethodsStripe, sessions: checkoutSessionStore, audit: auditLogger}
+	paymentPage := payment.NewPaymentPage(stripeClients, paymentMethodsStripe, checkoutSessionStore, auditLogger)
 	hostedInvoiceH := hostedinvoice.New(hostedinvoice.Deps{
 		Invoices:    invoiceSvc,
 		Customers:   customerStore,
 		Settings:    settingsStore,
 		CreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		TopupGrants: creditStore,
-		Stripe:      hostedInvoiceStripe,
+		Stripe:      paymentPage,
 		StripeReady: stripeClients,
 		BaseURL:     hostedInvoiceBaseURL,
 	})
@@ -284,7 +284,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if hostedInvoiceBaseURL == "" {
 		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
-	customerH.SetSentEmailsLister(&customerSentEmailsAdapter{store: emailOutboxStore})
+	customerH.SetSentEmailsLister(emailOutboxStore)
 	outboxSender := email.NewOutboxSender(emailOutboxStore)
 	invoiceH.SetEmailSender(outboxSender)
 	invoiceH.SetEmailConfigured(emailSender.IsConfigured())
@@ -320,7 +320,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	customerSvc.SetPlanEnder(planEnderAdapter{subs: subSvc})
 	paymentReadiness := &paymentReadinessAdapter{customers: customerStore, pms: paymentMethodsSvc}
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc,
-		&invoiceWriterAdapter{PostgresStore: invoiceStore}, invoiceSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)
+		invoiceStore, invoiceSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)
 	engine.SetCoverageReader(subStore)
 	engine.SetInvoiceGrace(o.invoiceGrace)
 	engine.SetAuditLogger(auditLogger)
@@ -376,12 +376,12 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	analyticsH := analytics.NewHandler(db)
 
 	paymentMethodsH := paymentmethods.NewHandler(paymentMethodsSvc)
-	paymentMethodsH.SetCustomerLookup(&pmCustomerLookupAdapter{store: customerStore})
+	paymentMethodsH.SetCustomerLookup(customerStore)
 	paymentMethodsH.SetEmailer(outboxSender)
 	paymentMethodsH.SetEmailConfigured(emailSender.IsConfigured())
 	paymentMethodsH.SetAuditLogger(auditLogger)
 	stripeAdapter.SetPaymentMethodAttacher(paymentMethodsSvc)
-	stripeAdapter.SetCustomerResolver(&stripeCustomerResolverAdapter{customers: customerStore})
+	stripeAdapter.SetCustomerResolver(customerStore)
 
 	// Dashboard sign-in (ADR-011) and team members.
 	sessionSvc := session.NewService(session.NewPostgresStore(db))
@@ -393,7 +393,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	}
 	dashboardAuthH := user.NewHandler(
 		userSvc, session.DefaultCookieConfig(o.appEnv, srv.CookieDomain),
-		&passwordResetEmailAdapter{sender: outboxSender},
+		outboxSender,
 		dashboardBaseURL,
 		emailSender.IsConfigured(),
 	)
@@ -412,7 +412,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		sessionSvc,
 		auditLogger,
 		outboxSender,
-		&memberTenantNamerAdapter{svc: tenantSvc},
+		tenantSvc,
 		nil, // real clock
 		dashboardBaseURL,
 	)

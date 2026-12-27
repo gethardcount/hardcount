@@ -15,9 +15,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
-type emailRowsFake struct{ rows []EmailEventRow }
+type emailRowsFake struct{ rows []domain.CustomerEmail }
 
-func (f *emailRowsFake) ListByInvoice(context.Context, string, string, string) ([]EmailEventRow, error) {
+func (f *emailRowsFake) ListByInvoice(context.Context, string, string, string) ([]domain.CustomerEmail, error) {
 	return f.rows, nil
 }
 
@@ -39,7 +39,7 @@ func TestPaymentTimeline_SetupLinkRowsCarryTheirCause(t *testing.T) {
 	at := time.Now().UTC()
 	h := testparts.Fill(&Handler{
 		svc: testparts.Fill(NewService(store, nil, newMemNumberer())),
-		emailEvents: &emailRowsFake{rows: []EmailEventRow{
+		emailEvents: &emailRowsFake{rows: []domain.CustomerEmail{
 			{ID: "em1", EmailType: "payment_setup_request", Status: "dispatched", EffectiveAt: at, Trigger: "finalize_no_pm"},
 			{ID: "em2", EmailType: "payment_setup_request", Status: "skipped", EffectiveAt: at.Add(time.Minute), Trigger: "operator_resend"},
 		}},

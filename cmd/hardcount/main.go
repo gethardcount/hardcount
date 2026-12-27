@@ -82,6 +82,8 @@ func main() {
 			args = os.Args[3:]
 		}
 		runRestore(subcmd, args)
+	case "doctor":
+		runDoctor()
 	case "version":
 		fmt.Println("hardcount " + version.Version)
 	case "help", "-h", "--help":
@@ -434,6 +436,8 @@ Commands:
                        --since <time>
   restore status       Show whether the database is marked as restored, and
                        whether billing is paused
+  doctor               Check the database for money records that break
+                       Hardcount's rules. Reads only. Exits 1 if it finds one
   version              Print version
   help                 Show this help
 

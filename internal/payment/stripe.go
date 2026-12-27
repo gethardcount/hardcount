@@ -369,7 +369,7 @@ func (s *Stripe) SetPaymentMethodAttacher(a PaymentMethodAttacher) {
 	s.pmAttacher = a
 }
 
-// CustomerByStripeIDResolver maps a Stripe Customer ID back to the Hardcount
+// CustomerByStripeIDResolver finds the Hardcount customer that holds a Stripe
 // customer ID, the fallback for setup_intent.succeeded: a Checkout
 // session in setup mode only carries hardcount_customer_id on the SetupIntent
 // when its creator set setup_intent_data.metadata — and not every call site
@@ -379,7 +379,7 @@ func (s *Stripe) SetPaymentMethodAttacher(a PaymentMethodAttacher) {
 // This makes PM persistence authoritative-by-construction instead of
 // best-effort-by-metadata.
 type CustomerByStripeIDResolver interface {
-	CustomerIDByStripeID(ctx context.Context, tenantID, stripeCustomerID string) (string, error)
+	GetByStripeCustomerID(ctx context.Context, tenantID, stripeCustomerID string) (domain.Customer, error)
 }
 
 // SetCustomerResolver wires the Stripe-customer → hardcount-customer resolver
@@ -1199,11 +1199,11 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// isn't ours) leaves customerID empty and falls through to the skip below.
 	if customerID == "" && s.customerResolver != nil {
 		if stripeCustomerID := parsed.Data.Object.Customer; stripeCustomerID != "" {
-			resolved, rerr := s.customerResolver.CustomerIDByStripeID(ctx, tenantID, stripeCustomerID)
+			resolved, rerr := s.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
 			if rerr != nil && !errors.Is(rerr, errs.ErrNotFound) {
 				return fmt.Errorf("resolve customer by stripe id %s: %w", stripeCustomerID, rerr)
 			}
-			customerID = resolved
+			customerID = resolved.ID
 		}
 	}
 

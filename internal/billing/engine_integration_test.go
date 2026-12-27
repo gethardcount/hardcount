@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
@@ -96,53 +95,12 @@ func (a *usageStoreAdapter) AggregateClaims(ctx context.Context, tenantID, custo
 	return a.store.AggregateClaims(ctx, tenantID, customerID, meterID, claims, from, to)
 }
 
-// invoiceStoreAdapter wraps invoice.PostgresStore to implement billing.InvoiceWriter
-type invoiceStoreAdapter struct {
-	store *invoice.PostgresStore
-}
-
-func (a *invoiceStoreAdapter) SettleZeroDue(ctx context.Context, tenantID, id string, paidAt time.Time) (domain.Invoice, error) {
-	return a.store.SettleZeroDue(ctx, tenantID, id, paidAt)
-}
-
-func (a *invoiceStoreAdapter) GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	return a.store.Get(ctx, tenantID, id)
-}
-
 // creditCollector is the invoice service over store that collects from
 // credits, as wire.go hands it to the engine.
 func creditCollector(db *postgres.DB, store *invoice.PostgresStore, credits invoice.CreditApplier) *invoice.Service {
 	svc := testparts.Fill(invoice.NewService(store, nil, tenant.NewSettingsStore(db)))
 	svc.SetCreditApplier(credits)
 	return svc
-}
-
-func (a *invoiceStoreAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return a.store.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
-}
-
-func (a *invoiceStoreAdapter) SetInvoiceEmailedAt(ctx context.Context, tenantID, id string, at time.Time) error {
-	return a.store.SetInvoiceEmailedAt(ctx, tenantID, id, at)
-}
-
-func (a *invoiceStoreAdapter) ChargeClaimStateOf(ctx context.Context, tenantID, id string) (domain.ChargeClaimState, error) {
-	return a.store.ChargeClaimStateOf(ctx, tenantID, id)
-}
-
-func (a *invoiceStoreAdapter) ClaimAutoCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
-	return a.store.ClaimAutoCollect(ctx, tenantID, id)
-}
-
-func (a *invoiceStoreAdapter) ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error {
-	return a.store.ReleaseChargeHold(ctx, tenantID, id, hold)
-}
-
-func (a *invoiceStoreAdapter) ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
-	return a.store.ListAutoChargePending(ctx, after, limit)
-}
-
-func (a *invoiceStoreAdapter) SetTaxTransaction(ctx context.Context, tenantID, id, taxTransactionID string, lines []domain.TaxTransactionLine) error {
-	return a.store.SetTaxTransaction(ctx, tenantID, id, taxTransactionID, lines)
 }
 
 // TestFullBillingCycle_E2E tests the complete flow against real Postgres:

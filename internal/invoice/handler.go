@@ -132,7 +132,7 @@ type EmailSender interface {
 // email.OutboxStore.ListByInvoice. An email names the invoice by its number,
 // or by its id when it has none (an unpaid top-up's offer).
 type EmailEventLister interface {
-	ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]EmailEventRow, error)
+	ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]domain.CustomerEmail, error)
 }
 
 // TopupGrantReader reads the credit a paid top-up granted, for its "Credit
@@ -140,38 +140,6 @@ type EmailEventLister interface {
 // granted none. Satisfied by credit.PostgresStore.TopupGrant.
 type TopupGrantReader interface {
 	TopupGrant(ctx context.Context, tenantID, invoiceID string) (amountCents int64, expiresAt *time.Time, found bool, err error)
-}
-
-// EmailEventRow is the timeline-friendly view of an email_outbox row.
-// Trimmed to the fields the timeline renderer needs.
-type EmailEventRow struct {
-	// ID is the outbox row id — the timeline's stable per-row key
-	// (same-instant rows made composite timestamp keys collide).
-	ID        string
-	EmailType string
-	Status    string // pending / dispatched / failed / skipped
-	To        string // resolved from payload
-	// Trigger names why the row was enqueued (payload trigger), for
-	// types where two visually-identical rows can share one invoice: a
-	// card-update email sent before migration 00274 (finalize_no_pm /
-	// auto_charge_retry_no_pm / operator_resend). Empty for other rows.
-	Trigger string
-	// EffectiveAt is the row's date: the instant the email's action decided
-	// (ADR-104).
-	EffectiveAt time.Time
-	// SendFailure classifies a failed row's error into one the activity
-	// line can name in plain words (activity.SendFailure*); empty when the
-	// row did not fail or its error has no plain-words name. The raw error
-	// is not carried here, so it never reaches the screen.
-	SendFailure string
-	// SkipReason is the state the invoice reached that made the dispatcher
-	// skip a queued email (email_outbox.skip_reason): paid, voided,
-	// uncollectible or gone. Empty for rows not skipped, and for rows
-	// skipped before the reason was recorded.
-	SkipReason string
-	// CreditNoteNumber is the credit note a credit-note email sent (payload
-	// credit_note_number); empty for other types.
-	CreditNoteNumber string
 }
 
 type Handler struct {

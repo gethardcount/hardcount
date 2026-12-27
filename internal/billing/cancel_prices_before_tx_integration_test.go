@@ -335,7 +335,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 	prices := &pricingStoreAdapter{store: pricingStore}
 	e := billing.NewEngine(
 		&subStoreAdapter{subStore}, &usageStoreAdapter{usageStore},
-		prices, &invoiceStoreAdapter{invStore},
+		prices, invStore,
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.NewFake(rigCancelAt),
 	)
 	e.SetCoverageReader(subStore)

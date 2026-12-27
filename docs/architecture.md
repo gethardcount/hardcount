@@ -143,7 +143,7 @@ The access log and the metrics name each request by its route's pattern when it 
 - reading an account's Stripe keys to call Stripe, and recording whether Stripe accepted them (`internal/tenantstripe`);
 - one signed-in area: team members and invites (`internal/dashmembers`);
 - the restore commands (`hardcount restore begin` and `catch-up`);
-- `hardcount-doctor`, which reads every account's rows in a read-only transaction;
+- `hardcount doctor`, which reads every account's rows in a read-only transaction;
 - `hardcount-bench-seed`.
 
 **Every tenant-scoped request and job states its mode.** Test mode and live mode are separate data in one tenant. Each entry point sets the mode with `postgres.WithLivemode`, and nothing guesses a missing one:
@@ -170,9 +170,8 @@ The access log and the metrics name each request by its route's pattern when it 
 
 Under `cmd/`:
 
-- `hardcount`: the server (API and background jobs), plus `hardcount migrate` and `hardcount restore`.
+- `hardcount`: the server (API and background jobs), plus `hardcount migrate`, `hardcount restore` and `hardcount doctor`, a read-only check of the money rules.
 - `hardcount-bootstrap`: runs the migrations, then creates an account with its API keys and owner login.
-- `hardcount-doctor`: a read-only check of the money rules.
 - `hardcount-bench-seed`: sets up a benchmark database.
 - `hardcount-docs-run`: runs a docs page's commands, so CI tests the tutorial.
 

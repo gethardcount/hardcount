@@ -678,7 +678,7 @@ func (c *CatchUp) customerKnown(ctx context.Context, tenantID, stripeCustomerID 
 	if stripeCustomerID == "" || c.stripe.customerResolver == nil {
 		return false, nil
 	}
-	_, err := c.stripe.customerResolver.CustomerIDByStripeID(ctx, tenantID, stripeCustomerID)
+	_, err := c.stripe.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
 	switch {
 	case errors.Is(err, errs.ErrNotFound):
 		return false, nil

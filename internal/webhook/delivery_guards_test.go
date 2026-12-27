@@ -72,7 +72,7 @@ func TestDoctorCheck_StatesTheDeliveryGiveUpAge(t *testing.T) {
 		}
 	}
 	if sql == "" {
-		t.Fatalf("hardcount-doctor has no check named %s", name)
+		t.Fatalf("hardcount doctor has no check named %s", name)
 	}
 	m := regexp.MustCompile(`created_at < now\(\) - interval '(\d+) hours (\d+) minutes' - interval '(\d+) hours?'`).FindStringSubmatch(sql)
 	if m == nil {

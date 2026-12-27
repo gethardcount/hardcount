@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/auth"
 )
 
 // #1130: these 366 days in New York hold two autumn clock changes and one
@@ -26,23 +28,25 @@ func TestUsageExportSpanTooLong_AllowsTheDaylightSavingHour(t *testing.T) {
 	}
 }
 
-// An export that fails mid-stream ends the file with an EXPORT_INCOMPLETE
-// record: its status is already 200, so the file is the only place a cut can
-// show.
-func TestExportAbort_EndsTheFileWithAnIncompleteMarker(t *testing.T) {
+// An export whose read fails after the first rows ends the file with an
+// EXPORT_INCOMPLETE record: its status is already 200, so the file is the
+// only place a cut can show.
+func TestExport_AFailedReadEndsTheFileWithTheMarker(t *testing.T) {
+	h := &exportsHandler{audit: okExportAuditor{}}
 	rec := httptest.NewRecorder()
-	cw := writeCSVHeaders(rec, httptest.NewRequest("GET", "/v1/exports/customers.csv", nil), "customers")
-	_ = cw.Write([]string{"id", "email"})
-	_ = cw.Write([]string{"cus_1", "a@b.test"})
+	req := httptest.NewRequest("GET", "/v1/exports/customers.csv", nil)
+	h.streamCSV(rec, req.WithContext(auth.WithTenantID(req.Context(), "t1")), csvExport{
+		name: "customers", resourceType: "customer", columns: []string{"id", "email"},
+		rows: func(_ context.Context, _ string, write func(cells ...string) error) error {
+			if err := write("cus_1", "a@b.test"); err != nil {
+				return err
+			}
+			return context.DeadlineExceeded
+		},
+	})
 
-	exportAbort(context.Background(), cw, "customers", context.DeadlineExceeded)
-
-	body := rec.Body.String()
-	if !strings.Contains(body, "EXPORT_INCOMPLETE") {
-		t.Fatalf("aborted export missing the EXPORT_INCOMPLETE marker:\n%s", body)
-	}
-	lines := strings.Split(strings.TrimSpace(body), "\n")
-	if !strings.HasPrefix(lines[len(lines)-1], "EXPORT_INCOMPLETE") {
-		t.Errorf("marker is not the final record:\n%s", body)
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) != 3 || lines[0] != "id,email" || lines[1] != "cus_1,a@b.test" || !strings.HasPrefix(lines[2], "EXPORT_INCOMPLETE,") {
+		t.Errorf("want the header, the row and the marker, got:\n%s", rec.Body)
 	}
 }

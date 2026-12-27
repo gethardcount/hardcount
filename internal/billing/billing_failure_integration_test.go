@@ -109,7 +109,7 @@ func newBillFailureEnv(t *testing.T, name string) *billFailureEnv {
 	}
 	env.pricing = &faultyPricing{pricingStoreAdapter: &pricingStoreAdapter{store: pricingStore}, badPlanID: env.planBad.ID}
 	env.pricing.failing.Store(true)
-	env.invs = &hookedInvoices{invoiceStoreAdapter: &invoiceStoreAdapter{env.invoices}}
+	env.invs = &hookedInvoices{PostgresStore: env.invoices}
 	// T0: two seconds past the period end, so a subscription due at the end
 	// and one due a second later are both due.
 	env.clock = clock.NewFake(env.periodEnd.Add(2 * time.Second))
@@ -169,17 +169,17 @@ func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan 
 // failure here proves the CAS (and with it the void of a failure record)
 // rolled back.
 type hookedInvoices struct {
-	*invoiceStoreAdapter
+	*invoice.PostgresStore
 	onCreateTx func(inv domain.Invoice) error
 }
 
-func (a *hookedInvoices) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (a *hookedInvoices) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	if a.onCreateTx != nil {
 		if err := a.onCreateTx(inv); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
-	return a.invoiceStoreAdapter.CreateInvoiceWithLineItemsTx(ctx, tx, tenantID, inv, items)
+	return a.PostgresStore.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 }
 
 // observedSubs wraps the real store adapter to watch or fail the engine's

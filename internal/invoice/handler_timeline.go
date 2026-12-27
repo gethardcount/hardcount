@@ -383,7 +383,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Customer emails.
-	var emails []EmailEventRow
+	var emails []domain.CustomerEmail
 	if list, err := h.emailEvents.ListByInvoice(ctx, tenantID, inv.ID, inv.InvoiceNumber); err != nil {
 		degrade("emails", err)
 	} else {

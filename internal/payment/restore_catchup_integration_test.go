@@ -271,18 +271,6 @@ func (catchUpCards) FetchCardForPaymentIntent(context.Context, string) (payment.
 	return payment.CardDetails{Brand: "visa", Last4: "4242"}, nil
 }
 
-// catchUpCustomerResolver maps a Stripe customer to the Hardcount customer
-// that holds it, as router.go's stripeCustomerResolverAdapter does.
-type catchUpCustomerResolver struct{ customers *customer.PostgresStore }
-
-func (r catchUpCustomerResolver) CustomerIDByStripeID(ctx context.Context, tenantID, stripeCustomerID string) (string, error) {
-	c, err := r.customers.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
-	if err != nil {
-		return "", err
-	}
-	return c.ID, nil
-}
-
 // catchUpPaymentSetups writes the customer's Stripe customer id, the one
 // write router.go's compositePaymentSetupStore makes, and reads the
 // customer's default card from the payment-methods service.
@@ -360,7 +348,7 @@ func newCatchUpRig(t *testing.T) *catchUpRig {
 	s.SetRefundStatusUpdater(refunds)
 	s.SetExternalRefundRecorder(refunds)
 	s.SetPaymentMethodAttacher(pms)
-	s.SetCustomerResolver(catchUpCustomerResolver{customers: customers})
+	s.SetCustomerResolver(customers)
 
 	return &catchUpRig{db: db, stripe: api, creds: creds, clients: clients, invoices: invStore, customers: customers,
 		refunds: refunds, notes: notes, adapter: s, catchUp: payment.NewCatchUp(s, clients, creds, customers, notes),

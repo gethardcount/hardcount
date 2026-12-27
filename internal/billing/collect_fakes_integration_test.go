@@ -29,7 +29,7 @@ func newRealEngine(db *postgres.DB, clk clock.Clock) *billing.Engine {
 	subs := subscription.NewPostgresStore(db)
 	e := billing.NewEngine(
 		&subStoreAdapter{subs}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoice.NewPostgresStore(db)},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invoice.NewPostgresStore(db),
 		nil, tenant.NewSettingsStore(db), testPaymentSetupsNoPM{}, testChargerSentinel{}, clk,
 	)
 	e.SetCoverageReader(subs)

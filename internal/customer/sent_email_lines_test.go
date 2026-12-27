@@ -22,15 +22,15 @@ import (
 // maps (B4: its "not sent — settled first" is false for a voided or
 // written-off invoice).
 
-type sentEmailsFake struct{ rows []SentEmailOutboxRow }
+type sentEmailsFake struct{ rows []domain.CustomerEmail }
 
-func (f sentEmailsFake) ListByCustomer(context.Context, string, string) ([]SentEmailOutboxRow, error) {
+func (f sentEmailsFake) ListByCustomer(context.Context, string, string) ([]domain.CustomerEmail, error) {
 	return f.rows, nil
 }
 
 // fetchSentEmails serves GET /v1/customers/{id}/sent-emails over rows and
 // returns each row as JSON.
-func fetchSentEmails(t *testing.T, rows []SentEmailOutboxRow) []map[string]any {
+func fetchSentEmails(t *testing.T, rows []domain.CustomerEmail) []map[string]any {
 	t.Helper()
 	store := newMemoryStore()
 	store.customers["hc_cus_1"] = domain.Customer{ID: "hc_cus_1", TenantID: "t1"}
@@ -84,13 +84,13 @@ func metaOf(l map[string]any) string {
 func TestSentEmails_EveryRowHasALine(t *testing.T) {
 	created := time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
 	dispatched := created.Add(2 * time.Minute)
-	rows := []SentEmailOutboxRow{
-		{ID: "emob_1", EmailType: "invoice", Recipient: "billing@acme.test", Status: "dispatched",
+	rows := []domain.CustomerEmail{
+		{ID: "emob_1", EmailType: "invoice", To: "billing@acme.test", Status: "dispatched",
 			CreatedAt: created, DispatchedAt: &dispatched, InvoiceNumber: "HC-000123"},
-		{ID: "emob_3", EmailType: "dunning_warning", Recipient: "billing@acme.test", Status: "skipped",
+		{ID: "emob_3", EmailType: "dunning_warning", To: "billing@acme.test", Status: "skipped",
 			CreatedAt: created, InvoiceNumber: "HC-000123",
 			LastError: "email outbox: obsolete — invoice settled before delivery: invoice HC-000123 reached voided before delivery"},
-		{ID: "emob_4", EmailType: "dunning_escalation", Recipient: "billing@acme.test", Status: "pending",
+		{ID: "emob_4", EmailType: "dunning_escalation", To: "billing@acme.test", Status: "pending",
 			CreatedAt: created, InvoiceNumber: "HC-000123"},
 	}
 	action := created.Add(-time.Second) // the instant of each send's action

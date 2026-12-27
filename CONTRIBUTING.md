@@ -123,7 +123,7 @@ All but `upgrade`, `doc-links` and `doc-style` must pass to merge, on a branch u
 | `test-pgbouncer` | The same tests through PgBouncer, a connection pooler. If it is red, open the `test-pgbouncer-parts` job that failed | `scripts/pgbouncer-test.sh` |
 | `pricing-shapes` | Each common way to price, billed and checked to the cent | This job's `go test` lines in `.github/workflows/ci.yml` |
 | `migrations` | A fresh install under each database role setup, a backup restore, and Postgres 15 and 18 | `scripts/ci/migrations-fresh-install.sh` |
-| `golden-path` | The [first-invoice tutorial](docs/first-invoice.md) and the demo on a real server, then [hardcount-doctor](docs/dev/glossary.md) over the rows | Steps 2, 3 and 5 of [Development setup](#development-setup), then `DATABASE_URL=postgres://hardcount:hardcount@localhost:5432/hardcount?sslmode=disable go run ./cmd/hardcount-doctor` |
+| `golden-path` | The [first-invoice tutorial](docs/first-invoice.md) and the demo on a real server, then [hardcount doctor](docs/dev/glossary.md) over the rows | Steps 2, 3 and 5 of [Development setup](#development-setup), then `DATABASE_URL=postgres://hardcount:hardcount@localhost:5432/hardcount?sslmode=disable go run ./cmd/hardcount doctor` |
 | `lint` | golangci-lint, ShellCheck, `govulncheck`, and checks on the Dockerfile, quickstart and nginx files | `make lint`, `scripts/ci/shellcheck.sh`, then `govulncheck ./...` |
 | `codegen-drift` | The generated TypeScript matches `api/openapi.yaml` | `make gen && git diff --exit-code` |
 | `frontend` | The dashboard's build, unit tests, eslint, and knip for unused code | `cd web-v2 && npm run build && npm test && npm run lint` |
