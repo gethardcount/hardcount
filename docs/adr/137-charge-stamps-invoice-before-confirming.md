@@ -198,6 +198,10 @@ gives no cancel.
   The one-call design's customer-list sweep caught that case.
 - A confirm and a cancel racing at Stripe: Stripe guarantees one loses; which
   one, and how it reports, needs a live test-mode check.
+  *(2026-12-27, checked: 80 rounds in Stripe test mode, and our books agreed
+  with Stripe in all. A cancel that comes first stops the payment. After a
+  payment, Stripe refuses the cancel, and the next look records the payment.
+  After a decline, Stripe allows the cancel, and we still record the decline.)*
 - Stripe India e-mandates (debits 24+ hours after the call) are untested.
   *(2026-12-27: Hardcount makes no mandate; see the
   [amendment](#amendment-2026-12-27-why-two-calls-and-indian-cards).)*
