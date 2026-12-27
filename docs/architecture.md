@@ -170,7 +170,7 @@ The access log and the metrics name each request by its route's pattern when it 
 
 Under `cmd/`:
 
-- `hardcount`: the server (API and background jobs), plus `hardcount migrate`, `hardcount restore` and `hardcount doctor`, a read-only check of the money rules.
+- `hardcount`: the server (API and background jobs). Its other commands are `hardcount migrate`, `hardcount restore`, `hardcount doctor` (a read-only check of the money rules) and `hardcount password-link` (prints a password-reset link).
 - `hardcount-bootstrap`: runs the migrations, then creates an account with its API keys and owner login.
 - `hardcount-bench-seed`: sets up a benchmark database.
 - `hardcount-docs-run`: runs a docs page's commands, so CI tests the tutorial.

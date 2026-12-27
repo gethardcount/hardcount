@@ -333,8 +333,8 @@ func runRestore(sub string, args []string) {
 	}
 }
 
-// openOwnerPool opens DATABASE_URL, the owner role, for the restore
-// commands that read or write only the marker and the leases.
+// openOwnerPool opens DATABASE_URL, the owner role, for a
+// command that needs only the database.
 func openOwnerPool() (*sql.DB, error) {
 	cfg, err := config.LoadDBOnly()
 	if err != nil {

@@ -54,11 +54,11 @@ Two causes are common:
 
 - **Sign in from a browser used before.** Guesses from elsewhere do not slow
   it.
-- **Or reset the password from the browser you want to use.** This needs
-  email set up (`SMTP_HOST` and `DASHBOARD_BASE_URL`). The reset marks that
-  browser, and it can then sign in.
-- **Without email, or if you know the tries were not an attack, clear every
-  count.** The table holds only counters, no account data. Run it in `psql`:
+- **Or reset the password from the browser you want to use.** Click **Forgot
+  password?**, or, without email, open a link you make with
+  [`hardcount password-link`](../email-setup.md#reset-a-password-without-email).
+  The reset marks that browser, and it can then sign in.
+- **If you know the tries were not an attack, clear every count.** The table holds only counters, no account data. Run it in `psql`:
 
   ```sql
   DELETE FROM login_throttle;

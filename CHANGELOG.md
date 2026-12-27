@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Added
+
+- **`hardcount password-link EMAIL` prints a link that sets a new password for that person.** For a server with no email set up: until now a forgotten password had no way back there but SQL ([how](docs/ops/email-setup.md#reset-a-password-without-email)). ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
+
 ### Changed
 
 - **Pausing a background job with `leader_pause` now stops new work within about 3 seconds,** or about 10 when the database is slow. It was at once. Emails and webhooks already claimed can still go out, so wait that long before you rely on the pause ([runbook](docs/ops/runbook/background-job-stuck.md#pause-a-role-on-purpose)). ([#2242](https://github.com/gethardcount/hardcount/pull/2242))

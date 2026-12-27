@@ -58,6 +58,15 @@ type Store interface {
 	// fixed generic body.
 	CreateResetToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time) (domain.PasswordResetToken, error)
 
+	// CreateOperatorResetToken inserts a reset token for the user, as
+	// CreateResetToken does but with no send cap, and stamps the transaction
+	// for an audit row in the user's first-joined workspace, whose name it
+	// returns. then runs last, on the same transaction. It must not commit or
+	// roll back tx; an error it returns undoes the token and is returned.
+	// Returns errNoWorkspace, and writes nothing, for a user with no
+	// workspace.
+	CreateOperatorResetToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time, then func(tx *sql.Tx) error) (workspace string, err error)
+
 	// ResetPassword spends the token whose hash is tokenHash, voids the
 	// user's other tokens, sets passwordHash and stamps the transaction for
 	// an audit row in the user's first-joined workspace. then runs last, on

@@ -294,3 +294,15 @@ Per `feedback_pre_launch_scoping`:
 A longer common list would add little: most of a top-1000 list is shorter than 12 characters. The real fix is the embedded breached-password set in [ADR-095](095-login-security-roadmap-and-mfa.md), still an open item before the first deployment. Found by the build-vs-library audit of 2026-10-17.
 
 Later the same day the embedded breached-password list in [ADR-095](095-login-security-roadmap-and-mfa.md#amendment-2026-10-18-the-breached-password-list-shipped) replaced the stub (#1222).
+
+## Amendment 2026-12-27: the command that makes a reset link
+
+The edge case under "Email infrastructure for password reset" planned a command for an operator with no email. It now exists as `hardcount password-link EMAIL`.
+
+- It makes the same token as the reset email: one use, 1 hour.
+- It prints the link on standard output only, never in the log.
+- The cap of 3 reset emails an hour does not apply to it. A request on the **Forgot password?** page counts toward the cap even when no email can go out, so three tries would otherwise lock the operator out too.
+- Its audit row, `password_reset_requested` with `via: command`, commits with the token.
+- It needs `DATABASE_URL`. Whoever has that can already change a password with SQL.
+
+It is also a way back in for a person held out by the sign-in throttle on a server with no email ([ADR-094](094-login-brute-force-throttle.md)).

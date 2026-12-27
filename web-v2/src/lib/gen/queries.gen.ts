@@ -9284,7 +9284,8 @@ export const getRequestPasswordResetUrl = () => {
  * an account matches, Hardcount creates a single-use reset token that
  * works for 1 hour and emails a reset link built from
  * `DASHBOARD_BASE_URL`. Sending needs SMTP (`SMTP_HOST`) and
- * `DASHBOARD_BASE_URL`; there is no other way to deliver the link. One
+ * `DASHBOARD_BASE_URL`. Without them no email is sent; whoever runs the
+ * server can make a link with `hardcount password-link`. One
  * account is sent at most 3 reset emails an hour; later requests in
  * that hour send nothing.
  *

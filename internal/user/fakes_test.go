@@ -61,6 +61,9 @@ func (f *fakeUserStore) CreateResetToken(ctx context.Context, userID, tokenHash 
 	}
 	return domain.PasswordResetToken{}, nil
 }
+func (f *fakeUserStore) CreateOperatorResetToken(context.Context, string, string, time.Time, func(*sql.Tx) error) (string, error) {
+	return "", errors.New("fakeUserStore: password-link is tested on the real store")
+}
 func (f *fakeUserStore) ResetPassword(context.Context, string, string, func(*sql.Tx, string) error) (domain.User, error) {
 	if f.resetErr != nil {
 		return domain.User{}, f.resetErr

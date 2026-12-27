@@ -144,7 +144,9 @@ export function describeAction(entry: AuditEntry): string {
     case 'login': return 'Signed in'
     case 'logout': return 'Signed out'
     case 'mode_changed': return `Switched to ${(entry.metadata?.livemode as boolean) ? 'live' : 'test'} mode`
-    case 'password_reset_requested': return `Requested a password reset${label ? ` for ${label}` : ''}`
+    case 'password_reset_requested':
+      if (entry.metadata?.via === 'command') return `Made a password link on the server${label ? ` for ${label}` : ''}`
+      return `Requested a password reset${label ? ` for ${label}` : ''}`
     case 'password_reset_completed': return 'Completed a password reset'
 
     default: return `${entry.action.replace(/_/g, ' ')} ${label || entry.resource_type}`

@@ -288,3 +288,23 @@ func TestConfirmReset_UserWithNoWorkspaceGetsTheDeadLinkAnswer(t *testing.T) {
 		t.Errorf("old password after the refused reset: %v, want it unchanged", err)
 	}
 }
+
+// A password link whose audit row cannot be written is not made.
+func TestIssuePasswordLink_AFailedAuditRowLeavesNoLink(t *testing.T) {
+	it := newResetIT(t) // its one token is there before
+	if link, err := it.service(it.sessSvc, failingAuditTx{}).IssuePasswordLink(t.Context(), resetITEmail); err == nil || link.Token != "" {
+		t.Fatalf("link %+v, err %v; want the audit failure and no link", link, err)
+	}
+	tx, err := it.db.BeginTx(t.Context(), postgres.TxBypass, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer postgres.Rollback(tx)
+	var n int
+	if err := tx.QueryRowContext(t.Context(), `SELECT count(*) FROM password_reset_tokens WHERE user_id = $1`, it.userID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("%d tokens, want only the one from before", n)
+	}
+}

@@ -27,7 +27,7 @@ test('reset with email off: says none was sent, Details for the operator', () =>
   const n = resetSentNotice('not_configured', 'a@b.co')
   assert.equal(n.tone, 'amber')
   assert.equal(n.title, 'Password reset email is off')
-  assert.match(n.body, /none was sent/)
+  assert.match(n.body, /none was sent\. Ask whoever runs Hardcount for a password link/)
   assert.doesNotMatch(n.body, /a@b\.co|on its way|SMTP/)
   assert.equal(n.operatorDetails, true)
 })

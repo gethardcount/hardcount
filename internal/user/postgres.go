@@ -75,7 +75,8 @@ func (s *PostgresStore) GetByID(ctx context.Context, id string) (domain.User, er
 // password.
 var errPasswordChanged = errors.New("user: the password changed after it was verified")
 
-// errNoWorkspace is SignIn's answer for a user who belongs to no workspace.
+// errNoWorkspace means the user belongs to no workspace, so they cannot sign
+// in.
 var errNoWorkspace = errors.New("user: the user belongs to no workspace")
 
 // SignIn records a sign-in in one bypass transaction. In order, it locks the
@@ -332,6 +333,54 @@ func (s *PostgresStore) CreateResetToken(ctx context.Context, userID, tokenHash 
 	return t, nil
 }
 
+// CreateOperatorResetToken implements Store.CreateOperatorResetToken.
+func (s *PostgresStore) CreateOperatorResetToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time, then func(tx *sql.Tx) error) (string, error) {
+	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
+	if err != nil {
+		return "", err
+	}
+	defer postgres.Rollback(tx)
+	workspace, err := stampAccountAudit(ctx, tx, userID)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3)
+	`, userID, tokenHash, expiresAt); err != nil {
+		return "", fmt.Errorf("create reset token: %w", err)
+	}
+	if err := then(tx); err != nil {
+		return "", err
+	}
+	return workspace, tx.Commit()
+}
+
+// stampAccountAudit readies tx for an audit row about the user's account:
+// audit.Logger.LogInTx reads the row's tenant from app.tenant_id and its mode
+// from app.livemode. The tenant is the user's first-joined workspace, the one
+// sign-in picks, and account events are filed in test mode. It returns the
+// workspace's name, or errNoWorkspace.
+func stampAccountAudit(ctx context.Context, tx *sql.Tx, userID string) (string, error) {
+	var tenantID, name string
+	err := tx.QueryRowContext(ctx, `
+		SELECT t.id, t.name FROM user_tenants ut JOIN tenants t ON t.id = ut.tenant_id
+		WHERE ut.user_id = $1
+		ORDER BY ut.created_at ASC, ut.tenant_id ASC
+		LIMIT 1
+	`, userID).Scan(&tenantID, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNoWorkspace
+	}
+	if err != nil {
+		return "", fmt.Errorf("find workspace: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true), set_config('app.livemode', 'off', true)`, tenantID); err != nil {
+		return "", fmt.Errorf("stamp workspace: %w", err)
+	}
+	return name, nil
+}
+
 // errResetLinkDead is ResetPassword's answer for a link that cannot be
 // used: the token is unknown, expired or used, or its user belongs to no
 // workspace. Only this error becomes the dead-link answer; any other error,
@@ -394,27 +443,10 @@ func (s *PostgresStore) ResetPassword(ctx context.Context, tokenHash, passwordHa
 		return domain.User{}, fmt.Errorf("set password: %w", err)
 	}
 
-	// Same order as TenantsForUser, so this is the workspace login picks.
-	var tenantID string
-	err = tx.QueryRowContext(ctx, `
-		SELECT tenant_id FROM user_tenants WHERE user_id = $1
-		ORDER BY created_at ASC, tenant_id ASC
-		LIMIT 1
-	`, userID).Scan(&tenantID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if _, err := stampAccountAudit(ctx, tx, userID); errors.Is(err, errNoWorkspace) {
 		return domain.User{}, errResetLinkDead
-	}
-	if err != nil {
-		return domain.User{}, fmt.Errorf("find workspace: %w", err)
-	}
-
-	// audit.Logger.LogInTx reads the row's tenant from app.tenant_id and its
-	// mode from app.livemode. Account events are filed in test mode.
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
-		return domain.User{}, fmt.Errorf("stamp tenant: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', 'off', true)`); err != nil {
-		return domain.User{}, fmt.Errorf("stamp livemode: %w", err)
+	} else if err != nil {
+		return domain.User{}, err
 	}
 
 	if err := then(tx, userID); err != nil {

@@ -177,7 +177,9 @@ new reset, or you send a new setup link.
    - Password resets and payment setup emails are left out: their links
      expire (a reset link after 1 hour, a setup link after 24 hours), so a
      requeued one may carry a dead link. The user asks for a new reset with
-     **Forgot password?**; send a new setup link from the customer's page.
+     **Forgot password?**, or you make a link with
+     [`hardcount password-link`](../email-setup.md#reset-a-password-without-email);
+     send a new setup link from the customer's page.
    - To accept the loss instead, tell the affected customers.
 
 ## Verify

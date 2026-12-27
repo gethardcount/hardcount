@@ -373,6 +373,50 @@ func (s *Service) IssueResetToken(ctx context.Context, email string) (plaintext,
 	return rawToken, tenants[0].TenantID, u.ID, nil
 }
 
+// PasswordLink is a reset token an operator made, and whose password it sets.
+type PasswordLink struct {
+	Token     string
+	Email     string
+	Workspace string
+	ExpiresAt time.Time
+}
+
+// IssuePasswordLink makes a reset token for the account with email, for
+// `hardcount password-link` to print. Its caller holds the database's owner
+// role, so it says when there is no such account or the account cannot sign
+// in, and the send cap does not apply. The audit row commits with the token.
+// It names the user by id, not by email, because an audit row cannot be
+// erased.
+func (s *Service) IssuePasswordLink(ctx context.Context, email string) (PasswordLink, error) {
+	u, err := s.store.GetByEmail(ctx, email)
+	if errors.Is(err, errs.ErrNotFound) {
+		return PasswordLink{}, fmt.Errorf("no account has the email %s", email)
+	}
+	if err != nil {
+		return PasswordLink{}, err
+	}
+	token, hash := generateResetToken()
+	expiresAt := s.clock.Now(ctx).Add(PasswordResetTokenTTL)
+	workspace, err := s.store.CreateOperatorResetToken(ctx, u.ID, hash, expiresAt, func(tx *sql.Tx) error {
+		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+			Action:       "password_reset_requested",
+			ResourceType: "user",
+			ResourceID:   u.ID,
+			Metadata:     map[string]any{"via": "command"},
+		}); err != nil {
+			return fmt.Errorf("write the audit row: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, errNoWorkspace) {
+		return PasswordLink{}, fmt.Errorf("%s belongs to no workspace, so a new password would not let them sign in", u.Email)
+	}
+	if err != nil {
+		return PasswordLink{}, err
+	}
+	return PasswordLink{Token: token, Email: u.Email, Workspace: workspace, ExpiresAt: expiresAt}, nil
+}
+
 // CheckResetToken returns nil when the reset link can still be used: the
 // token is unused and unexpired, and its user belongs to a workspace, the
 // same rule ConfirmReset applies. Otherwise it returns the token error. It

@@ -287,7 +287,8 @@ the per-email count does not slow a browser that signed in before.
   So a person held out on a new browser gets back in by resetting from it,
   when email is set up (`SMTP_HOST` and `DASHBOARD_BASE_URL`). Without
   email, the way back in is a known browser, or an operator running
-  `DELETE FROM login_throttle;`. The cookie never replaces the password, so
+  `DELETE FROM login_throttle;` (since 2026-12-27 also a reset link made with
+  [`hardcount password-link`](011-email-password-auth-and-clean-api-keys.md#amendment-2026-12-27-the-command-that-makes-a-reset-link)). The cookie never replaces the password, so
   it is not the "trusted-device remember-me" that ADR-095 rules out.
 - **What a sign-in clears.** The right password clears this address's
   count. It clears the email's count only when the attempt was counted
