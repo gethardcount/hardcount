@@ -183,9 +183,10 @@ status within 10 seconds. Anything else is retried on this schedule:
 | 5 | 2 hours |
 | 6 | 24 hours |
 
-Each wait also gets up to 30 seconds added at random. That is six attempts
-over about 26 hours 36 minutes. After the last one, the delivery is marked
-failed.
+Each wait also gets up to 30 seconds added at random. When many retries are
+due at once, Hardcount sends them in small batches, oldest first, so a wait
+can be longer. That is six attempts over about 26 hours 36 minutes. After the
+last one, the delivery is marked failed.
 
 Hardcount does not follow redirects, so a `3xx` answer is retried like any
 other failure: register the URL that answers with the `2xx` itself.
