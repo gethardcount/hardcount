@@ -17,9 +17,9 @@ import (
 // in Context (InfoContext, ErrorContext and so on) for these attributes to
 // appear. A bare slog.Error("msg") has no ctx to read from.
 //
-// It is the one place that adds them, so no call site does. An operator can
-// search the logs for the id in a Hardcount-Request-Id response header and
-// see every line of that request.
+// So a call site need not add them, and an operator can search the logs for
+// the id in a Hardcount-Request-Id response header to find the lines that
+// request logged with its ctx.
 type ContextHandler struct {
 	slog.Handler
 }

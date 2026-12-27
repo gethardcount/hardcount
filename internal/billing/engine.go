@@ -975,8 +975,9 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 }
 
 // billOnePeriod closes one billing period of sub: it writes the period's
-// invoice and moves the subscription to its next period. billSubscription
-// calls it again until no ended period is left (ADR-028).
+// invoice, unless there is nothing to put on it, and moves the subscription
+// to its next period. billSubscription calls it again until no period is due
+// (ADR-028).
 //
 // It returns true when it wrote an invoice. False with no error does not say
 // whether the period moved, so billNextPeriod reads the subscription again

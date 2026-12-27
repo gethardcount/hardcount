@@ -125,7 +125,7 @@ These are read by Docker Compose from [`deploy/compose/.env`](../deploy/compose/
 
 How Compose differs from running the binary:
 
-- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, use the [override file](#your-own-changes-the-override-file).
+- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, list it under `hardcount-api`, in `environment`, in the [override file](#your-own-changes-the-override-file).
 - **Some values are fixed.** `PORT` is `8080`, `RUN_MIGRATIONS_ON_BOOT` is `true`, and `DATABASE_URL` and `APP_DATABASE_URL` point at the in-stack Postgres. A `DATABASE_URL` in `.env` is ignored.
 - **Some defaults differ.** `APP_ENV` is `production`, `REDIS_URL` is `redis://redis:6379`, `TRUST_PROXY` is `172.16.0.0/12,192.168.0.0/16`, and `SMTP_FROM` is `billing@example.com`. `quickstart.sh` sets `APP_ENV=local`.
 - **A name set in the shell wins over `.env`.** A value exported in the shell, or given on the command line as in `NGINX_HTTP_PORT=8080 docker compose up -d`, replaces the `.env` line. `quickstart.sh` runs Compose without these names and without any `COMPOSE_` setting from your shell, so it uses its `.env` only.
