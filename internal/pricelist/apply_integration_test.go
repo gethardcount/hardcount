@@ -286,9 +286,8 @@ func sameKeys(got, want []tokenKey) bool {
 }
 
 // An update whose preview no longer holds writes nothing and answers
-// price_list_changed: after a price a person edited since the preview, also
-// to the list's own rate, and after a cost a person saved or deleted while
-// the update ran.
+// price_list_changed, here after a price a person edited since the preview,
+// also to the list's own rate.
 func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 	f := newIntegrationFixture(t)
 	tenantID := testutil.CreateTestTenant(t, f.db, "update refused")
@@ -305,7 +304,6 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 
 	// The list's rate at the markup is 0.0005 × 1.3 = 0.00065. A price at it
 	// has no line, so typing it shows only as the line that went.
-	var before map[string]string
 	for _, typed := range []string{"0.0006", "0.00065"} {
 		p, err := f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
 		if err != nil {
@@ -314,86 +312,13 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 		if _, err := f.pricingSvc.EditPrice(ctx, tenantID, planID, ids[tokenKey{"claude-opus-4.5", "input"}], domain.PriceShape{UnitAmountCents: d(typed)}, false); err != nil {
 			t.Fatal(err)
 		}
-		before, _ = planRates(t, f, ctx, tenantID, planID)
+		before, _ := planRates(t, f, ctx, tenantID, planID)
 		if _, err := f.svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
 			t.Fatalf("update after a price typed at %s: %v, want %s", typed, err, CodePriceListChanged)
 		}
 		if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
 			t.Error("a refused update changed a price")
 		}
-	}
-
-	// Each case puts the opus-4.5 output cost where the update would write
-	// it, previews, then has a person change it after the update read the
-	// costs. Raw SQL sets the cost: a plan made from an older list reaches the
-	// same state (TestApplyUpdate_FromAnOlderList).
-	registry, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	opusOut := tokenKey{"claude-opus-4.5", "output"}
-	save := func() {
-		if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
-			Provider: "anthropic", Model: opusOut.model, TokenType: opusOut.tokenType, UnitCostCents: d("0.003"),
-		}, nil); err != nil {
-			t.Fatalf("save the person's cost: %v", err)
-		}
-	}
-	remove := func() {
-		costs, err := f.costs.ListProviderCostRates(ctx, tenantID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, c := range costs {
-			if c.Model == opusOut.model && c.TokenType == opusOut.tokenType {
-				if err := f.costs.DeleteProviderCostRateAudited(ctx, tenantID, c.ID, nil); err != nil {
-					t.Fatalf("delete the cost: %v", err)
-				}
-			}
-		}
-	}
-	listOut := listRate(t, registry.byKey["ai_models"], opusOut).String()
-	for _, c := range []struct {
-		name        string
-		rate, wrote string // the cost before the preview, and the list's last rate (NULL: none)
-		during      func()
-		after       string // the cost after the refused update, as costRates gives it
-	}{
-		{"a cost the list wrote at an older rate, saved by hand", "0.0001", "0.0001", save, "0.003 0.0001"},
-		{"a cost the list wrote at an older rate, deleted", "0.0001", "0.0001", remove, ""},
-		{"a cost typed at the list's rate, saved by hand", listOut, "NULL", save, "0.003 -"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			tx, err := f.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer postgres.Rollback(tx)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO provider_cost_rates (tenant_id, provider, model, token_type, unit_cost_cents, list_unit_cost_cents)
-				VALUES ($1, 'anthropic', $2, $3, $4::numeric, NULLIF($5, 'NULL')::numeric)
-				ON CONFLICT (tenant_id, livemode, provider, model, token_type)
-				DO UPDATE SET unit_cost_cents = EXCLUDED.unit_cost_cents, list_unit_cost_cents = EXCLUDED.list_unit_cost_cents`,
-				tenantID, opusOut.model, opusOut.tokenType, c.rate, c.wrote); err != nil {
-				t.Fatal(err)
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			p, err := f.svc.PreviewUpdate(ctx, tenantID, planID, opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			svc := testparts.Fill(NewService(f.db, f.store, registry, f.pricingSvc, &typingCostWriter{CostWriter: f.costs, typeCost: c.during}))
-			if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
-				t.Fatalf("update: %v, want %s", err, CodePriceListChanged)
-			}
-			if after, _ := planRates(t, f, ctx, tenantID, planID); !maps.Equal(after, before) {
-				t.Error("a refused update changed a price")
-			}
-			if got := costRates(t, f, ctx, tenantID)[opusOut]; got != c.after {
-				t.Errorf("the cost = %q, want %q", got, c.after)
-			}
-		})
 	}
 }
 

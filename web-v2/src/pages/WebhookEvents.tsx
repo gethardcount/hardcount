@@ -291,10 +291,7 @@ function EventRows({
 }
 
 // DeliveryTimeline fetches the per-attempt history for a given event and
-// renders a stripped-down timeline. The diff view ("payload identical"
-// flag) compares request_payload_sha256 across attempts — Stripe-style
-// replays don't mutate the payload, so this collapses to "identical" in
-// the common case.
+// renders a stripped-down timeline.
 function DeliveryTimeline({ eventID, highlightEventId }: { eventID: string; highlightEventId: string | null }) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['webhook-deliveries', eventID],
@@ -364,7 +361,7 @@ function DeliveryTimeline({ eventID, highlightEventId }: { eventID: string; high
                 : ' border-border')
             }
           >
-            <DeliveryRow delivery={d} prevSha={i > 0 ? deliveries[i - 1].request_payload_sha256 : null} />
+            <DeliveryRow delivery={d} />
           </li>
         ))}
       </ol>
@@ -372,23 +369,8 @@ function DeliveryTimeline({ eventID, highlightEventId }: { eventID: string; high
   )
 }
 
-function DeliveryRow({
-  delivery,
-  prevSha,
-}: {
-  delivery: WebhookDeliveryView
-  prevSha: string | null
-}) {
+function DeliveryRow({ delivery }: { delivery: WebhookDeliveryView }) {
   const [showBody, setShowBody] = useState(false)
-  // Diff signal: identical vs different vs first attempt. We don't render
-  // the actual JSON diff here (clones share an identical payload by
-  // construction in v1); we render the verdict so the operator can spot
-  // an unexpected payload mutation immediately.
-  const diffLabel =
-    prevSha == null ? 'first attempt'
-      : prevSha === delivery.request_payload_sha256 ? 'payload identical to previous'
-      : 'payload differs from previous'
-
   return (
     <div className="p-3">
       <div className="flex items-start justify-between gap-4">
@@ -430,12 +412,6 @@ function DeliveryRow({
                 {' \u00b7 next retry '}{timeUntil(delivery.next_retry_at, wallClockNow())}
               </>
             )}
-          </div>
-          <div className="text-xs text-muted-foreground mt-1">
-            <span className="font-mono" title={delivery.request_payload_sha256}>
-              {'sha256 '}{delivery.request_payload_sha256.slice(0, 16)}{'\u2026'}
-            </span>
-            {' \u00b7 '}{diffLabel}
           </div>
           {delivery.error && (
             <div className="text-xs text-destructive mt-1 break-words">

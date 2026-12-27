@@ -28,16 +28,6 @@ func (m *memoryStore) Get(_ context.Context, id string) (domain.Tenant, error) {
 	return t, nil
 }
 
-func (m *memoryStore) UpdateStatus(_ context.Context, id string, status domain.TenantStatus) (domain.Tenant, error) {
-	t, ok := m.tenants[id]
-	if !ok {
-		return domain.Tenant{}, errs.ErrNotFound
-	}
-	t.Status = status
-	m.tenants[id] = t
-	return t, nil
-}
-
 func TestService_Get(t *testing.T) {
 	svc := NewService(newMemoryStore())
 	ctx := context.Background()
@@ -65,17 +55,4 @@ func TestService_Get(t *testing.T) {
 			t.Fatal("expected error for empty id")
 		}
 	})
-}
-
-func TestService_UpdateStatus(t *testing.T) {
-	svc := NewService(newMemoryStore())
-
-	const suspended = domain.TenantStatus("suspended")
-	updated, err := svc.UpdateStatus(context.Background(), "hc_ten_test", suspended)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if updated.Status != suspended {
-		t.Errorf("got status %q, want %q", updated.Status, suspended)
-	}
 }

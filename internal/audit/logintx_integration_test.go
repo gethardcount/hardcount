@@ -32,7 +32,7 @@ func TestLogInTx_TotalityAndVocabulary(t *testing.T) {
 		domain.AuditActionCreate, domain.AuditActionUpdate, domain.AuditActionDelete,
 		domain.AuditActionCancel,
 		domain.AuditActionFinalize, domain.AuditActionVoid,
-		domain.AuditActionRevoke, domain.AuditActionGrant, domain.AuditActionRefund,
+		domain.AuditActionRevoke, domain.AuditActionGrant,
 		domain.AuditActionCollect, domain.AuditActionSend,
 		domain.AuditActionRotate, domain.AuditActionRun,
 		// The read-egress action (ADR-090 §7): action=export on the bulk CSV

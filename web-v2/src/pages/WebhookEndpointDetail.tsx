@@ -51,11 +51,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
-// One receiver's delivery history — the drill-down behind the endpoints
-// table's success-rate band. The events list answers "did business
-// fact X propagate?"; this page answers the other operator question,
-// "is MY receiver healthy, what's failing, and can I resend it?" —
-// which is why replay here is scoped to this endpoint only.
+// One receiver's delivery history, opened from the endpoints table: is this
+// endpoint healthy, what fails, and can it be sent again? A resend here goes
+// to this endpoint only.
+
 // One page of deliveries.
 const DELIVERIES_PAGE_SIZE = 50
 
@@ -92,18 +91,6 @@ export default function WebhookEndpointDetailPage() {
     // refetch keeps the page honest.
     refetchInterval: 10_000,
   })
-  // Header numbers come from the SAME stats roll-up as the endpoints
-  // table's band — all-time, completed-only denominator — so the page an
-  // operator lands on can never contradict the band they clicked. The
-  // delivery LIST below is one page; deriving the header from that window
-  // would show green over a red band the moment the recent tail is
-  // healthy.
-  const { data: statsData } = useQuery({
-    queryKey: ['webhook-endpoint-stats'],
-    queryFn: () => api.getWebhookEndpointStats(),
-    refetchInterval: 10_000,
-  })
-
   const endpoint = endpointQuery.data
   // A read that never loaded shows its error in place of the page. A failed
   // refresh keeps what is shown, under a StaleNotice: the page polls every
@@ -114,9 +101,6 @@ export default function WebhookEndpointDetailPage() {
   const pausedNotice = pausedEndpointNotice(endpoint?.active, endpoint?.events)
   const deliveries = data?.data ?? []
   const totalDeliveries = data?.total ?? 0
-  const stats = statsData?.data.find(s => s.endpoint_id === id)
-  const completed = stats ? stats.succeeded + stats.failed : 0
-  const pendingCount = stats ? stats.total_deliveries - completed : 0
 
   // Resume used to be reachable only from All endpoints → Edit → Active.
   // PATCH with just `active` leaves URL, events and secret as they are. The
@@ -147,7 +131,6 @@ export default function WebhookEndpointDetailPage() {
       await api.replayWebhookDelivery(id, d.id)
       toast.success('Redelivery queued to this endpoint')
       queryClient.invalidateQueries({ queryKey: ['webhook-endpoint-deliveries', id] })
-      queryClient.invalidateQueries({ queryKey: ['webhook-endpoint-stats'] })
     } catch (err) {
       showApiError(err, "Couldn't resend delivery")
     } finally {
@@ -211,20 +194,12 @@ export default function WebhookEndpointDetailPage() {
             </Callout>
           )}
           {endpoint && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-sm text-muted-foreground">
-              <span>
-                {completed === 0
-                  ? 'Nothing completed yet'
-                  : <>Success rate <span className={rateColor(stats?.success_rate ?? 0)}>{(stats?.success_rate ?? 0).toFixed(1)}%</span> over {completed} completed</>}
-                {pendingCount > 0 && <> {'·'} {pendingCount} pending</>}
-              </span>
-              <span className="flex flex-wrap gap-1">
-                {isAllEvents(endpoint.events)
-                  ? <Badge variant="outline">all events</Badge>
-                  : endpoint.events!.length === 0
-                    ? <Badge variant="outline">no events</Badge>
-                    : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
-              </span>
+            <div className="flex flex-wrap gap-1 mt-2">
+              {isAllEvents(endpoint.events)
+                ? <Badge variant="outline">all events</Badge>
+                : endpoint.events!.length === 0
+                  ? <Badge variant="outline">no events</Badge>
+                  : endpoint.events!.map(ev => <Badge key={ev} variant="outline">{ev}</Badge>)}
             </div>
           )}
 
@@ -271,7 +246,7 @@ export default function WebhookEndpointDetailPage() {
           {totalDeliveries > DELIVERIES_PAGE_SIZE && (
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-muted-foreground">
-                Showing {offset + 1}{'\u2013'}{offset + deliveries.length} of {totalDeliveries} deliveries, newest first. The success rate above covers this endpoint's full history.
+                Showing {offset + 1}{'\u2013'}{offset + deliveries.length} of {totalDeliveries} deliveries, newest first.
               </p>
               <Pagination className="mx-0 w-auto">
                 <PaginationContent>
@@ -310,11 +285,6 @@ export default function WebhookEndpointDetailPage() {
     </>
   )
 }
-
-function rateColor(rate: number) {
-  return rate >= 95 ? 'text-success-foreground' : rate >= 70 ? 'text-warning-foreground' : 'text-danger-foreground'
-}
-
 
 function DeliveryRows({
   delivery: d,

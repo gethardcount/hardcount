@@ -12,12 +12,11 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { LimitParameter } from './limitParameter';
-import type { ListAuditLogOrder } from './listAuditLogOrder';
 import type { OffsetParameter } from './offsetParameter';
 
 export type ListAuditLogParams = {
 /**
- * For example `invoice`, `api_key`, `setting`. See `/v1/audit-log/filters`.
+ * For example `invoice`, `api_key`, `setting`.
  */
 resource_type?: string;
 /**
@@ -25,7 +24,7 @@ resource_type?: string;
  */
 resource_id?: string;
 /**
- * For example `create`, `update`, `revoke`. See `/v1/audit-log/filters`.
+ * For example `create`, `update`, `revoke`.
  */
 action?: string;
 /**
@@ -40,10 +39,6 @@ date_from?: string;
  * Upper bound on `created_at`, inclusive. RFC3339 or YYYY-MM-DD (23:59:59.999999 UTC, the end of that day).
  */
 date_to?: string;
-/**
- * The only supported order. Any other value is a 400.
- */
-order?: ListAuditLogOrder;
 /**
  * Rows per page, from 1 to 100. Default 50. Any other value, one that
  * is not a whole number, or `limit` sent twice is a 422 with

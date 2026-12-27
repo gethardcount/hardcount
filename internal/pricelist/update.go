@@ -25,10 +25,9 @@ type CostWriter interface {
 	// ProviderCostRatesTx returns the account's costs, each with the rate a
 	// list last wrote for it.
 	ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error)
-	// SaveListCostTx saves c, and records its rate as written by the list. It
-	// returns false, with nothing saved, when the cost is no longer as read
-	// in before (nil: there was none).
-	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate, before *domain.ProviderCostRate) (domain.ProviderCostRate, bool, error)
+	// SaveListCostTx saves c, over any rate the account has, and records its
+	// rate as written by the list.
+	SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, error)
 }
 
 // The kinds of a line in the preview. An add or a rate line is a change the
@@ -449,16 +448,14 @@ func costUpdates(list []listCost, have []domain.ProviderCostRate) (out CostUpdat
 
 // saveNewPlanCostsTx saves the provider costs of a new plan's list prices,
 // and returns the IDs of those it saved. It leaves a cost a person set alone
-// (costUpdates). It returns 409 concurrent_change when a cost changed after
-// it was read.
+// (costUpdates).
 func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, prices []domain.PriceListPrice) ([]string, error) {
 	have, err := s.costs.ProviderCostRatesTx(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	_, writes := costUpdates(listCosts(prices), have)
-	saved, err := s.writeCostsTx(ctx, tx, tenantID, writes,
-		errs.InvalidState("a provider cost changed while the plan was being made, so nothing was saved; send the request again").WithCode("concurrent_change"))
+	saved, err := s.writeCostsTx(ctx, tx, tenantID, writes)
 	if err != nil {
 		return nil, err
 	}
@@ -470,17 +467,14 @@ func (s *Service) saveNewPlanCostsTx(ctx context.Context, tx *sql.Tx, tenantID s
 }
 
 // writeCostsTx saves each cost and returns them as saved, in the same order.
-// It returns the error changed when a cost is no longer as it was read. Every
-// request saves costs in the list's order, so two of them cannot deadlock.
-func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, writes []costWrite, changed error) ([]domain.ProviderCostRate, error) {
+// Every request saves costs in the list's order, so two of them cannot
+// deadlock.
+func (s *Service) writeCostsTx(ctx context.Context, tx *sql.Tx, tenantID string, writes []costWrite) ([]domain.ProviderCostRate, error) {
 	out := make([]domain.ProviderCostRate, 0, len(writes))
 	for _, w := range writes {
-		saved, asRead, err := s.costs.SaveListCostTx(ctx, tx, tenantID, w.cost, w.before)
+		saved, err := s.costs.SaveListCostTx(ctx, tx, tenantID, w.cost)
 		if err != nil {
 			return nil, err
-		}
-		if !asRead {
-			return nil, changed
 		}
 		out = append(out, saved)
 	}

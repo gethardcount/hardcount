@@ -23,31 +23,7 @@ func NewHandler(logger *Logger) *Handler {
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.list)
-	r.Get("/filters", h.filters)
 	return r
-}
-
-// filters returns the distinct action and resource_type values currently
-// recorded for the tenant. The UI populates its filter dropdowns from this
-// so new audit action types show up without a frontend release.
-func (h *Handler) filters(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	actions, resourceTypes, err := h.logger.FilterOptions(r.Context(), tenantID)
-	if err != nil {
-		slog.ErrorContext(r.Context(), "audit filters", "error", err)
-		respond.InternalError(w, r)
-		return
-	}
-	if actions == nil {
-		actions = []string{}
-	}
-	if resourceTypes == nil {
-		resourceTypes = []string{}
-	}
-	respond.JSON(w, r, http.StatusOK, map[string]any{
-		"actions":        actions,
-		"resource_types": resourceTypes,
-	})
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -61,17 +37,6 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	dateFrom, dateTo, err := timefilter.ParseRange(r, "date_from", "date_to")
 	if err != nil {
 		respond.FromError(w, r, err, "audit_log")
-		return
-	}
-
-	// There is ONE sort axis: created_at. `?order=` is still validated rather
-	// than ignored, because a client that asks for an ordering it does not get,
-	// and then pages through the result, reads rows in an order it is not
-	// expecting.
-	switch order := r.URL.Query().Get("order"); order {
-	case "", "created_at":
-	default:
-		respond.BadRequest(w, r, "invalid `order` — audit rows are ordered by created_at")
 		return
 	}
 

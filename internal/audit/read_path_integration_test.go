@@ -14,8 +14,7 @@ import (
 )
 
 // Read-path integration coverage (audit e2e 2026-07-13 — the read path had
-// ZERO tests). Pins: tenant+livemode isolation, page continuation, FilterOptions mode scoping (with a
-// mode-distinct action so leakage is visible), the 0147 index columns, the
+// ZERO tests). Pins: tenant+livemode isolation, page continuation, the 0147 index columns, the
 // negative-offset 422 at the handler, and — the core of PR2 — an EXPLAIN
 // assertion that the explicit predicates actually drive the read index
 // (results alone cannot pin that: RLS returns identical rows either way,
@@ -35,9 +34,7 @@ func TestAuditReadPath_PredicatesPagingAndIndex(t *testing.T) {
 	logger := audit.NewLogger(db)
 
 	// Seed: 3 live rows for tenant1; 1 test-mode row for tenant1 with a
-	// MODE-DISTINCT action+resource (so FilterOptions leakage across the
-	// mode plane is observable, not masked by identical vocabulary); 1 live
-	// row for tenant2 with a TENANT-DISTINCT action.
+	// mode-distinct action; 1 live row for tenant2.
 	for _, action := range []string{"invoice.finalize", "invoice.void", "invoice.send"} {
 		if err := logger.Log(ctxLive, tenant1, action, "invoice", "hc_inv_t1", "", nil); err != nil {
 			t.Fatalf("seed t1 live: %v", err)
@@ -101,29 +98,6 @@ func TestAuditReadPath_PredicatesPagingAndIndex(t *testing.T) {
 		// DESC ordering must hold across the page boundary.
 		if page1[0].CreatedAt.Before(page2[0].CreatedAt) || page2[0].CreatedAt.Before(page2[1].CreatedAt) {
 			t.Errorf("pages not newest first: %v, %v, %v", page1[0].CreatedAt, page2[0].CreatedAt, page2[1].CreatedAt)
-		}
-	})
-
-	t.Run("filter options scoped to tenant and mode", func(t *testing.T) {
-		actions, resourceTypes, err := logger.FilterOptions(ctxLive, tenant1)
-		if err != nil {
-			t.Fatalf("filter options: %v", err)
-		}
-		for _, a := range actions {
-			if a == "customer.delete" {
-				t.Error("tenant2's action leaked into tenant1's filter vocabulary")
-			}
-			if a == "testmode.probe" {
-				t.Error("test-mode action leaked into the live-mode filter vocabulary")
-			}
-		}
-		for _, rt := range resourceTypes {
-			if rt == "customer" || rt == "probe" {
-				t.Errorf("foreign-plane resource_type %q leaked into live vocabulary", rt)
-			}
-		}
-		if len(actions) != 3 {
-			t.Errorf("actions: got %v, want the 3 live-mode t1 actions", actions)
 		}
 	})
 

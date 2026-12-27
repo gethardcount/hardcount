@@ -6,9 +6,8 @@
 // string ("member.joined sagar@example.com"), and member.removed — which strips
 // a person's access and revokes their sessions — carried no destructive styling.
 //
-// EMITTED_ACTIONS below is swept from the Go .Log / .LogInTx call sites. If a
-// writer adds an action and nobody updates auditVocabulary.ts, the first test
-// fails.
+// AUDIT_ACTIONS holds every action the server writes; a Go test keeps it so
+// (TestAuditFilterLists_HoldEveryValueTheCodeWrites).
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import type { AuditEntry } from '../src/lib/api.ts'
@@ -18,7 +17,7 @@ import {
   resourceLink,
   HIGH_SEVERITY,
   MEDIUM_SEVERITY,
-  DEFAULT_ACTIONS,
+  AUDIT_ACTIONS,
   EARLIER_RELEASE_SUBSCRIPTION_ACTIONS,
   EARLIER_RELEASE_SUBSCRIPTION_UPDATES,
 } from '../src/lib/auditVocabulary.ts'
@@ -36,28 +35,11 @@ function entry(over: Partial<AuditEntry> = {}): AuditEntry {
   }
 }
 
-// Every action string a Go writer can emit (internal/**: .Log(...) 3rd arg and
-// audit.Entry{Action: ...}). Keep in sync with the vocabulary round-trip list in
-// internal/audit/logintx_integration_test.go.
-const EMITTED_ACTIONS = [
-  // domain.AuditAction* constants
-  'create', 'update', 'delete', 'cancel',
-  'finalize', 'void', 'revoke', 'grant', 'refund', 'collect', 'send',
-  'rotate', 'run',
-  // credit ledger + credit notes
-  'credit.adjustment', 'credit.deduction', 'credit_note.issued',
-  // team membership (ADR-081)
-  'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
-  // dashboard auth (ADR-011)
-  'login', 'logout', 'mode_changed',
-  'password_reset_requested', 'password_reset_completed',
-]
-
 // Actions only earlier releases wrote: their rows still need words.
-const EARLIER_RELEASE_ACTIONS = ['retry_tax']
+const EARLIER_RELEASE_ACTIONS = ['retry_tax', 'refund']
 
 test('describeAction has a real case for every action the backend emits', () => {
-  for (const action of [...EMITTED_ACTIONS, ...EARLIER_RELEASE_ACTIONS]) {
+  for (const action of [...AUDIT_ACTIONS, ...EARLIER_RELEASE_ACTIONS]) {
     const got = describeAction(entry({ action, resource_label: '' }))
     // The default arm echoes the wire string back. A dotted action surviving
     // into the UI is the exact regression this guards.
@@ -66,15 +48,6 @@ test('describeAction has a real case for every action the backend emits', () => 
       `action "${action}" fell through to the default arm and rendered as "${got}"`,
     )
     assert.ok(got.length > 0, `action "${action}" rendered empty`)
-  }
-})
-
-test('DEFAULT_ACTIONS (empty-tenant fallback) does not lie by omission', () => {
-  for (const action of EMITTED_ACTIONS) {
-    assert.ok(
-      DEFAULT_ACTIONS.includes(action),
-      `emitted action "${action}" missing from the DEFAULT_ACTIONS fallback`,
-    )
   }
 })
 

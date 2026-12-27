@@ -15,8 +15,8 @@ error, the next retry time). Back to the [runbook index](index.md).
 - Earlier, from the first failed attempt: the WARN line
   `webhook delivery scheduled for retry`, which names the `endpoint_id`.
   The last failure logs `webhook delivery permanently failed` at ERROR.
-- The dashboard shows failed deliveries and a falling success rate for one
-  endpoint.
+- The endpoint's page in the dashboard (**Webhooks**, then the endpoint)
+  lists failed deliveries.
 - The ERROR line `webhook delivery attempt panicked` or
   `webhook delivery given up`. Both mean the failure is Hardcount's own
   ([below](#the-failure-is-hardcounts-own)).
@@ -35,12 +35,12 @@ error, the next retry time). Back to the [runbook index](index.md).
 
 ```sql
 SET app.bypass_rls = 'on';
--- Failures by endpoint
-SELECT webhook_endpoint_id, error_message, count(*)
+-- Failures by endpoint, the most recent first
+SELECT webhook_endpoint_id, error_message, count(*), max(completed_at) AS last_failure
 FROM webhook_deliveries
 WHERE status = 'failed' AND error_message IS NOT NULL
 GROUP BY webhook_endpoint_id, error_message
-ORDER BY count(*) DESC
+ORDER BY last_failure DESC NULLS LAST
 LIMIT 20;
 ```
 
@@ -61,8 +61,10 @@ LIMIT 20;
 
 ## Verify
 
-The query shows no new failures for the endpoint, and its success rate in
-the dashboard recovers.
+The endpoint's page lists its deliveries, newest first. Each replayed one is a
+new row with the badge **Resent**, and it ends **Delivered**, as do the newer
+deliveries. The older rows stay **Failed**. In the query above, the
+endpoint's `last_failure` no longer moves.
 
 ## The failure is Hardcount's own
 

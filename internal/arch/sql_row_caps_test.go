@@ -22,9 +22,7 @@ import (
 // This pins every function (outside tests) whose SQL has a literal LIMIT
 // above 1. None of them backs a list route. A new one fails until it is
 // added here with the reason it is not a list's cap.
-var sqlRowCaps = map[string]string{
-	"internal/analytics/usage.go Handler.usageAnalytics": "the analytics chart's top 10 meters",
-}
+var sqlRowCaps = map[string]string{}
 
 var sqlLimitLiteral = regexp.MustCompile(`(?i)\bLIMIT\s+(\d+)`)
 

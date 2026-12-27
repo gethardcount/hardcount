@@ -54,7 +54,6 @@ var notListRoutes = map[string]string{
 	"/v1/credit-notes/{id}/pdf":              "a PDF",
 	"/v1/webhook-endpoints/endpoints/{id}":   "one resource",
 	"/v1/credit-notes/stats":                 "counts",
-	"/v1/audit-log/filters":                  "the values for the audit page's filter menus",
 	"/v1/usage-events/aggregate":             "totals over the filtered events",
 	"/v1/usage/unpriced":                     "every line of the last 30 days, in one piece",
 	"/v1/credits/balance/{customer_id}":      "one customer's balance, one row per currency",
@@ -67,7 +66,6 @@ var notListRoutes = map[string]string{
 	"/v1/members":                            "the team page: members and pending invitations in one answer (dashboard session only)",
 	"/v1/analytics/overview":                 "one object of figures",
 	"/v1/analytics/revenue-chart":            "a chart series for one period",
-	"/v1/analytics/usage":                    "a chart series for one period",
 	"/v1/exports/audit-log.csv":              "a CSV download of every matching row",
 	"/v1/exports/customers.csv":              "a CSV download of every matching row",
 	"/v1/exports/invoices.csv":               "a CSV download of every matching row",
@@ -232,7 +230,6 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 		"/v1/subscriptions":                               "/v1/subscriptions",
 		"/v1/usage-events":                                "/v1/usage-events",
 		"/v1/webhook-endpoints/endpoints":                 "/v1/webhook-endpoints/endpoints",
-		"/v1/webhook-endpoints/endpoints/stats":           "/v1/webhook-endpoints/endpoints/stats",
 		"/v1/webhook-endpoints/endpoints/{id}/deliveries": "/v1/webhook-endpoints/endpoints/" + endpoint + "/deliveries",
 		"/v1/webhook-endpoints/events":                    "/v1/webhook-endpoints/events",
 	}

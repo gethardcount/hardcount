@@ -3,9 +3,6 @@ package webhook
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -45,7 +42,6 @@ func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/endpoints", h.createEndpoint)
 	r.Get("/endpoints", h.listEndpoints)
-	r.Get("/endpoints/stats", h.getEndpointStats)
 	r.Get("/endpoints/{id}", h.getEndpoint)
 	r.Patch("/endpoints/{id}", h.updateEndpoint)
 	r.Delete("/endpoints/{id}", h.deleteEndpoint)
@@ -62,24 +58,6 @@ func (h *Handler) EventRoutes() chi.Router {
 	r.Get("/{id}/deliveries", h.listDeliveriesEnriched)
 	r.Post("/{id}/replay", h.replayEventV2)
 	return r
-}
-
-func (h *Handler) getEndpointStats(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	page, ok := respond.ParsePage(w, r)
-	if !ok {
-		return
-	}
-
-	// One row per endpoint, read whole and paged here like the endpoint
-	// list it sits beside.
-	stats, err := h.svc.GetEndpointStats(r.Context(), tenantID)
-	if err != nil {
-		respond.InternalError(w, r)
-		slog.ErrorContext(r.Context(), "get webhook endpoint stats", "error", err)
-		return
-	}
-	respond.List(w, r, respond.Window(stats, page), len(stats))
 }
 
 // getEndpoint serves GET /endpoints/{id}: one endpoint, for its detail page.
@@ -254,20 +232,6 @@ type EventRow struct {
 	DeliveryStatus string `json:"delivery_status"`
 }
 
-// hashPayload is the SHA-256 of an event's payload as JSON, so the dashboard
-// can mark attempts that carried the same payload. Empty when there is none.
-func hashPayload(payload map[string]any) string {
-	if payload == nil {
-		return ""
-	}
-	blob, err := json.Marshal(payload)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(blob)
-	return hex.EncodeToString(sum[:])
-}
-
 // replayEventV2 is the Week 6 dashboard-facing replay handler. Returns
 // the full ReplayResult ({event_id, replay_of, status: "queued"}) so
 // the dashboard can highlight the new clone and toast
@@ -393,11 +357,8 @@ func (h *Handler) replayDelivery(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, r, http.StatusOK, res)
 }
 
-// DeliveryView is the dashboard-facing delivery row: it carries the
-// per-attempt facts the timeline needs (attempt number, status,
-// response body, timestamps) plus the request_payload_sha256 the diff
-// viewer uses to flag "payload identical between attempts" (the common
-// case for Stripe-style replays).
+// DeliveryView is one delivery in an event's timeline: its number, status,
+// latest answer and times.
 //
 // Snake_case throughout — pinned by TestWireShape_WebhookEventDeliveries.
 type DeliveryView struct {
@@ -408,20 +369,19 @@ type DeliveryView struct {
 	// answer "which of my receivers is this?" without cross-referencing
 	// an opaque id against a page that never displays ids. Resolved by
 	// the store's historical join, so they survive endpoint deletion.
-	EndpointID           string     `json:"endpoint_id"`
-	EndpointURL          string     `json:"endpoint_url"`
-	EndpointDescription  string     `json:"endpoint_description"`
-	AttemptNo            int        `json:"attempt_no"`
-	Status               string     `json:"status"`
-	StatusCode           int        `json:"status_code"`
-	ResponseBody         string     `json:"response_body"`
-	Error                string     `json:"error"`
-	RequestPayloadSHA256 string     `json:"request_payload_sha256"`
-	AttemptedAt          time.Time  `json:"attempted_at"`
-	CompletedAt          *time.Time `json:"completed_at"`
-	NextRetryAt          *time.Time `json:"next_retry_at"`
-	IsReplay             bool       `json:"is_replay"`
-	ReplayEventID        string     `json:"replay_event_id"`
+	EndpointID          string     `json:"endpoint_id"`
+	EndpointURL         string     `json:"endpoint_url"`
+	EndpointDescription string     `json:"endpoint_description"`
+	AttemptNo           int        `json:"attempt_no"`
+	Status              string     `json:"status"`
+	StatusCode          int        `json:"status_code"`
+	ResponseBody        string     `json:"response_body"`
+	Error               string     `json:"error"`
+	AttemptedAt         time.Time  `json:"attempted_at"`
+	CompletedAt         *time.Time `json:"completed_at"`
+	NextRetryAt         *time.Time `json:"next_retry_at"`
+	IsReplay            bool       `json:"is_replay"`
+	ReplayEventID       string     `json:"replay_event_id"`
 }
 
 // DeliveriesResponse wraps the timeline. We surface root_event_id so
@@ -433,10 +393,9 @@ type DeliveriesResponse struct {
 	Deliveries  []DeliveryView `json:"deliveries"`
 }
 
-// listDeliveriesEnriched is the Week 6 deliveries endpoint at GET
-// /v1/webhook_events/{id}/deliveries. It returns the enriched view shape
-// (attempt_no, request_payload_sha256, etc.) and stitches the original
-// event + every replay clone into one ordered timeline.
+// listDeliveriesEnriched serves GET /v1/webhook_events/{id}/deliveries: the
+// deliveries of the original event and of every resend of it, in one
+// timeline, oldest first.
 func (h *Handler) listDeliveriesEnriched(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	eventID := chi.URLParam(r, "id")
@@ -467,45 +426,27 @@ func (h *Handler) listDeliveriesEnriched(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Pre-fetch every event in the tree once so we can hash their
-	// payloads without re-querying per-delivery. The payload-SHA256
-	// goes onto each delivery row for the diff viewer.
-	tree := map[string]domain.WebhookEvent{rootID: {}}
-	rootEv, _ := h.svc.GetEvent(r.Context(), tenantID, rootID)
-	tree[rootID] = rootEv
-	// Fetch each delivery's referencing event in one pass — uniqueified
-	// by event_id since deliveries to multiple endpoints share an event.
-	for _, d := range deliveries {
-		if _, ok := tree[d.WebhookEventID]; !ok {
-			ev, err := h.svc.GetEvent(r.Context(), tenantID, d.WebhookEventID)
-			if err == nil {
-				tree[d.WebhookEventID] = ev
-			}
-		}
-	}
-
 	out := make([]DeliveryView, 0, len(deliveries))
 	for i, d := range deliveries {
-		ev := tree[d.WebhookEventID]
 		view := DeliveryView{
-			ID:                   d.ID,
-			EventID:              d.WebhookEventID,
-			EndpointID:           d.WebhookEndpointID,
-			EndpointURL:          d.EndpointURL,
-			EndpointDescription:  d.EndpointDescription,
-			AttemptNo:            i + 1,
-			Status:               string(d.Status),
-			StatusCode:           d.HTTPStatusCode,
-			ResponseBody:         d.ResponseBody,
-			Error:                d.ErrorMessage,
-			RequestPayloadSHA256: hashPayload(ev.Payload),
-			AttemptedAt:          d.CreatedAt,
-			CompletedAt:          d.CompletedAt,
-			NextRetryAt:          d.NextRetryAt,
+			ID:                  d.ID,
+			EventID:             d.WebhookEventID,
+			EndpointID:          d.WebhookEndpointID,
+			EndpointURL:         d.EndpointURL,
+			EndpointDescription: d.EndpointDescription,
+			AttemptNo:           i + 1,
+			Status:              string(d.Status),
+			StatusCode:          d.HTTPStatusCode,
+			ResponseBody:        d.ResponseBody,
+			Error:               d.ErrorMessage,
+			AttemptedAt:         d.CreatedAt,
+			CompletedAt:         d.CompletedAt,
+			NextRetryAt:         d.NextRetryAt,
 		}
-		if ev.ReplayOfEventID != nil && *ev.ReplayOfEventID != "" {
+		// Every event here but the original is a resend of it.
+		if d.WebhookEventID != rootID {
 			view.IsReplay = true
-			view.ReplayEventID = ev.ID
+			view.ReplayEventID = d.WebhookEventID
 		}
 		out = append(out, view)
 	}

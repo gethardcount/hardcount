@@ -40,11 +40,6 @@ export interface WebhookEventDeliveryAttempt {
   response_body: string;
   /** Why an attempt failed, such as `HTTP 500` or a connection error. Empty when no attempt failed. */
   error: string;
-  /**
-     * SHA-256, in hex, of the event's data. Two rows with the same
-     * value sent the same data.
-     */
-  request_payload_sha256: string;
   /** When the delivery was queued. */
   attempted_at: string;
   /**

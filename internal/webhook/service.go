@@ -881,11 +881,6 @@ func buildSignatureHeader(timestamp string, body []byte, ep domain.WebhookEndpoi
 	return fmt.Sprintf("t=%s,v1=%s,v1=%s", timestamp, primary, secondary)
 }
 
-// GetEndpointStats returns delivery success/failure stats per endpoint.
-func (s *Service) GetEndpointStats(ctx context.Context, tenantID string) ([]EndpointStats, error) {
-	return s.store.GetEndpointStats(ctx, tenantID)
-}
-
 // ListEvents returns one page of a tenant's webhook events, newest first,
 // and how many there are.
 func (s *Service) ListEvents(ctx context.Context, tenantID string, limit, offset int) ([]domain.WebhookEvent, int, error) {

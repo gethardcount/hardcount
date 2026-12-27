@@ -24,7 +24,6 @@ func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/overview", h.overview)
 	r.Get("/revenue-chart", h.revenueChart)
-	r.Get("/usage", h.usageAnalytics)
 	return r
 }
 

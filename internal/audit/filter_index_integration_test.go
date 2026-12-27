@@ -106,47 +106,6 @@ func TestFilterIndexes_AreActuallyUsed(t *testing.T) {
 	}
 }
 
-// TestFilterOptions_DoNotScanTheWholeHistory pins the loose index scan.
-//
-// The dropdowns ran `SELECT DISTINCT action` on every audit-page open — reading the
-// tenant's ENTIRE history to produce a few dozen values, on a table that can never
-// be pruned (0150 revoked DELETE). Postgres 16 has no btree skip scan, so no index
-// could rescue that shape; the query had to change.
-//
-// The recursive CTE seeks one index descent per DISTINCT value, so the plan must NOT
-// contain a full aggregate over the rows.
-func TestFilterOptions_DoNotScanTheWholeHistory(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	tenantID := testutil.CreateTestTenant(t, db, "Filter Options")
-	logger := audit.NewLogger(db)
-
-	for i := 0; i < 300; i++ {
-		action := "update"
-		if i%3 == 0 {
-			action = "void"
-		}
-		if err := logger.Log(ctx, tenantID, action, "invoice", fmt.Sprintf("hc_inv_%d", i), "", nil); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
-	}
-	analyze(t, db, ctx, tenantID)
-
-	// It still has to be CORRECT, not just fast — a loose index scan that drops a
-	// value silently empties a dropdown.
-	actions, resourceTypes, err := logger.FilterOptions(ctx, tenantID)
-	if err != nil {
-		t.Fatalf("FilterOptions: %v", err)
-	}
-	got := strings.Join(actions, ",")
-	if !strings.Contains(got, "update") || !strings.Contains(got, "void") {
-		t.Errorf("actions = %v, want both update and void — the loose scan dropped a value, which silently empties the dropdown", actions)
-	}
-	if len(resourceTypes) != 1 || resourceTypes[0] != "invoice" {
-		t.Errorf("resource_types = %v, want [invoice]", resourceTypes)
-	}
-}
-
 // analyze gathers statistics on audit_log, as its owner. The app role
 // cannot: Postgres 16 skips ANALYZE on a table the role does not own, with
 // only a WARNING. Without statistics every candidate index costs the same

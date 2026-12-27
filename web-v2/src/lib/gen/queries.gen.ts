@@ -42,7 +42,6 @@ import type {
   AnalyticsOverview,
   AskGateParams,
   AttachStripeRefundToCreditNoteBody,
-  AuditLogFilters,
   AuthenticationUnavailableResponse,
   BodyNotAllowedResponse,
   BootstrapBody,
@@ -92,8 +91,6 @@ import type {
   GetAnalyticsOverviewParams,
   GetAnalyticsRevenueChart200,
   GetAnalyticsRevenueChartParams,
-  GetAnalyticsUsage200,
-  GetAnalyticsUsageParams,
   GetCreditBalance200,
   GetCreditGrantsParams,
   GetCustomerMarginParams,
@@ -103,8 +100,6 @@ import type {
   GetInvitation200,
   GetInvoiceUnusedCreditParams,
   GetPublicCostDashboard200,
-  GetWebhookEndpointStats200,
-  GetWebhookEndpointStatsParams,
   GetWhoami200,
   GrantCreditsBody,
   HostedInvoice,
@@ -4431,117 +4426,6 @@ export const useReplayWebhookDelivery = <TError = InvalidBodyResponse | Unauthor
       > => {
       return useMutation(getReplayWebhookDeliveryMutationOptions(options), queryClient);
     }
-
-export const getGetWebhookEndpointStatsUrl = (params?: GetWebhookEndpointStatsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/webhook-endpoints/endpoints/stats?${stringifiedParams}` : `/v1/webhook-endpoints/endpoints/stats`
-}
-
-/**
- * All-time delivery counts for each endpoint that has deliveries, in
- * the caller's mode, ordered by endpoint id. Endpoints with no
- * deliveries are not listed. Deleted endpoints can appear.
- * @summary Get delivery counts per webhook endpoint
- */
-export const getWebhookEndpointStats = async (params?: GetWebhookEndpointStatsParams, options?: RequestInit): Promise<GetWebhookEndpointStats200> => {
-
-  return orvalClient<GetWebhookEndpointStats200>(getGetWebhookEndpointStatsUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetWebhookEndpointStatsQueryKey = (params?: GetWebhookEndpointStatsParams,) => {
-    return [
-    `/v1/webhook-endpoints/endpoints/stats`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getGetWebhookEndpointStatsQueryOptions = <TData = Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse>(params?: GetWebhookEndpointStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetWebhookEndpointStatsQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWebhookEndpointStats>>> = () => getWebhookEndpointStats(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetWebhookEndpointStatsQueryResult = NonNullable<Awaited<ReturnType<typeof getWebhookEndpointStats>>>
-export type GetWebhookEndpointStatsQueryError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse
-
-
-export function useGetWebhookEndpointStats<TData = Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse>(
- params: undefined |  GetWebhookEndpointStatsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getWebhookEndpointStats>>,
-          TError,
-          Awaited<ReturnType<typeof getWebhookEndpointStats>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetWebhookEndpointStats<TData = Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse>(
- params?: GetWebhookEndpointStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getWebhookEndpointStats>>,
-          TError,
-          Awaited<ReturnType<typeof getWebhookEndpointStats>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetWebhookEndpointStats<TData = Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse>(
- params?: GetWebhookEndpointStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get delivery counts per webhook endpoint
- */
-
-export function useGetWebhookEndpointStats<TData = Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError = UnauthorizedResponse | ForbiddenResponse | InvalidPageResponse>(
- params?: GetWebhookEndpointStatsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEndpointStats>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetWebhookEndpointStatsQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
 
 export const getListWebhookEventsUrl = (params?: ListWebhookEventsParams,) => {
   const normalizedParams = new URLSearchParams();
@@ -12159,119 +12043,6 @@ export function useGetAnalyticsRevenueChart<TData = Awaited<ReturnType<typeof ge
 
 
 
-export const getGetAnalyticsUsageUrl = (params?: GetAnalyticsUsageParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/analytics/usage?${stringifiedParams}` : `/v1/analytics/usage`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Returns usage-event counts and summed quantities per day, or per
- * month for `12m`, the 10 meters with the most events, and totals.
- * Buckets and meters with no events are left out.
- * @summary Get usage over time
- */
-export const getAnalyticsUsage = async (params?: GetAnalyticsUsageParams, options?: RequestInit): Promise<GetAnalyticsUsage200> => {
-
-  return orvalClient<GetAnalyticsUsage200>(getGetAnalyticsUsageUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetAnalyticsUsageQueryKey = (params?: GetAnalyticsUsageParams,) => {
-    return [
-    `/v1/analytics/usage`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getGetAnalyticsUsageQueryOptions = <TData = Awaited<ReturnType<typeof getAnalyticsUsage>>, TError = UnauthorizedResponse | ForbiddenResponse>(params?: GetAnalyticsUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetAnalyticsUsageQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalyticsUsage>>> = () => getAnalyticsUsage(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetAnalyticsUsageQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalyticsUsage>>>
-export type GetAnalyticsUsageQueryError = UnauthorizedResponse | ForbiddenResponse
-
-
-export function useGetAnalyticsUsage<TData = Awaited<ReturnType<typeof getAnalyticsUsage>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params: undefined |  GetAnalyticsUsageParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAnalyticsUsage>>,
-          TError,
-          Awaited<ReturnType<typeof getAnalyticsUsage>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAnalyticsUsage<TData = Awaited<ReturnType<typeof getAnalyticsUsage>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAnalyticsUsage>>,
-          TError,
-          Awaited<ReturnType<typeof getAnalyticsUsage>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAnalyticsUsage<TData = Awaited<ReturnType<typeof getAnalyticsUsage>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get usage over time
- */
-
-export function useGetAnalyticsUsage<TData = Awaited<ReturnType<typeof getAnalyticsUsage>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsUsageParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsUsage>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetAnalyticsUsageQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
 export const getIngestLitellmSpendUrl = () => {
 
 
@@ -13621,7 +13392,7 @@ export const getListAuditLogQueryKey = (params?: ListAuditLogParams,) => {
     }
 
 
-export const getListAuditLogQueryOptions = <TData = Awaited<ReturnType<typeof listAuditLog>>, TError = Error | UnauthorizedResponse>(params?: ListAuditLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
+export const getListAuditLogQueryOptions = <TData = Awaited<ReturnType<typeof listAuditLog>>, TError = UnauthorizedResponse | Error>(params?: ListAuditLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -13640,10 +13411,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type ListAuditLogQueryResult = NonNullable<Awaited<ReturnType<typeof listAuditLog>>>
-export type ListAuditLogQueryError = Error | UnauthorizedResponse
+export type ListAuditLogQueryError = UnauthorizedResponse | Error
 
 
-export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = Error | UnauthorizedResponse>(
+export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = UnauthorizedResponse | Error>(
  params: undefined |  ListAuditLogParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAuditLog>>,
@@ -13653,7 +13424,7 @@ export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = Error | UnauthorizedResponse>(
+export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = UnauthorizedResponse | Error>(
  params?: ListAuditLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof listAuditLog>>,
@@ -13663,7 +13434,7 @@ export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>
       >, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = Error | UnauthorizedResponse>(
+export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = UnauthorizedResponse | Error>(
  params?: ListAuditLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -13671,118 +13442,12 @@ export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>
  * @summary List audit log entries
  */
 
-export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = Error | UnauthorizedResponse>(
+export function useListAuditLog<TData = Awaited<ReturnType<typeof listAuditLog>>, TError = UnauthorizedResponse | Error>(
  params?: ListAuditLogParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAuditLog>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListAuditLogQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getGetAuditLogFiltersUrl = () => {
-
-
-
-
-  return `/v1/audit-log/filters`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Returns the distinct `action` and `resource_type` values recorded
- * for the account in the caller's mode. Use these to fill filter
- * menus.
- * @summary List audit log filter values
- */
-export const getAuditLogFilters = async ( options?: RequestInit): Promise<AuditLogFilters> => {
-
-  return orvalClient<AuditLogFilters>(getGetAuditLogFiltersUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetAuditLogFiltersQueryKey = () => {
-    return [
-    `/v1/audit-log/filters`
-    ] as const;
-    }
-
-
-export const getGetAuditLogFiltersQueryOptions = <TData = Awaited<ReturnType<typeof getAuditLogFilters>>, TError = UnauthorizedResponse | Error>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetAuditLogFiltersQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAuditLogFilters>>> = () => getAuditLogFilters(requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetAuditLogFiltersQueryResult = NonNullable<Awaited<ReturnType<typeof getAuditLogFilters>>>
-export type GetAuditLogFiltersQueryError = UnauthorizedResponse | Error
-
-
-export function useGetAuditLogFilters<TData = Awaited<ReturnType<typeof getAuditLogFilters>>, TError = UnauthorizedResponse | Error>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAuditLogFilters>>,
-          TError,
-          Awaited<ReturnType<typeof getAuditLogFilters>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAuditLogFilters<TData = Awaited<ReturnType<typeof getAuditLogFilters>>, TError = UnauthorizedResponse | Error>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAuditLogFilters>>,
-          TError,
-          Awaited<ReturnType<typeof getAuditLogFilters>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAuditLogFilters<TData = Awaited<ReturnType<typeof getAuditLogFilters>>, TError = UnauthorizedResponse | Error>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary List audit log filter values
- */
-
-export function useGetAuditLogFilters<TData = Awaited<ReturnType<typeof getAuditLogFilters>>, TError = UnauthorizedResponse | Error>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAuditLogFilters>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetAuditLogFiltersQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

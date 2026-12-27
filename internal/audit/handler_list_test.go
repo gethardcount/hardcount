@@ -19,16 +19,3 @@ func TestList_BadPageIs422(t *testing.T) {
 		}
 	}
 }
-
-// An unknown ?order is rejected rather than silently ignored: a client that
-// asked for one ordering and got another, then paged through it, reads rows in
-// an order it is not expecting.
-func TestList_InvalidOrderIs400(t *testing.T) {
-	h := NewHandler(nil)
-	req := httptest.NewRequest(http.MethodGet, "/?order=bogus", nil)
-	rec := httptest.NewRecorder()
-	h.list(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status: got %d, want 400. body=%s", rec.Code, rec.Body.String())
-	}
-}

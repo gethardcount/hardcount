@@ -46,8 +46,6 @@ var responseTypes = map[string][]any{
 	"APIKeyRotation":              {auth.RotateKeyResult{}},
 	"AnalyticsOverview":           {analytics.OverviewResponse{}},
 	"AnalyticsRevenuePoint":       {analytics.RevenueDataPoint{}},
-	"AnalyticsTopMeter":           {analytics.TopMeter{}},
-	"AnalyticsUsagePoint":         {analytics.UsagePoint{}},
 	"AuditLogEntry":               {domain.AuditEntry{}},
 	"BootstrapResult":             {tenant.BootstrapResponse{}},
 	"CreditBalance":               {domain.CreditBalance{}},
@@ -97,7 +95,6 @@ var responseTypes = map[string][]any{
 	"WebhookEndpoint":             {domain.WebhookEndpoint{}},
 	"WebhookEndpointCreated":      {webhook.CreateEndpointResult{}},
 	"WebhookEndpointDelivery":     {webhook.EndpointDeliveryView{}},
-	"WebhookEndpointStats":        {webhook.EndpointStats{}},
 	"WebhookEvent":                {webhook.EventRow{}},
 	"WebhookEventDeliveryAttempt": {webhook.DeliveryView{}},
 	"WebhookReplayResult":         {webhook.ReplayResult{}},
@@ -110,7 +107,6 @@ const mapLiteral = "The handler writes a map literal, so there is no Go type to 
 // responsesNotChecked lists response component schemas with properties that
 // no Go type is compared against, each with the reason.
 var responsesNotChecked = map[string]string{
-	"AuditLogFilters":        mapLiteral,
 	"CustomerOverview":       mapLiteral,
 	"InvoicePaymentTimeline": mapLiteral,
 	"InvoiceWithLineItems":   mapLiteral,
@@ -132,8 +128,6 @@ var literalFieldTypes = map[string]any{
 	"InvoiceWithLineItems.line_items":                domain.InvoiceLineItem{},
 	"InvoiceWithLineItems.credit_grant":              invoice.CreditGrant{},
 	"GET /v1/analytics/revenue-chart 200.data":       analytics.RevenueDataPoint{},
-	"GET /v1/analytics/usage 200.data":               analytics.UsagePoint{},
-	"GET /v1/analytics/usage 200.top_meters":         analytics.TopMeter{},
 	"GET /v1/credits/balance/{customer_id} 200.data": domain.CreditBalance{},
 	"GET /v1/members 200.members":                    dashmembers.MemberView{},
 	"GET /v1/members 200.invitations":                dashmembers.InvitationView{},
@@ -142,9 +136,7 @@ var literalFieldTypes = map[string]any{
 
 // literalFieldsNotChecked lists the object properties of map-literal
 // responses that no Go type is compared against, each with the reason.
-var literalFieldsNotChecked = map[string]string{
-	"GET /v1/analytics/usage 200.totals": mapLiteral,
-}
+var literalFieldsNotChecked = map[string]string{}
 
 // inlineResponseTypes maps a 2xx response whose object schema is written
 // inline in the operation, keyed "METHOD /spec/path status", to the Go type
@@ -182,7 +174,6 @@ var inlineNotChecked = map[string]string{
 	"POST /v1/billing/run 206":                                mapLiteral,
 	"GET /v1/credits/balance/{customer_id} 200":               mapLiteral,
 	"GET /v1/analytics/revenue-chart 200":                     mapLiteral,
-	"GET /v1/analytics/usage 200":                             mapLiteral,
 	"POST /v1/settings/email/test 200":                        mapLiteral,
 	"GET /v1/settings/stripe 200":                             mapLiteral,
 }

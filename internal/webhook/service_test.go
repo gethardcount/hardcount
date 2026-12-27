@@ -350,33 +350,6 @@ func (m *memStore) EventDeliveryStatuses(context.Context, string, []string) (map
 	return nil, nil
 }
 
-func (m *memStore) GetEndpointStats(_ context.Context, tenantID string) ([]EndpointStats, error) {
-	counts := make(map[string]*EndpointStats)
-	for _, d := range m.deliveries {
-		if d.TenantID != tenantID {
-			continue
-		}
-		s, ok := counts[d.WebhookEndpointID]
-		if !ok {
-			s = &EndpointStats{EndpointID: d.WebhookEndpointID}
-			counts[d.WebhookEndpointID] = s
-		}
-		s.TotalDeliveries++
-		switch d.Status {
-		case domain.DeliverySucceeded:
-			s.Succeeded++
-		case domain.DeliveryFailed:
-			s.Failed++
-		}
-	}
-	var result []EndpointStats
-	for _, s := range counts {
-		s.SuccessRate = endpointSuccessRate(s.Succeeded, s.Failed)
-		result = append(result, *s)
-	}
-	return result, nil
-}
-
 func (m *memStore) ListPendingDeliveries(_ context.Context, limit int) ([]domain.WebhookDelivery, error) {
 	m.dmu.Lock()
 	defer m.dmu.Unlock()
@@ -426,28 +399,6 @@ func (m *mockHTTPClient) Do(req *http.Request) (*http.Response, error) {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-
-// TestEndpointSuccessRate guards that success rate is computed over COMPLETED
-// deliveries only — pending deliveries (never passed in) don't depress it.
-func TestEndpointSuccessRate(t *testing.T) {
-	cases := []struct {
-		name              string
-		succeeded, failed int
-		want              float64
-	}{
-		{"10 ok, 0 failed (5 pending excluded) → 100%", 10, 0, 100},
-		{"5 ok, 5 failed → 50%", 5, 5, 50},
-		{"0 ok, 4 failed → 0%", 0, 4, 0},
-		{"nothing completed yet → 0%", 0, 0, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := endpointSuccessRate(tc.succeeded, tc.failed); got != tc.want {
-				t.Errorf("endpointSuccessRate(%d, %d) = %g, want %g", tc.succeeded, tc.failed, got, tc.want)
-			}
-		})
-	}
-}
 
 // Each endpoint's signing secret, made at create and again at each rotation,
 // is drawn at random: no two are the same, and none is all zeros.
