@@ -61,7 +61,7 @@ type wireCase struct {
 	inv      domain.Invoice
 	attempts []domain.InvoiceChargeAttempt
 	cns      []domain.CreditNote
-	emails   []EmailEventRow
+	emails   []domain.CustomerEmail
 	audit    map[string][]domain.AuditEntry
 	disputes []domain.InvoiceDispute
 }
@@ -306,7 +306,7 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 	t.Run("email words: the email's name and what happened to it", func(t *testing.T) {
 		events := fetchWire(t, wireCase{
 			inv: finalized,
-			emails: []EmailEventRow{
+			emails: []domain.CustomerEmail{
 				{ID: "m1", EmailType: "invoice", Status: "dispatched", To: "billing@acme.test", EffectiveAt: at},
 				{ID: "m3", EmailType: "payment_failed", Status: "pending", To: "billing@acme.test", EffectiveAt: at.Add(2 * time.Minute)},
 				{ID: "m4", EmailType: "payment_setup_request", Status: "skipped", Trigger: "finalize_no_pm", To: "billing@acme.test", EffectiveAt: at.Add(3 * time.Minute)},
@@ -444,7 +444,7 @@ func TestActivityLines_InvoiceWire(t *testing.T) {
 		events := fetchWire(t, wireCase{
 			inv:      domain.Invoice{Status: domain.InvoicePaid, PaymentStatus: domain.PaymentSucceeded, AmountPaidCents: 4900, TotalAmountCents: 4900, IssuedAt: &at, PaidAt: &paidAt, StripePaymentIntentID: "pi_ok"},
 			attempts: []domain.InvoiceChargeAttempt{{ID: "a1", StripePaymentIntentID: "pi_bad", Outcome: domain.ChargeAttemptFailed, DeclineCode: "insufficient_funds", AmountCents: 4900, OccurredAt: at}},
-			emails:   []EmailEventRow{{ID: "m1", EmailType: "payment_receipt", Status: "dispatched", EffectiveAt: paidAt}},
+			emails:   []domain.CustomerEmail{{ID: "m1", EmailType: "payment_receipt", Status: "dispatched", EffectiveAt: paidAt}},
 		})
 		if len(events) < 5 {
 			t.Fatalf("%d rows, want at least 5", len(events))

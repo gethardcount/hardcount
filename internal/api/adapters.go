@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/audit"
@@ -14,11 +13,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
-	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
@@ -277,109 +274,6 @@ func (a *customerEmailFetcherAdapter) GetCustomerEmail(ctx context.Context, tena
 	// They are CC'd on the billing-state emails (receipt, payment failed),
 	// as the ADR-082 coverage matrix sets out.
 	return email, name, cust.AdditionalEmails, nil
-}
-
-// invoiceEmailEventsAdapter implements invoice.EmailEventLister over
-// email.OutboxStore.ListByInvoice. The invoice timeline uses it to show the
-// customer's notification emails beside the payment rows.
-// It only converts shapes, because the query already keeps only the email
-// types that concern an invoice.
-type invoiceEmailEventsAdapter struct {
-	store *email.OutboxStore
-}
-
-func (a *invoiceEmailEventsAdapter) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]invoice.EmailEventRow, error) {
-	rows, err := a.store.ListByInvoice(ctx, tenantID, invoiceID, invoiceNumber)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]invoice.EmailEventRow, 0, len(rows))
-	for _, r := range rows {
-		to, _ := r.Payload["to"].(string)
-		trigger, _ := r.Payload["trigger"].(string)
-		cnNumber, _ := r.Payload["credit_note_number"].(string)
-		out = append(out, invoice.EmailEventRow{
-			ID:               r.ID,
-			EmailType:        r.EmailType,
-			Status:           r.Status,
-			To:               to,
-			Trigger:          trigger,
-			EffectiveAt:      r.EffectiveAt,
-			SendFailure:      emailSendFailure(r.Status, r.LastError),
-			SkipReason:       r.SkipReason,
-			CreditNoteNumber: cnNumber,
-		})
-	}
-	return out, nil
-}
-
-// emailSendFailure maps a failed outbox row's stored error to a send failure
-// that the activity line names in plain words (activity.SendFailure*). The
-// stored error is the dispatcher's hErr.Error(), which keeps each sentinel's
-// own message. So matching a sentinel's text is an exact key into this
-// package's own errors. Any other error has no plain-words name, and stays in
-// the server's records.
-//
-// suppressedBefore00275 is the text of the error that refused a bounced or
-// complained address until migration 00275 removed bounce tracking; rows
-// failed with it before the upgrade keep their line.
-const suppressedBefore00275 = "email: recipient suppressed (bounced or complained)"
-
-func emailSendFailure(status, lastError string) string {
-	if status != "failed" || lastError == "" {
-		return ""
-	}
-	switch {
-	case strings.Contains(lastError, email.ErrSMTPNotConfigured.Error()):
-		return activity.SendFailureSMTPNotConfigured
-	case strings.Contains(lastError, suppressedBefore00275):
-		return activity.SendFailureRecipientSuppressed
-	case strings.Contains(lastError, email.ErrInvalidRecipient.Error()):
-		return activity.SendFailureInvalidRecipient
-	}
-	return ""
-}
-
-// customerSentEmailsAdapter implements customer.SentEmailsLister over
-// email.OutboxStore.ListByCustomer. It converts shapes, reads fields from the
-// payload (recipient, invoice and credit-note numbers, trigger), and applies
-// the send-failure mapping the invoice timeline uses. So the customer package
-// does not import the email package, and both cards word an email from the
-// same facts.
-type customerSentEmailsAdapter struct {
-	store *email.OutboxStore
-}
-
-func (a *customerSentEmailsAdapter) ListByCustomer(ctx context.Context, tenantID, customerID string) ([]customer.SentEmailOutboxRow, error) {
-	rows, err := a.store.ListByCustomer(ctx, tenantID, customerID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]customer.SentEmailOutboxRow, 0, len(rows))
-	for _, r := range rows {
-		to, _ := r.Payload["to"].(string)
-		invNum, _ := r.Payload["invoice_number"].(string)
-		cnNumber, _ := r.Payload["credit_note_number"].(string)
-		trigger, _ := r.Payload["trigger"].(string)
-		out = append(out, customer.SentEmailOutboxRow{
-			ID:               r.ID,
-			EmailType:        r.EmailType,
-			Recipient:        to,
-			Status:           r.Status,
-			LastError:        r.LastError,
-			CreatedAt:        r.CreatedAt,
-			DispatchedAt:     r.DispatchedAt,
-			InvoiceNumber:    invNum,
-			InvoiceID:        r.InvoiceID,
-			CreditNoteNumber: cnNumber,
-			CreditNoteID:     r.CreditNoteID,
-			Trigger:          trigger,
-			SendFailure:      emailSendFailure(r.Status, r.LastError),
-			SkipReason:       r.SkipReason,
-			EffectiveAt:      r.EffectiveAt,
-		})
-	}
-	return out, nil
 }
 
 // subscriptionCheckerAdapter implements customer.SubscriptionChecker over the

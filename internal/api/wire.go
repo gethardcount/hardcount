@@ -245,7 +245,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
-		EmailEvents:       &invoiceEmailEventsAdapter{store: emailOutboxStore},
+		EmailEvents:       emailOutboxStore,
 		AuditStamps:       &invoiceAuditStampsAdapter{logger: auditLogger},
 		Subscriptions:     &invoiceSubscriptionLabelAdapter{store: subStore},
 		TopupGrants:       creditStore,
@@ -284,7 +284,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if hostedInvoiceBaseURL == "" {
 		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
-	customerH.SetSentEmailsLister(&customerSentEmailsAdapter{store: emailOutboxStore})
+	customerH.SetSentEmailsLister(emailOutboxStore)
 	outboxSender := email.NewOutboxSender(emailOutboxStore)
 	invoiceH.SetEmailSender(outboxSender)
 	invoiceH.SetEmailConfigured(emailSender.IsConfigured())

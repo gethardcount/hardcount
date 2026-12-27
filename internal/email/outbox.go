@@ -8,13 +8,15 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-
 	"github.com/gethardcount/hardcount/internal/audit"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
@@ -40,20 +42,6 @@ type OutboxRow struct {
 	LastError     string
 	CreatedAt     time.Time
 	DispatchedAt  *time.Time
-	// EffectiveAt is the instant of the email's action, the one bound on its
-	// ctx (ADR-104): the date its activity line shows.
-	EffectiveAt time.Time
-	// SkipReason is why a 'skipped' row was not sent: the final state its
-	// invoice reached while it waited (one of the SkipReason constants).
-	// Empty on every other row, and on rows skipped before migration 00187
-	// recorded it. Populated by ListByInvoice and ListByCustomer.
-	SkipReason string
-	// InvoiceID and CreditNoteID are the invoice and credit note the row's
-	// payload names, resolved by ListByCustomer's joins so the Sent emails
-	// card can link them; empty when the row names none or the credit note
-	// no longer exists.
-	InvoiceID    string
-	CreditNoteID string
 }
 
 // outbox row statuses.
@@ -623,7 +611,7 @@ func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 // invoice-relevant email types; password resets are excluded by their
 // email_type since they aren't invoice-scoped. The dunning_* types are
 // reminders sent before migration 00278, still listed as history.
-func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]OutboxRow, error) {
+func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]domain.CustomerEmail, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
@@ -631,9 +619,9 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, tenant_id, livemode, email_type, payload, status, attempts,
-		       next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at,
-		       effective_at, COALESCE(skip_reason,'')
+		SELECT id, email_type, payload, status, COALESCE(last_error,''),
+		       created_at, dispatched_at, effective_at, COALESCE(skip_reason,''),
+		       '', ''
 		FROM email_outbox
 		WHERE email_type IN ('invoice', 'payment_receipt', 'payment_failed',
 		                     'payment_setup_request', 'dunning_warning',
@@ -644,28 +632,7 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	var out []OutboxRow
-	for rows.Next() {
-		var r OutboxRow
-		var payload []byte
-		var dispatchedAt sql.NullTime
-		if err := rows.Scan(&r.ID, &r.TenantID, &r.Livemode, &r.EmailType, &payload, &r.Status,
-			&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.CreatedAt, &dispatchedAt,
-			&r.EffectiveAt, &r.SkipReason); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(payload, &r.Payload); err != nil {
-			return nil, fmt.Errorf("decode payload for %s: %w", r.ID, err)
-		}
-		if dispatchedAt.Valid {
-			t := dispatchedAt.Time
-			r.DispatchedAt = &t
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return scanCustomerEmails(rows)
 }
 
 // ListByCustomer returns email_outbox rows associated with the given
@@ -683,7 +650,7 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 // 30-day window is a deliberate operator-UX choice matching Stripe's
 // retention. Older audit history stays in the email_outbox table for
 // log inspection but doesn't bloat the customer page.
-func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID string) ([]OutboxRow, error) {
+func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.CustomerEmail, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return nil, err
@@ -691,10 +658,8 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT eo.id, eo.tenant_id, eo.livemode, eo.email_type, eo.payload, eo.status,
-		       eo.attempts, eo.next_attempt_at, COALESCE(eo.last_error,''),
-		       eo.created_at, eo.dispatched_at,
-		       eo.effective_at, COALESCE(eo.skip_reason,''),
+		SELECT eo.id, eo.email_type, eo.payload, eo.status, COALESCE(eo.last_error,''),
+		       eo.created_at, eo.dispatched_at, eo.effective_at, COALESCE(eo.skip_reason,''),
 		       i.id, COALESCE(cn.id,'')
 		FROM email_outbox eo
 		JOIN invoices i
@@ -714,29 +679,58 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	return scanCustomerEmails(rows)
+}
 
-	var out []OutboxRow
+// scanCustomerEmails reads the rows of the two lists above, which select the
+// same columns, and closes them.
+func scanCustomerEmails(rows *sql.Rows) ([]domain.CustomerEmail, error) {
+	defer func() { _ = rows.Close() }()
+	var out []domain.CustomerEmail
 	for rows.Next() {
-		var r OutboxRow
+		var e domain.CustomerEmail
 		var payload []byte
-		var dispatchedAt sql.NullTime
-		if err := rows.Scan(&r.ID, &r.TenantID, &r.Livemode, &r.EmailType, &payload, &r.Status,
-			&r.Attempts, &r.NextAttemptAt, &r.LastError, &r.CreatedAt, &dispatchedAt,
-			&r.EffectiveAt, &r.SkipReason,
-			&r.InvoiceID, &r.CreditNoteID); err != nil {
+		if err := rows.Scan(&e.ID, &e.EmailType, &payload, &e.Status, &e.LastError,
+			&e.CreatedAt, &e.DispatchedAt, &e.EffectiveAt, &e.SkipReason,
+			&e.InvoiceID, &e.CreditNoteID); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(payload, &r.Payload); err != nil {
-			return nil, fmt.Errorf("decode payload for %s: %w", r.ID, err)
+		var fields map[string]any
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			return nil, fmt.Errorf("decode payload for %s: %w", e.ID, err)
 		}
-		if dispatchedAt.Valid {
-			t := dispatchedAt.Time
-			r.DispatchedAt = &t
-		}
-		out = append(out, r)
+		e.To, _ = fields["to"].(string)
+		e.Trigger, _ = fields["trigger"].(string)
+		e.InvoiceNumber, _ = fields["invoice_number"].(string)
+		e.CreditNoteNumber, _ = fields["credit_note_number"].(string)
+		e.SendFailure = sendFailure(e.Status, e.LastError)
+		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// suppressedBefore00275 is the text of the error that refused a bounced or
+// complained address until migration 00275 removed bounce tracking. Rows that
+// failed with it before the upgrade keep their line.
+const suppressedBefore00275 = "email: recipient suppressed (bounced or complained)"
+
+// sendFailure names a failed row's stored error in one of the kinds an
+// activity line can show (activity.SendFailure*), or returns "" when none
+// fits. The stored text holds the message of the package error that caused
+// the failure, so finding that message is an exact match.
+func sendFailure(status, lastError string) string {
+	if status != "failed" || lastError == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(lastError, ErrSMTPNotConfigured.Error()):
+		return activity.SendFailureSMTPNotConfigured
+	case strings.Contains(lastError, suppressedBefore00275):
+		return activity.SendFailureRecipientSuppressed
+	case strings.Contains(lastError, ErrInvalidRecipient.Error()):
+		return activity.SendFailureInvalidRecipient
+	}
+	return ""
 }
 
 // FailedCount returns rows currently in the DLQ — used for alerting. Growth

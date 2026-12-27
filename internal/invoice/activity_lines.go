@@ -285,22 +285,18 @@ func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure s
 	return l
 }
 
-// email is the row as the shared email vocabulary reads it.
-func (evt EmailEventRow) email() activity.Email {
-	return activity.Email{
-		Type: evt.EmailType, Status: evt.Status,
-		SendFailure: evt.SendFailure, SkipReason: evt.SkipReason, Trigger: evt.Trigger, To: evt.To,
-	}
-}
-
 // emailLine is I-9 to I-13: the email's name and its outcome word, in the
 // words every surface uses (activity.EmailLine). cn is the credit note a
 // credit-note email names, as a link part, or nil.
-func emailLine(evt EmailEventRow, cn *activity.Part) (activity.Line, bool) {
-	if cn != nil {
-		return activity.EmailLine(evt.email(), activity.Segment{*cn})
+func emailLine(evt domain.CustomerEmail, cn *activity.Part) (activity.Line, bool) {
+	e := activity.Email{
+		Type: evt.EmailType, Status: evt.Status,
+		SendFailure: evt.SendFailure, SkipReason: evt.SkipReason, Trigger: evt.Trigger, To: evt.To,
 	}
-	return activity.EmailLine(evt.email())
+	if cn != nil {
+		return activity.EmailLine(e, activity.Segment{*cn})
+	}
+	return activity.EmailLine(e)
 }
 
 // humanizeCode turns a provider's snake_case code into plain words:

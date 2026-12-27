@@ -24,14 +24,14 @@ type stripeCustomerEnsurer interface {
 	EnsureStripeCustomer(ctx context.Context, tenantID, customerID string) (string, error)
 }
 
-// PaymentPage implements hostedinvoice.CheckoutSessionCreator
-// over *StripeClients. The caller is a public, unauthenticated
-// request. Livemode comes from the request ctx, where
-// hostedinvoice.resolveInvoice pinned it from the GetByPublicToken row. The
-// adapter picks the matching Stripe key and builds a Checkout Session in
-// payment mode, with one line item that holds the whole total. Hardcount
-// computes the tax, so Stripe's automatic_tax is off on purpose: the
-// UnitAmount already includes the tax from the invoice row.
+// PaymentPage opens the Stripe page a customer pays an invoice on: a Checkout
+// Session in payment mode, with one line item that holds the whole total.
+// Hardcount computes the tax, so Stripe's automatic_tax is off on purpose:
+// the amount already includes the invoice's tax.
+//
+// It implements hostedinvoice.CheckoutSessionCreator. The caller is a public,
+// unauthenticated request, whose mode hostedinvoice.resolveInvoice set on the
+// ctx from the invoice's own row.
 //
 // The metadata carries the invoice's id, by which the payment-intent webhook
 // finds the invoice and settles it (Stripe.SettleSucceeded), and
@@ -70,7 +70,7 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 	}
 	if a.sessions == nil {
 		// Fail loudly. Creating a session without the claim ledger allows
-		// the double charge this adapter exists to prevent (ADR-068).
+		// the double charge this type exists to prevent (ADR-068).
 		return "", fmt.Errorf("hosted invoice: checkout session store not wired")
 	}
 	// Livemode comes from ctx, where resolveInvoice pinned it from the
@@ -317,7 +317,7 @@ func (a *PaymentPage) mintForClaim(
 		}
 		// Below Stripe's minimum charge: the page says so (409
 		// amount_below_minimum). Nothing is recorded, as no charge was made.
-		if bm := BelowMinimumOf(err); bm != nil {
+		if bm := belowMinimumOf(err); bm != nil {
 			return "", bm
 		}
 		return "", fmt.Errorf("checkout session: %w", err)

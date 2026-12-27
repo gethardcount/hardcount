@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 )
 
@@ -81,13 +82,13 @@ func TestSentEmailLinesGolden(t *testing.T) {
 	types, _, skipReasons := outboxAllowlists(t)
 	created := time.Date(2026, 10, 19, 10, 0, 0, 0, time.UTC)
 	dispatched := created.Add(2 * time.Minute)
-	base := SentEmailOutboxRow{
-		ID: "hc_emob_1", Recipient: "billing@acme.test", Status: "dispatched",
+	base := domain.CustomerEmail{
+		ID: "hc_emob_1", To: "billing@acme.test", Status: "dispatched",
 		CreatedAt: created, DispatchedAt: &dispatched, EffectiveAt: created, InvoiceNumber: "HC-000123", InvoiceID: "hc_inv_1",
 	}
 
 	var cases []sentEmailGoldenCase
-	add := func(name string, row SentEmailOutboxRow) {
+	add := func(name string, row domain.CustomerEmail) {
 		l, ok := sentEmailLine(row)
 		if !ok {
 			t.Fatalf("%s: no line", name)
@@ -201,7 +202,7 @@ func TestSentEmailLines_NoFallback(t *testing.T) {
 		t.Errorf("the Sent emails list shows %v, the invoice timeline %v; one email vocabulary means one list", customer, invoice)
 	}
 	for _, sr := range skipReasons {
-		r := SentEmailOutboxRow{EmailType: "payment_failed", Status: "skipped", SkipReason: sr}
+		r := domain.CustomerEmail{EmailType: "payment_failed", Status: "skipped", SkipReason: sr}
 		l, _ := sentEmailLine(r)
 		if strings.Contains(activity.MetaText(l), "already closed") {
 			t.Errorf("skip reason %q reads as the generic %q", sr, activity.MetaText(l))

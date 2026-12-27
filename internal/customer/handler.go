@@ -60,45 +60,9 @@ type SentEmailRow struct {
 }
 
 // SentEmailsLister returns email_outbox rows for a customer (30-day
-// window, newest first). Implemented at the router layer via an
-// adapter over *email.OutboxStore so the customer package doesn't
-// import email (the package-boundary rule, docs/architecture.md "Design rules").
+// window, newest first). *email.OutboxStore is the real one.
 type SentEmailsLister interface {
-	ListByCustomer(ctx context.Context, tenantID, customerID string) ([]SentEmailOutboxRow, error)
-}
-
-// SentEmailOutboxRow is the cross-package shape this handler reads.
-// Mirrors the customer-relevant fields of email.OutboxRow; the router
-// adapter translates one to the other.
-type SentEmailOutboxRow struct {
-	ID           string
-	EmailType    string
-	Recipient    string // resolved from payload->>'to'
-	Status       string
-	LastError    string
-	CreatedAt    time.Time
-	DispatchedAt *time.Time
-	// InvoiceNumber is resolved from payload: non-empty for every
-	// invoice-scoped email type except a top-up's offer, which is sent
-	// before the top-up has a number and names it by id.
-	InvoiceNumber string
-	// InvoiceID is the invoice the row names, for the line's link.
-	InvoiceID string
-	// CreditNoteNumber is the credit note a credit-note email sent (payload
-	// credit_note_number), and CreditNoteID its id while it exists.
-	CreditNoteNumber string
-	CreditNoteID     string
-	// Trigger is why a payment setup email was sent (payload trigger).
-	Trigger string
-	// SendFailure is a failed row's error classified into one the line
-	// names in plain words (activity.SendFailure*), or empty.
-	SendFailure string
-	// SkipReason is the state the invoice reached that made Hardcount skip a
-	// queued email, or empty.
-	SkipReason string
-	// EffectiveAt is the line's date: the instant of the email's action
-	// (ADR-104).
-	EffectiveAt time.Time
+	ListByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.CustomerEmail, error)
 }
 
 func NewHandler(svc *Service) *Handler {
@@ -477,7 +441,7 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 		view := SentEmailRow{
 			ID:            row.ID,
 			EmailType:     row.EmailType,
-			Recipient:     row.Recipient,
+			Recipient:     row.To,
 			Status:        row.Status,
 			InvoiceNumber: row.InvoiceNumber,
 			LastError:     row.LastError,
@@ -504,10 +468,10 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 // words every surface uses (activity.EmailLine), naming the invoice the
 // email was about and, for a credit-note email, its credit note. ok is
 // false for an email type no surface shows.
-func sentEmailLine(row SentEmailOutboxRow) (activity.Line, bool) {
+func sentEmailLine(row domain.CustomerEmail) (activity.Line, bool) {
 	e := activity.Email{
 		Type: row.EmailType, Status: row.Status,
-		SendFailure: row.SendFailure, SkipReason: row.SkipReason, Trigger: row.Trigger, To: row.Recipient,
+		SendFailure: row.SendFailure, SkipReason: row.SkipReason, Trigger: row.Trigger, To: row.To,
 	}
 	var about []activity.Segment
 	switch {

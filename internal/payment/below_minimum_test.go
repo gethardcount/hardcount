@@ -107,12 +107,12 @@ func TestChargeInvoice_BelowMinimum_IsARefusedCharge(t *testing.T) {
 	}
 }
 
-// The hosted page's Checkout Session refusal (api/adapters.go) is read the
+// The hosted page's Checkout Session refusal (PaymentPage) is read the
 // same way, and IsDefiniteRefusal separates a refusal that made nothing
 // from an answer that may hide a session.
 func TestBelowMinimumOf_AndIsDefiniteRefusal(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
-	// The raw stripe-go error, as api/adapters.go gets it from the create.
+	// The raw stripe-go error, as PaymentPage gets it from the create.
 	refusal := func(status int, body string) error {
 		t.Helper()
 		withCannedStripe(t, status, body)
@@ -124,13 +124,13 @@ func TestBelowMinimumOf_AndIsDefiniteRefusal(t *testing.T) {
 		return rawErr
 	}
 	tooSmall := refusal(http.StatusBadRequest, stripeAmountTooSmall)
-	if bm := BelowMinimumOf(tooSmall); bm == nil || !strings.Contains(bm.Message, "at least $0.50") {
-		t.Errorf("BelowMinimumOf(amount_too_small) = %v, want Stripe's sentence", bm)
+	if bm := belowMinimumOf(tooSmall); bm == nil || !strings.Contains(bm.Message, "at least $0.50") {
+		t.Errorf("belowMinimumOf(amount_too_small) = %v, want Stripe's sentence", bm)
 	}
 	if !IsDefiniteRefusal(tooSmall) {
 		t.Error("a 400 amount_too_small made nothing; it is a definite refusal")
 	}
-	if BelowMinimumOf(refusal(http.StatusBadRequest, stripeBadParam)) != nil {
+	if belowMinimumOf(refusal(http.StatusBadRequest, stripeBadParam)) != nil {
 		t.Error("another 400 read as below-minimum")
 	}
 	for _, tc := range []struct {

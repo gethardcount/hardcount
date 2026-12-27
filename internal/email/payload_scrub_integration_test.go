@@ -126,8 +126,8 @@ func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 			continue
 		}
 		found = true
-		if to, _ := r.Payload["to"].(string); to != "customer@example.com" {
-			t.Errorf("timeline recipient: got %q", to)
+		if r.To != "customer@example.com" {
+			t.Errorf("timeline recipient: got %q", r.To)
 		}
 	}
 	if !found {
