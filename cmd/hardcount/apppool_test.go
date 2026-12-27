@@ -36,7 +36,9 @@ func TestResolveAppURL_Matrix(t *testing.T) {
 		{"prod default password", "production", "postgres://hardcount_app:hardcount_app@db:5432/hardcount", "", false, "default/guessable password"},
 		{"prod password equals username", "production", "postgres://app:app@db:5432/hardcount", "", false, "default/guessable password"},
 		{"prod empty password (trust auth)", "production", "postgres://hardcount_app@db:5432/hardcount", "", false, "no password"},
-		{"prod unparseable", "production", "postgres://hardcount_app:pw@db:5432/hardcount\x7f??", "", false, "not a parseable"},
+		{"prod unparseable", "production", "postgres://hardcount_app:pw@db:5432/hardcount\x7f??", "", false, "percent-encoded"},
+		{"? in the password", "local", "postgres://hardcount_app:s3cret?pw@db:5432/hardcount", "", false, "percent-encoded"},
+		{"# in the password", "production", "postgres://hardcount_app:s3cret#pw@db:5432/hardcount", "", false, "percent-encoded"},
 		{"local unset derives", "local", "", "postgres://hardcount_app:hardcount_app@db:5432/hardcount?sslmode=disable", false, ""},
 		{"local explicit default password allowed", "local", "postgres://hardcount_app:hardcount_app@db:5432/hardcount", "postgres://hardcount_app:hardcount_app@db:5432/hardcount", false, ""},
 	}
@@ -46,6 +48,9 @@ func TestResolveAppURL_Matrix(t *testing.T) {
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				if strings.Contains(err.Error(), "s3cret") {
+					t.Fatalf("the error must name the setting only: %v", err)
 				}
 				return
 			}

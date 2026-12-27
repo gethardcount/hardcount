@@ -90,15 +90,15 @@ Set the key in `.env` (`openssl rand -hex 32`) and run `docker compose up -d` ag
 **`docker compose` refuses with `HARDCOUNT_APP_DB_PASSWORD is required`, or the API exits with `default/guessable password`.**
 Set `HARDCOUNT_APP_DB_PASSWORD` in `.env` to a random value (`openssl rand -hex 24`) and start the stack again. Compose builds `APP_DATABASE_URL` from it. On an existing data volume, also set the new password on the `hardcount_app` user, as in the `could not open the app database connection` entry below.
 
-**The API exits with `DATABASE_URL has an unencoded @` or `APP_DATABASE_URL has an unencoded @`.**
-Compose puts `POSTGRES_PASSWORD` into `DATABASE_URL`, and `HARDCOUNT_APP_DB_PASSWORD` into `APP_DATABASE_URL`, as written. An `@` in either password breaks the URL. Writing it as `%40` in `.env` does not help, because Postgres reads the same setting as the password itself. Instead:
+**The API exits with `has an unencoded / or @`, `cannot be read` or `must be a URL`, after `DATABASE_URL` or `APP_DATABASE_URL`.**
+Compose puts `POSTGRES_PASSWORD` into `DATABASE_URL`, and `HARDCOUNT_APP_DB_PASSWORD` into `APP_DATABASE_URL`, as written. Use only letters and digits in both: `@`, `/`, a space and most uses of `%` stop start-up, and so do `?` and `#` in `HARDCOUNT_APP_DB_PASSWORD`. Percent-encoding the password in `.env` does not help, because Postgres reads the same setting as the password itself. Instead:
 
 1. In `.env`, set the password behind the URL the error names to a new value from `openssl rand -hex 24`.
 2. Set the same password on its database user. Postgres reads these settings only when it creates its data, on an empty data volume. For `POSTGRES_PASSWORD`, run the commands in the next entry. For `HARDCOUNT_APP_DB_PASSWORD`, run the ones in the entry after it.
 3. Run `docker compose up -d`.
 
 **The API exits with `password authentication failed for user "hardcount"`.**
-The admin user's password differs from `POSTGRES_PASSWORD`. Postgres sets that password only on its very first start, on an empty data volume. On an existing volume, set it yourself, then run `docker compose up -d`:
+The admin user's password differs from `POSTGRES_PASSWORD`. If that setting holds a `%`, change it first, as in the entry above: the URL reads `%` and two hex digits as another character. Postgres sets that password only on its very first start, on an empty data volume. On an existing volume, set it yourself, then run `docker compose up -d`:
 
 ```bash
 set -a; . ./.env; set +a
@@ -110,7 +110,7 @@ echo "ALTER ROLE :\"role\" PASSWORD :'pw';" | docker compose exec -T postgres \
 The old password is not needed: inside the container, `psql` connects over a local socket, which the Postgres image trusts. The rest works as in the next entry.
 
 **The API exits with `could not open the app database connection`.**
-The `hardcount_app` user is missing, or its password differs from `HARDCOUNT_APP_DB_PASSWORD`. Postgres creates that user only on its very first start, on an empty data volume. On an existing volume, set the password yourself:
+The `hardcount_app` user is missing, or its password differs from `HARDCOUNT_APP_DB_PASSWORD`. If that setting holds a `%`, change it first, as in the entry above: the URL reads `%` and two hex digits as another character. Postgres creates that user only on its very first start, on an empty data volume. On an existing volume, set the password yourself:
 
 ```bash
 set -a; . ./.env; set +a

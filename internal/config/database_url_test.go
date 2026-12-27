@@ -100,88 +100,67 @@ func TestDatabaseURLForms(t *testing.T) {
 	}
 }
 
-// TestLoad_RefusesUnencodedAtInCredentials checks that start-up refuses a
-// database URL with an unencoded @ in its user name or password, and that
-// the error does not hold the password. The driver ends the password at the
-// first @, as psql does, so the rest of the password becomes the host name.
-// Opening that URL fails with a host-name lookup error that prints it, and
-// the server would log that error on every start.
-func TestLoad_RefusesUnencodedAtInCredentials(t *testing.T) {
-	const (
-		head = "S3cr"
-		tail = "tPartOfPassword"
-	)
-	badURL := "postgres://hardcount:" + head + "@" + tail + "@db.invalid:5432/hardcount?sslmode=disable"
-
-	// The reason for the refusal: the driver reads the password's tail as
-	// part of the host name.
-	parsed, err := pgx.ParseConfig(badURL)
-	if err != nil {
-		t.Fatalf("pgx.ParseConfig(%q) error = %v", badURL, err)
-	}
-	if want := tail + "@db.invalid"; parsed.Host != want || parsed.Password != head {
-		t.Fatalf("pgx.ParseConfig(%q): host %q, password %q; want host %q, password %q", badURL, parsed.Host, parsed.Password, want, head)
-	}
-
-	cases := []struct {
-		setting string
-		env     map[string]string
+// TestLoad_AddressErrorsNameTheSettingOnly starts up as the server does, on
+// database URLs whose password (pwone, then pwtwo) has special characters in
+// it. The error names the setting and holds no part of the URL's password.
+// Nothing listens on port 1.
+func TestLoad_AddressErrorsNameTheSettingOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, url string
+		want      string // in our error, after the setting's name
 	}{
-		{
-			setting: "DATABASE_URL",
-			env:     map[string]string{"DATABASE_URL": badURL},
-		},
-		{
-			setting: "APP_DATABASE_URL",
-			env: map[string]string{
-				"DATABASE_URL":     "postgres://hardcount:hardcount@db.invalid:5432/hardcount?sslmode=disable",
-				"APP_DATABASE_URL": strings.Replace(badURL, "//hardcount:", "//hardcount_app:", 1),
-			},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.setting, func(t *testing.T) {
-			for _, name := range []string{"APP_ENV", "DATABASE_URL", "APP_DATABASE_URL"} {
-				t.Setenv(name, tc.env[name])
-			}
-
-			// What the server does at start-up: load the settings, then open
-			// the pool for the URL under test.
-			cfg, err := Load()
-			if err == nil {
-				dbCfg := cfg.DB
-				if tc.setting == "APP_DATABASE_URL" {
-					dbCfg.URL = cfg.DB.AppURL
+		{"@ in the password", "postgres://u:pwone@pwtwo@127.0.0.1:1/db", "%40"},
+		{"@ and / in the password", "postgres://u:pwone@pw/pwtwo@127.0.0.1:1/db", "%40"},
+		{"/ and @ in the password", "postgres://u:pwone/pw@pwtwo@127.0.0.1:1/db", "%2F"},
+		{"/ after digits, read as the port", "postgres://u:12/pwtwo@127.0.0.1:1/db", "%2F"},
+		{"/ in the password", "postgres://u:pwone/pwtwo@127.0.0.1:1/db", "%2F"},
+		{"broken percent-encoding", "postgres://u:pwone%ZZpwtwo@127.0.0.1:1/db", "cannot be read"},
+		{"space in a keyword/value password", "host=127.0.0.1 port=1 user=u password=pwone pwtwo dbname=db", "cannot be read"},
+		{"port that is no number", "postgres://u:pwone@127.0.0.1:x/db", "cannot be read"},
+		// The driver reads these two passwords whole, so start-up goes on to
+		// connect.
+		{"? in the password", "postgres://u:pwone?pwtwo@127.0.0.1:1/db", ""},
+		{"# in the password", "postgres://u:pwone#pwtwo@127.0.0.1:1/db", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, setting := range []string{"DATABASE_URL", "APP_DATABASE_URL"} {
+				t.Setenv("APP_ENV", "local")
+				t.Setenv("DATABASE_URL", "postgres://hardcount:hardcount@127.0.0.1:1/hardcount")
+				t.Setenv("APP_DATABASE_URL", "")
+				t.Setenv(setting, tc.url)
+				cfg, err := Load()
+				if err == nil {
+					dbCfg := cfg.DB
+					if setting == "APP_DATABASE_URL" {
+						dbCfg.URL = cfg.DB.AppURL
+					}
+					_, err = OpenPostgres(dbCfg)
 				}
-				db, openErr := OpenPostgres(dbCfg)
-				if openErr == nil {
-					_ = db.Close() // the test fails below; a close error adds nothing
+				if err == nil {
+					t.Fatalf("%s: start-up error = nil, want one", setting)
 				}
-				err = openErr
-			}
-
-			if err == nil {
-				t.Fatal("start-up error = nil; want a refusal")
-			}
-			msg := err.Error()
-			if strings.Contains(msg, tail) || strings.Contains(msg, head) {
-				t.Fatalf("start-up error holds the password: %v", err)
-			}
-			if !strings.HasPrefix(msg, tc.setting+" ") || !strings.Contains(msg, "%40") {
-				t.Fatalf("start-up error = %v; want it to name %s and say to encode @ as %%40", err, tc.setting)
+				msg := err.Error()
+				if strings.Contains(msg, "pwone") || strings.Contains(msg, "pwtwo") {
+					t.Errorf("%s: the start-up error must name the setting only: %s", setting, msg)
+				}
+				if tc.want != "" && (!strings.HasPrefix(msg, setting+" ") || !strings.Contains(msg, tc.want)) {
+					t.Errorf("start-up error = %s; want it to name %s and say %q", msg, setting, tc.want)
+				}
 			}
 		})
 	}
 }
 
 // TestCheckDatabaseURL covers the URL shapes CheckDatabaseURL tells apart.
-// It refuses exactly the URLs in which the driver reads an @ as part of the
-// host or port: each row also checks the driver's own reading.
+// It refuses exactly the URLs the driver cannot read, or in which it reads an
+// @ as part of the host or the database name: each row also checks the
+// driver's own reading.
 func TestCheckDatabaseURL(t *testing.T) {
 	cases := []struct {
-		name    string
-		url     string
-		refused bool
+		name     string
+		url      string
+		database string // set when its name holds an @
+		refused  bool
 	}{
 		{name: "plain password", url: "postgres://u:secret@db-host:5432/db?sslmode=require"},
 		{name: "percent-encoded @", url: "postgres://u:p%40ss@db-host:5432/db"},
@@ -195,6 +174,11 @@ func TestCheckDatabaseURL(t *testing.T) {
 		{name: "unencoded @ in the user name", url: "postgres://u@server:p@db-host:5432/db", refused: true},
 		{name: "unencoded @ and : in the password", url: "postgres://u:p@ss:x@db-host:5432/db", refused: true},
 		{name: "unencoded ? and @ in the password", url: "postgres://u:p?x@ss@db-host/db", refused: true},
+		{name: "unencoded / in the password", url: "postgres://u:12/ss@db-host:5432/db", refused: true},
+		{name: "unencoded @ in the database name", url: "postgres://u:p@db-host/d@b", refused: true},
+		{name: "percent-encoded @ in the database name", url: "postgres://u:p@db-host/d%40b", database: "d@b"},
+		{name: "socket, with everything in parameters", url: "postgres://?host=/tmp&user=u&password=a@b"},
+		{name: "@ in a parameter of a URL with no user name", url: "postgres://db-host:5432/db?password=p@ss"},
 		{name: "unencoded @ in a URL without a path", url: "postgres://u:p@ss@db-host?sslmode=require", refused: true},
 	}
 	for _, tc := range cases {
@@ -203,15 +187,11 @@ func TestCheckDatabaseURL(t *testing.T) {
 			if refused := err != nil; refused != tc.refused {
 				t.Fatalf("CheckDatabaseURL(%q) error = %v; want refused = %v", tc.url, err, tc.refused)
 			}
-			// The driver puts the @ into the host, or into a port it then
-			// cannot parse.
-			host := ""
 			parsed, perr := pgx.ParseConfig(tc.url)
-			if perr == nil {
-				host = parsed.Host
-			}
-			if misread := perr != nil || strings.Contains(host, "@"); misread != tc.refused {
-				t.Fatalf("pgx.ParseConfig(%q) error = %v, host %q; want a misread = %v", tc.url, perr, host, tc.refused)
+			misread := perr != nil || strings.Contains(parsed.Host, "@") ||
+				strings.Contains(parsed.Database, "@") && parsed.Database != tc.database
+			if misread != tc.refused {
+				t.Fatalf("pgx.ParseConfig(%q) error = %v; want a misread = %v", tc.url, perr, tc.refused)
 			}
 		})
 	}

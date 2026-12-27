@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -290,37 +291,42 @@ func loadDatabaseURL() (string, error) {
 	return dbURL, nil
 }
 
-// CheckDatabaseURL refuses a database URL with an unencoded @ in its user
-// name or password. The driver reads such a URL the way psql does: the
-// password ends at the first @, and the rest of it becomes the host name.
-// The connection then fails with a host-name lookup error that prints that
-// part of the password, and the server would log it on every start. The
-// error names the setting and never holds the URL. A keyword/value string
-// (host=... password=...) has no URL syntax, so it passes as is.
+// CheckDatabaseURL refuses a database URL the driver cannot read, or would
+// read wrongly because of an unencoded / or @ in the user name or password.
+// Every program calls it before it connects. The error names the setting only,
+// because the URL holds the password.
 func CheckDatabaseURL(setting, dbURL string) error {
+	if dbURL == "" {
+		return nil
+	}
+	if misplacedAt(dbURL) {
+		return fmt.Errorf("%s has an unencoded / or @ in its user name, password or database name. Percent-encode each / there as %%2F and each @ as %%40, or the database driver reads the wrong host or database name. On Docker Compose, set a new password instead: see deploy/compose/README.md", setting)
+	}
+	if _, err := pgx.ParseConfig(dbURL); err != nil {
+		return fmt.Errorf("%s cannot be read. Write it as postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require, with special characters in the user name and password percent-encoded, and check the port, sslmode and any certificate or service file it names. On Docker Compose, set a new password instead: see deploy/compose/README.md", setting)
+	}
+	return nil
+}
+
+// misplacedAt reports whether the host or the database name of dbURL, as the
+// driver reads them, holds an @. The driver reads as psql does: the user name
+// and password end at the first @ before any /, the host and port at the next
+// / or ?, and the database name at the next ?. An unencoded @ left there
+// usually comes from the password, so that host or database is not the one
+// meant. A keyword/value string (host=... password=...) has no URL syntax.
+func misplacedAt(dbURL string) bool {
 	rest, ok := strings.CutPrefix(dbURL, "postgres://")
 	if !ok {
 		rest, ok = strings.CutPrefix(dbURL, "postgresql://")
 	}
 	if !ok {
-		return nil
+		return false
 	}
-	// Like the driver, take the user name and password up to the first @
-	// before any /, and the host and port after it up to a / or ?. A host
-	// or port never holds an @, so one there comes from the user name or
-	// password.
-	at := strings.IndexAny(rest, "@/")
-	if at < 0 || rest[at] != '@' {
-		return nil
+	if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
+		rest = rest[i+1:]
 	}
-	hostPort := rest[at+1:]
-	if end := strings.IndexAny(hostPort, "/?"); end >= 0 {
-		hostPort = hostPort[:end]
-	}
-	if strings.Contains(hostPort, "@") {
-		return fmt.Errorf("%s has an unencoded @ in its user name or password. Percent-encode each @ there as %%40: the database driver would read the rest of the password as the host name", setting)
-	}
-	return nil
+	beforeQuery, _, _ := strings.Cut(rest, "?")
+	return strings.Contains(beforeQuery, "@")
 }
 
 func envOr(key, fallback string) string {

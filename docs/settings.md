@@ -32,7 +32,7 @@ Hardcount uses two database users. The admin user runs migrations; the limited u
 
 Each pool keeps up to 5 idle connections, for 2 minutes, and replaces a connection after 5 minutes. A request's queries stop when the request's time limit ends, 30 seconds for most routes, and the steps after a saved change within 5 minutes more. For a limit on every query, see [Timeouts on the limited user](ops/postgres-requirements.md#timeouts-on-the-limited-user).
 
-Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In the user name and password, percent-encode each special character, such as `@` as `%40` and `/` as `%2F`. When the user name or password holds an unencoded `@`, Hardcount refuses to start, and the error names the setting. When a parameter such as `sslmode` appears twice, the last value counts.
+Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In the user name and password, percent-encode each special character, such as `@` as `%40` and `/` as `%2F`. Hardcount refuses to start when it cannot read an address, or when an unencoded `@` or `/` would change its host or database name. `APP_DATABASE_URL` must also be a URL with a user name, and a `?` or `#` in its password must be encoded. The error names the setting only, because the address holds the password. When a parameter such as `sslmode` appears twice, the last value counts.
 
 ## Server and network
 

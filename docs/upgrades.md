@@ -249,6 +249,12 @@ These matter only if your code uses them.
 | `request_payload_sha256` in `GET /v1/webhook_events/{id}/deliveries` | Nothing: a resend always sends the same data |
 | `order` on `GET /v1/audit-log` | Leave it out: it now answers `422`. The list is newest first, as before |
 
+### An `@` in the database name
+
+If the name of your database holds an `@`, write it as `%40` in `DATABASE_URL`
+and `APP_DATABASE_URL`: `postgres://USER:PASSWORD@HOST:5432/my%40db`. Written
+as `@`, it now stops start-up.
+
 ### Updating a plan from its price list
 
 These matter only if your code calls these routes or reads their audit rows.

@@ -93,6 +93,7 @@ original text.
 
 ### Fixed
 
+- **A database address the driver cannot read is refused, and the error names the setting only.** This covers `DATABASE_URL` and `APP_DATABASE_URL`. An `@` in the database name must now be written `%40` ([upgrade notes](docs/upgrades.md#an--in-the-database-name)). The restore drill's log line names the host, port and database. ([#2247](https://github.com/gethardcount/hardcount/pull/2247))
 - **A backlog of emails or webhooks now goes out in small batches.** A server could take the whole queue at once, so a crash or a slow mail server delayed all of it by about six minutes. A large backlog of emails can now take longer to clear: Hardcount sends [20 to 30 a minute](docs/ops/email-setup.md). ([#2243](https://github.com/gethardcount/hardcount/pull/2243))
 - **A newer `quickstart.sh` no longer says it starts the new version while the old one keeps running.** It names the version your `.env` runs, and where the upgrade steps are: [Upgrade a quick start](docs/upgrades.md#upgrade-a-quick-start). ([#2244](https://github.com/gethardcount/hardcount/pull/2244))
 - **A refused Stripe call no longer writes the customer's email, name, phone or card's last 4 digits to the logs.** A rate-limited charge could also save them in the invoice's payment attempts. Logs now have Stripe's message, code and request ID. Logs you already keep may hold the old text. ([#2238](https://github.com/gethardcount/hardcount/pull/2238))
