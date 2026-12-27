@@ -22,7 +22,6 @@ type server struct {
 	cipher *cipher
 	file   *os.File
 	hook   func()
-	count  int
 }
 
 type inner struct{ log io.Writer }
@@ -31,6 +30,7 @@ func TestMust(t *testing.T) {
 	whole := func() *server {
 		s := &server{engine: &engine{log: os.Stdout}, reader: os.Stdin, inner: inner{log: os.Stdout}}
 		s.engine.server = s
+		s.cipher, s.file, s.hook = nil, nil, nil // an optional part, and two that are not parts
 		return s
 	}
 	for _, c := range []struct {
