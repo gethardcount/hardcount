@@ -271,3 +271,24 @@ func TestWebhookOutbox_StaleDLQMarkDoesNotFailTheNewClaim(t *testing.T) {
 		t.Errorf("dead letters counted for a row that was dispatched: %v, want 0", got)
 	}
 }
+
+// One claim takes no more rows than its limit, whatever plan Postgres picks.
+// OpenRescanPlanDB forces the plan that took too many.
+func TestOutbox_ProcessBatch_ClaimsNoMoreThanItsLimit(t *testing.T) {
+	f := newClaimFence(t, "Webhook Claim Limit")
+	for range 12 {
+		f.enqueue(t, 0)
+	}
+	outbox := NewOutboxStore(testutil.OpenRescanPlanDB(t))
+	n, err := outbox.ProcessBatch(f.ctx, 5, func(context.Context, OutboxRow) error { return nil })
+	if err != nil {
+		t.Fatalf("process batch: %v", err)
+	}
+	var claimed int
+	if err := f.admin.QueryRowContext(f.ctx, `SELECT count(*) FROM webhook_outbox WHERE attempts = 1`).Scan(&claimed); err != nil {
+		t.Fatal(err)
+	}
+	if n != 5 || claimed != 5 {
+		t.Errorf("processed %d and claimed %d of 12 due events; want 5 and 5", n, claimed)
+	}
+}

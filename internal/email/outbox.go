@@ -372,6 +372,10 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 // claimBatch is phase 1: one short tx that selects due rows with
 // FOR UPDATE SKIP LOCKED and, in the same statement, bumps attempts and
 // leases them via next_attempt_at.
+//
+// MATERIALIZED makes Postgres run the SELECT once. Without it, Postgres may
+// run it again for each row it looks at, and each run skips the rows already
+// locked and takes limit more: one claim of 5 took 154 emails.
 func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -380,16 +384,17 @@ func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, e
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		UPDATE email_outbox
-		SET attempts = attempts + 1,
-		    next_attempt_at = now() + make_interval(secs => $1)
-		WHERE id IN (
+		WITH due AS MATERIALIZED (
 			SELECT id FROM email_outbox
 			WHERE status = 'pending' AND next_attempt_at <= now()
 			ORDER BY next_attempt_at
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
+		UPDATE email_outbox
+		SET attempts = attempts + 1,
+		    next_attempt_at = now() + make_interval(secs => $1)
+		WHERE id IN (SELECT id FROM due)
 		RETURNING id, tenant_id, livemode, email_type, payload, status, attempts,
 		          next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at
 	`, int(ClaimLease(limit).Seconds()), limit)

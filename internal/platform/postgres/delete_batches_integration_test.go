@@ -8,8 +8,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// A delete in batches keeps what it deleted when its context ends, and leaves a
-// row another transaction holds for the next call.
+// A delete in batches keeps what it deleted when its context ends, leaves a row
+// another transaction holds for the next call, and keeps each batch to its size.
 func TestDeleteInBatches(t *testing.T) {
 	db, admin := testutil.SetupTestDB(t), testutil.AdminPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -44,6 +44,12 @@ func TestDeleteInBatches(t *testing.T) {
 		t.Errorf("deleted %d, %v, %d left; want 6 and the held row", n, err, left())
 	}
 	_ = held.Rollback()
+
+	// One batch takes no more rows than its size, in the plan that took too many.
+	seed()
+	if n, err := testutil.OpenRescanPlanDB(t).DeleteOneBatchOf(ctx, 2, "login_throttle", `subject LIKE $1`, "ba7c%"); err != nil || n != 2 || left() != 5 {
+		t.Errorf("one batch of 2 deleted %d, %v, %d left; want 2 and 5 left", n, err, left())
+	}
 
 	seed()
 	short, stop := context.WithTimeout(ctx, 600*time.Millisecond)

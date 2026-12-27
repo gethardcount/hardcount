@@ -803,10 +803,10 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 	}
 	defer postgres.Rollback(tx)
 
+	// MATERIALIZED keeps the claim to limit: see claimBatch in
+	// internal/email/outbox.go.
 	rows, err := tx.QueryContext(ctx, `
-		UPDATE webhook_deliveries
-		SET next_retry_at = NOW() + make_interval(secs => $1)
-		WHERE id IN (
+		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
 			-- next_retry_at IS NULL covers a freshly-created 'pending' row whose
 			-- first-attempt goroutine died before writing an outcome (NULL <= NOW()
@@ -817,6 +817,9 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
+		UPDATE webhook_deliveries
+		SET next_retry_at = NOW() + make_interval(secs => $1)
+		WHERE id IN (SELECT id FROM due)
 		RETURNING id, tenant_id, livemode, webhook_endpoint_id, webhook_event_id, status,
 			COALESCE(http_status_code, 0), COALESCE(response_body,''), COALESCE(error_message,''),
 			attempt_count, next_retry_at, created_at, completed_at

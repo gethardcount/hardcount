@@ -167,6 +167,8 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	// and lost ALL marks if a late row pushed past the tick deadline.
 	// The attempts bump at claim is the single increment site — a
 	// claim-then-crash row still advances toward DLQ.
+	// MATERIALIZED keeps the claim to limit: see claimBatch in
+	// internal/email/outbox.go.
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return 0, fmt.Errorf("outbox: begin claim tx: %w", err)
@@ -174,16 +176,17 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		UPDATE webhook_outbox
-		SET attempts = attempts + 1,
-		    next_attempt_at = now() + make_interval(secs => $1)
-		WHERE id IN (
+		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_outbox
 			WHERE status = 'pending' AND next_attempt_at <= now()
 			ORDER BY next_attempt_at
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
+		UPDATE webhook_outbox
+		SET attempts = attempts + 1,
+		    next_attempt_at = now() + make_interval(secs => $1)
+		WHERE id IN (SELECT id FROM due)
 		RETURNING id, tenant_id, livemode, event_type, payload, status, attempts,
 		          next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at
 	`, int(outboxClaimLease(limit).Seconds()), limit)
