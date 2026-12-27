@@ -103,7 +103,7 @@ func (f *reversalFixture) issue(num string, inv domain.Invoice, totalCents int64
 		SubtotalCents: totalCents, TotalCents: totalCents,
 		Currency: "USD", RefundStatus: domain.RefundNone,
 	})
-	won, err := creditnote.TransitionForTest(f.ctx, f.notes, f.tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued)
+	won, err := creditnote.IssueDraftForTest(f.ctx, f.notes, f.tenantID, cn.ID)
 	if err != nil || !won {
 		f.t.Fatalf("issue %s: won=%v err=%v", num, won, err)
 	}

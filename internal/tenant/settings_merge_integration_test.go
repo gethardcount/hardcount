@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 func settingsRequest(t *testing.T, tenantID, body string) (*httptest.ResponseRecorder, *http.Request) {
@@ -37,7 +38,7 @@ func TestSettingsUpsert_MergePatch(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Settings Merge")
 	store := NewSettingsStore(db)
-	h := NewSettingsHandler(store)
+	h := testparts.Fill(NewSettingsHandler(store))
 
 	// Seed a fully-configured tenant on top of the defaults.
 	if _, err := store.Update(ctx, tenantID, func(seed *domain.TenantSettings) error {
@@ -153,7 +154,7 @@ func TestSettingsUpsert_ValidationRejects(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Settings Validation")
 	store := NewSettingsStore(db)
-	h := NewSettingsHandler(store)
+	h := testparts.Fill(NewSettingsHandler(store))
 
 	for name, body := range map[string]string{
 		"invalid timezone":       `{"timezone":"Mars/Olympus_Mons"}`,

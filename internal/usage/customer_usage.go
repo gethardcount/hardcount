@@ -182,9 +182,6 @@ func (s *CustomerUsageService) Get(ctx context.Context, tenantID, customerID str
 	if customerID == "" {
 		return CustomerUsageResult{}, errs.Required("customer_id")
 	}
-	if s.rater == nil {
-		return CustomerUsageResult{}, fmt.Errorf("customer usage: rater not wired")
-	}
 	if _, err := s.customers.Get(ctx, tenantID, customerID); err != nil {
 		return CustomerUsageResult{}, err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -51,7 +52,7 @@ func newCustomerUsageFixture(t *testing.T, name string) *customerUsageFixture {
 	return &customerUsageFixture{
 		db:          db,
 		tenantID:    tenantID,
-		customerSvc: customer.NewService(customerStore),
+		customerSvc: testparts.Fill(customer.NewService(customerStore)),
 		pricingSvc:  pricingSvc,
 		subStore:    subStore,
 		usageSvc:    usageSvc,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // fakeSubChecker satisfies SubscriptionChecker with canned answers.
@@ -42,7 +43,7 @@ func (f *fakePlanEnder) PrepareEndPlan(context.Context, string, string) (func(*s
 
 func newArchiveTestSvc(t *testing.T, checker SubscriptionChecker, ender PlanEnder) (*Service, domain.Customer) {
 	t.Helper()
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	if checker != nil {
 		svc.SetSubscriptionChecker(checker)
 	}

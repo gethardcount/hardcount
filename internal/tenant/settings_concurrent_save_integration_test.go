@@ -11,6 +11,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // changeRecorder keeps each settings audit row: its field names in rows, and
@@ -65,7 +66,7 @@ func TestSettingsSave_ConcurrentSavesKeepEachOthersFields(t *testing.T) {
 			ctx := postgres.WithLivemode(context.Background(), false)
 			tenantID := testutil.CreateTestTenant(t, db, "Settings Race")
 			store := NewSettingsStore(db)
-			h := NewSettingsHandler(store)
+			h := testparts.Fill(NewSettingsHandler(store))
 
 			if tc.seeded {
 				rr, req := settingsRequest(t, tenantID, `{"tax_rate":8}`)

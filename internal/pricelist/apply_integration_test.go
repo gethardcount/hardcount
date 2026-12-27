@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // anthropicPlan makes a plan with the list's Anthropic prices.
@@ -141,7 +142,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		retired               = tokenKey{"claude-retired-1", "input"}
 	)
 	old := olderList(cur, []tokenKey{opusIn, opusOut, sonnetIn, haikuIn, haikuOut})
-	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs)
+	oldSvc := testparts.Fill(NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs))
 	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatalf("make a plan from the older list: %v", err)
@@ -163,7 +164,7 @@ func TestApplyUpdate_FromAnOlderList(t *testing.T) {
 		}
 	}
 
-	svc := NewService(f.db, f.store, current, f.pricingSvc, f.costs)
+	svc := testparts.Fill(NewService(f.db, f.store, current, f.pricingSvc, f.costs))
 	p, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +383,7 @@ func TestApplyUpdate_RefusesWhenThePreviewMoved(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			svc := NewService(f.db, f.store, registry, f.pricingSvc, &typingCostWriter{CostWriter: f.costs, typeCost: c.during})
+			svc := testparts.Fill(NewService(f.db, f.store, registry, f.pricingSvc, &typingCostWriter{CostWriter: f.costs, typeCost: c.during}))
 			if _, err := svc.ApplyUpdate(ctx, tenantID, planID, opts, false, p.Fingerprint); errs.Code(err) != CodePriceListChanged {
 				t.Fatalf("update: %v, want %s", err, CodePriceListChanged)
 			}
@@ -474,7 +475,7 @@ func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
 	}
 	cur, _ := current.Get("ai_models")
 	old := olderList(cur, []tokenKey{{"claude-opus-4.5", "input"}, {"claude-haiku-4.5", "output"}})
-	oldSvc := NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs)
+	oldSvc := testparts.Fill(NewService(f.db, f.store, &Registry{byKey: map[string]domain.PriceList{"ai_models": old}}, f.pricingSvc, f.costs))
 	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", anthropicPlan)
 	if err != nil {
 		t.Fatal(err)
@@ -498,7 +499,7 @@ func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := NewService(f.db, f.store, current, f.pricingSvc, f.costs)
+	svc := testparts.Fill(NewService(f.db, f.store, current, f.pricingSvc, f.costs))
 	p, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{})
 	if err != nil {
 		t.Fatal(err)

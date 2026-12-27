@@ -20,6 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -88,7 +89,7 @@ func modelA(meterID string) pricing.PriceInput {
 // over [f.cycleStart, f.cycleEnd).
 func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, planID string) (custID, subID string) {
 	t.Helper()
-	cust, err := customer.NewService(customer.NewPostgresStore(f.db)).Create(ctx, f.tenantID, customer.CreateInput{
+	cust, err := testparts.Fill(customer.NewService(customer.NewPostgresStore(f.db))).Create(ctx, f.tenantID, customer.CreateInput{
 		ExternalID: ext, DisplayName: ext, Email: ext + "@example.test",
 	})
 	if err != nil {

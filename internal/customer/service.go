@@ -131,9 +131,7 @@ func (s *Service) SetSubscriptionChecker(c SubscriptionChecker) {
 	s.subChecker = c
 }
 
-// SetPlanStarter wires the plan a create puts the customer on. Production
-// always wires it (api/wire.go). Unwired (narrow tests), a create makes no
-// plan, and one that names a plan is refused.
+// SetPlanStarter sets what puts a new customer on a plan. Create needs it.
 func (s *Service) SetPlanStarter(p PlanStarter) {
 	s.planStarter = p
 }
@@ -190,14 +188,9 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	}
 
 	input.PlanID = strings.TrimSpace(input.PlanID)
-	var startPlan func(tx *sql.Tx, customerID, planID string) (string, error)
-	switch {
-	case s.planStarter != nil:
-		if startPlan, err = s.planStarter.NewCustomerPlan(ctx, tenantID); err != nil {
-			return domain.Customer{}, err
-		}
-	case input.PlanID != "":
-		return domain.Customer{}, errors.New("customer create: no plan starter wired")
+	startPlan, err := s.planStarter.NewCustomerPlan(ctx, tenantID)
+	if err != nil {
+		return domain.Customer{}, err
 	}
 
 	// The customer, its audit row and its plan commit together: a create
@@ -216,9 +209,6 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 			if err := emitAudit(tx, out); err != nil {
 				return fmt.Errorf("audit emission: %w", err)
 			}
-		}
-		if startPlan == nil {
-			return nil
 		}
 		started, err := startPlan(tx, out.ID, input.PlanID)
 		planID = started

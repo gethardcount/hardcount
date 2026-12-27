@@ -111,12 +111,10 @@ func (h *Handler) createEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "webhook_endpoint", result.Endpoint.ID, result.Endpoint.URL, map[string]any{
-			"url":    result.Endpoint.URL,
-			"events": result.Endpoint.Events,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "webhook_endpoint", result.Endpoint.ID, result.Endpoint.URL, map[string]any{
+		"url":    result.Endpoint.URL,
+		"events": result.Endpoint.Events,
+	})
 
 	respond.JSON(w, r, http.StatusCreated, result)
 }
@@ -156,9 +154,7 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "webhook_endpoint", id, "", nil)
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "webhook_endpoint", id, "", nil)
 
 	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -184,11 +180,9 @@ func (h *Handler) updateEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_endpoint", id, "", map[string]any{
-			"url": ep.URL, "active": ep.Active, "events": ep.Events,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_endpoint", id, "", map[string]any{
+		"url": ep.URL, "active": ep.Active, "events": ep.Events,
+	})
 
 	respond.JSON(w, r, http.StatusOK, ep)
 }
@@ -212,9 +206,7 @@ func (h *Handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Record rotation without the secret value (security-critical).
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "webhook_endpoint", id, "", nil)
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "webhook_endpoint", id, "", nil)
 
 	respond.JSON(w, r, http.StatusOK, result)
 }
@@ -297,12 +289,10 @@ func (h *Handler) replayEventV2(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "replay webhook event v2", "error", err)
 		return
 	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_event", res.EventID, "", map[string]any{
-			"action":    "replayed",
-			"replay_of": res.ReplayOf,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_event", res.EventID, "", map[string]any{
+		"action":    "replayed",
+		"replay_of": res.ReplayOf,
+	})
 	respond.JSON(w, r, http.StatusOK, res)
 }
 
@@ -392,15 +382,13 @@ func (h *Handler) replayDelivery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_delivery", deliveryID, "", map[string]any{
-			"action":          "replayed_to_endpoint",
-			"endpoint_id":     endpointID,
-			"replay_event_id": res.EventID,
-			"new_delivery_id": res.DeliveryID,
-			"replay_of":       res.ReplayOf,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "webhook_delivery", deliveryID, "", map[string]any{
+		"action":          "replayed_to_endpoint",
+		"endpoint_id":     endpointID,
+		"replay_event_id": res.EventID,
+		"new_delivery_id": res.DeliveryID,
+		"replay_of":       res.ReplayOf,
+	})
 
 	respond.JSON(w, r, http.StatusOK, res)
 }

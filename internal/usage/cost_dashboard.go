@@ -234,18 +234,12 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	if err != nil {
 		return nil, fmt.Errorf("read credits: %w", err)
 	}
-	if a.live == nil {
-		return nil, fmt.Errorf("read live credit balance: reader not wired")
-	}
 	live, err := a.live.LiveCreditBalance(ctx, cust.TenantID, cust.ID)
 	if err != nil {
 		return nil, fmt.Errorf("read live credit balance: %w", err)
 	}
 	credits := mergeCredits(summary, live)
 
-	if a.purchases == nil {
-		return nil, fmt.Errorf("read the purchase offer: reader not wired")
-	}
 	// Offer nothing to an archived customer, whose purchase would be refused
 	// (customer.startPurchase). Offer nothing when the read fails either: the
 	// rest of the page does not depend on it, and the purchase checks again.

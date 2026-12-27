@@ -10,6 +10,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A plan made from list 1.0.0, the one v0.13.2 has (testdata), at a 30%
@@ -25,7 +26,7 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSvc := NewService(f.db, f.store, old, f.pricingSvc, f.costs)
+	oldSvc := testparts.Fill(NewService(f.db, f.store, old, f.pricingSvc, f.costs))
 	thirty := decimal.NewFromInt(30)
 	made, err := oldSvc.CreatePlan(ctx, tenantID, "ai_models", CreatePlanInput{Name: "AI API", Code: "ai_api_pro", MarkupPercent: &thirty, Providers: []string{"openai"}})
 	if err != nil {
@@ -37,7 +38,7 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(f.db, f.store, current, f.pricingSvc, f.costs)
+	svc := testparts.Fill(NewService(f.db, f.store, current, f.pricingSvc, f.costs))
 	p, err := svc.PreviewUpdate(ctx, tenantID, planID, UpdateOptions{})
 	if err != nil {
 		t.Fatal(err)

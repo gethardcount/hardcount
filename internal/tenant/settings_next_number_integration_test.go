@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // Sweep C10 (2026-10-21): the invoice-prefix preview always showed -000001,
@@ -22,7 +23,7 @@ func TestSettingsResponse_NextInvoiceSequencePerMode(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Settings Next Number")
 	store := NewSettingsStore(db)
-	h := NewSettingsHandler(store)
+	h := testparts.Fill(NewSettingsHandler(store))
 
 	testCtx := postgres.WithLivemode(context.Background(), false)
 	// allocate takes the next number on a transaction of its own, as an

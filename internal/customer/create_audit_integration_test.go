@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // landThenFailEmitter writes the REAL audit row on the caller's tx and then
@@ -83,7 +84,7 @@ func TestCustomerCreateAudit_SharedFate(t *testing.T) {
 	}
 
 	t.Run("create commits the customer and its audit row together", func(t *testing.T) {
-		svc := customer.NewService(store)
+		svc := testparts.Fill(customer.NewService(store))
 		svc.SetAuditLogger(logger)
 
 		created, err := svc.Create(ctx, tenantID, customer.CreateInput{
@@ -131,7 +132,7 @@ func TestCustomerCreateAudit_SharedFate(t *testing.T) {
 	})
 
 	t.Run("emailless create records email_set=false", func(t *testing.T) {
-		svc := customer.NewService(store)
+		svc := testparts.Fill(customer.NewService(store))
 		svc.SetAuditLogger(logger)
 
 		created, err := svc.Create(ctx, tenantID, customer.CreateInput{
@@ -150,7 +151,7 @@ func TestCustomerCreateAudit_SharedFate(t *testing.T) {
 	})
 
 	t.Run("failed create writes no audit row", func(t *testing.T) {
-		svc := customer.NewService(store)
+		svc := testparts.Fill(customer.NewService(store))
 		svc.SetAuditLogger(logger)
 
 		// Same external_id as the first sub-test → unique violation inside
@@ -177,7 +178,7 @@ func TestCustomerCreateAudit_SharedFate(t *testing.T) {
 
 	t.Run("audit failure rolls the customer create back", func(t *testing.T) {
 		emitter := &landThenFailEmitter{logger: logger}
-		svc := customer.NewService(store)
+		svc := testparts.Fill(customer.NewService(store))
 		svc.SetAuditLogger(emitter)
 
 		_, err := svc.Create(ctx, tenantID, customer.CreateInput{
@@ -231,9 +232,9 @@ func TestCustomerCreateRoute_IsAccountedFor(t *testing.T) {
 	defer cancel()
 	tenantID := testutil.CreateTestTenant(t, db, "Customer Create Accounted")
 
-	svc := customer.NewService(customer.NewPostgresStore(db))
+	svc := testparts.Fill(customer.NewService(customer.NewPostgresStore(db)))
 	svc.SetAuditLogger(audit.NewLogger(db))
-	router := customer.NewHandler(svc).Routes()
+	router := testparts.Fill(customer.NewHandler(svc)).Routes()
 
 	reqCtx := requesttest.Context(auth.WithTenantID(ctx, tenantID))
 	req := httptest.NewRequest(http.MethodPost, "/",

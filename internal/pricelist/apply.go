@@ -135,9 +135,6 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 // (WritePricesLockedTx). costs holds the saved costs, in the order of
 // u.costs.
 func (s *Service) emitUpdated(ctx context.Context, tx *sql.Tx, plan domain.Plan, u planUpdate, priceIDs []string, costs []domain.ProviderCostRate) error {
-	if s.auditLogger == nil {
-		return nil
-	}
 	p := u.preview
 	addedCostIDs := []string{} // [] in the audit row, not null
 	for i, c := range costs {

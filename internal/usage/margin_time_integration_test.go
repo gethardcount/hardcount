@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -28,7 +29,7 @@ func TestMarginHandler_OneInstantForTheReport(t *testing.T) {
 		price(meter.ID, 1, nil),
 	}, cycleStart, cycleStart.Add(30*24*time.Hour))
 	store := usage.NewPostgresStore(f.db)
-	h := usage.NewProviderCostHandler(store, usage.NewMarginAssembler(store, f.custUsage))
+	h := testparts.Fill(usage.NewProviderCostHandler(store, usage.NewMarginAssembler(store, f.custUsage)))
 
 	margin := func(t *testing.T, ctx context.Context) usage.MarginReport {
 		t.Helper()

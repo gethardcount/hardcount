@@ -24,6 +24,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request/requesttest"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
 
@@ -109,7 +110,7 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 	svc := NewTestService(store, nil)
 	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	svc.SetPlanReader(pricing.NewPostgresStore(db))
-	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: NewHandler(svc), subID: sub.ID, custID: cust.ID, otherID: other.ID}
+	return &subRig{ctx: ctx, db: db, tenantID: tenantID, store: store, h: testparts.Fill(NewHandler(svc)), subID: sub.ID, custID: cust.ID, otherID: other.ID}
 }
 
 // deadlockRig is a subRig whose store loses one deadlock, behind the

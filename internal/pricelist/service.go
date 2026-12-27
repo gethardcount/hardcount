@@ -75,8 +75,7 @@ func NewService(
 	}
 }
 
-// SetAuditLogger sets the audit log. Without one, as in unit tests, no rows
-// are written; wired.Must stops the server from starting that way.
+// SetAuditLogger sets the audit log.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // Lists returns every price list, by key.
@@ -208,9 +207,6 @@ func (s *Service) CreatePlan(ctx context.Context, tenantID, key string, in Creat
 // emitCreated writes the audit row of a plan made from a list. The row names
 // the prices, meters and costs made with it, which get no rows of their own.
 func (s *Service) emitCreated(ctx context.Context, tx *sql.Tx, plan domain.Plan, out CreatedPlan, meterIDs map[string]string, costIDs []string, isDefault bool) error {
-	if s.auditLogger == nil {
-		return nil
-	}
 	priceIDs := make([]string, 0, len(out.Prices))
 	for _, p := range out.Prices {
 		priceIDs = append(priceIDs, p.ID)

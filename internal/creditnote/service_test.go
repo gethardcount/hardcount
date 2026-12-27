@@ -173,38 +173,6 @@ func (m *memStore) IssuedNotesCents(_ context.Context, tenantID, invoiceID strin
 // NOTE: no UpdateStatus on the double — the unguarded status writer was deleted
 // with the ADR-090 void emission; every status write is a CAS.
 
-// transition is TransitionStatusTx's compare-and-swap.
-func (m *memStore) transition(ctx context.Context, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
-	cn, ok := m.notes[id]
-	if !ok || cn.TenantID != tenantID {
-		return false, errs.ErrNotFound
-	}
-	if cn.Status != from {
-		return false, nil // lost the CAS — already transitioned
-	}
-	cn.Status = to
-	now := clock.Now(ctx)
-	if to == domain.CreditNoteIssued {
-		cn.IssuedAt = &now
-		// As the real issue statement: a note with an amount, on an invoice
-		// Stripe Tax calculated or recorded (with or without tax), is marked
-		// as owing its tax reversal. Tests that
-		// depend on it hand the store their invoices (m.invoices).
-		cn.TaxReversalPending = false
-		if m.invoices != nil && cn.TotalCents > 0 {
-			if inv, ok := m.invoices.invoices[cn.InvoiceID]; ok {
-				cn.TaxReversalPending = inv.TaxProvider == "stripe_tax" &&
-					(inv.TaxCalculationID != "" || inv.TaxTransactionID != "")
-			}
-		}
-	}
-	if to == domain.CreditNoteVoided {
-		cn.VoidedAt = &now
-	}
-	m.notes[id] = cn
-	return true, nil
-}
-
 // UpdateRefundStatusAudited mirrors the REAL store's attempt-scoped write
 // rules — identity and counter CAS, the answer's counter move, same-value
 // no-op, same-identity moves by the writer's row of domain.RefundMove — not
@@ -339,14 +307,27 @@ func (m *memStore) BeginTx(_ context.Context, _ string) (*sql.Tx, error) {
 	return nil, nil
 }
 
-func (m *memStore) TransitionStatusTx(ctx context.Context, _ *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error) {
-	won, err := m.transition(ctx, tenantID, id, from, to)
-	if won && to == domain.CreditNoteIssued && !reverseTax {
-		cn := m.notes[id]
-		cn.TaxReversalPending = false
-		m.notes[id] = cn
+// IssueDraftTx marks the note as owing its tax reversal by the real
+// statement's rule. A test that depends on the mark hands the store its
+// invoices (m.invoices).
+func (m *memStore) IssueDraftTx(ctx context.Context, _ *sql.Tx, tenantID, id string, reverseTax bool) (bool, error) {
+	cn, ok := m.notes[id]
+	if !ok || cn.TenantID != tenantID {
+		return false, errs.ErrNotFound
 	}
-	return won, err
+	if cn.Status != domain.CreditNoteDraft {
+		return false, nil
+	}
+	now := clock.Now(ctx)
+	cn.Status, cn.IssuedAt = domain.CreditNoteIssued, &now
+	cn.TaxReversalPending = false
+	if m.invoices != nil && reverseTax && cn.TotalCents > 0 {
+		inv := m.invoices.invoices[cn.InvoiceID]
+		cn.TaxReversalPending = inv.TaxProvider == "stripe_tax" &&
+			(inv.TaxCalculationID != "" || inv.TaxTransactionID != "")
+	}
+	m.notes[id] = cn
+	return true, nil
 }
 
 func (m *memStore) SetTaxReversalPending(_ context.Context, tenantID, id string, pending bool) error {

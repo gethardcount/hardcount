@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestWireShape_EndpointDeliveries pins the endpoint drill-down: GET
@@ -22,7 +23,7 @@ import (
 func TestWireShape_EndpointDeliveries(t *testing.T) {
 	store := newMemStore()
 	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})
-	h := NewHandler(svc)
+	h := testparts.Fill(NewHandler(svc))
 
 	tenantID := "hc_tenant_epdrill"
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), tenantID)
@@ -104,7 +105,7 @@ func TestWireShape_EndpointDeliveries(t *testing.T) {
 func TestWireShape_WebhookEventReplay(t *testing.T) {
 	store := newMemStore()
 	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})
-	h := NewHandler(svc)
+	h := testparts.Fill(NewHandler(svc))
 
 	tenantID := "hc_tenant_replay"
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), tenantID)
@@ -185,7 +186,7 @@ func TestWireShape_WebhookEventReplay(t *testing.T) {
 func TestWireShape_WebhookEventDeliveries(t *testing.T) {
 	store := newMemStore()
 	svc := NewTestService(store, &mockHTTPClient{statusCode: 200})
-	h := NewHandler(svc)
+	h := testparts.Fill(NewHandler(svc))
 
 	tenantID := "hc_tenant_deliveries"
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), tenantID)

@@ -125,15 +125,13 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 	// file" (200 []) instead of "no such customer" (the walked 200-empty-
 	// shell class; post-billing closeout, open item 2). Reuses the same
 	// lookup the setup-email path already 404s through.
-	if h.customerLookup != nil {
-		if _, err := h.customerLookup.Get(r.Context(), tenantID, customerID); err != nil {
-			if errors.Is(err, errs.ErrNotFound) {
-				respond.NotFound(w, r, "customer")
-				return
-			}
-			respond.InternalError(w, r)
+	if _, err := h.customerLookup.Get(r.Context(), tenantID, customerID); err != nil {
+		if errors.Is(err, errs.ErrNotFound) {
+			respond.NotFound(w, r, "customer")
 			return
 		}
+		respond.InternalError(w, r)
+		return
 	}
 	page, ok := respond.ParsePage(w, r)
 	if !ok {
@@ -290,15 +288,13 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if h.auditLogger != nil {
-		// No recipient address in the append-only row (GDPR erasure) — the
-		// row links to the customer, and the email outbox is the delivery
-		// record with the actual address.
-		_ = h.auditLogger.Log(r.Context(), tenantID, "update", "customer", customerID, displayName, map[string]any{
-			"action":     "setup_link_sent",
-			"session_id": sessionID,
-		})
-	}
+	// No recipient address in the append-only row (GDPR erasure) — the
+	// row links to the customer, and the email outbox is the delivery
+	// record with the actual address.
+	_ = h.auditLogger.Log(r.Context(), tenantID, "update", "customer", customerID, displayName, map[string]any{
+		"action":     "setup_link_sent",
+		"session_id": sessionID,
+	})
 
 	respond.JSON(w, r, http.StatusAccepted, SendSetupEmailResponse{
 		To:      email,

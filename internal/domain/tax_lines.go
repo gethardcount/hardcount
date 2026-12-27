@@ -38,7 +38,7 @@ type InvoiceTaxRecord struct {
 // ReportedToStripeTax reports whether Stripe Tax calculated or recorded the
 // invoice, so a credit note on it owes Stripe a reversal. It is the test the
 // issue statement makes when it sets tax_reversal_pending
-// (creditnote.PostgresStore.TransitionStatusTx).
+// (creditnote.PostgresStore.IssueDraftTx).
 func (r InvoiceTaxRecord) ReportedToStripeTax() bool {
 	return r.Provider == "stripe_tax" && (r.CalculationID != "" || r.TransactionID != "")
 }

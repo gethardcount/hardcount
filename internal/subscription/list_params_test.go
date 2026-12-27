@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestListHandler_StatusAndBillingParams: ?status= and ?billing= are closed
@@ -18,7 +19,7 @@ func TestListHandler_StatusAndBillingParams(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
 	seedSub(t, store, tenantID, "cus_1", "plan_old")
-	h := NewHandler(NewService(store, nil))
+	h := testparts.Fill(NewHandler(NewService(store, nil)))
 
 	for query, want := range map[string]int{
 		"":                  http.StatusOK,
@@ -52,7 +53,7 @@ func TestListHandler_FilterParamsAnswer422WithParam(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
 	seedSub(t, store, tenantID, "cus_1", "plan_old")
-	h := NewHandler(NewService(store, nil))
+	h := testparts.Fill(NewHandler(NewService(store, nil)))
 
 	for query, param := range map[string]string{
 		"?status=archived": "status",
@@ -92,7 +93,7 @@ func TestListHandler_FilterMessageListsAllowedValues(t *testing.T) {
 	const tenantID = "t1"
 	store := newMemStore()
 	seedSub(t, store, tenantID, "cus_1", "plan_old")
-	h := NewHandler(NewService(store, nil))
+	h := testparts.Fill(NewHandler(NewService(store, nil)))
 
 	for _, tc := range []struct {
 		query, want string

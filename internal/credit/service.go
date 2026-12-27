@@ -559,9 +559,6 @@ func (s *Service) SetLiveBalanceReader(r LiveBalanceReader) { s.live = r }
 // row-level security for a customer of another tenant or the other mode, so
 // without it such an id would answer 200 with zeros instead of 404.
 func (s *Service) LiveBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
-	if s.live == nil {
-		return domain.CreditLiveBalance{}, fmt.Errorf("live balance reader not wired")
-	}
 	if err := s.requireCustomer(ctx, tenantID, customerID); err != nil {
 		return domain.CreditLiveBalance{}, err
 	}

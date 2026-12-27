@@ -115,16 +115,10 @@ func TestGetLiveBalance_CustomerNotTheCallers_Returns404(t *testing.T) {
 
 // A figure that could not be computed is a 500, never a 200 with a guess.
 func TestGetLiveBalance_ComputeFailure_Returns500(t *testing.T) {
-	for name, live := range map[string]LiveBalanceReader{
-		"the engine errors":       &liveStub{err: errors.New("rate meter: rule missing")},
-		"no live reader is wired": nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			rr := creditReq(t, liveHandler(live).getLiveBalance, http.MethodGet, "", map[string]string{"customer_id": "cus_mine"})
-			if rr.Code != http.StatusInternalServerError {
-				t.Errorf("got %d, want 500; body=%s", rr.Code, rr.Body.String())
-			}
-		})
+	live := &liveStub{err: errors.New("rate meter: rule missing")}
+	rr := creditReq(t, liveHandler(live).getLiveBalance, http.MethodGet, "", map[string]string{"customer_id": "cus_mine"})
+	if rr.Code != http.StatusInternalServerError {
+		t.Errorf("got %d, want 500; body=%s", rr.Code, rr.Body.String())
 	}
 }
 

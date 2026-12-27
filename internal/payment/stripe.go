@@ -383,8 +383,7 @@ type CustomerByStripeIDResolver interface {
 }
 
 // SetCustomerResolver wires the Stripe-customer → hardcount-customer resolver
-// used as the setup_intent.succeeded fallback. With none, as in unit tests,
-// the handler has only the SetupIntent's metadata.
+// used as the setup_intent.succeeded fallback.
 func (s *Stripe) SetCustomerResolver(r CustomerByStripeIDResolver) {
 	s.customerResolver = r
 }
@@ -1197,7 +1196,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// which flow created the session. A non-NotFound resolver error is
 	// transient (return → Stripe redelivers); NotFound (the Stripe customer
 	// isn't ours) leaves customerID empty and falls through to the skip below.
-	if customerID == "" && s.customerResolver != nil {
+	if customerID == "" {
 		if stripeCustomerID := parsed.Data.Object.Customer; stripeCustomerID != "" {
 			resolved, rerr := s.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
 			if rerr != nil && !errors.Is(rerr, errs.ErrNotFound) {

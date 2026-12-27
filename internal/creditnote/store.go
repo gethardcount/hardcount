@@ -79,15 +79,15 @@ type Store interface {
 	// sums the issued notes' money per currency (GET /v1/credit-notes/stats).
 	Stats(ctx context.Context, tenantID string) (Stats, error)
 	// NOTE: there is deliberately NO unguarded UpdateStatus on this interface.
-	// Every status write is a CAS (TransitionStatus*) so an audit row can only
+	// Every status write is a CAS (IssueDraftTx) so an audit row can only
 	// evidence a flip that provably happened (ADR-090).
 	//
-	// TransitionStatusTx is a compare-and-swap status flip on the caller's
-	// coordinator tx: it succeeds (won=true) only if the credit note is
-	// currently in `from`, and commits with the note's insert and its other
-	// writes. reverseTax false issues the note without marking it as owing a
-	// tax reversal: a lost dispute's note, which reverses no tax.
-	TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error)
+	// IssueDraftTx issues a draft credit note on the caller's transaction, so
+	// the issue commits with the note's insert and its other writes. issued is
+	// false when the note is not a draft. reverseTax false issues it without
+	// marking it as owing a tax reversal: a lost dispute's note, which
+	// reverses no tax.
+	IssueDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, reverseTax bool) (issued bool, err error)
 	// UpdateRefundStatusAudited writes a credit note's refund status by the
 	// rules on RefundStatusWrite. A non-nil emit runs in the same
 	// transaction, also when the rules leave the row as it was, and gets:

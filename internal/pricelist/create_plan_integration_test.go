@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A second plan from the list, at another markup and with a
@@ -191,7 +192,7 @@ func TestCreatePlan_TwiceAtOnceMakesOnePlan(t *testing.T) {
 					t.Fatalf("the first create: %v", err)
 				}
 			}}
-			_, err := NewService(f.db, f.store, f.svc.registry, racing, f.costs).CreatePlan(ctx, tenantID, "ai_models", allProviders)
+			_, err := testparts.Fill(NewService(f.db, f.store, f.svc.registry, racing, f.costs)).CreatePlan(ctx, tenantID, "ai_models", allProviders)
 			if !errors.Is(err, errs.ErrAlreadyExists) || errs.Field(err) != field {
 				t.Fatalf("second create: %v on %q, want already exists on %s", err, errs.Field(err), field)
 			}

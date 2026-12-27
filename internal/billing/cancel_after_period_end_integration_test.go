@@ -18,6 +18,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/subscription"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -323,7 +324,7 @@ func (r *cancelRig) endPlanHTTP(t *testing.T, at time.Time) (int, string) {
 	req = req.WithContext(auth.WithCaller(r.at(at), auth.Caller{TenantID: r.f.tenantID, KeyID: "hc_key_cancel_991"}))
 	rec := httptest.NewRecorder()
 	routes := chi.NewRouter()
-	routes.Mount("/customers/{id}/plan", subscription.NewHandler(r.f.subSvc).CustomerPlanRoutes())
+	routes.Mount("/customers/{id}/plan", testparts.Fill(subscription.NewHandler(r.f.subSvc)).CustomerPlanRoutes())
 	routes.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
 }

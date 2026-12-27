@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type memoryStore struct {
@@ -186,7 +187,7 @@ func (m *memoryStore) GetByCostDashboardToken(_ context.Context, token string) (
 }
 
 func TestCustomerService_Create(t *testing.T) {
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	ctx := context.Background()
 
 	t.Run("valid input", func(t *testing.T) {
@@ -236,7 +237,7 @@ func TestCustomerService_Create(t *testing.T) {
 
 func TestCustomerService_Get(t *testing.T) {
 	store := newMemoryStore()
-	svc := NewService(store)
+	svc := testparts.Fill(NewService(store))
 	ctx := context.Background()
 
 	created, _ := svc.Create(ctx, "tenant1", CreateInput{
@@ -264,7 +265,7 @@ func TestCustomerService_Get(t *testing.T) {
 
 func TestCustomerService_Update(t *testing.T) {
 	store := newMemoryStore()
-	svc := NewService(store)
+	svc := testparts.Fill(NewService(store))
 	ctx := context.Background()
 
 	created, _ := svc.Create(ctx, "tenant1", CreateInput{
@@ -301,7 +302,7 @@ func TestCustomerService_Update(t *testing.T) {
 
 func TestCustomerService_RotateCostDashboardToken(t *testing.T) {
 	store := newMemoryStore()
-	svc := NewService(store)
+	svc := testparts.Fill(NewService(store))
 	ctx := context.Background()
 
 	cust, err := svc.Create(ctx, "tenant1", CreateInput{
@@ -364,7 +365,7 @@ func TestCustomerService_RotateCostDashboardToken(t *testing.T) {
 // the cost dashboard under HARDCOUNT_API_BASE_URL. A trailing / on the
 // address changes nothing, and a query on it stays a query.
 func TestRotateCostDashboardToken_PublicURL(t *testing.T) {
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	ctx := auth.WithTenantID(context.Background(), "tenant1")
 	cust, err := svc.Create(ctx, "tenant1", CreateInput{ExternalID: "cus_link", DisplayName: "Link Tester"})
 	if err != nil {
@@ -374,7 +375,7 @@ func TestRotateCostDashboardToken_PublicURL(t *testing.T) {
 		{"https://api.example.test/", "https://api.example.test/v1/public/cost-dashboard/", ""},
 		{"https://api.example.test/hc?region=eu", "https://api.example.test/hc/v1/public/cost-dashboard/", "?region=eu"},
 	} {
-		h := NewHandler(svc)
+		h := testparts.Fill(NewHandler(svc))
 		h.SetAPIBaseURL(c.base)
 		rr := httptest.NewRecorder()
 		h.Routes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/"+cust.ID+"/rotate-cost-dashboard-token", nil).WithContext(ctx))
@@ -396,7 +397,7 @@ func TestRotateCostDashboardToken_PublicURL(t *testing.T) {
 
 func TestCustomerService_BillingProfile(t *testing.T) {
 	store := newMemoryStore()
-	svc := NewService(store)
+	svc := testparts.Fill(NewService(store))
 	// No subscriptions: the profile currency guard has nothing to refuse.
 	svc.SetSubscriptionChecker(&fakeSubChecker{})
 	ctx := context.Background()
@@ -517,7 +518,7 @@ func (a *instantCapturingAudit) LogInTx(ctx context.Context, _ *sql.Tx, _ audit.
 // its audit row both carry it.
 func TestCreate_RunsOnTheBoundInstant(t *testing.T) {
 	at := time.Date(2026, 7, 8, 9, 10, 11, 0, time.UTC)
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	spy := &instantCapturingAudit{}
 	svc.SetAuditLogger(spy)
 	created, err := svc.Create(clock.WithEffectiveNow(context.Background(), at), "tenant1", CreateInput{ExternalID: "cus_one", DisplayName: "One"})

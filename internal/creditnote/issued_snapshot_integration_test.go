@@ -20,7 +20,7 @@ import (
 // is an issued document like an invoice. Its bill-to and supplier blocks are
 // taken when it is issued and do not follow a later profile or company edit.
 // The note is issued by the store's one issue statement
-// (TransitionStatusTx); a draft credit note is the control and must follow
+// (IssueDraftTx); a draft credit note is the control and must follow
 // the edit.
 func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -89,8 +89,8 @@ func TestCreditNotePDF_IssuedKeepsIssueTimeParties(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	if won, err := store.TransitionStatusTx(ctx, tx, tenantID, viaTx.ID, domain.CreditNoteDraft, domain.CreditNoteIssued, true); err != nil || !won {
-		t.Fatalf("issue via TransitionStatusTx: won=%v err=%v", won, err)
+	if issued, err := store.IssueDraftTx(ctx, tx, tenantID, viaTx.ID, true); err != nil || !issued {
+		t.Fatalf("IssueDraftTx: issued=%v err=%v", issued, err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)

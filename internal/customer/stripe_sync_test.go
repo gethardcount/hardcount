@@ -7,6 +7,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/tax"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // recordingSyncer records each Stripe sync the service asks for.
@@ -87,7 +88,7 @@ func TestUpdate_StripeSync(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := newMemoryStore()
-			svc := NewService(mem)
+			svc := testparts.Fill(NewService(mem))
 			cust, err := svc.Create(ctx, "t1", CreateInput{ExternalID: "ext_1", DisplayName: "Acme", Email: tc.email})
 			if err != nil {
 				t.Fatalf("create: %v", err)
@@ -132,7 +133,7 @@ func TestUpsertBillingProfile_StripeSync(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := newMemoryStore()
-			svc := NewService(mem)
+			svc := testparts.Fill(NewService(mem))
 			cust, err := svc.Create(ctx, "t1", CreateInput{ExternalID: "ext_1", DisplayName: "Acme", Email: "billing@acme.test"})
 			if err != nil {
 				t.Fatalf("create: %v", err)

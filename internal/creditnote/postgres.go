@@ -135,7 +135,7 @@ func lockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 
 // InvoiceTaxRecordTx reads the invoice's Stripe Tax record on the caller's
 // transaction: what the issue statement tests to mark a note as owing a
-// reversal (TransitionStatusTx), and the lines a note's split is worked out
+// reversal (IssueDraftTx), and the lines a note's split is worked out
 // from.
 func (s *PostgresStore) InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error) {
 	var rec domain.InvoiceTaxRecord
@@ -500,18 +500,8 @@ func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, 
 	return s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 }
 
-// TransitionStatusTx flips a credit note from `from` to `to` only if it is
-// currently in `from`, on the caller's coordinator tx, and reports whether
-// this call won. The compare-and-swap is NOT committed here, so the caller
-// folds the status flip and its other writes into one commit. Exactly one
-// caller gets won=true.
-func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tenantID, id string, from, to domain.CreditNoteStatus, reverseTax bool) (bool, error) {
-	now := clock.Now(ctx)
-	var issuedAt *time.Time
-	if to == domain.CreditNoteIssued {
-		issuedAt = &now
-	}
-
+// IssueDraftTx: see the Store interface.
+func (s *PostgresStore) IssueDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, reverseTax bool) (bool, error) {
 	// tax_reversal_pending: does this note still owe Stripe a tax reversal?
 	// Issuing sets it in the same statement, so a stop before the Stripe call
 	// leaves a note the sweep finds. SetTaxTransaction clears it. It is owed
@@ -523,37 +513,32 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 	// (reverseTax false).
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
-		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at), updated_at=$3,
-			tax_reversal_pending = CASE WHEN $6 THEN (
-				$7 AND total_cents > 0 AND EXISTS (
-					SELECT 1 FROM invoices i
-					WHERE i.id = credit_notes.invoice_id
-					  AND i.tenant_id = credit_notes.tenant_id
-					  AND i.tax_provider = 'stripe_tax'
-					  AND (COALESCE(i.tax_calculation_id, '') <> ''
-					       OR COALESCE(i.tax_transaction_id, '') <> '')))
-				ELSE tax_reversal_pending END
-		WHERE id=$4 AND status=$5
+		UPDATE credit_notes SET status = 'issued', issued_at = $2, updated_at = $2,
+			tax_reversal_pending = $3 AND total_cents > 0 AND EXISTS (
+				SELECT 1 FROM invoices i
+				WHERE i.id = credit_notes.invoice_id
+				  AND i.tenant_id = credit_notes.tenant_id
+				  AND i.tax_provider = 'stripe_tax'
+				  AND (COALESCE(i.tax_calculation_id, '') <> ''
+				       OR COALESCE(i.tax_transaction_id, '') <> ''))
+		WHERE id = $1 AND status = 'draft'
 		RETURNING customer_id`,
-		to, postgres.NullableTime(issuedAt), now, id, from,
-		to == domain.CreditNoteIssued, reverseTax).Scan(&customerID)
+		id, clock.Now(ctx), reverseTax).Scan(&customerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if to == domain.CreditNoteIssued {
-		if err := s.stampIssuedPartiesTx(ctx, tx, id, customerID); err != nil {
-			return false, err
-		}
+	if err := s.stampIssuedPartiesTx(ctx, tx, id, customerID); err != nil {
+		return false, err
 	}
 	return true, nil
 }
 
 // stampIssuedPartiesTx copies what the credit note prints about its buyer
 // and its seller onto the row, on the transaction that issues it (ADR-109).
-// TransitionStatusTx is the only writer of status='issued', so every issue
+// IssueDraftTx is the only writer of status='issued', so every issue
 // path stamps. The copy is taken from the live
 // customer and company rows at issue, not from the invoice's copy. A customer
 // the transaction cannot see fails the issue instead of writing an empty copy.
@@ -871,7 +856,7 @@ func (w RefundStatusWrite) validate() error {
 
 // SetTaxReversalPending writes the marker for a credit note's upstream tax
 // reversal on its own. The two writes that normally move it are elsewhere:
-// TransitionStatusTx sets it when the note is issued, and SetTaxTransaction
+// IssueDraftTx sets it when the note is issued, and SetTaxTransaction
 // clears it when the reversal is stored. This one is the sweep's, to clear a
 // marker on a note with nothing to reverse. It leaves updated_at alone, as
 // SetTaxTransaction does: the refunds-needing-attention rule reads it as the
@@ -900,7 +885,7 @@ func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id 
 //
 // A note is listed when its marker is set and its invoice has a recorded tax
 // transaction to reverse against. The marker is written by the statement that
-// issues the note (TransitionStatusTx) and cleared by the write that stores
+// issues the note (IssueDraftTx) and cleared by the write that stores
 // the reversal (SetTaxTransaction), so there is no issued note that owes a
 // reversal and carries no marker, and the list needs no second arm and no age
 // limit: an owed reversal is listed at each next try until it is made. A

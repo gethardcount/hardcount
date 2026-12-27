@@ -69,14 +69,6 @@ func NewPaymentPage(clients *StripeClients, ensurer stripeCustomerEnsurer, sessi
 func (a *PaymentPage) CreateInvoicePaymentSession(
 	ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string,
 ) (string, error) {
-	if a == nil || a.clients == nil {
-		return "", fmt.Errorf("stripe not configured")
-	}
-	if a.sessions == nil {
-		// Fail loudly. Creating a session without the claim ledger allows
-		// the double charge this type exists to prevent (ADR-068).
-		return "", fmt.Errorf("hosted invoice: checkout session store not wired")
-	}
 	// Livemode comes from ctx, where resolveInvoice pinned it from the
 	// public_token lookup. Do not read it with a raw db.Pool query on
 	// `invoices`: that table has RLS, and without app.tenant_id or
@@ -92,9 +84,6 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 	}
 	if sc == nil {
 		return "", errs.StripeNotConnected()
-	}
-	if a.ensurer == nil {
-		return "", fmt.Errorf("hosted invoice: Stripe customer ensurer not wired")
 	}
 	stripeCustomerID, err := a.ensurer.EnsureStripeCustomer(ctx, tenantID, inv.CustomerID)
 	if err != nil {
@@ -172,22 +161,19 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 		return "", fmt.Errorf("read open checkout claim: %w", err)
 	}
 
-	var emit func(tx *sql.Tx, claim CheckoutClaim) error
-	if a.audit != nil {
-		emit = func(tx *sql.Tx, claim CheckoutClaim) error {
-			return a.audit.LogInTx(ctx, tx, audit.Entry{
-				Action:        domain.AuditActionUpdate,
-				ResourceType:  "invoice",
-				ResourceID:    inv.ID,
-				ResourceLabel: inv.InvoiceNumber,
-				Metadata: map[string]any{
-					"action":       "hosted_checkout_started",
-					"amount_cents": claim.AmountCents,
-					"currency":     claim.Currency,
-					"claim_id":     claim.ID,
-				},
-			})
-		}
+	emit := func(tx *sql.Tx, claim CheckoutClaim) error {
+		return a.audit.LogInTx(ctx, tx, audit.Entry{
+			Action:        domain.AuditActionUpdate,
+			ResourceType:  "invoice",
+			ResourceID:    inv.ID,
+			ResourceLabel: inv.InvoiceNumber,
+			Metadata: map[string]any{
+				"action":       "hosted_checkout_started",
+				"amount_cents": claim.AmountCents,
+				"currency":     claim.Currency,
+				"claim_id":     claim.ID,
+			},
+		})
 	}
 	freshClaim, _, err := a.sessions.ClaimOpenAudited(ctx, tenantID, inv.ID, inv.Currency, livemode, emit)
 	if err != nil {

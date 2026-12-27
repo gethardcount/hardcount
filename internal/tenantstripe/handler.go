@@ -69,12 +69,10 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 	// Never log the secret key value itself — just record that a
 	// connection was made for (tenant, mode). Auditor can correlate
 	// with the timestamp + actor.
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "stripe_credentials", creds.ID, "", map[string]any{
-			"action":   "connected",
-			"livemode": creds.Livemode,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "stripe_credentials", creds.ID, "", map[string]any{
+		"action":   "connected",
+		"livemode": creds.Livemode,
+	})
 	respond.JSON(w, r, http.StatusOK, creds)
 }
 
@@ -132,12 +130,10 @@ func (h *Handler) setWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Webhook-secret rotation is an integration-security event;
 	// record the rotation without the secret value.
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "stripe_credentials", creds.ID, "", map[string]any{
-			"action":   "webhook_secret_set",
-			"livemode": livemode,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "stripe_credentials", creds.ID, "", map[string]any{
+		"action":   "webhook_secret_set",
+		"livemode": livemode,
+	})
 	respond.JSON(w, r, http.StatusOK, creds)
 }
 
@@ -171,11 +167,9 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "delete stripe credentials", "error", err)
 		return
 	}
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "stripe_credentials", "", "", map[string]any{
-			"livemode": livemode,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "stripe_credentials", "", "", map[string]any{
+		"livemode": livemode,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 

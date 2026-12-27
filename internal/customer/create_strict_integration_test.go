@@ -13,6 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCustomerCreateAndStatus_Validated covers two refusals on the customer
@@ -29,8 +30,8 @@ func TestCustomerCreateAndStatus_Validated(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Customer Strict Create")
 
-	svc := customer.NewService(customer.NewPostgresStore(db))
-	srv := customer.NewHandler(svc).Routes()
+	svc := testparts.Fill(customer.NewService(customer.NewPostgresStore(db)))
+	srv := testparts.Fill(customer.NewHandler(svc)).Routes()
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -111,8 +112,8 @@ func TestBillingProfileUpsert_RefusesUnknownField(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Billing Profile Strict")
 
-	svc := customer.NewService(customer.NewPostgresStore(db))
-	srv := customer.NewHandler(svc).Routes()
+	svc := testparts.Fill(customer.NewService(customer.NewPostgresStore(db)))
+	srv := testparts.Fill(customer.NewHandler(svc)).Routes()
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

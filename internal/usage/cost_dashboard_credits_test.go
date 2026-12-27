@@ -153,12 +153,4 @@ func TestCostDashboard_LiveFiguresComeFromTheLiveRead(t *testing.T) {
 			t.Fatalf("err = %v, want the live read error", err)
 		}
 	})
-
-	t.Run("an unwired live read fails the response", func(t *testing.T) {
-		a := NewCostDashboardAssembler(lookup, usageViewForTest(), &recordingLister{}, &fakeCredits{})
-
-		if _, err := a.GetByToken(context.Background(), "hc_pcd_x"); err == nil {
-			t.Fatal("want an error when no live reader is wired, got a response")
-		}
-	})
 }
