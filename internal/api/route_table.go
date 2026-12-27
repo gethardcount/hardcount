@@ -312,9 +312,7 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/exports/usage-events.csv"}:  needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to").withAudit(explicit("api.exportsHandler.exportUsageEvents (auditExport, before the first byte)")),
 	{"GET", "/v1/analytics/overview"}:        needs(invoiceRead).withQuery("period"),
 	{"GET", "/v1/analytics/revenue-chart"}:   needs(invoiceRead).withQuery("period"),
-	{"GET", "/v1/analytics/usage"}:           needs(invoiceRead).withQuery("period"),
-	{"GET", "/v1/audit-log"}:                 needs(apikeyRead).withPaging().withQuery("action", "actor_id", "date_from", "date_to", "order", "resource_id", "resource_type"),
-	{"GET", "/v1/audit-log/filters"}:         needs(apikeyRead),
+	{"GET", "/v1/audit-log"}:                 needs(apikeyRead).withPaging().withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type"),
 
 	// --- pricing, settings and tooling -----------------------------------
 	// Meters, plans and prices.
@@ -352,7 +350,6 @@ var routeTable = map[routeKey]routeDecl{
 	// Outbound webhooks.
 	{"GET", "/v1/webhook-endpoints/endpoints"}:                                      needs(apikeyWrite).withPaging(),
 	{"POST", "/v1/webhook-endpoints/endpoints"}:                                     needs(apikeyWrite).withAudit(explicit("webhook.Handler.createEndpoint (Log)")).withShowOnce(),
-	{"GET", "/v1/webhook-endpoints/endpoints/stats"}:                                needs(apikeyWrite).withPaging(),
 	{"GET", "/v1/webhook-endpoints/endpoints/{id}"}:                                 needs(apikeyWrite),
 	{"PATCH", "/v1/webhook-endpoints/endpoints/{id}"}:                               needs(apikeyWrite).withAudit(explicit("webhook.Handler.updateEndpoint (Log)")),
 	{"DELETE", "/v1/webhook-endpoints/endpoints/{id}"}:                              needs(apikeyWrite).withAudit(explicit("webhook.Handler.deleteEndpoint (Log)")),

@@ -39,7 +39,7 @@ export interface AuditLogEntry {
   actor_name?: string;
   /**
      * What was done, such as `create`, `update`, `revoke`, `finalize`
-     * or `export`. `GET /v1/audit-log/filters` lists the values in use.
+     * or `export`.
      */
   action: string;
   /** The kind of resource, such as `invoice`, `api_key`, `setting` or `user`. */

@@ -193,42 +193,22 @@ export function resourceLink(entry: AuditEntry): string | null {
   }
 }
 
-// Fallbacks for an empty tenant: without any audit rows the /filters endpoint
-// returns [], leaving the dropdowns blank. These lists give a new tenant the
-// common vocabulary (it's a hint, not a contract — the server list REPLACES
-// them wholesale as soon as it is non-empty), so they mirror what the writers
-// actually emit rather than an arbitrary subset.
-export const DEFAULT_RESOURCE_TYPES = [
-  'customer', 'subscription', 'invoice', 'plan', 'meter',
-  'credit', 'credit_note', 'api_key', 'billing', 'billing_profile',
-  'payment_method',
-  'webhook_endpoint', 'webhook_event', 'stripe_credentials',
-  'plan_price',
-  // Emitted by the ADR-090 in-tx writers. (The dropdown normally comes from
-  // /filters — these only matter as the empty-log fallback.) Historical rows
-  // from the retired catch-all used the hyphenated 'provider-cost'; the
-  // snake_case form is the one every writer emits now.
-  // 'recipe': only on rows from releases that installed price lists as recipes.
-  'provider_cost', 'recipe', 'tenant', 'user',
-  // 'setting' — tenant settings saves (tenant/settings.go).
-  'setting',
-  // Only ever appear on export rows.
+// The Audit log page's two filter menus. TestAuditFilterLists_HoldEveryValueTheCodeWrites
+// (internal/arch) fails when the server writes a value a list lacks. Rows with
+// a value that only an earlier release wrote still show, with no menu entry.
+export const AUDIT_RESOURCE_TYPES = [
+  'customer', 'subscription', 'invoice', 'plan', 'plan_price', 'meter',
+  'credit', 'credit_note', 'billing', 'payment_method',
+  'api_key', 'webhook_endpoint', 'webhook_event', 'webhook_delivery',
+  'stripe_credentials', 'provider_cost', 'tenant', 'user', 'setting',
+  // Only on export rows.
   'usage_event', 'audit_log',
 ]
 
-// The filter's fallback while the account's log is empty or its actions have
-// not loaded. Otherwise the filter lists the actions the account has recorded
-// (GET /v1/audit-log/filters), a retired one such as 'activate' among them.
-export const DEFAULT_ACTIONS = [
+export const AUDIT_ACTIONS = [
   'create', 'update', 'delete', 'cancel',
   'finalize', 'void', 'run', 'grant', 'revoke',
-  // Read egress — the CSV exports. The only action that records a READ, and the
-  // one an auditor asks for by name.
-  'export',
-  // The rest of the emitted vocabulary. The old list stopped at 'revoke', so a
-  // fresh tenant's dropdown silently omitted every invoice money action, the
-  // credit ledger, membership and auth.
-  'refund', 'collect', 'send', 'rotate',
+  'export', 'collect', 'send', 'rotate',
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
   'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
   'login', 'logout', 'mode_changed',

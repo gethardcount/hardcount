@@ -116,20 +116,10 @@ function EndpointsTab() {
 
   const { data, isLoading: loading, error: loadError, refetch } = useQuery({
     queryKey: ['webhook-endpoints'],
-    queryFn: () => Promise.all([
-      api.listWebhookEndpoints(),
-      api.getWebhookEndpointStats(),
-    ]).then(([epRes, statsRes]) => {
-      const map: Record<string, { total_deliveries: number; succeeded: number; failed: number; success_rate: number }> = {}
-      for (const s of (statsRes.data || [])) {
-        map[s.endpoint_id] = s
-      }
-      return { endpoints: epRes.data || [], stats: map }
-    }),
+    queryFn: () => api.listWebhookEndpoints(),
   })
 
-  const endpoints = data?.endpoints ?? []
-  const stats = data?.stats ?? {}
+  const endpoints = data?.data ?? []
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -157,7 +147,7 @@ function EndpointsTab() {
           {loadError ? (
             <LoadError what="webhook endpoints" error={loadError} onRetry={() => refetch()} />
           ) : loading ? (
-            <TableSkeleton columns={7} />
+            <TableSkeleton columns={6} />
           ) : endpoints.length === 0 ? (
             <EmptyState
               icon={Webhook}
@@ -177,7 +167,6 @@ function EndpointsTab() {
                   <TableHead>Description</TableHead>
                   <TableHead>Events</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Success rate</TableHead>
                   <TableHead>Created</TableHead>
                   <TableHead className="text-right"></TableHead>
                 </TableRow>
@@ -191,9 +180,8 @@ function EndpointsTab() {
                   const rotationActive =
                     !!ep.secondary_secret_expires_at &&
                     untilMs(ep.secondary_secret_expires_at, wallClockNow()) > 0
-                  // Row click opens the endpoint's delivery history — the
-                  // success-rate band is an aggregate; the drill-down is
-                  // where "which deliveries failed, and why" gets answered.
+                  // Row click opens the endpoint's delivery history:
+                  // which deliveries failed, and why.
                   // Action buttons stopPropagation so they keep their jobs.
                   return (
                   <TableRow key={ep.id} className="cursor-pointer" onClick={() => navigate(`/webhooks/endpoints/${ep.id}`)}>
@@ -217,15 +205,6 @@ function EndpointsTab() {
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={genericStatus(ep.active ? 'active' : 'paused')} />
-                    </TableCell>
-                    <TableCell className="font-medium">
-                      {(() => {
-                        const s = stats[ep.id]
-                        if (!s || s.total_deliveries === 0) return <span className="text-muted-foreground">{'\u2014'}</span>
-                        const rate = s.success_rate
-                        const color = rate >= 95 ? 'text-success-foreground' : rate >= 70 ? 'text-warning-foreground' : 'text-danger-foreground'
-                        return <span className={color}>{rate.toFixed(1)}%</span>
-                      })()}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{formatDate(ep.created_at)}</TableCell>
                     {/* stopPropagation on the CELL, not the buttons: a disabled

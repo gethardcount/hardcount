@@ -140,7 +140,6 @@ the endpoints of the caller's mode.
 | `POST` | `/v1/webhook-endpoints/endpoints/{id}/rotate-secret` | Make a new secret ([Rotating the secret](#rotating-the-secret)) |
 | `GET` | `/v1/webhook-endpoints/endpoints/{id}/deliveries` | The endpoint's deliveries, newest first: `status` (`pending`, `succeeded` or `failed`), `status_code`, `attempt_count`, `next_retry_at`, `error` and the start of your endpoint's `response_body` |
 | `POST` | `/v1/webhook-endpoints/endpoints/{id}/deliveries/{deliveryID}/replay` | Send one delivery's event again, to this endpoint only |
-| `GET` | `/v1/webhook-endpoints/endpoints/stats` | Each endpoint's `total_deliveries`, `succeeded`, `failed` and `success_rate` |
 | `GET` | `/v1/webhook-endpoints/events` | Events, newest first, each with its `customer_id` and `delivery_status` (`pending`, `failed`, `delivered` or `no_endpoints`), 50 to a page by default (`limit` up to 100, `offset`, and the `total`). It has no filters. |
 | `GET` | `/v1/webhook_events/{id}/deliveries` | Every delivery of one event, to every endpoint |
 | `POST` | `/v1/webhook_events/{id}/replay` | Send one event again, to every endpoint that matches it now |
@@ -208,8 +207,8 @@ A delivery that ends failed for either reason can be sent again, as below.
 
 ### Send a delivery again
 
-Failed deliveries stay visible in the dashboard, with each endpoint's
-success rate and each event's delivery history. Once your endpoint works
+Failed deliveries stay visible in the dashboard, on the endpoint's page and
+in each event's delivery history. Once your endpoint works
 again, send what it missed:
 
 - **To one endpoint:** **Resend** on the delivery in the dashboard, or

@@ -7,15 +7,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// EndpointStats holds delivery statistics for a single webhook endpoint.
-type EndpointStats struct {
-	EndpointID      string  `json:"endpoint_id"`
-	TotalDeliveries int     `json:"total_deliveries"`
-	Succeeded       int     `json:"succeeded"`
-	Failed          int     `json:"failed"`
-	SuccessRate     float64 `json:"success_rate"`
-}
-
 type Store interface {
 	// Endpoints
 	CreateEndpoint(ctx context.Context, tenantID string, ep domain.WebhookEndpoint) (domain.WebhookEndpoint, error)
@@ -76,9 +67,6 @@ type Store interface {
 	// its event's type + replay pivot (the surface lists deliveries across
 	// events, so rows must be self-describing).
 	ListDeliveriesByEndpoint(ctx context.Context, tenantID, endpointID string, limit, offset int) ([]domain.WebhookDelivery, int, error)
-
-	// Stats
-	GetEndpointStats(ctx context.Context, tenantID string) ([]EndpointStats, error)
 
 	// Retry support (cross-tenant, system-level)
 	ListPendingDeliveries(ctx context.Context, limit int) ([]domain.WebhookDelivery, error)

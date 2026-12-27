@@ -515,9 +515,7 @@ func (s *PostgresStore) CreateDeliveriesForEvent(ctx context.Context, tenantID, 
 
 // CreateReplayEvent clones an existing event row into a new event whose
 // replay_of_event_id points at the original. The clone reuses the
-// original's event_type and payload byte-for-byte (so the diff viewer
-// can verify "payload identical, only timestamps differ" — Stripe's
-// "Resend" semantics).
+// original's event_type and payload as they are, as Stripe's "Resend" does.
 func (s *PostgresStore) CreateReplayEvent(ctx context.Context, tenantID, originalEventID string) (domain.WebhookEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -843,52 +841,6 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 		return nil, err
 	}
 	return deliveries, tx.Commit()
-}
-
-// endpointSuccessRate is the delivered-success percentage over COMPLETED
-// deliveries only (succeeded + failed). Pending deliveries — still in flight or
-// awaiting retry — are excluded from the denominator so in-flight traffic
-// doesn't artificially depress an endpoint's success rate. Returns 0 when
-// nothing has completed yet.
-func endpointSuccessRate(succeeded, failed int) float64 {
-	completed := succeeded + failed
-	if completed == 0 {
-		return 0
-	}
-	return float64(succeeded) / float64(completed) * 100
-}
-
-func (s *PostgresStore) GetEndpointStats(ctx context.Context, tenantID string) ([]EndpointStats, error) {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT webhook_endpoint_id,
-			COUNT(*) AS total,
-			COUNT(*) FILTER (WHERE status = 'succeeded') AS succeeded,
-			COUNT(*) FILTER (WHERE status = 'failed') AS failed
-		FROM webhook_deliveries
-		GROUP BY webhook_endpoint_id
-		ORDER BY webhook_endpoint_id
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var stats []EndpointStats
-	for rows.Next() {
-		var s EndpointStats
-		if err := rows.Scan(&s.EndpointID, &s.TotalDeliveries, &s.Succeeded, &s.Failed); err != nil {
-			return nil, err
-		}
-		s.SuccessRate = endpointSuccessRate(s.Succeeded, s.Failed)
-		stats = append(stats, s)
-	}
-	return stats, rows.Err()
 }
 
 func (s *PostgresStore) ListDeliveries(ctx context.Context, tenantID, eventID string) ([]domain.WebhookDelivery, error) {

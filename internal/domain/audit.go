@@ -33,7 +33,6 @@ const (
 	AuditActionVoid     = "void"
 	AuditActionRevoke   = "revoke"
 	AuditActionGrant    = "grant"
-	AuditActionRefund   = "refund"
 	// AuditActionCollect covers an operator charging a finalized invoice's
 	// saved card by hand (POST /invoices/{id}/collect). AuditActionSend
 	// covers an operator sending an invoice email (POST /invoices/{id}/send).

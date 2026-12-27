@@ -16,8 +16,8 @@ import {
   resourceLink,
   HIGH_SEVERITY,
   MEDIUM_SEVERITY,
-  DEFAULT_ACTIONS,
-  DEFAULT_RESOURCE_TYPES,
+  AUDIT_ACTIONS,
+  AUDIT_RESOURCE_TYPES,
 } from '@/lib/auditVocabulary'
 import { EmptyState } from '@/components/EmptyState'
 import { useUrlState } from '@/hooks/useUrlState'
@@ -180,6 +180,11 @@ function actionVariant(action: string): 'default' | 'secondary' | 'destructive' 
   return 'secondary'
 }
 
+// A link can filter on a value only an earlier release wrote. Its menu then
+// offers that value too, or it would read "All" while the filter is on.
+const withCurrent = (list: string[], current: string) =>
+  !current || list.includes(current) ? list : [...list, current]
+
 export default function AuditLogPage() {
   usePageTitle('Audit log')
   // The account's zone: the date filters send its day bounds, and the
@@ -238,18 +243,6 @@ export default function AuditLogPage() {
   const loading = entriesQuery.isLoading
   const error = entriesQuery.error instanceof Error ? entriesQuery.error.message : (entriesQuery.error ? 'Failed to load audit log' : null)
   const loadEntries = () => { void entriesQuery.refetch() }
-
-  // Populate filter dropdowns from what's actually recorded for this tenant.
-  // Fall back to defaults on error or empty — keeps the UI usable for new
-  // tenants whose audit log hasn't been populated yet.
-  const filterOptionsQuery = useQuery({
-    queryKey: ['audit-log', 'filters'],
-    queryFn: () => api.getAuditFilters(),
-  })
-  const filterOptions = {
-    actions: filterOptionsQuery.data?.actions?.length ? filterOptionsQuery.data.actions : DEFAULT_ACTIONS,
-    resourceTypes: filterOptionsQuery.data?.resource_types?.length ? filterOptionsQuery.data.resource_types : DEFAULT_RESOURCE_TYPES,
-  }
 
   // Below the count's cap the total decides; at the cap (more than 10,000
   // rows) a full page means there may be another.
@@ -320,7 +313,7 @@ export default function AuditLogPage() {
           className={cn(selectClass, 'w-44')}
         >
           <option value="">All resources</option>
-          {filterOptions.resourceTypes.map(rt => (
+          {withCurrent(AUDIT_RESOURCE_TYPES, resourceType).map(rt => (
             <option key={rt} value={rt}>{prettyLabel(rt)}</option>
           ))}
         </select>
@@ -330,7 +323,7 @@ export default function AuditLogPage() {
           className={cn(selectClass, 'w-44')}
         >
           <option value="">All actions</option>
-          {filterOptions.actions.map(a => (
+          {withCurrent(AUDIT_ACTIONS, action).map(a => (
             <option key={a} value={a}>{prettyLabel(a)}</option>
           ))}
         </select>

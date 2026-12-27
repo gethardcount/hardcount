@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 )
@@ -37,7 +36,6 @@ func TestRoutes_RegistersExpectedEndpoints(t *testing.T) {
 	expected := []route{
 		{"GET", "/overview"},
 		{"GET", "/revenue-chart"},
-		{"GET", "/usage"},
 	}
 
 	for _, want := range expected {
@@ -158,19 +156,6 @@ func TestRevenueDataPoint_JSONShape(t *testing.T) {
 	}
 	if m["invoice_count"] != float64(42) {
 		t.Errorf("invoice_count: got %v", m["invoice_count"])
-	}
-}
-
-func TestUsagePoint_JSONShape(t *testing.T) {
-	p := UsagePoint{Date: "2026-04-01", Events: 100, Quantity: decimal.NewFromInt(5000)}
-	data, _ := json.Marshal(p)
-	var m map[string]any
-	_ = json.Unmarshal(data, &m)
-
-	for _, k := range []string{"date", "events", "quantity"} {
-		if _, ok := m[k]; !ok {
-			t.Errorf("missing field %q", k)
-		}
 	}
 }
 

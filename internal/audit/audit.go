@@ -473,52 +473,6 @@ const auditListSelect = `SELECT al.id, al.tenant_id, al.actor_type, al.actor_id,
 // created_at keep one order across pages.
 const auditListOrder = " ORDER BY al.created_at DESC, al.id DESC"
 
-// distinctByLooseIndexScan returns the distinct values of one indexed column for a
-// tenant/mode, in O(distinct · log n) instead of O(rows).
-//
-// These two lists populate the audit page's filter dropdowns, and they ran as plain
-// `SELECT DISTINCT` on EVERY page open — reading the tenant's ENTIRE audit history
-// to produce a few dozen values. Postgres 16 has no btree skip scan, so no index
-// could rescue that shape; and audit_log is append-only (0150 revoked DELETE from
-// the runtime role), so the history it walks grows forever and can never be
-// reclaimed. The cost had no ceiling.
-//
-// This is the standard loose-index-scan idiom: seek the smallest value, then
-// repeatedly seek the smallest value STRICTLY GREATER than the last. Each step is
-// one index descent, so the work is proportional to the number of DISTINCT values —
-// which is what the dropdown actually wants — not to the number of rows.
-//
-// col is interpolated, never user input: the only two call sites pass the literals
-// below, and both are indexed by 0151.
-func distinctByLooseIndexScan(ctx context.Context, tx *sql.Tx, col, tenantID string, livemode bool, limit int) ([]string, error) {
-	q := fmt.Sprintf(`
-		WITH RECURSIVE t AS (
-			SELECT (SELECT MIN(%[1]s) FROM audit_log
-			         WHERE tenant_id = $1 AND livemode = $2) AS v
-			UNION ALL
-			SELECT (SELECT MIN(a.%[1]s) FROM audit_log a
-			         WHERE a.tenant_id = $1 AND a.livemode = $2 AND a.%[1]s > t.v)
-			FROM t WHERE t.v IS NOT NULL
-		)
-		SELECT v FROM t WHERE v IS NOT NULL ORDER BY v LIMIT $3`, col)
-
-	rows, err := tx.QueryContext(ctx, q, tenantID, livemode, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
 func scanAuditEntry(rows *sql.Rows) (domain.AuditEntry, error) {
 	var e domain.AuditEntry
 	var metaJSON []byte
@@ -587,41 +541,6 @@ func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter
 		}
 	}
 	return rows.Err()
-}
-
-// FilterOptions returns the distinct actions and resource_types recorded for
-// a tenant. The audit page uses this to build filter dropdowns dynamically,
-// so new event types appear automatically without a UI release.
-func (l *Logger) FilterOptions(ctx context.Context, tenantID string) (actions, resourceTypes []string, err error) {
-	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	tx, err := l.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer postgres.Rollback(tx)
-
-	// Both lists come from a LOOSE INDEX SCAN, not a plain DISTINCT — see
-	// distinctByLooseIndexScan. They populate the filter dropdowns on every audit
-	// page open, and a plain DISTINCT read the tenant's entire (unprunable) history
-	// to produce a few dozen values.
-	//
-	// Cap at 500 to bound the payload: a tenant should not organically produce more
-	// distinct actions than that, and if they do the cap drops the values sorting
-	// LAST alphabetically, not the oldest ones.
-	actions, err = distinctByLooseIndexScan(ctx, tx, "action", tenantID, live, 500)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	resourceTypes, err = distinctByLooseIndexScan(ctx, tx, "resource_type", tenantID, live, 500)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return actions, resourceTypes, nil
 }
 
 // CountCap bounds the "M total" the audit page shows.

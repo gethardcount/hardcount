@@ -439,7 +439,6 @@ export const api = {
   // Audit Log. total stops counting at 10,001: above 10,000 it means "more
   // than 10,000".
   listAuditLog: (params?: string) => apiRequest<ListPage<AuditEntry>>('GET', `/audit-log${params ? '?' + params : ''}`),
-  getAuditFilters: () => apiRequest<AuditFilterOptions>('GET', '/audit-log/filters'),
 
   // Webhooks
   listWebhookEndpoints: () => listAll<WebhookEndpoint>('/webhook-endpoints/endpoints'),
@@ -452,7 +451,6 @@ export const api = {
     apiRequest<WebhookEndpoint>('PATCH', `/webhook-endpoints/endpoints/${id}`, data),
   deleteWebhookEndpoint: (id: string) => apiRequest<{ status: string }>('DELETE', `/webhook-endpoints/endpoints/${id}`),
   rotateWebhookSecret: (id: string) => apiRequest<{ secret: string; secondary_valid_until?: string }>('POST', `/webhook-endpoints/endpoints/${id}/rotate-secret`),
-  getWebhookEndpointStats: () => listAll<{ endpoint_id: string; total_deliveries: number; succeeded: number; failed: number; success_rate: number }>('/webhook-endpoints/endpoints/stats'),
   // Endpoint drill-down: one page of ONE receiver's delivery history
   // (newest first), each row naming the business fact it carried
   // (event_type). An unknown id 404s instead of rendering an empty-but-
@@ -495,8 +493,6 @@ export const api = {
   // Provider cost rates: the whole table.
   listProviderCosts: () => listAll<ProviderCostRate>('/provider-costs'),
 
-  getUsageAnalytics: (period: string) =>
-    apiRequest<UsageAnalyticsResponse>('GET', `/analytics/usage?period=${period}`),
   // Home's list of usage no price bills, the last 30 days.
   listUnpricedUsage: () => apiRequest<ListUnpricedUsage200>('GET', '/usage/unpriced'),
 
@@ -1162,11 +1158,6 @@ export interface AuditEntry {
   created_at: string
 }
 
-export interface AuditFilterOptions {
-  actions: string[]
-  resource_types: string[]
-}
-
 export interface WebhookEndpoint {
   id: string
   url: string
@@ -1203,10 +1194,7 @@ export interface EndpointDelivery {
 }
 
 // Per-attempt timeline row served by GET /v1/webhook_events/{id}/deliveries.
-// Each row carries everything the dashboard's expandable timeline shows
-// plus the request_payload_sha256 the diff viewer uses to flag "payload
-// identical between attempts" (Stripe-style replay's common case). Keys
-// pinned by TestWireShape_WebhookEventDeliveries.
+// Keys pinned by TestWireShape_WebhookEventDeliveries.
 export interface WebhookDeliveryView {
   id: string
   event_id: string
@@ -1221,7 +1209,6 @@ export interface WebhookDeliveryView {
   status_code: number
   response_body: string
   error: string
-  request_payload_sha256: string
   attempted_at: string
   completed_at: string | null
   next_retry_at: string | null
@@ -1261,28 +1248,6 @@ export interface RevenueDataPoint {
   revenue_cents: number
   invoice_count: number
   [k: string]: unknown
-}
-
-export interface UsagePoint {
-  date: string
-  events: number
-  quantity: number
-  [k: string]: unknown
-}
-
-export interface TopMeterUsage {
-  meter_id: string
-  meter_name: string
-  event_name: string
-  events: number
-  quantity: number
-}
-
-export interface UsageAnalyticsResponse {
-  period: string
-  data: UsagePoint[]
-  top_meters: TopMeterUsage[]
-  totals: { events: number; quantity: number }
 }
 
 export async function downloadPDF(invoiceId: string, invoiceNumber: string) {

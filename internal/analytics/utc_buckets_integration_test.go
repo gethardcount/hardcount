@@ -43,7 +43,7 @@ func openNewYorkDB(t *testing.T) *postgres.DB {
 // Analytics buckets are UTC (handler.go). date_trunc/to_char on a timestamptz
 // use the SESSION TimeZone, so on a server running America/New_York a row at
 // 02:00Z (22:00 the previous evening in New York) was bucketed one day early.
-// Locks revenue-chart and usage buckets.
+// Locks the revenue-chart buckets.
 func TestAnalyticsBuckets_AreUTCWhateverTheSessionTimeZone(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
@@ -67,10 +67,6 @@ func TestAnalyticsBuckets_AreUTCWhateverTheSessionTimeZone(t *testing.T) {
 	}
 	inv := makePaidInvoice(t, ctx, invoice.NewPostgresStore(db), tenantID, cust.ID, "USD", 123_00)
 	markPaidAt(t, db, inv.ID, at)
-
-	// Usage: one event at `at`.
-	meter := seedMeter(t, db, tenantID, "UTC Meter", "k_utc_buckets")
-	seedUsageEvent(t, db, tenantID, cust.ID, meter, 7, at)
 
 	nyDB := openNewYorkDB(t)
 	// Control: the handler's own tx really runs on a New York session.
@@ -110,13 +106,5 @@ func TestAnalyticsBuckets_AreUTCWhateverTheSessionTimeZone(t *testing.T) {
 	call(h.revenueChart, "/revenue-chart?period=30d", &rev)
 	if len(rev.Data) != 1 || rev.Data[0].Date != wantBucket || rev.Data[0].RevenueCents != 123_00 {
 		t.Errorf("revenue-chart: got %+v, want one bucket %s with 12300 cents (payment at %s)", rev.Data, wantBucket, at.Format(time.RFC3339))
-	}
-
-	var use struct {
-		Data []UsagePoint `json:"data"`
-	}
-	call(h.usageAnalytics, "/usage?period=30d", &use)
-	if len(use.Data) != 1 || use.Data[0].Date != wantBucket {
-		t.Errorf("usage: got %+v, want one bucket %s (event at %s)", use.Data, wantBucket, at.Format(time.RFC3339))
 	}
 }

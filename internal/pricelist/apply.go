@@ -31,8 +31,8 @@ func errPriceListChanged() error {
 // markup, the providers, and the rates the list wrote. A plan that is up to
 // date gets no write.
 //
-// It returns 409 price_list_changed when the preview is no longer the same or
-// a cost changed before it was saved, 404 for an unknown plan, and 409
+// It returns 409 price_list_changed when the preview is no longer the same,
+// 404 for an unknown plan, and 409
 // plan_not_from_price_list for a plan no list made or whose list is gone.
 func (s *Service) ApplyUpdate(ctx context.Context, tenantID, planID string, opts UpdateOptions, fromNow bool, fingerprint string) (UpdatePreview, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -116,7 +116,7 @@ func (s *Service) applyTx(ctx context.Context, tx *sql.Tx, tenantID string, plan
 		priceIDs = append(priceIDs, sp.ID)
 	}
 
-	costs, err := s.writeCostsTx(ctx, tx, tenantID, u.costs, errPriceListChanged())
+	costs, err := s.writeCostsTx(ctx, tx, tenantID, u.costs)
 	if err != nil {
 		return err
 	}

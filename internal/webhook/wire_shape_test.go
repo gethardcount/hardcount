@@ -265,7 +265,6 @@ func TestWireShape_WebhookEventDeliveries(t *testing.T) {
 		"status_code",
 		"response_body",
 		"error",
-		"request_payload_sha256",
 		"attempted_at",
 		"completed_at",
 		"next_retry_at",
@@ -281,10 +280,10 @@ func TestWireShape_WebhookEventDeliveries(t *testing.T) {
 	// Forbidden PascalCase / camelCase leaks.
 	for _, k := range []string{
 		"ID", "EventID", "EndpointID", "AttemptNo", "StatusCode",
-		"ResponseBody", "RequestPayloadSHA256", "AttemptedAt",
+		"ResponseBody", "AttemptedAt",
 		"CompletedAt", "NextRetryAt", "IsReplay", "ReplayEventID",
 		"eventId", "endpointId", "attemptNo", "statusCode",
-		"responseBody", "requestPayloadSha256", "attemptedAt",
+		"responseBody", "attemptedAt",
 		"completedAt", "nextRetryAt", "isReplay", "replayEventId",
 	} {
 		if _, ok := row[k]; ok {
@@ -294,13 +293,9 @@ func TestWireShape_WebhookEventDeliveries(t *testing.T) {
 
 	// Value spot-checks:
 	// - attempt_no is a JSON number (1-indexed).
-	// - request_payload_sha256 is a hex string (SHA-256 = 64 chars).
 	// - is_replay is false for the original delivery.
 	if attempt, ok := row["attempt_no"].(float64); !ok || attempt != 1 {
 		t.Errorf("attempt_no: got %v (%T), want 1 (float64)", row["attempt_no"], row["attempt_no"])
-	}
-	if sha, ok := row["request_payload_sha256"].(string); !ok || len(sha) != 64 {
-		t.Errorf("request_payload_sha256: got %v (%T), want 64-char hex string", row["request_payload_sha256"], row["request_payload_sha256"])
 	}
 	if v, ok := row["is_replay"].(bool); !ok || v {
 		t.Errorf("is_replay: got %v (%T), want false for original delivery", row["is_replay"], row["is_replay"])

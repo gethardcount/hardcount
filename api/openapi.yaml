@@ -4164,58 +4164,6 @@ components:
         revenue_cents: 8650
         invoice_count: 1
 
-    AnalyticsUsagePoint:
-      type: object
-      description: |
-        Usage in one bucket of `GET /v1/analytics/usage`: a UTC day, or a
-        UTC month for `12m`.
-      required: [date, events, quantity]
-      properties:
-        date:
-          type: string
-          description: Bucket start, `YYYY-MM-DD` (or `YYYY-MM` for `12m`), in UTC.
-        events:
-          type: integer
-          format: int64
-          description: Usage events with a timestamp in the bucket, over all meters.
-        quantity:
-          type: string
-          description: Summed quantity, as a decimal string.
-      example:
-        date: "2026-10-12"
-        events: 1840
-        quantity: "412500"
-
-    AnalyticsTopMeter:
-      type: object
-      description: |
-        One of the meters with the most usage events in the window, in
-        `GET /v1/analytics/usage`.
-      required: [meter_id, meter_name, event_name, events, quantity]
-      properties:
-        meter_id:
-          type: string
-          description: The meter's id (`hc_mtr_…`).
-        meter_name:
-          type: string
-          description: The meter's display name.
-        event_name:
-          type: string
-          description: The event name usage events send to reach this meter.
-        events:
-          type: integer
-          format: int64
-          description: Usage events on this meter with a timestamp in the window.
-        quantity:
-          type: string
-          description: Summed quantity, as a decimal string.
-      example:
-        meter_id: hc_mtr_dajr122q3gpgqfoq5c10
-        meter_name: Tokens
-        event_name: tokens
-        events: 48210
-        quantity: "12500000"
-
     AnalyticsOverview:
       type: object
       required:
@@ -6573,7 +6521,7 @@ components:
           type: string
           description: |
             What was done, such as `create`, `update`, `revoke`, `finalize`
-            or `export`. `GET /v1/audit-log/filters` lists the values in use.
+            or `export`.
         resource_type:
           type: string
           description: The kind of resource, such as `invoice`, `api_key`, `setting` or `user`.
@@ -6618,28 +6566,6 @@ components:
         ip_address: 203.0.113.24
         request_id: req_dbjg652q3gpgqfoq5cd0
         created_at: "2026-11-01T09:12:30Z"
-
-    AuditLogFilters:
-      type: object
-      description: |
-        The values `GET /v1/audit-log` can filter on, from
-        `GET /v1/audit-log/filters`, for filter menus. Only entries in the
-        caller's mode count.
-      required: [actions, resource_types]
-      properties:
-        actions:
-          type: array
-          description: Every `action` value recorded in this mode, sorted A to Z, at most 500.
-          items:
-            type: string
-        resource_types:
-          type: array
-          description: Every `resource_type` value recorded in this mode, sorted A to Z, at most 500.
-          items:
-            type: string
-      example:
-        actions: [create, export, finalize, revoke, rotate, update]
-        resource_types: [api_key, customer, invoice, setting, subscription]
 
     WebhookEndpoint:
       type: object
@@ -6719,35 +6645,6 @@ components:
         active: true
         created_at: "2026-10-02T10:00:00Z"
         updated_at: "2026-10-02T10:00:00Z"
-
-    WebhookEndpointStats:
-      type: object
-      description: |
-        All-time delivery counts for one endpoint in the caller's mode, from
-        `GET /v1/webhook-endpoints/endpoints/stats`.
-      required: [endpoint_id, total_deliveries, succeeded, failed, success_rate]
-      properties:
-        endpoint_id:
-          type: string
-          description: The endpoint's id. It can name a deleted endpoint.
-        total_deliveries:
-          type: integer
-          description: All deliveries, including pending ones.
-        succeeded:
-          type: integer
-          description: Deliveries that got a 2xx answer.
-        failed:
-          type: integer
-          description: Deliveries that failed for good.
-        success_rate:
-          type: number
-          description: Percent (0-100) of finished deliveries that succeeded. Pending deliveries are not counted. 0 when none finished.
-      example:
-        endpoint_id: hc_whe_danslg2q3gpgqfoq5c80
-        total_deliveries: 120
-        succeeded: 117
-        failed: 1
-        success_rate: 99.15254237288136
 
     WebhookEndpointDelivery:
       type: object
@@ -6835,7 +6732,7 @@ components:
         `GET /v1/webhook_events/{id}/deliveries`. Each row is one
         endpoint's delivery of the event or of one of its replays, with the
         result of its latest attempt.
-      required: [id, event_id, endpoint_id, endpoint_url, endpoint_description, attempt_no, status, status_code, response_body, error, request_payload_sha256, attempted_at, completed_at, next_retry_at, is_replay, replay_event_id]
+      required: [id, event_id, endpoint_id, endpoint_url, endpoint_description, attempt_no, status, status_code, response_body, error, attempted_at, completed_at, next_retry_at, is_replay, replay_event_id]
       properties:
         id:
           type: string
@@ -6868,11 +6765,6 @@ components:
         error:
           type: string
           description: Why an attempt failed, such as `HTTP 500` or a connection error. Empty when no attempt failed.
-        request_payload_sha256:
-          type: string
-          description: |
-            SHA-256, in hex, of the event's data. Two rows with the same
-            value sent the same data.
         attempted_at:
           type: string
           format: date-time
@@ -6907,7 +6799,6 @@ components:
         status_code: 200
         response_body: '{"received":true}'
         error: ""
-        request_payload_sha256: 2729692ed25262f63668409fe4ef3b8a010360397231ebf671f77bac8956322e
         attempted_at: "2026-11-01T00:05:00Z"
         completed_at: "2026-11-01T00:05:01Z"
         next_retry_at: null
@@ -11884,47 +11775,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-  /v1/webhook-endpoints/endpoints/stats:
-    get:
-      tags: [Webhooks]
-      summary: Get delivery counts per webhook endpoint
-      operationId: getWebhookEndpointStats
-      description: |
-        All-time delivery counts for each endpoint that has deliveries, in
-        the caller's mode, ordered by endpoint id. Endpoints with no
-        deliveries are not listed. Deleted endpoints can appear.
-      parameters:
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Offset"
-      responses:
-        "200":
-          description: One row per endpoint
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [data, total]
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/WebhookEndpointStats"
-                  total:
-                    $ref: "#/components/schemas/ListTotal"
-              example:
-                data:
-                  - endpoint_id: hc_whe_danslg2q3gpgqfoq5c80
-                    total_deliveries: 120
-                    succeeded: 117
-                    failed: 1
-                    success_rate: 99.15254237288136
-                total: 1
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          $ref: "#/components/responses/InvalidPage"
   /v1/webhook-endpoints/events:
     get:
       tags: [Webhooks]
@@ -12027,7 +11877,6 @@ paths:
                     status_code: 200
                     response_body: '{"received":true}'
                     error: ""
-                    request_payload_sha256: 2729692ed25262f63668409fe4ef3b8a010360397231ebf671f77bac8956322e
                     attempted_at: "2026-11-01T00:05:00Z"
                     completed_at: "2026-11-01T00:05:01Z"
                     next_retry_at: null
@@ -12043,7 +11892,6 @@ paths:
                     status_code: 503
                     response_body: Service Unavailable
                     error: HTTP 503
-                    request_payload_sha256: 2729692ed25262f63668409fe4ef3b8a010360397231ebf671f77bac8956322e
                     attempted_at: "2026-11-01T10:30:00Z"
                     completed_at: null
                     next_retry_at: "2026-11-01T10:31:12Z"
@@ -19448,12 +19296,10 @@ paths:
             at the same time created the list's meter (`param: event_name`)
             first, so retry.
 
-            Also `concurrent_change`: one of the list's provider costs
-            changed while the request ran. With `default_for_new_customers`,
-            also when another write made a plan the default at the same
-            time, or a write to the plan that had the role held it too long.
-            Nothing is made; send the request again. A cost you saved
-            meanwhile is then left alone.
+            With `default_for_new_customers`, also `concurrent_change`:
+            another write made a plan the default at the same time, or a
+            write to the plan that had the role held it too long. Nothing is
+            made; send the request again.
           content:
             application/json:
               schema:
@@ -19977,78 +19823,6 @@ paths:
                   - date: "2026-11-01"
                     revenue_cents: 8650
                     invoice_count: 1
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-  /v1/analytics/usage:
-    get:
-      tags: [Dashboard]
-      x-internal: true
-      summary: Get usage over time
-      operationId: getAnalyticsUsage
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Returns usage-event counts and summed quantities per day, or per
-        month for `12m`, the 10 meters with the most events, and totals.
-        Buckets and meters with no events are left out.
-      parameters:
-        - name: period
-          in: query
-          description: The window. Any other value is treated as `30d`. `12m` is 365 days.
-          schema:
-            $ref: "#/components/schemas/AnalyticsPeriod"
-      responses:
-        "200":
-          description: Usage series, top meters and totals.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [period, data, top_meters, totals]
-                properties:
-                  period:
-                    $ref: "#/components/schemas/AnalyticsPeriod"
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/AnalyticsUsagePoint"
-                  top_meters:
-                    type: array
-                    maxItems: 10
-                    items:
-                      $ref: "#/components/schemas/AnalyticsTopMeter"
-                  totals:
-                    type: object
-                    required: [events, quantity]
-                    description: Totals over the whole window.
-                    properties:
-                      events:
-                        type: integer
-                        format: int64
-                        description: Usage events with a timestamp in the window.
-                      quantity:
-                        type: string
-                        description: Summed quantity, as a decimal string.
-              example:
-                period: "30d"
-                data:
-                  - date: "2026-10-12"
-                    events: 1840
-                    quantity: "412500"
-                  - date: "2026-10-13"
-                    events: 2210
-                    quantity: "530000"
-                top_meters:
-                  - meter_id: hc_mtr_dajr122q3gpgqfoq5c10
-                    meter_name: Tokens
-                    event_name: tokens
-                    events: 48210
-                    quantity: "12500000"
-                totals:
-                  events: 48210
-                  quantity: "12500000"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -21283,7 +21057,7 @@ paths:
           in: query
           schema:
             type: string
-          description: For example `invoice`, `api_key`, `setting`. See `/v1/audit-log/filters`.
+          description: For example `invoice`, `api_key`, `setting`.
         - name: resource_id
           in: query
           schema:
@@ -21293,7 +21067,7 @@ paths:
           in: query
           schema:
             type: string
-          description: For example `create`, `update`, `revoke`. See `/v1/audit-log/filters`.
+          description: For example `create`, `update`, `revoke`.
         - name: actor_id
           in: query
           schema:
@@ -21309,12 +21083,6 @@ paths:
           schema:
             type: string
           description: Upper bound on `created_at`, inclusive. RFC3339 or YYYY-MM-DD (23:59:59.999999 UTC, the end of that day).
-        - name: order
-          in: query
-          schema:
-            type: string
-            enum: [created_at]
-          description: The only supported order. Any other value is a 400.
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -21349,18 +21117,6 @@ paths:
                     request_id: req_dbjg652q3gpgqfoq5cd0
                     created_at: "2026-11-01T09:12:30Z"
                 total: 1
-        "400":
-          description: Unsupported `order` (code `invalid_request`)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: invalid_request
-                  message: invalid `order` — audit rows are ordered by created_at
-                  request_id: req_dbjg652q3gpgqfoq5cd0
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -21391,39 +21147,3 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: date_from
-  /v1/audit-log/filters:
-    get:
-      tags: [Dashboard]
-      x-internal: true
-      summary: List audit log filter values
-      operationId: getAuditLogFilters
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Returns the distinct `action` and `resource_type` values recorded
-        for the account in the caller's mode. Use these to fill filter
-        menus.
-      responses:
-        "200":
-          description: Filter values
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuditLogFilters"
-              example:
-                actions: [create, export, finalize, revoke, rotate, update]
-                resource_types: [api_key, customer, invoice, setting, subscription]
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: The caller lacks the `apikey:read` permission (a usage-only key).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: "insufficient permissions: this key type does not have apikey:read access"
-                  request_id: req_dbjg652q3gpgqfoq5cd0

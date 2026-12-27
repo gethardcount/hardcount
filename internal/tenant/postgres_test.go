@@ -63,27 +63,3 @@ func TestSettingsStore_GetSynthesizesDefaultsOnMiss(t *testing.T) {
 		t.Errorf("synthesized defaults mismatch:\n  got  %+v\n  want %+v", got, want)
 	}
 }
-
-func TestPostgresStore_UpdateStatus(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	store := tenant.NewPostgresStore(db)
-	ctx := postgres.WithLivemode(context.Background(), false)
-
-	id := testutil.CreateTestTenant(t, db, "Test")
-
-	// A status the tenants CHECK allows; nothing in Hardcount sets it.
-	const suspended = domain.TenantStatus("suspended")
-	updated, err := store.UpdateStatus(ctx, id, suspended)
-	if err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	if updated.Status != suspended {
-		t.Errorf("status: got %q, want suspended", updated.Status)
-	}
-
-	// Verify persisted
-	got, _ := store.Get(ctx, id)
-	if got.Status != suspended {
-		t.Errorf("persisted status: got %q, want suspended", got.Status)
-	}
-}

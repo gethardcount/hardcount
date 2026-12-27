@@ -12,7 +12,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -138,59 +137,22 @@ func TestCreatePlan_FailsWhole(t *testing.T) {
 	}
 }
 
-// typingCostWriter is the real cost store, except that a person saves a
-// cost on another connection after the service reads the account's costs
-// and before it writes any.
-type typingCostWriter struct {
-	CostWriter
-	typeCost func()
-	typed    bool
-}
-
-func (w *typingCostWriter) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]domain.ProviderCostRate, error) {
-	have, err := w.CostWriter.ProviderCostRatesTx(ctx, tx)
-	if !w.typed {
-		w.typed = true
-		w.typeCost()
-	}
-	return have, err
-}
-
-// A person's cost is never overwritten by a new plan's costs. Saved while
-// the plan is being made, after the request read the costs, it refuses the
-// request with concurrent_change and nothing is made. There before the
-// request, as on the retry, it is left alone and the plan is made.
+// A cost a person set before the request is left alone by a new plan's costs.
 func TestCreatePlan_LeavesAPersonsCostAlone(t *testing.T) {
 	f := newIntegrationFixture(t)
-	tenantID := testutil.CreateTestTenant(t, f.db, "cost saved during a create")
+	tenantID := testutil.CreateTestTenant(t, f.db, "a person's cost")
 	ctx := postgres.WithLivemode(context.Background(), false)
-	typing := &typingCostWriter{CostWriter: f.costs, typeCost: func() {
-		if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
-			Provider: "anthropic", Model: "claude-opus-4.5", TokenType: "output", UnitCostCents: decimal.RequireFromString("0.002"),
-		}, nil); err != nil {
-			t.Fatalf("save the person's cost: %v", err)
-		}
-	}}
-	svc := testparts.Fill(NewService(f.db, f.store, f.svc.registry, f.pricingSvc, typing))
+	if _, err := f.costs.UpsertProviderCostRateAudited(ctx, tenantID, domain.ProviderCostRate{
+		Provider: "anthropic", Model: "claude-opus-4.5", TokenType: "output", UnitCostCents: decimal.RequireFromString("0.002"),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); err != nil {
+		t.Fatal(err)
+	}
 	opus := tokenKey{"claude-opus-4.5", "output"}
-
-	if _, err := svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); errs.Code(err) != "concurrent_change" {
-		t.Fatalf("a cost saved during the create: %v, want concurrent_change", err)
-	}
-	for _, table := range []string{"meters", "plans", "plan_prices", "plan_price_lists"} {
-		if n := countRows(t, f.db, tenantID, table); n != 0 {
-			t.Errorf("%s after the refusal: %d rows, want 0", table, n)
-		}
-	}
-	if got := costRates(t, f, ctx, tenantID); len(got) != 1 || got[opus] != "0.002 -" {
-		t.Errorf("costs after the refusal = %v, want only the person's 0.002", got)
-	}
-
-	if _, err := svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); err != nil {
-		t.Fatalf("retry: %v", err)
-	}
 	if got := costRates(t, f, ctx, tenantID); len(got) == 1 || got[opus] != "0.002 -" {
-		t.Errorf("after the retry: %d costs, opus-4.5 output %q; want the list's costs and the person's 0.002", len(got), got[opus])
+		t.Errorf("%d costs, opus-4.5 output %q; want the list's costs and the person's 0.002", len(got), got[opus])
 	}
 }
 

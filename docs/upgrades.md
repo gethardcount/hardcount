@@ -213,6 +213,18 @@ plan made from a list is a row on the plan, whose metadata has `price_list`
 and `price_list_version` where it had `recipe_key` and `recipe_version`.
 Rows of old installs stay.
 
+### Three routes, a field and a parameter are removed
+
+These matter only if your code uses them.
+
+| Gone | Use instead |
+|---|---|
+| `GET /v1/webhook-endpoints/endpoints/stats`, and the success rate in the dashboard | `GET /v1/webhook-endpoints/endpoints/{id}/deliveries`: each delivery with its `status` |
+| `GET /v1/analytics/usage` | `GET /v1/usage-events/aggregate`: the events and quantities in a period, with a total for each meter |
+| `GET /v1/audit-log/filters` | Nothing. `GET /v1/audit-log` takes the same `action` and `resource_type` as before. The dashboard's menus no longer offer values that only an earlier release wrote; a link that filters on one still works |
+| `request_payload_sha256` in `GET /v1/webhook_events/{id}/deliveries` | Nothing: a resend always sends the same data |
+| `order` on `GET /v1/audit-log` | Leave it out: it now answers `422`. The list is newest first, as before |
+
 ### Updating a plan from its price list
 
 These matter only if your code calls these routes or reads their audit rows.
@@ -223,12 +235,6 @@ These matter only if your code calls these routes or reads their audit rows.
   record as the list's. An update still records them. To know whether an
   update has anything to write, read `up_to_date`: it stays `false` until
   they are recorded.
-- **Making a plan from the list can answer `409` `concurrent_change`** when
-  one of the list's provider costs changes while the request runs. Nothing
-  is made. The change can be yours, or come from another request that makes
-  or updates a plan from the list. Send the request again: a cost you set at
-  a rate of your own is left alone. Before, the plan was made without the
-  cost you saved.
 - **`marked_price_ids` and `marked_provider_cost_ids` are gone** from the
   audit rows. The row of a new plan lists those costs in
   `provider_cost_ids`. The row of an update does not name a price or cost
