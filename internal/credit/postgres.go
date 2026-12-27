@@ -41,8 +41,9 @@ type OutboxEnqueuer interface {
 }
 
 // SetOutboxEnqueuer wires transactional balance-crossing events (ADR-078:
-// credit.balance_depleted / balance_recovered). Optional — when unset, no
-// events are enqueued.
+// credit.balance_depleted / balance_recovered). With none, as in unit
+// tests, no event is queued; wired.Must stops the server from starting that
+// way.
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // emitBalanceCrossings enqueues the ADR-078 balance-VALUE crossing events for

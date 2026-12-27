@@ -10,19 +10,19 @@ import (
 
 const ourPackages = "github.com/gethardcount/hardcount/"
 
-// Must panics when a part of root has a part of its own that is not set, and
-// names every such field, such as payment.Stripe.disputes. root is a pointer
-// to a struct. Must checks its fields, then the fields of every Hardcount
-// struct they lead to, so a new part or field is covered without a change
-// here.
+// Must panics when a part is not set, and names every such field, such as
+// payment.Stripe.disputes. root is a pointer to a struct. Must checks its
+// fields, then the fields of every Hardcount struct they lead to, so a new
+// part or field is covered without a change here.
 //
 // A field counts as a part when its type is an interface or a pointer to a
 // Hardcount struct. A nil pointer stored in an interface counts as not set.
-// Functions, maps, slices and other packages' types are not checked. optional
-// lists the pointer types that may stay unset, each as a nil pointer:
-// (*crypto.Encryptor)(nil).
+// Any other field is not checked: a function, a map, a slice, an array, a
+// struct with no name, a pointer to another package's type. Nor does Must see
+// what a function value captured. optional lists the pointer types that may
+// stay unset, each as a nil pointer: (*crypto.Encryptor)(nil).
 //
-// Without it, a forgotten setter would still build and start. Some parts then
+// Without this check, a forgotten setter would still build and start. Some parts then
 // fail at the first request that needs them. Others skip the work without a
 // word: no audit row, no webhook event. The constructors cannot check this,
 // because the parts need each other: the invoice service needs the billing
@@ -34,7 +34,7 @@ func Must(root any, optional ...any) {
 	}
 	w.follow(reflect.ValueOf(root))
 	if len(w.missing) > 0 {
-		panic("the server is missing parts it needs: " + strings.Join(w.missing, ", ") + " (set them in internal/api/wire.go)")
+		panic("the server is missing parts it needs: " + strings.Join(w.missing, ", ") + " (set them in internal/api/wire.go or cmd/hardcount/main.go)")
 	}
 }
 

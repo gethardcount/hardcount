@@ -112,13 +112,13 @@ func NewService(store Store) *Service {
 }
 
 // SetAuditLogger wires in-tx audit emission for customer creation (ADR-090).
-// Nil-safe: unwired services skip emission, which keeps narrow unit tests
-// fake-friendly. Distinct from Handler.SetAuditLogger (the post-hoc writer
+// With none, as in unit tests, no row is written; wired.Must stops the server
+// from starting that way. Distinct from Handler.SetAuditLogger (the post-hoc writer
 // still used by update / billing-profile / token-rotate) — the same
 // *audit.Logger satisfies both.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
-// SetStripeSyncer configures Stripe sync (optional, breaks circular dep).
+// SetStripeSyncer wires the copy of a billing profile to Stripe.
 func (s *Service) SetStripeSyncer(syncer StripeSyncer) {
 	s.stripeSyncer = syncer
 }

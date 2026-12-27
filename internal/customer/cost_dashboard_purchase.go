@@ -36,7 +36,7 @@ type KeyLimiter interface {
 
 // SetPurchases wires POST /v1/public/cost-dashboard/{token}/topups: starter
 // makes the top-up, and limit counts each customer's purchases
-// (PurchasesPerHour). Without both the route answers 500.
+// (PurchasesPerHour).
 func (h *Handler) SetPurchases(starter TopupStarter, limit KeyLimiter) {
 	h.purchases = starter
 	h.purchaseLimit = limit
@@ -68,10 +68,6 @@ type PurchaseResponse struct {
 // Then StartCustomerTopup refuses, or makes the top-up. A purchase it
 // refuses has already been counted.
 func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
-	if h.purchases == nil || h.purchaseLimit == nil {
-		respond.FromError(w, r, errors.New("customer purchases not wired (SetPurchases)"), "topup")
-		return
-	}
 	var body PurchaseRequest
 	if !respond.DecodeStrict(w, r, &body) {
 		return

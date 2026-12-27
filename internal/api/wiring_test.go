@@ -7,13 +7,12 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/gethardcount/hardcount/internal/platform/wired"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// The server does not start when a part is missing. Each part here fails
-// without a word while the server runs: a refund or a dispute made in Stripe
-// is not recorded, a webhook event is not queued, an audit row is not
-// written.
+// The server does not start when a part is missing. Without this, some of
+// these parts would fail only when a rare event arrives, such as a dispute.
+// Others would skip the work without a word: no audit row, no webhook event.
 func TestServer_DoesNotStartWithAPartMissing(t *testing.T) {
 	for _, part := range []string{
 		"payment.Stripe.refundUpdater",
@@ -27,18 +26,22 @@ func TestServer_DoesNotStartWithAPartMissing(t *testing.T) {
 		"api.hostedInvoiceStripeAdapter.audit",
 		"tenant.BootstrapDeps.Audit",
 		"billing.Engine.taxProviders",
+		"customer.Handler.purchases",
+		"customer.Handler.purchaseLimit",
+		"paymentmethods.Handler.customerLookup",
+		"paymentmethods.Handler.emailer",
 	} {
 		t.Run(part, func(t *testing.T) {
-			s := newTestServer()
+			s := wire(&postgres.DB{}, nil)
 			if !emptyPart(reflect.ValueOf(s), part, map[any]bool{}) {
 				t.Fatalf("the server leads to no %s: was it renamed?", part)
 			}
 			defer func() {
 				if msg := fmt.Sprint(recover()); !strings.Contains(msg, part) {
-					t.Errorf("wired.Must: %s; want a panic that names %s", msg, part)
+					t.Errorf("starting the server: %s; want a panic that names %s", msg, part)
 				}
 			}()
-			wired.Must(s)
+			s.finish()
 		})
 	}
 }

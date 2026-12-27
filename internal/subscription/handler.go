@@ -23,8 +23,9 @@ type PlanReader interface {
 
 // TenantLocator resolves the tenant's billing timezone, the zone the engine
 // computes period boundaries in (ADR-058), so a subscription's period is
-// shown in it. *billing.Engine satisfies it (TenantLocation). Optional: when
-// unwired (narrow tests) the period is shown in UTC. A wired locator's read
+// shown in it. *billing.Engine satisfies it (TenantLocation). With none,
+// as in unit tests, the period is shown in UTC; wired.Must stops the server
+// from starting that way. A wired locator's read
 // failure is an error, never UTC (P24).
 type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)

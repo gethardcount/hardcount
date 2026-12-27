@@ -120,10 +120,18 @@ type Server struct {
 // part is not set (wired.Must) or the built-in price lists fail to load, so a
 // broken build does not start.
 func NewServer(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
-	s := wire(db, clk, opts...)
+	return wire(db, clk, opts...).finish()
+}
+
+// finish mounts the routes, then stops the start if a part is missing.
+func (s *Server) finish() *Server {
 	s.router = s.routes()
-	// Without an encryption key, in development, nothing is encrypted.
-	wired.Must(s, (*crypto.Encryptor)(nil))
+	if s.settings.EncryptionKey == "" {
+		// Without a key, in development, nothing is encrypted.
+		wired.Must(s, (*crypto.Encryptor)(nil))
+	} else {
+		wired.Must(s)
+	}
 	return s
 }
 

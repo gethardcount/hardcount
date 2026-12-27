@@ -29,7 +29,7 @@ import (
 // newTestServer builds the production Server on a zero DB, so a test may send
 // only requests answered without the database, such as /health or one with no
 // credentials. NewServer runs wired.Must, so every test that calls
-// this also proves no engine collaborator is missing.
+// this also proves that no part is missing.
 func newTestServer() *Server {
 	return NewServer(&postgres.DB{}, nil)
 }

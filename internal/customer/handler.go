@@ -107,8 +107,9 @@ func NewHandler(svc *Service) *Handler {
 
 // SetAuditLogger wires the audit logger. Currently used by the
 // cost-dashboard token rotate endpoint (record that a rotation happened
-// without leaking the plaintext token into the audit trail). Nil-safe —
-// callers that don't audit just skip the entry.
+// without leaking the plaintext token into the audit trail). With none, as in
+// unit tests, no row is written; wired.Must stops the server from starting
+// that way.
 func (h *Handler) SetAuditLogger(l *audit.Logger) {
 	h.auditLogger = l
 }
@@ -129,9 +130,8 @@ func (h *Handler) SetCreditPageBaseURL(u string) {
 }
 
 // SetSentEmailsLister wires the email-outbox lister used by
-// GET /v1/customers/{id}/sent-emails. Nil-safe — when unwired, the
-// endpoint returns 503 to make the misconfiguration loud rather than
-// silently returning an empty list.
+// GET /v1/customers/{id}/sent-emails. With none it answers 500,
+// not an empty list; wired.Must stops the server from starting that way.
 func (h *Handler) SetSentEmailsLister(l SentEmailsLister) {
 	h.sentEmails = l
 }
@@ -437,11 +437,6 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 // 30 days, newest first. Powers the "Sent emails" section on the
 // customer detail page (Stripe shape — docs.stripe.com/invoicing/
 // send-email lists the email log on the customer page).
-//
-// Returns 503 when the lister isn't wired (production wires via
-// router; narrow tests can leave it nil — make the misconfig loud
-// rather than silently returning an empty list and hiding a wiring
-// bug from the operator).
 func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := strings.TrimSpace(chi.URLParam(r, "id"))

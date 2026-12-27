@@ -115,8 +115,8 @@ type StripeKeyHealth interface {
 	ClearKeyRejected(ctx context.Context, tenantID string, livemode bool) error
 }
 
-// SetKeyHealth wires the Settings mark for a refused key. Optional: nil
-// leaves only the metric and the log line.
+// SetKeyHealth wires the Settings mark for a refused key. With none, as in
+// unit tests, a refused key shows only in the metric and the log.
 func (s *Stripe) SetKeyHealth(k StripeKeyHealth) { s.keyHealth = k }
 
 // AuditEmitter is the narrow in-tx audit seam (ADR-090).
@@ -339,9 +339,9 @@ func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail 
 }
 
 // PaymentMethodAttacher persists a PM row after a Stripe setup_intent
-// succeeds. Optional — if nil, setup_intent.succeeded events are logged
-// and ack'd but no payment_methods row is created. In practice the
-// router always wires paymentmethods.Service here.
+// succeeds. paymentmethods.Service is the real one. With none, as in unit
+// tests, the event is logged and acknowledged and no row is written;
+// wired.Must stops the server from starting that way.
 //
 // makeDefault makes the card the customer's default, the card Hardcount charges
 // next: set for a card saved through a Hardcount setup flow (ADR-021). Without
@@ -370,7 +370,7 @@ func (s *Stripe) SetPaymentMethodAttacher(a PaymentMethodAttacher) {
 }
 
 // CustomerByStripeIDResolver maps a Stripe Customer ID back to the Hardcount
-// customer ID. Optional fallback for setup_intent.succeeded: a Checkout
+// customer ID, the fallback for setup_intent.succeeded: a Checkout
 // session in setup mode only carries hardcount_customer_id on the SetupIntent
 // when its creator set setup_intent_data.metadata — and not every call site
 // does. Rather than depend on that discipline at every session-creation
@@ -383,8 +383,8 @@ type CustomerByStripeIDResolver interface {
 }
 
 // SetCustomerResolver wires the Stripe-customer → hardcount-customer resolver
-// used as the setup_intent.succeeded fallback. Optional: nil leaves the
-// handler dependent on SetupIntent metadata alone (test default).
+// used as the setup_intent.succeeded fallback. With none, as in unit tests,
+// the handler has only the SetupIntent's metadata.
 func (s *Stripe) SetCustomerResolver(r CustomerByStripeIDResolver) {
 	s.customerResolver = r
 }

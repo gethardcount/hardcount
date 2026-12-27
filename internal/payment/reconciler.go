@@ -72,7 +72,8 @@ type Reconciler struct {
 	// primitive so they fire the full side-effects (event, email).
 	settler Settler
 	// hostedLedger + hostedReader drive the hosted-page sweep
-	// (reconciler_hosted.go). Nil-tolerant: unwired, that sweep is skipped.
+	// (reconciler_hosted.go). With none, as in unit tests, that sweep is
+	// skipped.
 	hostedLedger HostedSessionLedger
 	hostedReader CheckoutSessionReader
 	hostedCards  CheckoutCardRecorder

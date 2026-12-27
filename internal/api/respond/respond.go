@@ -149,9 +149,9 @@ func Forbidden(w http.ResponseWriter, r *http.Request, message string) {
 }
 
 // RateLimited writes a 429 rate_limit_error with code rate_limited, and wait
-// as Retry-After: whole seconds, rounded up, at least 1.
+// as Retry-After: whole seconds, rounded up.
 func RateLimited(w http.ResponseWriter, r *http.Request, wait time.Duration, message string) {
-	w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(wait.Seconds())), 1)))
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 	Error(w, r, http.StatusTooManyRequests, "rate_limited", message)
 }
 
