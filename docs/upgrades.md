@@ -23,6 +23,28 @@ only way back.
    An install older than v0.11.0 upgrades to v0.11.0 first, then onward
    ([how](#coming-from-a-release-before-v0110)).
 
+### Upgrade a quick start
+
+A quick start keeps running the version its `.env` names. A newer
+`quickstart.sh` says so and does not change it. The steps below take no
+backup, because a quick start holds trial data. After step 4 there is no way
+back to the old version except to delete the install and start again.
+
+1. In `deploy/compose`, stop it: `./quickstart.sh stop`. You see "Stopped.
+   Your data is kept."
+2. Get the new release. Replace `v0.X.Y` with its number:
+   `git fetch --tags && git checkout v0.X.Y`
+3. In `deploy/compose/.env`, change the version at the end of two lines:
+
+   ```bash
+   HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:v0.X.Y
+   HARDCOUNT_DASHBOARD_IMAGE=ghcr.io/gethardcount/hardcount-dashboard:v0.X.Y
+   ```
+
+4. Start it: `./quickstart.sh`. You see "Starting Hardcount v0.X.Y from the
+   published images." The upgrade of the database runs as it starts, and
+   your login, keys and data stay the same.
+
 ### Coming from a release before v0.11.0
 
 Releases after v0.11.0 start from v0.11.0's database schema. An install of

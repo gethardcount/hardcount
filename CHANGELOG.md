@@ -90,6 +90,7 @@ original text.
 ### Fixed
 
 - **A backlog of emails or webhooks now goes out in small batches.** A server could take the whole queue at once, so a crash or a slow mail server delayed all of it by about six minutes. A large backlog of emails can now take longer to clear: Hardcount sends [20 to 30 a minute](docs/ops/email-setup.md). ([#2243](https://github.com/gethardcount/hardcount/pull/2243))
+- **A newer `quickstart.sh` no longer says it starts the new version while the old one keeps running.** It names the version your `.env` runs, and where the upgrade steps are: [Upgrade a quick start](docs/upgrades.md#upgrade-a-quick-start). ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
 - **A refused Stripe call no longer writes the customer's email, name, phone or card's last 4 digits to the logs.** A rate-limited charge could also save them in the invoice's payment attempts. Logs now have Stripe's message, code and request ID. Logs you already keep may hold the old text. ([#2238](https://github.com/gethardcount/hardcount/pull/2238))
 - **An invoice voided before its email was sent is no longer emailed as due.** Its Activity says the email was not sent, and why. A paid or uncollectible invoice is still emailed. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))
 - **The dashboard no longer says that Settings can add a business name to an invoice already issued without one.** An issued invoice's details do not change; the name you set is on later invoices. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))

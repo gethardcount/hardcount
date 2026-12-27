@@ -17,6 +17,7 @@ dir="$work/compose"
 calls="$work/docker-calls"
 cp -R "$root/deploy/compose" "$dir"
 rm -f "$dir/.env" "$dir/quickstart-credentials.json"
+cp "$dir/quickstart.sh" "$work/quickstart.sh"
 
 mkdir "$work/bin"
 cat > "$work/bin/docker" <<'EOF'
@@ -77,6 +78,7 @@ qs() {
   (cd "$dir" && ./quickstart.sh "$@" < "$work/in") > "$work/out" 2>&1 || status=$?
 }
 said() { grep -qF -- "$1" "$work/out"; }
+not_said() { ! said "$1"; }
 no_calls() { [ ! -s "$calls" ]; }
 called() { grep -qxF -- "$1" "$calls"; }
 # Every Compose call names the project with -p, so Compose never falls back
@@ -110,6 +112,17 @@ check "fresh start succeeds" test "$status" -eq 0
 check "fresh start writes NGINX_HTTP_PORT=127.0.0.1:8080" grep -qx 'NGINX_HTTP_PORT=127.0.0.1:8080' "$dir/.env"
 check "fresh start prints the dashboard at port 8080" said "http://localhost:8080"
 check "fresh start names its project on every Compose call" every_call_names hardcount-quickstart
+own=$(sed -n 's/^HARDCOUNT_VERSION="\(.*\)"$/\1/p' "$dir/quickstart.sh")
+check "fresh start names the script's own version" said "Starting Hardcount $own from the published images."
+check "fresh start says nothing about another version" not_said "this install stays on"
+# The same install, started by the script of another release.
+cp "$dir/.env" "$work/own.env"
+sed "s/^HARDCOUNT_VERSION=.*/HARDCOUNT_VERSION=\"v99.0.0\"/" "$work/quickstart.sh" > "$dir/quickstart.sh"
+qs ""
+check "another release's script: names the version the .env runs" said "Starting Hardcount $own from the published images."
+check "another release's script: says the install stays on it" said "this install stays on $own"
+check "another release's script: keeps the .env" cmp -s "$dir/.env" "$work/own.env"
+cp "$work/quickstart.sh" "$dir/quickstart.sh"
 qs "" demo
 check "demo names its project on every Compose call" every_call_names hardcount-quickstart
 

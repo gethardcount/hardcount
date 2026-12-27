@@ -339,6 +339,7 @@ at step 5 ([how](guides/sell-prepaid-credit.md#record-a-payment-you-received)).
 | Run the demo again | `./quickstart.sh demo` | The same ten steps, for a new customer and new invoice numbers. |
 | Stop Hardcount and keep its data | `./quickstart.sh stop` | "Stopped. Your data is kept. Run ./quickstart.sh to start again." |
 | Start it again | `./quickstart.sh` | The same "Hardcount is running." box. |
+| Move to a newer release | [Upgrade a quick start](upgrades.md#upgrade-a-quick-start) | The start line names the new version. |
 | Stop Hardcount and delete its data (cannot be undone) | `./quickstart.sh destroy`, then type `hardcount-quickstart` when it asks. `./quickstart.sh destroy --yes` skips the question. | "Stopped, and the data of this quickstart install is deleted." |
 
 ## If something goes wrong
