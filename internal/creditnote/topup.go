@@ -135,15 +135,14 @@ func (s *Service) issueNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 	// The insert reads this back as false: a lost dispute's note is known by
 	// the dispute that names it, which is written later.
 	cn.ReturnedByBank = note.ReturnedByBank
-	// Trivially won on a row this transaction created, but the one writer of
-	// issued, and it stamps issued_at. A bank's return is issued with no tax
-	// reversal owed (RevokeForLostDisputeTx).
-	won, err := s.store.TransitionStatusTx(ctx, tx, tenantID, cn.ID, domain.CreditNoteDraft, domain.CreditNoteIssued, !cn.ReturnedByBank)
+	// A note for a bank's return is issued with no tax reversal owed
+	// (RevokeForLostDisputeTx).
+	issued, err := s.store.IssueDraftTx(ctx, tx, tenantID, cn.ID, !cn.ReturnedByBank)
 	if err != nil {
 		return domain.CreditNote{}, fmt.Errorf("issue credit note %s: %w", cn.CreditNoteNumber, err)
 	}
-	if !won {
-		return domain.CreditNote{}, fmt.Errorf("credit note %s lost its issue CAS on the transaction that created it (impossible; investigate)", cn.ID)
+	if !issued {
+		return domain.CreditNote{}, fmt.Errorf("credit note %s is not a draft on the transaction that created it (impossible; investigate)", cn.ID)
 	}
 	cn.Status = domain.CreditNoteIssued
 	if cn.RevokedCreditCents > 0 {

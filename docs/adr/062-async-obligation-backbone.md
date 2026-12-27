@@ -307,7 +307,7 @@ comparisons made here were against an obligations queue and against
 promote-on-detect. A third option needed neither: set the boolean that already
 exists, in the statement that already issues the note.
 
-- `TransitionStatusTx` (the only writer of `status='issued'`) sets
+- `IssueDraftTx` (the only writer of `status='issued'`) sets
   `tax_reversal_pending` when the note has an amount and Stripe Tax
   calculated or recorded its invoice (the invoice has a calculation id or a
   transaction id), with or without tax. A transaction with no tax records

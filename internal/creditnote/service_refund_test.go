@@ -197,7 +197,7 @@ func issueNote(t *testing.T, svc *Service, inv domain.Invoice, cn domain.CreditN
 	if err != nil {
 		t.Fatalf("store note: %v", err)
 	}
-	if _, err := store.transition(ctx, inv.TenantID, created.ID, domain.CreditNoteDraft, domain.CreditNoteIssued); err != nil {
+	if _, err := store.IssueDraftTx(ctx, nil, inv.TenantID, created.ID, true); err != nil {
 		t.Fatalf("issue note: %v", err)
 	}
 	out, err := svc.callStripeAfterIssue(ctx, inv.TenantID, store.notes[created.ID], inv)

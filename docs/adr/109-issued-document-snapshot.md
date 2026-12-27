@@ -418,7 +418,7 @@ change; its callers re-read the row.
 | `invoice/postgres.go` `CreateAudited` (deleted 2026-11-08; operator create now uses `createWithLineItemsInTx`) | operator create (always draft today) | yes, when status is not `draft` |
 | `invoice/postgres.go` `updateStatusInTx` (target `finalized`) | `Service.Finalize` for engine drafts, tax-retry auto-finalize (scheduler, test clock, operator retry, `RetryCustomerDataErrors`, `RetryProviderConfigErrors`) | yes |
 | `invoice/postgres.go` `FinalizeWithDates` | `Service.Finalize` for operator-composed invoices | yes |
-| `creditnote/postgres.go` `TransitionStatusTx` (target `issued`) | `Service.Issue`, commit relief, every auto-issue | yes |
+| `creditnote/postgres.go` `IssueDraftTx` | `Service.Issue`, commit relief, every auto-issue | yes |
 | `cmd/hardcount-migrate-safety/seed.go` | synthetic rows for migration timing, not a product path | no: they stand for pre-0177 rows |
 
 A missing customer row fails the issue instead of writing an empty copy.

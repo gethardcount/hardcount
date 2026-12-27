@@ -44,17 +44,16 @@ func (n givenNumber) NextCreditNoteNumberTx(context.Context, *sql.Tx, string) (s
 	return string(n), nil
 }
 
-// TransitionForTest moves a note from `from` to `to` on a transaction of its
-// own (TransitionStatusTx), as an issue does, and reports whether it won.
-func TransitionForTest(ctx context.Context, s *PostgresStore, tenantID, id string, from, to domain.CreditNoteStatus) (bool, error) {
+// IssueDraftForTest issues a draft note on a transaction of its own.
+func IssueDraftForTest(ctx context.Context, s *PostgresStore, tenantID, id string) (bool, error) {
 	tx, err := s.BeginTx(ctx, tenantID)
 	if err != nil {
 		return false, err
 	}
 	defer postgres.Rollback(tx)
-	won, err := s.TransitionStatusTx(ctx, tx, tenantID, id, from, to, true)
+	issued, err := s.IssueDraftTx(ctx, tx, tenantID, id, true)
 	if err != nil {
 		return false, err
 	}
-	return won, tx.Commit()
+	return issued, tx.Commit()
 }
