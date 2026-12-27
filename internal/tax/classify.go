@@ -1,7 +1,6 @@
 package tax
 
 import (
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -59,42 +58,15 @@ const (
 	ErrCodeUnknown ErrorCode = "unknown"
 )
 
-// CleanMessage extracts a human-readable line from a provider error.
-// The payload is often a Stripe Tax JSON envelope, and this returns just its
-// message field. Falls back to the raw string (capped) when the input isn't
-// a recognisable envelope.
-//
-// Idempotent: passing an already-clean message returns it unchanged.
-func CleanMessage(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	// Strip a leading provider-name prefix ("stripe tax: ", "stripe_tax: ").
-	// The Stripe Tax provider wraps the upstream payload with the
-	// provider name to disambiguate when one tenant uses multiple providers.
-	stripped := stripProviderPrefix(raw)
-	// Try to parse as a Stripe-shaped error envelope.
-	var env struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(stripped), &env); err == nil && env.Message != "" {
-		return env.Message
-	}
-	if len(stripped) > 200 {
-		return errs.Clip(stripped, 200) + "…"
-	}
-	return stripped
-}
-
-// FailureText is a failed provider call in words, for the dashboard: Stripe's
-// own message when Stripe answered, otherwise the error's text, at most 500
-// bytes.
+// FailureText is a failed provider call in words, for the operator: Stripe's
+// own message when Stripe answered, otherwise the error's text without the
+// provider's name in front. It is at most 500 bytes.
 func FailureText(err error) string {
 	var se *stripe.Error
 	if errors.As(err, &se) && se.Msg != "" {
 		return errs.Clip(se.Msg, 500)
 	}
-	return errs.Clip(CleanMessage(err.Error()), 500)
+	return errs.Clip(stripProviderPrefix(err.Error()), 500)
 }
 
 // Classify maps a provider error (as returned by Provider.Calculate)
@@ -103,10 +75,9 @@ func FailureText(err error) string {
 //
 // The classifier is heuristic — it inspects the error message text
 // rather than asking the provider to declare its category — because
-// Provider.Calculate's contract is `error`, not a typed value. This
-// matches the reality: Stripe Tax returns a JSON envelope inside an
-// error wrapper, and the cleanest place to centralise pattern
-// matching is here, not at every call site.
+// Provider.Calculate's contract is `error`, not a typed value. A Stripe
+// error's text has the message, HTTP status, code and parameter
+// (payment.safeStripeError), and the patterns read all four.
 //
 // Unmatched errors classify to ErrCodeUnknown; that's the safe
 // default — the operator sees the provider's own message.
@@ -184,9 +155,9 @@ var (
 // stripProviderPrefix strips a leading "<name>:" or "<name> tax:" or
 // "<snake_name>:" prefix from a provider error string. Examples:
 //
-//	"stripe tax: {...}"     → "{...}"
-//	"stripe_tax: {...}"     → "{...}"
-//	"manual: rate not set"  → "rate not set"
+//	"stripe tax: no country" → "no country"
+//	"stripe_tax: no country" → "no country"
+//	"manual: rate not set"   → "rate not set"
 //
 // Idempotent: a string with no provider prefix is returned unchanged.
 func stripProviderPrefix(s string) string {

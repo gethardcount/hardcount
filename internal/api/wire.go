@@ -35,7 +35,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/gethardcount/hardcount/internal/user"
 	"github.com/gethardcount/hardcount/internal/webhook"
-	"github.com/stripe/stripe-go/v82"
 )
 
 // ServerOption sets a boot-time value that cmd/hardcount reads from config.
@@ -117,9 +116,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if sharedEnc != nil {
 		tenantStripeStore.SetEncryptor(sharedEnc)
 	}
-	tenantStripeSvc := tenantstripe.NewService(tenantStripeStore, func(secretKey string) *stripe.Client {
-		return stripe.NewClient(secretKey)
-	})
+	tenantStripeSvc := tenantstripe.NewService(tenantStripeStore, payment.NewStripeClient)
 	tenantStripeH := tenantstripe.NewHandler(tenantStripeSvc)
 	var stripeCreds payment.StripeCredentials = tenantStripeSvc
 	if len(o.stripeKeys) > 0 {

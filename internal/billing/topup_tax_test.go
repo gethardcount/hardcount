@@ -3,9 +3,12 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stripe/stripe-go/v82"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -129,7 +132,7 @@ func TestTaxTopup_RefusesWhenTheProviderCannotAnswer(t *testing.T) {
 		{"jurisdiction", errors.New("stripe tax: no tax registration in this location"), errs.ErrValidation, "tax_jurisdiction_unsupported", "Add a tax registration for it in Stripe"},
 		{"outage", errors.New("stripe tax: 503 service unavailable"), errs.ErrUnavailable, "tax_provider_outage", "Try again"},
 		{"no Stripe key in this mode", errors.New("stripe tax: no Stripe credentials connected for livemode=false"), errs.ErrUnavailable, "tax_provider_not_configured", "Connect it in Settings"},
-		{"Stripe's sentence ends in a full stop", errors.New(`stripe tax: {"message":"The customer's location isn't recognized. Set a valid address."}`), errs.ErrValidation, "tax_customer_data_invalid", "Set a valid address. Fix the customer's billing details"},
+		{"Stripe's sentence ends in a full stop", fmt.Errorf("stripe tax: %w", &stripe.Error{Msg: "The customer's location isn't recognized. Set a valid address."}), errs.ErrValidation, "tax_customer_data_invalid", "Set a valid address. Fix the customer's billing details"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calcs := &recordingCalcs{}

@@ -231,11 +231,8 @@ const (
 )
 
 // describeVerifyError turns a failed GET /v1/account into the kind of failure
-// and one sentence for the operator. stripe-go's Error() is the whole error
-// marshalled as JSON (stripe-go error.go), which the dashboard used to show
-// verbatim; Stripe's own sentence is the Msg field. A failure with no Stripe
-// error (dial, DNS, timeout) never reached Stripe, so its text is the
-// transport error. Both pass through errs.Scrub like before.
+// and one sentence for the operator. When Stripe answered, the sentence is
+// Stripe's own. Otherwise (dial, DNS, timeout) it is the error's text.
 func describeVerifyError(err error) (kind, msg string) {
 	var se *stripe.Error
 	if errors.As(err, &se) {
@@ -247,9 +244,9 @@ func describeVerifyError(err error) (kind, msg string) {
 		if se.HTTPStatusCode >= 400 && se.HTTPStatusCode < 500 && se.HTTPStatusCode != http.StatusTooManyRequests {
 			kind = VerifyErrorRejected
 		}
-		return kind, errs.Scrub(msg)
+		return kind, msg
 	}
-	return VerifyErrorUnavailable, errs.Scrub(err.Error())
+	return VerifyErrorUnavailable, err.Error()
 }
 
 // validateKeyShape rejects obviously-wrong keys before touching the DB. The

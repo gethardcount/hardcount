@@ -92,7 +92,7 @@ func (c *StripeClients) Resolve(ctx context.Context, tenantID string, livemode b
 	if c.http != nil {
 		hc = c.http
 	}
-	return stripe.NewClient(creds.SecretKey, stripe.WithBackends(stripe.NewBackends(hc))), nil
+	return newStripeClient(creds.SecretKey, hc), nil
 }
 
 // ResolveCtx is Resolve for the tenant and mode on ctx.

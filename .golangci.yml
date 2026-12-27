@@ -45,6 +45,12 @@ linters:
         - pattern: ^sql\.(DB|Tx|Conn|Stmt)\.(Query|QueryRow|Exec|Begin|Ping|Prepare|Stmt)$
           pkg: ^database/sql$
           msg: "db-context: use the Context form of the call"
+        # stripe-go's error prints the customer's email, name, phone and card,
+        # and its logger writes it to stderr. payment.NewStripeClient's client
+        # does neither.
+        - pattern: ^stripe\.NewClient$
+          pkg: ^github\.com/stripe/stripe-go/v82$
+          msg: "stripe-client: use payment.NewStripeClient, whose errors are safe to log and save"
 
   exclusions:
     rules:
@@ -61,6 +67,10 @@ linters:
       - linters: [forbidigo]
         text: "ctx-root:"
         path: ^internal/platform/run/
+      # The file that makes the client.
+      - linters: [forbidigo]
+        text: "stripe-client:"
+        path: ^internal/payment/stripe_error\.go$
       # Test helpers, which no production file imports.
       - linters: [forbidigo]
         text: "ctx-root:|db-context:"

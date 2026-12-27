@@ -737,7 +737,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err er
 	// Its text says what stopped the charge. It matches ErrPaymentTransient
 	// and domain.ErrChargeNotConfirmed only, not what err matched, so no
 	// caller reads it as a decline.
-	return &notConfirmedError{err: errors.New(errs.Scrub(err.Error()))}
+	return &notConfirmedError{err: errors.New(err.Error())}
 }
 
 // createRefused records a create Stripe refused (an invalid request, or an
@@ -788,7 +788,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 	if errors.As(err, &ke) {
 		s.reportUnusableKey(ctx, a.tenantID, a.live, stamped.ID, ke)
 	}
-	unknown := &PaymentError{Message: errs.Scrub(err.Error()), Unknown: true, PaymentIntentID: pi}
+	unknown := &PaymentError{Message: err.Error(), Unknown: true, PaymentIntentID: pi}
 	if pe != nil {
 		unknown.Message = pe.Message
 	}
