@@ -60,7 +60,7 @@ func SetupTestDB(t *testing.T) *postgres.DB {
 	// truncate in t.Cleanup would add nothing and double the ACCESS
 	// EXCLUSIVE lock churn (700 truncates per integration run where 350
 	// will do). One consequence: the last test in a process leaves its rows
-	// behind. The CI hardcount-doctor sweep after the integration job
+	// behind. The CI hardcount doctor sweep after the integration job
 	// examines whatever the alphabetically last DB package left.
 	cleanDB(t, adminPool)
 

@@ -11,7 +11,7 @@ The code is the source: [`internal/config/config.go`](../internal/config/config.
 |---|---|
 | `hardcount migrate`, `migrate status`, `migrate rollback` | `DATABASE_URL`, `DB_MAX_OPEN_CONNS` and `MIGRATION_LOCK_TIMEOUT`, all in [Database](#database). `migrate rollback` also reads `APP_ENV` and runs only when it is `local`. |
 | `hardcount-bootstrap` (`make bootstrap`) | Every setting the server checks at start-up, so the production checks apply to it too. It always applies migrations first. It also reads the three [first-account](#first-account) settings. |
-| `hardcount-doctor` | `DATABASE_URL` only. Required: without it the doctor exits with status 2. |
+| `hardcount doctor` | `DATABASE_URL` only. Required: without it the doctor exits with status 2. |
 | `hardcount-bench-seed` | Every setting the server checks at start-up, plus the two `BENCH_*` settings in [Development and tests](#development-and-tests-only). |
 | `hardcount-docs-run` | No environment variables; only its command-line flags. |
 

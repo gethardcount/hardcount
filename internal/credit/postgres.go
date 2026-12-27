@@ -442,7 +442,7 @@ func (s *PostgresStore) expireGrantRemainderTx(ctx context.Context, tx *sql.Tx, 
 		AmountCents: -remaining,
 		// These readers pair an expiry entry with its grant by this exact
 		// string ('Expired grant ' || grant id):
-		//   - hardcount-doctor's expired_grant_headroom_reopened check
+		//   - hardcount doctor's expired_grant_headroom_reopened check
 		//     (internal/doctor/checks.go);
 		//   - ListGrantSummaries' expired_cents;
 		//   - a credit return (blockStatesTx in return.go, ADR-132).
@@ -900,7 +900,7 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 		// Warn that a negative entry was not taken from any block. Below the
 		// balance gets no warning, because a grant that expired and is not
 		// swept yet is in the balance and not drainable. Such a grant can
-		// also hide a fault here. hardcount-doctor compares every block, so it
+		// also hide a fault here. hardcount doctor compares every block, so it
 		// finds drift in both directions.
 		slog.WarnContext(ctx, "credit ledger drift: drainable block capacity > balance",
 			"customer_id", customerID,
@@ -1783,7 +1783,7 @@ func (s *PostgresStore) ListGrantSummaries(ctx context.Context, tenantID, custom
 	// paired with their grant in one grouped pass over this customer's
 	// ledger:
 	//   - expiry entries by the exact description ExpireGrantAtomic writes
-	//     ('Expired grant ' || grant id), the same pairing hardcount-doctor and
+	//     ('Expired grant ' || grant id), the same pairing hardcount doctor and
 	//     migration 0127 use. ExpireGrantAtomic is the only writer of expiry
 	//     entries, so the pairing is exact.
 	//   - commit revocation entries by metadata grant_id. revokeCommitSliceTx is

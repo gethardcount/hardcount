@@ -119,6 +119,16 @@ memory, only the requests to sign-in, first setup and the public pages
 - **If you run several copies,** each counts on its own, so three copies let
   one address send up to 600 requests a minute.
 
+### `hardcount-doctor` is now `hardcount doctor`
+
+The check of the money rules is a command of the server's own program, so the
+release image has it. Change a script or a cron line that runs
+`go run ./cmd/hardcount-doctor`. The checks and the exit codes are the same:
+
+```bash
+docker compose run --rm hardcount-api doctor
+```
+
 ### The health check no longer reports the billing scheduler
 
 `GET /health/ready` answers only `api` and `database`. Its `scheduler` line
@@ -354,7 +364,7 @@ webhook events or metrics.
 - **`hardcount_tax_outcome_total` counts a failure as `outcome="refused"`;** it
   was `deferred`. The log line is `stripe tax failed, refusing the request`.
   Change alerts that read either.
-- **`hardcount-doctor` has no check `invoice_finalized_tax_coherence`.**
+- **`hardcount doctor` has no check `invoice_finalized_tax_coherence`.**
 
 A draft of yours that was waiting for tax becomes an ordinary draft: finalize
 it once the cause is fixed. To list such drafts, with the cause, run the query

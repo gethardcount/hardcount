@@ -26,7 +26,7 @@ Avoid these:
 - **Dumping table by table.** Hardcount adds tables often, and a list of tables goes out of date.
 - **Disk snapshots without the write-ahead log (WAL).** You lose everything since the last snapshot. Hourly snapshots still lose about 30 minutes on average.
 
-On managed Postgres, the provider's snapshots and PITR are your main backup. Test them: every few months, restore one into a new instance, and run `hardcount-doctor` against it as at the end of [the restore drill](#4-run-the-restore-drill). The drill itself proves only that a dump restores. A dump is also a copy you can restore anywhere, so your billing data is not tied to one cloud.
+On managed Postgres, the provider's snapshots and PITR are your main backup. Test them: every few months, restore one into a new instance, and run `hardcount doctor` against it as at the end of [the restore drill](#4-run-the-restore-drill). The drill itself proves only that a dump restores. A dump is also a copy you can restore anywhere, so your billing data is not tied to one cloud.
 
 ## 3. Take a backup
 
@@ -103,18 +103,21 @@ Each run adds one line to `~/.hardcount/drill.log`, so you can see how long back
 
 Exit codes: `0` passed, `1` a setting is wrong, `2` the backup failed, `3` the restore failed, `4` row counts differ, `5` the container did not start.
 
-**Last, check the money rules on a restored copy.** `hardcount-doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. The release image does not include it: run it from a source checkout of the same release.
+**Last, check the money rules on a restored copy.** `hardcount doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. Use the release the copy came from. On one VM, with the settings of `deploy/compose/.env` read as in that test:
 
 ```bash
-DATABASE_URL="postgres://hardcount:PASSWORD@db-host:5432/hardcount_restore_test?sslmode=require" \
-  go run ./cmd/hardcount-doctor
+docker compose run --rm \
+  -e DATABASE_URL="postgres://hardcount:${POSTGRES_PASSWORD}@postgres:5432/hardcount_restore_test?sslmode=disable" \
+  hardcount-api doctor
 ```
 
-**You see:** `hardcount-doctor: <n> checks in <time>`, then `OK — no invariant violations`.
+Elsewhere, run `hardcount doctor` with `DATABASE_URL` set to the copy.
+
+**You see:** `hardcount doctor: <n> checks in <time>`, then `OK — no invariant violations`.
 
 The doctor reads every account's rows under any database user that can read the tables. If accounts exist but it reads no customers and no invoices, it exits with status 2 instead of printing `OK`.
 
-v0.9.3 and earlier need `PGOPTIONS='-c app.bypass_rls=on'` in front of the command. Without it, their doctor run as a user that is neither a superuser nor `BYPASSRLS` sees no rows, and reports no problems even when there are some ([why](runbook/index.md#before-you-start)).
+The release image of v0.15.0 and earlier does not have the doctor: run `go run ./cmd/hardcount-doctor` from a source checkout of that release. v0.9.3 and earlier also need `PGOPTIONS='-c app.bypass_rls=on'` in front of the command. Without it, their doctor run as a user that is neither a superuser nor `BYPASSRLS` sees no rows, and reports no problems even when there are some ([why](runbook/index.md#before-you-start)).
 
 Do not start Hardcount on a copy of your live database. The copy holds your live Stripe keys and your customers' email addresses, and Hardcount has no setting that makes it safe to start. Its background jobs would bill your customers, charge their cards a second time, and email them.
 

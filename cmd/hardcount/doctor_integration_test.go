@@ -24,14 +24,14 @@ import (
 
 const ownerPassword = "doctor-owner-test-pw"
 
-// runDoctor re-runs this test binary as hardcount-doctor with DATABASE_URL
+// doctorOutput re-runs this test binary as hardcount doctor with DATABASE_URL
 // set to dsn, and returns its output and exit code.
-func runDoctor(t *testing.T, test, dsn string) (string, int) {
+func doctorOutput(t *testing.T, test, dsn string) (string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+test+"$")
-	cmd.Env = append(os.Environ(), "HARDCOUNT_DOCTOR_HELPER=main", "DATABASE_URL="+dsn)
+	cmd.Env = append(os.Environ(), "HARDCOUNT_CLI_HELPER=doctor", "DATABASE_URL="+dsn)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -102,8 +102,8 @@ func seed(t *testing.T, db *postgres.DB, q string, args ...any) {
 // The doctor finds a planted violation when it runs as a non-superuser
 // owner, and exits 1 for it.
 func TestDoctor_NonSuperuserOwnerFindsAPlantedViolation(t *testing.T) {
-	if os.Getenv("HARDCOUNT_DOCTOR_HELPER") == "main" {
-		main()
+	if os.Getenv("HARDCOUNT_CLI_HELPER") == "doctor" {
+		runDoctor()
 		return
 	}
 	db := testutil.SetupTestDB(t)
@@ -136,7 +136,7 @@ func TestDoctor_NonSuperuserOwnerFindsAPlantedViolation(t *testing.T) {
 		t.Fatalf("a plain read as the owner role sees %d invoices, want 0: FORCE ROW LEVEL SECURITY is off, or the role bypasses it", visible)
 	}
 
-	out, code := runDoctor(t, "TestDoctor_NonSuperuserOwnerFindsAPlantedViolation", dsn)
+	out, code := doctorOutput(t, "TestDoctor_NonSuperuserOwnerFindsAPlantedViolation", dsn)
 	if code != 1 {
 		t.Fatalf("exit code %d, want 1 (a violation); output:\n%s", code, out)
 	}
@@ -151,15 +151,15 @@ func TestDoctor_NonSuperuserOwnerFindsAPlantedViolation(t *testing.T) {
 // The doctor exits 2, not OK, when tenants exist but it reads no customers
 // and no invoices. Once a customer is readable it sweeps as usual.
 func TestDoctor_EmptyReadWithTenantsExits2(t *testing.T) {
-	if os.Getenv("HARDCOUNT_DOCTOR_HELPER") == "main" {
-		main()
+	if os.Getenv("HARDCOUNT_CLI_HELPER") == "doctor" {
+		runDoctor()
 		return
 	}
 	db := testutil.SetupTestDB(t)
 	dsn := ownerRoleURL(t)
 	tenantID := testutil.CreateTestTenant(t, db, "Doctor Empty")
 
-	out, code := runDoctor(t, "TestDoctor_EmptyReadWithTenantsExits2", dsn)
+	out, code := doctorOutput(t, "TestDoctor_EmptyReadWithTenantsExits2", dsn)
 	if code != 2 {
 		t.Fatalf("exit code %d, want 2 (nothing read); output:\n%s", code, out)
 	}
@@ -173,7 +173,7 @@ func TestDoctor_EmptyReadWithTenantsExits2(t *testing.T) {
 	// A customer with no invoice yet is a new account, not an empty read.
 	seed(t, db, `INSERT INTO customers (id, tenant_id, external_id, display_name, email)
 		VALUES ('cus_doc_empty', $1, 'doc_empty', 'Doc', '')`, tenantID)
-	out, code = runDoctor(t, "TestDoctor_EmptyReadWithTenantsExits2", dsn)
+	out, code = doctorOutput(t, "TestDoctor_EmptyReadWithTenantsExits2", dsn)
 	if code != 0 || !strings.Contains(out, "OK — no invariant violations") {
 		t.Fatalf("with one customer: exit code %d, want 0 and OK; output:\n%s", code, out)
 	}

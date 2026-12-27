@@ -101,7 +101,7 @@ failed, the text ends with `(last error: …)`.
      with the same `delivery_id`.
 3. Fix the cause, then replay the event as in step 3 of [Fix](#fix).
 
-`hardcount-doctor` lists every delivery still pending 25 hours past that
+`hardcount doctor` lists every delivery still pending 25 hours past that
 age, so 75 hours 36 minutes after it was created (check
 `webhook_delivery_pending_past_give_up`). The 25 hours cover a delivery
 that is waiting for a retry. Hardcount gives a delivery up the next time
