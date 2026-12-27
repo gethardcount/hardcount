@@ -70,6 +70,7 @@ ssh -L 8080:localhost:80 you@server   # localhost:8080 instead if NGINX_HTTP_POR
 | Stop and delete all data | `docker compose down -v` |
 | See the database's version and the upgrades still to apply | `docker compose run --rm hardcount-api migrate status` |
 | Make a password-reset link for someone, without email | `docker compose run --rm hardcount-api password-link maya@example.com` ([more](../../docs/ops/email-setup.md#reset-a-password-without-email)) |
+| Add a person to the team | `docker compose run --rm hardcount-api password-link --add sam@example.com` ([more](../../docs/ops/email-setup.md#add-a-person-to-the-team)) |
 | Open a database shell | `docker compose exec postgres psql -U hardcount -d hardcount` |
 
 To upgrade, see [Upgrade on one VM](../../docs/upgrades.md#upgrade-on-one-vm), or [Build from source instead](#build-from-source-instead).

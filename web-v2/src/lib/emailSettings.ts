@@ -16,7 +16,6 @@ export interface EmailSettingsStatus {
   from_address: string
   tls_mode: string
   links: EmailLinkEnv[]
-  can_send_invites: boolean
 }
 
 export type EmailSetupState = 'ready' | 'partial' | 'off'
@@ -39,7 +38,7 @@ export function emailSetupSummary(s: EmailSettingsStatus): EmailSetupSummary {
       state: 'off',
       label: 'Not set up',
       title: "This server can't send email",
-      body: 'Invoices, receipts, payment-failed emails, password resets and team invites all fail until SMTP_HOST is set on the server.',
+      body: 'Invoices, receipts, payment-failed emails and password resets all fail until SMTP_HOST is set on the server.',
       missingLinks,
     }
   }

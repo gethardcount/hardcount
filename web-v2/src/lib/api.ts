@@ -488,8 +488,6 @@ export const api = {
   // Analytics
   getAnalyticsOverview: (period?: string) =>
     apiRequest<AnalyticsOverview>('GET', `/analytics/overview${period ? `?period=${period}` : ''}`),
-  getRevenueChart: (period: string) =>
-    apiRequest<{ period: string; data: RevenueDataPoint[] }>('GET', `/analytics/revenue-chart?period=${period}`),
   // Provider cost rates: the whole table.
   listProviderCosts: () => listAll<ProviderCostRate>('/provider-costs'),
 
@@ -1241,13 +1239,6 @@ export interface AnalyticsOverview {
   open_invoices: number
   refunds_needing_attention: number
   usage_events: number
-}
-
-export interface RevenueDataPoint {
-  date: string
-  revenue_cents: number
-  invoice_count: number
-  [k: string]: unknown
 }
 
 export async function downloadPDF(invoiceId: string, invoiceNumber: string) {

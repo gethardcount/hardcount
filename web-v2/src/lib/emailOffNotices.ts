@@ -1,7 +1,7 @@
 // The places where the dashboard depends on the server being able to send
-// email: Settings → Team invites, Forgot password, and the actions that email
-// a customer. Each has two versions, email set up or not; both versions live
-// here so a test covers each one.
+// email: Forgot password, and the actions that email a customer. Each
+// has two versions, email set up or not; both live here so a test covers each
+// one.
 //
 // Dependency-free so the unit tests can load it.
 
@@ -14,26 +14,6 @@ export interface EmailNotice {
   // The off version carries a Details line for whoever runs Hardcount (env var
   // names live there, never in the sentence).
   operatorDetails: boolean
-}
-
-// Team tab. can_send_invites is the server's own check (dashmembers
-// CanInvite: DASHBOARD_BASE_URL set and email configured); false is the only
-// case where Send invite would be refused. Undefined while whoami loads: the
-// form stays on rather than flashing a warning.
-export function inviteFormState(canSendInvites: boolean | undefined): {
-  off: boolean
-  notice: EmailNotice | null
-} {
-  if (canSendInvites !== false) return { off: false, notice: null }
-  return {
-    off: true,
-    notice: {
-      tone: 'amber',
-      title: 'Invites are off',
-      body: "This server isn't set up to email invite links. Ask whoever runs Hardcount to set up email.",
-      operatorDetails: true,
-    },
-  }
 }
 
 // What the Forgot password page shows after submit. not_configured means SMTP

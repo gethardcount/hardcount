@@ -17,7 +17,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/creditnote"
 	"github.com/gethardcount/hardcount/internal/customer"
-	"github.com/gethardcount/hardcount/internal/dashmembers"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
@@ -101,8 +100,6 @@ var requestBodies = map[string]requestBody{
 	"POST /v1/auth/mode":                                                {body: user.SetModeReq{}},
 	"POST /v1/auth/password-reset/request":                              {body: user.RequestResetReq{}},
 	"POST /v1/auth/password-reset/confirm":                              {body: user.ConfirmResetReq{}},
-	"POST /v1/auth/accept-invite":                                       {body: dashmembers.AcceptInviteReq{}},
-	"POST /v1/members/invite":                                           {body: dashmembers.InviteReq{}},
 	"POST /v1/price-lists/{key}/plans":                                  {body: pricelist.CreatePlanRequest{}},
 	"POST /v1/plans/{id}/update-prices":                                 {body: pricelist.ApplyUpdatePricesRequest{}},
 	"POST /v1/plans/{id}/update-prices/preview":                         {body: pricelist.UpdatePricesRequest{}},

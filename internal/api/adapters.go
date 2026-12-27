@@ -20,7 +20,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
-	"github.com/gethardcount/hardcount/internal/user"
 )
 
 // compositePaymentSetupStore implements payment.PaymentSetupStore on the
@@ -314,18 +313,6 @@ func planChangedAsCustomer(err error) error {
 func (a *subscriptionCheckerAdapter) PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (customer.SubscriptionCurrency, error) {
 	p, err := a.subs.CustomerPlanCurrencyTx(ctx, tx, customerID)
 	return customer.SubscriptionCurrency{Code: p.SubCode, Currency: p.Currency}, err
-}
-
-// memberUserDirectoryAdapter implements dashmembers.UserDirectory over the
-// user package: the store for lookups and for the account and membership
-// writes on the accept's transaction, and user.HashPassword for the password
-// rules. It keeps dashmembers decoupled from internal/user.
-type memberUserDirectoryAdapter struct {
-	*user.PostgresStore
-}
-
-func (memberUserDirectoryAdapter) HashPassword(plaintext string) (string, error) {
-	return user.HashPassword(plaintext)
 }
 
 // customerTopupStarter adapts the invoice service to customer.TopupStarter:

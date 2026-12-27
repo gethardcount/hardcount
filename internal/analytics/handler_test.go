@@ -35,7 +35,6 @@ func TestRoutes_RegistersExpectedEndpoints(t *testing.T) {
 
 	expected := []route{
 		{"GET", "/overview"},
-		{"GET", "/revenue-chart"},
 	}
 
 	for _, want := range expected {
@@ -133,49 +132,22 @@ func TestOverviewResponse_ZeroValues(t *testing.T) {
 	}
 }
 
-func TestRevenueDataPoint_JSONShape(t *testing.T) {
-	dp := RevenueDataPoint{
-		Date:         "2026-04-01",
-		RevenueCents: 150_000,
-		InvoiceCount: 42,
-	}
-
-	data, err := json.Marshal(dp)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-
-	var m map[string]any
-	_ = json.Unmarshal(data, &m)
-
-	if m["date"] != "2026-04-01" {
-		t.Errorf("date: got %v", m["date"])
-	}
-	if m["revenue_cents"] != float64(150_000) {
-		t.Errorf("revenue_cents: got %v", m["revenue_cents"])
-	}
-	if m["invoice_count"] != float64(42) {
-		t.Errorf("invoice_count: got %v", m["invoice_count"])
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Period parsing
 // ---------------------------------------------------------------------------
 
 func TestParsePeriod(t *testing.T) {
 	tests := []struct {
-		key       string
-		wantKey   string
-		wantDays  int
-		wantTrunc string
+		key      string
+		wantKey  string
+		wantDays int
 	}{
-		{"", "30d", 30, "day"},
-		{"7d", "7d", 7, "day"},
-		{"30d", "30d", 30, "day"},
-		{"90d", "90d", 90, "day"},
-		{"12m", "12m", 365, "month"},
-		{"bogus", "30d", 30, "day"},
+		{"", "30d", 30},
+		{"7d", "7d", 7},
+		{"30d", "30d", 30},
+		{"90d", "90d", 90},
+		{"12m", "12m", 365},
+		{"bogus", "30d", 30},
 	}
 
 	for _, tt := range tests {
@@ -183,9 +155,6 @@ func TestParsePeriod(t *testing.T) {
 			p := parsePeriod(tt.key)
 			if p.Key != tt.wantKey {
 				t.Errorf("Key: got %q, want %q", p.Key, tt.wantKey)
-			}
-			if p.Trunc != tt.wantTrunc {
-				t.Errorf("Trunc: got %q, want %q", p.Trunc, tt.wantTrunc)
 			}
 
 			// Window is close to wantDays in length, accounting for rounding.

@@ -16,8 +16,8 @@ import (
 // assume the customer paid money for it. This test drives the real server
 // over real Postgres.
 
-// TestE2E_Revenue_CountsWhatPaidTheInvoice: Revenue and the revenue chart
-// count what customers paid for each invoice, not its total. An earlier
+// TestE2E_Revenue_CountsWhatPaidTheInvoice: Revenue
+// counts what customers paid for each invoice, not its total. An earlier
 // release's credit note lowered an unpaid invoice's amount due and left its
 // total as it was, so summing totals counted the waived
 // part as revenue: an invoice waived in full added its whole total, in the
@@ -28,8 +28,8 @@ import (
 //   - 49.00 waived in full by a credit note: 0;
 //   - 20.00 lowered by a 5.00 credit note, then paid: 15.00.
 //
-// Mutation seam: sum total_amount_cents again in sumPaidRevenue or the
-// revenue chart → that figure reads 99.00.
+// Mutation seam: sum total_amount_cents again in sumPaidRevenue
+// → it reads 99.00.
 func TestE2E_Revenue_CountsWhatPaidTheInvoice(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ts := httptest.NewServer(NewServer(db, clock.Real()))
@@ -80,12 +80,5 @@ func TestE2E_Revenue_CountsWhatPaidTheInvoice(t *testing.T) {
 	}
 	if got := flowInt(ov, "paid_invoices"); got != 3 {
 		t.Errorf("paid invoices = %d, want 3", got)
-	}
-	var chart int64
-	for _, b := range flowList(call("GET", "/v1/analytics/revenue-chart?period=30d", flowReq{}).want(t, 200, "revenue chart").body, "data") {
-		chart += flowInt(b, "revenue_cents")
-	}
-	if chart != want {
-		t.Errorf("revenue chart sums to %d, want %d", chart, want)
 	}
 }

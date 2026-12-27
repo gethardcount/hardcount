@@ -1,27 +1,8 @@
-// Team invites and Forgot password each have two versions: email set up or
-// not. The off version must never promise an email; the on version must not
-// show a warning.
+// Forgot password has two versions: email set up or not. The off version
+// must never promise an email; the on version must not show a warning.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { emailActionState, inviteFormState, resetSentNotice } from '../src/lib/emailOffNotices.ts'
-
-test('invites off: form disabled, amber notice, no promise of an email', () => {
-  const s = inviteFormState(false)
-  assert.equal(s.off, true)
-  assert.ok(s.notice)
-  assert.equal(s.notice.tone, 'amber')
-  assert.equal(s.notice.title, 'Invites are off')
-  assert.equal(s.notice.operatorDetails, true)
-  assert.doesNotMatch(s.notice.body, /SMTP|DASHBOARD_BASE_URL/)
-})
-
-test('invites on: form enabled, no notice', () => {
-  assert.deepEqual(inviteFormState(true), { off: false, notice: null })
-})
-
-test('invites while whoami loads: form stays on, no warning flash', () => {
-  assert.deepEqual(inviteFormState(undefined), { off: false, notice: null })
-})
+import { emailActionState, resetSentNotice } from '../src/lib/emailOffNotices.ts'
 
 test('reset with email off: says none was sent, Details for the operator', () => {
   const n = resetSentNotice('not_configured', 'a@b.co')

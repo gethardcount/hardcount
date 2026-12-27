@@ -54,6 +54,8 @@ test('describeAction has a real case for every action the backend emits', () => 
 test('membership + auth events render as operator-readable copy, not dotted strings', () => {
   assert.equal(describeAction(entry({ action: 'member.joined', resource_type: 'user', resource_label: 'sam@acme.com' })),
     'Joined the team (sam@acme.com)')
+  assert.equal(describeAction(entry({ action: 'member.joined', resource_type: 'user', resource_label: 'sam@acme.com', metadata: { via: 'command', new_account: true } })),
+    'Added sam@acme.com on the server')
   assert.equal(describeAction(entry({ action: 'member.invited', resource_type: 'user', resource_label: 'sam@acme.com' })),
     'Invited sam@acme.com')
   assert.equal(describeAction(entry({ action: 'member.removed', resource_type: 'user', resource_label: '' })),

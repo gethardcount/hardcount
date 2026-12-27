@@ -531,12 +531,6 @@ func (f *fakeDeliverer) SendPasswordReset(_ context.Context, tenantID, to, name,
 	f.lastUpdateURL = url
 	return nil
 }
-func (f *fakeDeliverer) SendMemberInvite(_ context.Context, tenantID, to, inviter, tenantName, url string, _ bool) error {
-	f.calls++
-	f.lastType, f.lastTenant, f.lastTo, f.lastName = email.TypeMemberInvite, tenantID, to, inviter
-	f.lastUpdateURL = url
-	return nil
-}
 func (f *fakeDeliverer) SendCreditNote(_ context.Context, tenantID, to string, cc []string, name, cnNumber, inv string, amount, revoked int64, byBank bool, cur string, pdf []byte) error {
 	f.calls++
 	f.lastCc, f.lastRevoked, f.lastByBank = cc, revoked, byBank

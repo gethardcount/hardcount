@@ -17,7 +17,6 @@ const settingsKey = getGetTenantSettingsQueryKey()
 // One read of each family the server scopes to the default currency.
 const currencyFigures = [
   ['dashboard-overview', '30d'],
-  ['dashboard-chart', '30d'],
   ['credit-notes', 'stats'],
 ]
 // A read that does not depend on the default currency.

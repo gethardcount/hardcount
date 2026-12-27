@@ -51,7 +51,7 @@ func TestDispatcherEveryDeclaredTypeDispatches(t *testing.T) {
 	all := []string{
 		TypeInvoice, TypePaymentReceipt,
 		TypePaymentFailed, TypePaymentSetupLink,
-		TypePasswordReset, TypeMemberInvite, TypeCreditNote, TypeTopupOffer,
+		TypePasswordReset, TypeCreditNote, TypeTopupOffer,
 	}
 	for _, typ := range all {
 		sender := &recordingDeliverer{}

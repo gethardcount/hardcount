@@ -112,7 +112,6 @@ decide.
 | `invalid_state` | The resource is in the wrong state for this action | Read it, wait or change it, then try again |
 | `concurrent_change` | Another change to the same records stopped the request: Postgres broke a deadlock or ended the request's wait for a lock; for a move or end of a customer's plan, or an archive, the plan changed twice while its final invoice was priced; for a plan update or a plan made from a price list, another plan became the default for new customers at the same time. For a move: the customer's plan ended after the move arrived. Only the routes listed below answer it. | Send the same request again. With an `Idempotency-Key`, the same key works. Some steps stay done (below). |
 | `already_bootstrapped` | `POST /v1/bootstrap` after the first account exists | Do not retry |
-| `member_elsewhere` | `GET /v1/auth/invite/{token}` or `POST /v1/auth/accept-invite`, which the invited person's browser calls: the invited email already belongs to another account on this server, and an email can belong to only one. | Do not retry. The person who sent the invitation invites a different address. |
 
 These routes answer `concurrent_change`:
 
@@ -235,7 +234,7 @@ the credit ledger, and report it if the state looks wrong:
 | `invalid_state` | You asked to rotate the public link of a draft invoice | Finalize the invoice first |
 | `tax_customer_data_invalid` | A finalize, a top-up, or a customer's purchase from their credit page: the tax provider refused the customer's billing details. Nothing was made or issued: a draft you finalize stays a draft. | Fix the customer's billing details, then retry. The same request unchanged answers the same. |
 | `tax_jurisdiction_unsupported` | A finalize, a top-up, or a purchase from a credit page: the tax provider cannot tax the customer's location. Nothing was made or issued: a draft you finalize stays a draft. | Add a tax registration for that place in Stripe, or fix the customer's address, then retry. The same request unchanged answers the same. |
-| `invalid_or_expired` | The dashboard's check of a password-reset link (`GET /v1/auth/password-reset/check`) found it unknown, expired or used. Setting the password, or accepting an invite, with a bad token answers `validation_error` with `param: token` instead. | Ask for a new link |
+| `invalid_or_expired` | The dashboard's check of a password-reset link (`GET /v1/auth/password-reset/check`) found it unknown, expired or used. Setting the password with a bad token answers `validation_error` with `param: token` instead. | Ask for a new link |
 
 ### 429 Too Many Requests
 

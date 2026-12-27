@@ -269,12 +269,8 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/auth/password-reset/check"}:    outsideAuth().withQuery("token"),
 	{"POST", "/v1/auth/password-reset/confirm"}: outsideAuth().withAudit(explicit("user.Service.ConfirmReset (LogInTx)")),
 	{"POST", "/v1/auth/password-reset/request"}: outsideAuth().withAudit(explicit("user.Handler.requestPasswordReset (Log)")),
-	{"GET", "/v1/auth/invite/{token}"}:          outsideAuth(),
-	{"POST", "/v1/auth/accept-invite"}:          outsideAuth().withAudit(explicit("dashmembers.Service.AcceptInvite (LogInTx)")),
 	{"GET", "/v1/whoami"}:                       needs(anyCaller),
 	{"GET", "/v1/members"}:                      needs(membersSession),
-	{"POST", "/v1/members/invite"}:              needs(membersSession).withAudit(explicit("dashmembers.Service.Invite (LogInTx)")),
-	{"DELETE", "/v1/members/invitations/{id}"}:  needs(membersSession).withAudit(explicit("dashmembers.Service.Revoke (LogInTx)")),
 	{"DELETE", "/v1/members/{userID}"}:          needs(membersSession).withAudit(explicit("dashmembers.Service.RemoveMember (LogInTx)")),
 	{"GET", "/v1/api-keys"}:                     needs(apikeyWrite).withPaging(),
 	{"POST", "/v1/api-keys"}:                    needs(apikeyWrite).withAudit(explicit("auth.Service.CreateKey (LogInTx)")).withShowOnce(),
@@ -311,7 +307,6 @@ var routeTable = map[routeKey]routeDecl{
 	{"GET", "/v1/exports/subscriptions.csv"}: needs(subscriptionRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportSubscriptions (auditExport, before the first byte)")),
 	{"GET", "/v1/exports/usage-events.csv"}:  needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to").withAudit(explicit("api.exportsHandler.exportUsageEvents (auditExport, before the first byte)")),
 	{"GET", "/v1/analytics/overview"}:        needs(invoiceRead).withQuery("period"),
-	{"GET", "/v1/analytics/revenue-chart"}:   needs(invoiceRead).withQuery("period"),
 	{"GET", "/v1/audit-log"}:                 needs(apikeyRead).withPaging().withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type"),
 
 	// --- pricing, settings and tooling -----------------------------------

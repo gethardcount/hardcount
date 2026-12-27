@@ -39,12 +39,11 @@ func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 			"max_attempts":       4,
 			"setup_url":          "https://checkout.example/c/cs_test_secret",
 			"password_reset_url": "https://app.example/reset?token=raw-reset-token",
-			"invite_url":         "https://app.example/invite?token=raw-invite-token",
 			"public_token":       "hc_pinv_rawpublictoken",
 			"pdf":                "JVBERi0xLjQK",
 		}
 	}
-	scrubbed := []string{"setup_url", "password_reset_url", "invite_url", "public_token", "pdf"}
+	scrubbed := []string{"setup_url", "password_reset_url", "public_token", "pdf"}
 	kept := []string{"to", "cc", "customer_name", "invoice_number", "credit_note_number",
 		"amount_cents", "currency", "attempt_number", "max_attempts"}
 
@@ -59,7 +58,7 @@ func TestProcessBatch_TerminalMarksScrubPayload(t *testing.T) {
 	dispatchedID := enqueue(email.TypeInvoice)
 	skippedID := enqueue(email.TypePaymentFailed)
 	failedID := enqueue(email.TypePasswordReset)
-	retryingID := enqueue(email.TypeMemberInvite)
+	retryingID := enqueue(email.TypeCreditNote)
 
 	n, err := store.ProcessBatch(ctx, 10, func(_ context.Context, row email.OutboxRow) error {
 		switch row.ID {

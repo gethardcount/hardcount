@@ -8,7 +8,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/user/breachedpw"
 )
 
-// The reset-password and accept-invite pages show these reasons after the
+// The reset-password page shows these reasons after the
 // word "Password", so each must read as the rest of that sentence, and the
 // 72 limit must be stated.
 func TestValidatePasswordReasons(t *testing.T) {

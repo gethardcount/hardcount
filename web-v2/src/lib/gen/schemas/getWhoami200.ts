@@ -19,12 +19,6 @@ export type GetWhoami200 = {
   /** The mode the credential works in, true for live. */
   livemode: boolean;
   /**
-     * Whether this server can invite a teammate. False when
-     * email sending (SMTP) or DASHBOARD_BASE_URL is not set
-     * up; inviting then fails with 409.
-     */
-  can_send_invites: boolean;
-  /**
      * Whether this server has SMTP set up (SMTP_HOST). False
      * means no email of any kind is sent. Settings → Email
      * (`GET /v1/settings/email`) has the details.

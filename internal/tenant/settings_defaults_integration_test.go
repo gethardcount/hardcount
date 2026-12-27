@@ -4,37 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
-
-func TestPostgresStore_Get(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	store := tenant.NewPostgresStore(db)
-	ctx := postgres.WithLivemode(context.Background(), false)
-	id := testutil.CreateTestTenant(t, db, "Acme Corp")
-
-	got, err := store.Get(ctx, id)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if got.ID != id || got.Name != "Acme Corp" || got.Status != domain.TenantStatusActive {
-		t.Errorf("get: %+v, want %s, Acme Corp, active", got, id)
-	}
-}
-
-func TestPostgresStore_GetNotFound(t *testing.T) {
-	db := testutil.SetupTestDB(t)
-	store := tenant.NewPostgresStore(db)
-
-	_, err := store.Get(postgres.WithLivemode(context.Background(), false), "nonexistent")
-	if err != errs.ErrNotFound {
-		t.Errorf("expected ErrNotFound, got %v", err)
-	}
-}
 
 // TestSettingsStore_GetSynthesizesDefaultsOnMiss covers the
 // data-layer fix for orphan tenants without settings rows. Get

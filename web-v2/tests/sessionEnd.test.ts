@@ -56,7 +56,7 @@ test('signed out already, or signing in/out: no check at all', async () => {
   const out = setup({ signedIn: false, confirm: () => Promise.reject(unauthorized) })
   out.w.report('/invoices')
   const login = setup({ confirm: () => Promise.reject(unauthorized) })
-  for (const p of ['/auth/login', '/auth/logout', '/whoami', '/auth/password-reset/confirm', '/auth/accept-invite']) login.w.report(p)
+  for (const p of ['/auth/login', '/auth/logout', '/whoami', '/auth/password-reset/confirm']) login.w.report(p)
   await flush()
   assert.equal(out.checks + login.checks, 0)
 })

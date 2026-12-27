@@ -44,7 +44,6 @@ type EmailDeliverer interface {
 	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
-	SendMemberInvite(ctx context.Context, tenantID, to, inviterEmail, tenantName, acceptURL string, hasAccount bool) error
 }
 
 // Dispatcher drains the email_outbox by deserialising each row's payload and
@@ -209,8 +208,6 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 			msg.OperatorNote, msg.SetupURL)
 	case TypePasswordReset:
 		return d.sender.SendPasswordReset(ctx, row.TenantID, msg.To, msg.CustomerName, msg.PasswordResetURL)
-	case TypeMemberInvite:
-		return d.sender.SendMemberInvite(ctx, row.TenantID, msg.To, msg.InviterEmail, msg.TenantName, msg.InviteURL, msg.InviteeHasAccount)
 	case TypeCreditNote:
 		return d.sender.SendCreditNote(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName,
 			msg.CreditNoteNumber, msg.InvoiceNumber, msg.AmountCents, msg.RevokedCreditCents, msg.ReturnedByBank, msg.Currency, msg.PDF)

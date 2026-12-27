@@ -1013,14 +1013,13 @@ export default function SettingsPage() {
             <PaymentsSection />
           </TabsContent>
 
-          {/* Team: members + invitations. Lives outside the settings
-              form — membership changes apply immediately, there's
-              nothing to save. */}
           {/* Email: read-only server email setup + test send. */}
           <TabsContent value="email">
             <EmailSettingsPanel />
           </TabsContent>
 
+          {/* Team: lives outside the settings form. A removal applies
+              immediately, so there is nothing to save. */}
           <TabsContent value="team">
             <TeamTab />
           </TabsContent>

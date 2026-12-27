@@ -39,10 +39,9 @@ var ErrSMTPNotConfigured = errors.New("email: SMTP not configured (SMTP_HOST uns
 // SMTP_HOST to a real relay.
 //
 // Customer-facing emails render as multipart/alternative (text + HTML)
-// with tenant-branded chrome pulled via SettingsGetter. Operator emails
-// (password reset, member invite) stay plain text —
-// they carry security-sensitive tokens and have no tenant branding
-// context to begin with.
+// with tenant-branded chrome pulled via SettingsGetter. The password
+// reset stays plain text: it carries a security-sensitive token and has no
+// tenant branding to begin with.
 type Sender struct {
 	host     string
 	port     string
@@ -168,8 +167,8 @@ func (s *Sender) SendTestEmail(ctx context.Context, tenantID, to string) error {
 	subject := "Hardcount test email"
 	body := `This is a test email from Hardcount.
 
-If you can read it, invoices, receipts, payment-failed emails, password resets
-and team invites can be delivered from this server.
+If you can read it, invoices, receipts, payment-failed emails and password
+resets can be delivered from this server.
 
 — Hardcount
 `
@@ -580,35 +579,6 @@ If you didn't request this, you can safely ignore this email — your current pa
 
 — Hardcount
 `, displayName, resetURL)
-	return s.sendPlain(ctx, tenantID, to, "", subject, body)
-}
-
-// SendMemberInvite emails a team invitation's accept link. hasAccount is
-// whether the invitee already has a sign-in account. The accept page asks
-// only a new person for a password, and the email says the same.
-func (s *Sender) SendMemberInvite(ctx context.Context, tenantID, to, inviterEmail, tenantName, acceptURL string, hasAccount bool) error {
-	if acceptURL == "" {
-		return fmt.Errorf("accept_url required: refusing to send member-invite email with no link")
-	}
-	// The name is empty when the invite could not read it.
-	if strings.TrimSpace(tenantName) == "" {
-		tenantName = "your team"
-	}
-	subject := fmt.Sprintf("You've been invited to %s on Hardcount", tenantName)
-	nextStep := "Open the link below within the next 7 days to set a password and join:"
-	if hasAccount {
-		nextStep = "You already have a Hardcount account. Open the link below within the next 7 days to accept, then sign in with your existing password. An address can belong to only one workspace: if yours is in another, the page will say so:"
-	}
-	body := fmt.Sprintf(`Hi,
-
-%s invited you to join %s on Hardcount. %s
-
-%s
-
-If you weren't expecting this invitation, you can safely ignore this email.
-
-— Hardcount
-`, inviterEmail, tenantName, nextStep, acceptURL)
 	return s.sendPlain(ctx, tenantID, to, "", subject, body)
 }
 

@@ -30,7 +30,7 @@ func TestRouteTable_MatchesLiveRoutes(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	if len(walked) < 140 {
+	if len(walked) < 130 {
 		t.Fatalf("walked %d routes: the walk is broken, not the table", len(walked))
 	}
 	var undeclared, stale, unaudited, unauditedExports, strayAudits []string
@@ -199,10 +199,8 @@ func TestRouteTable_SessionOnlyRoutesAreListed(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
-		"DELETE /v1/members/invitations/{id}",
 		"DELETE /v1/members/{userID}",
 		"GET /v1/members",
-		"POST /v1/members/invite",
 		"PUT /v1/settings",
 	}
 	if !slices.Equal(got, want) {

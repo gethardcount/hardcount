@@ -81,7 +81,6 @@ More: [Retries](../webhooks.md#retries).
 | Stripe Checkout page opened from the hosted invoice's **Pay** | 1 hour |
 | Dashboard session | 7 days from sign-in |
 | Password-reset link | 1 hour |
-| Team invite link | 7 days |
 | Email delivery attempts | 15, over about 52 hours. Then the email is marked failed. |
 
 Too many failed sign-ins make the dashboard wait before the next try. How

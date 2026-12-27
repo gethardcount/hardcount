@@ -90,7 +90,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	usageStore := usage.NewPostgresStore(db)
 	pricingStore := pricing.NewPostgresStore(db)
 	webhookStore := payment.NewPostgresWebhookStore(db)
-	tenantSvc := tenant.NewService(tenant.NewPostgresStore(db))
 	customerStore := customer.NewPostgresStore(db)
 
 	// One encryptor covers customer PII, webhook secrets, Stripe keys and
@@ -274,7 +273,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	emailSender.SetSettingsGetter(settingsStore)
 	emailSender.SetStripeReadiness(stripeClients)
 	if !emailSender.IsConfigured() {
-		slog.Warn("SMTP NOT CONFIGURED — no email is sent: sending an invoice, credit note, setup link or invite is refused, and receipts, payment-failed notices and password resets fail at their first try. Set SMTP_HOST and its credentials on every replica. See docs/ops/email-setup.md.")
+		slog.Warn("SMTP NOT CONFIGURED — no email is sent: sending an invoice, credit note or setup link is refused, and receipts, payment-failed notices and password resets fail at their first try. Set SMTP_HOST and its credentials on every replica. See docs/ops/email-setup.md.")
 	} else {
 		slog.Info("SMTP configured", "host", emailSender.SMTPHost())
 	}
@@ -403,23 +402,15 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	}
 	loginThrottle := user.NewLoginThrottle(db, throttleKey, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain))
 	dashboardAuthH.SetLoginThrottle(loginThrottle)
-	membersSvc := dashmembers.NewService(
+	membersH := dashmembers.NewHandler(dashmembers.NewService(
 		dashmembers.NewPostgresStore(db),
-		memberUserDirectoryAdapter{PostgresStore: userStore},
 		sessionSvc,
 		auditLogger,
-		outboxSender,
-		tenantSvc,
-		nil, // real clock
-		dashboardBaseURL,
-	)
-	membersSvc.SetEmailConfigured(emailSender.IsConfigured())
-	membersH := dashmembers.NewHandler(membersSvc, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain))
+	))
 
 	emailSettingsH := &emailSettingsHandler{
-		sender:         emailSender,
-		links:          emailLinkEnvs(settings),
-		canSendInvites: membersSvc.CanInvite(),
+		sender: emailSender,
+		links:  emailLinkEnvs(settings),
 		userEmail: func(ctx context.Context, userID string) (string, error) {
 			u, err := userSvc.GetByID(ctx, userID)
 			if err != nil {
@@ -496,7 +487,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	s.sessionSvc = sessionSvc
 	s.userSvc = userSvc
 	s.dashboardAuthH = dashboardAuthH
-	s.membersSvc = membersSvc
 	s.membersH = membersH
 	s.emailSettingsH = emailSettingsH
 	s.gateH = gate.NewHandler(gateSvc)

@@ -9,7 +9,7 @@ and runs nothing.
 
 | Requests | Limit | Counted for each |
 |---|---|---|
-| Sign-in, sign-out, the test/live switch, password reset and invites (`/v1/auth…`), `/v1/bootstrap`, and the hosted invoice and credit pages (`/v1/public/…`), all together | 200 a minute | Client IP address |
+| Sign-in, sign-out, the test/live switch and password reset (`/v1/auth…`), `/v1/bootstrap`, and the hosted invoice and credit pages (`/v1/public/…`), all together | 200 a minute | Client IP address |
 | A purchase from a credit page: `POST /v1/public/cost-dashboard/{token}/topups`, on top of the limit above | 10 an hour | Customer |
 
 No setting changes them. 200 a minute lets about 50 people behind one office

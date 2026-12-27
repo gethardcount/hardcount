@@ -141,7 +141,7 @@ The access log and the metrics name each request by its route's pattern when it 
 - public links;
 - incoming webhooks;
 - reading an account's Stripe keys to call Stripe, and recording whether Stripe accepted them (`internal/tenantstripe`);
-- one signed-in area: team members and invites (`internal/dashmembers`);
+- one signed-in area: team members (`internal/dashmembers`);
 - the restore commands (`hardcount restore begin` and `catch-up`);
 - `hardcount doctor`, which reads every account's rows in a read-only transaction;
 - `hardcount-bench-seed`.
@@ -170,7 +170,7 @@ The access log and the metrics name each request by its route's pattern when it 
 
 Under `cmd/`:
 
-- `hardcount`: the server (API and background jobs). Its other commands are `hardcount migrate`, `hardcount restore`, `hardcount doctor` (a read-only check of the money rules) and `hardcount password-link` (prints a password-reset link).
+- `hardcount`: the server (API and background jobs). Its other commands are `hardcount migrate`, `hardcount restore`, `hardcount doctor` (a read-only check of the money rules) and `hardcount password-link` (prints a password-reset link, and with `--add` first makes the person a member).
 - `hardcount-bootstrap`: runs the migrations, then creates an account with its API keys and owner login.
 - `hardcount-bench-seed`: sets up a benchmark database.
 - `hardcount-docs-run`: runs a docs page's commands, so CI tests the tutorial.

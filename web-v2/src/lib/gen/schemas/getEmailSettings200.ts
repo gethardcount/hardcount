@@ -25,6 +25,4 @@ export type GetEmailSettings200 = {
   tls_mode: GetEmailSettings200TlsMode;
   /** Every environment variable an email link is built from, set or not. */
   links: GetEmailSettings200LinksItem[];
-  /** Whether this server can invite a teammate (SMTP and `DASHBOARD_BASE_URL` are set up). */
-  can_send_invites: boolean;
 };

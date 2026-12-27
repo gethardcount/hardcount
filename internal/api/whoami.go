@@ -20,9 +20,8 @@ func (s *Server) handleWhoami(w http.ResponseWriter, req *http.Request) {
 	}
 	c := auth.CallerOf(ctx)
 	out := map[string]any{
-		"tenant_id":        c.TenantID,
-		"livemode":         live,
-		"can_send_invites": s.membersSvc.CanInvite(),
+		"tenant_id": c.TenantID,
+		"livemode":  live,
 		// smtp_configured lets any page show one global "email is
 		// off" notice instead of repeating it on every record.
 		"smtp_configured": s.EmailSender.IsConfigured(),

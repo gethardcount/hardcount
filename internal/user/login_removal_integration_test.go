@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/dashmembers"
@@ -64,8 +63,8 @@ func (it removalIT) remove(ctx context.Context) error {
 // removeHolding is remove, waiting at gate (when not nil) inside the
 // removal's transaction, after its DELETE and before the sign-out.
 func (it removalIT) removeHolding(ctx context.Context, gate *user.Gate) error {
-	return dashmembers.NewPostgresStore(it.db).RemoveMember(postgres.WithLivemode(ctx, false), it.tenantID, it.ownerID, it.memberID, time.Now().UTC(),
-		func(tx *sql.Tx, _ []string) error {
+	return dashmembers.NewPostgresStore(it.db).RemoveMember(postgres.WithLivemode(ctx, false), it.tenantID, it.ownerID, it.memberID,
+		func(tx *sql.Tx) error {
 			if gate != nil {
 				gate.Hold()
 			}
@@ -74,8 +73,8 @@ func (it removalIT) removeHolding(ctx context.Context, gate *user.Gate) error {
 }
 
 // joinSecondWorkspace makes the member join a second workspace, after the
-// first, and returns it. A second membership, which an accept refuses: only
-// SQL can make one.
+// first, and returns it. A second membership, which password-link --add
+// refuses: only SQL can make one.
 func (it removalIT) joinSecondWorkspace(t *testing.T) string {
 	t.Helper()
 	second := testutil.CreateTestTenant(t, it.db, "Login Removal Second")

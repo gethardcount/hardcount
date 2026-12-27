@@ -104,14 +104,14 @@ export function sentEmailStatus(em: { status: string }): StatusDisplay {
 }
 
 // genericStatus covers everything else (customers, plans, credit notes,
-// invitations, webhook deliveries, API keys): a known tone per code and a
+// webhook deliveries, API keys): a known tone per code and a
 // sentence-case label.
 const TONES: Record<string, StatusTone> = {
   active: 'success', succeeded: 'success', delivered: 'success', resolved: 'success', ready: 'success', recovered: 'success',
   pending: 'warning', paused: 'warning', escalated: 'warning',
   failed: 'danger', revoked: 'danger', expired: 'danger', disabled: 'neutral',
   archived: 'neutral', canceled: 'neutral', draft: 'neutral', skipped: 'neutral', no_endpoints: 'neutral',
-  issued: 'info', accepted: 'success', voided: 'neutral',
+  issued: 'info', voided: 'neutral',
 }
 const LABELS: Record<string, string> = {
   no_endpoints: 'No endpoint',

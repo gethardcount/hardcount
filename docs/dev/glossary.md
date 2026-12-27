@@ -28,10 +28,9 @@ them to use Hardcount.
 
 - **outbox**: A database table of messages waiting to be sent
   (`webhook_outbox`, `email_outbox`). Every webhook event, and the two
-  money emails (payment receipt and payment failed) and the team invite,
-  are queued inside the transaction that caused them. Other
-  emails are queued right after it commits. A background dispatcher then
-  delivers each row, with retries. [More](../adr/040-outbox-always-on.md)
+  money emails (payment receipt and payment failed) are queued inside the
+  transaction that caused them. Other emails are queued right after it
+  commits. A background dispatcher then delivers each row, with retries. [More](../adr/040-outbox-always-on.md)
 - **leader lease**: A row in the `leader_leases` table that lets exactly
   one copy of Hardcount run one tick of a job that must run once across all
   copies (billing, both outbox dispatchers, webhook delivery and the

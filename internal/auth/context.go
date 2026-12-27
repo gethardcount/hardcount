@@ -13,7 +13,7 @@ const (
 // Caller is who a request acts as: a dashboard user's session, or an API key.
 // Never both a UserID and a KeyID: session.Authenticate sets one or the
 // other. WithUserID names a user only on the account routes (sign-in and
-// sign-out, the mode switch, invitations, password reset), where
+// sign-out, the mode switch, password reset), where
 // authentication does not run and there is no caller yet. A background job, a
 // webhook or a public page carries only a tenant (WithTenantID), or no
 // caller.

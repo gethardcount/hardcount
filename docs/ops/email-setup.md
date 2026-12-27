@@ -6,7 +6,7 @@ Hardcount sends:
 
 - invoices, receipts and credit notes,
 - payment-failed emails and links to add a payment method,
-- password resets and team invites.
+- password resets.
 
 Hardcount sends about 20 to 30 emails a minute, and you cannot change that. Emails above that rate wait in a queue and go out in order. Hardcount sends only through SMTP, so it cannot show opens or clicks.
 
@@ -74,15 +74,35 @@ Elsewhere, run `hardcount password-link maya@example.com` with the same settings
 
 Setting the password signs them out everywhere, and their other reset links stop working. Each link you make adds an entry to the audit log. To see it, switch the dashboard to test mode.
 
+## Add a person to the team
+
+A person is added on the server, and needs no email from Hardcount. The settings are the same as for [a password link](#reset-a-password-without-email).
+
+On one VM, in the folder with your Compose files:
+
+```bash
+docker compose run --rm hardcount-api password-link --add sam@example.com
+```
+
+Elsewhere, run `hardcount password-link --add sam@example.com` with the same settings as the server.
+
+**You see:** "Added sam@example.com to the workspace", then a link. Send it to them. It works once, for 1 hour: they choose a password, then sign in. If it runs out, make a new one with `password-link sam@example.com`. The audit log has an entry for each step, in test mode.
+
+- Every member has full access. **Settings → Team** lists them and removes one.
+- Someone who is a member already is not changed, and their password still works. You only get the link.
+- Someone you removed can be added back. Their old password does not work again: they choose a new one with the link.
+- An email can belong to one workspace. A member of another workspace on the server is refused.
+- If the server has several workspaces, the command lists them. Choose one with `--workspace ID` before the email.
+
 ## What breaks when a setting is missing
 
 Hardcount starts without any of these. It logs one warning at start-up for each one that is missing, starting with the setting's name (`SMTP NOT CONFIGURED` for `SMTP_HOST`, `… NOT SET` for the others).
 
 | Setting | What Hardcount uses it for | Without it |
 |---|---|---|
-| `SMTP_HOST` | Your provider's SMTP server | No email is sent. Receipts, payment-failed notices and, with `DASHBOARD_BASE_URL` set, password resets are still queued, and each is marked failed at its first try. Set it on every replica: an email marked failed stays failed. Actions that send email right away (send an invoice or a credit note, send a setup link, invite a teammate) refuse with 409 `email_not_configured`. |
+| `SMTP_HOST` | Your provider's SMTP server | No email is sent. Receipts, payment-failed notices and, with `DASHBOARD_BASE_URL` set, password resets are still queued, and each is marked failed at its first try. Set it on every replica: an email marked failed stays failed. Actions that send email right away (send an invoice or a credit note, send a setup link) refuse with 409 `email_not_configured`. |
 | `HOSTED_INVOICE_BASE_URL` | The "View & pay invoice" and "View receipt" buttons. Hardcount adds `/invoice/<token>`. Stripe also sends a customer who paid on that page back there, and one who saved a card from a setup link to `/payment-method-added`. It is also the address of a customer's credit page, `/credit/<token>`. | Invoice, receipt and payment-failed emails have no link in their button, and the hosted invoice page shows no **Pay** button. The credit page's address is a path, and it sells no credit. Setup links are refused with 409 `return_address_not_set`; a `setup-session` call that sends its own `return_url` still works. |
-| `DASHBOARD_BASE_URL` | Password-reset and team-invite links | Password-reset emails are not sent, team invites are refused, and [`hardcount password-link`](#reset-a-password-without-email) makes no link. Hardcount never builds these links from the address in a request. |
+| `DASHBOARD_BASE_URL` | Password-reset links | Password-reset emails are not sent, and [`hardcount password-link`](#reset-a-password-without-email) makes no link. Hardcount never builds these links from the address in a request. |
 
 ## Settings for each provider
 
