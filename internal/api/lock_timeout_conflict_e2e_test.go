@@ -5,11 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -216,38 +215,18 @@ func TestE2E_LockWaitEnded_AnswersConflict_SameKeyRunsAgain(t *testing.T) {
 
 // lockLimitedServer is a server on a pool of its own, whose role has
 // lock_timeout = 300ms: a member of the app role, so it has the app role's
-// grants and the same row-level security. The pool connects to Postgres
-// directly, at TEST_ADMIN_DATABASE_URL's address, because PgBouncer's test
-// user list knows only the app role. The role and the pool end with the test.
+// grants and the same row-level security. The pool connects straight to
+// Postgres (testutil.DirectAppConfig). The role and the pool end with the test.
 func lockLimitedServer(t *testing.T, clk *clock.Fake) *Server {
 	t.Helper()
-	appURL := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
-	if appURL == "" {
-		appURL = "postgres://hardcount_test_app:hardcount_test_app@localhost:5432/hardcount_test?sslmode=disable"
-	}
-	adminURL := strings.TrimSpace(os.Getenv("TEST_ADMIN_DATABASE_URL"))
-	if adminURL == "" {
-		adminURL = "postgres://hardcount:hardcount@localhost:5432/hardcount_test?sslmode=disable"
-	}
-	app, err := url.Parse(appURL)
-	if err != nil {
-		t.Fatalf("parse TEST_DATABASE_URL: %v", err)
-	}
-	direct, err := url.Parse(adminURL)
-	if err != nil {
-		t.Fatalf("parse TEST_ADMIN_DATABASE_URL: %v", err)
-	}
-
+	cfg := testutil.DirectAppConfig(t)
 	const password = "lock-wait-test-pw"
-	role := testutil.CreateRole(t, "hardcount_lockwait", password, "IN ROLE "+app.User.Username())
+	role := testutil.CreateRole(t, "hardcount_lockwait", password, "IN ROLE "+cfg.User)
 	if _, err := testutil.AdminPool(t).ExecContext(t.Context(), `ALTER ROLE `+role+` SET lock_timeout = '300ms'`); err != nil {
 		t.Fatalf("set the role's lock_timeout: %v", err)
 	}
-	direct.User = url.UserPassword(role, password)
-	pool, err := sql.Open("pgx", direct.String())
-	if err != nil {
-		t.Fatalf("open the lock-limited pool: %v", err)
-	}
+	cfg.User, cfg.Password = role, password
+	pool := stdlib.OpenDB(*cfg)
 	pool.SetMaxOpenConns(5)
 	t.Cleanup(func() { _ = pool.Close() })
 

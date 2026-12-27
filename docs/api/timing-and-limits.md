@@ -65,7 +65,7 @@ these happens at the first billing run after its time is up.
 | What | Value |
 |---|---|
 | Time your endpoint has to answer | 10 seconds. Only a `2xx` counts as delivered. |
-| Waits between delivery attempts | 1 minute, 5 minutes, 30 minutes, 2 hours, 24 hours, each plus up to 30 seconds |
+| Waits between delivery attempts | 1 minute, 5 minutes, 30 minutes, 2 hours, 24 hours, each plus up to 30 seconds. When many retries are due at once, they go out in small batches, oldest first, so a wait can be longer. |
 | Delivery attempts | 6, over about 26 hours 36 minutes. Then the delivery is marked failed. |
 | A delivery still waiting 50 hours 36 minutes after it was created, whatever its attempts | Marked failed when Hardcount next picks it up, without another attempt. If it is waiting for a retry, that is the retry's time, up to 24 hours later. |
 | Tries to turn a queued event into deliveries | 15, over about 52 hours |

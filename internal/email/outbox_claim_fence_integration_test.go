@@ -343,3 +343,20 @@ func TestEmailOutbox_LateSuccessFromExpiredClaimIsKept(t *testing.T) {
 		t.Errorf("the next batch claimed %d row of a sent email, want 0", n)
 	}
 }
+
+// One claim takes no more rows than its limit, even when Postgres picks a plan
+// that would repeat the claim's SELECT.
+func TestEmailOutbox_ProcessBatch_ClaimsNoMoreThanItsLimit(t *testing.T) {
+	f := newEmailClaimFence(t, "Email Claim Limit")
+	for range 12 {
+		f.enqueue(t, 0)
+	}
+	store := email.NewOutboxStore(testutil.OpenRescanPlanDB(t))
+	n, err := store.ProcessBatch(f.ctx, 5, func(context.Context, email.OutboxRow) error { return nil })
+	if err != nil {
+		t.Fatalf("process batch: %v", err)
+	}
+	if n != 5 {
+		t.Errorf("claimed %d of 12 due emails; want 5", n)
+	}
+}

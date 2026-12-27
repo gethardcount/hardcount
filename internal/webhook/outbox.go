@@ -173,17 +173,20 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	}
 	defer postgres.Rollback(tx)
 
+	// The WITH runs the SELECT once; a repeat would take more than limit
+	// (see claimBatch in internal/email/outbox.go).
 	rows, err := tx.QueryContext(ctx, `
-		UPDATE webhook_outbox
-		SET attempts = attempts + 1,
-		    next_attempt_at = now() + make_interval(secs => $1)
-		WHERE id IN (
+		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_outbox
 			WHERE status = 'pending' AND next_attempt_at <= now()
 			ORDER BY next_attempt_at
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
+		UPDATE webhook_outbox
+		SET attempts = attempts + 1,
+		    next_attempt_at = now() + make_interval(secs => $1)
+		WHERE id IN (SELECT id FROM due)
 		RETURNING id, tenant_id, livemode, event_type, payload, status, attempts,
 		          next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at
 	`, int(outboxClaimLease(limit).Seconds()), limit)

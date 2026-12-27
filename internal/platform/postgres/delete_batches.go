@@ -20,13 +20,9 @@ func (db *DB) DeleteInBatches(ctx context.Context, table, where string, args ...
 }
 
 func (db *DB) deleteInBatches(ctx context.Context, batch int, table, where string, args ...any) (int, error) {
-	query := fmt.Sprintf(`
-		DELETE FROM %[1]s WHERE ctid IN (
-			SELECT ctid FROM %[1]s WHERE %[2]s LIMIT %[3]d FOR UPDATE SKIP LOCKED
-		)`, table, where, batch)
 	total := 0
 	for {
-		n, err := db.deleteOneBatch(ctx, query, args...)
+		n, err := db.deleteOneBatch(ctx, batch, table, where, args...)
 		total += n
 		if err != nil || n < batch {
 			return total, err
@@ -34,7 +30,14 @@ func (db *DB) deleteInBatches(ctx context.Context, batch int, table, where strin
 	}
 }
 
-func (db *DB) deleteOneBatch(ctx context.Context, query string, args ...any) (int, error) {
+func (db *DB) deleteOneBatch(ctx context.Context, batch int, table, where string, args ...any) (int, error) {
+	// The WITH runs the SELECT once; a repeat would delete more than batch
+	// (see claimBatch in internal/email/outbox.go).
+	query := fmt.Sprintf(`
+		WITH batch AS MATERIALIZED (
+			SELECT ctid FROM %[1]s WHERE %[2]s LIMIT %[3]d FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM %[1]s WHERE ctid IN (SELECT ctid FROM batch)`, table, where, batch)
 	tx, err := db.BeginTx(ctx, TxBypass, "")
 	if err != nil {
 		return 0, err

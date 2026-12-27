@@ -115,6 +115,41 @@ func OpenExecModeDB(t *testing.T, mode pgx.QueryExecMode) *sql.DB {
 	return pool
 }
 
+// DirectAppConfig is how the app user connects straight to Postgres, at the
+// admin URL's address. The app URL can lead to PgBouncer, which refuses a
+// planner setting sent at connect and a user it does not know.
+func DirectAppConfig(t *testing.T) *pgx.ConnConfig {
+	t.Helper()
+	app, err := pgx.ParseConfig(envOr("TEST_DATABASE_URL", defaultAppDBURL))
+	if err != nil {
+		t.Fatalf("parse test db url: %v", err)
+	}
+	direct, err := pgx.ParseConfig(envOr("TEST_ADMIN_DATABASE_URL", defaultAdminDBURL))
+	if err != nil {
+		t.Fatalf("parse test admin db url: %v", err)
+	}
+	direct.User, direct.Password = app.User, app.Password
+	return direct
+}
+
+// OpenRescanPlanDB opens an app-user connection on which Postgres runs the
+// inner side of a join again for each outer row. It is for tests of a
+// statement that takes its rows from a subquery with LIMIT and FOR UPDATE SKIP
+// LOCKED: run again, that subquery takes more rows each time. Left alone,
+// Postgres picks this plan only for some table sizes, so a test could pass by
+// luck. The settings below rule out the other plans. Call it after SetupTestDB.
+func OpenRescanPlanDB(t *testing.T) *postgres.DB {
+	t.Helper()
+	cfg := DirectAppConfig(t)
+	for _, setting := range []string{"enable_hashjoin", "enable_mergejoin", "enable_hashagg", "enable_sort", "enable_material"} {
+		cfg.RuntimeParams[setting] = "off"
+	}
+	pool := stdlib.OpenDB(*cfg)
+	pool.SetMaxOpenConns(2)
+	t.Cleanup(func() { _ = pool.Close() })
+	return postgres.NewDB(pool)
+}
+
 func openPool(t *testing.T, url string) *sql.DB {
 	t.Helper()
 
