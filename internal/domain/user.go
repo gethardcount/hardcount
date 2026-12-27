@@ -26,8 +26,9 @@ type UserTenant struct {
 
 // PasswordResetToken is a single-use credential, valid for 1 hour, for
 // resetting a forgotten password. The plaintext goes to the user in the
-// reset-link email. The database stores the SHA-256 of the plaintext, so a
-// database snapshot cannot be replayed.
+// reset-link email, or is printed by `hardcount password-link`. The database
+// stores the SHA-256 of the plaintext, so a database snapshot cannot be
+// replayed.
 type PasswordResetToken struct {
 	ID        string     `json:"id"`
 	UserID    string     `json:"user_id"`

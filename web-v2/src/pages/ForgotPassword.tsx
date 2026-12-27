@@ -20,8 +20,8 @@ import { resetSentNotice } from '@/lib/emailOffNotices'
 //
 // When email delivery is not configured on the server (SMTP unset or
 // DASHBOARD_BASE_URL unset), the response carries email_delivery:
-// 'not_configured' and we tell the operator no link can be sent — there
-// is NO stdout/log fallback for the link (ADR-011 removed it).
+// 'not_configured' and the notice names the other way: a link made on the
+// server with hardcount password-link.
 export default function ForgotPasswordPage() {
   usePageTitle('Reset password')
   const [email, setEmail] = useState('')
@@ -67,8 +67,10 @@ export default function ForgotPasswordPage() {
                 title={notice.title}
                 details={notice.operatorDetails ? (
                   <p>
-                    For whoever runs Hardcount: set <code className="font-mono">SMTP_HOST</code> and{' '}
-                    <code className="font-mono">DASHBOARD_BASE_URL</code> (docs/ops/email-setup.md).
+                    For whoever runs Hardcount: set <code className="font-mono">DASHBOARD_BASE_URL</code>, then run{' '}
+                    <code className="font-mono">hardcount password-link</code> with the person&rsquo;s email to make a
+                    link. To send links by email, also set <code className="font-mono">SMTP_HOST</code>{' '}
+                    (docs/ops/email-setup.md).
                   </p>
                 ) : undefined}
               >

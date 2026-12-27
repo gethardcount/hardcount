@@ -49,7 +49,7 @@ export function resetSentNotice(emailDelivery: string | undefined, email: string
     return {
       tone: 'amber',
       title: 'Password reset email is off',
-      body: "This server isn't set up to send reset links, so none was sent. Ask whoever runs Hardcount to set up email.",
+      body: "This server isn't set up to send reset links, so none was sent. Ask whoever runs Hardcount for a password link.",
       operatorDetails: true,
     }
   }

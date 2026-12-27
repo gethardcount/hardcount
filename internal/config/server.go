@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	neturl "net/url"
@@ -100,6 +101,16 @@ func (s Server) CORSOrigins() []string {
 	}
 	origins, _ := ParseCORSOrigins(raw)
 	return origins
+}
+
+// LoadDashboardBaseURL returns DASHBOARD_BASE_URL, for a command that needs no
+// other server setting. It refuses a value that is unset or not a full address.
+func LoadDashboardBaseURL() (string, error) {
+	s := Server{DashboardBaseURL: ServerFromEnv().DashboardBaseURL}
+	if s.DashboardBaseURL == "" {
+		return "", errors.New("DASHBOARD_BASE_URL is not set: set it to the dashboard's address, such as https://billing.example.com")
+	}
+	return s.DashboardBaseURL, s.checkPublicAddresses()
 }
 
 // checkPublicAddresses refuses the first set public address that is not an

@@ -58,6 +58,22 @@ Each provider has step-by-step DNS instructions. You do this once per sending do
 
 Use a `SMTP_FROM` address on that domain. Every email Hardcount sends carries a `Date` and a `Message-ID` header, and the Message-ID ends with the `SMTP_FROM` domain.
 
+## Reset a password without email
+
+If someone forgot their password and no reset email can reach them, make the link yourself. `DASHBOARD_BASE_URL` must be set (on one VM, in `.env`), and the database must be running. Hardcount itself and email are not needed.
+
+On one VM, in the folder with your Compose files:
+
+```bash
+docker compose run --rm hardcount-api password-link maya@example.com
+```
+
+Elsewhere, run `hardcount password-link maya@example.com` with the same settings as the server.
+
+**You see:** a link to the **Reset password** page. It works once, for 1 hour. Whoever opens it can set the password, so send it only to that person.
+
+Setting the password signs them out everywhere, and their other reset links stop working. Each link you make adds an entry to the audit log. To see it, switch the dashboard to test mode.
+
 ## What breaks when a setting is missing
 
 Hardcount starts without any of these. It logs one warning at start-up for each one that is missing, starting with the setting's name (`SMTP NOT CONFIGURED` for `SMTP_HOST`, `… NOT SET` for the others).
@@ -66,7 +82,7 @@ Hardcount starts without any of these. It logs one warning at start-up for each 
 |---|---|---|
 | `SMTP_HOST` | Your provider's SMTP server | No email is sent. Receipts, payment-failed notices and, with `DASHBOARD_BASE_URL` set, password resets are still queued, and each is marked failed at its first try. Set it on every replica: an email marked failed stays failed. Actions that send email right away (send an invoice or a credit note, send a setup link, invite a teammate) refuse with 409 `email_not_configured`. |
 | `HOSTED_INVOICE_BASE_URL` | The "View & pay invoice" and "View receipt" buttons. Hardcount adds `/invoice/<token>`. Stripe also sends a customer who paid on that page back there, and one who saved a card from a setup link to `/payment-method-added`. It is also the address of a customer's credit page, `/credit/<token>`. | Invoice, receipt and payment-failed emails have no link in their button, and the hosted invoice page shows no **Pay** button. The credit page's address is a path, and it sells no credit. Setup links are refused with 409 `return_address_not_set`; a `setup-session` call that sends its own `return_url` still works. |
-| `DASHBOARD_BASE_URL` | Password-reset and team-invite links | Password-reset emails are not sent, and team invites are refused. Hardcount never builds these links from the address in a request. |
+| `DASHBOARD_BASE_URL` | Password-reset and team-invite links | Password-reset emails are not sent, team invites are refused, and [`hardcount password-link`](#reset-a-password-without-email) makes no link. Hardcount never builds these links from the address in a request. |
 
 ## Settings for each provider
 

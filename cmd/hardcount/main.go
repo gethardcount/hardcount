@@ -84,6 +84,8 @@ func main() {
 		runRestore(subcmd, args)
 	case "doctor":
 		runDoctor()
+	case "password-link":
+		os.Exit(passwordLink(os.Args[2:], os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println("hardcount " + version.Version)
 	case "help", "-h", "--help":
@@ -437,6 +439,9 @@ Commands:
                        whether billing is paused
   doctor               Check the database for money records that break
                        Hardcount's rules. Reads only. Exits 1 if it finds one
+  password-link EMAIL  Print a link that sets a new password for that person.
+                       It works once, for an hour. Needs DASHBOARD_BASE_URL,
+                       but no email setup and no running server
   version              Print version
   help                 Show this help
 
