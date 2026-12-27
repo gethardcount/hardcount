@@ -169,7 +169,7 @@ func (s *Server) routes() chi.Router {
 	// Public. Every group refuses a query parameter its route does not take
 	// (refuseUnknownQuery).
 	r.With(refuseUnknownQuery, requestTime).Get("/health", handleHealth)
-	r.With(refuseUnknownQuery, requestTime).Get("/health/ready", handleDeepHealth(s.db))
+	r.With(refuseUnknownQuery, requestTime).Get("/health/ready", handleReady(s.db))
 	r.With(refuseUnknownQuery, requestTime).Handle("/metrics", mw.MetricsAuth(s.opts.appEnv, s.settings.MetricsToken, mw.MetricsHandler()))
 
 	// Bootstrap (the one-time setup, which takes no auth), the account routes

@@ -73,7 +73,7 @@ func TestValidate_ValidConfig(t *testing.T) {
 		Server: envServer("none"),
 		DB:     DBConfig{MaxOpenConns: 20},
 	}
-	warnings := cfg.Validate()
+	warnings := cfg.warnings()
 	if len(warnings) > 0 {
 		t.Errorf("expected no warnings for valid config, got: %v", warnings)
 	}
@@ -308,7 +308,7 @@ func TestValidate_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
 				cfg.Env = c.env
 				cfg.Server = envServer("none") // read after this case's Setenv
 				var got []string
-				for _, w := range cfg.Validate() {
+				for _, w := range cfg.warnings() {
 					if strings.HasPrefix(w, name+" is an http:// address") {
 						got = append(got, w)
 					}

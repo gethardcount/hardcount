@@ -32,7 +32,7 @@ import (
 //  3. rows created AFTER the snapshot opened do NOT appear — the artifact is the
 //     data at ONE moment, not a smear across the minutes the export took
 //
-// Seeded well past a page boundary: at the old exportPageSize of 100, 250 rows
+// Seeded well past a page boundary: at 100 rows a page, 250 rows
 // meant three pages and two boundaries to corrupt.
 func TestStreamForExport_IsASnapshot(t *testing.T) {
 	db := testutil.SetupTestDB(t)

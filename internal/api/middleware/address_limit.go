@@ -10,9 +10,9 @@ import (
 )
 
 // addressLimit is how many requests a minute one client address may send to
-// sign-in, first setup and the public pages. Fifty people behind one office address can
-// each sign in, or open and pay an invoice (about four requests), in the same
-// minute.
+// sign-in, first setup and the public pages. Fifty people behind one office
+// address can each sign in, or open and pay an invoice (about four requests),
+// in the same minute.
 const addressLimit = 200
 
 // LimitByAddress returns middleware that answers 429 to a client address over

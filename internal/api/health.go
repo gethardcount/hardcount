@@ -29,11 +29,11 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 // readyLimit bounds the reads of one /health/ready.
 const readyLimit = 3 * time.Second
 
-// handleDeepHealth answers /health/ready. Its status is for the load
+// handleReady answers /health/ready. Its status is for the load
 // balancer: 503 only when this replica cannot serve (draining, or the
 // database unreachable). Whether the jobs run is in leader_status and
 // hardcount_leader_last_tick_age_seconds (docs/ops/runbook/monitoring.md).
-func handleDeepHealth(db *postgres.DB) http.HandlerFunc {
+func handleReady(db *postgres.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readyLimit)
 		defer cancel()

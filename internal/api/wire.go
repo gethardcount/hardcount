@@ -77,11 +77,11 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	// docs/settings.md describes each setting. A warning below names what an
+	// docs/settings.md describes each setting. The warnings below say what an
 	// unset one turns off. Check refuses a value the server cannot use, as
 	// config.Load does.
-	srv := config.ServerFromEnv()
-	if err := srv.Check(); err != nil {
+	settings := config.ServerFromEnv()
+	if err := settings.Check(); err != nil {
 		panic(err.Error())
 	}
 
@@ -95,10 +95,10 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 
 	// One encryptor covers customer PII, webhook secrets, Stripe keys and
 	// hosted-invoice tokens, so a key rotation reaches all of them. config
-	// requires a key in production, and srv.Check refused a key that is not
+	// requires a key in production, and settings.Check refused a key that is not
 	// 64 hex characters.
 	var sharedEnc *crypto.Encryptor
-	if encKey := srv.EncryptionKey; encKey != "" {
+	if encKey := settings.EncryptionKey; encKey != "" {
 		enc, err := crypto.NewEncryptor(encKey)
 		if err != nil {
 			panic(err.Error())
@@ -128,7 +128,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	paymentMethodsStripe := paymentmethods.NewStripeAdapter(stripeClients, customerStore)
 	paymentMethodsStore := paymentmethods.NewPostgresStore(db)
 	paymentMethodsSvc := paymentmethods.NewService(paymentMethodsStore, paymentMethodsStripe, customerStore)
-	paymentMethodsSvc.SetCustomerPagesURL(srv.HostedInvoiceBaseURL)
+	paymentMethodsSvc.SetCustomerPagesURL(settings.HostedInvoiceBaseURL)
 	paymentSetupStore := &compositePaymentSetupStore{customers: customerStore, pms: paymentMethodsSvc}
 
 	// Pricing, customers, subscriptions, usage and credit.
@@ -196,7 +196,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	customerH.SetAuditLogger(auditLogger)
 	costDashboardSvc := usage.NewCostDashboardAssembler(customerStore, customerUsageSvc, subStore, costDashboardCredits{svc: creditSvc})
 	customerH.SetCostDashboardService(costDashboardSvc)
-	if base := srv.APIBaseURL; base != "" {
+	if base := settings.APIBaseURL; base != "" {
 		customerH.SetAPIBaseURL(base)
 	} else {
 		slog.Warn("HARDCOUNT_API_BASE_URL NOT SET — the public cost-dashboard URL operators copy will be a relative path, not a shareable link. Set this to your public API origin (e.g. https://api.example.com).")
@@ -254,7 +254,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	paymentReconciler.SetHostedSessions(checkoutSessionStore, stripeClient, stripeAdapter)
 
 	// The public page: the hosted invoice.
-	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
+	hostedInvoiceBaseURL := settings.HostedInvoiceBaseURL
 	paymentPage := payment.NewPaymentPage(stripeClients, paymentMethodsStripe, checkoutSessionStore, auditLogger)
 	hostedInvoiceH := hostedinvoice.New(hostedinvoice.Deps{
 		Invoices:    invoiceSvc,
@@ -384,12 +384,12 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	sessionSvc := session.NewService(session.NewPostgresStore(db))
 	userStore := user.NewPostgresStore(db)
 	userSvc := user.NewService(userStore, nil, sessionSvc, auditLogger)
-	dashboardBaseURL := srv.DashboardBaseURL
+	dashboardBaseURL := settings.DashboardBaseURL
 	if dashboardBaseURL == "" {
 		slog.Warn("DASHBOARD_BASE_URL NOT SET — password-reset emails will NOT be sent (the reset link origin is never derived from request headers, to prevent host-header poisoning / token theft). Set this to your canonical dashboard URL (e.g. http://localhost:5173 in dev) to enable password-reset emails.")
 	}
 	dashboardAuthH := user.NewHandler(
-		userSvc, session.DefaultCookieConfig(o.appEnv, srv.CookieDomain),
+		userSvc, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain),
 		outboxSender,
 		dashboardBaseURL,
 		emailSender.IsConfigured(),
@@ -397,11 +397,11 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	dashboardAuthH.SetAuditLogger(auditLogger)
 	// The sign-in throttle (ADR-094) counts in Postgres. With no encryption
 	// key, in development, it uses a fixed one.
-	throttleKey, err := user.ThrottleKey(srv.EncryptionKey)
+	throttleKey, err := user.ThrottleKey(settings.EncryptionKey)
 	if err != nil {
-		panic(err.Error()) // srv.Check refused a key ThrottleKey refuses
+		panic(err.Error()) // settings.Check refused a key ThrottleKey refuses
 	}
-	loginThrottle := user.NewLoginThrottle(db, throttleKey, session.DefaultCookieConfig(o.appEnv, srv.CookieDomain))
+	loginThrottle := user.NewLoginThrottle(db, throttleKey, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain))
 	dashboardAuthH.SetLoginThrottle(loginThrottle)
 	membersSvc := dashmembers.NewService(
 		dashmembers.NewPostgresStore(db),
@@ -414,12 +414,12 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		dashboardBaseURL,
 	)
 	membersSvc.SetEmailConfigured(emailSender.IsConfigured())
-	membersH := dashmembers.NewHandler(membersSvc, session.DefaultCookieConfig(o.appEnv, srv.CookieDomain))
+	membersH := dashmembers.NewHandler(membersSvc, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain))
 	membersH.SetSignInRecorder(loginThrottle)
 
 	emailSettingsH := &emailSettingsHandler{
 		sender:         emailSender,
-		links:          emailLinkEnvs(srv),
+		links:          emailLinkEnvs(settings),
 		canSendInvites: membersSvc.CanInvite(),
 		userEmail: func(ctx context.Context, userID string) (string, error) {
 			u, err := userSvc.GetByID(ctx, userID)
@@ -452,9 +452,9 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 
 	// Each customer's purchases from their cost link, against a leaked link
 	// asking the tax provider without end.
-	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: srv.HostedInvoiceBaseURL}, ratelimit.New(customer.PurchasesPerHour, time.Hour))
+	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: settings.HostedInvoiceBaseURL}, ratelimit.New(customer.PurchasesPerHour, time.Hour))
 	costDashboardSvc.SetPurchases(costDashboardPurchases{invoices: invoiceSvc})
-	customerH.SetCreditPageBaseURL(srv.HostedInvoiceBaseURL)
+	customerH.SetCreditPageBaseURL(settings.HostedInvoiceBaseURL)
 
 	s.db = db
 	s.clk = clk
@@ -502,6 +502,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	s.emailSettingsH = emailSettingsH
 	s.gateH = gate.NewHandler(gateSvc)
 	s.opts = o
-	s.settings = srv
+	s.settings = settings
 	return s
 }

@@ -160,11 +160,11 @@ func serve() {
 	db := postgres.NewDB(appPool)
 	registerMetrics(prometheus.DefaultRegisterer, appPool, db, cfg.InvoiceGracePeriod)
 
-	// Leader gate (ADR-114). Each singleton loop (billing, the two
-	// outbox dispatchers, webhook delivery retry and the credit warning) runs one tick at a time
-	// under a lease in leader_leases. Each role's
-	// claim statement re-checks the lease token in SQL. Every statement stands alone, so the gate is
-	// safe behind a transaction-mode pooler.
+	// Leader gate (ADR-114). Each singleton loop (billing, the two outbox
+	// dispatchers, webhook delivery retry and the credit warning) runs one
+	// tick at a time under a lease in leader_leases. Each role's claim
+	// statement re-checks the lease token in SQL. Every statement stands
+	// alone, so the gate is safe behind a transaction-mode pooler.
 	gate := leader.New(appPool, func(role leader.Role, reason string) {
 		leader.RecordLeaseLost(string(role), reason)
 	})

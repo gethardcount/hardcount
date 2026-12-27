@@ -11,7 +11,7 @@ import (
 
 // Server is what the API server reads from the environment. ServerFromEnv is
 // its one reader: api.NewServer calls it, and Load checks the same values
-// (validateFatal, Validate).
+// (validateFatal, warnings).
 type Server struct {
 	// EncryptionKey is HARDCOUNT_ENCRYPTION_KEY: it encrypts customer PII and
 	// keys the login throttle.

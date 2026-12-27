@@ -31,7 +31,7 @@ import (
 // store's paged List method. An export's columns are its own contract.
 //
 // Streaming: one snapshot transaction per export, and one query. Rows go to
-// the csv.Writer as they are scanned, with a flush every exportPageSize rows.
+// the csv.Writer as they are scanned, with a flush every exportFlushRows rows.
 // So the HTTP buffer never holds the full result, and operators can export
 // millions of rows without running out of memory.
 //
@@ -73,16 +73,13 @@ const (
 	// 30 s request timeout (cmd/hardcount/main.go).
 	exportWriteGrace = 5 * time.Second
 
-	// exportPageSize is the flush interval: the rows written to the
-	// csv.Writer between flushes to the wire. Despite its name, it is not a
-	// page size, because nothing pages. Every export (audit-log.csv too)
-	// walks one snapshot cursor. So this number only trades HTTP buffer size
-	// against syscalls, and no correctness depends on it.
-	exportPageSize = 100
+	// exportFlushRows is how many rows an export writes between two sends to
+	// the client. It only trades memory against system calls.
+	exportFlushRows = 100
 
-	// usageExportMaxSpanDays caps the date range for usage_events
-	// exports. Larger spans should be split into multiple calls so a
-	// single export doesn't lock the table.
+	// usageExportMaxSpanDays is the longest date range one usage export
+	// takes, so that it can finish within exportTimeout. A longer one is
+	// split into several calls.
 	usageExportMaxSpanDays = 366
 )
 
@@ -357,7 +354,7 @@ func (h *exportsHandler) streamCSV(w http.ResponseWriter, r *http.Request, e csv
 			return err
 		}
 		n++
-		if n%exportPageSize == 0 {
+		if n%exportFlushRows == 0 {
 			return flushAndContinue(cw, w)
 		}
 		return nil
