@@ -316,14 +316,6 @@ func TestCustomerUsage_ExplicitWindowIsAnEstimate(t *testing.T) {
 	}
 }
 
-func TestCustomerUsage_RequiresTheRater(t *testing.T) {
-	svc, _, _ := usageFixture(domain.RatedSubscription{})
-	svc.SetRater(nil)
-	if _, err := svc.Get(context.Background(), "t1", "cus_1", CustomerUsagePeriod{}); err == nil {
-		t.Error("Get with no rater wired: nil error, want one")
-	}
-}
-
 func TestCustomerUsage_CustomerNotFoundPropagates(t *testing.T) {
 	svc, _, _ := usageFixture(domain.RatedSubscription{})
 	if _, err := svc.Get(context.Background(), "t1", "cus_missing", CustomerUsagePeriod{}); err == nil {

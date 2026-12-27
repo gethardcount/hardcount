@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -40,7 +41,7 @@ func newIntegrationFixture(t *testing.T) *integrationFixture {
 	pricingSvc := pricing.NewService(pricing.NewPostgresStore(db))
 	store := NewPostgresStore()
 	costs := usage.NewPostgresStore(db)
-	svc := NewService(db, store, registry, pricingSvc, costs)
+	svc := testparts.Fill(NewService(db, store, registry, pricingSvc, costs))
 	return &integrationFixture{
 		db:         db,
 		svc:        svc,
@@ -119,10 +120,10 @@ func (failingEmitter) LogInTx(context.Context, *sql.Tx, audit.Entry) error {
 func TestCreatePlan_FailsWhole(t *testing.T) {
 	f := newIntegrationFixture(t)
 	ctx := postgres.WithLivemode(context.Background(), false)
-	unaudited := NewService(f.db, f.store, f.svc.registry, f.pricingSvc, f.costs)
+	unaudited := testparts.Fill(NewService(f.db, f.store, f.svc.registry, f.pricingSvc, f.costs))
 	unaudited.SetAuditLogger(failingEmitter{})
 	for name, svc := range map[string]*Service{
-		"after the prices": NewService(f.db, f.store, f.svc.registry, &failingPricingWriter{PricingWriter: f.pricingSvc}, f.costs),
+		"after the prices": testparts.Fill(NewService(f.db, f.store, f.svc.registry, &failingPricingWriter{PricingWriter: f.pricingSvc}, f.costs)),
 		"at the audit row": unaudited,
 	} {
 		tenantID := testutil.CreateTestTenant(t, f.db, "fails "+name)
@@ -170,7 +171,7 @@ func TestCreatePlan_LeavesAPersonsCostAlone(t *testing.T) {
 			t.Fatalf("save the person's cost: %v", err)
 		}
 	}}
-	svc := NewService(f.db, f.store, f.svc.registry, f.pricingSvc, typing)
+	svc := testparts.Fill(NewService(f.db, f.store, f.svc.registry, f.pricingSvc, typing))
 	opus := tokenKey{"claude-opus-4.5", "output"}
 
 	if _, err := svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); errs.Code(err) != "concurrent_change" {

@@ -673,9 +673,9 @@ func cardEventCustomer(event domain.StripeWebhookEvent, obj eventObject) string 
 }
 
 // customerKnown reports whether a Hardcount customer of the tenant holds the
-// Stripe customer. No Stripe customer, or no resolver, is not known.
+// Stripe customer. No Stripe customer is not known.
 func (c *CatchUp) customerKnown(ctx context.Context, tenantID, stripeCustomerID string) (bool, error) {
-	if stripeCustomerID == "" || c.stripe.customerResolver == nil {
+	if stripeCustomerID == "" {
 		return false, nil
 	}
 	_, err := c.stripe.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)

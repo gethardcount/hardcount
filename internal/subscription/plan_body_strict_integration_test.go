@@ -19,6 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 type fixedZoneSettings struct{ tz string }
@@ -64,7 +65,7 @@ func newStrictFixture(t *testing.T, name string) *strictFixture {
 	svc.SetPlanReader(ps)
 	svc.SetCustomerReader(custs)
 	svc.SetSettingsReader(fixedZoneSettings{tz: "America/New_York"})
-	h := NewHandler(svc)
+	h := testparts.Fill(NewHandler(svc))
 	routes := chi.NewRouter()
 	routes.Mount("/subscriptions", h.Routes())
 	routes.Mount("/customers/{id}/plan", h.CustomerPlanRoutes())

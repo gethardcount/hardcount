@@ -12,6 +12,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/ratelimit"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // recordingStarter records the purchase it was asked to start.
@@ -49,7 +50,7 @@ func (l limiterSays) Allow(string) (time.Duration, bool) {
 // one.
 func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 	store := newMemoryStore()
-	svc := NewService(store)
+	svc := testparts.Fill(NewService(store))
 	ctx := context.Background()
 	cust, err := svc.Create(ctx, "tenant1", CreateInput{ExternalID: "cus_bob", DisplayName: "Bob"})
 	if err != nil {
@@ -81,7 +82,7 @@ func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 			}
 			store.customers[cust.ID] = stored
 			starter := &recordingStarter{}
-			h := NewHandler(svc)
+			h := testparts.Fill(NewHandler(svc))
 			h.SetPurchases(starter, c.limiter)
 			rr := httptest.NewRecorder()
 			h.PublicCostDashboardRoutes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/"+token+"/topups", strings.NewReader(`{"amount_cents":2000}`)))
@@ -102,9 +103,9 @@ func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 
 // Each customer has their own ten purchases, whichever link starts them.
 func TestStartPurchase_CountsEachCustomerOnTheirOwn(t *testing.T) {
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	ctx := context.Background()
-	h := NewHandler(svc)
+	h := testparts.Fill(NewHandler(svc))
 	h.SetPurchases(&recordingStarter{}, ratelimit.New(PurchasesPerHour, time.Hour))
 	newLink := func(customerID string) string {
 		token, err := svc.RotateCostDashboardToken(ctx, "tenant1", customerID)

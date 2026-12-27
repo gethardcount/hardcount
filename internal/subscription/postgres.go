@@ -345,9 +345,6 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 // a start before an end would bill the time between them on both records.
 // The end a move writes has the new record's start, and passes.
 func refuseStartBeforeEndTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
-	if sub.StartedAt == nil {
-		return nil
-	}
 	var lastEnd sql.NullTime
 	if err := tx.QueryRowContext(ctx,
 		`SELECT max(canceled_at) FROM subscriptions WHERE customer_id = $1`, sub.CustomerID,

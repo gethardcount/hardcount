@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/errs"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestCustomerEmail_RefusesNonBareAddress: the customer's email is the To
@@ -15,7 +16,7 @@ import (
 // quotes included.
 func TestCustomerEmail_RefusesNonBareAddress(t *testing.T) {
 	ctx := context.Background()
-	svc := NewService(newMemoryStore())
+	svc := testparts.Fill(NewService(newMemoryStore()))
 	nonBare := []string{
 		`"x@evil.example> NOTIFY=NEVER"@example.com`,
 		`"bob"@acme.test`,

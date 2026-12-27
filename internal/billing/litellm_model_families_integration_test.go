@@ -28,6 +28,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/subscription/subscriptiontest"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -71,7 +72,7 @@ func newPriceListTenantFor(t *testing.T, db *postgres.DB, name string, providers
 	if err != nil {
 		t.Fatalf("load price lists: %v", err)
 	}
-	priceListSvc := pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore)
+	priceListSvc := testparts.Fill(pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore))
 	made, err := priceListSvc.CreatePlan(ctx, tenantID, "ai_models", pricelist.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: providers})
 	if err != nil {
 		t.Fatalf("make a plan from ai_models: %v", err)

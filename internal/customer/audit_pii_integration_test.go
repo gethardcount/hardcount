@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestAudit_NoCustomerPIIInMetadata pins the PII-hygiene rule on the two
@@ -26,8 +27,8 @@ import (
 func TestAudit_NoCustomerPIIInMetadata(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := customer.NewPostgresStore(db)
-	svc := customer.NewService(store)
-	h := customer.NewHandler(svc)
+	svc := testparts.Fill(customer.NewService(store))
+	h := testparts.Fill(customer.NewHandler(svc))
 	logger := audit.NewLogger(db)
 	h.SetAuditLogger(logger)
 

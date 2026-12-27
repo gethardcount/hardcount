@@ -16,6 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -45,7 +46,7 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 	tenantID := testutil.CreateTestTenant(t, db, name)
 
 	customerStore := customer.NewPostgresStore(db)
-	customerSvc := customer.NewService(customerStore)
+	customerSvc := testparts.Fill(customer.NewService(customerStore))
 	pricingStore := pricing.NewPostgresStore(db)
 	pricingSvc := pricing.NewService(pricingStore)
 	subStore := subscription.NewPostgresStore(db)

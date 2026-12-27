@@ -14,6 +14,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestAdditionalEmails_StoreRoundTripEncrypted (ADR-082): the CC list
@@ -90,7 +91,7 @@ func TestAdditionalEmails_StoreRoundTripEncrypted(t *testing.T) {
 func TestAdditionalEmails_ServiceValidation(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := customer.NewPostgresStore(db)
-	svc := customer.NewService(store)
+	svc := testparts.Fill(customer.NewService(store))
 
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()

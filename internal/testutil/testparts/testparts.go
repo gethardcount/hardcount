@@ -90,6 +90,12 @@ func (None) SearchIDsByNameOrEmail(context.Context, string, string) ([]string, e
 func (None) CustomerCurrencyFacts(context.Context, string, string) (profile, plan string, err error) {
 	return "", "", nil
 }
+func (None) TenantLocation(context.Context, string) (*time.Location, error) { return time.UTC, nil }
+
+// NewCustomerPlan starts no plan, as in a mode with no default plan.
+func (None) NewCustomerPlan(context.Context, string) (func(tx *sql.Tx, customerID, planID string) (string, error), error) {
+	return func(*sql.Tx, string, string) (string, error) { return "", nil }, nil
+}
 func (None) SubscriptionLabel(context.Context, string, string) (string, error) {
 	return "", errs.ErrNotFound
 }

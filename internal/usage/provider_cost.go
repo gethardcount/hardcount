@@ -503,9 +503,7 @@ func NewProviderCostHandler(store *PostgresStore, margin *MarginAssembler) *Prov
 	return &ProviderCostHandler{store: store, margin: margin}
 }
 
-// SetAuditLogger sets the audit log for rate changes. Without one, as in unit
-// tests, changes are not audited; wired.Must stops the server from
-// starting that way.
+// SetAuditLogger sets the audit log for rate changes.
 func (h *ProviderCostHandler) SetAuditLogger(a AuditEmitter) { h.auditLogger = a }
 
 func (h *ProviderCostHandler) Routes() chi.Router {
@@ -606,9 +604,6 @@ func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 // rate. Its action and resource type are stored values that readers match on:
 // do not change them.
 func (h *ProviderCostHandler) upsertEmission(ctx context.Context) func(tx *sql.Tx, out domain.ProviderCostRate) error {
-	if h.auditLogger == nil {
-		return nil
-	}
 	return func(tx *sql.Tx, out domain.ProviderCostRate) error {
 		return h.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionUpdate,
@@ -641,9 +636,6 @@ func (h *ProviderCostHandler) delete(w http.ResponseWriter, r *http.Request) {
 // deleteEmission returns the function that writes the audit row of a deleted
 // rate, with all its values.
 func (h *ProviderCostHandler) deleteEmission(ctx context.Context) func(tx *sql.Tx, deleted domain.ProviderCostRate) error {
-	if h.auditLogger == nil {
-		return nil
-	}
 	return func(tx *sql.Tx, deleted domain.ProviderCostRate) error {
 		return h.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionDelete,

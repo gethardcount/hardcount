@@ -334,8 +334,7 @@ type SettingsHandler struct {
 // SettingsAuditRecorder is the narrow audit surface the settings handler
 // needs — declared here so internal/tenant stays decoupled from
 // internal/audit. Production wires *audit.Logger via SetAuditLogger in
-// wire.go. With none, as in unit tests, a settings change writes no audit
-// row; the server does not start in that state (wired.Must).
+// wire.go.
 type SettingsAuditRecorder interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
@@ -464,28 +463,26 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	// leaving a 200-with-no-row that the audit-coverage detector must read as a
 	// lost audit row. (The deleted catch-all used to record every no-op save as a
 	// generic "update setting" with an empty resource_id.)
-	if h.auditLogger != nil {
-		if changed := diffSettings(before, result); len(changed) > 0 {
-			// Settings are ACCOUNT-PLANE: one set per tenant, not one per mode. The
-			// row is therefore filed in the canonical (test) partition rather than
-			// wherever the operator's Test/Live toggle happened to be pointing —
-			// otherwise the same action lands in a different partition depending on
-			// an unrelated UI switch, and "who changed this?" has no reliable
-			// answer. Members and auth events do the same.
-			//
-			// Accepted loss, stated rather than glossed: an operator viewing the
-			// audit log in LIVE mode does not see these rows. Closing that needs a
-			// mode-neutral read path, and the obvious shape (an OR arm on livemode)
-			// is exactly what defeated every audit index before migration 0147 —
-			// so it needs a column, not a predicate. Trigger: an operator who
-			// cannot find a settings change they know they made.
-			_ = h.auditLogger.Log(postgres.WithLivemode(r.Context(), false), tenantID, "update", "setting", "", "Settings", map[string]any{
-				"action":  "settings_updated",
-				"changed": changed,
-			})
-		} else {
-			audit.MarkSkip(r.Context())
-		}
+	if changed := diffSettings(before, result); len(changed) > 0 {
+		// Settings are ACCOUNT-PLANE: one set per tenant, not one per mode. The
+		// row is therefore filed in the canonical (test) partition rather than
+		// wherever the operator's Test/Live toggle happened to be pointing —
+		// otherwise the same action lands in a different partition depending on
+		// an unrelated UI switch, and "who changed this?" has no reliable
+		// answer. Members and auth events do the same.
+		//
+		// Accepted loss, stated rather than glossed: an operator viewing the
+		// audit log in LIVE mode does not see these rows. Closing that needs a
+		// mode-neutral read path, and the obvious shape (an OR arm on livemode)
+		// is exactly what defeated every audit index before migration 0147 —
+		// so it needs a column, not a predicate. Trigger: an operator who
+		// cannot find a settings change they know they made.
+		_ = h.auditLogger.Log(postgres.WithLivemode(r.Context(), false), tenantID, "update", "setting", "", "Settings", map[string]any{
+			"action":  "settings_updated",
+			"changed": changed,
+		})
+	} else {
+		audit.MarkSkip(r.Context())
 	}
 
 	respond.JSON(w, r, http.StatusOK, SettingsResponse{TenantSettings: result, NextInvoiceSequence: seq})

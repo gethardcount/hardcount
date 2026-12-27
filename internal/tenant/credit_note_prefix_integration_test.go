@@ -8,6 +8,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // TestSettings_CreditNotePrefix (C2): the credit note prefix is set through
@@ -22,7 +23,7 @@ func TestSettings_CreditNotePrefix(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Credit note prefix")
 	store := NewSettingsStore(db)
-	h := NewSettingsHandler(store)
+	h := testparts.Fill(NewSettingsHandler(store))
 
 	nextNumber := func() string {
 		t.Helper()

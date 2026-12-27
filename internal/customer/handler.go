@@ -3,7 +3,6 @@ package customer
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/api/respond"
-	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -20,9 +18,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
+// AuditWriter writes an audit row after a change committed. *audit.Logger
+// satisfies it.
+type AuditWriter interface {
+	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
+}
+
 type Handler struct {
 	svc         *Service
-	auditLogger *audit.Logger
+	auditLogger AuditWriter
 	costSvc     CostDashboardService
 	sentEmails  SentEmailsLister
 	// purchases and purchaseLimit serve the customer's own purchase of
@@ -69,12 +73,9 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetAuditLogger wires the audit logger. Currently used by the
-// cost-dashboard token rotate endpoint (record that a rotation happened
-// without leaking the plaintext token into the audit trail). With none, as in
-// unit tests, no row is written; wired.Must stops the server from starting
-// that way.
-func (h *Handler) SetAuditLogger(l *audit.Logger) {
+// SetAuditLogger sets what records a customer or billing profile update and a
+// new cost link. The row of a new link never holds its token.
+func (h *Handler) SetAuditLogger(l AuditWriter) {
 	h.auditLogger = l
 }
 
@@ -93,9 +94,7 @@ func (h *Handler) SetCreditPageBaseURL(u string) {
 	h.creditPageBaseURL = u
 }
 
-// SetSentEmailsLister wires the email-outbox lister used by
-// GET /v1/customers/{id}/sent-emails. With none it answers 500,
-// not an empty list; wired.Must stops the server from starting that way.
+// SetSentEmailsLister sets what GET /v1/customers/{id}/sent-emails reads.
 func (h *Handler) SetSentEmailsLister(l SentEmailsLister) {
 	h.sentEmails = l
 }
@@ -252,33 +251,31 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	// operator-visible state changes: an email change can break invoice
 	// delivery. Without the audit row the AuditLog page shows nothing when
 	// ops asks "who changed this customer's email?".
-	if h.auditLogger != nil {
-		meta := map[string]any{}
-		if input.DisplayName != "" {
-			meta["display_name"] = input.DisplayName
-		}
-		// Record THAT the email changed, never the address itself: audit_log
-		// is append-only (DB-trigger enforced), so customer PII written here
-		// can never be erased — incompatible with a GDPR deletion request.
-		// The current address lives on the (mutable, erasable) customer row
-		// this audit row links to.
-		if input.Email != "" {
-			meta["email_changed"] = true
-		}
-		if input.Status != "" {
-			meta["status"] = input.Status
-		}
-		// Same PII rule as email_changed: record that the CC list
-		// changed and its new size, never the addresses.
-		if input.AdditionalEmails != nil {
-			meta["additional_emails_changed"] = true
-			meta["additional_emails_count"] = len(customer.AdditionalEmails)
-		}
-		if input.StopWhenCreditRunsOut != nil {
-			meta["stop_when_credit_runs_out"] = customer.StopWhenCreditRunsOut
-		}
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customer.ID, customer.DisplayName, meta)
+	meta := map[string]any{}
+	if input.DisplayName != "" {
+		meta["display_name"] = input.DisplayName
 	}
+	// Record THAT the email changed, never the address itself: audit_log
+	// is append-only (DB-trigger enforced), so customer PII written here
+	// can never be erased — incompatible with a GDPR deletion request.
+	// The current address lives on the (mutable, erasable) customer row
+	// this audit row links to.
+	if input.Email != "" {
+		meta["email_changed"] = true
+	}
+	if input.Status != "" {
+		meta["status"] = input.Status
+	}
+	// Same PII rule as email_changed: record that the CC list
+	// changed and its new size, never the addresses.
+	if input.AdditionalEmails != nil {
+		meta["additional_emails_changed"] = true
+		meta["additional_emails_count"] = len(customer.AdditionalEmails)
+	}
+	if input.StopWhenCreditRunsOut != nil {
+		meta["stop_when_credit_runs_out"] = customer.StopWhenCreditRunsOut
+	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customer.ID, customer.DisplayName, meta)
 
 	respond.JSON(w, r, http.StatusOK, customer)
 }
@@ -311,16 +308,14 @@ func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
 	// tax engines). Auditable for both compliance and incident review
 	// — a regressed invoice tax line is often traced back to a
 	// billing-profile edit.
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customerID, profile.LegalName, map[string]any{
-			"action":     "billing_profile_upserted",
-			"tax_status": string(profile.TaxStatus),
-			// tax_id is a personal identifier for sole proprietors — record
-			// presence only; the value stays on the erasable profile row.
-			"tax_id_set": profile.TaxID != "",
-			"country":    profile.Country,
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customerID, profile.LegalName, map[string]any{
+		"action":     "billing_profile_upserted",
+		"tax_status": string(profile.TaxStatus),
+		// tax_id is a personal identifier for sole proprietors — record
+		// presence only; the value stays on the erasable profile row.
+		"tax_id_set": profile.TaxID != "",
+		"country":    profile.Country,
+	})
 
 	respond.JSON(w, r, http.StatusOK, profile)
 }
@@ -368,11 +363,9 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if h.auditLogger != nil {
-		_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "customer", id, "", map[string]any{
-			"surface": "cost_dashboard_token",
-		})
-	}
+	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "customer", id, "", map[string]any{
+		"surface": "cost_dashboard_token",
+	})
 
 	publicURL := "/v1/public/cost-dashboard/" + token
 	if h.apiBaseURL != "" {
@@ -406,14 +399,6 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
 		respond.BadRequest(w, r, "missing customer id")
-		return
-	}
-	if h.sentEmails == nil {
-		// Same shape as other "expected-wired-in-production" backstops
-		// (cost-dashboard token mint, GDPR routes). 500 keeps the
-		// wiring bug loud — silent empty list would mask a misconfig.
-		slog.ErrorContext(r.Context(), "list sent emails: lister not wired")
-		respond.InternalError(w, r)
 		return
 	}
 	// The outbox legally holds nothing for an unknown id, so without this
@@ -518,10 +503,6 @@ func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.costSvc == nil {
-		respond.FromError(w, r, fmt.Errorf("cost dashboard service not wired"), "cost_dashboard")
-		return
-	}
 	proj, err := h.costSvc.GetByToken(r.Context(), token)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
@@ -545,8 +526,8 @@ func costDashboardToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return token, true
 }
 
-// SetCostDashboardService wires the public-projection assembler used
-// by GET /v1/public/cost-dashboard/{token}. Optional in narrow tests.
+// SetCostDashboardService sets what GET /v1/public/cost-dashboard/{token}
+// answers from.
 func (h *Handler) SetCostDashboardService(s CostDashboardService) {
 	h.costSvc = s
 }

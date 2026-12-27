@@ -11,6 +11,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -71,7 +72,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load price lists: %v", err)
 	}
-	priceListSvc := pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore)
+	priceListSvc := testparts.Fill(pricelist.NewService(db, pricelist.NewPostgresStore(), registry, pricingSvc, usageStore))
 	made, err := priceListSvc.CreatePlan(ctx, tenantID, "ai_models", pricelist.CreatePlanInput{Name: "AI API", Code: "ai_api_pro", Providers: []string{"anthropic"}})
 	if err != nil {
 		t.Fatalf("make a plan from ai_models: %v", err)

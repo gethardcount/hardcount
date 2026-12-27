@@ -23,10 +23,8 @@ type PlanReader interface {
 
 // TenantLocator resolves the tenant's billing timezone, the zone the engine
 // computes period boundaries in (ADR-058), so a subscription's period is
-// shown in it. *billing.Engine satisfies it (TenantLocation). With none,
-// as in unit tests, the period is shown in UTC; wired.Must stops the server
-// from starting that way. A wired locator's read
-// failure is an error, never UTC (P24).
+// shown in it. *billing.Engine satisfies it (TenantLocation). A failed
+// read is an error, never UTC (P24).
 type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)
 }
@@ -41,14 +39,11 @@ func NewHandler(svc *Service) *Handler {
 }
 
 // SetTenantLocator wires the tenant-billing-timezone resolver (the billing
-// engine), the zone a subscription's period is shown in. When unset, UTC.
+// engine), the zone a subscription's period is shown in.
 func (h *Handler) SetTenantLocator(l TenantLocator) { h.tzLocator = l }
 
-// tenantLoc resolves the tenant billing timezone, UTC when unwired.
+// tenantLoc resolves the tenant billing timezone.
 func (h *Handler) tenantLoc(ctx context.Context, tenantID string) (*time.Location, error) {
-	if h.tzLocator == nil {
-		return time.UTC, nil
-	}
 	return h.tzLocator.TenantLocation(ctx, tenantID)
 }
 

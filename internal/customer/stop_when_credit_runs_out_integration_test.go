@@ -8,6 +8,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
+	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
 // A new customer is stopped when their credit runs out, unless the create says
@@ -16,7 +17,7 @@ import (
 func TestStopWhenCreditRunsOut(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := customer.NewPostgresStore(db)
-	svc := customer.NewService(store)
+	svc := testparts.Fill(customer.NewService(store))
 	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Stop When Credit Runs Out")
 	yes, no := true, false
