@@ -115,24 +115,12 @@ func Classify(err error) ErrorCode {
 	if reJurisdiction.MatchString(low) {
 		return ErrCodeJurisdictionUnsupported
 	}
-	// Outage: timeout, 5xx, network errors.
+	// Outage: a timeout, a cancelled call, a network error, HTTP 502 to 504.
 	if reOutage.MatchString(low) {
-		return ErrCodeProviderOutage
-	}
-	// Also classify nil-derefs / context cancellations as outages —
-	// they're transient by definition.
-	if errors.Is(err, errSentinelContextCanceled) {
 		return ErrCodeProviderOutage
 	}
 	return ErrCodeUnknown
 }
-
-// errSentinelContextCanceled is a placeholder Sentinel — context.Canceled
-// would be the natural one, but importing context here just for the
-// classifier is overkill. Callers don't need to wrap context errors;
-// the regex below catches the typical "context canceled" / "context
-// deadline exceeded" message text.
-var errSentinelContextCanceled = errors.New("context canceled")
 
 var (
 	reNotConfigured = regexp.MustCompile(
@@ -142,13 +130,15 @@ var (
 		`invalid api key|expired api key|authentication required|unauthorized|invalid_api_key|api_key_invalid`,
 	)
 	reCustomerData = regexp.MustCompile(
-		`postal[_ ]code|address|country|tax[_ ]?id|customer_details|invalid_request_error.*customer`,
+		`postal[_ ]code|address|country|tax[_ ]?id|customer_details`,
 	)
 	reJurisdiction = regexp.MustCompile(
 		`jurisdiction|registration|not registered|nexus|not supported|unsupported|tax_registration`,
 	)
+	// The status is matched as "HTTP 503", not as bare digits: the text also
+	// has Stripe's request ID, which can hold them.
 	reOutage = regexp.MustCompile(
-		`timeout|timed out|connection refused|temporarily unavailable|service unavailable|503|502|504|gateway|context (canceled|deadline)`,
+		`timeout|timed out|connection refused|temporarily unavailable|service unavailable|http 50[234]|gateway|context (canceled|deadline)`,
 	)
 )
 
