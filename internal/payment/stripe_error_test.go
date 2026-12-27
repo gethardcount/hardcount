@@ -79,7 +79,16 @@ func captureOutput(t *testing.T) func() string {
 	stderr, logger := os.Stderr, slog.Default()
 	os.Stderr = w
 	var logged bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	// No time in the log: its nanoseconds can hold "4242", the card number the
+	// tests look for.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	})))
 	restore := func() { os.Stderr = stderr; slog.SetDefault(logger) }
 	t.Cleanup(restore)
 	return func() string {
