@@ -213,9 +213,9 @@ test('a try turned away because the first has not answered reads as not answered
   assert.equal(firstTryUnanswered(new FakeApiError('never recorded an outcome', 409, { code: 'conflict_idempotency_unresolved', method: 'POST' })), false)
 })
 
-// A 409 concurrent_change, such as a customer joining a plan while its
-// prices changed from now, tells a person to try again, not to send a request.
+// A 409 concurrent_change, such as a move of a customer whose plan changed
+// meanwhile, tells a person to try again, not to send a request.
 test('a request stopped by a change at the same moment says to try again', () => {
-  const err = new FakeApiError("the plan's prices changed from now while this request ran; send the request again", 409, { code: 'concurrent_change', method: 'POST' })
+  const err = new FakeApiError("the customer's plan changed while this change was priced; send the request again", 409, { code: 'concurrent_change', method: 'POST' })
   assert.equal(errorSentence(err), CONCURRENT_CHANGE_MESSAGE)
 })

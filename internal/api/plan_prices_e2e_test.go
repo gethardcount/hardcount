@@ -18,7 +18,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
-	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
@@ -685,113 +684,5 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 		"dimension_match": map[string]any{"model": "a"}, "unit_amount_cents": "1",
 	}); code != http.StatusUnprocessableEntity || flowStr(out, "error", "param") != "dimension_match" {
 		t.Errorf("PATCH a price's dimension_match: %d %s, want 422: it is the identity", code, raw)
-	}
-}
-
-// TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused: a customer joining
-// a plan must not start before a from_now price change that committed
-// first. Acme's plan is used: Bob joined and left, so no subscription is
-// active on it. Acme removes its model a price from the next period, then
-// adds a {region: eu} price from now. The two tie, but no running period
-// bills model a, so the add is allowed. A join timed before both would
-// start where model a is still in force, beside the eu price.
-//
-// Carol, on another plan, moves while the add holds the plan's lock: her
-// move waits for it, then reads the add. Dave's create comes after the add
-// committed. Each is refused with 409 concurrent_change and writes nothing:
-// Carol keeps her plan, with no final invoice. Sent again, each starts
-// after the change, and Carol's old plan is billed once.
-//
-// Mutations: drop the check in CreateOnPlanTx, and both joins commit; set
-// the plan's from_now instant on a next_period write too, and it is set
-// after the removal.
-func TestE2E_PlanPrices_AJoinBeforeAFromNowChangeIsRefused(t *testing.T) {
-	r := newPPRig(t, "join-before-from-now")
-	tokens := r.meter("tokens")
-	plan, ids := r.plan("pro", perUnit(tokens, "1", map[string]string{"model": "a"}))
-	other, _ := r.plan("other", perUnit(tokens, "1", nil))
-	bob := r.customer("pp-join-bob")
-	r.subscribe(time.Time{}, bob, plan)
-	r.must(time.Time{}, http.MethodDelete, "/v1/customers/"+bob+"/plan", nil, http.StatusOK)
-	carol := r.customer("pp-join-carol")
-	r.subscribe(r.now().Add(-time.Hour), carol, other)
-	r.ingest(time.Time{}, "pp-join-carol", "tokens", 100, r.now().Add(-30*time.Minute), nil)
-
-	joinAt := r.now() // before the writes
-	if out := r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+ids[0], nil, http.StatusOK); flowStr(out, "effective") != "next_period" {
-		t.Fatalf("removal of model a: %v, want next_period", out)
-	}
-	if n := r.count(`SELECT count(*) FROM plans WHERE id = $1 AND latest_from_now_at IS NOT NULL`, plan); n != 0 {
-		t.Errorf("the plan's from_now instant is set after a next_period removal, want none")
-	}
-
-	ctx := postgres.WithLivemode(context.Background(), false)
-	writer, err := r.db.BeginTx(ctx, postgres.TxTenant, r.tenantID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer postgres.Rollback(writer)
-	prices := pricing.NewPostgresStore(r.db)
-	if _, err := prices.LockPlanTx(ctx, writer, plan); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prices.WritePricesLockedTx(ctx, writer, r.tenantID, plan, []pricing.PriceChange{{Op: pricing.PriceAdd, MeterID: tokens,
-		Match: map[string]string{"region": "eu"}, Shape: domain.PriceShape{UnitAmountCents: decimal.NewFromInt(2)}}}, true, nil); err != nil {
-		t.Fatalf("add eu from now: %v", err)
-	}
-	canceled := `SELECT count(*) FROM webhook_outbox WHERE tenant_id = $1 AND event_type = 'subscription.canceled'`
-	canceledBefore := r.count(canceled, r.tenantID)
-
-	type answer struct {
-		code    int
-		errCode string
-		raw     []byte
-	}
-	move := map[string]any{"plan_id": plan}
-	moved := make(chan answer, 1)
-	go func() {
-		code, out, raw := r.do(joinAt, http.MethodPost, "/v1/customers/"+carol+"/plan", move)
-		moved <- answer{code, flowStr(out, "error", "code"), raw}
-	}()
-	waiting := false
-	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); {
-		select {
-		case a := <-moved:
-			t.Fatalf("Carol's move finished (%d %s) while the add held the plan; want it to wait", a.code, a.raw)
-		case <-time.After(20 * time.Millisecond):
-		}
-		if err := r.db.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !waiting {
-		t.Fatal("Carol's move never waited on the plan's lock")
-	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if a := <-moved; a.code != http.StatusConflict || a.errCode != "concurrent_change" {
-		t.Errorf("Carol's move timed before the add, which it waited for: %d %s, want 409 concurrent_change", a.code, a.raw)
-	}
-	dave := map[string]any{"external_id": "pp-join-dave", "display_name": "Dave", "email": "dave@example.test", "plan_id": plan}
-	if code, out, raw := r.do(joinAt, http.MethodPost, "/v1/customers", dave); code != http.StatusConflict || flowStr(out, "error", "code") != "concurrent_change" {
-		t.Errorf("Dave's create timed before the add: %d %s, want 409 concurrent_change", code, raw)
-	}
-	subs := flowList(r.must(time.Time{}, http.MethodGet, "/v1/subscriptions?customer_id="+carol+"&status=active", nil, http.StatusOK), "data")
-	if len(subs) != 1 || flowStr(subs[0], "plan_id") != other {
-		t.Errorf("Carol after the refused move: %v, want her other plan", subs)
-	}
-	invoices := `SELECT count(*) FROM invoices WHERE customer_id = $1`
-	if n, c := r.count(invoices, carol), r.count(canceled, r.tenantID); n != 0 || c != canceledBefore {
-		t.Errorf("after the refused move: %d invoices for Carol, %d subscription.canceled events (want 0, %d)", n, c, canceledBefore)
-	}
-
-	// Sent again, each starts after the change; the create would be 409
-	// customer exists had the refused one written its customer.
-	later := r.now()
-	r.must(later, http.MethodPost, "/v1/customers/"+carol+"/plan", move, http.StatusOK)
-	r.must(later, http.MethodPost, "/v1/customers", dave, http.StatusCreated)
-	if n := r.count(invoices, carol); n != 1 {
-		t.Errorf("Carol's invoices after the move: %d, want her old plan's final invoice once", n)
 	}
 }

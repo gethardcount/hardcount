@@ -203,10 +203,14 @@ func SameMatch(a, b map[string]string) bool {
 }
 
 // ClaimOrder sorts prices the way an event finds its price: the most labels
-// first. Ties are refused when a price is written, so the order between two
-// prices of equal specificity never decides an event; it is the order they
-// were added in (then the id), so an invoice lists their lines the same way
-// on every read.
+// first, then the oldest, then the lowest id. The order is the same on every
+// read, so an invoice always lists its lines the same way.
+//
+// Two prices that could take the same event with the same number of labels
+// (PricesTie) are refused when a price is written. One case gets past that
+// check: a customer who joined the plan at the moment of a from_now change can
+// have both until their period ends (ADR-130, amendment 2026-12-27). The older
+// price then takes the event, each time, so it is billed once.
 func ClaimOrder(prices []PlanPrice) {
 	sort.SliceStable(prices, func(i, j int) bool {
 		if a, b := prices[i].specificity(), prices[j].specificity(); a != b {

@@ -1250,7 +1250,9 @@ period bills such a version, and how a write marks one.
   not found. An edit of one is not found: add it back. A price whose
   next-period add is still waiting can be edited from now, and then counts
   from now.
-- **A customer joining the plan** after a `from_now` change must not start
+- **A customer joining the plan** *(this check is removed since 2026-12-27:
+  [amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed))*
+  after a `from_now` change must not start
   before it. A move or a customer create reads its time when the request
   arrives, before it takes the plan's lock. So a change can commit in
   between, and its tie check, which reads only active subscriptions, misses
@@ -1357,3 +1359,7 @@ A customer joins a plan in a customer create or a move, both through
   see the customer it inserted. Every other taker is unchanged, so a move and
   an archive, or a move and a billing profile write, still run one after the
   other.
+- **It is no longer refused when a `from_now` price change committed while the
+  request ran** (amendment 2026-12-08). So for the rest of that period the
+  customer can have two prices that tie. `ClaimOrder` picks the older one each
+  time, so an event is billed once, at a price the operator set.

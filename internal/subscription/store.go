@@ -70,9 +70,8 @@ type Store interface {
 	// when no plan is named and the mode has no default. A named plan this
 	// account does not have in this mode is refused as invalid (plan_id),
 	// and an archived one as invalid state. A record that would start
-	// before the plan's latest from_now price change is refused as 409
-	// concurrent_change, with nothing written. So is one that would start
-	// before a record of the customer ended (refuseStartBeforeEndTx).
+	// before a record of the customer ended is refused as 409
+	// concurrent_change, with nothing written (refuseStartBeforeEndTx).
 	CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (created domain.Subscription, found bool, err error)
 
 	// WithCustomerRulesLock opens a tenant transaction, takes the

@@ -7951,9 +7951,7 @@ paths:
             A customer with this `external_id` already exists in this account
             and mode (`already_exists`, `param: external_id`). Or `plan_id`
             names an archived plan (`invalid_state`). Or a change to the plan
-            held it longer than the database's lock limit, or a price change
-            on the customer's plan (the one `plan_id` names, or the default),
-            effective from now, committed while the request ran
+            held it longer than the database's lock limit
             (`concurrent_change`): nothing was written; send the request
             again.
           content:
@@ -8519,9 +8517,8 @@ paths:
             again. Code `concurrent_change`: another change to the same
             records stopped the move (Postgres broke a deadlock or ended
             a wait for a lock), the plan changed twice while the final
-            invoice was priced, a price change on the new plan, effective
-            from now, committed while the move ran, or the customer's plan
-            ended after this request arrived. Send the same request again,
+            invoice was priced, or the customer's plan ended after this
+            request arrived. Send the same request again,
             with the same `Idempotency-Key`. A period that had ended and was
             billed first stays billed.
           content:
