@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **The check of the money rules is now `hardcount doctor`, and the release image has it.** It was `hardcount-doctor`, which needed a source checkout. Change a script or cron line that runs the old name ([upgrade notes](docs/upgrades.md#hardcount-doctor-is-now-hardcount-doctor)). ([#2235](https://github.com/gethardcount/hardcount/pull/2235))
+- **The check of the money rules is now `hardcount doctor`, and the release image has it.** It was `hardcount-doctor`, which needed a source checkout. Change a script or cron line that runs the old name ([upgrade notes](docs/upgrades.md#hardcount-doctor-is-now-hardcount-doctor)). ([#2236](https://github.com/gethardcount/hardcount/pull/2236))
 - **Hardcount no longer needs Redis, and API calls have no rate limit.** `REDIS_URL` and the four `HARDCOUNT_RATE_LIMIT_*` settings do nothing. On Compose, one flag at the upgrade removes the old Redis container. If you want a limit on API calls, set it in your proxy ([upgrade notes](docs/upgrades.md#redis-is-gone-and-so-are-the-limits-on-api-calls)). ([#2233](https://github.com/gethardcount/hardcount/pull/2233))
 - **Sign-in, password reset, invites, first setup and the public pages share one limit: 200 requests a minute for each address.** Sign-in had 100 and the public pages 60. ([#2233](https://github.com/gethardcount/hardcount/pull/2233))
 - **Breaking for API callers: the `X-RateLimit-*` headers are gone, and `send-setup-email` no longer answers `429` `cooldown_active`.** Each call to it that succeeds sends an email. A `429` still has `Retry-After`. ([#2233](https://github.com/gethardcount/hardcount/pull/2233))
