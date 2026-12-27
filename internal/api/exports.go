@@ -321,44 +321,39 @@ func timePtrCSV(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// ---- Customers ----
+// csvExport is one export: what the audit row says about it, and its rows.
+type csvExport struct {
+	name         string         // the download's name, without the timestamp
+	resourceType string         // the audit row's resource type
+	scope        map[string]any // the filters, for the audit row
+	columns      []string
+	// rows reads the tenant's rows and calls write once for each.
+	rows func(ctx context.Context, tenantID string, write func(cells ...string) error) error
+}
 
-func (h *exportsHandler) exportCustomers(w http.ResponseWriter, r *http.Request) {
+// streamCSV answers with e as a CSV download. It writes the export's audit
+// row first (auditExport), and answers 500 with no file when it cannot. A
+// failure after the first byte ends the file with the EXPORT_INCOMPLETE
+// marker (exportAbort).
+func (h *exportsHandler) streamCSV(w http.ResponseWriter, r *http.Request, e csvExport) {
 	tenantID := auth.TenantID(r.Context())
 	if tenantID == "" {
 		respond.Unauthorized(w, r, "missing tenant context")
 		return
 	}
-	from, to, err := parseDateRange(r)
-	if err != nil {
-		respond.FromError(w, r, err, "export")
-		return
-	}
-
-	filename := exportFilename("customers")
-	if err := h.auditExport(r, tenantID, "customer", filename, exportScope(from, to)); err != nil {
-		exportAuditFailed(w, r, "customer", err)
+	filename := exportFilename(e.name)
+	if err := h.auditExport(r, tenantID, e.resourceType, filename, e.scope); err != nil {
+		exportAuditFailed(w, r, e.resourceType, err)
 		return
 	}
 
 	cw := writeCSVHeaders(w, r, filename)
-	defer cw.Flush()
-
-	if err := cw.Write([]string{
-		"id", "external_id", "display_name", "email", "status",
-		"created_at", "updated_at",
-	}); err != nil {
+	if err := cw.Write(e.columns); err != nil {
 		return
 	}
-
 	n := 0
-	err = h.customers.StreamForExport(r.Context(), tenantID, from, to, func(c domain.Customer) error {
-		if err := cw.Write([]string{
-			c.ID, csvSafe(c.ExternalID), csvSafe(c.DisplayName), csvSafe(c.Email),
-			string(c.Status),
-			c.CreatedAt.UTC().Format(time.RFC3339),
-			c.UpdatedAt.UTC().Format(time.RFC3339),
-		}); err != nil {
+	err := e.rows(r.Context(), tenantID, func(cells ...string) error {
+		if err := cw.Write(cells); err != nil {
 			return err
 		}
 		n++
@@ -368,181 +363,145 @@ func (h *exportsHandler) exportCustomers(w http.ResponseWriter, r *http.Request)
 		return nil
 	})
 	if err != nil {
-		exportAbort(r.Context(), cw, "customers", err)
+		exportAbort(r.Context(), cw, e.resourceType, err)
 		return
 	}
-	// Flush the last partial batch to the socket. The periodic flush above
-	// runs only on an exportPageSize boundary. Without this call, an export
-	// smaller than one batch would never reach http.Flusher. The deferred
-	// cw.Flush() only pushes the csv.Writer into the ResponseWriter, not the
-	// ResponseWriter onto the wire.
+	// The flush in the loop sends only full batches; this sends the rest.
 	_ = flushAndContinue(cw, w)
+}
+
+// ---- Customers ----
+
+func (h *exportsHandler) exportCustomers(w http.ResponseWriter, r *http.Request) {
+	from, to, err := parseDateRange(r)
+	if err != nil {
+		respond.FromError(w, r, err, "export")
+		return
+	}
+
+	h.streamCSV(w, r, csvExport{
+		name: "customers", resourceType: "customer", scope: exportScope(from, to),
+		columns: []string{
+			"id", "external_id", "display_name", "email", "status",
+			"created_at", "updated_at",
+		},
+		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
+			return h.customers.StreamForExport(ctx, tenantID, from, to, func(c domain.Customer) error {
+				return write(
+					c.ID, csvSafe(c.ExternalID), csvSafe(c.DisplayName), csvSafe(c.Email),
+					string(c.Status),
+					c.CreatedAt.UTC().Format(time.RFC3339),
+					c.UpdatedAt.UTC().Format(time.RFC3339),
+				)
+			})
+		},
+	})
 }
 
 // ---- Invoices ----
 
 func (h *exportsHandler) exportInvoices(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	if tenantID == "" {
-		respond.Unauthorized(w, r, "missing tenant context")
-		return
-	}
 	from, to, err := parseDateRange(r)
 	if err != nil {
 		respond.FromError(w, r, err, "export")
 		return
 	}
 
-	filename := exportFilename("invoices")
-	if err := h.auditExport(r, tenantID, "invoice", filename, exportScope(from, to)); err != nil {
-		exportAuditFailed(w, r, "invoice", err)
-		return
-	}
-
-	cw := writeCSVHeaders(w, r, filename)
-	defer cw.Flush()
-
-	if err := cw.Write([]string{
-		"id", "invoice_number", "customer_id", "subscription_id",
-		"status", "payment_status", "currency",
-		"subtotal_cents", "tax_amount_cents", "discount_cents",
-		"total_amount_cents", "amount_due_cents", "amount_paid_cents",
-		"credits_applied_cents",
-		"billing_period_start", "billing_period_end",
-		// uncollectible_at sits beside its sibling dates. A written-off
-		// invoice that is later recovered reaches status='paid'. Without
-		// this column, its row is byte-identical to one never written off.
-		// Recovering bad debt is a distinct accounting event, and the export
-		// is the only lasting place an accountant can find one.
-		//
-		// tax_provider and tax_transaction_id are what the tenant needs to
-		// claim bad-debt tax relief itself (ADR-111). Hardcount does not
-		// reverse tax on a write-off, so the claim is the tenant's own, and it
-		// has conditions. In the UK, the debt must have stayed unpaid for 6
-		// months and be written off to a separate bad-debt account. In CA, NY
-		// and TX, it must be charged off for federal income tax purposes.
-		// Every other input those tests need is already here: status,
-		// tax_amount_cents, uncollectible_at, due_at, paid_at and
-		// amount_paid_cents.
-		//
-		// tax_reversed_at adds whether Hardcount already reversed the tax at
-		// the provider, as it did for invoices written off before ADR-111.
-		// That one fact decides whether the tenant's own claim would be a
-		// double claim.
-		"tax_provider", "tax_transaction_id", "tax_reversed_at",
-		"issued_at", "due_at", "paid_at", "voided_at", "uncollectible_at",
-		"created_at",
-	}); err != nil {
-		return
-	}
-
-	n := 0
-	err = h.invoices.StreamForExport(r.Context(), tenantID, from, to, func(inv domain.Invoice) error {
-		if err := cw.Write([]string{
-			inv.ID, csvSafe(inv.InvoiceNumber), inv.CustomerID, inv.SubscriptionID,
-			string(inv.Status), string(inv.PaymentStatus), inv.Currency,
-			strconv.FormatInt(inv.SubtotalCents, 10),
-			strconv.FormatInt(inv.TaxAmountCents, 10),
-			strconv.FormatInt(inv.DiscountCents, 10),
-			strconv.FormatInt(inv.TotalAmountCents, 10),
-			strconv.FormatInt(inv.AmountDueCents, 10),
-			strconv.FormatInt(inv.AmountPaidCents, 10),
-			strconv.FormatInt(inv.CreditsAppliedCents, 10),
-			inv.BillingPeriodStart.UTC().Format(time.RFC3339),
-			inv.BillingPeriodEnd.UTC().Format(time.RFC3339),
-			csvSafe(inv.TaxProvider),
-			csvSafe(inv.TaxTransactionID),
-			timePtrCSV(inv.TaxReversedAt),
-			timePtrCSV(inv.IssuedAt),
-			timePtrCSV(inv.DueAt),
-			timePtrCSV(inv.PaidAt),
-			timePtrCSV(inv.VoidedAt),
-			timePtrCSV(inv.UncollectibleAt),
-			inv.CreatedAt.UTC().Format(time.RFC3339),
-		}); err != nil {
-			return err
-		}
-		n++
-		if n%exportPageSize == 0 {
-			return flushAndContinue(cw, w)
-		}
-		return nil
+	h.streamCSV(w, r, csvExport{
+		name: "invoices", resourceType: "invoice", scope: exportScope(from, to),
+		columns: []string{
+			"id", "invoice_number", "customer_id", "subscription_id",
+			"status", "payment_status", "currency",
+			"subtotal_cents", "tax_amount_cents", "discount_cents",
+			"total_amount_cents", "amount_due_cents", "amount_paid_cents",
+			"credits_applied_cents",
+			"billing_period_start", "billing_period_end",
+			// uncollectible_at sits beside its sibling dates. A written-off
+			// invoice that is later recovered reaches status='paid'. Without
+			// this column, its row is byte-identical to one never written off.
+			// Recovering bad debt is a distinct accounting event, and the export
+			// is the only lasting place an accountant can find one.
+			//
+			// tax_provider and tax_transaction_id are what the tenant needs to
+			// claim bad-debt tax relief itself (ADR-111). Hardcount does not
+			// reverse tax on a write-off, so the claim is the tenant's own, and it
+			// has conditions. In the UK, the debt must have stayed unpaid for 6
+			// months and be written off to a separate bad-debt account. In CA, NY
+			// and TX, it must be charged off for federal income tax purposes.
+			// Every other input those tests need is already here: status,
+			// tax_amount_cents, uncollectible_at, due_at, paid_at and
+			// amount_paid_cents.
+			//
+			// tax_reversed_at adds whether Hardcount already reversed the tax at
+			// the provider, as it did for invoices written off before ADR-111.
+			// That one fact decides whether the tenant's own claim would be a
+			// double claim.
+			"tax_provider", "tax_transaction_id", "tax_reversed_at",
+			"issued_at", "due_at", "paid_at", "voided_at", "uncollectible_at",
+			"created_at",
+		},
+		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
+			return h.invoices.StreamForExport(ctx, tenantID, from, to, func(inv domain.Invoice) error {
+				return write(
+					inv.ID, csvSafe(inv.InvoiceNumber), inv.CustomerID, inv.SubscriptionID,
+					string(inv.Status), string(inv.PaymentStatus), inv.Currency,
+					strconv.FormatInt(inv.SubtotalCents, 10),
+					strconv.FormatInt(inv.TaxAmountCents, 10),
+					strconv.FormatInt(inv.DiscountCents, 10),
+					strconv.FormatInt(inv.TotalAmountCents, 10),
+					strconv.FormatInt(inv.AmountDueCents, 10),
+					strconv.FormatInt(inv.AmountPaidCents, 10),
+					strconv.FormatInt(inv.CreditsAppliedCents, 10),
+					inv.BillingPeriodStart.UTC().Format(time.RFC3339),
+					inv.BillingPeriodEnd.UTC().Format(time.RFC3339),
+					csvSafe(inv.TaxProvider),
+					csvSafe(inv.TaxTransactionID),
+					timePtrCSV(inv.TaxReversedAt),
+					timePtrCSV(inv.IssuedAt),
+					timePtrCSV(inv.DueAt),
+					timePtrCSV(inv.PaidAt),
+					timePtrCSV(inv.VoidedAt),
+					timePtrCSV(inv.UncollectibleAt),
+					inv.CreatedAt.UTC().Format(time.RFC3339),
+				)
+			})
+		},
 	})
-	if err != nil {
-		exportAbort(r.Context(), cw, "invoices", err)
-		return
-	}
-	// Flush the last partial batch to the socket. The periodic flush above
-	// runs only on an exportPageSize boundary. Without this call, an export
-	// smaller than one batch would never reach http.Flusher. The deferred
-	// cw.Flush() only pushes the csv.Writer into the ResponseWriter, not the
-	// ResponseWriter onto the wire.
-	_ = flushAndContinue(cw, w)
 }
 
 // ---- Subscriptions ----
 
 func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	if tenantID == "" {
-		respond.Unauthorized(w, r, "missing tenant context")
-		return
-	}
 	from, to, err := parseDateRange(r)
 	if err != nil {
 		respond.FromError(w, r, err, "export")
 		return
 	}
 
-	filename := exportFilename("subscriptions")
-	if err := h.auditExport(r, tenantID, "subscription", filename, exportScope(from, to)); err != nil {
-		exportAuditFailed(w, r, "subscription", err)
-		return
-	}
-
-	cw := writeCSVHeaders(w, r, filename)
-	defer cw.Flush()
-
-	if err := cw.Write([]string{
-		"id", "code", "display_name", "customer_id",
-		"status",
-		"started_at", "canceled_at",
-		"current_billing_period_start", "current_billing_period_end",
-		"plan_id",
-		"created_at",
-	}); err != nil {
-		return
-	}
-
-	n := 0
-	err = h.subscriptions.StreamForExport(r.Context(), tenantID, from, to, func(sub domain.Subscription) error {
-		if err := cw.Write([]string{
-			sub.ID, csvSafe(sub.Code), csvSafe(sub.DisplayName), sub.CustomerID,
-			string(sub.Status),
-			timePtrCSV(sub.StartedAt), timePtrCSV(sub.CanceledAt),
-			timePtrCSV(sub.CurrentBillingPeriodStart),
-			timePtrCSV(sub.CurrentBillingPeriodEnd),
-			sub.PlanID,
-			sub.CreatedAt.UTC().Format(time.RFC3339),
-		}); err != nil {
-			return err
-		}
-		n++
-		if n%exportPageSize == 0 {
-			return flushAndContinue(cw, w)
-		}
-		return nil
+	h.streamCSV(w, r, csvExport{
+		name: "subscriptions", resourceType: "subscription", scope: exportScope(from, to),
+		columns: []string{
+			"id", "code", "display_name", "customer_id",
+			"status",
+			"started_at", "canceled_at",
+			"current_billing_period_start", "current_billing_period_end",
+			"plan_id",
+			"created_at",
+		},
+		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
+			return h.subscriptions.StreamForExport(ctx, tenantID, from, to, func(sub domain.Subscription) error {
+				return write(
+					sub.ID, csvSafe(sub.Code), csvSafe(sub.DisplayName), sub.CustomerID,
+					string(sub.Status),
+					timePtrCSV(sub.StartedAt), timePtrCSV(sub.CanceledAt),
+					timePtrCSV(sub.CurrentBillingPeriodStart),
+					timePtrCSV(sub.CurrentBillingPeriodEnd),
+					sub.PlanID,
+					sub.CreatedAt.UTC().Format(time.RFC3339),
+				)
+			})
+		},
 	})
-	if err != nil {
-		exportAbort(r.Context(), cw, "subscriptions", err)
-		return
-	}
-	// Flush the last partial batch to the socket. The periodic flush above
-	// runs only on an exportPageSize boundary. Without this call, an export
-	// smaller than one batch would never reach http.Flusher. The deferred
-	// cw.Flush() only pushes the csv.Writer into the ResponseWriter, not the
-	// ResponseWriter onto the wire.
-	_ = flushAndContinue(cw, w)
 }
 
 // ---- Usage events ----
@@ -557,11 +516,6 @@ func usageExportSpanTooLong(from, to time.Time) bool {
 }
 
 func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	if tenantID == "" {
-		respond.Unauthorized(w, r, "missing tenant context")
-		return
-	}
 	from, to, err := parseDateRange(r)
 	if err != nil {
 		respond.FromError(w, r, err, "export")
@@ -588,7 +542,6 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 	}
 	exportFilter := usage.ExportFilter{CustomerID: q.Get("customer_id"), MeterID: q.Get("meter_id"), Dimensions: dims}
 
-	filename := exportFilename("usage-events")
 	scope := exportScope(from, to)
 	if exportFilter.CustomerID != "" {
 		scope["customer_id"] = exportFilter.CustomerID
@@ -599,67 +552,43 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 	if q.Get("dimensions") != "" {
 		scope["dimensions"] = q.Get("dimensions")
 	}
-	if err := h.auditExport(r, tenantID, "usage_event", filename, scope); err != nil {
-		exportAuditFailed(w, r, "usage_event", err)
-		return
-	}
-
-	cw := writeCSVHeaders(w, r, filename)
-	defer cw.Flush()
-
 	// The provider_cost_* columns (ADR-079, in cents per ADR-130 §3) serve
 	// the margin join in an operator's own data warehouse. That is the
 	// checked peer workflow: Metronome exports events with cost metadata for
 	// this purpose. The in-app margin card covers the common case, and the
 	// CSV keeps finance reconciliation possible.
-	if err := cw.Write([]string{
-		"id", "customer_id", "meter_id",
-		"quantity", "timestamp",
-		"idempotency_key",
-		"dimensions_json",
-		"provider_cost_cents", "provider_cost_source",
-	}); err != nil {
-		return
-	}
-
-	n := 0
-	err = h.usage.StreamForExportFiltered(r.Context(), tenantID, from, to, exportFilter, func(ev domain.UsageEvent) error {
-		dimsJSON := ""
-		if len(ev.Dimensions) > 0 {
-			if b, err := json.Marshal(ev.Dimensions); err == nil {
-				dimsJSON = string(b)
-			}
-		}
-		costCents := ""
-		if ev.ProviderCostMicros != nil {
-			costCents = domain.MicrosToCents(*ev.ProviderCostMicros).String()
-		}
-		if err := cw.Write([]string{
-			ev.ID, ev.CustomerID, ev.MeterID,
-			ev.Quantity.String(),
-			ev.Timestamp.UTC().Format(time.RFC3339),
-			csvSafe(ev.IdempotencyKey),
-			dimsJSON,
-			costCents, ev.ProviderCostSource,
-		}); err != nil {
-			return err
-		}
-		n++
-		if n%exportPageSize == 0 {
-			return flushAndContinue(cw, w)
-		}
-		return nil
+	h.streamCSV(w, r, csvExport{
+		name: "usage-events", resourceType: "usage_event", scope: scope,
+		columns: []string{
+			"id", "customer_id", "meter_id",
+			"quantity", "timestamp",
+			"idempotency_key",
+			"dimensions_json",
+			"provider_cost_cents", "provider_cost_source",
+		},
+		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
+			return h.usage.StreamForExportFiltered(ctx, tenantID, from, to, exportFilter, func(ev domain.UsageEvent) error {
+				dimsJSON := ""
+				if len(ev.Dimensions) > 0 {
+					if b, err := json.Marshal(ev.Dimensions); err == nil {
+						dimsJSON = string(b)
+					}
+				}
+				costCents := ""
+				if ev.ProviderCostMicros != nil {
+					costCents = domain.MicrosToCents(*ev.ProviderCostMicros).String()
+				}
+				return write(
+					ev.ID, ev.CustomerID, ev.MeterID,
+					ev.Quantity.String(),
+					ev.Timestamp.UTC().Format(time.RFC3339),
+					csvSafe(ev.IdempotencyKey),
+					dimsJSON,
+					costCents, ev.ProviderCostSource,
+				)
+			})
+		},
 	})
-	if err != nil {
-		exportAbort(r.Context(), cw, "usage_events", err)
-		return
-	}
-	// Flush the last partial batch to the socket. The periodic flush above
-	// runs only on an exportPageSize boundary. Without this call, an export
-	// smaller than one batch would never reach http.Flusher. The deferred
-	// cw.Flush() only pushes the csv.Writer into the ResponseWriter, not the
-	// ResponseWriter onto the wire.
-	_ = flushAndContinue(cw, w)
 }
 
 // ---- Audit log ----
@@ -683,11 +612,6 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 // not a gap, since the row is in the log either way. But in general the file
 // does not certify itself.
 func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) {
-	tenantID := auth.TenantID(r.Context())
-	if tenantID == "" {
-		respond.Unauthorized(w, r, "missing tenant context")
-		return
-	}
 	// Use the param names and parsing of the audit-log read route
 	// (audit.Handler.list), so the dashboard's on-screen filters and its
 	// Export select the same rows.
@@ -718,70 +642,50 @@ func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	filename := exportFilename("audit-log")
-	if err := h.auditExport(r, tenantID, "audit_log", filename, scope); err != nil {
-		exportAuditFailed(w, r, "audit_log", err)
-		return
-	}
-
-	cw := writeCSVHeaders(w, r, filename)
-	defer cw.Flush()
-
-	if err := cw.Write([]string{
-		"id", "created_at", "actor_type", "actor_id", "actor_name",
-		"action", "resource_type", "resource_id", "resource_label",
-		"ip_address", "request_id", "metadata_json",
-	}); err != nil {
-		return
-	}
-
-	n := 0
-	streamErr := h.auditLog.Stream(r.Context(), tenantID, filter, func(e domain.AuditEntry) error {
-		metaJSON := ""
-		if len(e.Metadata) > 0 {
-			if b, err := json.Marshal(e.Metadata); err == nil {
-				metaJSON = string(b)
-			}
-		}
-		// Run csvSafe on every column that is not an id Hardcount made or a
-		// closed vocabulary. resource_label carries customer display names
-		// and plan or subscription codes. actor_name is a customer's display
-		// name on customer-actor rows. metadata is a free-form bag.
-		//
-		// request_id is neutralized too, on purpose. Hardcount makes it on
-		// the server today (ADR-090 §6). Before that, chi's middleware
-		// copied an inbound X-Request-Id as it came. audit_log is
-		// append-only, so a row written before that change still carries
-		// whatever string its caller chose, a live formula included. The
-		// column cannot be cleaned afterwards. It can only be shown safely.
-		//
-		// ip_address gets the same treatment, for the same reason. An
-		// exemption would rest on "TrustedClientIP only ever yields a
-		// net.ParseIP-validated value". That is an argument about what the
-		// code writes today, and the append-only rule defeats it: the log
-		// outlives its writers. csvSafe on a well-formed IP changes nothing
-		// (no address begins with = + - @). So an exemption would gain
-		// nothing, and lose the one guarantee that has to hold for a
-		// permanent record.
-		if err := cw.Write([]string{
-			e.ID,
-			e.CreatedAt.UTC().Format(time.RFC3339),
-			e.ActorType, e.ActorID, csvSafe(e.ActorName),
-			e.Action, e.ResourceType, e.ResourceID, csvSafe(e.ResourceLabel),
-			csvSafe(e.IPAddress), csvSafe(e.RequestID),
-			csvSafe(metaJSON),
-		}); err != nil {
-			return err
-		}
-		n++
-		if n%exportPageSize == 0 {
-			return flushAndContinue(cw, w)
-		}
-		return nil
+	h.streamCSV(w, r, csvExport{
+		name: "audit-log", resourceType: "audit_log", scope: scope,
+		columns: []string{
+			"id", "created_at", "actor_type", "actor_id", "actor_name",
+			"action", "resource_type", "resource_id", "resource_label",
+			"ip_address", "request_id", "metadata_json",
+		},
+		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
+			return h.auditLog.Stream(ctx, tenantID, filter, func(e domain.AuditEntry) error {
+				metaJSON := ""
+				if len(e.Metadata) > 0 {
+					if b, err := json.Marshal(e.Metadata); err == nil {
+						metaJSON = string(b)
+					}
+				}
+				// Run csvSafe on every column that is not an id Hardcount made or a
+				// closed vocabulary. resource_label carries customer display names
+				// and plan or subscription codes. actor_name is a customer's display
+				// name on customer-actor rows. metadata is a free-form bag.
+				//
+				// request_id is neutralized too, on purpose. Hardcount makes it on
+				// the server today (ADR-090 §6). Before that, chi's middleware
+				// copied an inbound X-Request-Id as it came. audit_log is
+				// append-only, so a row written before that change still carries
+				// whatever string its caller chose, a live formula included. The
+				// column cannot be cleaned afterwards. It can only be shown safely.
+				//
+				// ip_address gets the same treatment, for the same reason. An
+				// exemption would rest on "TrustedClientIP only ever yields a
+				// net.ParseIP-validated value". That is an argument about what the
+				// code writes today, and the append-only rule defeats it: the log
+				// outlives its writers. csvSafe on a well-formed IP changes nothing
+				// (no address begins with = + - @). So an exemption would gain
+				// nothing, and lose the one guarantee that has to hold for a
+				// permanent record.
+				return write(
+					e.ID,
+					e.CreatedAt.UTC().Format(time.RFC3339),
+					e.ActorType, e.ActorID, csvSafe(e.ActorName),
+					e.Action, e.ResourceType, e.ResourceID, csvSafe(e.ResourceLabel),
+					csvSafe(e.IPAddress), csvSafe(e.RequestID),
+					csvSafe(metaJSON),
+				)
+			})
+		},
 	})
-	if streamErr != nil {
-		exportAbort(r.Context(), cw, "audit_log", streamErr)
-		return
-	}
-	_ = flushAndContinue(cw, w)
 }
