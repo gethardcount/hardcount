@@ -85,8 +85,7 @@ func (w *Warner) Start(ctx context.Context, gate leader.Gate) {
 	scheduler.Run(ctx, leader.RoleCreditWarning, warnEvery, gate, w.Run)
 }
 
-// Run runs the job once, for live mode and then test mode. ctx must carry the
-// job's lease token, as it does under Start: Warn and Rearm check it.
+// Run runs the job once, for live mode and then test mode.
 func (w *Warner) Run(ctx context.Context) {
 	levels, err := w.store.Levels(ctx)
 	if err != nil {

@@ -9,8 +9,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
@@ -156,11 +154,6 @@ type OutboxHandler func(ctx context.Context, row OutboxRow) error
 // Returns the number of rows attempted, whatever their outcome. The batch
 // ctx's deadline bounds how long the loop keeps starting rows.
 func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler OutboxHandler) (int, error) {
-	// Leader-only funnel (ADR-114): see subscription.GetDueBilling.
-	token, err := leader.Fence(ctx, leader.RoleWebhookOutbox)
-	if err != nil {
-		return 0, err
-	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -187,14 +180,13 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		WHERE id IN (
 			SELECT id FROM webhook_outbox
 			WHERE status = 'pending' AND next_attempt_at <= now()
-			  AND leader_fence($3, $4)
 			ORDER BY next_attempt_at
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING id, tenant_id, livemode, event_type, payload, status, attempts,
 		          next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at
-	`, int(outboxClaimLease(limit).Seconds()), limit, string(leader.RoleWebhookOutbox), token)
+	`, int(outboxClaimLease(limit).Seconds()), limit)
 	if err != nil {
 		return 0, fmt.Errorf("outbox: claim: %w", err)
 	}
@@ -228,6 +220,10 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 
 	attempted := 0
 	for _, row := range batch {
+		// Stop when the tick is told to stop, as the email outbox does.
+		if ctx.Err() != nil {
+			break
+		}
 		// Floor, not the full budget: marks are detached so outcomes
 		// are never lost; see the email outbox's gate rationale.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < outboxMinRowStartBudget {

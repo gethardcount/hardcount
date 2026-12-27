@@ -7,8 +7,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -52,7 +50,7 @@ func outboxDeadLettered(t *testing.T) float64 {
 func TestWebhookOutboxDeadLetter_CountedOnlyWhenTheMarkApplied(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
-	ctx := leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Webhook Outbox Dead Letter")
 	store := NewOutboxStore(db)
 

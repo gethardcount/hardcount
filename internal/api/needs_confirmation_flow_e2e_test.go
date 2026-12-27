@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -341,7 +339,7 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 
 	// The automatic charge leaves both declined invoices alone: each waits
 	// for the operator or the customer.
-	sweep := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
+	sweep := clock.WithoutInstant(postgres.WithLivemode(t.Context(), false))
 	if _, errs := srv.BillingEngine.CollectQueuedInvoices(sweep, 50); len(errs) != 0 {
 		t.Fatalf("auto-charge sweep: %v", errs)
 	}

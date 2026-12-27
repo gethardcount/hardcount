@@ -2,8 +2,6 @@ package email_test
 
 import (
 	"context"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/email"
@@ -18,7 +16,7 @@ import (
 // pending-only claim predicate excludes it).
 func TestProcessBatch_ObsoleteRowMarksSkipped(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Skip Obsolete")
 	store := email.NewOutboxStore(db)
 

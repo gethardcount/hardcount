@@ -5,8 +5,7 @@
 // (30s) and credit_warning (1m).
 //
 // Every loop is leader-gated (ADR-114). A tick runs only when this replica
-// leads the role for that tick, on a ctx carrying the lease token that the
-// role's claim statements prove. The gate is a required parameter, so a
+// leads the role for that tick. The gate is a required parameter, so a
 // loop cannot forget it. The runner polls at min(interval, leader.MaxPoll),
 // so a dead leader's role runs elsewhere within LeaseTTL + MaxPoll.
 //

@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/email"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -23,7 +21,7 @@ import (
 // marks now saves the error, cut before the split character.
 func TestEmailOutbox_ErrorCutInsideACharacter_IsSaved(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 30*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 30*time.Second)
 	defer cancel()
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox Long Error")
 	store := email.NewOutboxStore(db)

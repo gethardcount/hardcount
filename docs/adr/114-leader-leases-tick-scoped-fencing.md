@@ -8,6 +8,7 @@
 **Amended:** 2026-11-05 (`invoice.finalized` is queued in the transaction that inserts the invoice).
 **Amended:** 2026-11-08 (the boundary plan apply returns every live item, and its audit rows follow the swapped items).
 **Amended:** 2026-11-30 (billing thresholds are removed: the billing tick has no threshold scan, fire or `subscription.threshold_crossed` event; see the [amendment](#amendment-2026-11-30-no-threshold-scan-in-the-billing-tick)).
+**Amended:** 2026-12-27 (the claims no longer check the fencing token; see the [amendment](#amendment-2026-12-27-the-claims-check-no-token)).
 **Partly superseded:** by [ADR-115](115-one-closer-for-the-billing-period.md) on 2026-08-30 (the billing-period watermark compare-and-swap).
 **Amends:** ADR-006 (background scheduler; the leader gate it assumed), ADR-072 (transport lease model — unchanged, now composed with a leader fence), ADR-073 (boot contract — `VerifyAdvisoryLockTopology` retired)
 **Plan of record:** [docs/dev/records/ha-readiness-2026-07-06.md](../dev/records/ha-readiness-2026-07-06.md) (2026-08-30 header) · velox-ops `ha-program-2026-08-30.md`
@@ -28,6 +29,10 @@ which tied leadership to a TCP session, had no fencing, and failed behind
 PgBouncer transaction mode. Operators pause a job with `leader_pause` and
 inspect `leader_status`; a dead leader's job can be claimed within 10 s of its
 last heartbeat and is running elsewhere within 15 s.
+
+**Since 2026-12-27 the claims check no token.** The lease, its renewals, the
+pause and the 6-second stop are as described; what keeps work from being done
+twice is each row's own claim.
 
 ## Context
 
@@ -484,3 +489,38 @@ in the amendment of 2026-11-05, the `subscription.threshold_crossed` row
 and its part of the amendment of 2026-11-08, and `fireThreshold` in the
 period-write row. The threshold scans named in the amendment of 2026-10-19
 are gone too. The guards of the effects that remain are unchanged.
+
+## Amendment 2026-12-27: the claims check no token
+
+The claim statements no longer carry `leader_fence`, and `leader.WithToken`,
+`leader.Fence` and `ErrNoToken` are gone. "Fencing boundary" above describes
+what was.
+
+**Why.** The fence covered one case: a process frozen past its lease that
+wakes and claims beside its successor. Every claim it guarded is already safe
+from two processes at once:
+
+| Claim | What makes it safe | Test |
+|---|---|---|
+| `email_outbox`, `webhook_outbox`, `webhook_deliveries` | `FOR UPDATE SKIP LOCKED`, and a next-try time moved past the claim | `TestP5_ConcurrentClaimersDisjoint`, `TestOutbox_ProcessBatch_ConcurrentClaimersDisjoint`, `TestOutbox_ProcessBatch_SkipsRowsLockedBySibling`, `TestListPendingDeliveries_ConcurrentClaimersDisjoint` |
+| Subscriptions due for billing | The close's compare-and-set on the period (ADR-115) | `TestConcurrentBilling_ExactlyOneInvoice`, `TestExactlyOnce_ConcurrentLeaders` |
+
+The other steps of a billing tick never checked the fence. Each has its own
+guard: a charge hold, a locked row read again, or a fixed Stripe key.
+
+**What changes.**
+
+- A woken process can claim new rows until its next renew, about 3 s, or
+  about 10 s when the database is slow. No other process can claim those
+  rows while its claim lasts. Delivery stays at-least-once, as before.
+- A pause stops new claims within the same time, not at once.
+- The two outbox loops now stop between rows once their tick is told to stop.
+  Before, each remaining row of the batch lost one try.
+- `credit.balance_low` can go out twice for one fall, if a process wakes with
+  an old figure and clears the warning. Accepted.
+
+**What stays.** The lease row, `holder_token` (a renew and a release check
+it), the pause, and the stop after 6 s without a renew. The SQL function
+`leader_fence` stays in the database, unused: an older server still calls it
+during an upgrade, or after a rollback to v0.15.0. A later release can drop
+it.

@@ -21,6 +21,8 @@ original text.
 
 ### Changed
 
+- **Pausing a background job with `leader_pause` now stops new work within about 3 seconds,** or about 10 when the database is slow. It was at once. Emails and webhooks already claimed can still go out, so wait that long before you rely on the pause ([runbook](docs/ops/runbook/background-job-stuck.md#pause-a-role-on-purpose)). ([#2242](https://github.com/gethardcount/hardcount/pull/2242))
+- **`credit.balance_low` can, rarely, be sent twice for one fall in credit.** It happens only when a server freezes for over 10 seconds and then wakes beside another. Make your webhook handler safe to run twice. ([#2242](https://github.com/gethardcount/hardcount/pull/2242))
 - **A server error (any 5xx) from Stripe Tax now answers `503` `tax_provider_outage`.** Only 502 to 504 did; the others answered `tax_unknown`. Send the same request again once Stripe is back. ([#2241](https://github.com/gethardcount/hardcount/pull/2241))
 - **Accepting an invite no longer marks the browser as known to the sign-in limit.** The member's first sign-in does. If someone is guessing at their email at that moment, a password reset lets them in. ([#2241](https://github.com/gethardcount/hardcount/pull/2241))
 - **Creating a customer on a plan, or moving one to it, no longer answers `409` `concurrent_change` when a price of the plan changes from now at the same moment.** The customer joins. If the old price and the new one could both take an event, the older one takes it until the customer's next period, so nothing is billed twice. ([#2237](https://github.com/gethardcount/hardcount/pull/2237))

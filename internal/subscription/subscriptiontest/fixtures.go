@@ -1,6 +1,5 @@
 // Package subscriptiontest holds test-only fixtures for the subscription
-// domain, in the same shape as platform/leader/leadertest. Nothing here is
-// reachable from production code.
+// domain. Nothing here is reachable from production code.
 package subscriptiontest
 
 import (

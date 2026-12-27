@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"testing"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/platform/leader"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/email"
@@ -105,7 +105,7 @@ func TestEmailOutbox_Enqueue_TxAtomicity(t *testing.T) {
 // nil, row transitions to 'dispatched', attempts=1, dispatched_at populated.
 func TestEmailOutbox_ProcessBatch_Success(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox Success")
@@ -147,7 +147,7 @@ func TestEmailOutbox_ProcessBatch_Success(t *testing.T) {
 // subsequent immediate ProcessBatch MUST NOT re-claim the row.
 func TestEmailOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox Retry")
@@ -201,7 +201,7 @@ func TestEmailOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 // batches — the dead-letter-queue contract.
 func TestEmailOutbox_ProcessBatch_DLQ(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 30*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 30*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox DLQ")
@@ -260,7 +260,7 @@ func TestEmailOutbox_ProcessBatch_DLQ(t *testing.T) {
 // per ADR-040 — no env flag, no direct-SMTP fallback.
 func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox RoundTrip")
@@ -322,7 +322,7 @@ func TestEmailOutbox_OutboxSender_RoundTrip(t *testing.T) {
 // WITHOUT a cc key dispatch with nil cc (binary-skew / rollback compat).
 func TestEmailOutbox_CreditNote_RoundTrip(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Email Outbox CN RoundTrip")

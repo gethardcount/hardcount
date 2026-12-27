@@ -3,15 +3,19 @@
 // billing, that one process at a time may run. Each role has one row in
 // leader_leases. Four single, self-contained statements run entirely on the
 // database clock: acquire, renew, release, and the operator's pause and
-// unpause. A fencing token is a number that rises with every acquire. Every
-// leader-only claim statement proves it in its own snapshot, with
-// leader_fence(role, token). A heartbeat renews the lease during long ticks
-// and cancels the work when the lease is lost.
+// unpause. A token, a number that rises with every acquire, tells renew and
+// release that the lease is still this tick's. A heartbeat renews the lease
+// during long ticks and cancels the work when the lease is lost.
+//
+// The lease decides when a tick runs, not who may write. A process frozen
+// past its lease can go on beside its successor until its next heartbeat, so
+// each job's own writes must be safe from two processes at once: a row claim
+// for an email or a webhook, the period's compare-and-set for a bill.
 //
 // A session-scoped advisory lock lives as long as its TCP session, which can
-// outlive its host (#797). It cannot be fenced, so a superseded leader keeps
-// issuing statements, and it strands behind transaction-mode poolers. A row
-// on the database clock has none of these problems.
+// outlive its host (#797), so a superseded leader keeps issuing statements,
+// and it strands behind transaction-mode poolers. A row on the database clock
+// has neither problem.
 //
 // Nothing here compares an app timestamp to a database timestamp. Durations
 // are measured against durations on the monotonic clock, and every database
@@ -75,13 +79,6 @@ var (
 	// ErrLeaseLost is the cancellation cause of a tick whose lease was
 	// taken over, paused, released, or could not be renewed in time.
 	ErrLeaseLost = errors.New("leader: lease lost")
-	// ErrNoToken is returned by Fence when a leader-only store method is
-	// reached outside a led tick. No query runs, and there is no silent
-	// fallback to an unfenced write.
-	ErrNoToken = errors.New("leader: ctx carries no lease token — leader-only store method reached outside a led tick")
-	// ErrWrongRole is returned by Fence when the ctx was led for a
-	// different role than the one the store method belongs to.
-	ErrWrongRole = errors.New("leader: ctx lease token is for a different role")
 )
 
 // Gate is what scheduler.Run takes. Each Lead call is one attempt to run one
@@ -89,56 +86,17 @@ var (
 type Gate interface {
 	// Lead returns (false, nil) when the role is not due, is held elsewhere,
 	// or is paused, and the caller polls again. When it leads, work runs on a
-	// ctx that carries (role, token) and is cancelled with cause ErrLeaseLost
-	// if the heartbeat cannot keep the lease. Lead releases the lease after
-	// work returns, on a background ctx, so a cancelled parent cannot skip it.
+	// ctx that is cancelled with cause ErrLeaseLost if the heartbeat cannot
+	// keep the lease. Lead releases the lease after work returns, on a
+	// background ctx, so a cancelled parent cannot skip it.
 	// If work panics, Lead releases the tick as not completed and lets the
 	// panic continue to the caller, which owns the recover.
 	Lead(ctx context.Context, role Role, interval time.Duration, work func(ctx context.Context)) (led bool, err error)
 }
 
-type tokenKey struct{}
-
-// tokens is what a led ctx carries: role → fence token. In production a ctx
-// holds exactly one entry (Manager.Lead). leadertest may attach several, so
-// an end-to-end test can drive two roles' leader-only store methods on one
-// ctx.
-type tokens map[Role]int64
-
-// WithToken returns ctx carrying the fence token for role, added to any
-// tokens the parent already carries.
-func WithToken(ctx context.Context, role Role, token int64) context.Context {
-	next := tokens{}
-	if prev, ok := ctx.Value(tokenKey{}).(tokens); ok {
-		for r, t := range prev {
-			next[r] = t
-		}
-	}
-	next[role] = token
-	return context.WithValue(ctx, tokenKey{}, next)
-}
-
-// Fence returns the token that a leader-only store method must prove for
-// role want in its claim statement. It returns ErrNoToken when ctx was never
-// led, and ErrWrongRole when ctx was led for a different role. A tick that
-// reaches another role's store method is a wiring bug, not a follower, and
-// must not pass on the strength of the wrong lease.
-func Fence(ctx context.Context, want Role) (int64, error) {
-	v, ok := ctx.Value(tokenKey{}).(tokens)
-	if !ok || len(v) == 0 {
-		return 0, ErrNoToken
-	}
-	token, ok := v[want]
-	if !ok || token <= 0 {
-		return 0, fmt.Errorf("%w: want %s", ErrWrongRole, want)
-	}
-	return token, nil
-}
-
 // holderID is minted once per process: hostname:pid:8hex. Containers all run
 // as pid 1, and StatefulSet pods reuse hostnames, so the random suffix is
-// what makes it unique. It is for observability only and is never part of
-// the fence.
+// what makes it unique. It is for observability only.
 func holderID() string {
 	host, _ := os.Hostname()
 	if host == "" {

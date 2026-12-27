@@ -8,7 +8,9 @@ queue, worker, start-up recovery and `503 catchup_queue_full`.
 role), [ADR-028](028-billing-engine-period-loop-and-disjoint-flows.md) and
 [ADR-029](029-fully-disjoint-test-clock-flows.md) (what drives the catch-up,
 and its outer time bound).
-**Superseded:** test clocks were removed in v0.11.0.
+**Superseded:** test clocks were removed in v0.11.0. The lease's fence, which
+this ADR's writes proved, is gone from the other roles too
+([ADR-114, 2026-12-27](114-leader-leases-tick-scoped-fencing.md#amendment-2026-12-27-the-claims-check-no-token)).
 
 ## Summary
 

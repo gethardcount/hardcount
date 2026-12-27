@@ -5,12 +5,12 @@ import (
 	"time"
 )
 
-// AlwaysLead is a test Gate that leads every call with token 1.
+// AlwaysLead is a test Gate that leads every call.
 type AlwaysLead struct{}
 
 // Lead implements Gate.
-func (AlwaysLead) Lead(ctx context.Context, role Role, _ time.Duration, work func(context.Context)) (bool, error) {
-	work(WithToken(ctx, role, 1))
+func (AlwaysLead) Lead(ctx context.Context, _ Role, _ time.Duration, work func(context.Context)) (bool, error) {
+	work(ctx)
 	return true, nil
 }
 

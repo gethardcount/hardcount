@@ -6,9 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
-
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -107,7 +104,7 @@ func creditCollector(db *postgres.DB, store *invoice.PostgresStore, credits invo
 // tenant → customer → meter → plan with prices → subscription → usage → billing engine → invoice
 func TestFullBillingCycle_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	// Stores
 	customerStore := customer.NewPostgresStore(db)

@@ -75,14 +75,14 @@ func TestRun_PanicRecoveryContinuesLoop(t *testing.T) {
 // release a panicked tick as not completed.
 type unwindObservingGate struct{ unwound atomic.Int32 }
 
-func (g *unwindObservingGate) Lead(ctx context.Context, role leader.Role, _ time.Duration, work func(context.Context)) (bool, error) {
+func (g *unwindObservingGate) Lead(ctx context.Context, _ leader.Role, _ time.Duration, work func(context.Context)) (bool, error) {
 	returned := false
 	defer func() {
 		if !returned {
 			g.unwound.Add(1)
 		}
 	}()
-	work(leader.WithToken(ctx, role, 1))
+	work(ctx)
 	returned = true
 	return true, nil
 }

@@ -151,7 +151,7 @@ The access log and the metrics name each request by its route's pattern when it 
 - `BeginTx` refuses a `TxTenant` without a mode (`ErrLivemodeUnset`) or a tenant ID (`ErrTenantUnset`);
 - the database refuses an insert when `app.livemode` is not `on` or `off`, and RLS then shows no row.
 
-**A job that must run once takes a leader lease.** Every copy of Hardcount runs the same loops. A leader lease is a row in `leader_leases` that lets one copy run one tick (one pass of the job's loop). It expires 10 seconds after its last renewal, so another copy takes over when a leader stops. Each job takes the rows it will work on with a claim query. That query checks the lease again, so a copy that lost the lease takes none ([`leader_fence_test.go`](../internal/arch/leader_fence_test.go), [ADR-114](adr/114-leader-leases-tick-scoped-fencing.md)).
+**A job that must run once takes a leader lease.** Every copy of Hardcount runs the same loops. A leader lease is a row in `leader_leases` that lets one copy run one tick (one pass of the job's loop). It expires 10 seconds after its last renewal, so another copy takes over when a leader stops. A copy that froze past its lease can run beside the next one for a few seconds, so the lease is not what keeps work from happening twice. Each email and webhook has its own claim, and each billing period closes once ([ADR-114](adr/114-leader-leases-tick-scoped-fencing.md)).
 
 **Stripe charges the card. Hardcount owns the invoice.** Hardcount uses Stripe PaymentIntents, and Checkout Sessions for hosted pages that take a payment or save a card, never Stripe Billing or Stripe Invoices.
 

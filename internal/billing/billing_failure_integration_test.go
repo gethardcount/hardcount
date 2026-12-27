@@ -23,7 +23,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/invoice"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
@@ -91,7 +90,7 @@ func newBillFailureEnv(t *testing.T, name string) *billFailureEnv {
 	db := testutil.SetupTestDB(t) // skips under -short
 	// One owner-role pool per test: AdminPool opens a new pool on every call.
 	admin := testutil.AdminPool(t)
-	ctx := leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	env := &billFailureEnv{
 		db: db, ctx: ctx, admin: admin,
 		subs:        subscription.NewPostgresStore(db),
@@ -690,8 +689,8 @@ func TestBillingFailure_RecordWriteFails_RunEnds_NextLeaderRecords(t *testing.T)
 		t.Fatalf("columns after a failed write: %s", cols)
 	}
 
-	// A successor: a fresh engine under a new lease token.
-	next := leadertest.Token(t, env.admin, postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	// A successor: a fresh engine.
+	next := postgres.WithLivemode(context.Background(), false)
 	_, errs = env.newEngine(&subStoreAdapter{env.subs}, env.pricing).RunCycle(next, 50)
 	onlyFailure(t, errs, a.ID)
 	if bf := env.get(t, a.ID).BillingFailure; bf == nil {

@@ -83,9 +83,6 @@ tables without account data (`leader_leases`, `leader_status`,
 - **Lease**: a short booking, in the database, that lets one replica run
   one tick of a job. Like a meeting-room booking, it expires unless it is
   renewed.
-- **Fence token**: a number on the lease that goes up each time a replica
-  takes it. Work checks the number, so a replica whose lease ran out
-  cannot claim anything.
 - **Outbox**: a table of emails or webhooks waiting to be sent.
 - **Dead-lettered**: set aside as `failed` and never tried again on its own.
 - **Charge hold**: a 5-minute claim on an invoice while Hardcount charges

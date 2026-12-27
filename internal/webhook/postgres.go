@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"strings"
 	"time"
 
@@ -794,11 +793,6 @@ var ErrOutboxRowNotPending = errors.New("webhook outbox: the dispatched mark mat
 // wide margin so an in-flight delivery is never re-claimed underneath itself.
 
 func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([]domain.WebhookDelivery, error) {
-	// Leader-only funnel (ADR-114): see subscription.GetDueBilling.
-	token, err := leader.Fence(ctx, leader.RoleWebhookDelivery)
-	if err != nil {
-		return nil, err
-	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -819,7 +813,6 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 			-- is never true, so it would otherwise strand forever). Sibling pattern:
 			-- the invoice tax-commit list (ListPendingTaxCommit).
 			WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())
-			  AND leader_fence($3, $4)
 			ORDER BY next_retry_at ASC NULLS FIRST
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
@@ -827,7 +820,7 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 		RETURNING id, tenant_id, livemode, webhook_endpoint_id, webhook_event_id, status,
 			COALESCE(http_status_code, 0), COALESCE(response_body,''), COALESCE(error_message,''),
 			attempt_count, next_retry_at, created_at, completed_at
-	`, int(retryClaimLease(limit).Seconds()), limit, string(leader.RoleWebhookDelivery), token)
+	`, int(retryClaimLease(limit).Seconds()), limit)
 	if err != nil {
 		return nil, err
 	}

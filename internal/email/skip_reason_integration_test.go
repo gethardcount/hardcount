@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -20,7 +19,7 @@ import (
 // could only say the invoice was "closed" (ADR-128 §3.1, I-9 to I-13).
 func TestDispatcher_SkippedEmailRecordsWhy(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Skip Reason")
 	store := NewOutboxStore(db)
 

@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -47,7 +45,7 @@ func newBFSeed(t *testing.T, suffix string) *bfSeed {
 	admin := testutil.AdminPool(t)
 	s := &bfSeed{
 		t: t, db: db, admin: admin,
-		ctx:      leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleBilling),
+		ctx:      postgres.WithLivemode(context.Background(), false),
 		store:    subscription.NewPostgresStore(db),
 		tenantID: "hc_ten_bf" + suffix,
 		now:      time.Now().UTC().Truncate(time.Microsecond),

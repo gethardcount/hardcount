@@ -10,7 +10,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -50,7 +49,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 func TestEmailOutbox_HandlerPanicIsRetried(t *testing.T) {
 	logs := captureLogs(t)
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Panic Retried")
 	store := NewOutboxStore(db)
 
@@ -94,7 +93,7 @@ func TestEmailOutbox_HandlerPanicIsRetried(t *testing.T) {
 // dead-lettered on its first attempt and nothing is sent.
 func TestEmailOutbox_UndecodablePayloadFailsAtOnce(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Undecodable Payload")
 	store := NewOutboxStore(db)
 

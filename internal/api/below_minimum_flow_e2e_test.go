@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -205,7 +203,7 @@ func TestE2E_BelowStripeMinimum(t *testing.T) {
 	}
 	billingRun := func() {
 		t.Helper()
-		run := leadertest.Token(t, testutil.AdminPool(t), clock.WithoutInstant(postgres.WithLivemode(t.Context(), false)), leader.RoleBilling)
+		run := clock.WithoutInstant(postgres.WithLivemode(t.Context(), false))
 		if _, errs := srv.BillingEngine.CollectQueuedInvoices(run, 50); len(errs) != 0 {
 			t.Fatalf("billing run: %v", errs)
 		}

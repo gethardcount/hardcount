@@ -9,8 +9,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/gethardcount/hardcount/internal/email"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -58,7 +56,7 @@ func deadLettered(t *testing.T, cause string) float64 {
 func TestDeadLetter_CountedOnlyWhenTheMarkApplied(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
-	ctx := leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Dead Letter Count")
 	store := email.NewOutboxStore(db)
 
