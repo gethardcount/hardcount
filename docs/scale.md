@@ -112,10 +112,10 @@ p99 means 99 of every 100 requests finished within that time.
   is still open.
 - **What was not tested:** traffic spikes (the load was steady), runs longer
   than 10 minutes, and more than one availability zone.
-- **Method and evidence:** [sustained throughput](benchmarks/sustained-throughput.md)
+- **Method and evidence:** [sustained throughput](dev/records/sustained-throughput-2026-08.md)
   has the gates, the evidence files, the most a closed loop could push, and
   what the database alone does on the same rows (`pgbench`).
-  [Correctness under failure](benchmarks/failure-correctness.md) has what
+  [What a crash does to your bills](benchmarks/failure-correctness.md) has what
   happens to invoices when the billing process dies mid-run.
 - **Run it yourself:** `scripts/bench-rig/run.sh` runs the whole sequence on
   your own AWS account, which is billed. To get the rows above, set `DB_CLASS`

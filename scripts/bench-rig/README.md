@@ -1,6 +1,6 @@
 # Hardcount benchmark rig — reproduce the numbers yourself
 
-Everything in `docs/benchmarks/sustained-throughput.md` is produced by the
+Everything in `docs/dev/records/sustained-throughput-2026-08.md` is produced by the
 scripts in this directory, and the point of this README is that **you can run
 them and check us**. One command does the whole thing; every step is also
 runnable on its own.
@@ -124,7 +124,7 @@ What the third run found with these, in one line: the tail events were WAL
 segment creation under `WALWriteLock` when the recycled-segment pool (the
 ready-made WAL files Postgres keeps for reuse — old segments recycled
 at checkpoint instead of deleted) ran dry
-(RDS default `min_wal_size` = 192 MB) — `docs/benchmarks/sustained-throughput.md`
+(RDS default `min_wal_size` = 192 MB) — `docs/dev/records/sustained-throughput-2026-08.md`
 § third run, and the runbook page "Commits stall after a quiet spell on RDS" (`docs/ops/runbook/rds-wal-pool.md`).
 
 ## Why the calibration comes first

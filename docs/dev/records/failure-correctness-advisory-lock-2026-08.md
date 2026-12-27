@@ -1,7 +1,7 @@
 # Correctness under failure: the retired advisory lock (2026-08)
 
 > **Record, kept as written.** This was the appendix of
-> [Correctness under failure](../../benchmarks/failure-correctness.md), moved
+> [Correctness under failure](failure-correctness-2026-08.md), moved
 > here on 2026-10-22. It measured the session advisory lock that
 > [ADR-114](../../adr/114-leader-leases-tick-scoped-fencing.md) replaced.
 

@@ -88,7 +88,7 @@ Each lock is held until its transaction ends, except the charge hold, which is a
 
 **The order:** the invoice row, the customer's credit, the number row. Every writer that takes more than one of these three was checked against it, so none waits for another in a circle. The reasons are on `payInvoice` in [`internal/invoice/postgres_payment.go`](../internal/invoice/postgres_payment.go).
 
-The [leader lease](dev/glossary.md) is not in the table. It keeps two servers from doing the same work, and the bill is still right if two run at once: [four at once were tested](benchmarks/failure-correctness.md#2-four-leaders-racing-at-once).
+The [leader lease](dev/glossary.md) is not in the table. It keeps two servers from doing the same work, and the bill is still right if two run at once: [four at once were tested](dev/records/failure-correctness-2026-08.md#2-four-leaders-racing-at-once).
 
 ## Evidence
 
@@ -96,7 +96,7 @@ Everything below backs up a rule above.
 
 ### The money is right
 
-1. **Once, or not at all.** Each charge, invoice and ledger entry is guarded by a stored key, a conditional update or a unique index. Take a billing period: every close locks the subscription row and checks that its period has not moved ([ADR-115](adr/115-one-closer-for-the-billing-period.md)), and a unique index refuses a second invoice for the same period. Card charges also send Stripe a stable idempotency key, so a retried request cannot charge twice. Tested by killing the billing process at five points: [Correctness under failure](benchmarks/failure-correctness.md).
+1. **Once, or not at all.** Each charge, invoice and ledger entry is guarded by a stored key, a conditional update or a unique index. Take a billing period: every close locks the subscription row and checks that its period has not moved ([ADR-115](adr/115-one-closer-for-the-billing-period.md)), and a unique index refuses a second invoice for the same period. Card charges also send Stripe a stable idempotency key, so a retried request cannot charge twice. Tested by killing the billing process at five points: [What a crash does to your bills](benchmarks/failure-correctness.md).
 2. **Saved with the change.** An event queued in a transaction that rolls back is not saved ([`outbox_integration_test.go`](../internal/webhook/outbox_integration_test.go)). CI fails if webhook code can queue an event outside the caller's transaction ([`webhook_emit_catalog_test.go`](../internal/arch/webhook_emit_catalog_test.go)), or if an email is queued in a transaction of its own without a listed reason ([`email_outbox_standalone_test.go`](../internal/arch/email_outbox_standalone_test.go)). One exception: a payment email that cannot be saved is logged as an error and skipped, and its change is still saved. [Webhooks](webhooks.md#three-rules-for-your-receiver), [emails](features.md#reliability)
 3. **The database enforces.** A rule that a constraint can express (CHECK, UNIQUE, a foreign key, a partial unique index) lives in the schema. The read-only checker (hardcount doctor, 29 checks) covers what no constraint can, such as totals across tables and work that should have happened by now. CI runs it over demo data, and after each of three period closes from a mid-month end. [`cmd/hardcount/doctor.go`](../cmd/hardcount/doctor.go)
 4. **Stripe's answer decides.** Nothing charges an invoice again while its payment is `unknown` ([the diagram](#how-a-card-is-charged)). Tests: [`two_step_charge_integration_test.go`](../internal/payment/two_step_charge_integration_test.go), [`two_step_safety_integration_test.go`](../internal/payment/two_step_safety_integration_test.go), [`two_step_review3_integration_test.go`](../internal/payment/two_step_review3_integration_test.go). [Each case and the known gaps](payments.md), [ADR-137](adr/137-charge-stamps-invoice-before-confirming.md)
@@ -119,7 +119,7 @@ Everything below backs up a rule above.
 
 ### How we know
 
-Go tests run against real Postgres for money and state, and Playwright for the dashboard. What only a real provider can show (Stripe, email, the PDF) is checked by hand before each release. Each published benchmark states how it was measured, on what hardware, and what the run does not show ([Sustained throughput](benchmarks/sustained-throughput.md)). Commits made with AI help say so.
+Go tests run against real Postgres for money and state, and Playwright for the dashboard. What only a real provider can show (Stripe, email, the PDF) is checked by hand before each release. Each published benchmark states how it was measured, on what hardware, and what the run does not show ([How fast Hardcount takes usage](benchmarks/sustained-throughput.md)). Commits made with AI help say so.
 
 ## Checks that run on every change
 

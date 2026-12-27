@@ -57,8 +57,8 @@ the [quick start](quick-start.md).
   [Verify a release](ops/verify-a-release.md).
 - **Internals:** [Architecture](architecture.md) ·
   [How we test](testing.md) · [How Hardcount keeps a bill right](ENGINEERING.md) ·
-  Benchmarks: [correctness under failure](benchmarks/failure-correctness.md)
-  and [sustained throughput](benchmarks/sustained-throughput.md) ·
+  Benchmarks: [what a crash does to your bills](benchmarks/failure-correctness.md)
+  and [how fast Hardcount takes usage](benchmarks/sustained-throughput.md) ·
   [Design decisions](adr/README.md) · [Records](dev/records/README.md).
 - **Project:** [What Hardcount does](features.md) ·
   [How Hardcount compares](comparison.md) · [Roadmap](roadmap.md) ·

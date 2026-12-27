@@ -17,5 +17,7 @@ For the current truth, read the code and the docs in
 | [Product stability plan](product-stability-plan.md) | 2026-07 to 2026-08 | The maintainer's plan for keeping the number of live bugs low. |
 | [Agent prompting standards](agent-prompting-standards.md) | Undated | How the maintainer writes prompts for the AI agents that work on this repo. |
 | [Restore drill: first run](restore-drill-first-run-2026-08-11.md) | 2026-08-11 | The first backup-and-restore drill, which found four defects in the scripts. |
-| [Sustained throughput: the run journal](sustained-throughput-runs-2026-08.md) | 2026-08-16 to 2026-08-19 | Every run behind [Sustained throughput](../../benchmarks/sustained-throughput.md), superseded figures and the mechanisms. |
+| [Sustained throughput: results and method](sustained-throughput-2026-08.md) | 2026-08-16 to 2026-08-19 | The full tables, method and commands behind [How fast Hardcount takes usage](../../benchmarks/sustained-throughput.md). |
+| [Sustained throughput: the run journal](sustained-throughput-runs-2026-08.md) | 2026-08-16 to 2026-08-19 | Every run behind [those results](sustained-throughput-2026-08.md), superseded figures and the mechanisms. |
+| [Correctness under failure: the August runs](failure-correctness-2026-08.md) | 2026-08-15 and 2026-08-30 | Billing killed at five points, four copies at once, and the time to replace a dead server. |
 | [Correctness under failure: the retired advisory lock](failure-correctness-advisory-lock-2026-08.md) | 2026-08 | How long the session advisory lock that ADR-114 replaced took to release. |

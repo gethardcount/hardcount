@@ -193,7 +193,7 @@ set -x
 # HOME first, before ANY command that needs it. cloud-init runs user-data with
 # no HOME at all: Go then fails with "module cache not found: neither GOMODCACHE
 # nor GOPATH is set", and `git config --global` cannot find ~/.gitconfig either.
-# docs/benchmarks/sustained-throughput.md has prescribed this since the first
+# docs/dev/records/sustained-throughput-2026-08.md has prescribed this since the first
 # rig run; provision.sh set only half of it, and set it too late.
 # A container test cannot catch this — Docker supplies HOME=/root for you.
 export HOME=/root GOPATH=/root/go
@@ -219,7 +219,7 @@ git config --global --add safe.directory /opt/hardcount
 # HOME and GOPATH are equally required and are the half that was missing here:
 # cloud-init runs user-data with NO HOME, and Go then refuses with
 # "module cache not found: neither GOMODCACHE nor GOPATH is set", failing all
-# three builds. docs/benchmarks/sustained-throughput.md has documented this
+# three builds. docs/dev/records/sustained-throughput-2026-08.md has documented this
 # since the first rig run; provision.sh simply never applied it. It is invisible
 # to a container test, because Docker sets HOME=/root for you.
 run /tmp/build-hardcount.log go build -o /usr/local/bin/hardcount ./cmd/hardcount

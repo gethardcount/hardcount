@@ -13,7 +13,7 @@
 #   ./scripts/partition-drill.sh          # expect RELEASED within ~10-13 s
 #
 # Requires the bench Postgres container with migrations applied (see
-# docs/benchmarks/sustained-throughput.md). Uses the webhook_delivery role;
+# docs/dev/records/sustained-throughput-2026-08.md). Uses the webhook_delivery role;
 # never run against a database an app replica is using.
 set -euo pipefail
 

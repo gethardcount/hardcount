@@ -1,7 +1,7 @@
 # Sustained throughput: the run journal (2026-08)
 
 > **Record, kept as written.** These are the appendices of
-> [Sustained throughput](../../benchmarks/sustained-throughput.md), moved here
+> [Sustained throughput](sustained-throughput-2026-08.md), moved here
 > on 2026-10-22. That page has the result, the method and what stops it.
 
 ## Appendix A — the run journal
@@ -10,7 +10,7 @@ The chapters below are the runs as they happened, kept intact — including the
 readings that were later revised, because the revisions are part of the
 result. Each chapter states its
 per-run specifics; throughout, every repeat was gated and every event
-reconciled as stated in [Method](../../benchmarks/sustained-throughput.md#method-and-the-gates--stated-once), so a
+reconciled as stated in [Method](sustained-throughput-2026-08.md#method-and-the-gates--stated-once), so a
 chapter stands alone if linked directly.
 
 ### The headline (2026-08-16, measured under the protocol below)
