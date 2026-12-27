@@ -332,7 +332,7 @@ func receiptAmountCents(capturedCents int64, fresh domain.Invoice) int64 {
 // on its next run. The redelivery detects the anomaly again and records it
 // then; one already recorded is not sent twice. An adapter with no recorder
 // fails the same way, since the recorder is the only path the marker and the
-// event take; boot refuses one (MustHaveAnomalyRecorder).
+// event take; the server does not start without one (wired.Must).
 func (s *Stripe) escalatePaymentAnomaly(ctx context.Context, tenantID string, inv domain.Invoice, eventType, incomingPI string, capturedCents int64, extra map[string]any, msg string) error {
 	logPaymentAnomaly(ctx, tenantID, inv, eventType, incomingPI, capturedCents, msg)
 	if s.anomalies == nil {

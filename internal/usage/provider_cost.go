@@ -504,7 +504,7 @@ func NewProviderCostHandler(store *PostgresStore, margin *MarginAssembler) *Prov
 }
 
 // SetAuditLogger sets the audit log for rate changes. Without one, as in unit
-// tests, changes are not audited; audit.MustWired stops the server from
+// tests, changes are not audited; wired.Must stops the server from
 // starting that way.
 func (h *ProviderCostHandler) SetAuditLogger(a AuditEmitter) { h.auditLogger = a }
 

@@ -74,7 +74,8 @@ type EmailPaymentFailed interface {
 	SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
 }
 
-// Stripe is the payment adapter. It creates PaymentIntents for finalized invoices
+// Stripe is the payment adapter. The server sets every field (wired.Must);
+// unit tests leave some unset. It creates PaymentIntents for finalized invoices
 // and processes webhook events to update invoice payment status.
 //
 // This is NOT an abstract "payment provider" interface. Hardcount is Stripe-native.
@@ -89,16 +90,16 @@ type Stripe struct {
 	customerEmail      CustomerEmailResolver
 	emailPaymentFailed EmailPaymentFailed
 	pmAttacher         PaymentMethodAttacher
-	customerResolver   CustomerByStripeIDResolver // optional; resolves SetupIntent.customer → hardcount id
-	refundUpdater      RefundStatusUpdater        // required; applies async refund-webhook status to a CN (MustHandleRefunds)
-	disputes           DisputeRecorder            // required; records charge.dispute.* against the invoice (#979, MustHandleDisputes)
-	externalRefunds    ExternalRefundRecorder     // required; records refunds made in Stripe outside Hardcount (ADR-134, MustHandleRefunds)
+	customerResolver   CustomerByStripeIDResolver // resolves SetupIntent.customer → hardcount id
+	refundUpdater      RefundStatusUpdater        // applies async refund-webhook status to a CN
+	disputes           DisputeRecorder            // records charge.dispute.* against the invoice (#979)
+	externalRefunds    ExternalRefundRecorder     // records refunds made in Stripe outside Hardcount (ADR-134)
 	clock              clock.Clock                // the server's clock: an event's instant, and a result's time (clock.AtArrival)
-	anomalies          PaymentAnomalyRecorder     // required; writes the anomaly marker (ADR-068) and queues its webhook event (MustHaveAnomalyRecorder)
-	checkoutSessions   *CheckoutSessionStore      // optional; claim-ledger truth-sync + settle-time expire (ADR-068)
-	sessionClients     *StripeClients             // optional; raw mode-keyed clients for session expire calls
-	audit              AuditEmitter               // optional; ADR-090 in-tx emission for the checkout-completed PM flip
-	keyHealth          StripeKeyHealth            // optional; marks a refused key on the Settings → Payments card
+	anomalies          PaymentAnomalyRecorder     // writes the anomaly marker (ADR-068) and queues its webhook event
+	checkoutSessions   *CheckoutSessionStore      // claim-ledger truth-sync + settle-time expire (ADR-068)
+	sessionClients     *StripeClients             // raw mode-keyed clients for session expire calls
+	audit              AuditEmitter               // ADR-090 in-tx emission for the checkout-completed PM flip
+	keyHealth          StripeKeyHealth            // marks a refused key on the Settings → Payments card
 }
 
 // errStampFailed: the PaymentIntent could not be put on the invoice, so the
@@ -140,24 +141,10 @@ type PaymentAnomalyRecorder interface {
 }
 
 // SetAnomalyRecorder wires the store that writes each payment anomaly's
-// marker and queues its webhook event. Required: without it, every anomaly
-// fails its webhook (escalatePaymentAnomaly), and MustHaveAnomalyRecorder
-// refuses to boot.
+// marker and queues its webhook event. Without it, every anomaly fails its
+// webhook (escalatePaymentAnomaly).
 func (s *Stripe) SetAnomalyRecorder(r PaymentAnomalyRecorder) {
 	s.anomalies = r
-}
-
-// MustHaveAnomalyRecorder panics unless SetAnomalyRecorder was called. The
-// recorder is the only path a duplicate charge, a charge in another
-// currency or a payment on a voided invoice takes to its marker and its
-// webhook event, and anomalies are rare: a dropped wiring line would
-// otherwise boot and go unnoticed until the first one failed its webhook.
-// The composition root calls it after the wiring, as it does
-// webhook.MustWiredOutbox.
-func (s *Stripe) MustHaveAnomalyRecorder() {
-	if s.anomalies == nil {
-		panic("payment.Stripe: no payment anomaly recorder is wired (SetAnomalyRecorder), so no payment anomaly would record its marker or send its webhook event")
-	}
 }
 
 // SetCheckoutSessionStore wires the claim ledger for webhook truth-sync and
@@ -415,8 +402,7 @@ type RefundStatusUpdater interface {
 }
 
 // SetRefundStatusUpdater wires the async refund-status reconciler used by the
-// refund.* / charge.refund.updated webhook handlers. Required:
-// MustHandleRefunds refuses to boot without it.
+// refund.* / charge.refund.updated webhook handlers.
 func (s *Stripe) SetRefundStatusUpdater(u RefundStatusUpdater) {
 	s.refundUpdater = u
 }
@@ -430,21 +416,9 @@ type DisputeRecorder interface {
 	RecordStripeDispute(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) (domain.DisputeRecordResult, error)
 }
 
-// SetDisputeRecorder wires the charge.dispute.* handler's store. Required:
-// MustHandleDisputes refuses to boot without it.
+// SetDisputeRecorder wires the charge.dispute.* handler's store.
 func (s *Stripe) SetDisputeRecorder(r DisputeRecorder) {
 	s.disputes = r
-}
-
-// MustHandleDisputes panics unless SetDisputeRecorder was called. Without it
-// every dispute webhook fails its delivery (handleDispute), so a dropped
-// wiring line would boot and leave disputes and lost disputes unrecorded
-// until someone read Stripe's webhook page. The composition root calls it
-// after the wiring, as it does MustHandleRefunds.
-func (s *Stripe) MustHandleDisputes() {
-	if s.disputes == nil {
-		panic("payment.Stripe: dispute webhooks are not wired (SetDisputeRecorder), so no dispute would be recorded against its invoice")
-	}
 }
 
 // ExternalRefundRecorder records a refund made in Stripe outside Hardcount
@@ -460,20 +434,9 @@ type ExternalRefundRecorder interface {
 }
 
 // SetExternalRefundRecorder wires the recorder for refunds that carry no
-// hardcount_cn_id. Required: MustHandleRefunds refuses to boot without it.
+// hardcount_cn_id.
 func (s *Stripe) SetExternalRefundRecorder(r ExternalRefundRecorder) {
 	s.externalRefunds = r
-}
-
-// MustHandleRefunds panics unless both refund setters were called. Without
-// them every refund webhook fails its delivery (handleRefundUpdated), so a
-// dropped wiring line would boot and leave refund statuses unmoved until
-// someone read Stripe's webhook page. The composition root calls it after
-// the wiring, as it does MustHaveAnomalyRecorder.
-func (s *Stripe) MustHandleRefunds() {
-	if s.refundUpdater == nil || s.externalRefunds == nil {
-		panic("payment.Stripe: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder), so no refund event would move a credit note or record a refund made in Stripe")
-	}
 }
 
 // ChargeInvoice creates a Stripe PaymentIntent for a finalized invoice.
@@ -1345,8 +1308,8 @@ const disputeWebhookRaceWindow = refundWebhookRaceWindow
 //
 // Wall clock against Stripe's clock decides young (refundWebhookRaceWindow):
 // the refund's age is real time. An unknown age counts as young. Without the
-// two refund setters the delivery fails, so Stripe sends it again; boot
-// refuses that wiring (MustHandleRefunds).
+// two refund setters the delivery fails, so Stripe sends it again; the
+// server does not start in that state (wired.Must).
 func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.refundUpdater == nil || s.externalRefunds == nil {
 		return fmt.Errorf("%s: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder)", event.EventType)
@@ -1530,7 +1493,7 @@ func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, even
 //   - a store error: an error, so Stripe redelivers.
 //
 // Without a dispute recorder the delivery fails, so Stripe sends it again;
-// boot refuses that wiring (MustHandleDisputes).
+// the server does not start in that state (wired.Must).
 func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.disputes == nil {
 		return fmt.Errorf("%s: dispute webhooks are not wired (SetDisputeRecorder)", event.EventType)

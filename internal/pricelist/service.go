@@ -76,7 +76,7 @@ func NewService(
 }
 
 // SetAuditLogger sets the audit log. Without one, as in unit tests, no rows
-// are written; audit.MustWired stops the server from starting that way.
+// are written; wired.Must stops the server from starting that way.
 func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
 
 // Lists returns every price list, by key.
