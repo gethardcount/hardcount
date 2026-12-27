@@ -10517,10 +10517,15 @@ export const getAskGateUrl = (params?: AskGateParams,) => {
  * at once while nothing it depends on changed: the customer's credit,
  * subscriptions, billing periods, invoices still to draw, switch and
  * status. After a change the ask waits up to 2 seconds for the new
- * figure, then gets the one from before. Usage and a grant's expiry show
- * when the figure is next read: after 10 times as long as its last read
- * took, at least 5 seconds and at most 4 minutes. While a customer's
- * read fails, their last answer is given until it is 5 minutes old.
+ * figure, then gets the one from before.
+ *
+ * Usage and a grant's expiry show later. A new read is due after 10
+ * times as long as the last read took, at least 5 seconds and at most 4
+ * minutes. The first ask after that starts it and still gets the old
+ * figure, up to 5 minutes old after a quiet spell. The next ask, about a
+ * second later, gets the new one once the read has ended. While a
+ * customer's read fails, their last answer is given until it is 5
+ * minutes old.
  *
  * `429` and `5xx` mean there is no answer now: use the last one you
  * kept. `401`, `403` and `422` mean the call is wrong, and are the same

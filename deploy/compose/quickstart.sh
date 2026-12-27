@@ -175,6 +175,9 @@ write_env() {
     # link, and after they pay on the hosted invoice page. It has no
     # default, so without it those pages refuse.
     echo "HOSTED_INVOICE_BASE_URL=http://localhost:${PORT_DEFAULT}"
+    # Where a password link points. Without it, password-link makes no link,
+    # so nobody can be added to the team.
+    echo "DASHBOARD_BASE_URL=http://localhost:${PORT_DEFAULT}"
     if [ "$build" = no ]; then
       echo "HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:${HARDCOUNT_VERSION}"
       echo "HARDCOUNT_DASHBOARD_IMAGE=ghcr.io/gethardcount/hardcount-dashboard:${HARDCOUNT_VERSION}"
