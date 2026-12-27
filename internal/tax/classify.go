@@ -77,7 +77,7 @@ func FailureText(err error) string {
 // rather than asking the provider to declare its category — because
 // Provider.Calculate's contract is `error`, not a typed value. A Stripe
 // error's text has the message, HTTP status, code and parameter
-// (payment.safeStripeError), and the patterns read all four.
+// (payment.safeStripeError), and the patterns match on that text.
 //
 // Unmatched errors classify to ErrCodeUnknown; that's the safe
 // default — the operator sees the provider's own message.

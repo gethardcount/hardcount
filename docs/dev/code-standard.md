@@ -12,7 +12,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 - Production code binds a real instant only by reading a clock: `clock.EnsureEffectiveNow`, or `clock.AtArrival` for a payment's result. `clock.WithEffectiveNow` is for tests; a place that must name an instant says why: `//nolint:forbidigo // real-instant: <reason>`. (forbidigo)
 - A context made without a cancel has no deadline, so `context.WithoutCancel`, `Background` and `TODO` are refused outside `internal/platform/run` ([Work that outlives a request](#work-that-outlives-a-request)). A root, such as a command, says why: `//nolint:forbidigo // ctx-root: <reason>`. (forbidigo)
 - A database call takes a context: `QueryContext`, not `Query`. (forbidigo)
-- A Stripe client comes from `payment.NewStripeClient`, whose errors are safe to log, save and return. A `*stripe.Error` found with `errors.As` is not: read its fields and never print it. (forbidigo)
+- A Stripe client comes from `payment.NewStripeClient`, whose errors are safe to log, save and return. (forbidigo) Review checks the rest: read the fields of a `*stripe.Error` found with `errors.As`, and never print it.
 - The cancel of a `run.Detach`, `run.Limit` or `run.Record` is used. (`run_cancel_test.go`)
 - Every goroutine is listed with its owner. (`goroutines_test.go`)
 - A lint waiver names its linter and a reason: `//nolint:forbidigo // wall-clock: <reason>`. (nolintlint)

@@ -232,7 +232,8 @@ const (
 
 // describeVerifyError turns a failed GET /v1/account into the kind of failure
 // and one sentence for the operator. When Stripe answered, the sentence is
-// Stripe's own. Otherwise (dial, DNS, timeout) it is the error's text.
+// Stripe's own. Otherwise (no answer, or one that could not be read) it is
+// the error's text.
 func describeVerifyError(err error) (kind, msg string) {
 	var se *stripe.Error
 	if errors.As(err, &se) {

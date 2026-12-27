@@ -2,9 +2,9 @@ package payment
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"regexp"
@@ -15,7 +15,7 @@ import (
 
 // NewStripeClient is the one place production code makes a Stripe client
 // (forbidigo checks it). Every error of its calls is a stripeCallError,
-// which is safe to log, save and return.
+// which is safe to log, save and return. A request times out after 30 seconds.
 func NewStripeClient(secretKey string) *stripe.Client {
 	return newStripeClient(secretKey, stripeHTTPClient)
 }
@@ -23,8 +23,8 @@ func NewStripeClient(secretKey string) *stripe.Client {
 func newStripeClient(secretKey string, hc *http.Client) *stripe.Client {
 	b := stripe.NewBackendsWithConfig(&stripe.BackendConfig{
 		HTTPClient: hc,
-		// stripe-go writes each refusal it gets, except a 402, to stderr as
-		// the whole error. The caller logs the error, so nothing is lost.
+		// Turns off stripe-go's own logger. It writes each refusal, except a
+		// 402, to stderr as the whole error, customer data included.
 		LeveledLogger: &stripe.LeveledLogger{Level: stripe.LevelNull},
 	})
 	return stripe.NewClient(secretKey, stripe.WithBackends(&stripe.Backends{
@@ -67,8 +67,8 @@ type stripeCallError struct {
 func (e *stripeCallError) Error() string { return e.text }
 func (e *stripeCallError) Unwrap() error { return e.err }
 
-// customerWrite matches the path of a customer create or update.
-var customerWrite = regexp.MustCompile(`^/v1/customers(/[^/]+)?$`)
+// customerWritePath matches the path of a customer create or update.
+var customerWritePath = regexp.MustCompile(`^/v1/customers(/[^/]+)?$`)
 
 // unreadableStatus finds the HTTP status in stripe-go's error for an answer
 // that is not JSON, such as a gateway's HTML page.
@@ -78,10 +78,12 @@ var unreadableStatus = regexp.MustCompile(`response status: (\d+)`)
 //   - Stripe refused: its message, then the HTTP status, code, parameter and
 //     request ID. A customer create or update leaves the message out, because
 //     Stripe repeats a malformed email or phone in it.
-//   - No answer (a timeout, a dropped connection): the error as it is. It
-//     names the address called and nothing that was sent in the body.
-//   - An answer stripe-go could not read: the HTTP status only, because
-//     stripe-go's text quotes the answer.
+//   - No answer (a timeout, a dropped connection, a cancelled caller): the
+//     error as it is. It names the address called, which for a list holds the
+//     filters, so never filter a list by email.
+//   - Anything else, mostly an answer stripe-go could not read: a fixed
+//     sentence, because stripe-go's text can quote the answer. It has the
+//     HTTP status when stripe-go gives it.
 func safeStripeError(method, path string, err error) error {
 	if err == nil {
 		return nil
@@ -89,7 +91,7 @@ func safeStripeError(method, path string, err error) error {
 	var se *stripe.Error
 	if errors.As(err, &se) {
 		msg := se.Msg
-		if msg == "" || (method == http.MethodPost && customerWrite.MatchString(path)) {
+		if msg == "" || (method == http.MethodPost && customerWritePath.MatchString(path)) {
 			msg = "Stripe refused the request"
 		}
 		facts := []string{fmt.Sprintf("HTTP %d", se.HTTPStatusCode)}
@@ -105,10 +107,10 @@ func safeStripeError(method, path string, err error) error {
 		return &stripeCallError{text: msg + " (" + strings.Join(facts, ", ") + ")", err: err}
 	}
 	var noAnswer net.Error
-	if errors.As(err, &noAnswer) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.As(err, &noAnswer) || errors.Is(err, context.Canceled) {
 		return err
 	}
-	text := "Stripe's answer could not be read"
+	text := "the Stripe call failed without a readable answer"
 	if m := unreadableStatus.FindStringSubmatch(err.Error()); m != nil {
 		text += " (HTTP " + m[1] + ")"
 	}

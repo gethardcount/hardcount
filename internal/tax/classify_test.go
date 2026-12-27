@@ -16,7 +16,7 @@ func TestClassify_TableDriven(t *testing.T) {
 		want ErrorCode
 	}{
 		{"nil", nil, ""},
-		{"stripe-postal-code-422", errors.New(`stripe tax: {"message":"For addresses with country=US, you must provide postal_code","type":"invalid_request_error","code":"customer_tax_location_invalid","param":"customer_details[address][postal_code]"}`), ErrCodeCustomerDataInvalid},
+		{"stripe-postal-code-422", errors.New("stripe tax: For addresses with country=US, you must provide `postal_code`. (HTTP 400, param customer_details[address][postal_code])"), ErrCodeCustomerDataInvalid},
 		{"stripe-missing-country", errors.New(`stripe tax: customer_details.address.country must be set`), ErrCodeCustomerDataInvalid},
 		{"jurisdiction-not-supported", errors.New("not supported in this jurisdiction"), ErrCodeJurisdictionUnsupported},
 		{"not-registered", errors.New("seller not registered for this region"), ErrCodeJurisdictionUnsupported},

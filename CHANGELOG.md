@@ -85,7 +85,7 @@ original text.
 
 ### Fixed
 
-- **A refused Stripe call no longer writes the customer's email, name, phone or card's last 4 digits to the logs.** Most refusals printed Stripe's whole error, and one at a charge could save it in the invoice's payment attempts. Logs now have Stripe's message, code and request ID. Logs you already keep may hold the old text. ([#2238](https://github.com/gethardcount/hardcount/pull/2238))
+- **A refused Stripe call no longer writes the customer's email, name, phone or card's last 4 digits to the logs.** A rate-limited charge could also save them in the invoice's payment attempts. Logs now have Stripe's message, code and request ID. Logs you already keep may hold the old text. ([#2238](https://github.com/gethardcount/hardcount/pull/2238))
 - **An invoice voided before its email was sent is no longer emailed as due.** Its Activity says the email was not sent, and why. A paid or uncollectible invoice is still emailed. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))
 - **The dashboard no longer says that Settings can add a business name to an invoice already issued without one.** An issued invoice's details do not change; the name you set is on later invoices. ([#2229](https://github.com/gethardcount/hardcount/pull/2229))
 - **The log no longer warns of "credit ledger drift" when a customer's credit has only just expired.** The warning now means that credit was taken without being recorded against a grant. No amount changes. ([#2222](https://github.com/gethardcount/hardcount/pull/2222))

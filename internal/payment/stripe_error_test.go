@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stripe/stripe-go/v82"
 
@@ -92,13 +93,23 @@ func captureOutput(t *testing.T) func() string {
 	}
 }
 
-// What each kind of failed call says, and that the tax provider's failure
-// classes still read it.
+// Each kind of failed call gets its safe text, and tax.Classify still puts it
+// in the right class.
 func TestStripeClient_ErrorText(t *testing.T) {
 	ctx := context.Background()
 	createCustomer := func(sc *stripe.Client) error {
 		_, err := sc.V1Customers.Create(ctx, &stripe.CustomerCreateParams{Email: stripe.String("ada@")})
 		return err
+	}
+	updateCustomer := func(sc *stripe.Client) error {
+		_, err := sc.V1Customers.Update(ctx, "cus_x", &stripe.CustomerUpdateParams{Email: stripe.String("ada@")})
+		return err
+	}
+	listTaxIDs := func(sc *stripe.Client) error {
+		for _, err := range sc.V1TaxIDs.List(ctx, &stripe.TaxIDListParams{Customer: stripe.String("cus_x")}) {
+			return err
+		}
+		return nil
 	}
 	calculateTax := func(sc *stripe.Client) error {
 		_, err := sc.V1TaxCalculations.Create(ctx, &stripe.TaxCalculationCreateParams{})
@@ -115,11 +126,17 @@ func TestStripeClient_ErrorText(t *testing.T) {
 		{"a customer write leaves out the message, which repeats the email", createCustomer, 400,
 			`{"error":{"type":"invalid_request_error","code":"email_invalid","param":"email","message":"Invalid email address: ada@"}}`,
 			"Stripe refused the request (HTTP 400, code email_invalid, param email, request req_1)", tax.ErrCodeUnknown},
+		{"so does a customer update", updateCustomer, 400,
+			`{"error":{"type":"invalid_request_error","code":"email_invalid","param":"email","message":"Invalid email address: ada@"}}`,
+			"Stripe refused the request (HTTP 400, code email_invalid, param email, request req_1)", tax.ErrCodeUnknown},
+		{"a list", listTaxIDs, 404,
+			`{"error":{"type":"invalid_request_error","code":"resource_missing","param":"id","message":"No such customer: 'cus_x'"}}`,
+			"No such customer: 'cus_x' (HTTP 404, code resource_missing, param id, request req_1)", tax.ErrCodeUnknown},
 		{"a tax refusal names the field", calculateTax, 400,
 			`{"error":{"type":"invalid_request_error","code":"customer_tax_location_invalid","param":"customer_details[address]","message":"The location is not valid."}}`,
 			"The location is not valid. (HTTP 400, code customer_tax_location_invalid, param customer_details[address], request req_1)", tax.ErrCodeCustomerDataInvalid},
 		{"a gateway's page is not quoted", calculateTax, 502, `<html>ada@example.com</html>`,
-			"Stripe's answer could not be read (HTTP 502)", tax.ErrCodeProviderOutage},
+			"the Stripe call failed without a readable answer (HTTP 502)", tax.ErrCodeProviderOutage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := newStripeClient("sk_test_fake", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -141,5 +158,20 @@ func TestStripeClient_ErrorText(t *testing.T) {
 				t.Errorf("errors.As found the *stripe.Error: %v", found)
 			}
 		})
+	}
+}
+
+// A call that got no answer keeps its own text, which the tax provider's
+// outage class reads.
+func TestStripeClient_NoAnswerKeepsItsText(t *testing.T) {
+	for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+		// The answer's headers arrive and its body does not.
+		sc := newStripeClient("sk_test_fake", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Stripe-Should-Retry": {"false"}}, Body: io.NopCloser(iotest.ErrReader(cause))}, nil
+		})})
+		_, err := sc.V1TaxCalculations.Create(context.Background(), &stripe.TaxCalculationCreateParams{})
+		if err == nil || err.Error() != cause.Error() || tax.Classify(err) != tax.ErrCodeProviderOutage {
+			t.Errorf("error = %v (class %q), want %q as an outage", err, tax.Classify(err), cause)
+		}
 	}
 }
