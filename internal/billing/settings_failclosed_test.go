@@ -36,11 +36,10 @@ func defaultTermsSettings() domain.TenantSettings {
 	return domain.TenantSettings{NetPaymentTerms: 30, Timezone: "UTC", TaxProvider: "none"}
 }
 
-// failEachSettingsRead runs write once cleanly to count its settings reads,
-// then once per read with that read failing, and asserts every failing run
-// returns an error and writes no invoice. It is order-independent: a read
-// added later is covered without editing the test (P24 — no silent defaults
-// in billing).
+// failEachSettingsRead runs write once cleanly and asserts that it reads the
+// settings once, so one invoice never mixes two sets of them. Then it runs
+// write with that read failing, and asserts that it returns an error and
+// writes no invoice: billing never guesses a setting.
 func failEachSettingsRead(t *testing.T, write func(s *flakySettings) (written int, err error)) {
 	t.Helper()
 	clean := &flakySettings{ts: defaultTermsSettings()}
@@ -51,8 +50,8 @@ func failEachSettingsRead(t *testing.T, write func(s *flakySettings) (written in
 	if n == 0 {
 		t.Fatal("clean run wrote no invoice; the fixture does not exercise the writer")
 	}
-	if clean.calls == 0 {
-		t.Fatal("clean run made no settings reads")
+	if clean.calls != 1 {
+		t.Errorf("clean run read the settings %d times, want once per invoice", clean.calls)
 	}
 	for k := 1; k <= clean.calls; k++ {
 		s := &flakySettings{ts: defaultTermsSettings(), failOn: k}

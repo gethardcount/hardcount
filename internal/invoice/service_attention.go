@@ -374,7 +374,7 @@ func (s *Service) displayZone(ctx context.Context, inv domain.Invoice, tenantLoc
 }
 
 // tenantZone is the tenant's billing timezone, UTC when it has none
-// configured — matching ADR-058 / engine.tenantLocation. A failed read is
+// configured — matching ADR-058 / billing.billingLocation. A failed read is
 // returned, never taken as UTC: a date stored from it would be wrong.
 func (s *Service) tenantZone(ctx context.Context, tenantID string) (*time.Location, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
