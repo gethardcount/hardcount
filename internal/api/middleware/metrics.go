@@ -91,7 +91,7 @@ func MetricsHandler() http.Handler {
 // the route table: an unknown path or verb, or a CORS preflight. Its record
 // (request.Of) then has an empty route pattern. It is one constant, so a
 // scanner walking /wp-admin, /.env, /phpmyadmin and so on creates one series,
-// not one per probe. audit_detector.go uses the same word for the same case.
+// not one per probe.
 const unmatchedRoute = "unmatched"
 
 // routeLabel returns the request's route pattern, such as

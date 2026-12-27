@@ -1,7 +1,6 @@
 package dashmembers
 
 import (
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -17,26 +16,13 @@ import (
 // auth chain. RegisterPublicRoutes adds the accept endpoints to the /v1/auth
 // block: the token is the credential, as in a password reset.
 type Handler struct {
-	svc     *Service
-	cookie  session.CookieConfig
-	signIns SignInRecorder
-}
-
-// SignInRecorder is told when an invite accept signs a new member in. The
-// sign-in throttle (internal/user) implements it: the accept proved the
-// inbox, so it marks the browser as known for the email, and guesses from
-// elsewhere no longer slow that browser. Wired in internal/api.
-type SignInRecorder interface {
-	InboxProved(w http.ResponseWriter, r *http.Request, email string) error
+	svc    *Service
+	cookie session.CookieConfig
 }
 
 func NewHandler(svc *Service, cookie session.CookieConfig) *Handler {
 	return &Handler{svc: svc, cookie: cookie}
 }
-
-// SetSignInRecorder wires the sign-in throttle. With none, as in unit
-// tests, the member's browser is marked at their first sign-in instead.
-func (h *Handler) SetSignInRecorder(s SignInRecorder) { h.signIns = s }
 
 // Routes is the authed surface (mounted under /v1/members).
 func (h *Handler) Routes() chi.Router {
@@ -225,11 +211,6 @@ func (h *Handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.NewAccount {
 		h.cookie.SetCookie(w, res.RawSessionID, res.Session.ExpiresAt)
-		if h.signIns != nil {
-			if err := h.signIns.InboxProved(w, r, res.Email); err != nil {
-				slog.ErrorContext(ctx, "accept-invite: sign-in throttle did not mark the browser", "user_id", res.UserID, "error", err)
-			}
-		}
 		out["session_minted"] = true
 		out["livemode"] = res.Session.Livemode
 		out["expires_at"] = res.Session.ExpiresAt.Format(rfc3339)

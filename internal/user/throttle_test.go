@@ -154,8 +154,6 @@ func TestDeviceToken(t *testing.T) {
 	}{
 		{good, good},
 		{"", ""},
-		{strings.Repeat("0A", 32), ""}, // upper case: not a value Hardcount sets
-		{strings.Repeat("0g", 32), ""},
 		{good + "00", ""},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)

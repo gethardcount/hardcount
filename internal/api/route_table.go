@@ -217,12 +217,11 @@ func exempt(reason exemptReason, note string) auditDecl {
 	return auditDecl{Coverage: auditExempt, Reason: reason, Note: note}
 }
 
-// auditRoute is the request's route for the runtime detector: its pattern,
-// which labels the detector's counter, and whether the table declares it
-// exempt. A route not in the table is not exempt, so a gap is reported.
-func auditRoute(r *http.Request) (pattern string, declaredExempt bool) {
-	key := routeKeyOf(r.Context())
-	return key.Pattern, routeTable[key].audit.Coverage == auditExempt
+// isAuditExempt reports whether the table declares the request's route
+// exempt, for the runtime detector (mw.AuditCoverage). A route not in the
+// table is not exempt, so a gap is reported.
+func isAuditExempt(r *http.Request) bool {
+	return routeTable[routeKeyOf(r.Context())].audit.Coverage == auditExempt
 }
 
 // canonicalRoute gives chi.Walk's patterns and Find's one key, as chi's

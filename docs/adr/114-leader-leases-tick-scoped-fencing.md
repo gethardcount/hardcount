@@ -82,12 +82,12 @@ sits outside the RLS fence like `schema_migrations`.
   holder_token = holder_token + 1, holder_id = $2, acquired_at = now(),
   expires_at = now() + TTL WHERE paused_at IS NULL AND (expires_at IS NULL OR
   expires_at <= now()) AND (last_tick_ended_at IS NULL OR last_tick_ended_at
-  <= now() - interval) RETURNING holder_token, now()`. Racing replicas
+  <= now() - interval) RETURNING holder_token`. Racing replicas
   serialize on the row lock; the loser's `WHERE` re-evaluates against the
   winner's row. 1 row = lead this tick; 0 rows = not due, held, or paused.
 - **RENEW** — every 3 s while the tick runs, 2 s statement timeout: `UPDATE
   … SET expires_at = now() + TTL WHERE role = $1 AND holder_token = $2 AND
-  holder_id IS NOT NULL RETURNING now()`. 0 rows is **definitive loss**
+  holder_id IS NOT NULL`. 0 rows is **definitive loss**
   (takeover, release, or pause) → the work ctx is cancelled with cause
   `ErrLeaseLost`. A statement error is a missed beat, not loss.
 - **RELEASE** — after work returns (normal, panicked, or cancelled),
@@ -154,8 +154,9 @@ renewing every 3 s → RELEASE on a background ctx so a cancelled parent cannot
 skip it. The heartbeat anchors `lastAck` at the RENEW **send** instant on the
 monotonic clock and evaluates `AbandonAfter` **before** issuing the next
 RENEW, so "no statement of ours starts after the abandon" holds with a real
-margin; RENEW/ACQUIRE `RETURNING now()` lets the manager observe DB-vs-app
-clock drift without ever comparing a DB timestamp to an app timestamp.
+margin. No app timestamp is ever compared with a DB timestamp. (Until
+2026-12-27 both statements also returned `now()`, for a log line about clock
+drift that nothing used.)
 `hostname:pid:8hex` identifies the holder (observability only; never part of
 the fence).
 

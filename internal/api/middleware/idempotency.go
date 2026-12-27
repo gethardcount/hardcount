@@ -125,14 +125,6 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Refuse a request with no mode (test or live) on its context. reserveKey's
-	// transaction needs the mode; without it the client gets a 503 "retry"
-	// that fails the same way every time.
-	if _, err := postgres.Livemode(r.Context()); err != nil {
-		respond.FromError(w, r, err, "idempotency")
-		return
-	}
-
 	// Read the whole body before reserving the key. A body that cannot be
 	// read, such as one over the router's size cap (413), is refused here and
 	// leaves no row under the key.
@@ -376,8 +368,8 @@ func releaseKey(ctx context.Context, db *postgres.DB, tenantID, key string, answ
 	defer cancel()
 	stage, err := inKeyTx(ctx, db, tenantID, "delete", func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`DELETE FROM idempotency_keys WHERE tenant_id = $1 AND key = $2 AND status_code = $3`,
-			tenantID, key, statusPending)
+			`DELETE FROM idempotency_keys WHERE tenant_id = $1 AND key = $2`,
+			tenantID, key)
 		return err
 	})
 	if err != nil {

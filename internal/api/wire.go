@@ -415,7 +415,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	)
 	membersSvc.SetEmailConfigured(emailSender.IsConfigured())
 	membersH := dashmembers.NewHandler(membersSvc, session.DefaultCookieConfig(o.appEnv, settings.CookieDomain))
-	membersH.SetSignInRecorder(loginThrottle)
 
 	emailSettingsH := &emailSettingsHandler{
 		sender:         emailSender,

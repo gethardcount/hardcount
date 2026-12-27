@@ -321,10 +321,10 @@ func TestCanonicalRoute_MakesWalkAndFindPatternsMeet(t *testing.T) {
 	}
 }
 
-// TestAuditRoute_ExemptOnlyForDeclaredRoutes: the detector's view of a
+// TestIsAuditExempt_OnlyForDeclaredRoutes: the detector's view of a
 // request's route, from its record, is exempt only for a route the table
 // declares exempt.
-func TestAuditRoute_ExemptOnlyForDeclaredRoutes(t *testing.T) {
+func TestIsAuditExempt_OnlyForDeclaredRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		want bool
@@ -340,7 +340,7 @@ func TestAuditRoute_ExemptOnlyForDeclaredRoutes(t *testing.T) {
 		{"/v1/usage-events/nope", false, "unmatched, under an exempt subtree"},
 		{"/v1/not/a/route", false, "unknown means uncovered, loudly"},
 	} {
-		if _, exempt := auditRoute(lookedUp(http.MethodPost, tc.path)); exempt != tc.want {
+		if exempt := isAuditExempt(lookedUp(http.MethodPost, tc.path)); exempt != tc.want {
 			t.Errorf("POST %s: exempt %v, want %v (%s)", tc.path, exempt, tc.want, tc.why)
 		}
 	}

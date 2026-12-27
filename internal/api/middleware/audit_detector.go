@@ -34,16 +34,15 @@ var auditUncoveredMutations = promauto.NewCounterVec(
 // AuditCoverage returns the middleware that counts uncovered mutations:
 // mutating requests that succeeded, wrote no audit row, called no
 // audit.MarkSkip, and are on a route that routeTable (internal/api) does not
-// mark auditExempt. route returns the request's route pattern, which is the
-// counter's label, and whether routeTable marks the route auditExempt. It is
-// a parameter because package api imports this package, so this package
-// cannot import routeTable.
+// mark auditExempt. exempt reports whether routeTable marks the request's
+// route auditExempt. It is a parameter because package api imports this
+// package, so this package cannot import routeTable.
 //
 // It only observes. It never changes the answer: the change has committed, so
 // another answer would be false, and a client told that a committed change
 // failed may make it again (ADR-089). It wraps no ResponseWriter either: it
 // reads the status from the request's record (request.Of).
-func AuditCoverage(route func(*http.Request) (pattern string, exempt bool)) func(http.Handler) http.Handler {
+func AuditCoverage(exempt func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r)
@@ -64,14 +63,11 @@ func AuditCoverage(route func(*http.Request) (pattern string, exempt bool)) func
 				return
 			}
 
-			pattern, exempt := route(r)
-			if exempt {
+			if exempt(r) {
 				return
 			}
-			if pattern == "" {
-				pattern = "unmatched"
-			}
 
+			pattern := request.Of(r.Context()).Route().Pattern
 			auditUncoveredMutations.WithLabelValues(pattern).Inc()
 			slog.ErrorContext(r.Context(), "UNCOVERED MUTATION — a state change committed with no audit row",
 				"method", r.Method,

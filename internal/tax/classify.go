@@ -31,8 +31,8 @@ const (
 	// manually."
 	ErrCodeJurisdictionUnsupported ErrorCode = "jurisdiction_unsupported"
 
-	// ErrCodeProviderOutage: a timeout, a refused connection, or HTTP 502 to
-	// 504. Operator remediation is "finalize again once the provider is back."
+	// ErrCodeProviderOutage: a timeout, a refused connection, or an HTTP 5xx
+	// answer. Operator remediation is "finalize again once the provider is back."
 	ErrCodeProviderOutage ErrorCode = "provider_outage"
 
 	// ErrCodeProviderAuth: invalid / revoked / mis-scoped Stripe key
@@ -115,8 +115,8 @@ func Classify(err error) ErrorCode {
 	if reJurisdiction.MatchString(low) {
 		return ErrCodeJurisdictionUnsupported
 	}
-	// Outage: a timeout, a cancelled call, a refused connection, HTTP 502
-	// to 504.
+	// Outage: a timeout, a cancelled call, a refused connection, an HTTP
+	// 5xx answer.
 	if reOutage.MatchString(low) {
 		return ErrCodeProviderOutage
 	}
@@ -139,7 +139,7 @@ var (
 	// The status is matched as "HTTP 503", not as bare digits: the text also
 	// has Stripe's request ID, which can hold them.
 	reOutage = regexp.MustCompile(
-		`timeout|timed out|connection refused|temporarily unavailable|service unavailable|http 50[234]|gateway|context (canceled|deadline)`,
+		`timeout|timed out|connection refused|temporarily unavailable|service unavailable|http 5\d\d|gateway|context (canceled|deadline)`,
 	)
 )
 
