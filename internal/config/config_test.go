@@ -61,7 +61,7 @@ func TestLoad_CustomPort(t *testing.T) {
 	}
 }
 
-func TestValidate_ValidConfig(t *testing.T) {
+func TestWarnings_ValidConfig(t *testing.T) {
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	for _, name := range publicAddressSettings {
 		t.Setenv(name, "https://billing.example.com")
@@ -251,7 +251,7 @@ func TestLoad_ProductionRequiresTrustProxy(t *testing.T) {
 // A near-miss of "production" must refuse to boot. Every production safety
 // check tests for the exact value "production", so "prod" used to start with
 // all of them switched off. Other names (an install's own "dev" or "test")
-// keep booting with the Validate warning.
+// keep booting with a warning.
 func TestLoad_RejectsNearMissOfProduction(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")
 	t.Setenv("HARDCOUNT_ENCRYPTION_KEY", "")
@@ -276,7 +276,7 @@ func TestLoad_RejectsNearMissOfProduction(t *testing.T) {
 // keep a Secure cookie only over HTTPS. An address setting that starts with
 // http:// says Hardcount is served without TLS there, so start-up names it. Local
 // is plain HTTP by design and stays quiet.
-func TestValidate_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
+func TestWarnings_WarnsOnPlainHTTPAddressOutsideLocal(t *testing.T) {
 	base := Config{
 		Port:   "8080",
 		Server: envServer("none"),

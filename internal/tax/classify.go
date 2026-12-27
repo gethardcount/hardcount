@@ -31,8 +31,8 @@ const (
 	// manually."
 	ErrCodeJurisdictionUnsupported ErrorCode = "jurisdiction_unsupported"
 
-	// ErrCodeProviderOutage: 5xx, timeout, network unreachable. Operator
-	// remediation is "finalize again once the provider is back."
+	// ErrCodeProviderOutage: a timeout, a refused connection, or HTTP 502 to
+	// 504. Operator remediation is "finalize again once the provider is back."
 	ErrCodeProviderOutage ErrorCode = "provider_outage"
 
 	// ErrCodeProviderAuth: invalid / revoked / mis-scoped Stripe key
@@ -115,7 +115,8 @@ func Classify(err error) ErrorCode {
 	if reJurisdiction.MatchString(low) {
 		return ErrCodeJurisdictionUnsupported
 	}
-	// Outage: a timeout, a cancelled call, a network error, HTTP 502 to 504.
+	// Outage: a timeout, a cancelled call, a refused connection, HTTP 502
+	// to 504.
 	if reOutage.MatchString(low) {
 		return ErrCodeProviderOutage
 	}

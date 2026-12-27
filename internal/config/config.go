@@ -195,8 +195,8 @@ func (c Config) validateFatal() error {
 // publicAddressSettings are the settings that hold Hardcount's own public
 // addresses: the dashboard, the customer pages and the API. internal/api
 // and internal/email read them. Server.Check refuses a set one that is not a
-// full http or https URL, and
-// warnings names one that is http:// in staging and production.
+// full http or https URL. The server starts with an http:// one in staging or
+// production, and logs a warning.
 var publicAddressSettings = []string{
 	"DASHBOARD_BASE_URL",
 	"HOSTED_INVOICE_BASE_URL",
