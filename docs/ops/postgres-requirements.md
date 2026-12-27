@@ -129,7 +129,7 @@ With RDS Proxy, size it for the number of copies × `DB_MAX_OPEN_CONNS` connecti
 
 The rest is fixed: each pool keeps up to 5 idle connections, for 2 minutes, and replaces a connection after 5 minutes, which suits a pooler with a short `server_lifetime`.
 
-The default 20 connections carried 1,200 requests a second for one account in the benchmark ([sustained throughput](../benchmarks/sustained-throughput.md)). An earlier run with 60 connections was slower. In that run, one locked row was the limit, and that problem is now fixed (#818). So that run shows only that more connections did not help with that one bottleneck. Raise it only if requests wait for a connection. Above about 100 connections per copy, put PgBouncer or RDS Proxy in front.
+The default 20 connections carried 1,200 requests a second for one account in the benchmark ([sustained throughput](../dev/records/sustained-throughput-2026-08.md)). An earlier run with 60 connections was slower. In that run, one locked row was the limit, and that problem is now fixed (#818). So that run shows only that more connections did not help with that one bottleneck. Raise it only if requests wait for a connection. Above about 100 connections per copy, put PgBouncer or RDS Proxy in front.
 
 ## How the data grows
 

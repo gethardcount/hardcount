@@ -15,8 +15,7 @@ import (
 // added; this fails the PR that adds the next one until the docs say so.
 func TestDocsStateTheCheckCount(t *testing.T) {
 	for file, pattern := range map[string]string{
-		"ENGINEERING.md":                    `hardcount doctor, (\d+) checks`,
-		"benchmarks/failure-correctness.md": "`hardcount doctor` now has (\\d+) checks",
+		"ENGINEERING.md": `hardcount doctor, (\d+) checks`,
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "docs", file))
 		if err != nil {

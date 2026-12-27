@@ -336,7 +336,7 @@ or session-mode connection
 ## Drills
 
 - Measured failover:
-  [Correctness under failure §5](../../benchmarks/failure-correctness.md#5-how-fast-a-dead-leader-is-replaced).
+  [Correctness under failure §5](../../dev/records/failure-correctness-2026-08.md#5-how-fast-a-dead-leader-is-replaced).
 - `scripts/pgbouncer-test.sh` runs the integration suite behind PgBouncer
   in transaction mode, the same job CI runs.
 

@@ -4,7 +4,7 @@ Shipped as guidance in v0.4.0 ([#852](https://github.com/gethardcount/hardcount/
 Operator steps: [runbook](../ops/runbook/rds-wal-pool.md).
 
 Diagnosed on AWS during Hardcount's
-[sustained-throughput benchmark](../benchmarks/sustained-throughput.md);
+[sustained-throughput benchmark](../dev/records/sustained-throughput-2026-08.md);
 reproducible with the rig scripts in [`scripts/bench-rig/`](../../scripts/bench-rig/).
 
 ## The symptom
@@ -126,7 +126,7 @@ frequency.
 - Everything above was measured on one rig shape, one AZ, in ten-minute
   windows. The method, gates, evidence files and the full *what this does not
   show* section are in the
-  [benchmark document](../benchmarks/sustained-throughput.md).
+  [benchmark document](../dev/records/sustained-throughput-2026-08.md).
 
 ## Reproduce it
 

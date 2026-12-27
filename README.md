@@ -153,10 +153,10 @@ curl -X POST http://localhost:8080/v1/usage-events \
 
 ## Why you can trust it with money
 
-- **A crash during billing bills nobody twice.** We killed the billing process at five different points while it billed 40 customers' plans, then let a second one finish. Each time there were 40 invoices, none twice and none missing (2026-08-15). [The test and its limits](docs/benchmarks/failure-correctness.md)
+- **A crash during billing bills nobody twice.** We killed the billing process at five different points while it billed 40 customers' plans, then let a second one finish. Each time there were 40 invoices, none twice and none missing (2026-08-15). [What a crash does to your bills, with a newer test](docs/benchmarks/failure-correctness.md)
 - **A lost answer from Stripe does not charge a card twice.** Hardcount writes the payment on the invoice before any money moves. If no answer comes, it asks Stripe about that payment before it charges again. [Every payment failure, and what happens](docs/payments.md)
 - **If Hardcount is down, your gateway keeps working.** By default, the LiteLLM plugin repeats a customer's last answer for up to 5 minutes, then serves. You can make it refuse instead. Usage sent meanwhile can be lost: LiteLLM retries for up to 75 seconds, and older versions drop it. You can send it again from LiteLLM's spend log. [When Hardcount is down](docs/stop-usage-when-credit-runs-out.md#when-hardcount-or-postgres-is-down)
-- **If you run two or more servers, another one takes over billing in about 10 seconds** (measured on one computer, 2026-08-30). [How we measured it](docs/benchmarks/failure-correctness.md#5-how-fast-a-dead-leader-is-replaced)
+- **If you run two or more servers, another one takes over billing in about 10 seconds** (measured on one computer, 2026-08-30). [How we measured it](docs/dev/records/failure-correctness-2026-08.md#5-how-fast-a-dead-leader-is-replaced)
 
 For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENGINEERING.md).
 

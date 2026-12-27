@@ -17,7 +17,7 @@ import (
 )
 
 // TestLeaseFailover_SIGKILLedHolderReplacedWithinTTL measures the number
-// docs/benchmarks/failure-correctness.md §5 quotes for the lease: a holder
+// docs/dev/records/failure-correctness-2026-08.md §5 quotes for the lease: a holder
 // killed with SIGKILL mid-tick (no release, no FIN handling needed) is
 // replaced by a successor no earlier than its lease could still be live and
 // no later than LeaseTTL after its last renew. Two bounds, both asserted:

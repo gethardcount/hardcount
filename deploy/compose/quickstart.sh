@@ -256,6 +256,26 @@ show_login() {
   say "  What each demo step does: docs/quick-start.md"
 }
 
+# say_version names the version this start runs: the one in the .env, not this
+# script's own. A newer script never changes the .env, because an upgrade
+# changes the database and cannot be undone.
+say_version() {
+  local image version
+  image=$(sed -n 's/^HARDCOUNT_IMAGE=//p' .env | tail -1)
+  case "$image" in
+    "") say "Starting the Hardcount you built from this checkout."; return ;;
+    *@*) say "Starting the image your .env names: $image"; return ;;
+    ghcr.io/gethardcount/hardcount:*) version=${image##*:} ;;
+    *) say "Starting the image your .env names: $image"; return ;;
+  esac
+  say "Starting Hardcount ${version} from the published images."
+  say "The first start downloads them, which can take a few minutes."
+  if [ "$version" != "$HARDCOUNT_VERSION" ]; then
+    say "This script is from ${HARDCOUNT_VERSION}, but this install stays on ${version}, the version"
+    say "its .env names. To change it, follow \"Upgrade a quick start\" in docs/upgrades.md."
+  fi
+}
+
 cmd_up() {
   local build="$1"
   use_own_env || PROJECT=$NEW_PROJECT
@@ -269,8 +289,7 @@ cmd_up() {
     say "Building Hardcount from this checkout. This takes a few minutes the first time."
     dc up -d --build --remove-orphans
   else
-    say "Starting Hardcount ${HARDCOUNT_VERSION} from the published images."
-    say "The first start downloads them, which can take a few minutes."
+    say_version
     dc up -d --no-build --remove-orphans
   fi || fail "Docker could not start the stack. If the message above says a port is already in use, run './quickstart.sh destroy', then 'HARDCOUNT_PORT=9000 ./quickstart.sh'."
   say "Waiting for Hardcount to be ready..."

@@ -1,6 +1,6 @@
 # ADR-114: Leader election is a row, not a session — tick-scoped leases with fencing tokens
 
-**Status:** Accepted (2026-08-30) — cutover shipped in PR-D of this arc; PR-E added the PgBouncer transaction-mode CI job and the measured failover numbers (SIGKILL 9.5 s, severed link 9 s — `docs/benchmarks/failure-correctness.md` §5)
+**Status:** Accepted (2026-08-30) — cutover shipped in PR-D of this arc; PR-E added the PgBouncer transaction-mode CI job and the measured failover numbers (SIGKILL 9.5 s, severed link 9 s — `docs/dev/records/failure-correctness-2026-08.md` §5)
 **Date:** 2026-08-30
 **Amended:** 2026-08-30 — migration 0175 adds `not_before` (cooldown after a lost tick) so `last_tick_*` means completed ticks only (sweep S5)
 **Amended:** 2026-10-08 (a panicked tick is released as not completed).
@@ -260,7 +260,7 @@ shutdown releases immediately; `TestLease_RolesSeededMatchGoConstants` pins
 the Go role list to the CHECK constraint. CI: `test-pgbouncer` job
 (transaction mode) running the same suites; the advisory-lock tests failing
 through it first is the negative control. Drill: `scripts/partition-drill.sh`
-rewritten; `docs/benchmarks/failure-correctness.md` §leader numbers marked
+rewritten; `docs/dev/records/failure-correctness-2026-08.md` §leader numbers marked
 superseded until re-measured.
 
 ## Amendment 2026-08-30 (PR-B) — effect-firer audit and the two CAS fixes

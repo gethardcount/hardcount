@@ -54,5 +54,5 @@ Measured at 25k events/s, batch 100. At lower rates the remaining bursts
 are smaller still. The pacing settings
 (`autovacuum_vacuum_cost_delay`/`cost_limit`) were not needed and stay
 untested. Details and evidence:
-[sustained-throughput.md](../../benchmarks/sustained-throughput.md), third
+[sustained-throughput-2026-08.md](../../dev/records/sustained-throughput-2026-08.md), third
 run, "What this leaves".
