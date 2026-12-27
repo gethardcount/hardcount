@@ -94,7 +94,7 @@ Each item waits until someone using Hardcount needs it:
 ## Not building
 
 - Kafka, ClickHouse, Temporal or a fleet of workers. Hardcount stays one server
-  program on Postgres, plus Redis in production. Past one table's limits,
+  program on Postgres. Past one table's limits,
   the plan is to split the Postgres table by month.
 - Stripe Billing or Stripe Invoicing as a second record of each invoice.
 - A licence key or an enterprise edition. Hardcount stays MIT, with one

@@ -2,7 +2,7 @@
 
 This page is for whoever evaluates or runs Hardcount. It lists the personal and secret data Hardcount keeps, where it keeps it, how each piece is protected, what leaves your server, and how long it stays. The threats these controls answer are in the [threat model](threat-model.md).
 
-Everything below is in your Postgres database. Besides it, Hardcount keeps only short-lived rate-limit counters in Redis, some of them named by client IP address.
+Everything below is in your Postgres database. Besides it, Hardcount keeps only short-lived request counts in its own memory, by client IP address and customer ID.
 
 ## How data is protected at rest
 

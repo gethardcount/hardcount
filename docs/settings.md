@@ -43,20 +43,13 @@ Hardcount reads `DATABASE_URL` and `APP_DATABASE_URL` the way `psql` does. In th
 | `CORS_ALLOWED_ORIGINS` | Browser origins allowed to call the API, comma-separated. Each is a scheme and a host with an optional port, such as `https://app.example.com`, with no path, query or trailing `/`. A listed origin may send the sign-in cookie. `*` alone allows any site, without the cookie. | `http://localhost:3000,http://localhost:5173,http://localhost:5174`, in every environment. A value with no origin in it (only spaces or commas), an entry that is not an origin or has a `*` inside it, or `*` beside other origins stops start-up. |
 | `HARDCOUNT_COOKIE_DOMAIN` | The `Domain` of the sign-in cookie, such as `.example.com` when the API and dashboard are on sibling subdomains. | Unset: the cookie is for the API's host only. |
 | `HARDCOUNT_API_BASE_URL` | The public address of the API, so a copied cost-dashboard link is a full address. | Unset: the link is a path, and start-up logs a warning. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
-| `REDIS_URL` | Redis, used for rate limiting only. | Production: required, and an unreachable Redis stops start-up. Elsewhere: unset logs nothing, and unreachable logs a warning. Either way rate limits are then off, except sign-in's and the gate's, which each copy counts on its own. |
-| `HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN` | API and dashboard requests a minute for each API key, or for each account's dashboard users together in each mode (test or live). One dashboard page sends about 10 requests. | `1000`. A value that is not a whole number of 1 or more stops start-up. |
-| `HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN` | Requests a minute from each client address to sign-in, password reset, invites (`/v1/auth`) and `POST /v1/bootstrap`. It slows password guessing. | `100`. A value that is not a whole number of 1 or more stops start-up. |
-| `HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC` | Requests a second to the usage routes (`/v1/usage-events…` and `/v1/integrations/litellm…`), for each API key. A request counts once, whatever it holds: one event, a batch of up to 1,000 events, or one LiteLLM send. | `1000`. A value that is not a whole number of 1 or more stops start-up. |
-| `HARDCOUNT_RATE_LIMIT_GATE_PER_SEC` | Requests a second to the gate (`GET /v1/gate`), for each API key. | `200`. A value that is not a whole number of 1 or more stops start-up. |
 | `SHUTDOWN_DRAIN_DELAY` | On shutdown, how long a copy keeps serving after `/health/ready` turns to 503, so a load balancer stops sending it traffic first. A Go duration. See [High availability](ops/high-availability.md). | Outside local: `5s`. Local: `0`. A value that does not parse, or is negative, stops start-up. |
 
 Public addresses (`DASHBOARD_BASE_URL`, `HOSTED_INVOICE_BASE_URL`, `HARDCOUNT_API_BASE_URL`): in staging and production, one that starts with `http://` logs a warning, because the sign-in cookie there needs HTTPS.
 
-If Redis goes down after start-up in production, API and dashboard requests answer 429 until it is back. Usage keeps being accepted, and each copy counts sign-ins and gate asks on its own. More: [Redis going down after boot](ops/runbook/replica-will-not-start.md#redis-going-down-after-boot).
-
 ### Why `TRUST_PROXY` matters
 
-Without it, every request behind a load balancer appears to come from the load balancer. All users then share one rate limit, the audit log shows the load balancer's address, and 5 wrong passwords for an email, from anyone, make every new browser wait to sign in with it.
+Without it, every request behind a load balancer appears to come from the load balancer. All users then share one [request limit](api/rate-limits.md), the audit log shows the load balancer's address, and 5 wrong passwords for an email, from anyone, make every new browser wait to sign in with it.
 
 To check it, sign in, switch the dashboard to test mode and open the audit log. Sign-in entries are kept in the test-mode audit log. The newest `login` entry shows the address Hardcount saw. It should be yours, not the load balancer's.
 
@@ -127,7 +120,7 @@ How Compose differs from running the binary:
 
 - **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, list it under `hardcount-api`, in `environment`, in the [override file](#your-own-changes-the-override-file).
 - **Some values are fixed.** `PORT` is `8080`, `RUN_MIGRATIONS_ON_BOOT` is `true`, and `DATABASE_URL` and `APP_DATABASE_URL` point at the in-stack Postgres. A `DATABASE_URL` in `.env` is ignored.
-- **Some defaults differ.** `APP_ENV` is `production`, `REDIS_URL` is `redis://redis:6379`, `TRUST_PROXY` is `172.16.0.0/12,192.168.0.0/16`, and `SMTP_FROM` is `billing@example.com`. `quickstart.sh` sets `APP_ENV=local`.
+- **Some defaults differ.** `APP_ENV` is `production`, `TRUST_PROXY` is `172.16.0.0/12,192.168.0.0/16`, and `SMTP_FROM` is `billing@example.com`. `quickstart.sh` sets `APP_ENV=local`.
 - **A name set in the shell wins over `.env`.** A value exported in the shell, or given on the command line as in `NGINX_HTTP_PORT=8080 docker compose up -d`, replaces the `.env` line. `quickstart.sh` runs Compose without these names and without any `COMPOSE_` setting from your shell, so it uses its `.env` only.
 
 ### Your own changes: the override file

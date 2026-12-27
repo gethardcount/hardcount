@@ -10,8 +10,9 @@ Each example retries the way the API expects:
 - **It makes the usage event's `idempotency_key` once, before the first
   try,** and sends the same event on every retry. Hardcount never counts one
   key twice, so a retry cannot bill the usage again.
-- **On `429`, it waits the seconds in `Retry-After`.** See
-  [Rate limits](rate-limits.md).
+- **On `429`, it waits the seconds in `Retry-After`.** Hardcount does not
+  limit these calls, but a proxy in front of it can
+  ([Rate limits](rate-limits.md)).
 - **On no answer or a `5xx`, such as `503` `ingest_unavailable`, it waits 2,
   4, 8, then 16 seconds.** It gives up after 5 tries.
 - **On any other error, it stops and prints the code.** Fix the request; see
@@ -63,7 +64,7 @@ The read also returns `waiting_for_credit_cents`, what invoices still have
 to draw, and `past_zero_cents`, how far past zero the customer has gone.
 
 Amounts are in the currency's smallest unit, such as cents. A retry also
-prints a line, such as `429 rate_limited: retrying in 1 s`, to standard
+prints a line, such as `503 ingest_unavailable: retrying in 1 s`, to standard
 error.
 
 ## curl

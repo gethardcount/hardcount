@@ -20,7 +20,6 @@ Stripe troubleshooting is out of scope.
 | Invoices stuck with an unconfirmed payment for hours, or `reconciler error` in the logs with `get payment intent` on every billing run for the same invoice | [A charge's result is unclear](unclear-charge.md#unconfirmed-with-a-paymentintent) |
 | An account sees another account's data | [Data leak between accounts suspected](rls-leak-suspected.md) |
 | LiteLLM spend 503s, or Hardcount spend short of LiteLLM's | [LiteLLM spend gap after an outage](litellm-spend-gap.md) |
-| A replica will not boot and names Redis | [A replica will not start](replica-will-not-start.md) |
 | Someone cannot sign in: "Too many sign-in attempts", or `hardcount_auth_login_total{outcome="throttled"}` rising | [Sign-in says "Too many sign-in attempts"](sign-in-throttled.md) |
 | `hardcount migrate` or the start-up stops with `migration … failed`, `goose_db_version`, `no migration record` or `another Hardcount process is migrating` | [A database upgrade stopped](migration-failed-midway.md) |
 | Data is lost or the database server is gone, and you must restore a backup | [Restore Hardcount](../restore.md) |

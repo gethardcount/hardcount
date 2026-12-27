@@ -191,26 +191,6 @@ components:
       schema:
         type: integer
         example: 12
-    RateLimitLimit:
-      description: |
-        How many requests the limit allows in its period (a minute, or a
-        second on the usage routes).
-      schema:
-        type: integer
-        example: 1000
-    RateLimitRemaining:
-      description: How many requests are left in the current period.
-      schema:
-        type: integer
-        example: 0
-    RateLimitReset:
-      description: |
-        When the whole limit is available again, as Unix seconds. One
-        request may pass sooner; `Retry-After` says when.
-      schema:
-        type: integer
-        format: int64
-        example: 1793870460
 
   responses:
     InvalidPage:
@@ -259,28 +239,16 @@ components:
               request_id: req_dbjg652q3gpgqfoq5cd0
     RateLimited:
       description: |
-        Too many requests. Wait for the number of seconds in `Retry-After`,
-        then retry. The answers that pass the limit carry the
-        `X-RateLimit-*` headers too.
+        Too many requests from this client address. Wait for the number of
+        seconds in `Retry-After`, then retry.
 
-        Each API key has its own limit, by default 1,000 requests a minute
-        (`HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN`), and 1,000 a second on the
-        usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`) and 200 a
-        second on the gate (`HARDCOUNT_RATE_LIMIT_GATE_PER_SEC`). The dashboard
-        sessions of one account share one limit per mode. The routes under
-        `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
-        accept, setup) count per client address, by default 100 a minute
-        (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice and
-        cost-dashboard pages allow 60 a minute per client address.
+        The routes that need no sign-in (`/v1/auth`, `/v1/bootstrap` and
+        `/v1/public`) share one limit of 200 requests a minute for each
+        client address. Calls with an API key or a dashboard session have no
+        limit.
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
-        X-RateLimit-Limit:
-          $ref: "#/components/headers/RateLimitLimit"
-        X-RateLimit-Remaining:
-          $ref: "#/components/headers/RateLimitRemaining"
-        X-RateLimit-Reset:
-          $ref: "#/components/headers/RateLimitReset"
       content:
         application/json:
           schema:
@@ -7786,7 +7754,7 @@ paths:
       description: |
         Answers 200 whenever the server process can answer. It checks
         nothing else. For a load balancer, use `GET /health/ready`, which
-        also checks the database. Not rate limited.
+        also checks the database.
       responses:
         "200":
           description: The server is up.
@@ -7814,7 +7782,7 @@ paths:
         returns 503 when the server is shutting down (`draining`) or cannot
         reach the database. It says nothing about the background jobs: alert
         on their metrics (see [Monitoring](https://gethardcount.com/docs/self-host/monitoring/)).
-        The database check waits at most 3 seconds. Not rate limited.
+        The database check waits at most 3 seconds.
       responses:
         "200":
           description: Ready. `status` is `ok`.
@@ -7851,7 +7819,7 @@ paths:
         Metrics in the Prometheus text format, for a Prometheus scrape.
         When `METRICS_TOKEN` is set, send it as a Bearer token. When it is
         not set, the route is open, except with `APP_ENV=production`, where
-        it answers 401. This is not an API key route. Not rate limited.
+        it answers 401. This is not an API key route.
       responses:
         "200":
           description: Metrics in the Prometheus text format.
@@ -8020,8 +7988,6 @@ paths:
                   message: "invalid email: domain must contain a dot"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: email
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Customers]
       summary: List customers
@@ -8150,9 +8116,6 @@ paths:
                   message: 'sort "nope" is not one of created_at, display_name, name, email, external_id, status'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: sort
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}/rotate-cost-dashboard-token:
     post:
       tags: [Customers]
@@ -8246,9 +8209,6 @@ paths:
                   message: unknown field "customer_id"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: customer_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}:
     get:
       tags: [Customers]
@@ -8298,8 +8258,6 @@ paths:
                   code: not_found
                   message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
     patch:
       tags: [Customers]
       summary: Update a customer
@@ -8467,9 +8425,6 @@ paths:
                   message: this address is on the additional-emails list — remove it there first
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: email
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}/plan:
     post:
       tags: [Customers]
@@ -8597,8 +8552,6 @@ paths:
                   message: plan "hc_pln_missing" not found
                   param: plan_id
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
     delete:
       tags: [Customers]
       summary: End a customer's plan
@@ -8697,8 +8650,6 @@ paths:
                   message: unknown field "plan_id"
                   param: plan_id
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
   /v1/customers/{id}/billing-profile:
     put:
       tags: [Customers]
@@ -8841,8 +8792,6 @@ paths:
                   message: must be an ISO-3166 alpha-2 country code (e.g. 'IN', 'US')
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: country
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Customers]
       summary: Get the customer's billing profile
@@ -8895,9 +8844,6 @@ paths:
                   code: not_found
                   message: billing profile not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}/sent-emails:
     get:
       tags: [Customers]
@@ -8974,9 +8920,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}/usage:
     get:
       tags: [Customers]
@@ -9097,9 +9040,6 @@ paths:
                   message: the customer has no plan, so no current billing period; pass ?from= and ?to= to query usage outside one
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: period
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{customer_id}/overview:
     get:
       tags: [Customers]
@@ -9188,9 +9128,6 @@ paths:
                   code: not_found
                   message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{customer_id}/payment-methods:
     get:
       tags: [Customers]
@@ -9270,9 +9207,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{customer_id}/payment-methods/send-setup-email:
     post:
       tags: [Customers]
@@ -9284,13 +9218,8 @@ paths:
         browser to Stripe; Hardcount does not see them. The card is saved when
         Stripe reports the setup succeeded.
 
-        At most one call per customer per minute when the server has Redis
-        configured. A call refused for its body (`validation_error`,
-        `note_too_long`), an unknown customer, `missing_email` or
-        `email_not_configured` does not start the minute; any other call
-        does, even one that then fails. A second call within
-        the minute returns 429 `cooldown_active` with a `Retry-After` header.
-        Without Redis there is no cooldown.
+        Every call that succeeds sends an email. To retry safely, send an
+        `Idempotency-Key`.
 
         On a server with no SMTP set up, the call answers 409
         `email_not_configured` and creates no link. The send is written to the
@@ -9369,9 +9298,7 @@ paths:
             set up, and no setup link was created. `stripe_not_connected`:
             Stripe is not connected for this mode. `return_address_not_set`:
             the server has no `HOSTED_INVOICE_BASE_URL`, so Stripe would have no
-            page to send the customer back to. `stripe_not_connected` and
-            `return_address_not_set` start the one-minute cooldown;
-            `email_not_configured` does not.
+            page to send the customer back to.
           content:
             application/json:
               schema:
@@ -9398,27 +9325,6 @@ paths:
                   type: invalid_request_error
                   code: missing_email
                   message: this customer has no email on file — add one before sending a setup link
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          description: |
-            `cooldown_active`: this endpoint was called for this customer less
-            than a minute ago. `Retry-After` gives the seconds until the
-            minute ends. The general rate limit answers 429 `rate_limited`
-            too.
-          headers:
-            Retry-After:
-              description: Seconds to wait.
-              schema:
-                type: integer
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: rate_limit_error
-                  code: cooldown_active
-                  message: a setup link was sent to this customer recently — wait before sending again
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "500":
           description: |
@@ -9561,9 +9467,6 @@ paths:
                   message: must be a full http:// or https:// URL, such as https://app.example.com/payment-method-added
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: return_url
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{customer_id}/payment-methods/{pmID}:
     delete:
       tags: [Customers]
@@ -9643,9 +9546,6 @@ paths:
                   message: unknown field "is_default"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: is_default
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{customer_id}/payment-methods/{pmID}/default:
     post:
       tags: [Customers]
@@ -9739,9 +9639,6 @@ paths:
                   message: unknown field "is_default"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: is_default
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/public/cost-dashboard/{token}:
     get:
       tags: [Public]
@@ -10205,8 +10102,8 @@ paths:
           description: |
             Too many requests. Code `rate_limited`: this customer has started
             their 10 purchases and the next is not due yet (one every 6
-            minutes), or this IP address sent more than 60 requests a minute
-            to the public routes. Wait for the seconds in `Retry-After`.
+            minutes), or this client address sent more than 200 requests a
+            minute to the routes that need no sign-in. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -10334,26 +10231,7 @@ paths:
                   message: invoice not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
-          headers:
-            Retry-After:
-              $ref: "#/components/headers/RetryAfter"
-            X-RateLimit-Limit:
-              $ref: "#/components/headers/RateLimitLimit"
-            X-RateLimit-Remaining:
-              $ref: "#/components/headers/RateLimitRemaining"
-            X-RateLimit-Reset:
-              $ref: "#/components/headers/RateLimitReset"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: rate_limit_error
-                  code: rate_limited
-                  message: too many requests — please retry after the rate limit resets
-                  request_id: req_dbjg652q3gpgqfoq5cd0
+          $ref: "#/components/responses/RateLimited"
 
   /v1/public/invoices/{token}/pdf:
     get:
@@ -10405,26 +10283,7 @@ paths:
                   message: A top-up has no document until it is paid.
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
-          headers:
-            Retry-After:
-              $ref: "#/components/headers/RetryAfter"
-            X-RateLimit-Limit:
-              $ref: "#/components/headers/RateLimitLimit"
-            X-RateLimit-Remaining:
-              $ref: "#/components/headers/RateLimitRemaining"
-            X-RateLimit-Reset:
-              $ref: "#/components/headers/RateLimitReset"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: rate_limit_error
-                  code: rate_limited
-                  message: too many requests — please retry after the rate limit resets
-                  request_id: req_dbjg652q3gpgqfoq5cd0
+          $ref: "#/components/responses/RateLimited"
 
   /v1/public/invoices/{token}/checkout:
     post:
@@ -10517,26 +10376,7 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
         "429":
-          description: Too many requests from this IP address. The public hosted-invoice and cost-dashboard routes share one limit of 60 requests a minute per IP. Wait for the seconds in `Retry-After`.
-          headers:
-            Retry-After:
-              $ref: "#/components/headers/RetryAfter"
-            X-RateLimit-Limit:
-              $ref: "#/components/headers/RateLimitLimit"
-            X-RateLimit-Remaining:
-              $ref: "#/components/headers/RateLimitRemaining"
-            X-RateLimit-Reset:
-              $ref: "#/components/headers/RateLimitReset"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: rate_limit_error
-                  code: rate_limited
-                  message: too many requests — please retry after the rate limit resets
-                  request_id: req_dbjg652q3gpgqfoq5cd0
+          $ref: "#/components/responses/RateLimited"
         "502":
           description: Stripe could not create the session, or the previous payment page could not be closed. Code `stripe_error`; the customer can try again.
           content:
@@ -10647,8 +10487,6 @@ paths:
                   message: must contain only alphanumeric characters, hyphens, and underscores
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: event_name
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Pricing]
       summary: List meters
@@ -10689,9 +10527,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/meters/{id}:
     patch:
       tags: [Pricing]
@@ -10776,9 +10611,6 @@ paths:
                   message: unknown field "event_name"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: event_name
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
     get:
       tags: [Pricing]
       summary: Get a meter
@@ -10821,9 +10653,6 @@ paths:
                   code: not_found
                   message: meter not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes:
     post:
       tags: [CreditNotes]
@@ -10977,8 +10806,6 @@ paths:
                   message: this refund is not of the payment that paid this invoice
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: stripe_refund_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             Code `unbilled_usage_unavailable`, with `stripe_refund_id` on a
@@ -11144,9 +10971,6 @@ paths:
                   message: 'sort "nope" is not one of created_at, credit_note_number, total_cents, amount, status, issued_at'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: sort
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/grants/{customer_id}:
     get:
       tags: [Credits]
@@ -11223,9 +11047,6 @@ paths:
                   code: not_found
                   message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/adjust:
     post:
       tags: [Credits]
@@ -11338,9 +11159,6 @@ paths:
                   message: "Insufficient balance: only 40.00 USD is available, so 50.00 USD can't be deducted."
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/balances:
     get:
       tags: [Credits]
@@ -11414,9 +11232,6 @@ paths:
                   message: balance must be one of out, low
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: balance
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/ledger/{customer_id}:
     get:
       tags: [Credits]
@@ -11542,9 +11357,6 @@ paths:
                   message: 'sort "nope" is not one of created_at, amount_cents, amount, entry_type, expires_at'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: sort
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints:
     post:
       tags: [Webhooks]
@@ -11638,8 +11450,6 @@ paths:
                   message: 'unknown event type "invoice.payment_failed" — Hardcount never emits it, so this subscription would receive silence; see the event catalog in docs/api/webhook-events.md'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: events
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Webhooks]
       summary: List webhook endpoints
@@ -11685,9 +11495,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints/{id}:
     get:
       tags: [Webhooks]
@@ -11735,8 +11542,6 @@ paths:
                   code: not_found
                   message: webhook endpoint not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
     patch:
       tags: [Webhooks]
       summary: Update a webhook endpoint
@@ -11839,8 +11644,6 @@ paths:
                   message: must start with https://
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: url
-        "429":
-          $ref: "#/components/responses/RateLimited"
     delete:
       tags: [Webhooks]
       summary: Delete a webhook endpoint
@@ -11895,9 +11698,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints/{id}/rotate-secret:
     post:
       tags: [Webhooks]
@@ -11948,9 +11748,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints/{id}/deliveries:
     get:
       tags: [Webhooks]
@@ -12017,9 +11814,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints/{id}/deliveries/{deliveryID}/replay:
     post:
       tags: [Webhooks]
@@ -12093,9 +11887,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/endpoints/stats:
     get:
       tags: [Webhooks]
@@ -12137,9 +11928,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook-endpoints/events:
     get:
       tags: [Webhooks]
@@ -12194,9 +11982,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook_events/{id}/deliveries:
     get:
       tags: [Webhooks]
@@ -12293,9 +12078,6 @@ paths:
                   code: not_found
                   message: webhook event not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhook_events/{id}/replay:
     post:
       tags: [Webhooks]
@@ -12366,9 +12148,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/webhooks/stripe/{endpoint_id}:
     post:
       tags: [InboundWebhooks]
@@ -12639,8 +12418,6 @@ paths:
                   message: unknown field "meter_ids"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: meter_ids
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Pricing]
       summary: List plans
@@ -12692,9 +12469,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/plans/{id}:
     get:
       tags: [Pricing]
@@ -12751,8 +12525,6 @@ paths:
                   code: not_found
                   message: plan not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
     patch:
       tags: [Pricing]
       summary: Update a plan
@@ -12903,8 +12675,6 @@ paths:
                   message: unknown field "meter_ids"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: meter_ids
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: |
             `internal_error`. When it comes from reading the plan back after
@@ -12988,8 +12758,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
     post:
       tags: [Pricing]
       summary: Add a price to a plan
@@ -13116,9 +12884,6 @@ paths:
                   message: meter "hc_mtr_dajr122q3gpgqfoq5c1v" not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: meter_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/plans/{id}/prices/{price_id}:
     patch:
       tags: [Pricing]
@@ -13246,8 +13011,6 @@ paths:
                   message: is a price's identity and cannot change; add a price with the other dimension_match and remove this one
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: dimension_match
-        "429":
-          $ref: "#/components/responses/RateLimited"
     delete:
       tags: [Pricing]
       summary: Remove a price from a plan
@@ -13349,9 +13112,6 @@ paths:
                   message: unknown field "mode"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: mode
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/plans/{id}/update-prices:
     post:
       tags: [Plans]
@@ -13521,9 +13281,6 @@ paths:
                   message: send the fingerprint of the preview you are applying
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: fingerprint
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/plans/{id}/update-prices/preview:
     post:
       tags: [Plans]
@@ -13710,9 +13467,6 @@ paths:
                   message: must be from 0 to 1000
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: markup_percent
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/subscriptions:
     get:
       tags: [Subscriptions]
@@ -13829,9 +13583,6 @@ paths:
                   message: "status must be one of active, canceled"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: status
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/subscriptions/{id}:
     get:
       tags: [Subscriptions]
@@ -13882,9 +13633,6 @@ paths:
                   code: not_found
                   message: subscription not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/usage-events:
     post:
       tags: [Usage]
@@ -14050,8 +13798,6 @@ paths:
                   message: idempotency_key is required — give each event its own key and send the same key when you retry that event
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: idempotency_key
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of
@@ -14173,9 +13919,6 @@ paths:
                   message: must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: from
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/usage-events/batch:
     post:
       tags: [Usage]
@@ -14374,8 +14117,6 @@ paths:
                   code: batch_too_large
                   message: request body exceeds 1048576 bytes — send smaller batches
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             `ingest_unavailable`: a customer or meter lookup, the read of a
@@ -14478,9 +14219,6 @@ paths:
                   code: validation_error
                   message: "tz: unknown time zone \"Europe/Berln\" (use an IANA name such as Europe/Berlin)"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/usage/unpriced:
     get:
       tags: [Usage]
@@ -14537,9 +14275,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices:
     get:
       tags: [Invoices]
@@ -14754,9 +14489,6 @@ paths:
                   message: 'sort "nope" is not one of created_at, invoice_number, amount_due_cents, amount_due, billing_period_start, period, due_at, issued_at, status, payment_status'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: sort
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
     post:
       tags: [Invoices]
       summary: Create a draft invoice
@@ -14917,8 +14649,6 @@ paths:
                   code: customer_currency_conflict
                   message: this customer is billed in EUR (billing profile); a manual invoice uses the customer's currency, so it cannot be in USD
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             The customer's currency could not be read (code
@@ -15039,9 +14769,6 @@ paths:
                   message: the customer has no plan
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: customer_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}:
     get:
       tags: [Invoices]
@@ -15171,9 +14898,6 @@ paths:
                   code: not_found
                   message: invoice not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/pdf:
     get:
       tags: [Invoices]
@@ -15228,9 +14952,6 @@ paths:
                   code: invalid_state
                   message: A top-up has no document until it is paid.
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/send:
     post:
       tags: [Invoices]
@@ -15359,9 +15080,6 @@ paths:
                   message: email is required
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: email
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/void:
     post:
       tags: [Invoices]
@@ -15502,9 +15220,6 @@ paths:
                   message: unknown field "reason"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: reason
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/record-payment:
     post:
       tags: [Invoices]
@@ -15674,9 +15389,6 @@ paths:
                   message: unknown field "amount_cents"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/rotate-public-token:
     post:
       tags: [Invoices]
@@ -15789,9 +15501,6 @@ paths:
                   code: invalid_state
                   message: draft invoices do not have a public token — finalize first
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/collect:
     post:
       tags: [Invoices]
@@ -16002,8 +15711,6 @@ paths:
                   message: unknown field "amount_cents"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "502":
           description: |
             Stripe refused the charge request itself (code
@@ -16176,9 +15883,6 @@ paths:
                   code: not_found
                   message: invoice not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/unused-credit:
     get:
       tags: [Invoices]
@@ -16257,9 +15961,6 @@ paths:
                   message: credit_cents is not a positive whole number of cents.
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: credit_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/unused-credit/refund:
     post:
       tags: [Invoices]
@@ -16423,9 +16124,6 @@ paths:
                   message: credit_cents is not a positive amount of credit; send a positive amount, or set all_unused_credit.
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: credit_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/disputes:
     get:
       tags: [Invoices]
@@ -16491,9 +16189,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/stripe-refunds:
     get:
       tags: [Invoices]
@@ -16558,9 +16253,6 @@ paths:
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss:
     post:
       tags: [Invoices]
@@ -16670,9 +16362,6 @@ paths:
                   message: note is required
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: note
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/stats:
     get:
       tags: [CreditNotes]
@@ -16704,9 +16393,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/send:
     post:
       tags: [CreditNotes]
@@ -16809,9 +16495,6 @@ paths:
                   code: validation_error
                   message: a voided credit note cannot be sent
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}:
     get:
       tags: [CreditNotes]
@@ -16890,9 +16573,6 @@ paths:
                   code: not_found
                   message: credit note not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/attach-stripe-refund:
     post:
       tags: [CreditNotes]
@@ -17024,9 +16704,6 @@ paths:
                   message: this refund is not of the payment that paid this invoice
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: stripe_refund_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/retry-refund:
     post:
       tags: [CreditNotes]
@@ -17161,8 +16838,6 @@ paths:
                   message: unknown field "amount_cents"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "502":
           description: |
             Stripe refused the refund (code `provider_error`): the note's
@@ -17297,9 +16972,6 @@ paths:
                   message: unknown field "amount_cents"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credit-notes/{id}/pdf:
     get:
       tags: [CreditNotes]
@@ -17341,9 +17013,6 @@ paths:
                   code: not_found
                   message: credit note not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/invoices/{id}/finalize:
     post:
       tags: [Invoices]
@@ -17522,8 +17191,6 @@ paths:
                   message: unknown field "send_email"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: send_email
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             The draft did not change. A code starting `tax_`: the tax could
@@ -17692,8 +17359,8 @@ paths:
               in minutes and `Retry-After` gives it in seconds. The answer
               is the same for an email with no account. A browser that
               signed in to the email before is counted on its own.
-            - Code `rate_limited`: the shared per-address request limit on
-              `/v1/auth`.
+            - Code `rate_limited`: the client address sent more than 200
+              requests a minute to the routes that need no sign-in.
           headers:
             Retry-After:
               description: Seconds until an attempt is counted again.
@@ -18456,9 +18123,6 @@ paths:
                   code: forbidden
                   message: this endpoint requires a dashboard session — sign in to the dashboard to manage team membership
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/members/invite:
     post:
       tags: [Dashboard]
@@ -18568,9 +18232,6 @@ paths:
                   message: invalid email
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: email
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/members/invitations/{id}:
     delete:
       tags: [Dashboard]
@@ -18634,9 +18295,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/members/{userID}:
     delete:
       tags: [Dashboard]
@@ -18715,9 +18373,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/whoami:
     get:
       tags: [Auth]
@@ -18779,9 +18434,6 @@ paths:
                 key_type: secret
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/billing/run:
     post:
       tags: [Billing]
@@ -18873,9 +18525,6 @@ paths:
                   message: unknown field "customer_id"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: customer_id
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/provider-costs:
     get:
       tags: [ProviderCosts]
@@ -18932,8 +18581,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
     put:
       tags: [ProviderCosts]
       summary: Create or update a provider cost rate
@@ -19036,9 +18683,6 @@ paths:
                   message: unit_cost_cents has more than 12 decimal places
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: unit_cost_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/provider-costs/{id}:
     delete:
       tags: [ProviderCosts]
@@ -19097,9 +18741,6 @@ paths:
                   message: unknown field "provider"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: provider
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/customers/{id}/margin:
     get:
       tags: [ProviderCosts]
@@ -19207,9 +18848,6 @@ paths:
                   message: "rate usage window: window must be ≤ 1 year"
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: period
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/grant:
     post:
       tags: [Credits]
@@ -19338,9 +18976,6 @@ paths:
                   message: must be greater than 0
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: amount_cents
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/balance/{customer_id}:
     get:
       tags: [Credits]
@@ -19396,9 +19031,6 @@ paths:
                   code: not_found
                   message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/credits/balance/{customer_id}/live:
     get:
       tags: [Credits]
@@ -19460,9 +19092,6 @@ paths:
                   code: not_found
                   message: customer not found
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/gate:
     get:
       tags: [Credits]
@@ -19535,8 +19164,6 @@ paths:
                   message: unknown query parameter "customer_id"
                   param: customer_id
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             No figure younger than 5 minutes is held, and the read failed or
@@ -19672,9 +19299,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/price-lists/{key}/plans:
     post:
       tags: [PriceLists]
@@ -19861,9 +19485,6 @@ paths:
                   message: must be from 0 to 1000
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: markup_percent
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/exports/customers.csv:
     get:
       tags: [Dashboard]
@@ -19920,8 +19541,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: from
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: The export's audit row could not be written; nothing was sent.
           content:
@@ -19991,8 +19610,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: from
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: The export's audit row could not be written; nothing was sent.
           content:
@@ -20058,8 +19675,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: from
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: The export's audit row could not be written; nothing was sent.
           content:
@@ -20158,8 +19773,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: from
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: The export's audit row could not be written; nothing was sent.
           content:
@@ -20254,8 +19867,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: date_from
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "500":
           description: The export's audit row could not be written; nothing was sent.
           content:
@@ -20325,9 +19936,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/analytics/revenue-chart:
     get:
       tags: [Dashboard]
@@ -20375,9 +19983,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/analytics/usage:
     get:
       tags: [Dashboard]
@@ -20450,9 +20055,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/integrations/litellm/spend:
     post:
       tags: [Usage]
@@ -20586,8 +20188,6 @@ paths:
                   code: batch_too_large
                   message: "the request body is over the 32 MB limit, so the batch was not saved — send fewer records per batch (LiteLLM: lower DEFAULT_BATCH_SIZE)"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             `ingest_unavailable`: the usage store could not be reached.
@@ -20679,8 +20279,6 @@ paths:
                   message: name is required
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: name
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/AuthenticationUnavailable"
     get:
@@ -20727,8 +20325,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/InvalidPage"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/AuthenticationUnavailable"
 
@@ -20789,8 +20385,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/AuthenticationUnavailable"
 
@@ -20906,8 +20500,6 @@ paths:
                   message: must be at most 604800 seconds (7 days)
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: expires_in_seconds
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "503":
           $ref: "#/components/responses/AuthenticationUnavailable"
 
@@ -20978,8 +20570,6 @@ paths:
                   code: forbidden
                   message: "insufficient permissions: this key type does not have apikey:write access"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"
     put:
       tags: [Dashboard]
       x-internal: true
@@ -21097,9 +20687,6 @@ paths:
                   message: must differ from the invoice prefix
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: credit_note_prefix
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/settings/email:
     get:
       tags: [Dashboard]
@@ -21171,9 +20758,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/settings/email/test:
     post:
       tags: [Dashboard]
@@ -21239,8 +20823,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
         "502":
           description: "`smtp_error`: the SMTP server refused the email or could not be reached. The message carries its answer."
           content:
@@ -21350,8 +20932,6 @@ paths:
                   message: 'must start with "sk_test_" for this mode'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: secret_key
-        "429":
-          $ref: "#/components/responses/RateLimited"
     get:
       tags: [Dashboard]
       x-internal: true
@@ -21398,9 +20978,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/settings/stripe/{mode}/webhook:
     patch:
       tags: [Settings]
@@ -21500,9 +21077,6 @@ paths:
                   message: 'must start with "whsec_"'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: webhook_secret
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/settings/stripe/{mode}:
     delete:
       tags: [Dashboard]
@@ -21564,9 +21138,6 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "422":
           $ref: "#/components/responses/BodyNotAllowed"
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/bootstrap:
     post:
       tags: [System]
@@ -21822,9 +21393,6 @@ paths:
                   message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
                   request_id: req_dbjg652q3gpgqfoq5cd0
                   param: date_from
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/audit-log/filters:
     get:
       tags: [Dashboard]
@@ -21861,5 +21429,3 @@ paths:
                   code: forbidden
                   message: "insufficient permissions: this key type does not have apikey:read access"
                   request_id: req_dbjg652q3gpgqfoq5cd0
-        "429":
-          $ref: "#/components/responses/RateLimited"

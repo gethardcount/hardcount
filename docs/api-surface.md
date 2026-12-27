@@ -66,7 +66,7 @@ The rules every route shares have their own pages:
 | [Authentication and keys](api/authentication.md) | The header, key types and modes, and the answers when a key is refused |
 | [Errors](api/errors.md) | The error body, and every status and code with what to do |
 | [Idempotency](api/idempotency.md) | Retrying a request without doing it twice |
-| [Rate limits](api/rate-limits.md) | How many requests a minute, the headers, and the `429` |
+| [Rate limits](api/rate-limits.md) | Which requests are limited, the `429`, and how to set your own limit |
 | [Pagination](api/pagination.md) | `limit`, `offset` and `total` on list routes |
 | [Timing and limits](api/timing-and-limits.md) | Every fixed time and size, such as when invoices are made |
 | [Send usage and read a balance](api/two-calls.md) | Two calls in curl, Node, Python and Go |
@@ -82,10 +82,9 @@ stop at a row limit, or answer in one piece: [Pagination](api/pagination.md).
 
 ## Rate limits
 
-By default, each API key may send 1,000 requests a minute, and 1,000 usage
-requests a second. A request over the limit gets `429` and a `Retry-After`
-header with the seconds to wait. Every limit and header:
-[Rate limits](api/rate-limits.md).
+A call with an API key has no limit. The routes that need no sign-in, such as
+a hosted invoice, take 200 requests a minute from one address, then answer
+`429`: [Rate limits](api/rate-limits.md).
 
 ## Core routes
 

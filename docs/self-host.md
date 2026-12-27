@@ -1,18 +1,18 @@
 # Self-host Hardcount
 
-Hardcount is one Go program that talks to Postgres. In production it also needs Redis.
+Hardcount is one Go program that talks to Postgres.
 
 ## Two ways to run it
 
 | | Good for | What you run |
 |---|---|---|
 | **One VM with Docker Compose** | Trying Hardcount, and production for a small team where a few minutes of downtime during a restart is fine | Five containers on one machine |
-| **Two or more copies behind a load balancer** | High availability: production where a restart or a crashed copy must not cause downtime | Two or more `hardcount-api` copies, a managed Postgres, a managed Redis |
+| **Two or more copies behind a load balancer** | High availability: production where a restart or a crashed copy must not cause downtime | Two or more `hardcount-api` copies, a managed Postgres |
 
-Start with one VM; move to two or more copies when downtime during a restart is no longer acceptable. What your customers' calls and their usage do while Hardcount, Postgres or Redis is down: [When Hardcount, Postgres or Redis is down](stop-usage-when-credit-runs-out.md#when-hardcount-postgres-or-redis-is-down).
+Start with one VM; move to two or more copies when downtime during a restart is no longer acceptable. What your customers' calls and their usage do while Hardcount or Postgres is down: [When Hardcount or Postgres is down](stop-usage-when-credit-runs-out.md#when-hardcount-or-postgres-is-down).
 
 - **One VM:** follow [Production on one VM](production-one-vm.md). To try Hardcount on your own computer first, use the [quick start](quick-start.md).
-- **Two or more copies:** `hardcount-api` behind a load balancer, with a managed Postgres and Redis. Setup, health checks, shutdown and upgrades: [High availability](ops/high-availability.md).
+- **Two or more copies:** `hardcount-api` behind a load balancer, with a managed Postgres. Setup, health checks, shutdown and upgrades: [High availability](ops/high-availability.md).
 
 A Helm chart and a Terraform module are not written yet.
 

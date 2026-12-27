@@ -77,7 +77,7 @@ func (h *BootstrapHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 	// checking bootstrapped-ness first also hides whether a token is
 	// even configured. The trade: unauthenticated probes learn
 	// virgin-install state and cost one cheap SELECT — accepted
-	// (rate-limited since P12). This check is advisory for UX; the
+	// (the address limit bounds them). This check is advisory for UX; the
 	// authoritative guard is RunBootstrap's re-check under the
 	// bootstrap advisory lock.
 	var bootstrapped bool

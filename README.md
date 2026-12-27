@@ -24,7 +24,7 @@ Your customers buy credit first, and your gateway stops them when it runs out.</
 
 Hardcount is billing software you run on your own servers. It sells your customers prepaid credit, prices the AI tokens they use, and tells your gateway when a customer's credit has run out. Each month it invoices the usage and pays the invoice from the credit. You also see what each customer costs you.
 
-It is one program with a dashboard, and needs Postgres and Redis. It is free and open source (MIT). There is no paid edition and no fee on what you bill. Stripe charges its normal card fee. [Why Hardcount exists →](docs/why-hardcount.md)
+It is one program with a dashboard, and needs Postgres. It is free and open source (MIT). There is no paid edition and no fee on what you bill. Stripe charges its normal card fee. [Why Hardcount exists →](docs/why-hardcount.md)
 
 ## Who it is for
 

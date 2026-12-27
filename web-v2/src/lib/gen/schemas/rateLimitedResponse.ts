@@ -14,18 +14,12 @@
 import type { Error } from './error';
 
 /**
- * Too many requests. Wait for the number of seconds in `Retry-After`,
- * then retry. The answers that pass the limit carry the
- * `X-RateLimit-*` headers too.
+ * Too many requests from this client address. Wait for the number of
+ * seconds in `Retry-After`, then retry.
  *
- * Each API key has its own limit, by default 1,000 requests a minute
- * (`HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN`), and 1,000 a second on the
- * usage routes (`HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`) and 200 a
- * second on the gate (`HARDCOUNT_RATE_LIMIT_GATE_PER_SEC`). The dashboard
- * sessions of one account share one limit per mode. The routes under
- * `/v1/auth` and `/v1/bootstrap` (sign-in, password reset, invite
- * accept, setup) count per client address, by default 100 a minute
- * (`HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN`). The public invoice and
- * cost-dashboard pages allow 60 a minute per client address.
+ * The routes that need no sign-in (`/v1/auth`, `/v1/bootstrap` and
+ * `/v1/public`) share one limit of 200 requests a minute for each
+ * client address. Calls with an API key or a dashboard session have no
+ * limit.
  */
 export type RateLimitedResponse = Error;

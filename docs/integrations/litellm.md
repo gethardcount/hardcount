@@ -466,9 +466,6 @@ Which customers are refused, and how far past zero one can go:
 - **A customer with no such answer** is served until Hardcount answers, with no
   limit: one not heard of since the proxy started, or in the last 300 seconds. With
   `HARDCOUNT_ON_ERROR=refuse` they are refused.
-- **More than 200 asks a second** with one key get a `429`, which counts as no
-  answer. An ask is made per customer, every 1 to 5 seconds while they call
-  ([raise it](../api/rate-limits.md)).
 
 What a caller gets:
 
@@ -893,7 +890,7 @@ at all?
 | 413, from a proxy in front | Your own proxy's body limit for this route is below 32 MB. The batch did not reach Hardcount. | Raise that proxy's limit for this route above 32 MB ([how](#keep-each-send-under-the-size-limit)). |
 | 401 | The API key is missing, wrong, revoked or expired. The batch was not saved. | Fix the `Authorization` header. |
 | 403 | The key cannot send usage. Every Hardcount key type can, so this does not happen with a key Hardcount made. The batch was not saved. | Use a usage-only or secret key. |
-| `429 rate_limited` | Too many requests. The batch was not saved. | Send the whole batch again after `Retry-After` seconds. |
+| 429, from a proxy in front | Your own proxy's request limit. The batch did not reach Hardcount. | Raise that limit for this route, then send the whole batch again. |
 | `503 authentication_unavailable` | Hardcount could not check the API key. The batch was not saved. | Send the whole batch again. |
 | `503 ingest_unavailable` | Hardcount could not reach or write its usage store. It stopped at that call: calls before it in the batch were saved, the rest were not. | Send the whole batch again. |
 

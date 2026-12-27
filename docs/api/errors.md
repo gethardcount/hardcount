@@ -252,7 +252,6 @@ Each sends a `Retry-After` header with the seconds to wait.
 |---|---|---|
 | `rate_limited` | Over a [rate limit](rate-limits.md), such as a credit page's purchases | Wait `Retry-After` seconds, then retry |
 | `login_throttled` | Too many failed sign-ins for an email | Wait, then sign in again |
-| `cooldown_active` | Someone asked to email this customer a payment-method link less than a minute ago, and that request passed the checks on the body, the customer, its email and SMTP, even if it then failed. Counted only on a server with Redis. | Wait a minute, then send it with a new `Idempotency-Key`: this answer is stored like any other |
 
 ### 500 Internal Server Error
 
@@ -306,7 +305,7 @@ Each sends a `Retry-After` header with the seconds to wait.
   and to charge again you send the same request with a new key.
 - **`429` `rate_limited` and `login_throttled`:** wait `Retry-After`
   seconds, then send the same request, with the same key. Nothing ran and
-  nothing was stored. `cooldown_active` is stored: see its row above.
+  nothing was stored.
 - **`503` `authentication_unavailable` and `idempotency_unavailable`:** send
   the same request with the same key. Nothing ran.
 - **`503` `ingest_unavailable`:** send the same events with the same keys.

@@ -48,7 +48,7 @@ of the cookie in every call below.
    tenant), and start the API:
 
    ```bash
-   docker compose up -d postgres redis mailpit
+   docker compose up -d postgres mailpit
    DATABASE_URL="postgres://hardcount:hardcount@localhost:5432/hardcount?sslmode=disable" \
      RUN_MIGRATIONS_ON_BOOT=true \
      go run ./cmd/hardcount-bootstrap   # only on first boot — creates owner + tenant

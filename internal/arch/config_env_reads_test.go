@@ -12,21 +12,16 @@ import (
 
 // configOwnedSettings are the settings config.Load parses or normalises.
 // Read anywhere else, a setting gets its own parsing and its own fallback,
-// and the two disagree: APP_ENV was read and normalised six ways, and the
-// router used the default without a word for a HARDCOUNT_RATE_LIMIT_* value it
-// could not parse while config refused other bad numbers. Code that needs
-// one of these takes it from config.Config. Add a name here when config.Load
+// and the two disagree: one reader can fall back to a default without a word
+// for a value config refuses. Code that needs one of these takes it from
+// config.Config. Add a name here when config.Load
 // takes over another setting.
 var configOwnedSettings = map[string]bool{
-	"APP_ENV":                              true,
-	"RUN_MIGRATIONS_ON_BOOT":               true,
-	"HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN": true,
-	"HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN":    true,
-	"HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC":  true,
-	"HARDCOUNT_RATE_LIMIT_GATE_PER_SEC":    true,
-	"INVOICE_GRACE_PERIOD":                 true,
-	"SHUTDOWN_DRAIN_DELAY":                 true,
-	"DB_MAX_OPEN_CONNS":                    true,
+	"APP_ENV":                true,
+	"RUN_MIGRATIONS_ON_BOOT": true,
+	"INVOICE_GRACE_PERIOD":   true,
+	"SHUTDOWN_DRAIN_DELAY":   true,
+	"DB_MAX_OPEN_CONNS":      true,
 	// The API server's settings (config.Server). HOSTED_INVOICE_BASE_URL is
 	// not here yet: internal/email/sender.go still reads it itself.
 	"HARDCOUNT_ENCRYPTION_KEY": true,

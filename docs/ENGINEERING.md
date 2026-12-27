@@ -107,14 +107,14 @@ Everything below backs up a rule above.
 
 - **Fail, don't guess.** If something a bill needs cannot be read, the bill stops with an error. A subscription that keeps failing is set aside for an operator, and the rest of the run goes on ([ADR-119](adr/119-billing-failure-record-keyed-to-the-due-instant.md)).
 - **Fix it where it starts.** A fix covers every place that touches the state. An extra mechanism needs a reason, written in its decision record or pull request. [Decision records](adr/README.md)
-- **One of each.** All billing data lives in Postgres. Redis only counts requests for rate limiting, so several copies of the app share one count. No queue broker, warehouse or workflow engine is added until a measurement says Postgres is not enough. [How much traffic Hardcount handles](scale.md)
+- **One of each.** All billing data lives in Postgres. No queue broker, warehouse or workflow engine is added until a measurement says Postgres is not enough. [How much traffic Hardcount handles](scale.md)
 - **Build only what is needed.** Work that is not needed yet is listed with what would bring it back. [Roadmap: not building](roadmap.md#not-building)
 - **Every lock must name the harm it prevents.** Review checks it for a row lock, an advisory lock and a charge hold. Older locks do not all name theirs yet.
 
 ### Safe by default
 
 - Tenant data is read and written under row-level security: the database itself hides one tenant's rows from another. Staging and production refuse to start with a database role that can skip it (`checkRLSCapability` in [`cmd/hardcount/main.go`](../cmd/hardcount/main.go)). Code that skips it must be on a reviewed list.
-- In production the API rate limiter refuses requests when Redis is down, and an idempotency key that cannot be reserved is refused, not ignored.
+- An idempotency key that cannot be reserved is refused, not ignored.
 - The CI `upgrade` job installs the previous release, bills a month, upgrades on the same database and fails on any difference in any invoice ([`upgrade-from-previous-tag.sh`](../scripts/ci/upgrade-from-previous-tag.sh)). A change you must act on is listed under "Before upgrading" in the CHANGELOG. [Versioning](versioning.md)
 
 ### How we know

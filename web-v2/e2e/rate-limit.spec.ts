@@ -4,8 +4,8 @@ import { createCustomer } from './fixtures/seed'
 // A page whose load is refused with 429 (Too many requests) shows its error
 // state at once, says it will try again, and loads by itself once
 // Retry-After has passed. Before, React Query retried the 429 like any
-// failure and the page sat on its skeleton. CI's API is not rate-limited
-// (no Redis), so the browser stubs the first answer.
+// failure and the page sat on its skeleton. Hardcount does not limit this
+// load, but a proxy in front of it can, so the browser stubs the first answer.
 test('a 429 on a page load shows "trying again", then the page loads', async ({ page }) => {
   const customer = await createCustomer()
   const path = `/v1/customers/${customer.id}`

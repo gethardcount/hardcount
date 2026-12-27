@@ -79,12 +79,37 @@ Hardcount no longer reads these. One still set does nothing, so check your
 |---|---|
 | `CUSTOMER_PORTAL_URL` | `HOSTED_INVOICE_BASE_URL`. Set it if you had only the other: without it, setup links are refused with `return_address_not_set`. A customer who saves a card from a setup link returns to that address. |
 | `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_SSLMODE` | `DATABASE_URL`, as `postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require`. Percent-encode special characters in the password, such as `@` as `%40`. Without `DATABASE_URL`, start-up stops. **If you set both,** Hardcount ignored `DATABASE_URL` until now: check that it names the same database before you start this release, or it runs on, and may migrate, another one. |
+| `REDIS_URL` | Nothing: Hardcount no longer uses Redis ([below](#redis-is-gone-and-so-are-the-limits-on-api-calls)). |
+| `HARDCOUNT_RATE_LIMIT_GENERAL_PER_MIN`, `HARDCOUNT_RATE_LIMIT_INGEST_PER_SEC`, `HARDCOUNT_RATE_LIMIT_GATE_PER_SEC` | Nothing: calls with an API key or a dashboard session have no limit. Set one in your proxy if you want it ([how](api/rate-limits.md#set-your-own-limit)). |
+| `HARDCOUNT_RATE_LIMIT_AUTH_PER_MIN` | Fixed: 200 requests a minute for each client address, shared by sign-in, password reset, invites, `/v1/bootstrap` and the public pages. |
 | `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME_MIN`, `DB_CONN_MAX_IDLE_TIME_SEC` | Fixed: 5 idle connections, replaced after 5 minutes (it was 30), closed after 2 minutes idle. |
 | `DB_PING_TIMEOUT_SEC`, `DB_QUERY_TIMEOUT_MS` | The first is fixed at 5 seconds. The second limited one lookup; a request's own time limit covers it. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, and any other `OTEL_*` | Nothing: Hardcount sends no traces. Your collector gets no more spans from it, so move any alert or dashboard that reads them. For request counts and times use `/metrics` ([monitoring](ops/runbook/monitoring.md)). For one request, search the logs for the ID in its `Hardcount-Request-Id` header. |
 
 `DB_MAX_OPEN_CONNS` below 1 now stops start-up. It logged a warning, and 0
 meant no limit.
+
+### Redis is gone, and so are the limits on API calls
+
+Hardcount used Redis only to count requests. It now counts, in its own
+memory, only the requests that need no sign-in
+([Rate limits](api/rate-limits.md)).
+
+- **On the Compose stack,** start this release with
+  `docker compose up -d --remove-orphans`, which also removes the old Redis
+  container. Without the flag it keeps running, unused. Redis held no billing
+  data.
+- **With a Redis of your own,** switch it off once no copy runs an older
+  release. v0.15.0 in production does not start without it, so keep it while
+  you may still go back.
+- **If you relied on a limit for each API key,** set one in your proxy or load
+  balancer.
+- **If your code reads the `X-RateLimit-*` headers,** remove that: they are
+  gone. A `429` still has `Retry-After`.
+- **`POST /v1/customers/{customer_id}/payment-methods/send-setup-email` no
+  longer answers `429` `cooldown_active`.** Each call that succeeds sends an
+  email, so send an `Idempotency-Key` when you retry.
+- **If you run several copies,** each counts on its own.
 
 ### The health check no longer reports the billing scheduler
 

@@ -51,7 +51,7 @@ Hardcount does, and the source. Where another project is ahead,
    ([docker-compose.yml](https://github.com/flexprice/flexprice/blob/772958f48365ec9b78c48903fc38d6bbfab69614/docker-compose.yml#L1-L253)).
    OpenMeter's runs eleven ([service counts](comparison.md)).
    Both were checked 2026-12-10.
-   **Hardcount instead:** one server program plus Postgres and Redis, with a web
+   **Hardcount instead:** one server program plus Postgres, with a web
    dashboard.
 
 6. **You can't see which customers lose you money.** AI costs move with
