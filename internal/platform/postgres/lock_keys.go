@@ -41,7 +41,7 @@ const (
 )
 
 // LockCustomerRulesTx takes the customer-rules lock for one customer on tx and
-// holds it until tx ends. Every customer-scoped writer of a rule between a
+// holds it until tx ends. Every writer that could break a rule between a
 // customer and their subscription takes it: one currency, no new business on
 // an archived customer, and a customer update read and written as one step.
 // Those are customer updates (an archive ends the plan), billing-profile

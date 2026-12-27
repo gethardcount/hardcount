@@ -53,15 +53,12 @@ func failEachSettingsRead(t *testing.T, write func(s *flakySettings) (written in
 	if clean.calls != 1 {
 		t.Errorf("clean run read the settings %d times, want once per invoice", clean.calls)
 	}
-	for k := 1; k <= clean.calls; k++ {
-		s := &flakySettings{ts: defaultTermsSettings(), failOn: k}
-		written, err := write(s)
-		if err == nil {
-			t.Errorf("settings read %d of %d failed but the write succeeded (a silent default was used)", k, clean.calls)
-		}
-		if written != 0 {
-			t.Errorf("settings read %d of %d failed but %d invoice(s) were written", k, clean.calls, written)
-		}
+	written, err := write(&flakySettings{ts: defaultTermsSettings(), failOn: 1})
+	if err == nil {
+		t.Error("the settings read failed but the write succeeded (a silent default was used)")
+	}
+	if written != 0 {
+		t.Errorf("the settings read failed but %d invoice(s) were written", written)
 	}
 }
 

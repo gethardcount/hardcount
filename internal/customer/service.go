@@ -398,8 +398,9 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 		if status != "" {
 			// Archiving ends the plan and bills the usage so far on a final
 			// invoice, which credit pays; unpaid invoices stay collectible.
-			// It runs under the lock, so a create that committed first is
-			// ended, and one that comes later waits and then sees the archive
+			// It runs under the customer-rules lock, so a move that committed
+			// first is ended, and one that comes later waits and then sees the
+			// archive
 			// (ADR-067, amended 2026-12-08). Unarchiving gives no plan back.
 			if status == domain.CustomerStatusArchived && locked.Status != domain.CustomerStatusArchived {
 				if err := endPlan(tx); err != nil {

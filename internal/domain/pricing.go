@@ -173,7 +173,7 @@ const (
 
 // PricesTie reports whether two prices of one plan and meter could both take
 // one event with the same number of labels: the same number of keys, and no
-// key they share has different values. Such a pair has no winner, so the
+// key they share has different values. Labels alone don't pick a winner, so the
 // second one written is refused (409 price_conflict). Identical matches tie
 // too; the writer reports those as price_exists.
 func PricesTie(a, b map[string]string) bool {
@@ -208,9 +208,10 @@ func SameMatch(a, b map[string]string) bool {
 //
 // Two prices that could take the same event with the same number of labels
 // (PricesTie) are refused when a price is written. One case gets past that
-// check: a customer who joined the plan at the moment of a from_now change can
-// have both until their period ends (ADR-130, amendment 2026-12-27). The older
-// price then takes the event, each time, so it is billed once.
+// check: a from_now change commits while a request to put a customer on the plan
+// runs. The customer can then have a removed price and the new one until their
+// period ends (ADR-130, amendment 2026-12-27). The older price takes the event,
+// so it is billed once.
 func ClaimOrder(prices []PlanPrice) {
 	sort.SliceStable(prices, func(i, j int) bool {
 		if a, b := prices[i].specificity(), prices[j].specificity(); a != b {

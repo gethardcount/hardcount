@@ -686,3 +686,50 @@ func TestE2E_PlanPrices_OldContractRefused(t *testing.T) {
 		t.Errorf("PATCH a price's dimension_match: %d %s, want 422: it is the identity", code, raw)
 	}
 }
+
+// TestE2E_PlanPrices_AJoinDuringAFromNowChangeBillsEachEventOnce: a customer's
+// create arrives just before a from_now price change and is served after it.
+// Bob used Acme's plan and left. Acme removes the plan's model a price from
+// the next period and adds a {region: eu} price from now. No active
+// subscription is billed for model a, so the add is allowed, though the two
+// tie. Carol's create, timed before both, starts her while model a is still in
+// force, so she has both prices for the period (ADR-130, amendment
+// 2026-12-27). Her event with both labels is billed once, at the older price;
+// her event with only the region is billed at the new one.
+//
+// latest_from_now_at, which tells the gate that prices changed, is set by the
+// from_now add and not by the next_period removal.
+//
+// Mutations: order equal prices newest first in domain.ClaimOrder, and the
+// tied event bills 2¢ a token; drop the UPDATE of latest_from_now_at in
+// WritePricesLockedTx, or run it for every write, and the column is wrong.
+func TestE2E_PlanPrices_AJoinDuringAFromNowChangeBillsEachEventOnce(t *testing.T) {
+	r := newPPRig(t, "join-during-from-now")
+	tokens := r.meter("tokens")
+	plan, ids := r.plan("pro", perUnit(tokens, "1", map[string]string{"model": "a"}))
+	bob := r.customer("pp-join-bob")
+	r.subscribe(time.Time{}, bob, plan)
+	r.must(time.Time{}, http.MethodDelete, "/v1/customers/"+bob+"/plan", nil, http.StatusOK)
+
+	joinAt := r.now()
+	r.must(time.Time{}, http.MethodDelete, "/v1/plans/"+plan+"/prices/"+ids[0], nil, http.StatusOK)
+	if n := r.count(`SELECT count(*) FROM plans WHERE id = $1 AND latest_from_now_at IS NOT NULL`, plan); n != 0 {
+		t.Error("latest_from_now_at is set after a next_period removal, want none")
+	}
+	addEU := perUnit(tokens, "2", map[string]string{"region": "eu"})
+	addEU["effective"] = "from_now"
+	eu := flowStr(r.must(time.Time{}, http.MethodPost, "/v1/plans/"+plan+"/prices", addEU, http.StatusCreated), "id")
+	if n := r.count(`SELECT count(*) FROM plans p JOIN plan_price_versions v ON v.price_id = $2 AND v.valid_from = p.latest_from_now_at WHERE p.id = $1`, plan, eu); n != 1 {
+		t.Error("latest_from_now_at is not the instant the from_now add takes effect")
+	}
+
+	carol := flowStr(r.must(joinAt, http.MethodPost, "/v1/customers", map[string]any{
+		"external_id": "pp-join-carol", "display_name": "Carol", "email": "carol@example.test", "plan_id": plan,
+	}, http.StatusCreated), "id")
+	sub, p0, p1 := r.activeSub(carol)
+	after := r.now()
+	r.ingest(time.Time{}, "pp-join-carol", "tokens", 100, after, map[string]string{"model": "a", "region": "eu"})
+	r.ingest(time.Time{}, "pp-join-carol", "tokens", 10, after, map[string]string{"region": "eu"})
+	r.run(p1.Add(time.Hour))
+	wantUsage(t, "Carol's first period", r.cycle(sub, p0), map[string]int64{ids[0]: 100, eu: 20})
+}
