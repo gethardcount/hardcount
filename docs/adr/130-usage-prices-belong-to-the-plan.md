@@ -501,7 +501,8 @@ twice.
   pooler. It conflicts only with itself. The key is defined once, in
   `postgres.LockCustomerRulesTx`.
 - **Who takes it, and where.** An item writer takes it right after its
-  subscription row (step 1). A create takes it before its insert. A
+  subscription row (step 1). A create takes it before its insert
+  *(removed 2026-12-27: [amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed))*. A
   customer update and a billing profile write take it first. Each reads what its rule checks after it
   gets the lock.
 - **The order.** It comes before step 2 and everything after: plans, the
@@ -509,12 +510,14 @@ twice.
   payment-method lock. A holder takes no subscription row other than its
   own. No transaction that holds a lock of a later step
   asks for it, except a holder's own second take, which does not wait (a
-  move's plan start; amended 2026-12-17). So it adds no cycle.
+  move's plan start; amended 2026-12-17, gone 2026-12-27). So it adds no
+  cycle.
 - **Teardown** (removed 2026-11-24, section 7). A create waits for it
   holding no row. A customer update and a profile write hold their row
   only for their last statement. *Amended 2026-12-17: these sentences
   were about teardown. A customer create takes the lock holding the
-  customer row it inserted, which no other transaction can see.*
+  customer row it inserted, which no other transaction can see. Since
+  2026-12-27 it does not take the lock.*
 - **Who does not wait.** Bounce and complaint marks, the other single-row
   customer writes, usage ingest and foreign-key checks on the customer row.
 - **The cost.** Quantity changes and removals take it too, because they
@@ -1342,3 +1345,15 @@ the plan of one.
 A plan that an earlier release left in that state needs no change. The dates of
 its older versions are past, and a new customer's prices are read at the instant
 they join, so the latest version of each price is the one in force.
+
+## Amendment 2026-12-27: two checks on a customer joining a plan are removed
+
+A customer joins a plan in a customer create or a move, both through
+`CreateOnPlanTx`.
+
+- **It no longer takes the customer-rules lock** (section 8, step 1a). A move
+  already holds the lock when it gets there, from before it reads the
+  customer's status. A customer create needs none: no other transaction can
+  see the customer it inserted. Every other taker is unchanged, so a move and
+  an archive, or a move and a billing profile write, still run one after the
+  other.

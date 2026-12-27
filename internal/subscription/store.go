@@ -63,10 +63,10 @@ type BillingFailureWrite struct {
 type Store interface {
 	// CreateOnPlanTx puts sub.CustomerID on sub.PlanID on tx, or on the
 	// default plan of tx's mode when sub.PlanID is empty: for a customer
-	// create, and for a move. It takes the customer-rules lock before it
-	// reads the plan; a move already holds it, and this second take does
-	// not wait. The record takes the plan's
-	// name, and its id as its code. found is false, and nothing is written,
+	// create, and for a move. A move's caller holds the customer-rules
+	// lock. A customer create needs none: no other transaction can see the
+	// customer it inserted. The record takes the plan's name, and its id as
+	// its code. found is false, and nothing is written,
 	// when no plan is named and the mode has no default. A named plan this
 	// account does not have in this mode is refused as invalid (plan_id),
 	// and an archived one as invalid state. A record that would start
