@@ -803,10 +803,10 @@ func TestCatchUp_CardEventsOfALostCustomerAreHeld(t *testing.T) {
 }
 
 // A SetupIntent with no hardcount_customer_id whose Stripe customer no
-// Hardcount customer holds is the tenant's own: skipped, as the live handler
-// would after Stripe stopped redelivering. One whose Stripe customer a
-// Hardcount customer holds saves the card on it.
-func TestCatchUp_SetupIntentHardcountDidNotCreateIsSkipped(t *testing.T) {
+// Hardcount customer holds is the tenant's own: acknowledged with no card
+// saved, as a live delivery is. One whose Stripe customer a Hardcount customer
+// holds saves the card on it.
+func TestCatchUp_SetupIntentHardcountDidNotCreate(t *testing.T) {
 	r := newCatchUpRig(t)
 	tenantID := testutil.CreateTestTenant(t, r.db, "catchup-foreign-seti")
 	r.connect(tenantID, true, "sk_live_seti")
@@ -825,14 +825,17 @@ func TestCatchUp_SetupIntentHardcountDidNotCreateIsSkipped(t *testing.T) {
 		fmt.Sprintf(`{"id":"seti_ours","object":"setup_intent","customer":"cus_known","payment_method":"pm_ours","status":"succeeded","created":%d,"metadata":{}}`, created+1))
 
 	acct := onlyAccount(t, r.run(t))
-	if acct.Err != nil || acct.Skipped != 1 || acct.Applied != 1 || len(acct.Unapplied) != 0 {
-		t.Fatalf("report %+v, want the tenant's own SetupIntent skipped and Hardcount's applied", acct)
+	if acct.Err != nil || acct.Applied != 2 || len(acct.Unapplied) != 0 {
+		t.Fatalf("report %+v, want both SetupIntents taken", acct)
 	}
-	if r.recorded(t, tenantID, "evt_theirs") {
-		t.Fatal("the skipped SetupIntent was recorded")
+	if !r.recorded(t, tenantID, "evt_theirs") {
+		t.Error("the tenant's own SetupIntent was not recorded")
 	}
 	if n := r.count(t, `SELECT count(*) FROM payment_methods WHERE tenant_id = $1 AND customer_id = $2 AND stripe_payment_method_id = 'pm_ours'`, tenantID, cust.ID); n != 1 {
-		t.Fatalf("%d payment methods pm_ours on the known customer, want 1", n)
+		t.Errorf("%d payment methods pm_ours on the known customer, want 1", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM payment_methods WHERE tenant_id = $1`, tenantID); n != 1 {
+		t.Errorf("%d payment methods, want only pm_ours", n)
 	}
 }
 

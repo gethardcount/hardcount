@@ -12,7 +12,7 @@ user, undercutting a feature the README sells.
 
 ## Summary
 
-Each person on a team has their own sign-in, so people do not share one password and audit rows name the real person. There is no role-based access control: every member has full access, and the recorded role is not enforced. Since the amendment of 2026-12-28 a person is added on the server, with `hardcount password-link --add EMAIL`, which prints a link that lets them choose a password; the emailed invites this record first decided are gone. Only a signed-in dashboard user can remove a member, because an API key has no person to attribute the act to. Removing a member ends their sessions in that workspace, and nobody can remove themselves, so one member always stays, even when two removals run at once (amendments 2026-11-10 and 2026-11-17). An address signs in to one workspace on a server, so adding a member of another workspace is refused (amendment 2026-11-17). Status: active, amending [ADR-011](011-email-password-auth-and-clean-api-keys.md); roles, MFA and SSO are not built.
+Each person on a team has their own sign-in, so people do not share one password and audit rows name the real person. There is no role-based access control: every member has full access, and the recorded role is not enforced. Since the amendment of 2026-12-28 a person is added on the server, with `hardcount password-link --add EMAIL`, which prints a link that lets them choose a password; the emailed invites this record first decided are gone. Only a signed-in dashboard user can remove a member, because an API key has no person to attribute the act to. Removing a member ends their sessions in that workspace, and nobody can remove themselves. Two members who remove each other at the same instant can leave a workspace with none; the same command adds one back (amendment 2026-12-28). An address signs in to one workspace on a server, so adding a member of another workspace is refused (amendment 2026-11-17). Status: active, amending [ADR-011](011-email-password-auth-and-clean-api-keys.md); roles, MFA and SSO are not built.
 
 ## Decision
 
@@ -181,6 +181,6 @@ The emailed invite is removed: sending, revoking, previewing and accepting one, 
 - Someone who is a member already is not changed: the command only prints a link.
 - A member of another workspace is refused. With several workspaces on the server, the command asks for `--workspace ID`.
 
-Two removals in one workspace still run one after the other, on the advisory lock. The `FOR KEY SHARE` lock on the caller's membership is gone: it ordered a removal against that member's invites.
+A removal takes no lock before its checks. The `FOR KEY SHARE` lock on the caller's membership ordered a removal against that member's invites. The advisory lock ordered two removals in one workspace, for two members who remove each other at the same instant. Without it, both can succeed and leave the workspace with no member. No one can then sign in to it, and `hardcount password-link --add EMAIL` adds a person back.
 
 The `member_invitations` table and its rows stay, and nothing writes them. The audit log reads an old invite's address from there.

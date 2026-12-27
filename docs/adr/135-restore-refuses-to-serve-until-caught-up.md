@@ -1,7 +1,7 @@
 # ADR-135: A restored database does not serve until it has caught up with Stripe
 
 **Date:** 2026-11-09
-**Status:** Accepted
+**Status:** Accepted ([amended 2026-12-28](#amendment-2026-12-28-a-saved-card-of-an-unknown-customer-is-acknowledged))
 
 ## Summary
 
@@ -82,3 +82,7 @@ Stripe documents the recovery for missed events: "If your webhook endpoint was t
 - [ADR-134](134-refunds-made-in-stripe-are-recorded.md): the refund handler the catch-up feeds.
 - [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md): asking Stripe about a charge whose result is unknown.
 - [Restore Hardcount](../ops/restore.md).
+
+## Amendment 2026-12-28: a saved card of an unknown customer is acknowledged
+
+This replaces item 4 of the list of what the catch-up does. The live handler no longer asks Stripe to send a `setup_intent.succeeded` again when no Hardcount customer holds its Stripe customer. Hardcount stores a customer's Stripe ID before it makes a page that saves a card, so there is no link still being written. The handler acknowledges the event and saves no card. The catch-up has no rule of its own for it now: it gives the event to the handler and counts it as applied.

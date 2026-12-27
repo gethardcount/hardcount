@@ -27,6 +27,7 @@ original text.
 ### Changed
 
 - **Emailed team invites are gone; a person is added on the server.** An invite nobody has accepted stops working: add them with `hardcount password-link --add`. The four invite routes answer `404`, and `can_send_invites` is gone from `GET /v1/whoami` ([upgrade notes](docs/upgrades.md#a-person-is-added-on-the-server-not-by-an-emailed-invite)). ([#2248](https://github.com/gethardcount/hardcount/pull/2248))
+- **Two members who remove each other at the same instant can leave a workspace with no member.** Add one back with `hardcount password-link --add`. You still cannot remove yourself. ([#2249](https://github.com/gethardcount/hardcount/pull/2249))
 - **Home no longer has the Paid chart.** The Paid figure and the other three stay. `GET /v1/analytics/revenue-chart` answers `404`. ([#2248](https://github.com/gethardcount/hardcount/pull/2248))
 - **Pausing a background job with `leader_pause` now stops new work within about 3 seconds,** or about 10 when the database is slow. It was at once. Emails and webhooks already claimed can still go out, so wait that long before you rely on the pause ([runbook](docs/ops/runbook/background-job-stuck.md#pause-a-role-on-purpose)). ([#2242](https://github.com/gethardcount/hardcount/pull/2242))
 - **`credit.balance_low` can, rarely, be sent twice for one fall in credit.** It happens only when a server freezes for over 10 seconds and then wakes beside another. Make your webhook handler safe to run twice. ([#2242](https://github.com/gethardcount/hardcount/pull/2242))
@@ -95,6 +96,8 @@ original text.
 
 ### Fixed
 
+- **A card saved for another product on the same Stripe account no longer fails its webhook.** `setup_intent.succeeded` for a Stripe customer Hardcount does not know answered `500`, so Stripe sent it again for days. It is now acknowledged, and no card is saved. ([#2249](https://github.com/gethardcount/hardcount/pull/2249))
+- **The audit log says "Resent" for a webhook event or delivery sent again,** to match the **Resend** button. ([#2249](https://github.com/gethardcount/hardcount/pull/2249))
 - **A database address the driver cannot read is refused, and the error names the setting only.** This covers `DATABASE_URL` and `APP_DATABASE_URL`. An `@` in the database name must now be written `%40` ([upgrade notes](docs/upgrades.md#an--in-the-database-name)). The restore drill's log line names the host, port and database. ([#2247](https://github.com/gethardcount/hardcount/pull/2247))
 - **A backlog of emails or webhooks now goes out in small batches.** A server could take the whole queue at once, so a crash or a slow mail server delayed all of it by about six minutes. A large backlog of emails can now take longer to clear: Hardcount sends [20 to 30 a minute](docs/ops/email-setup.md). ([#2243](https://github.com/gethardcount/hardcount/pull/2243))
 - **A newer `quickstart.sh` no longer says it starts the new version while the old one keeps running.** It names the version your `.env` runs, and where the upgrade steps are: [Upgrade a quick start](docs/upgrades.md#upgrade-a-quick-start). ([#2244](https://github.com/gethardcount/hardcount/pull/2244))

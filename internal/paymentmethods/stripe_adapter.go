@@ -198,15 +198,9 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 		},
 		SuccessURL: stripe.String(successURL),
 		CancelURL:  stripe.String(cancelURL),
-		// Propagate metadata to BOTH the Checkout Session AND the
-		// underlying SetupIntent. The setup_intent.succeeded webhook
-		// reads hardcount_customer_id off the SetupIntent's metadata —
-		// without SetupIntentData here, that field is empty and the
-		// PM attach silently skips (handler logs "missing
-		// hardcount_customer_id" and returns nil, leaving the customer
-		// with a card on Stripe's side but no payment_methods row
-		// locally — the exact symptom that surfaced 2026-05-26).
-		// Stripe does not auto-copy Session metadata to SetupIntent.
+		// The metadata goes on the SetupIntent too, because Stripe does not
+		// copy it from the session. The setup_intent.succeeded handler makes
+		// the card the default only when it finds hardcount_customer_id there.
 		SetupIntentData: &stripe.CheckoutSessionCreateSetupIntentDataParams{Metadata: metadata},
 		Metadata:        metadata,
 	})

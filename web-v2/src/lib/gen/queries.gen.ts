@@ -9549,9 +9549,8 @@ export const getRemoveMemberUrl = (userID: string,) => {
  * touched. These steps and the audit row commit together; if one
  * fails the route answers `500` and nothing changes.
  *
- * You cannot remove yourself (another member must do it), so an
- * account always keeps at least one member. The user's sign-in
- * account itself is kept.
+ * You cannot remove yourself; another member must do it. The user's
+ * sign-in account itself is kept.
  * @summary Remove a member from the account
  */
 export const removeMember = async (userID: string, options?: RequestInit): Promise<void> => {

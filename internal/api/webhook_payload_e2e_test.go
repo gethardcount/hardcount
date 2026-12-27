@@ -397,6 +397,17 @@ func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 		t.Errorf("payment_method.attached stripe_payment_method_id = %v, want pm_flow_new", att.Data["stripe_payment_method_id"])
 	}
 
+	// A card saved for another product on the same Stripe account: Hardcount
+	// does not know the customer. The event is answered 200 and queues nothing.
+	// A 500 would make Stripe send it again for days.
+	deliver(stripeEvent("evt_wp_seti_foreign", "setup_intent.succeeded", map[string]any{
+		"id": "seti_wp_foreign", "object": "setup_intent", "status": "succeeded", "payment_method": "pm_other_product",
+		"customer": "cus_other_product", "metadata": map[string]any{},
+	}), "setup_intent.succeeded of another product")
+	if got := events.next("another product's card"); len(got) != 0 {
+		t.Errorf("another product's card queued %v, want nothing", got)
+	}
+
 	// The operator removes the card; then Stripe's events for it arrive late.
 	// The card stays removed and is not in the API's list, so no
 	// payment_method.* event names it.

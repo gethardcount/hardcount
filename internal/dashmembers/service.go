@@ -44,7 +44,7 @@ func (s *Service) List(ctx context.Context, tenantID string) ([]Member, error) {
 // changes. The user's sessions in other workspaces are not touched.
 //
 // The store refuses a caller who removes themselves or is not a member
-// (PostgresStore.RemoveMember), so a workspace always keeps one.
+// (PostgresStore.RemoveMember).
 func (s *Service) RemoveMember(ctx context.Context, tenantID, actorUserID, targetUserID string) error {
 	if targetUserID == "" {
 		return errs.Required("user_id")

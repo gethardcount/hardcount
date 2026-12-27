@@ -272,13 +272,10 @@ func TestWebhookHandler_ThinEventRefused(t *testing.T) {
 	}
 }
 
-// TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches — the end-to-end
-// regression for the hosted "update payment" / operator add-card Checkout
-// bug: a setup_intent.succeeded created by Stripe Checkout carries NO metadata
-// on the SetupIntent (Checkout doesn't copy session metadata), so it has no
-// hardcount_tenant_id. It must NOT be dropped at the HTTP gate the way a foreign
-// payment_intent is — it reaches HandleWebhook, which resolves the customer
-// from the SetupIntent's `customer` field and attaches the PM.
+// TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches: a SetupIntent made
+// outside Hardcount has no hardcount_tenant_id. The endpoint still processes
+// it, unlike a payment_intent without it, and its card is saved on the
+// Hardcount customer that holds its Stripe customer.
 func TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches(t *testing.T) {
 	stripeAdapter := NewStripe(nil, newMockInvoiceUpdaterH(), newMockWebhookStoreHandler(), nil)
 	attacher := &recordingAttacher{}
@@ -303,7 +300,7 @@ func TestWebhookHandler_SetupIntentEmptyMetadata_StillAttaches(t *testing.T) {
 				"object":         "setup_intent",
 				"payment_method": "pm_stripe_77",
 				"customer":       "cus_stripe_99",
-				"metadata":       map[string]string{}, // Checkout left this empty
+				"metadata":       map[string]string{},
 			},
 		},
 	}
