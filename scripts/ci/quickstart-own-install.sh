@@ -110,6 +110,7 @@ done
 qs ""
 check "fresh start succeeds" test "$status" -eq 0
 check "fresh start writes NGINX_HTTP_PORT=127.0.0.1:8080" grep -qx 'NGINX_HTTP_PORT=127.0.0.1:8080' "$dir/.env"
+check "fresh start writes the dashboard's address" grep -qx 'DASHBOARD_BASE_URL=http://localhost:8080' "$dir/.env"
 check "fresh start prints the dashboard at port 8080" said "http://localhost:8080"
 check "fresh start names its project on every Compose call" every_call_names hardcount-quickstart
 own=$(sed -n 's/^HARDCOUNT_VERSION="\(.*\)"$/\1/p' "$dir/quickstart.sh")

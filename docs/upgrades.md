@@ -27,7 +27,7 @@ only way back.
 
 A quick start keeps running the version its `.env` names. A newer
 `quickstart.sh` says so and does not change the `.env`. The steps below take no
-backup, because a quick start holds trial data. After step 4 there is no way
+backup, because a quick start holds trial data. After step 5 there is no way
 back to the old version except to delete the install and start again.
 
 1. In `deploy/compose`, stop it: `./quickstart.sh stop`. You see "Stopped.
@@ -36,14 +36,22 @@ back to the old version except to delete the install and start again.
    `git fetch --tags && git checkout v0.X.Y`
 3. In `deploy/compose/.env`, change the version at the end of two lines. If
    you started with `./quickstart.sh --build`, the file does not have them:
-   skip this step, and run `./quickstart.sh --build` in step 4.
+   skip this step, and run `./quickstart.sh --build` in step 5.
 
    ```bash
    HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:v0.X.Y
    HARDCOUNT_DASHBOARD_IMAGE=ghcr.io/gethardcount/hardcount-dashboard:v0.X.Y
    ```
 
-4. Start it: `./quickstart.sh`. You see "Starting Hardcount v0.X.Y from the
+4. If `deploy/compose/.env` has no `DASHBOARD_BASE_URL`, add this line, with
+   your port if it is not 8080. Without it, you cannot
+   [add a person or reset a password](ops/email-setup.md#reset-a-password-without-email).
+
+   ```bash
+   DASHBOARD_BASE_URL=http://localhost:8080
+   ```
+
+5. Start it: `./quickstart.sh`. You see "Starting Hardcount v0.X.Y from the
    published images." The upgrade of the database runs as it starts, and
    your login, keys and data stay the same.
 

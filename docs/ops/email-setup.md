@@ -60,7 +60,7 @@ Use a `SMTP_FROM` address on that domain. Every email Hardcount sends carries a 
 
 ## Reset a password without email
 
-If someone forgot their password and no reset email can reach them, make the link yourself. `DASHBOARD_BASE_URL` must be set (on one VM, in `.env`), and the database must be running. Hardcount itself and email are not needed.
+If someone forgot their password and no reset email can reach them, make the link yourself. `DASHBOARD_BASE_URL` must be set, and the database must be running. On one VM, set it in `.env`. A new quick start has it already; one from v0.15.0 or earlier [needs the upgrade and one line](../upgrades.md#upgrade-a-quick-start). Hardcount itself and email are not needed.
 
 On one VM, in the folder with your Compose files:
 
