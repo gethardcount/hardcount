@@ -81,6 +81,7 @@ Hardcount no longer reads these. One still set does nothing, so check your
 | `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_PORT`, `DB_SSLMODE` | `DATABASE_URL`, as `postgres://USER:PASSWORD@HOST:5432/NAME?sslmode=require`. Percent-encode special characters in the password, such as `@` as `%40`. Without `DATABASE_URL`, start-up stops. **If you set both,** Hardcount ignored `DATABASE_URL` until now: check that it names the same database before you start this release, or it runs on, and may migrate, another one. |
 | `DB_MAX_IDLE_CONNS`, `DB_CONN_MAX_LIFETIME_MIN`, `DB_CONN_MAX_IDLE_TIME_SEC` | Fixed: 5 idle connections, replaced after 5 minutes (it was 30), closed after 2 minutes idle. |
 | `DB_PING_TIMEOUT_SEC`, `DB_QUERY_TIMEOUT_MS` | The first is fixed at 5 seconds. The second limited one lookup; a request's own time limit covers it. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`, and any other `OTEL_*` | Nothing: Hardcount sends no traces. Your collector gets no more spans from it, so move any alert or dashboard that reads them. For request counts and times use `/metrics` ([monitoring](ops/runbook/monitoring.md)). For one request, search the logs for the ID in its `Hardcount-Request-Id` header. |
 
 `DB_MAX_OPEN_CONNS` below 1 now stops start-up. It logged a warning, and 0
 meant no limit.

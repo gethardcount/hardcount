@@ -95,11 +95,6 @@ How often background billing runs is not a setting: every hour, or every 5 minut
 |---|---|---|
 | `LOG_LEVEL` | `debug`, `info`, `warn` (or `warning`) or `error`. Logs are JSON on standard output. | `info`. Any other value stops start-up. |
 | `METRICS_TOKEN` | The bearer token a scraper must send to read `/metrics`. | Unset: `/metrics` is open, except in production, where it answers 401 and start-up logs a warning. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Your OpenTelemetry collector's OTLP/HTTP address, such as `http://otel-collector:4318`. Setting it turns tracing on. | Unset: no traces are sent. |
-| `OTEL_SERVICE_NAME` | The service name on every trace. | `hardcount` |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Which traces to keep, with the standard OpenTelemetry values. To keep 1 in 10: `parentbased_traceidratio` and `0.1`. | `parentbased_always_on`: every trace. |
-
-The OpenTelemetry library reads these itself, and also its other standard `OTEL_*` settings, such as `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_RESOURCE_ATTRIBUTES`.
 
 ## First account
 
@@ -130,7 +125,7 @@ These are read by Docker Compose from [`deploy/compose/.env`](../deploy/compose/
 
 How Compose differs from running the binary:
 
-- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, use the [override file](#your-own-changes-the-override-file).
+- **Compose passes only the names `docker-compose.yml` lists.** A name it does not list does nothing in `.env`. To pass another name, list it under `hardcount-api`, in `environment`, in the [override file](#your-own-changes-the-override-file).
 - **Some values are fixed.** `PORT` is `8080`, `RUN_MIGRATIONS_ON_BOOT` is `true`, and `DATABASE_URL` and `APP_DATABASE_URL` point at the in-stack Postgres. A `DATABASE_URL` in `.env` is ignored.
 - **Some defaults differ.** `APP_ENV` is `production`, `REDIS_URL` is `redis://redis:6379`, `TRUST_PROXY` is `172.16.0.0/12,192.168.0.0/16`, and `SMTP_FROM` is `billing@example.com`. `quickstart.sh` sets `APP_ENV=local`.
 - **A name set in the shell wins over `.env`.** A value exported in the shell, or given on the command line as in `NGINX_HTTP_PORT=8080 docker compose up -d`, replaces the `.env` line. `quickstart.sh` runs Compose without these names and without any `COMPOSE_` setting from your shell, so it uses its `.env` only.
@@ -139,18 +134,18 @@ How Compose differs from running the binary:
 
 Put your changes to the stack in `deploy/compose/docker-compose.override.yml`, never in `docker-compose.yml`. Compose reads the override file by itself and merges it into `docker-compose.yml`, and git leaves it alone. A release can change `docker-compose.yml`. Then `git checkout` of that release refuses to run over your edits, and the [upgrade](upgrades.md#upgrade-on-one-vm) stops.
 
-For example, to pass `OTEL_EXPORTER_OTLP_HEADERS` from `.env` (`docker-compose.yml` does not list it):
+For example, to reach the database from this machine with `psql`:
 
 ```yaml
 services:
-  hardcount-api:
-    environment:
-      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
 ```
 
 Then run `docker compose config` in `deploy/compose`.
 
-**You see:** the setting under `hardcount-api`, in its `environment`. Run `docker compose up -d` to start the API with it.
+**You see:** the port under `postgres`, in its `ports`. Run `docker compose up -d` to restart the database with it.
 
 ## Development and tests only
 

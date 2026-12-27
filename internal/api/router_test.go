@@ -15,10 +15,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	mw "github.com/gethardcount/hardcount/internal/api/middleware"
 	"github.com/gethardcount/hardcount/internal/auth"
@@ -294,11 +290,8 @@ func TestRouter_UnknownRouteAndWrongMethodAnswerTheEnvelope(t *testing.T) {
 }
 
 // edgeRouter mounts the production request edge (useRequestEdge) on a chi
-// router with one public token route. Spans go to the returned recorder, and
-// the route records the client address it sees.
-func edgeRouter(t *testing.T, trustProxy string) (http.Handler, *tracetest.SpanRecorder, *string) {
-	t.Helper()
-	rec := recordSpans(t)
+// router with one route, which records the client address it sees.
+func edgeRouter(trustProxy string) (http.Handler, *string) {
 	var seenIP string
 	r := chi.NewRouter()
 	route := func(req *http.Request) request.Route {
@@ -309,25 +302,7 @@ func edgeRouter(t *testing.T, trustProxy string) (http.Handler, *tracetest.SpanR
 		seenIP = request.Of(req.Context()).ClientIP()
 		w.WriteHeader(http.StatusOK)
 	})
-	return r, rec, &seenIP
-}
-
-// recordSpans sends every span to the returned recorder until the test ends.
-func recordSpans(t *testing.T) *tracetest.SpanRecorder {
-	t.Helper()
-	rec := tracetest.NewSpanRecorder()
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
-	t.Cleanup(func() { otel.SetTracerProvider(prev) })
-	return rec
-}
-
-func spanAttrs(s sdktrace.ReadOnlySpan) map[attribute.Key]string {
-	m := map[attribute.Key]string{}
-	for _, kv := range s.Attributes() {
-		m[kv.Key] = kv.Value.String()
-	}
-	return m
+	return r, &seenIP
 }
 
 // The client address reads X-Forwarded-For only from a proxy TRUST_PROXY
@@ -350,7 +325,7 @@ func TestRequestEdge_ClientIPReadsForwardingOnlyFromATrustedProxy(t *testing.T) 
 		{"TRUST_PROXY=none: the TCP peer", "none", "203.0.113.9:5555", []string{"198.51.100.7"}, "", "203.0.113.9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, _, seenIP := edgeRouter(t, tc.trustProxy)
+			h, seenIP := edgeRouter(tc.trustProxy)
 			req := httptest.NewRequest(http.MethodGet, "/v1/public/invoices/"+fakeLinkToken, nil)
 			req.RemoteAddr = tc.remoteAddr
 			for _, v := range tc.xff {
@@ -364,79 +339,6 @@ func TestRequestEdge_ClientIPReadsForwardingOnlyFromATrustedProxy(t *testing.T) 
 				t.Fatalf("client IP = %q, want %q", *seenIP, tc.want)
 			}
 		})
-	}
-}
-
-// A routed request's span is named by its route and carries the trusted
-// client address, and no attribute holds the link token.
-func TestRequestEdge_SpanCarriesRouteAndTrustedIP_NotToken(t *testing.T) {
-	h, rec, _ := edgeRouter(t, "10.0.0.0/8")
-	req := httptest.NewRequest(http.MethodGet, "/v1/public/invoices/"+fakeLinkToken, nil)
-	req.RemoteAddr = "10.0.0.2:443"
-	req.Header.Set("X-Forwarded-For", "203.0.113.66, 198.51.100.7")
-	h.ServeHTTP(httptest.NewRecorder(), req)
-
-	spans := rec.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("got %d spans, want 1", len(spans))
-	}
-	if got, want := spans[0].Name(), "GET /v1/public/invoices/{token}"; got != want {
-		t.Errorf("span name = %q, want %q", got, want)
-	}
-	attrs := spanAttrs(spans[0])
-	for k, want := range map[attribute.Key]string{
-		"http.route":     "/v1/public/invoices/{token}",
-		"url.path":       "/v1/public/invoices/{token}",
-		"client.address": "198.51.100.7",
-	} {
-		if attrs[k] != want {
-			t.Errorf("%s = %q, want %q", k, attrs[k], want)
-		}
-	}
-	for k, v := range attrs {
-		if strings.Contains(v, fakeLinkToken) {
-			t.Errorf("attribute %s carries the path token: %q", k, v)
-		}
-	}
-}
-
-// A CORS preflight is answered before any route runs: on the production
-// router, its span on every link-token address keeps only the path's first
-// segment, carries the TCP peer as its client, and holds no token.
-func TestRequestEdge_PreflightSpanKeepsTheFirstSegment(t *testing.T) {
-	srv := newTestServer()
-	for _, path := range []string{
-		"/v1/public/invoices/" + fakeLinkToken + "/pdf",
-		"/v1/public/cost-dashboard/" + fakeLinkToken,
-		"/v1/auth/invite/" + fakeLinkToken,
-	} {
-		rec := recordSpans(t)
-		req := httptest.NewRequest(http.MethodOptions, path, nil)
-		req.RemoteAddr = "203.0.113.9:5555"
-		req.Header.Set("X-Forwarded-For", "198.51.100.7")
-		req.Header.Set("Origin", "http://localhost:5173")
-		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
-		srv.ServeHTTP(httptest.NewRecorder(), req)
-
-		spans := rec.Ended()
-		if len(spans) != 1 {
-			t.Fatalf("%s: got %d spans, want 1", path, len(spans))
-		}
-		attrs := spanAttrs(spans[0])
-		if got := attrs["url.path"]; got != "/v1/…" {
-			t.Errorf("%s: url.path = %q, want /v1/…", path, got)
-		}
-		if got := attrs["client.address"]; got != "203.0.113.9" {
-			t.Errorf("%s: client.address = %q, want the TCP peer; no proxy is trusted", path, got)
-		}
-		if strings.Contains(spans[0].Name(), fakeLinkToken) {
-			t.Errorf("%s: span name carries the path token: %q", path, spans[0].Name())
-		}
-		for k, v := range attrs {
-			if strings.Contains(v, fakeLinkToken) {
-				t.Errorf("%s: attribute %s holds the link token: %q", path, k, v)
-			}
-		}
 	}
 }
 

@@ -512,24 +512,15 @@ func (s *PostgresStore) TransitionStatusTx(ctx context.Context, tx *sql.Tx, tena
 		issuedAt = &now
 	}
 
-	// Issuing records that a tax reversal is owed, in this statement:
-	// a note with an amount owes Stripe a reversal from the moment it is
-	// issued when Stripe Tax calculated or recorded its invoice (a
-	// calculation id, or a transaction id), with or without tax on it. A
-	// transaction with no tax still records the sale in Stripe's tax reports,
-	// and Stripe reverses it like any other (checked in test mode,
-	// 2026-11-10). The provider alone is not the test: an invoice of a tenant
-	// on Stripe Tax carries tax_provider 'stripe_tax' also when Stripe was
-	// never asked (an exempt or reverse-charge customer, no taxable lines, a
-	// credit-only invoice), and such an invoice never gets a transaction, so
-	// a marker on its note would never clear. The reversal itself is a Stripe
-	// call made after the commit; with the marker written only when that call
-	// failed, a stop between the commit and the call (or a failed marker
-	// write) left an issued note that nothing listed. The marker is cleared
-	// by the write that stores the reversal (SetTaxTransaction). It is set
-	// even when the invoice's own tax transaction has not been recorded yet:
-	// the sweep lists the note once it has. It is never set when reverseTax
-	// is false: a lost dispute's note reverses no tax (RevokeForLostDisputeTx).
+	// tax_reversal_pending: does this note still owe Stripe a tax reversal?
+	// Issuing sets it in the same statement, so a stop before the Stripe call
+	// leaves a note the sweep finds. SetTaxTransaction clears it. It is owed
+	// when Stripe Tax calculated or recorded the invoice, even at zero tax:
+	// Stripe reports the sale either way. The provider alone is not enough:
+	// Stripe may never have been asked (an exempt customer), and the mark
+	// would never clear. The invoice's tax transaction may not be recorded
+	// yet; the sweep waits for it. A lost dispute's note reverses no tax
+	// (reverseTax false).
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET status=$1, issued_at=COALESCE($2, issued_at), updated_at=$3,

@@ -22,18 +22,16 @@ Every request passes the root chain, then its group's chain, then its handler. I
 
 **The root chain**, in order:
 
-1. **Trace span** (`mw.Tracing`) starts the request's span.
-2. **Request id** (`mw.RequestID`) is minted by the server, never taken from the client. The access log line and the request's audit rows carry it.
-3. **Client address** (`mw.TrustedClientIP`) reads `X-Forwarded-For` only from a proxy listed in `TRUST_PROXY`; otherwise it is the TCP peer.
-4. **The record** (`request.Begin`), [below](#the-record). It sits below the client address, which it takes once; every later step reads it.
-5. **Span correction** (`mw.TraceRequestAttrs`) names the span by the route and keeps a link token (the secret in a public page's link, such as a hosted invoice's) out of `url.path`.
-6. **Metrics** come above the Recoverer, so a recovered panic is still counted as its 500, and above CORS, so a preflight is counted.
-7. **The access log** sits there for the same reason.
-8. **Recoverer** answers a panic with the JSON 500 and logs its stack.
-9. **CORS** answers a preflight itself.
-10. **Body cap** (`limitRequestBody`): 1 MB, or the LiteLLM adapter's larger cap.
-11. **Security headers.**
-12. **Audit detector** (`mw.AuditCoverage`) only observes: it reports a mutating 2xx that wrote no audit row and is not declared exempt.
+1. **Request id** (`mw.RequestID`) is minted by the server, never taken from the client. The access log line and the request's audit rows carry it.
+2. **Client address** (`mw.TrustedClientIP`) reads `X-Forwarded-For` only from a proxy listed in `TRUST_PROXY`; otherwise it is the TCP peer.
+3. **The record** (`request.Begin`), [below](#the-record). It sits below the client address, which it takes once; every later step reads it.
+4. **Metrics** come above the Recoverer, so a recovered panic is still counted as its 500, and above CORS, so a preflight is counted.
+5. **The access log** sits there for the same reason.
+6. **Recoverer** answers a panic with the JSON 500 and logs its stack.
+7. **CORS** answers a preflight itself.
+8. **Body cap** (`limitRequestBody`): 1 MB, or the LiteLLM adapter's larger cap.
+9. **Security headers.**
+10. **Audit detector** (`mw.AuditCoverage`) only observes: it reports a mutating 2xx that wrote no audit row and is not declared exempt.
 
 **The groups.** chi then routes the request into one group, which adds its own steps. Each group ends with **the request's time** (`bindRequestTime`). It binds the instant the request runs on: one read of the server's clock. Money work reads that instant from the context; a key's expiry, a session and an audit row's `created_at` record when something happened in the world and read the machine's clock.
 

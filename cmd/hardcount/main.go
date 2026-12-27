@@ -105,15 +105,7 @@ func serve() {
 		os.Exit(1)
 	}
 
-	// OpenTelemetry tracing is a no-op unless OTEL_EXPORTER_OTLP_ENDPOINT
-	// is set.
 	root := context.Background() //nolint:forbidigo // ctx-root: the process
-	tracingShutdown, err := telemetry.Init(root)
-	if err != nil {
-		slog.Error("init tracing", "error", err)
-		os.Exit(1)
-	}
-	defer func() { _ = tracingShutdown(root) }()
 
 	slog.Info("hardcount starting", "env", cfg.Env, "port", cfg.Port)
 
