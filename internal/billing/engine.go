@@ -12,10 +12,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
-
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
@@ -24,7 +20,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
-	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 	"github.com/gethardcount/hardcount/internal/subscription"
 )
@@ -729,24 +724,13 @@ func (e SubBillError) Unwrap() error { return e.Err }
 // (ADR-120). Without the wait, one call would close every period still
 // inside its grace, and the usage still arriving would miss its invoice.
 func (e *Engine) RunCycleForTenant(ctx context.Context, tenantID string, batchSize int) (int, []SubBillError) {
-	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.RunCycleForTenant",
-		trace.WithAttributes(
-			attribute.String("tenant_id", tenantID),
-			attribute.Int("batch_size", batchSize),
-		),
-	)
-	defer span.End()
-
 	// Anchor the whole run at one instant so a sub billed early can't re-qualify
 	// under a later "now" within the same call.
 	dueBy := e.clock.Now(ctx).Add(-e.invoiceGrace)
 	fetch := func(ctx context.Context, exclude []string, limit int) ([]domain.Subscription, error) {
 		return e.subs.GetDueBillingForTenant(ctx, tenantID, dueBy, exclude, limit)
 	}
-	generated, failures := e.drainDue(ctx, batchSize, fetch, rowBudget, "run", "manual")
-
-	span.SetAttributes(attribute.Int("generated", generated))
-	return generated, failures
+	return e.drainDue(ctx, batchSize, fetch, rowBudget, "run", "manual")
 }
 
 // RunCycle is the scheduler's billing run: it bills every sub that is due,
@@ -765,11 +749,6 @@ func (e *Engine) RunCycle(ctx context.Context, batchSize int) (int, []error) {
 
 // runCycle is RunCycle with each period's close limited to limit.
 func (e *Engine) runCycle(ctx context.Context, batchSize int, limit time.Duration) (int, []error) {
-	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.RunCycle",
-		trace.WithAttributes(attribute.Int("batch_size", batchSize)),
-	)
-	defer span.End()
-
 	// Read now once for the whole run, as RunCycleForTenant does, and give it
 	// to every due query: a sub that falls due a few minutes into a long
 	// drain waits for the next tick instead of extending this one.
@@ -779,10 +758,6 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, limit time.Duratio
 	}
 	generated, failures := e.drainDue(ctx, batchSize, fetch, limit, "run", "scheduled")
 
-	span.SetAttributes(attribute.Int("generated", generated))
-	if len(failures) > 0 {
-		span.SetStatus(codes.Error, "subscriptions failed to bill")
-	}
 	if generated > 0 || len(failures) > 0 {
 		slog.Info("billing cycle complete", "generated", generated, "errors", len(failures))
 	}
@@ -999,28 +974,18 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 	return e.rateCloseUsage(ctx, sub, rd, meters, currency, suffix, logPrefix, unpriced)
 }
 
-// billOnePeriod generates an invoice for ONE billing period of a
-// subscription, advancing its period by one cycle. billSubscription
-// loops it until the sub catches up to the instant its caller bound
-// (ADR-028).
+// billOnePeriod closes one billing period of sub: it writes the period's
+// invoice and moves the subscription to its next period. billSubscription
+// calls it again until no ended period is left (ADR-028).
 //
-// Returns (true, nil) if an invoice was created, (false, nil) if
-// skipped (e.g. status not active). The bool here means "invoice
-// generated", not "period advanced": billNextPeriod reads the subscription
-// again to see whether the period moved.
+// It returns true when it wrote an invoice. False with no error does not say
+// whether the period moved, so billNextPeriod reads the subscription again
+// to see.
 func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bool, error) {
 	live, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
-	ctx, span := telemetry.Tracer("billing").Start(ctx, "billing.BillSubscription",
-		trace.WithAttributes(
-			attribute.String("subscription_id", sub.ID),
-			attribute.String("tenant_id", sub.TenantID),
-			attribute.String("customer_id", sub.CustomerID),
-		),
-	)
-	defer span.End()
 
 	// Guard: only bill active subscriptions.
 	if sub.Status != domain.SubscriptionActive {
@@ -1215,11 +1180,6 @@ func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, a
 	if err != nil {
 		return nil, err
 	}
-	// The span keeps the method's old name, so traces and alerts that match
-	// it still do.
-	ctx, span := startFinalOnCancelSpan(ctx, "billing.PlanCancelBill", sub)
-	defer span.End()
-
 	canceled := sub
 	canceled.CanceledAt = &at
 	unpriced := unpricedUsage{}
@@ -1234,17 +1194,6 @@ func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, a
 		}
 		return inv, func() { unpriced.record(live) }, nil
 	}, nil
-}
-
-// startFinalOnCancelSpan starts the trace span for pricing a cancel's final
-// invoice (PriceCancelBill).
-func startFinalOnCancelSpan(ctx context.Context, name string, sub domain.Subscription) (context.Context, trace.Span) {
-	return telemetry.Tracer("billing").Start(ctx, name,
-		trace.WithAttributes(
-			attribute.String("subscription_id", sub.ID),
-			attribute.String("tenant_id", sub.TenantID),
-		),
-	)
 }
 
 // planEndedSuffix ends each usage line of a final invoice, which a plan's end

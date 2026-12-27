@@ -1,3 +1,6 @@
+// Package telemetry holds ContextHandler, which adds the request and tenant
+// IDs to log records, and RegisterCounterVec, which registers a Prometheus
+// counter.
 package telemetry
 
 import (
@@ -14,10 +17,9 @@ import (
 // in Context (InfoContext, ErrorContext and so on) for these attributes to
 // appear. A bare slog.Error("msg") has no ctx to read from.
 //
-// This is the one place logs are enriched, so handlers and services do not
-// have to stamp request_id at every call site. A design partner who hits a
-// bug can report the request_id from the Hardcount-Request-Id response
-// header. One grep over the structured JSON logs then shows the full trace.
+// It is the one place that adds them, so no call site does. An operator can
+// search the logs for the id in a Hardcount-Request-Id response header and
+// see every line of that request.
 type ContextHandler struct {
 	slog.Handler
 }

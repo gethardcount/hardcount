@@ -335,7 +335,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // useRequestEdge mounts the first steps of the root chain, begin among them
 // (docs/architecture.md#the-path-of-a-request).
 func useRequestEdge(r chi.Router, trustProxy string, trustedProxies []*net.IPNet, begin func(http.Handler) http.Handler) {
-	r.Use(mw.Tracing())
 	// mw.RequestID, not chi's: chi's takes an inbound X-Request-Id as sent,
 	// which would let a caller choose the request_id on their own audit rows.
 	r.Use(mw.RequestID)
@@ -348,16 +347,17 @@ func useRequestEdge(r chi.Router, trustProxy string, trustedProxies []*net.IPNet
 	}
 	r.Use(mw.TrustedClientIP(trustedProxies))
 	r.Use(begin)
-	r.Use(mw.TraceRequestAttrs(loggablePath))
 }
 
-// loggablePath is r's path with no link token in it, for the access log, the
-// panic log and the span's url.path: the pattern of the route it matched, or,
-// when it matched none, its first segment and "/…" (a path of one segment or
-// fewer is kept whole). A link token works like a password and always comes
-// after the first segment: "/v1/public/invoices/{token}", and
-// "/invoice/{token}" and "/credit/{token}", the customer's pages, which reach
-// the API when HOSTED_INVOICE_BASE_URL is set to the API's address.
+// loggablePath is r's path with no link token in it, for the access log and
+// the panic log. It is the pattern of the route r matched. When r matched
+// none, it is the path's first segment and "/…"; a path of one segment or
+// fewer is kept whole.
+//
+// A link token works like a password and always comes after the first
+// segment: "/v1/public/invoices/{token}", and "/invoice/{token}" and
+// "/credit/{token}", the customer's pages, which reach the API when
+// HOSTED_INVOICE_BASE_URL is set to the API's address.
 func loggablePath(r *http.Request) string {
 	if pattern := request.Of(r.Context()).Route().Pattern; pattern != "" {
 		return pattern

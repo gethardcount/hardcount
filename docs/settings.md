@@ -95,11 +95,6 @@ How often background billing runs is not a setting: every hour, or every 5 minut
 |---|---|---|
 | `LOG_LEVEL` | `debug`, `info`, `warn` (or `warning`) or `error`. Logs are JSON on standard output. | `info`. Any other value stops start-up. |
 | `METRICS_TOKEN` | The bearer token a scraper must send to read `/metrics`. | Unset: `/metrics` is open, except in production, where it answers 401 and start-up logs a warning. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Your OpenTelemetry collector's OTLP/HTTP address, such as `http://otel-collector:4318`. Setting it turns tracing on. | Unset: no traces are sent. |
-| `OTEL_SERVICE_NAME` | The service name on every trace. | `hardcount` |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Which traces to keep, with the standard OpenTelemetry values. To keep 1 in 10: `parentbased_traceidratio` and `0.1`. | `parentbased_always_on`: every trace. |
-
-The OpenTelemetry library reads these itself, and also its other standard `OTEL_*` settings, such as `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_RESOURCE_ATTRIBUTES`.
 
 ## First account
 
@@ -139,18 +134,18 @@ How Compose differs from running the binary:
 
 Put your changes to the stack in `deploy/compose/docker-compose.override.yml`, never in `docker-compose.yml`. Compose reads the override file by itself and merges it into `docker-compose.yml`, and git leaves it alone. A release can change `docker-compose.yml`. Then `git checkout` of that release refuses to run over your edits, and the [upgrade](upgrades.md#upgrade-on-one-vm) stops.
 
-For example, to pass `OTEL_EXPORTER_OTLP_HEADERS` from `.env` (`docker-compose.yml` does not list it):
+For example, to reach the database from this machine with `psql`:
 
 ```yaml
 services:
-  hardcount-api:
-    environment:
-      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
 ```
 
 Then run `docker compose config` in `deploy/compose`.
 
-**You see:** the setting under `hardcount-api`, in its `environment`. Run `docker compose up -d` to start the API with it.
+**You see:** the port under `postgres`, in its `ports`. Run `docker compose up -d` to restart the database with it.
 
 ## Development and tests only
 
