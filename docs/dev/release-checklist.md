@@ -146,7 +146,7 @@ The `upgrade` CI job runs steps 1 to 5 and 7 on every pull request ([What CI run
    **You see:** the demo's invoice link. Open it and note the invoice number, total and line amounts. Download its PDF.
 2. Check out the new release tag. In `deploy/compose/.env`, change the tag on the `HARDCOUNT_IMAGE` and `HARDCOUNT_DASHBOARD_IMAGE` lines to the new release. Run `docker compose pull`, then `docker compose run --rm hardcount-api migrate status`.
    **You see:** the plan, with `running now:  no`. The state is `behind`, listing the release's new migrations.
-3. Run `docker compose up -d --no-build`.
+3. Run `docker compose up -d --no-build --remove-orphans`.
    **You see:** `hardcount-api` is recreated, and `hardcount version` prints the new release.
 4. Check the migrations: `docker compose logs hardcount-api | grep migration`.
    **You see:** one `migration applied` line per migration, then `migrations applied`, with `version` set to the new release's last migration number, and no error. `hardcount migrate status` now says `up to date`.
