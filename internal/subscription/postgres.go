@@ -74,10 +74,8 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 // ---------------------------------------------------------------------------
 
 // Create writes sub, with the code and name it carries, in a transaction of
-// its own. It takes the customer-rules lock before the insert, as every
-// create does. It is the tests' writer of a record: production creates one
-// through CreateOnPlanTx, for a customer create or a move. sub.PlanID is
-// required.
+// its own. Only tests call it: production creates a record through
+// CreateOnPlanTx, for a customer create or a move. sub.PlanID is required.
 func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	if sub.PlanID == "" {
 		return domain.Subscription{}, errs.Required("plan_id")
@@ -89,9 +87,6 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.
 	}
 	defer postgres.Rollback(tx)
 
-	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
-		return domain.Subscription{}, err
-	}
 	created, err := s.createInTx(ctx, tx, tenantID, sub)
 	if err != nil {
 		return domain.Subscription{}, err
@@ -102,24 +97,18 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.
 	return created, nil
 }
 
-// CreateOnPlanTx: see the Store interface. It takes the customer-rules lock
-// first, then reads the plan FOR KEY SHARE (ADR-130 §8). On a move the
-// transaction already holds the lock, and this second take does not wait. An
+// CreateOnPlanTx: see the Store interface. It reads the plan FOR KEY SHARE. An
 // archive of the plan or a price write on it holds the plan FOR UPDATE: this
-// read waits for it and sees its status and latest_from_now_at, and it waits
-// for this transaction in turn.
+// read waits for it and sees its status, and it waits for this transaction in
+// turn.
 func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, bool, error) {
-	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, sub.CustomerID); err != nil {
-		return domain.Subscription{}, false, err
-	}
-	query, args := `SELECT id, name, status, latest_from_now_at FROM plans WHERE default_for_new_customers FOR KEY SHARE`, []any{}
+	query, args := `SELECT id, name, status FROM plans WHERE default_for_new_customers FOR KEY SHARE`, []any{}
 	if sub.PlanID != "" {
-		query, args = `SELECT id, name, status, latest_from_now_at FROM plans WHERE id = $1 FOR KEY SHARE`, []any{sub.PlanID}
+		query, args = `SELECT id, name, status FROM plans WHERE id = $1 FOR KEY SHARE`, []any{sub.PlanID}
 	}
 	named := sub.PlanID
 	var status domain.PlanStatus
-	var fromNowAt sql.NullTime
-	err := tx.QueryRowContext(ctx, query, args...).Scan(&sub.PlanID, &sub.DisplayName, &status, &fromNowAt)
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&sub.PlanID, &sub.DisplayName, &status)
 	switch {
 	case errors.Is(err, sql.ErrNoRows) && named == "":
 		return domain.Subscription{}, false, nil
@@ -129,15 +118,6 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.Subscription{}, false, fmt.Errorf("read the record's plan: %w", err)
 	case status == domain.PlanArchived:
 		return domain.Subscription{}, false, errs.InvalidState(fmt.Sprintf("plan %q is archived — unarchive it or pick an active plan", named))
-	case fromNowAt.Valid && sub.StartedAt != nil && fromNowAt.Time.After(*sub.StartedAt):
-		// Refuse a record that starts before the plan's latest from_now
-		// change. That change's tie check (pricing's inForceTx) reads only
-		// active subscriptions, so it missed this one, and at this record's
-		// start a price the change ties with may still be in force (ADR-130
-		// §4). The start is the request's time, read once when it arrived,
-		// so the client sends the request again.
-		return domain.Subscription{}, false, errs.InvalidState(
-			"the plan's prices changed from now while this request ran; send the request again").WithCode("concurrent_change")
 	}
 	if err := refuseStartBeforeEndTx(ctx, tx, sub); err != nil {
 		return domain.Subscription{}, false, err
@@ -151,9 +131,9 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 // other writes share the transaction. A record with no code takes its id as
 // its code: a plan set by a customer create or a move names none.
 //
-// The caller holds the customer-rules lock: Create and CreateOnPlanTx take
-// it first. An archived customer never gets here: a move refuses one under
-// that lock (MovePlan), and a customer create inserted the customer active.
+// An archived customer never gets here: a move refuses one under the
+// customer-rules lock (MovePlan), and a customer create inserted the customer,
+// active, on this transaction.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
@@ -357,8 +337,8 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 // refuseStartBeforeEndTx refuses sub with 409 concurrent_change when a
 // record of its customer ended after sub starts: an end that arrived after
 // this request committed first. Sent again, the request has a later instant
-// and goes through. The caller holds the customer-rules lock, so every end
-// that committed first is seen.
+// and goes through. A move holds the customer-rules lock, so it sees every end
+// that committed first. A customer create has no earlier record to find.
 //
 // Why: the usage windows rest on it. sub's windows open at its start
 // (intervalOpen), and nothing else keeps them off an earlier record's time:
@@ -608,13 +588,12 @@ func (s *PostgresStore) RecordBillingFailure(ctx context.Context, tenantID, id s
 // archive or unarchive that committed before the lock. ErrNotFound when RLS
 // shows no such customer.
 //
-// A create takes the lock after it reads the clock and before it locks its
-// plan (CreateOnPlanTx); a move or end of a plan takes it here, before any
-// invoice, credit note or invoice number; a customer update and a
-// billing-profile write take it too. The harm
-// it prevents: a create and an archive, or a create and a billing-profile
-// write, for one customer at once would each pass its check and both commit,
-// leaving a subscription that bills an archived customer, or invoices in a
+// A move or end of a plan takes the lock here, before it locks a plan, an
+// invoice, a credit note or the invoice number. A customer update and a
+// billing-profile write take it too (internal/customer). Without it, a move
+// and an archive, or a move and a billing-profile write, for one customer at
+// once would each pass its check and both commit. The customer would be
+// archived with a subscription that still bills, or get invoices in a
 // currency the profile does not use.
 func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) (domain.CustomerStatus, error) {
 	if err := postgres.LockCustomerRulesTx(ctx, tx, tenantID, customerID); err != nil {

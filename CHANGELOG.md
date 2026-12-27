@@ -21,6 +21,7 @@ original text.
 
 ### Changed
 
+- **Creating a customer on a plan, or moving one to it, no longer answers `409` `concurrent_change` when a price of the plan changes from now at the same moment.** The customer joins. If the old price and the new one could both take an event, the older one takes it until the customer's next period, so nothing is billed twice. ([#2237](https://github.com/gethardcount/hardcount/pull/2237))
 - **The check of the money rules is now `hardcount doctor`, and the release image has it.** It was `hardcount-doctor`, which needed a source checkout. Change a script or cron line that runs the old name ([upgrade notes](docs/upgrades.md#hardcount-doctor-is-now-hardcount-doctor)). ([#2236](https://github.com/gethardcount/hardcount/pull/2236))
 - **Hardcount no longer needs Redis, and API calls have no rate limit.** `REDIS_URL` and the four `HARDCOUNT_RATE_LIMIT_*` settings do nothing. On Compose, one flag at the upgrade removes the old Redis container. If you want a limit on API calls, set it in your proxy ([upgrade notes](docs/upgrades.md#redis-is-gone-and-so-are-the-limits-on-api-calls)). ([#2233](https://github.com/gethardcount/hardcount/pull/2233))
 - **Sign-in, password reset, invites, first setup and the public pages share one limit: 200 requests a minute for each address.** Sign-in had 100 and the public pages 60. ([#2233](https://github.com/gethardcount/hardcount/pull/2233))

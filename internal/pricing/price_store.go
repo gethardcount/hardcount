@@ -451,11 +451,9 @@ func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, ten
 		out = append(out, w)
 	}
 	if effective == EffectiveFromNow {
-		// Record when the plan's latest from_now version takes effect. A
-		// customer created on or moved to the plan reads it with the plan
-		// locked (CreateOnPlanTx). The credit check of LiteLLM requests
-		// (internal/gate) reads it without a lock, to see that prices
-		// changed.
+		// Record when the plan's latest from_now version takes effect. The
+		// credit check of LiteLLM requests (internal/gate) reads it, to see
+		// that prices changed.
 		if _, err := tx.ExecContext(ctx, `UPDATE plans SET latest_from_now_at = $2 WHERE id = $1`, planID, *at); err != nil {
 			return nil, fmt.Errorf("record the from_now instant of plan %s: %w", planID, err)
 		}

@@ -193,9 +193,8 @@ func TestTaxTopup_TotalBelowZeroRefused(t *testing.T) {
 // provider; under none no tax was ever due, and the line says nothing.
 func TestUntaxedUsage_NamesWhyOnlyWhenTheAccountTaxes(t *testing.T) {
 	for provider, want := range map[string]string{"manual": domain.TaxReasonPaidFromCredit, "stripe_tax": domain.TaxReasonPaidFromCredit, "none": ""} {
-		e := wireBaseTax(&Engine{settings: &taxSettings{provider: provider, rateBP: 2000}})
 		lines := []domain.InvoiceLineItem{{Quantity: 1, AmountCents: 1000, TaxRate: 20, TaxAmountCents: 200}}
-		if err := e.untaxedUsage(context.Background(), "t1", lines); err != nil {
+		if err := untaxedUsage(domain.TenantSettings{TaxProvider: provider}, lines); err != nil {
 			t.Fatalf("%s: %v", provider, err)
 		}
 		li := lines[0]

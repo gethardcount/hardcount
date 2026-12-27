@@ -550,13 +550,9 @@ func (e *Engine) proveFromNowTx(ctx context.Context, tx *sql.Tx, sub domain.Subs
 // status ok, owing its subtotal. Every usage invoice passes here, so its
 // amounts are held to int64 cents here (checkLineAmountsFit), as applyTax
 // does for a taxed one.
-func (e *Engine) untaxedUsage(ctx context.Context, tenantID string, lineItems []domain.InvoiceLineItem) error {
+func untaxedUsage(ts domain.TenantSettings, lineItems []domain.InvoiceLineItem) error {
 	if err := checkLineAmountsFit(lineItems); err != nil {
 		return err
-	}
-	ts, err := e.settings.Get(ctx, tenantID)
-	if err != nil {
-		return fmt.Errorf("load tenant settings: %w", err)
 	}
 	reason := domain.TaxReasonPaidFromCredit
 	if ts.TaxProvider == "none" || ts.TaxProvider == "" {
@@ -1026,10 +1022,14 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, err
 	}
 
-	// Read the tenant's time zone once per period close, for every boundary
-	// and the invoice's BillingTimezone, so one invoice never mixes two
-	// zones.
-	billingLoc, err := e.tenantLocation(ctx, sub.TenantID)
+	// Read the tenant's settings once per period close, so the whole invoice
+	// uses one set of them: the time zone of every boundary, the net payment
+	// terms and the tax provider.
+	settings, err := e.settings.Get(ctx, sub.TenantID)
+	if err != nil {
+		return false, fmt.Errorf("read tenant settings: %w", err)
+	}
+	billingLoc, err := billingLocation(settings)
 	if err != nil {
 		return false, err
 	}
@@ -1071,14 +1071,14 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		return false, nil
 	}
 
-	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
+	netDays, err := netPaymentTermDays(settings)
 	if err != nil {
 		return false, err
 	}
 
 	// A usage invoice carries no tax: the credit that pays it was taxed when
 	// it was bought (untaxedUsage).
-	if err := e.untaxedUsage(ctx, sub.TenantID, lineItems); err != nil {
+	if err := untaxedUsage(settings, lineItems); err != nil {
 		// Return the error before anything is written: no invoice, and the
 		// period does not advance. The run saves the failure, and the
 		// next run tries again (ADR-119).
@@ -1277,13 +1277,17 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return finalOnCancel{}, err
 	}
 
-	// Read the net terms and the time zone before the lines: the whole
-	// invoice uses one time zone.
-	netDays, err := e.netPaymentTermDays(ctx, sub.TenantID)
+	// Read the tenant's settings once, so the whole invoice uses one set of
+	// them.
+	settings, err := e.settings.Get(ctx, sub.TenantID)
+	if err != nil {
+		return finalOnCancel{}, fmt.Errorf("read tenant settings: %w", err)
+	}
+	netDays, err := netPaymentTermDays(settings)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
-	billingLoc, err := e.tenantLocation(ctx, sub.TenantID)
+	billingLoc, err := billingLocation(settings)
 	if err != nil {
 		return finalOnCancel{}, err
 	}
@@ -1300,7 +1304,7 @@ func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription
 		return p, nil
 	}
 
-	if err := e.untaxedUsage(ctx, sub.TenantID, lineItems); err != nil {
+	if err := untaxedUsage(settings, lineItems); err != nil {
 		return finalOnCancel{}, fmt.Errorf("price final invoice on cancel: %w", err)
 	}
 	p.kind = finalOnCancelBill
@@ -1695,49 +1699,38 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 	return true, nil
 }
 
-// TenantLocation exposes the tenant's billing timezone, the zone the engine's
-// period boundaries are computed in (ADR-058), so the subscription handler
-// shows a period in it. Wired via subH.SetTenantLocator(engine).
+// TenantLocation reads the tenant's billing timezone (billingLocation), so
+// the subscription handler shows a period in it. Wired via
+// subH.SetTenantLocator(engine).
 func (e *Engine) TenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
-	return e.tenantLocation(ctx, tenantID)
-}
-
-// netPaymentTermDays reads the tenant's net payment terms for an invoice the
-// engine writes. 0 is a real setting ("Due on receipt": due_at ==
-// issued_at), not "unset": the column is NOT NULL DEFAULT 30, so unset never
-// reads as 0. A failed settings read is an error, never a Net 30 guess: a
-// wrong due date moves reminders by up to a year. The caller
-// fails instead, and a failed period close is retried (ADR-119). A negative
-// value is refused.
-func (e *Engine) netPaymentTermDays(ctx context.Context, tenantID string) (int, error) {
 	ts, err := e.settings.Get(ctx, tenantID)
 	if err != nil {
-		return 0, fmt.Errorf("read tenant net payment terms: %w", err)
+		return nil, fmt.Errorf("read tenant timezone: %w", err)
 	}
+	return billingLocation(ts)
+}
+
+// netPaymentTermDays is the tenant's net payment terms for an invoice the
+// engine writes. 0 is a real setting ("Due on receipt": due_at ==
+// issued_at), not "unset": the column is NOT NULL DEFAULT 30, so unset never
+// reads as 0. A negative value is refused.
+func netPaymentTermDays(ts domain.TenantSettings) (int, error) {
 	if ts.NetPaymentTerms < 0 {
 		return 0, refuse(refusalNetTerms, fmt.Errorf("tenant net payment terms is negative (%d)", ts.NetPaymentTerms))
 	}
 	return ts.NetPaymentTerms, nil
 }
 
-// tenantLocation reads the tenant's billing timezone (the one org-level
-// timezone, ADR-077). Every calendar step is computed in it (period
-// boundaries, ADR-058), so billing dates never depend on the host's
-// time.Local or a time value's own Location.
+// billingLocation is the tenant's billing timezone (the one org-level
+// timezone, ADR-077), or UTC when none is set. Every calendar step is
+// computed in it (period boundaries, ADR-058), so billing dates never depend
+// on the host's time.Local or a time value's own Location. An unknown zone
+// name is refused.
 //
-// It returns UTC only when the setting is UTC or unset. A failed settings
-// read is an error, never UTC:
-//   - a boundary computed in the wrong zone moves hours of usage onto the
-//     next or previous month's invoice;
-//   - one failed read among several in a period close would mix two zones
-//     on one invoice.
-//
-// An unknown zone name is refused.
-func (e *Engine) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
-	ts, err := e.settings.Get(ctx, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("read tenant timezone: %w", err)
-	}
+// A caller whose settings read failed returns the error, never UTC: a
+// boundary computed in the wrong zone moves hours of usage onto the next or
+// previous month's invoice.
+func billingLocation(ts domain.TenantSettings) (*time.Location, error) {
 	loc, err := ts.Location()
 	if err != nil {
 		return nil, refuse(refusalTimezone, err)

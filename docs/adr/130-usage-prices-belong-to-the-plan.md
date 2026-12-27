@@ -1,7 +1,7 @@
 # ADR-130: Usage prices belong to the plan, and a price edit applies from each subscriber's next period
 
 **Date:** 2026-10-23
-**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced. Amended 2026-12-08 (later): a price version can count from now, inside the running period; the readers of a period and the write are built ([amendment](#amendment-2026-12-08-a-price-version-can-count-from-now)). Amended 2026-12-14 (later): a plan bills usage from the instant it starts, so the usage floors and the explicit window's cut are gone ([amendment](#amendment-2026-12-14-later-usage-is-billed-from-the-plans-start)). Amended 2026-12-14 (third): a period has one plan, so section 9's windows are per meter ([amendment](#amendment-2026-12-14-third-a-period-has-one-plan)).
+**Status:** Accepted (product owner, 2026-10-23). PR-0b (#1367) shipped the plan step of the lock order (section 8). PR-1 (#1373) shipped the one rater. PR-2 (#1376) shipped section 2, one aggregation per meter; #1379 amended it on 2026-10-24 (held rows do not fix the aggregation). PR-3 (#1381) shipped section 3, price shapes and units. PR-4 (#1386) shipped sections 1, 4 to 11 and 14 to 16: prices on the plan, the edit rule for usage prices, overrides, test clocks, the rest of the lock order, windows, customer usage, currency, `base_bill_timing` and the API; recipes installed through a parser that turned the old YAML into plan prices. PR-4b (#1388) amended section 4 step 3 on 2026-10-26: each plan of a period is priced where the subscription first joined it in the period. PR-5 (#1389) shipped the recipe part of section 15: a recipe file holds only meters and plans with their prices, and an install creates no dunning policy or webhook endpoint. PR-6 (#1390) shipped section 12, with D07 folded in: the answer that writes an event carries a `billing_status` when Hardcount finds a reason the event is not billed, what Hardcount found then and not a promise (ADR-120 amendment 2026-10-27), and one unbilled counter. PR-7, the base fee next-period rule, was cut from v0.9.0 on 2026-10-27 (section 5): the base fee stays locked while the plan is used (amended 2026-11-30). Not built yet: the polish of PR-8, before the v0.9.0 tag. Each rule below names the PR that brings it. Amended 2026-11-29: the item changes in the middle of a period are removed ([amendment](#amendment-2026-11-29-item-changes-in-the-middle-of-a-period-are-removed)). Amended 2026-11-30: billing thresholds are removed ([amendment](#amendment-2026-11-30-no-threshold-invoice-to-continue-or-to-read)). Amended 2026-11-30 (later): a subscription holds one plan, so a plan is pinned at the period start, the subscription's start or its first stretch ([amendment](#amendment-2026-11-30-a-subscription-holds-one-plan)). Amended 2026-12-01: a meter sums its events, and section 2's other aggregations are gone ([amendment](#amendment-2026-12-01-a-meter-sums-its-events)). Amended 2026-12-06: a plan has no base fee, so section 5's base fee rows and section 14 are gone ([amendment](#amendment-2026-12-06-a-plan-has-no-base-fee)). Amended 2026-12-07: customer price overrides are removed, so section 6 is gone ([amendment](#amendment-2026-12-07-customer-price-overrides-are-removed)). Amended 2026-12-07 (later): graduated and package prices are removed: a price has only its rate, `unit_amount_cents`, and no `mode` ([amendment](#amendment-2026-12-07-graduated-and-package-prices-are-removed)). Amended 2026-12-07 (third): a customer has one plan, so the meter-overlap and one-subscription-per-plan checks are gone ([amendment](#amendment-2026-12-07-a-customer-has-one-plan)). Amended 2026-12-08: an update from a price list writes its versions from one instant ([amendment](#amendment-2026-12-08-an-update-from-a-price-list-writes-its-versions-from-one-instant)). Amended 2026-12-08 ([ADR-012](012-day-grade-calendar-billing.md#amendment-2026-12-08-a-floor-counts-the-meters-the-other-subscription-billed)): a usage floor counts the meters the plan priced at the other subscription's pin, not every meter it has ever priced. Amended 2026-12-08 (later): a price version can count from now, inside the running period; the readers of a period and the write are built ([amendment](#amendment-2026-12-08-a-price-version-can-count-from-now)). Amended 2026-12-14 (later): a plan bills usage from the instant it starts, so the usage floors and the explicit window's cut are gone ([amendment](#amendment-2026-12-14-later-usage-is-billed-from-the-plans-start)). Amended 2026-12-14 (third): a period has one plan, so section 9's windows are per meter ([amendment](#amendment-2026-12-14-third-a-period-has-one-plan)). Amended 2026-12-27: a customer joining a plan no longer takes the customer-rules lock, and is no longer refused after a `from_now` change ([amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed)).
 
 ## Summary
 
@@ -286,6 +286,7 @@ and no shared key with different values could both take one event: 409
 409 `price_exists` while that price takes part; a removed one is added
 back (section 6). So the winner for any event is unique: two matching
 candidates agree on every shared key, and equal key counts were refused.
+*(One exception since 2026-12-27: [amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed).)*
 One rule says which prices count: every write that leaves a price in force
 (an add, an edit, an add back) is checked against every other price in
 force at any time the written price is. A removal needs no check. Versions
@@ -501,7 +502,8 @@ twice.
   pooler. It conflicts only with itself. The key is defined once, in
   `postgres.LockCustomerRulesTx`.
 - **Who takes it, and where.** An item writer takes it right after its
-  subscription row (step 1). A create takes it before its insert. A
+  subscription row (step 1). A create takes it before its insert
+  *(removed 2026-12-27: [amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed))*. A
   customer update and a billing profile write take it first. Each reads what its rule checks after it
   gets the lock.
 - **The order.** It comes before step 2 and everything after: plans, the
@@ -509,12 +511,14 @@ twice.
   payment-method lock. A holder takes no subscription row other than its
   own. No transaction that holds a lock of a later step
   asks for it, except a holder's own second take, which does not wait (a
-  move's plan start; amended 2026-12-17). So it adds no cycle.
+  move's plan start; amended 2026-12-17, gone 2026-12-27). So it adds no
+  cycle.
 - **Teardown** (removed 2026-11-24, section 7). A create waits for it
   holding no row. A customer update and a profile write hold their row
   only for their last statement. *Amended 2026-12-17: these sentences
   were about teardown. A customer create takes the lock holding the
-  customer row it inserted, which no other transaction can see.*
+  customer row it inserted, which no other transaction can see. Since
+  2026-12-27 it does not take the lock.*
 - **Who does not wait.** Bounce and complaint marks, the other single-row
   customer writes, usage ingest and foreign-key checks on the customer row.
 - **The cost.** Quantity changes and removals take it too, because they
@@ -1247,7 +1251,9 @@ period bills such a version, and how a write marks one.
   not found. An edit of one is not found: add it back. A price whose
   next-period add is still waiting can be edited from now, and then counts
   from now.
-- **A customer joining the plan** after a `from_now` change must not start
+- **A customer joining the plan** *(this check is removed since 2026-12-27:
+  [amendment](#amendment-2026-12-27-two-checks-on-a-customer-joining-a-plan-are-removed))*
+  after a `from_now` change must not start
   before it. A move or a customer create reads its time when the request
   arrives, before it takes the plan's lock. So a change can commit in
   between, and its tie check, which reads only active subscriptions, misses
@@ -1342,3 +1348,21 @@ the plan of one.
 A plan that an earlier release left in that state needs no change. The dates of
 its older versions are past, and a new customer's prices are read at the instant
 they join, so the latest version of each price is the one in force.
+
+## Amendment 2026-12-27: two checks on a customer joining a plan are removed
+
+A customer joins a plan in a customer create or a move, both through
+`CreateOnPlanTx`.
+
+- **It no longer takes the customer-rules lock** (section 8, step 1a). A move
+  already holds the lock when it gets there, from before it reads the
+  customer's status. A customer create needs none: no other transaction can
+  see the customer it inserted. Every other taker is unchanged, so a move and
+  an archive, or a move and a billing profile write, still run one after the
+  other.
+- **It is no longer refused when a `from_now` price change committed while the
+  request ran** (amendment 2026-12-08). So for the rest of that period the
+  customer can have two prices that tie. `ClaimOrder` picks the older one each
+  time, so an event is billed once, at a price the operator set.
+  Until the old price is out of force for that customer, a `from_now` edit of
+  the new one answers 409 `price_conflict`; remove the old one from now first.

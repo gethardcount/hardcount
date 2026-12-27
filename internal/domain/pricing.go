@@ -173,7 +173,7 @@ const (
 
 // PricesTie reports whether two prices of one plan and meter could both take
 // one event with the same number of labels: the same number of keys, and no
-// key they share has different values. Such a pair has no winner, so the
+// key they share has different values. Labels alone don't pick a winner, so the
 // second one written is refused (409 price_conflict). Identical matches tie
 // too; the writer reports those as price_exists.
 func PricesTie(a, b map[string]string) bool {
@@ -203,10 +203,15 @@ func SameMatch(a, b map[string]string) bool {
 }
 
 // ClaimOrder sorts prices the way an event finds its price: the most labels
-// first. Ties are refused when a price is written, so the order between two
-// prices of equal specificity never decides an event; it is the order they
-// were added in (then the id), so an invoice lists their lines the same way
-// on every read.
+// first, then the oldest, then the lowest id. The order is the same on every
+// read, so an invoice always lists its lines the same way.
+//
+// Two prices that could take the same event with the same number of labels
+// (PricesTie) are refused when a price is written. One case gets past that
+// check: a from_now change commits while a request to put a customer on the plan
+// runs. The customer can then have a removed price and the new one until their
+// period ends (ADR-130, amendment 2026-12-27). The older price takes the event,
+// so it is billed once.
 func ClaimOrder(prices []PlanPrice) {
 	sort.SliceStable(prices, func(i, j int) bool {
 		if a, b := prices[i].specificity(), prices[j].specificity(); a != b {
