@@ -63,7 +63,7 @@ func TestManualFinalize_CollectsThroughTheEngine_E2E(t *testing.T) {
 	charger := &amountCharger{}
 	engine := billing.NewEngine(
 		&subStoreAdapter{subscription.NewPostgresStore(db)}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoiceStore},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invoiceStore,
 		svc, settings, testPaymentSetupsReady{}, charger, clock.Real(),
 	)
 	engine.WireTestDefaults()

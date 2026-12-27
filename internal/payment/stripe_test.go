@@ -1120,15 +1120,15 @@ type recordingCustomerResolver struct {
 	err          error
 }
 
-func (r *recordingCustomerResolver) CustomerIDByStripeID(_ context.Context, _ /*tenantID*/, stripeCustomerID string) (string, error) {
+func (r *recordingCustomerResolver) GetByStripeCustomerID(_ context.Context, _ /*tenantID*/, stripeCustomerID string) (domain.Customer, error) {
 	r.called++
 	if r.err != nil {
-		return "", r.err
+		return domain.Customer{}, r.err
 	}
 	if stripeCustomerID == r.wantStripeID {
-		return r.hardcountID, nil
+		return domain.Customer{ID: r.hardcountID}, nil
 	}
-	return "", errs.ErrNotFound
+	return domain.Customer{}, errs.ErrNotFound
 }
 
 // TestHandleWebhook_SetupIntent_ResolvesCustomerByStripeID — the bug fix:

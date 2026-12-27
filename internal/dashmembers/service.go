@@ -77,7 +77,7 @@ type InviteEmailSender interface {
 
 // TenantNamer resolves the workspace name for the accept-page header.
 type TenantNamer interface {
-	GetTenantName(ctx context.Context, tenantID string) (string, error)
+	Get(ctx context.Context, tenantID string) (domain.Tenant, error)
 }
 
 type Service struct {
@@ -244,12 +244,12 @@ func (s *Service) Invite(ctx context.Context, tenantID, inviterUserID, email str
 }
 
 func (s *Service) tenantName(ctx context.Context, tenantID string) string {
-	name, err := s.tenants.GetTenantName(ctx, tenantID)
+	tenant, err := s.tenants.Get(ctx, tenantID)
 	if err != nil {
 		slog.WarnContext(ctx, "invite: tenant name lookup failed (email header falls back to generic)", "error", err)
 		return ""
 	}
-	return name
+	return tenant.Name
 }
 
 // List returns the tenant's members and its invitations that are neither

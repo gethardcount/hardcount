@@ -50,7 +50,7 @@ const collectBudget = 5 * time.Minute
 func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, asOf *time.Time) {
 	ctx, cancel := run.Detach(ctx, collectBudget)
 	defer cancel()
-	inv, err := e.invoices.GetInvoice(ctx, tenantID, invoiceID)
+	inv, err := e.invoices.Get(ctx, tenantID, invoiceID)
 	if err != nil {
 		slog.WarnContext(ctx, "collect: invoice reload failed; the auto-charge sweep will collect it",
 			"invoice_id", invoiceID, "error", err)

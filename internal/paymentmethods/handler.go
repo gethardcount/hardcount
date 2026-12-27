@@ -30,11 +30,10 @@ type Handler struct {
 	emailConfigured bool
 }
 
-// CustomerLookup resolves the recipient's email + display name for
-// the operator "send setup email" flow. Implemented by
-// *customer.PostgresStore via a thin adapter in adapters.go.
+// CustomerLookup reads the customer: that it exists, and its email and name
+// for the setup-link email. *customer.PostgresStore is the real one.
 type CustomerLookup interface {
-	GetForSetupLink(ctx context.Context, tenantID, customerID string) (email, displayName string, err error)
+	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
 // SetupLinkEmailer dispatches the operator-initiated "add a payment
@@ -127,7 +126,7 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 	// shell class; post-billing closeout, open item 2). Reuses the same
 	// lookup the setup-email path already 404s through.
 	if h.customerLookup != nil {
-		if _, _, err := h.customerLookup.GetForSetupLink(r.Context(), tenantID, customerID); err != nil {
+		if _, err := h.customerLookup.Get(r.Context(), tenantID, customerID); err != nil {
 			if errors.Is(err, errs.ErrNotFound) {
 				respond.NotFound(w, r, "customer")
 				return
@@ -244,7 +243,7 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	email, displayName, err := h.customerLookup.GetForSetupLink(r.Context(), tenantID, customerID)
+	customer, err := h.customerLookup.Get(r.Context(), tenantID, customerID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "customer")
@@ -254,6 +253,7 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		respond.InternalError(w, r)
 		return
 	}
+	email, displayName := customer.Email, customer.DisplayName
 	if email == "" {
 		respond.ValidationCoded(w, r, "", "missing_email",
 			"this customer has no email on file — add one before sending a setup link")

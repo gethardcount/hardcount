@@ -68,7 +68,7 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 	settingsStore := tenant.NewSettingsStore(db)
 
 	subAdapter := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{subStore}}
-	invAdapter := &failableInvoiceAdapter{invoiceStoreAdapter: &invoiceStoreAdapter{invoiceStore}}
+	invAdapter := &failableInvoiceAdapter{PostgresStore: invoiceStore}
 	engine := billing.NewEngine(
 		subAdapter,
 		&usageStoreAdapter{usageStore},
@@ -261,23 +261,23 @@ func (a *failableSubAdapter) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id s
 	return err
 }
 
-// failableInvoiceAdapter wraps invoiceStoreAdapter with an injectable
-// CreateInvoiceWithLineItemsTx failure — the INSERT side of the closer tx,
+// failableInvoiceAdapter wraps invoice.PostgresStore with an injectable
+// CreateWithLineItemsTx failure — the INSERT side of the closer tx,
 // after the period CAS has already run (ADR-115: the re-anchor must not
 // survive a failed insert).
 type failableInvoiceAdapter struct {
-	*invoiceStoreAdapter
+	*invoice.PostgresStore
 	createTxErr error
 	// alreadyExists counts inserts that hit an invoice unique index (no
 	// racing closer reaches one: it misses its CAS).
 	alreadyExists atomic.Int32
 }
 
-func (a *failableInvoiceAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
+func (a *failableInvoiceAdapter) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	if a.createTxErr != nil {
 		return domain.Invoice{}, a.createTxErr
 	}
-	out, err := a.invoiceStoreAdapter.CreateInvoiceWithLineItemsTx(ctx, tx, tenantID, inv, items)
+	out, err := a.PostgresStore.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 	if errors.Is(err, errs.ErrAlreadyExists) {
 		a.alreadyExists.Add(1)
 	}

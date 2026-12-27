@@ -75,12 +75,11 @@ func (h *Handler) auditResetRequest(ctx context.Context, tenantID, userID string
 }
 
 // EmailSender is the narrow surface this handler uses to dispatch
-// password-reset emails. Satisfied in production by an adapter over
-// internal/email's Sender / OutboxSender. SMTP misconfiguration
+// password-reset emails. email.OutboxSender is the real one. SMTP misconfiguration
 // surfaces as a SendPasswordReset error logged here; the response to
 // the user stays generic to prevent enumeration.
 type EmailSender interface {
-	SendPasswordReset(ctx context.Context, tenantID, email, resetLink string) error
+	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 }
 
 // NewHandler wires the dependencies. emailSender is required —
@@ -397,7 +396,8 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 			// write below already handles (auditResetRequest sets it too). Canonical
 			// (test) partition, like every account-plane row.
 			sendCtx := postgres.WithLivemode(r.Context(), false)
-			if sendErr := h.email.SendPasswordReset(sendCtx, tenantID, req.Email, resetLink); sendErr != nil {
+			// The address is also the name the email greets.
+			if sendErr := h.email.SendPasswordReset(sendCtx, tenantID, req.Email, req.Email, resetLink); sendErr != nil {
 				slog.Error("password reset email send failed", "err", sendErr)
 			}
 		}

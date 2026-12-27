@@ -89,8 +89,8 @@ func (c *capturingEmail) lastToken(t *testing.T) string {
 
 type staticTenantNamer struct{ name string }
 
-func (s staticTenantNamer) GetTenantName(context.Context, string) (string, error) {
-	return s.name, nil
+func (s staticTenantNamer) Get(context.Context, string) (domain.Tenant, error) {
+	return domain.Tenant{Name: s.name}, nil
 }
 
 // userDirAdapter mirrors the production memberUserDirectoryAdapter

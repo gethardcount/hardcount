@@ -37,7 +37,6 @@ var standaloneEmailSends = map[string]string{
 	"internal/paymentmethods/handler.go Handler.operatorSendSetupEmail SendPaymentSetupLink": "An operator action with no business transaction (a Stripe setup session, then the email). The error goes back to the operator.",
 	"internal/creditnote/handler.go Handler.sendEmail SendCreditNote":                        "The operator's Email credit note: the note is already issued, and the email is the whole action. The error goes back to the operator.",
 	"internal/user/handler.go Handler.requestPasswordReset SendPasswordReset":                "Account plane, no money. A single-use reset token is useless without the email, and the user asks again.",
-	"internal/api/adapters.go passwordResetEmailAdapter.SendPasswordReset SendPasswordReset": "Forwards the password reset to OutboxSender, for user.Handler.requestPasswordReset.",
 }
 
 // standaloneEmailSenders returns the OutboxSender methods whose body calls

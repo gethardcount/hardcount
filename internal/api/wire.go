@@ -320,7 +320,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	customerSvc.SetPlanEnder(planEnderAdapter{subs: subSvc})
 	paymentReadiness := &paymentReadinessAdapter{customers: customerStore, pms: paymentMethodsSvc}
 	engine := billing.NewEngine(subStore, usageStore, pricingSvc,
-		&invoiceWriterAdapter{PostgresStore: invoiceStore}, invoiceSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)
+		invoiceStore, invoiceSvc, settingsStore, paymentReadiness, stripeAdapter, clk, customerStore)
 	engine.SetCoverageReader(subStore)
 	engine.SetInvoiceGrace(o.invoiceGrace)
 	engine.SetAuditLogger(auditLogger)
@@ -376,12 +376,12 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	analyticsH := analytics.NewHandler(db)
 
 	paymentMethodsH := paymentmethods.NewHandler(paymentMethodsSvc)
-	paymentMethodsH.SetCustomerLookup(&pmCustomerLookupAdapter{store: customerStore})
+	paymentMethodsH.SetCustomerLookup(customerStore)
 	paymentMethodsH.SetEmailer(outboxSender)
 	paymentMethodsH.SetEmailConfigured(emailSender.IsConfigured())
 	paymentMethodsH.SetAuditLogger(auditLogger)
 	stripeAdapter.SetPaymentMethodAttacher(paymentMethodsSvc)
-	stripeAdapter.SetCustomerResolver(&stripeCustomerResolverAdapter{customers: customerStore})
+	stripeAdapter.SetCustomerResolver(customerStore)
 
 	// Dashboard sign-in (ADR-011) and team members.
 	sessionSvc := session.NewService(session.NewPostgresStore(db))
@@ -393,7 +393,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	}
 	dashboardAuthH := user.NewHandler(
 		userSvc, session.DefaultCookieConfig(o.appEnv, srv.CookieDomain),
-		&passwordResetEmailAdapter{sender: outboxSender},
+		outboxSender,
 		dashboardBaseURL,
 		emailSender.IsConfigured(),
 	)
@@ -412,7 +412,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		sessionSvc,
 		auditLogger,
 		outboxSender,
-		&memberTenantNamerAdapter{svc: tenantSvc},
+		tenantSvc,
 		nil, // real clock
 		dashboardBaseURL,
 	)

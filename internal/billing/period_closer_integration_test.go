@@ -44,7 +44,7 @@ type periodWriter struct {
 
 func newPeriodWriter(f *meteredFixture) *periodWriter {
 	subs := &failableSubAdapter{subStoreAdapter: &subStoreAdapter{f.subStore}}
-	invs := &failableInvoiceAdapter{invoiceStoreAdapter: &invoiceStoreAdapter{f.invStore}}
+	invs := &failableInvoiceAdapter{PostgresStore: f.invStore}
 	engine := billing.NewEngine(
 		subs,
 		&usageStoreAdapter{usage.NewPostgresStore(f.db)},

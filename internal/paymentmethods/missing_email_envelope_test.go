@@ -10,12 +10,13 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gethardcount/hardcount/internal/auth"
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 type noEmailLookup struct{}
 
-func (noEmailLookup) GetForSetupLink(context.Context, string, string) (string, string, error) {
-	return "", "Acme", nil
+func (noEmailLookup) Get(context.Context, string, string) (domain.Customer, error) {
+	return domain.Customer{DisplayName: "Acme"}, nil
 }
 
 type unusedEmailer struct{}
@@ -60,8 +61,8 @@ func TestSendSetupEmail_MissingEmail(t *testing.T) {
 
 type emailLookup struct{}
 
-func (emailLookup) GetForSetupLink(context.Context, string, string) (string, string, error) {
-	return "ap@acme.test", "Acme", nil
+func (emailLookup) Get(context.Context, string, string) (domain.Customer, error) {
+	return domain.Customer{Email: "ap@acme.test", DisplayName: "Acme"}, nil
 }
 
 // TestSendSetupEmail_RefusesWhenEmailNotConfigured: the setup email is

@@ -22,7 +22,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/subscription"
-	"github.com/gethardcount/hardcount/internal/tenant"
 	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/gethardcount/hardcount/internal/user"
 )
@@ -125,24 +124,6 @@ func (a *compositePaymentSetupStore) UpsertPaymentSetupAudited(ctx context.Conte
 	return a.GetPaymentSetup(ctx, tenantID, ps.CustomerID)
 }
 
-// stripeCustomerResolverAdapter implements payment.CustomerByStripeIDResolver
-// over the customer store. It lets the setup_intent.succeeded webhook map a
-// SetupIntent's `customer` (a Stripe customer ID) back to the Hardcount
-// customer, without payment/ importing customer/. Like the other adapters
-// here, it lives in the composition root: the package that wires the domains
-// together.
-type stripeCustomerResolverAdapter struct {
-	customers *customer.PostgresStore
-}
-
-func (a *stripeCustomerResolverAdapter) CustomerIDByStripeID(ctx context.Context, tenantID, stripeCustomerID string) (string, error) {
-	c, err := a.customers.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
-	if err != nil {
-		return "", err
-	}
-	return c.ID, nil
-}
-
 // paymentReadinessAdapter implements billing.PaymentReadiness. It combines
 // customer.PostgresStore, for the Stripe customer ID, with
 // paymentmethods.Service, for the canonical "is there a default active
@@ -184,22 +165,6 @@ func (a *paymentReadinessAdapter) ResolveForCharge(ctx context.Context, tenantID
 	// as "no payment method ready", and queues a retry for when one is
 	// attached.
 	return cust.StripeCustomerID, "", nil
-}
-
-// invoiceWriterAdapter adapts invoice.PostgresStore to billing.InvoiceWriter.
-// The embedded store supplies every method whose name already matches the
-// engine's. The methods below exist only because the engine names them
-// differently.
-type invoiceWriterAdapter struct {
-	*invoice.PostgresStore
-}
-
-func (a *invoiceWriterAdapter) GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error) {
-	return a.Get(ctx, tenantID, id)
-}
-
-func (a *invoiceWriterAdapter) CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
-	return a.CreateWithLineItemsTx(ctx, tx, tenantID, inv, items)
 }
 
 // unbilledUsageAdapter implements creditnote.UnbilledUsageReader over the
@@ -314,28 +279,6 @@ func (a *customerEmailFetcherAdapter) GetCustomerEmail(ctx context.Context, tena
 	return email, name, cust.AdditionalEmails, nil
 }
 
-// passwordResetEmailAdapter adapts email.OutboxSender, or the direct
-// *email.Sender, to the narrower 2-arg signature of user.EmailSender. The
-// user package sends password-reset emails before the operator signs in, so
-// it has no tenant or display-name context. Empty values flow through to
-// email.Sender.brandingFor, which falls back to the platform defaults.
-// Production wires the outbox-backed sender, so reset emails are durable.
-type passwordResetEmailAdapter struct {
-	sender interface {
-		SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
-	}
-}
-
-func (a *passwordResetEmailAdapter) SendPasswordReset(ctx context.Context, tenantID, email, resetLink string) error {
-	// The email address is also the display name, so the body says "Hi
-	// alice@example.com" rather than "Hi Alice". That is accepted, in
-	// exchange for not passing the user's display_name through the
-	// password-reset request flow. tenantID comes from
-	// user.Service.IssueResetToken, so the outbox row carries the right
-	// tenant for operators to see.
-	return a.sender.SendPasswordReset(ctx, tenantID, email, email, resetLink)
-}
-
 // invoiceEmailEventsAdapter implements invoice.EmailEventLister over
 // email.OutboxStore.ListByInvoice. The invoice timeline uses it to show the
 // customer's notification emails beside the payment rows.
@@ -439,23 +382,6 @@ func (a *customerSentEmailsAdapter) ListByCustomer(ctx context.Context, tenantID
 	return out, nil
 }
 
-// pmCustomerLookupAdapter implements paymentmethods.CustomerLookup over
-// customer.PostgresStore. paymentmethods does not import customer, which
-// keeps the dependency graph one-way. wire.go wires this adapter, so the
-// operator's send-setup-email endpoint can read the recipient address and
-// display name from the canonical customer row.
-type pmCustomerLookupAdapter struct {
-	store *customer.PostgresStore
-}
-
-func (a *pmCustomerLookupAdapter) GetForSetupLink(ctx context.Context, tenantID, customerID string) (email, displayName string, err error) {
-	c, err := a.store.Get(ctx, tenantID, customerID)
-	if err != nil {
-		return "", "", err
-	}
-	return c.Email, c.DisplayName, nil
-}
-
 // subscriptionCheckerAdapter implements customer.SubscriptionChecker over the
 // subscription store, for the billing-profile currency guard (ADR-100).
 type subscriptionCheckerAdapter struct {
@@ -506,20 +432,6 @@ type memberUserDirectoryAdapter struct {
 
 func (memberUserDirectoryAdapter) HashPassword(plaintext string) (string, error) {
 	return user.HashPassword(plaintext)
-}
-
-// memberTenantNamerAdapter resolves the workspace display name for
-// invite emails and the accept page.
-type memberTenantNamerAdapter struct {
-	svc *tenant.Service
-}
-
-func (a *memberTenantNamerAdapter) GetTenantName(ctx context.Context, tenantID string) (string, error) {
-	t, err := a.svc.Get(ctx, tenantID)
-	if err != nil {
-		return "", err
-	}
-	return t.Name, nil
 }
 
 // customerTopupStarter adapts the invoice service to customer.TopupStarter:

@@ -114,7 +114,7 @@ func newFinalizeRig(t *testing.T, name string) *finalizeRig {
 	store := invoice.NewPostgresStore(db)
 	engine := billing.NewEngine(
 		&subStoreAdapter{subscription.NewPostgresStore(db)}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{store},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, store,
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(), customers,
 	)
 	r := &finalizeRig{t: t, ctx: ctx, db: db, tenantID: tenantID, customers: customers, custID: cust.ID, store: store,

@@ -58,7 +58,7 @@ func newPreviewFixture(t *testing.T, name string) *previewFixture {
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{store: pricingStore},
-		&invoiceStoreAdapter{invoiceStore},
+		invoiceStore,
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, nil,
 	)
 	engine.SetCoverageReader(subStore)

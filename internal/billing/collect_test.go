@@ -108,7 +108,7 @@ func TestCollectInvoice(t *testing.T) {
 		if !autoChargePending(t, invoices, inv.ID) {
 			t.Error("a card-less invoice must stay queued so attaching a card collects it")
 		}
-		got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
+		got, _ := invoices.Get(ctx, "t1", inv.ID)
 		if got.InvoiceEmailedAt == nil {
 			t.Error("send-once marker must be stamped")
 		}
@@ -255,7 +255,7 @@ func TestCollect_Credits(t *testing.T) {
 		if len(charger.got) != 0 {
 			t.Errorf("fully covered → no charge, got %d", len(charger.got))
 		}
-		got, _ := invoices.GetInvoice(ctx, "t1", inv.ID)
+		got, _ := invoices.Get(ctx, "t1", inv.ID)
 		if got.Status != domain.InvoicePaid || got.AutoChargePending {
 			t.Errorf("invoice = %s pending=%v, want paid and dequeued", got.Status, got.AutoChargePending)
 		}

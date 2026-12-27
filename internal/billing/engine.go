@@ -291,13 +291,13 @@ type PricingReader interface {
 
 // InvoiceWriter creates invoices and line items.
 type InvoiceWriter interface {
-	// CreateInvoiceWithLineItemsTx inserts an invoice and its line items on
+	// CreateWithLineItemsTx inserts an invoice and its line items on
 	// the caller's transaction, the one that also changes the subscription
 	// (the period close, the cancel). The caller writes the
 	// finalize audit row on the same transaction right after the insert
 	// (emitFinalizeAuditTx), so the invoice and its row commit together.
-	CreateInvoiceWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
-	GetInvoice(ctx context.Context, tenantID, id string) (domain.Invoice, error)
+	CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error)
+	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	// SetInvoiceEmailedAt stamps the send-once marker for the invoice email
 	// the collector sends when no card can pay the invoice, so it goes once,
 	// not on every sweep.
@@ -462,7 +462,7 @@ func (e *Engine) writeUsageInvoiceTx(ctx context.Context, tx *sql.Tx, sub domain
 		return domain.Invoice{}, fmt.Errorf("allocate invoice number: %w", err)
 	}
 	row.InvoiceNumber = num
-	created, err := e.invoices.CreateInvoiceWithLineItemsTx(ctx, tx, sub.TenantID, row, lines)
+	created, err := e.invoices.CreateWithLineItemsTx(ctx, tx, sub.TenantID, row, lines)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -1503,7 +1503,7 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, asOf *time.
 	// Work from the row as it is now, not the list snapshot: a rival
 	// collector may have applied credits or sent the invoice email (and
 	// stamped invoice_emailed_at) between the list and the claim.
-	fresh, err := e.invoices.GetInvoice(ctx, inv.TenantID, inv.ID)
+	fresh, err := e.invoices.Get(ctx, inv.TenantID, inv.ID)
 	if err != nil {
 		release()
 		return false, fmt.Errorf("reload invoice %s after claim: %w", inv.ID, err)

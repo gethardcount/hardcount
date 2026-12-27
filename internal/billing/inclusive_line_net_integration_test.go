@@ -115,7 +115,7 @@ func newComposedRig(t *testing.T, db *postgres.DB, name string, rate float64) co
 	invoices := invoice.NewPostgresStore(db)
 	engine := billing.NewEngine(
 		&subStoreAdapter{subscription.NewPostgresStore(db)}, &usageStoreAdapter{usage.NewPostgresStore(db)},
-		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, &invoiceStoreAdapter{invoices},
+		&pricingStoreAdapter{store: pricing.NewPostgresStore(db)}, invoices,
 		nil, settings, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.WireTestDefaults()

@@ -68,7 +68,7 @@ func TestManualInvoice_TaxComputedAtFinalize(t *testing.T) {
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{store: pricingStore},
-		&invoiceStoreAdapter{invoiceStore},
+		invoiceStore,
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.WireTestDefaults()
@@ -185,7 +185,7 @@ func TestManualInvoice_TaxInclusive_TotalEqualsGross(t *testing.T) {
 		&subStoreAdapter{subStore},
 		&usageStoreAdapter{usageStore},
 		&pricingStoreAdapter{store: pricingStore},
-		&invoiceStoreAdapter{invoiceStore},
+		invoiceStore,
 		nil, settingsStore, testPaymentSetupsNoPM{}, testChargerSentinel{}, clock.Real(),
 	)
 	engine.WireTestDefaults()

@@ -127,6 +127,6 @@ func newRecordingService(store Store) (*Service, *recordingAuditTx) {
 // stubEmailSender satisfies the handler's EmailSender dependency.
 type stubEmailSender struct{}
 
-func (stubEmailSender) SendPasswordReset(ctx context.Context, tenantID, email, resetLink string) error {
+func (stubEmailSender) SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error {
 	return nil
 }
