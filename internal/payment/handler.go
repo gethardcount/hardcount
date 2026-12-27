@@ -276,13 +276,11 @@ func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain
 		return event, "", errEventNotHardcount
 	}
 
-	// Scrub Stripe's free-text failure message before it enters Hardcount
-	// data. It is saved to stripe_webhook_events.failure_message and copied
-	// into invoices.last_payment_error by handlePaymentFailed, so scrubbing
-	// here keeps PII (card last4, emails) out of both.
+	// Stripe's sentence for a failed payment. It is saved on the event, and
+	// handlePaymentFailed copies it to the invoice's last_payment_error.
 	failureMsg := ""
 	if obj.LastError != nil {
-		failureMsg = errs.Scrub(obj.LastError.Message)
+		failureMsg = obj.LastError.Message
 	}
 
 	amount := obj.Amount

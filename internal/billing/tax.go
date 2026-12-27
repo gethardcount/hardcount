@@ -489,7 +489,7 @@ func taxRefusal(err error) error {
 	class := tax.Classify(err)
 	code := "tax_" + string(class)
 	// The sentence around the provider's words adds the full stop.
-	msg := strings.TrimRight(errs.Clip(tax.CleanMessage(err.Error()), 500), ". ")
+	msg := strings.TrimRight(tax.FailureText(err), ". ")
 	switch class {
 	case tax.ErrCodeCustomerDataInvalid:
 		return errs.Invalid("customer", "The tax provider can't tax this customer: "+msg+

@@ -11,23 +11,19 @@ import (
 	"github.com/stripe/stripe-go/v82"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// stripeErrorMessage extracts a clean human-readable message from Stripe SDK
-// errors. All output is run through errs.Scrub so card last4, raw PANs, and
-// emails can't leak into the invoice.last_payment_error column or slog
-// fields downstream. Scrubbing at this single ingress point means every
-// caller (persistence, logging, HTTP responses) is automatically safe.
+// stripeErrorMessage is Stripe's own sentence for a refusal, or its error code
+// when there is no sentence. An error that is not Stripe's keeps its text.
 func stripeErrorMessage(err error) string {
 	var stripeErr *stripe.Error
 	if errors.As(err, &stripeErr) {
 		if stripeErr.Msg != "" {
-			return errs.Scrub(stripeErr.Msg)
+			return stripeErr.Msg
 		}
 		return string(stripeErr.Code)
 	}
-	return errs.Scrub(err.Error())
+	return err.Error()
 }
 
 // PaymentError categorises a failed PaymentIntent attempt. Unknown=true means
@@ -240,7 +236,7 @@ var ErrStripeCredentialsUnavailable error = &notSentError{cause: "Stripe credent
 // PaymentError, and refunds and the checkout sync check for it.
 type StripeKeyError struct {
 	Reason  string // StripeKeyRejected or StripeKeyNotConfigured
-	Message string // Stripe's own sentence, scrubbed; empty for not_configured
+	Message string // Stripe's own sentence; empty for not_configured
 	// AtConfirm: the key was refused at the confirm, after the invoice was
 	// stamped unknown on its PaymentIntent. The invoice is not unchanged, and
 	// collecting again is refused until the unknown sweep has read that
@@ -292,7 +288,7 @@ func (e *StripeKeyError) OperatorErrorCode() string { return "stripe_key_unusabl
 func KeyRefusal(err error) *StripeKeyError {
 	var se *stripe.Error
 	if errors.As(err, &se) && (se.HTTPStatusCode == http.StatusUnauthorized || se.HTTPStatusCode == http.StatusForbidden) {
-		return &StripeKeyError{Reason: StripeKeyRejected, Message: errs.Scrub(se.Msg)}
+		return &StripeKeyError{Reason: StripeKeyRejected, Message: se.Msg}
 	}
 	return nil
 }
@@ -310,7 +306,7 @@ func KeyRefusal(err error) *StripeKeyError {
 // *PaymentError with Unknown=false as a decline. Nor ErrPaymentTransient:
 // that leaves the invoice queued, and the sweep would ask Stripe every tick.
 type BelowMinimumError struct {
-	Message string // Stripe's sentence, scrubbed; it names the minimum
+	Message string // Stripe's sentence; it names the minimum
 }
 
 func (e *BelowMinimumError) Error() string {
@@ -392,8 +388,8 @@ func declineCodeOf(errType, code, declineCode string) string {
 	return ""
 }
 
-// cardErrorMessage is Stripe's message for a card error, scrubbed, and ""
-// for any other error type. Stripe: "For card errors, these messages can be
+// cardErrorMessage is Stripe's message for a card error, and "" for any
+// other error type. Stripe: "For card errors, these messages can be
 // shown to your users" (https://docs.stripe.com/api/errors, message). The
 // other types' messages are written for the developer ("This
 // PaymentIntent's payment_method could not be updated"), so the customer's
@@ -402,7 +398,7 @@ func cardErrorMessage(errType, msg string) string {
 	if errType != string(stripe.ErrorTypeCard) {
 		return ""
 	}
-	return errs.Scrub(msg)
+	return msg
 }
 
 // classifyStripeError maps a stripe-go SDK error to a PaymentError. Non-Stripe
@@ -414,7 +410,7 @@ func classifyStripeError(err error) *PaymentError {
 	}
 	var stripeErr *stripe.Error
 	if !errors.As(err, &stripeErr) {
-		return &PaymentError{Message: errs.Scrub(err.Error()), Unknown: true}
+		return &PaymentError{Message: err.Error(), Unknown: true}
 	}
 
 	pe := &PaymentError{
@@ -563,8 +559,8 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
 		Params: stripe.Params{
 			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.PaymentMethodID)),
-			Metadata:       metadata,
 		},
+		Metadata:    metadata,
 		Description: stripe.String(params.Description),
 	})
 	if err != nil {
@@ -634,7 +630,7 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 // below Stripe's minimum is its own error, the rest by classifyStripeError.
 func classifyPaymentIntentWriteError(err error) error {
 	if isRateLimited(err) {
-		return fmt.Errorf("%w: stripe rate limit: %v", ErrPaymentTransient, errs.Scrub(err.Error()))
+		return fmt.Errorf("%w: stripe rate limit: %v", ErrPaymentTransient, err)
 	}
 	if ke := KeyRefusal(err); ke != nil {
 		return ke

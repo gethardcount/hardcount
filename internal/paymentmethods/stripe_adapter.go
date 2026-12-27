@@ -104,11 +104,9 @@ func (a *StripeAdapter) EnsureStripeCustomer(ctx context.Context, tenantID, cust
 	// platform's create-customer-on-Stripe call carries the
 	// upstream's known fields, not just an ID.
 	params := &stripe.CustomerCreateParams{
-		Params: stripe.Params{
-			Metadata: map[string]string{
-				"hardcount_tenant_id":   tenantID,
-				"hardcount_customer_id": customerID,
-			},
+		Metadata: map[string]string{
+			"hardcount_tenant_id":   tenantID,
+			"hardcount_customer_id": customerID,
 		},
 	}
 	if cust.Email != "" {
@@ -210,7 +208,7 @@ func (a *StripeAdapter) CreateSetupCheckoutSession(ctx context.Context, stripeCu
 		// locally — the exact symptom that surfaced 2026-05-26).
 		// Stripe does not auto-copy Session metadata to SetupIntent.
 		SetupIntentData: &stripe.CheckoutSessionCreateSetupIntentDataParams{Metadata: metadata},
-		Params:          stripe.Params{Metadata: metadata},
+		Metadata:        metadata,
 	})
 	if err != nil {
 		return "", "", setupError("stripe create setup checkout session", err)

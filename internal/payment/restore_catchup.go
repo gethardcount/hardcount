@@ -320,7 +320,7 @@ func (c *CatchUp) catchUpAccount(ctx context.Context, acct tenantstripe.Account,
 func failAccount(res AccountCatchUp, err error) AccountCatchUp {
 	var se *stripe.Error
 	if errors.As(err, &se) && (se.HTTPStatusCode == http.StatusUnauthorized || se.HTTPStatusCode == http.StatusForbidden) {
-		res.KeyRefused = "Stripe refused the key: " + errs.Scrub(se.Msg)
+		res.KeyRefused = "Stripe refused the key: " + se.Msg
 		return res
 	}
 	res.Err = err
