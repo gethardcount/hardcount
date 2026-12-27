@@ -2,7 +2,7 @@
 
 Your gateway or app sends Hardcount a usage event each time a customer uses something, such as 1,200 tokens on one model. This page answers one question: how many events can Hardcount save each second, for a long stretch, without slowing down?
 
-**Short answer: 12,000 a second on a large database server,** measured in August 2026. Hardcount's code has changed since then and we have not measured it again, so take these figures as a guide.
+**Short answer: 12,000 a second on a large database server,** measured in August 2026 (4 of 5 runs passed). Hardcount's code has changed since then and we have not measured it again, so take these figures as a guide.
 
 ## What we did
 
@@ -20,13 +20,14 @@ An app can put several events in one request, which is faster than sending them 
 | 64 GB | 12,000 | 10 | 0.023 seconds | 4 of 5 |
 | 64 GB | 15,000 | 100 | 0.044 seconds | 4 of 5 |
 
-- **With more space set aside for Postgres's log files,** the two faster loads passed 5 of 5, and requests took about as long as before. Postgres writes each change to those files first ([the setting](../failure-modes/rfm-001-wal-pool-exhaustion.md)).
-- **The database was the limit, not Hardcount.** Hardcount's own server was mostly idle.
+- **The two failed runs.** The database stalled for a minute or two, so about 460 requests in each run could not be sent on time.
+- **A second series passed 5 of 5 at both speeds.** Postgres first writes each change to a set of files, and this series gave those files more space ([the setting](../failure-modes/rfm-001-wal-pool-exhaustion.md)). At 12,000, a repeat without that change passed 5 of 5 too.
+- **The database was the limit,** after we fixed one slow point in Hardcount that the first runs found. Hardcount's own server was mostly idle.
 - **The smaller database slowed down as it filled up.** We also tried 5,000 events a second on it. At about 60 million stored events, the data no longer fit in its memory, and only 1 of 3 runs passed.
 
 ## Why it matters to you
 
-- **Most installs are far below this.** 1,000 events a second is about 86 million a day. A small server at €6.49 a month took 12 a second, about 1 million a day, in [another test](../scale.md#what-one-small-server-handles).
+- **Compare it with your own number.** 1,000 events a second is about 86 million a day. A small server at €6.49 a month took 12 a second, about 1 million a day, in [another test](../scale.md#what-one-small-server-handles).
 - **Send events in groups if you have many.** One request can hold up to 1,000.
 - **If you need more, start with the database's memory,** then its disk. [What to do, in order](../scale.md#if-you-need-more).
 

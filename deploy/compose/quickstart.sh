@@ -262,11 +262,12 @@ show_login() {
 say_version() {
   local image version
   image=$(sed -n 's/^HARDCOUNT_IMAGE=//p' .env | tail -1)
-  version=${image##*:}
-  if [ -z "$image" ]; then
-    say "Starting the Hardcount you built from this checkout."
-    return
-  fi
+  case "$image" in
+    "") say "Starting the Hardcount you built from this checkout."; return ;;
+    *@*) say "Starting the image your .env names: $image"; return ;;
+    ghcr.io/gethardcount/hardcount:*) version=${image##*:} ;;
+    *) say "Starting the image your .env names: $image"; return ;;
+  esac
   say "Starting Hardcount ${version} from the published images."
   say "The first start downloads them, which can take a few minutes."
   if [ "$version" != "$HARDCOUNT_VERSION" ]; then

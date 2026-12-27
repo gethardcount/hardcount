@@ -123,6 +123,13 @@ check "another release's script: names the version the .env runs" said "Starting
 check "another release's script: says the install stays on it" said "this install stays on $own"
 check "another release's script: keeps the .env" cmp -s "$dir/.env" "$work/own.env"
 cp "$work/quickstart.sh" "$dir/quickstart.sh"
+sed 's/^HARDCOUNT_IMAGE=.*/HARDCOUNT_IMAGE=localhost:5000\/mine/' "$work/own.env" > "$dir/.env"
+qs ""
+check "an image of the user's own: named as it is" said "Starting the image your .env names: localhost:5000/mine"
+grep -v '^HARDCOUNT_IMAGE=' "$work/own.env" > "$dir/.env"
+qs ""
+check "built from the checkout: says so" said "Starting the Hardcount you built from this checkout."
+cp "$work/own.env" "$dir/.env"
 qs "" demo
 check "demo names its project on every Compose call" every_call_names hardcount-quickstart
 

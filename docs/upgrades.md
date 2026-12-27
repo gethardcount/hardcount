@@ -26,7 +26,7 @@ only way back.
 ### Upgrade a quick start
 
 A quick start keeps running the version its `.env` names. A newer
-`quickstart.sh` says so and does not change it. The steps below take no
+`quickstart.sh` says so and does not change the `.env`. The steps below take no
 backup, because a quick start holds trial data. After step 4 there is no way
 back to the old version except to delete the install and start again.
 
@@ -34,7 +34,9 @@ back to the old version except to delete the install and start again.
    Your data is kept."
 2. Get the new release. Replace `v0.X.Y` with its number:
    `git fetch --tags && git checkout v0.X.Y`
-3. In `deploy/compose/.env`, change the version at the end of two lines:
+3. In `deploy/compose/.env`, change the version at the end of two lines. If
+   you started with `./quickstart.sh --build`, the file does not have them:
+   skip this step, and run `./quickstart.sh --build` in step 4.
 
    ```bash
    HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:v0.X.Y
