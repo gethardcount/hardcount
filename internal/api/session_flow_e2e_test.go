@@ -22,7 +22,7 @@ func TestE2E_DashboardSession_ModeAndPasswordReset(t *testing.T) {
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "session-flow-bootstrap")
 	// Reset links are built only from this setting, never from the request.
 	t.Setenv("DASHBOARD_BASE_URL", "http://dash.session-flow.test")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const email, password = "owner@session-flow.test", "session-flow-pw-12"

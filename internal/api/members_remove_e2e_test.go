@@ -23,7 +23,7 @@ func TestRemoveMember_OneAuditRowAndTheMemberSignedOut(t *testing.T) {
 	// Invites are refused on a server with no SMTP. No dispatcher runs in
 	// this test, so nothing connects to this host.
 	t.Setenv("SMTP_HOST", "smtp.remove-member.invalid")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	const ownerEmail, ownerPassword = "owner@remove-member.test", "remove-member-owner-pw"

@@ -133,7 +133,7 @@ type poolRig struct {
 
 func startPoolRig(t *testing.T, db *postgres.DB) *poolRig {
 	t.Helper()
-	r := &poolRig{t: t, db: db, srv: NewServer(db, clock.Real(), nil)}
+	r := &poolRig{t: t, db: db, srv: NewServer(db, clock.Real())}
 	// Last of the cleanups, when the locks are released and the pool's limit
 	// is lifted: no request runs into the next test.
 	t.Cleanup(r.running.Wait)

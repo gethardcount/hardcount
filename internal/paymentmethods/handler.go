@@ -5,9 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -32,7 +30,6 @@ type Handler struct {
 	customerLookup CustomerLookup
 	emailer        SetupLinkEmailer
 	auditLogger    AuditWriter
-	cooldown       CooldownGate
 	// emailConfigured: whether this server can send email (SMTP_HOST set).
 	emailConfigured bool
 }
@@ -49,14 +46,6 @@ type CustomerLookup interface {
 // empty — the template falls back to a default body when so.
 type SetupLinkEmailer interface {
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
-}
-
-// CooldownGate enforces a per-customer minimum interval between
-// send-setup-email calls. Defends against operator double-click and
-// abusive automation. Satisfied by *middleware.RateLimiter via its
-// AllowKey method. Optional: nil = no cooldown (local dev / tests).
-type CooldownGate interface {
-	AllowKey(ctx context.Context, key string) (remaining int, resetAt time.Time, allowed bool)
 }
 
 // AuditWriter is declared in service.go — operator handler reuses
@@ -81,11 +70,6 @@ func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = conf
 
 // SetAuditLogger wires audit on operator-initiated actions.
 func (h *Handler) SetAuditLogger(a AuditWriter) { h.auditLogger = a }
-
-// SetCooldown wires the per-customer cooldown gate on
-// send-setup-email. Without it, an operator double-click could send
-// two emails ~30s apart. Optional in tests / local dev.
-func (h *Handler) SetCooldown(c CooldownGate) { h.cooldown = c }
 
 // OperatorRoutes mounts the operator-side PM surface under
 // /v1/customers/{customer_id}/payment-methods. Industry parity: Chargebee, Lago, Orb
@@ -308,25 +292,6 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		respond.FromError(w, r, errs.EmailNotConfigured(), "payment_method")
 		return
 	}
-	// One send per customer per 60 seconds, against a double click or two
-	// operators at once. Taken after the checks above, so their refusals
-	// do not start it, and before the Stripe setup session is made.
-	if h.cooldown != nil {
-		key := "setup-link:" + tenantID + ":" + customerID
-		_, resetAt, allowed := h.cooldown.AllowKey(r.Context(), key)
-		if !allowed {
-			retryIn := int(time.Until(resetAt).Seconds())
-			if retryIn < 1 {
-				retryIn = 1
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(retryIn))
-			respond.Error(w, r, http.StatusTooManyRequests,
-				"cooldown_active",
-				"a setup link was sent to this customer recently — wait before sending again")
-			return
-		}
-	}
-
 	url, sessionID, err := h.svc.CreateSetupSession(r.Context(), tenantID, customerID, "")
 	if err != nil {
 		respond.FromError(w, r, err, "payment_method")

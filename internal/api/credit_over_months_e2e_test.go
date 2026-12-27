@@ -22,7 +22,7 @@ func TestE2E_CreditPaysSeveralMonths(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	day := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
 	wall := clock.NewFake(day(time.January, 1).Add(10 * time.Hour))
-	srv := NewServer(db, wall, nil)
+	srv := NewServer(db, wall)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	admin := testutil.AdminPool(t)

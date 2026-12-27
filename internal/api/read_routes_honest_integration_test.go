@@ -19,7 +19,7 @@ func TestReadRoutesHonest(t *testing.T) {
 	// timestamp lands at the server's time, so a second time.Now() would
 	// name the next day if midnight UTC fell between the two.
 	frozen := time.Now().UTC()
-	ts := httptest.NewServer(NewServer(db, clock.NewFake(frozen), nil))
+	ts := httptest.NewServer(NewServer(db, clock.NewFake(frozen)))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Read Routes Honest Co")

@@ -13,7 +13,7 @@ import (
 // has its period start at its created_at.
 func TestE2E_ALiveInvoiceCreateReadsOneInstant(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, "Live Invoice One Instant Co")
 	key := createAPIKeyWithMode(t, db, tenantID, true)

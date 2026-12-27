@@ -22,7 +22,7 @@ func TestE2E_CheckoutPageExpiresWhenTheInvoiceStopsAsking(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// The hosted page takes payment only with these addresses set.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.checkout-expiry.test")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Checkout Expiry Co")

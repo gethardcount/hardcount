@@ -29,7 +29,7 @@ func TestE2E_IdempotencyKey_ClientHangUp_RequestRunsToItsEnd(t *testing.T) {
 	hangUp := &hangUpAtInsert{table: "customers"}
 	db := testutil.OpenTracedDB(t, hangUp)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "idem-hangup-bootstrap")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

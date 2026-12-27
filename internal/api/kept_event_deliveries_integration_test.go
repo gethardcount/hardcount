@@ -25,7 +25,7 @@ import (
 //     answers for the original event and every replay of it.
 func TestKeptEventDeliveries_AnswersTheCHANGELOGNames(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Kept Deliveries Co")

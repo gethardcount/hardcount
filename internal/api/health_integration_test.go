@@ -16,7 +16,7 @@ import (
 // before the listener closes while an orchestrator keeps the replica alive.
 func TestHealth_ReadinessFailsFirstWhenDrainingAndLivenessStays200(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, nil, nil)
+	srv := NewServer(db, nil)
 	t.Cleanup(func() { draining.Store(false) })
 
 	get := func(path string) (int, string, map[string]any) {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/redis/go-redis/v9"
 
 	"github.com/gethardcount/hardcount/internal/analytics"
 	mw "github.com/gethardcount/hardcount/internal/api/middleware"
@@ -49,53 +48,47 @@ type Server struct {
 	router chi.Router
 
 	// What the routes read; wire sets them.
-	db                *postgres.DB
-	clk               clock.Clock
-	invoiceStore      *invoice.PostgresStore
-	subStore          *subscription.PostgresStore
-	usageStore        *usage.PostgresStore
-	customerStore     *customer.PostgresStore
-	tenantStripeH     *tenantstripe.Handler
-	pricingSvc        *pricing.Service
-	customerH         *customer.Handler
-	pricingH          *pricing.Handler
-	subH              *subscription.Handler
-	usageSvc          *usage.Service
-	usageH            *usage.Handler
-	unpricedUsage     *usage.Unpriced
-	customerUsageH    *usage.CustomerUsageHandler
-	providerCostH     *usage.ProviderCostHandler
-	creditH           *credit.Handler
-	creditNoteH       *creditnote.Handler
-	webhookOutH       *webhook.Handler
-	auditLogger       *audit.Logger
-	auditH            *audit.Handler
-	authSvc           *auth.Service
-	authH             *auth.Handler
-	settingsH         *tenant.SettingsHandler
-	priceListH        *pricelist.Handler
-	webhookH          *payment.Handler
-	invoiceH          *invoice.Handler
-	hostedInvoiceH    *hostedinvoice.Handler
-	billingH          *billing.Handler
-	createPreviewH    *billing.CreatePreviewHandler
-	analyticsH        *analytics.Handler
-	paymentMethodsH   *paymentmethods.Handler
-	sessionSvc        *session.Service
-	userSvc           *user.Service
-	dashboardAuthH    *user.Handler
-	membersSvc        *dashmembers.Service
-	membersH          *dashmembers.Handler
-	emailSettingsH    *emailSettingsHandler
-	rateLimiter       *mw.RateLimiter
-	bootstrapLimiter  *mw.RateLimiter
-	authLimiter       *mw.RateLimiter
-	ingestLimiter     *mw.RateLimiter
-	gateLimiter       *mw.RateLimiter
-	gateH             *gate.Handler
-	publicPageLimiter *mw.RateLimiter
-	opts              serverOptions
-	settings          config.Server
+	db              *postgres.DB
+	clk             clock.Clock
+	invoiceStore    *invoice.PostgresStore
+	subStore        *subscription.PostgresStore
+	usageStore      *usage.PostgresStore
+	customerStore   *customer.PostgresStore
+	tenantStripeH   *tenantstripe.Handler
+	pricingSvc      *pricing.Service
+	customerH       *customer.Handler
+	pricingH        *pricing.Handler
+	subH            *subscription.Handler
+	usageSvc        *usage.Service
+	usageH          *usage.Handler
+	unpricedUsage   *usage.Unpriced
+	customerUsageH  *usage.CustomerUsageHandler
+	providerCostH   *usage.ProviderCostHandler
+	creditH         *credit.Handler
+	creditNoteH     *creditnote.Handler
+	webhookOutH     *webhook.Handler
+	auditLogger     *audit.Logger
+	auditH          *audit.Handler
+	authSvc         *auth.Service
+	authH           *auth.Handler
+	settingsH       *tenant.SettingsHandler
+	priceListH      *pricelist.Handler
+	webhookH        *payment.Handler
+	invoiceH        *invoice.Handler
+	hostedInvoiceH  *hostedinvoice.Handler
+	billingH        *billing.Handler
+	createPreviewH  *billing.CreatePreviewHandler
+	analyticsH      *analytics.Handler
+	paymentMethodsH *paymentmethods.Handler
+	sessionSvc      *session.Service
+	userSvc         *user.Service
+	dashboardAuthH  *user.Handler
+	membersSvc      *dashmembers.Service
+	membersH        *dashmembers.Handler
+	emailSettingsH  *emailSettingsHandler
+	gateH           *gate.Handler
+	opts            serverOptions
+	settings        config.Server
 
 	BillingEngine    *billing.Engine
 	SettingsStore    *tenant.SettingsStore
@@ -124,8 +117,8 @@ type Server struct {
 // and mounts the routes. A nil clk means the real clock. It panics when a
 // required collaborator or audit emitter is not wired, or when the
 // built-in price lists fail to load, so a broken build or wiring stops boot.
-func NewServer(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOption) *Server {
-	s := wire(db, clk, rdb, opts...)
+func NewServer(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
+	s := wire(db, clk, opts...)
 	s.router = s.routes()
 	return s
 }
@@ -162,7 +155,7 @@ func (s *Server) routes() chi.Router {
 	r.Use(mw.AuditCoverage(auditRoute))
 
 	// Public. Every group refuses a query parameter its route does not take
-	// (refuseUnknownQuery), right after its rate limit, where it has one.
+	// (refuseUnknownQuery).
 	r.With(refuseUnknownQuery, requestTime).Get("/health", handleHealth)
 	r.With(refuseUnknownQuery, requestTime).Get("/health/ready", handleDeepHealth(s.db))
 	r.With(refuseUnknownQuery, requestTime).Handle("/metrics", mw.MetricsAuth(s.opts.appEnv, s.settings.MetricsToken, mw.MetricsHandler()))
@@ -177,9 +170,13 @@ func (s *Server) routes() chi.Router {
 		Audit:        s.auditLogger,
 	}
 	audit.MustWired(&bootstrapDeps)
+
+	// Bootstrap, the account routes and the public pages share one count per
+	// client address.
+	limitByAddress := mw.LimitByAddress()
 	bootstrapH := tenant.NewBootstrapHandler(s.db, bootstrapDeps)
 	r.Group(func(r chi.Router) {
-		r.Use(s.bootstrapLimiter.Middleware())
+		r.Use(limitByAddress)
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
@@ -189,10 +186,10 @@ func (s *Server) routes() chi.Router {
 	// The dashboard's account routes (sign-in and sign-out, the mode switch,
 	// password reset, invitations) take no API key. The CSRF guard is
 	// here because sign-in sets the session cookie: a cross-site POST would
-	// fix a sign-in. One limiter slows password and invite-token guessing.
+	// fix a sign-in.
 	r.Route("/v1/auth", func(r chi.Router) {
 		r.Use(mw.CSRFGuard(allowedOrigins))
-		r.Use(s.authLimiter.Middleware())
+		r.Use(limitByAddress)
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
@@ -210,10 +207,9 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// The public pages (the hosted invoice, the cost dashboard)
-	// take no auth: the token in the path is the credential. They share one
-	// tight per-address bucket, so guessing a token is not free.
+	// take no auth: the token in the path is the credential.
 	r.Group(func(r chi.Router) {
-		r.Use(s.publicPageLimiter.Middleware())
+		r.Use(limitByAddress)
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
@@ -222,8 +218,8 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// Every other /v1 route takes a session cookie or a Bearer key, passes the
-	// route table's permission check, then joins one of four groups, which
-	// differ in rate limit, Idempotency and time limit. The CSRF guard comes
+	// route table's permission check, then joins one of three groups, which
+	// differ in Idempotency and time limit. The CSRF guard comes
 	// before authentication, so a cross-site write is refused before the
 	// session cookie is read. The permission check answers a path no route
 	// serves with its 404 or 405 (noRoute), so a group's steps and handlers run
@@ -239,7 +235,6 @@ func (s *Server) routes() chi.Router {
 		// The CSV exports: five minutes (a full export outlasts 30 s), and no
 		// Idempotency (GET only).
 		r.Group(func(r chi.Router) {
-			r.Use(s.rateLimiter.Middleware())
 			r.Use(refuseUnknownQuery)
 			r.Use(mw.Timeout(exportTimeout))
 			r.Use(requestTime)
@@ -247,31 +242,19 @@ func (s *Server) routes() chi.Router {
 			r.Mount("/exports", exportsH.Routes())
 		})
 
-		// Usage ingest: its own, much larger bucket, because LiteLLM drops a
-		// rate-limited event for good, and no Idempotency, because each event's
-		// own key already stops a second copy.
+		// Usage and the gate: no Idempotency, because each event's own key
+		// already stops a second copy, and the gate only reads.
 		r.Group(func(r chi.Router) {
-			r.Use(s.ingestLimiter.Middleware())
 			r.Use(refuseUnknownQuery)
 			r.Use(mw.Timeout(requestTimeout))
 			r.Use(requestTime)
 			r.Mount("/usage-events", s.usageH.Routes())
 			r.Mount("/integrations/litellm", litellm.New(s.customerStore, s.pricingSvc, s.usageSvc).Routes())
-		})
-
-		// The gate: its own bucket, for a gateway that asks about each active
-		// customer every few seconds.
-		r.Group(func(r chi.Router) {
-			r.Use(s.gateLimiter.Middleware())
-			r.Use(refuseUnknownQuery)
-			r.Use(mw.Timeout(requestTimeout))
-			r.Use(requestTime)
 			r.Get("/gate", s.gateH.Get)
 		})
 
 		// Ordinary routes: replayable by Idempotency-Key, 30 s.
 		r.Group(func(r chi.Router) {
-			r.Use(s.rateLimiter.Middleware())
 			r.Use(refuseUnknownQuery)
 			// keepsNoKey says which requests Idempotency holds no key for.
 			// Timeout must stay inside Idempotency: a request with a key runs
@@ -340,10 +323,10 @@ func useRequestEdge(r chi.Router, trustProxy string, trustedProxies []*net.IPNet
 	r.Use(mw.RequestID)
 	switch {
 	case strings.EqualFold(strings.TrimSpace(trustProxy), "none"):
-		slog.Info("TRUST_PROXY=none — no proxy in front; rate limiting keys on the direct TCP peer")
+		slog.Info("TRUST_PROXY=none — no proxy in front; the client address is the direct TCP peer")
 	case len(trustedProxies) == 0:
 		// Production refuses to start in this state (config.validateFatal).
-		slog.Warn("TRUST_PROXY not set — X-Forwarded-For ignored; rate limiting keys on the direct TCP peer. Behind a balancer that is ONE bucket for everyone: set TRUST_PROXY to the balancer's CIDR, or TRUST_PROXY=none if there is no proxy.")
+		slog.Warn("TRUST_PROXY not set — X-Forwarded-For ignored; the client address is the direct TCP peer. Behind a balancer, everyone then shares one request limit and one address in the audit log: set TRUST_PROXY to the balancer's CIDR, or TRUST_PROXY=none if there is no proxy.")
 	}
 	r.Use(mw.TrustedClientIP(trustedProxies))
 	r.Use(begin)

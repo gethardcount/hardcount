@@ -33,7 +33,7 @@ type topupEnv struct {
 func newTopupEnv(t *testing.T, name string) topupEnv {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 	return topupEnv{db: db, ts: ts, tenantID: tenantID, key: createAPIKeyWithMode(t, db, tenantID, false)}

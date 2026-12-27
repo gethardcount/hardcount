@@ -71,7 +71,7 @@ func newInstantRig(t *testing.T, live bool) *instantRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	clk := &runClock{at: lagP0}
-	r := &instantRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil, WithInvoiceGrace(0)), live: live}
+	r := &instantRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, WithInvoiceGrace(0)), live: live}
 	r.tenantID = testutil.CreateTestTenant(t, db, "request one instant")
 	r.auth = "Bearer " + createAPIKeyWithMode(t, db, r.tenantID, live)
 	meter := r.must(http.MethodPost, "/v1/meters", lagP0, map[string]any{

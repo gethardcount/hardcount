@@ -143,7 +143,7 @@ func TestE2E_BelowStripeMinimum(t *testing.T) {
 	// The hosted page takes payment, and setup sessions return the customer,
 	// only with these addresses set; they have no default.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.min-charge.test")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

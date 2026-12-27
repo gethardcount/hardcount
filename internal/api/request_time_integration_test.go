@@ -13,7 +13,7 @@ import (
 // now.
 func TestRequestTime_ALiveBalanceRunsOnTheServersClock(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 	tenantID := testutil.CreateTestTenant(t, db, "Request Time Co")
 	key := createAPIKeyWithMode(t, db, tenantID, false)

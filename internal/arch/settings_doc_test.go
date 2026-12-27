@@ -19,7 +19,7 @@ import (
 // closure over intEnv; it counts only inside internal/config.
 var envReaders = map[string]bool{
 	"Getenv": true, "LookupEnv": true,
-	"envOr": true, "intEnv": true, "boolEnv": true, "rateLimitEnv": true,
+	"envOr": true, "intEnv": true, "boolEnv": true,
 }
 
 var envName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)

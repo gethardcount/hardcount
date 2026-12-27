@@ -45,7 +45,7 @@ func newNoStripeRig(t *testing.T, name string, env ...string) *noStripeRig {
 	for i := 0; i+1 < len(env); i += 2 {
 		t.Setenv(env[i], env[i+1])
 	}
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	r := &noStripeRig{t: t, db: db, srv: srv, ts: ts}

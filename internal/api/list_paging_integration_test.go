@@ -125,7 +125,7 @@ func TestListsDoc_NamesTheSetsThatDoNotPage(t *testing.T) {
 
 func TestListRoutes_OnePagingStyle(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -432,7 +432,7 @@ func TestListRoutes_OnePagingStyle(t *testing.T) {
 // so. It is now on page 6 at limit 100, and total counts it.
 func TestPlans_ListPagesPastFiveHundred(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Five Hundred Plans Co")
@@ -483,7 +483,7 @@ func TestPlans_ListPagesPastFiveHundred(t *testing.T) {
 // keeps the order stable from page to page.
 func TestLists_ReachRowsPastOldReadCaps(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Past The Caps Co")

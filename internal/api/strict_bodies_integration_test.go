@@ -40,7 +40,7 @@ func newStrictRig(t *testing.T) *strictRig {
 	// Set HOSTED_INVOICE_BASE_URL so the setup-link routes get past it to the
 	// Stripe check TestStripeNotConnected_Answers409 asserts.
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "http://dash.strict-bodies.test")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 
 	const email, password = "owner@strict-bodies.test", "strict-bodies-pw-12"

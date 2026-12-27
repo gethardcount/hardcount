@@ -38,7 +38,7 @@ type limiterSays struct {
 	wait    time.Duration
 }
 
-func (l limiterSays) AllowKeyRetry(context.Context, string) (time.Duration, bool) {
+func (l limiterSays) Allow(string) (time.Duration, bool) {
 	return l.wait, l.allowed
 }
 

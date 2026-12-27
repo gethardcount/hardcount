@@ -31,7 +31,7 @@ func TestE2E_IdempotencyKey_HandlerPanic_RetryGetsThe500AtOnce(t *testing.T) {
 	crash := &panicAtAuditRow{}
 	db := testutil.OpenTracedDB(t, crash)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", "idem-panic-bootstrap")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

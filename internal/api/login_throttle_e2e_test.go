@@ -47,7 +47,7 @@ func throttleServer(t *testing.T) (*postgres.DB, *httptest.Server) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HARDCOUNT_BOOTSTRAP_TOKEN", throttleBootToken)
 	t.Setenv("TRUST_PROXY", "127.0.0.1/32")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	flowBootstrap(t, ts, throttleBootToken, throttleOwner, throttlePassword)
 	return db, ts
@@ -327,7 +327,7 @@ func TestE2E_LoginThrottle_CapsOneEmailAcrossAddresses(t *testing.T) {
 // does not double the allowance.
 func TestE2E_LoginThrottle_TwoServersShareTheCount(t *testing.T) {
 	db, one := throttleServer(t)
-	two := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	two := httptest.NewServer(NewServer(db, clock.Real()))
 	defer two.Close()
 	const ip = "198.51.100.60"
 

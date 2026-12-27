@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/analytics"
-	mw "github.com/gethardcount/hardcount/internal/api/middleware"
 	"github.com/gethardcount/hardcount/internal/audit"
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/billing"
@@ -25,6 +24,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/ratelimit"
 	"github.com/gethardcount/hardcount/internal/platform/wired"
 	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
@@ -36,7 +36,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 	"github.com/gethardcount/hardcount/internal/user"
 	"github.com/gethardcount/hardcount/internal/webhook"
-	"github.com/redis/go-redis/v9"
 	"github.com/stripe/stripe-go/v82"
 )
 
@@ -47,7 +46,6 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	invoiceGrace time.Duration
 	appEnv       string
-	rateLimits   config.RateLimits
 	stripeKeys   map[tenantstripe.Account]string
 }
 
@@ -63,12 +61,6 @@ func WithAppEnv(env string) ServerOption {
 	return func(o *serverOptions) { o.appEnv = env }
 }
 
-// WithRateLimits sets the HARDCOUNT_RATE_LIMIT_* limits config.Load parsed.
-// Without it NewServer uses config.DefaultRateLimits.
-func WithRateLimits(rl config.RateLimits) ServerOption {
-	return func(o *serverOptions) { o.rateLimits = rl }
-}
-
 // WithInvoiceGrace sets INVOICE_GRACE_PERIOD (ADR-120). The billing runs'
 // due scans and the backlog gauges take the same value, so they agree on
 // when a period is due.
@@ -80,11 +72,11 @@ func WithInvoiceGrace(d time.Duration) ServerOption {
 // what the routes read. Each value is built once what it needs exists. The
 // boot gates near the end refuse to start with an engine collaborator, audit
 // emitter or outbox left unwired.
-func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOption) *Server {
+func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if clk == nil {
 		clk = clock.Real()
 	}
-	o := serverOptions{appEnv: "local", rateLimits: config.DefaultRateLimits()}
+	o := serverOptions{appEnv: "local"}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -422,8 +414,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		emailSender.IsConfigured(),
 	)
 	dashboardAuthH.SetAuditLogger(auditLogger)
-	// The sign-in throttle (ADR-094) counts in Postgres, so it holds without
-	// Redis. With no encryption key, in development, it uses a fixed key.
+	// The sign-in throttle (ADR-094) counts in Postgres. With no encryption key, in development, it uses a fixed key.
 	throttleKey, err := user.ThrottleKey(srv.EncryptionKey)
 	if err != nil {
 		panic(err.Error()) // srv.Check refused a key ThrottleKey refuses
@@ -486,42 +477,9 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 		RestoreCatchUp:      payment.NewCatchUp(stripeAdapter, stripeClients, tenantStripeSvc, customerStore, creditNoteStore),
 	}
 
-	// Rate limits. docs/settings.md gives each limit, and the runbook what the
-	// general, public-page, ingest and sign-in limits do while Redis is down
-	// (docs/ops/runbook/replica-will-not-start.md#redis-going-down-after-boot).
-	// rdb is nil outside production, and in `restore catch-up`, which serves
-	// no routes.
-	failClosedInProd := mw.FailOpen
-	if o.appEnv == "production" {
-		failClosedInProd = mw.FailClosed
-	}
-	rateLimiter := mw.NewRateLimiter(rdb, "general", o.rateLimits.GeneralPerMinute, time.Minute, failClosedInProd)
-	// Bootstrap and sign-in share the "auth" bucket of each address. It is not
-	// "general": two rates on one GCRA key corrupt each other. Bootstrap fails
-	// closed in production, as general does.
-	bootstrapLimiter := mw.NewRateLimiter(rdb, "auth", o.rateLimits.AuthPerMinute, time.Minute, failClosedInProd)
-	// Sign-in never fails closed, or a Redis outage would lock operators out;
-	// it counts in this process instead (ADR-095).
-	authLimiter := mw.NewRateLimiter(rdb, "auth", o.rateLimits.AuthPerMinute, time.Minute, mw.CountLocally)
-	// Ingest never fails closed: LiteLLM does not retry, so a 429 is an event
-	// never billed.
-	ingestLimiter := mw.NewRateLimiter(rdb, "ingest", o.rateLimits.IngestPerSecond, time.Second, mw.FailOpen)
-	// The gate never fails closed, or a Redis outage would stop the operator's
-	// customers. It counts in this process instead: an ask about an unknown
-	// customer reads the database every time.
-	gateLimiter := mw.NewRateLimiter(rdb, "gate", o.rateLimits.GatePerSecond, time.Second, mw.CountLocally)
-	// The public pages: 60 a minute per address, room for about ten customers
-	// behind one NAT. The Redis key keeps its first name, "hosted_invoice".
-	publicPageLimiter := mw.NewRateLimiter(rdb, "hosted_invoice", 60, time.Minute, failClosedInProd)
-	// One setup-link email per customer a minute, against a double click. An
-	// outage risks only a second email, so it fails open.
-	setupLinkCooldown := mw.NewRateLimiter(rdb, "setup_link", 1, time.Minute, mw.FailOpen)
-	paymentMethodsH.SetCooldown(setupLinkCooldown)
 	// Each customer's purchases from their cost link, against a leaked link
-	// asking the tax provider without end. It fails closed in production, as
-	// the public pages' bucket in front of it does.
-	customerTopupLimiter := mw.NewRateLimiter(rdb, "customer_topup", customer.PurchasesPerHour, time.Hour, failClosedInProd)
-	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: srv.HostedInvoiceBaseURL}, customerTopupLimiter)
+	// asking the tax provider without end.
+	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: srv.HostedInvoiceBaseURL}, ratelimit.New(customer.PurchasesPerHour, time.Hour))
 	costDashboardSvc.SetPurchases(costDashboardPurchases{invoices: invoiceSvc})
 	customerH.SetCreditPageBaseURL(srv.HostedInvoiceBaseURL)
 
@@ -563,13 +521,7 @@ func wire(db *postgres.DB, clk clock.Clock, rdb *redis.Client, opts ...ServerOpt
 	s.membersSvc = membersSvc
 	s.membersH = membersH
 	s.emailSettingsH = emailSettingsH
-	s.rateLimiter = rateLimiter
-	s.bootstrapLimiter = bootstrapLimiter
-	s.authLimiter = authLimiter
-	s.ingestLimiter = ingestLimiter
-	s.gateLimiter = gateLimiter
 	s.gateH = gate.NewHandler(gateSvc)
-	s.publicPageLimiter = publicPageLimiter
 	s.opts = o
 	s.settings = srv
 	return s

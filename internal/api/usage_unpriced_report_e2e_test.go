@@ -38,7 +38,7 @@ func TestUnpricedUsage_HourlyReport(t *testing.T) {
 	tokens := r.newMeter("tokens")
 	ai := r.planPricing("plan_ai", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "m1"}})
 	r.newSub(ai, lagP0)
-	srv2 := NewServer(r.db, r.clk, nil)
+	srv2 := NewServer(r.db, r.clk)
 	ctx := postgres.WithLivemode(context.Background(), true)
 
 	h := lagP0.Add(2 * time.Hour)

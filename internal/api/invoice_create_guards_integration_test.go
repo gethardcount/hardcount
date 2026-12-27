@@ -22,7 +22,7 @@ type invoiceGuardEnv struct {
 func newInvoiceGuardEnv(t *testing.T, name string) invoiceGuardEnv {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 	return invoiceGuardEnv{ts: ts, key: createAPIKeyWithMode(t, db, tenantID, false)}

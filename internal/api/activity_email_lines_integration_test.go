@@ -30,7 +30,7 @@ func TestActivityLines_SentEmails(t *testing.T) {
 	// A configured server queues the invoice email; no dispatcher runs in
 	// the test, so the lines read "queued".
 	t.Setenv("SMTP_HOST", "smtp.activity-lines.invalid")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Activity Emails Co")
@@ -110,7 +110,7 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "smtp.skipped-email.invalid")
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.skipped-email.test")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
@@ -189,7 +189,7 @@ func TestActivityLines_SkippedEmailSaysWhy(t *testing.T) {
 func TestActivityLines_ReceiptWithNoSMTP(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("SMTP_HOST", "")
-	srv := NewServer(db, clock.Real(), nil)
+	srv := NewServer(db, clock.Real())
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 

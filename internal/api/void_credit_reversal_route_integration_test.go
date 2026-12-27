@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/config"
 	"github.com/gethardcount/hardcount/internal/credit"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -29,8 +28,7 @@ type voidRig struct {
 func newVoidRig(t *testing.T) *voidRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil,
-		WithRateLimits(config.RateLimits{GeneralPerMinute: 10_000, AuthPerMinute: 100, IngestPerSecond: 1000, GatePerSecond: 200})))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	t.Cleanup(ts.Close)
 	tenantID := testutil.CreateTestTenant(t, db, "Void Reversal Co")
 	key := createAPIKeyWithMode(t, db, tenantID, false)

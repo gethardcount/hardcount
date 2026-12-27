@@ -50,7 +50,7 @@ func newPPRig(t *testing.T, name string) *ppRig {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	clk := clock.NewFake(time.Now().UTC())
-	r := &ppRig{t: t, db: db, clk: clk, srv: NewServer(db, clk, nil)}
+	r := &ppRig{t: t, db: db, clk: clk, srv: NewServer(db, clk)}
 	r.tenantID = testutil.CreateTestTenant(t, db, "plan prices "+name)
 	r.auth = "Bearer " + createAPIKeyWithMode(t, db, r.tenantID, false)
 	return r

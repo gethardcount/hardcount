@@ -30,7 +30,7 @@ func stripeMethod(id, typ string, created int64) string {
 // card, whatever else is newer.
 func TestE2E_NonCardPaymentMethods(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Payment Method Types Co")
@@ -187,7 +187,7 @@ func TestE2E_NonCardPaymentMethods(t *testing.T) {
 func TestE2E_CheckoutOffersNoLink(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.no-link.test")
-	ts := httptest.NewServer(NewServer(db, clock.Real(), nil))
+	ts := httptest.NewServer(NewServer(db, clock.Real()))
 	defer ts.Close()
 
 	tenantID := testutil.CreateTestTenant(t, db, "No Link Co")

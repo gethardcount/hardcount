@@ -147,7 +147,7 @@ func TestE2E_OffSessionCharge_BankNeedsCustomerToConfirm(t *testing.T) {
 	t.Setenv("HOSTED_INVOICE_BASE_URL", "https://billing.needs-confirm.test")
 	frozen := time.Date(2027, 5, 3, 9, 0, 0, 0, time.UTC)
 	wall := clock.NewFake(frozen)
-	srv := NewServer(db, wall, nil)
+	srv := NewServer(db, wall)
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
