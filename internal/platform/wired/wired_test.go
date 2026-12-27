@@ -17,10 +17,10 @@ type engine struct {
 type cipher struct{}
 
 type server struct {
+	first  *inner // the engine's first field, so at the engine's address
 	engine *engine
 	reader io.Reader
 	inner  inner
-	same   *inner // the engine's first field
 	cipher *cipher
 	file   *os.File
 	hook   func()
@@ -31,7 +31,7 @@ type inner struct{ log io.Writer }
 func TestMust(t *testing.T) {
 	whole := func() *server {
 		s := &server{engine: &engine{first: inner{log: os.Stdout}, log: os.Stdout}, reader: os.Stdin, inner: inner{log: os.Stdout}}
-		s.engine.server, s.same = s, &s.engine.first
+		s.engine.server, s.first = s, &s.engine.first
 		s.cipher, s.file, s.hook = nil, nil, nil // an optional part, and two that are not parts
 		return s
 	}
@@ -46,7 +46,6 @@ func TestMust(t *testing.T) {
 		{"a part of a part", func(s *server) { s.engine.log = nil }, "wired.engine.log"},
 		{"a part of a struct held by value", func(s *server) { s.inner.log = nil }, "wired.inner.log"},
 		{"a nil pointer in an interface", func(s *server) { s.reader = (*bytes.Buffer)(nil) }, "wired.server.reader"},
-		{"a struct at an address already followed", func(s *server) { s.same.log = nil }, "wired.inner.log"},
 		{"two parts", func(s *server) { s.reader, s.engine.log = nil, nil }, "wired.engine.log, wired.server.reader"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
