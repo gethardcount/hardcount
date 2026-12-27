@@ -102,7 +102,7 @@ waits. Then it gets the figure from before, and the next ask gets the new one.
 
 **What shows later:** usage, and a grant's expiry. A new read is due after 10
 times as long as the last read took: at least 5 seconds, at most 4 minutes. The
-first ask after that starts it, and still gets the old figure.
+first ask after a read is due starts the read, and still gets the old figure.
 
 **After a quiet spell,** that old figure can be up to 5 minutes old, so the first
 answer can say serve for a customer who is past zero. `age_seconds` says how old
@@ -114,8 +114,8 @@ ended.
 At the longest, for a customer your gateway keeps asking about, the usage of this
 much time: the wait until the figure is read again, the read, the time your
 gateway keeps the answer, and the time a finished call takes to reach Hardcount.
-After a quiet spell, the first ask can serve on the old figure, and your gateway
-keeps that answer for 1 second.
+After a quiet spell, asks can get the old figure until the new read ends, and your
+gateway keeps each such answer for 1 second.
 
 Most often it is less. In 40 tries, a customer with few events that kept calling,
 its usage reported at once, was refused 1 to 7 seconds after it passed its credit.

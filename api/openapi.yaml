@@ -18443,8 +18443,8 @@ paths:
 
         Usage and a grant's expiry show later. A new read is due after 10
         times as long as the last read took, at least 5 seconds and at most 4
-        minutes. The first ask after that starts it and still gets the old
-        figure, up to 5 minutes old after a quiet spell. The next ask, about a
+        minutes. The first ask after a read is due starts the read and still
+        gets the old figure, up to 5 minutes old after a quiet spell. The next ask, about a
         second later, gets the new one once the read has ended. While a
         customer's read fails, their last answer is given until it is 5
         minutes old.

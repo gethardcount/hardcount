@@ -96,7 +96,7 @@ original text.
 
 ### Fixed
 
-- **`hardcount password-link` works on a new quick start without editing `.env`.** It refused to make a link, with or without `--add`, because `quickstart.sh` did not write `DASHBOARD_BASE_URL`. An earlier quick start needs [one line](docs/upgrades.md#upgrade-a-quick-start). ([#2250](https://github.com/gethardcount/hardcount/pull/2250))
+- **`hardcount password-link` works on a new quick start without editing `.env`.** It refused to make a link, with or without `--add`, because `quickstart.sh` did not write `DASHBOARD_BASE_URL`. An earlier quick start needs the upgrade and [one line](docs/upgrades.md#upgrade-a-quick-start). ([#2250](https://github.com/gethardcount/hardcount/pull/2250))
 - **A card saved for another product on the same Stripe account no longer fails its webhook.** `setup_intent.succeeded` for a Stripe customer Hardcount does not know answered `500`, so Stripe sent it again for days. It is now acknowledged, and no card is saved. ([#2249](https://github.com/gethardcount/hardcount/pull/2249))
 - **The audit log says "Resent" for a webhook event or delivery sent again,** to match the **Resend** button. ([#2249](https://github.com/gethardcount/hardcount/pull/2249))
 - **A database address the driver cannot read is refused, and the error names the setting only.** This covers `DATABASE_URL` and `APP_DATABASE_URL`. An `@` in the database name must now be written `%40` ([upgrade notes](docs/upgrades.md#an--in-the-database-name)). The restore drill's log line names the host, port and database. ([#2247](https://github.com/gethardcount/hardcount/pull/2247))
