@@ -42,8 +42,9 @@ type OutboxEnqueuer interface {
 // transaction of their change: every invoice.* event (postgres_events.go
 // and the paid flip) and the payment.* events its writers own. Each
 // transition queues its event in its one store writer, so the event goes
-// out once whichever path made the change. The router always wires it
-// (webhook.MustWiredOutbox); unset, as in narrow tests, no event is queued.
+// out once whichever path made the change. With none, as in unit
+// tests, no event is queued; wired.Must stops the server from starting that
+// way.
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // CommitFunder grants a prepaid-commit credit block, in the funding invoice's

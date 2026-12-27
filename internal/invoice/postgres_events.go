@@ -17,8 +17,8 @@ import (
 // cannot lose the event. An enqueue error fails the change.
 
 // enqueueInvoiceEventTx queues eventType on tx, with inv and extra as its
-// data. With no outbox wired (narrow tests) it queues nothing; the router
-// always wires one, and webhook.MustWiredOutbox refuses to boot without it.
+// data. With no outbox, as in unit tests, it queues nothing; wired.Must stops
+// the server from starting that way.
 func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, tenantID, eventType string, inv domain.Invoice, extra map[string]any) error {
 	if s.outbox == nil {
 		return nil

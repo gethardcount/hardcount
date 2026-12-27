@@ -72,8 +72,8 @@ type Engine struct {
 // AuditWriter is the narrow audit surface the engine needs. Defined
 // here (not imported from internal/audit) so billing doesn't gain a
 // reverse import of the audit package — production wires
-// *audit.Logger via SetAuditLogger in wire.go. Required: wired.Must and
-// audit.MustWired refuse to boot without it.
+// *audit.Logger via SetAuditLogger in wire.go. Required: the server
+// does not start without it (wired.Must).
 type AuditWriter interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx writes the row on the caller's transaction (ADR-090 shared fate):
@@ -95,9 +95,7 @@ func (e *Engine) SetAuditLogger(a AuditWriter) {
 // auditWriter returns the engine's audit logger to the billing HTTP handler
 // (same package). POST /v1/billing/run writes its "run triggered" audit row
 // through the same logger as the run's finalize rows. So billing's audit
-// logger is wired in one place, engine.SetAuditLogger, which
-// audit.MustWired(engine) checks at boot, and there is no second setter for
-// wire.go to forget.
+// logger is wired in one place, engine.SetAuditLogger.
 func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 
 // finalizeAuditEntry builds the finalize audit row for an invoice the engine

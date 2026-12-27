@@ -217,25 +217,6 @@ func TestRefundWebhook_NoPaymentIntentOrNotWired(t *testing.T) {
 	}
 }
 
-// TestMustHandleRefunds: the boot check in internal/api/wire.go refuses an
-// adapter missing either refund setter and passes one that has both.
-func TestMustHandleRefunds(t *testing.T) {
-	for name, s := range map[string]*Stripe{
-		"no recorder": refundAdapter(&fakeRefundUpdater{}, nil),
-		"no updater":  refundAdapter(nil, &fakeExternalRefunds{}),
-	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: MustHandleRefunds passed; want a panic", name)
-				}
-			}()
-			s.MustHandleRefunds()
-		}()
-	}
-	refundAdapter(&fakeRefundUpdater{}, &fakeExternalRefunds{}).MustHandleRefunds()
-}
-
 // TestStripeWebhook_RefundCreatedThroughHandler drives a signed
 // refund.created with empty metadata through the real handler: it is
 // processed, not skipped for missing metadata, and the recorder gets it.

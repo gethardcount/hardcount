@@ -28,10 +28,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/config"
 	"github.com/gethardcount/hardcount/internal/email"
+	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/migrate"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
+	"github.com/gethardcount/hardcount/internal/platform/wired"
 	"github.com/gethardcount/hardcount/internal/version"
 	"github.com/gethardcount/hardcount/internal/webhook"
 )
@@ -177,10 +179,6 @@ func serve() {
 	// needs both to know when invoices are built.
 	slog.Info("invoice grace period", "invoice_grace_period", cfg.InvoiceGracePeriod, "billing_interval", billingInterval)
 	scheduler := billing.NewScheduler(server.BillingEngine, billingInterval, 50, nil, server.CreditSvc)
-	// api.NewServer always builds these services, so wire them without nil
-	// checks. The scheduler skips a worker whose service is nil, which tests
-	// rely on. A nil check here would hide a wiring bug by turning off a
-	// money-path worker without a word.
 	scheduler.SetIdempotencyCleaner(mw.NewIdempotencyCleaner(db))
 	scheduler.SetLoginThrottleCleaner(server.LoginThrottle)
 	scheduler.SetTaxTransactionRetrier(server.InvoiceSvc)
@@ -190,6 +188,12 @@ func serve() {
 	scheduler.SetTopupWithdrawer(server.InvoiceSvc)
 	scheduler.SetUnpricedReporter(server.UnpricedReporter)
 	scheduler.SetGate(gate)
+	emails := email.NewDispatcher(server.EmailOutboxStore, server.EmailSender, email.DispatcherConfig{}, gate)
+	emails.SetSettledChecker(server.EmailSettledChecker)
+	// The scheduler skips a job whose part is missing, without a word, so stop
+	// the start instead. The encryptor is unset without a key, in development.
+	wired.Must(scheduler, (*crypto.Encryptor)(nil))
+	wired.Must(emails, (*crypto.Encryptor)(nil))
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%s", cfg.Port),
@@ -264,9 +268,7 @@ func serve() {
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
-		dispatcher := email.NewDispatcher(server.EmailOutboxStore, server.EmailSender, email.DispatcherConfig{}, gate)
-		dispatcher.SetSettledChecker(server.EmailSettledChecker)
-		dispatcher.Start(ctx)
+		emails.Start(ctx)
 	}()
 
 	go func() {

@@ -299,19 +299,3 @@ func TestSettleSucceeded_NoAnomalyRecorder_FailsTheCall(t *testing.T) {
 		})
 	}
 }
-
-// TestMustHaveAnomalyRecorder: the boot check in internal/api/router.go
-// refuses an adapter with no anomaly recorder and passes one that has it.
-func TestMustHaveAnomalyRecorder(t *testing.T) {
-	s := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("MustHaveAnomalyRecorder passed an adapter with no recorder; want a panic")
-			}
-		}()
-		s.MustHaveAnomalyRecorder()
-	}()
-	s.SetAnomalyRecorder(&recordingAnomalies{})
-	s.MustHaveAnomalyRecorder()
-}

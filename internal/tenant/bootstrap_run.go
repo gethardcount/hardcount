@@ -40,7 +40,7 @@ type BootstrapDeps struct {
 	// same shape, hash and audit row as every other key. Required.
 	CreateKeyTx func(ctx context.Context, tx *sql.Tx, tenantID string, input auth.CreateKeyInput) (auth.CreateKeyResult, error)
 	// Audit records the provisioning inside the bootstrap tx (ADR-090).
-	// Optional: nil writes no rows. The server always sets it, so the
+	// With none it writes no rows. Both callers set it, so the
 	// account's audit log says when its first live key and its owner were
 	// created.
 	Audit AuditEmitter

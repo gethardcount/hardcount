@@ -4,7 +4,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-
 	"strings"
 	"time"
 
@@ -29,8 +28,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/paymentmethods"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
+	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/request"
+	"github.com/gethardcount/hardcount/internal/platform/wired"
 	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/session"
@@ -71,6 +72,7 @@ type Server struct {
 	auditH          *audit.Handler
 	authSvc         *auth.Service
 	authH           *auth.Handler
+	bootstrapH      *tenant.BootstrapHandler
 	settingsH       *tenant.SettingsHandler
 	priceListH      *pricelist.Handler
 	webhookH        *payment.Handler
@@ -115,11 +117,21 @@ type Server struct {
 
 // NewServer builds every store, service and handler, wires them together
 // and mounts the routes. A nil clk means the real clock. It panics when a
-// required collaborator or audit emitter is not wired, or when the
-// built-in price lists fail to load, so a broken build or wiring stops boot.
+// part is not set (wired.Must) or the built-in price lists fail to load, so a
+// broken build does not start.
 func NewServer(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
-	s := wire(db, clk, opts...)
+	return wire(db, clk, opts...).finish()
+}
+
+// finish mounts the routes, then stops the start if a part is missing.
+func (s *Server) finish() *Server {
 	s.router = s.routes()
+	if s.settings.EncryptionKey == "" {
+		// Without a key, in development, nothing is encrypted.
+		wired.Must(s, (*crypto.Encryptor)(nil))
+	} else {
+		wired.Must(s)
+	}
 	return s
 }
 
@@ -160,27 +172,15 @@ func (s *Server) routes() chi.Router {
 	r.With(refuseUnknownQuery, requestTime).Get("/health/ready", handleDeepHealth(s.db))
 	r.With(refuseUnknownQuery, requestTime).Handle("/metrics", mw.MetricsAuth(s.opts.appEnv, s.settings.MetricsToken, mw.MetricsHandler()))
 
-	// Bootstrap, the one-time setup, takes no auth. RunBootstrap writes no
-	// audit row when deps.Audit is nil, and it mints a live secret key, so
-	// MustWired stops the boot instead.
-	bootstrapDeps := tenant.BootstrapDeps{
-		HashPassword: user.HashPassword,
-		CreateUserTx: user.NewPostgresStore(s.db).CreateInTx,
-		CreateKeyTx:  s.authSvc.CreateKeyTx,
-		Audit:        s.auditLogger,
-	}
-	audit.MustWired(&bootstrapDeps)
-
-	// Bootstrap, the account routes and the public pages share one count per
-	// client address.
+	// Bootstrap (the one-time setup, which takes no auth), the account routes
+	// and the public pages share one count per client address.
 	limitByAddress := mw.LimitByAddress()
-	bootstrapH := tenant.NewBootstrapHandler(s.db, bootstrapDeps)
 	r.Group(func(r chi.Router) {
 		r.Use(limitByAddress)
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
-		r.Mount("/v1/bootstrap", bootstrapH.Routes())
+		r.Mount("/v1/bootstrap", s.bootstrapH.Routes())
 	})
 
 	// The dashboard's account routes (sign-in and sign-out, the mode switch,

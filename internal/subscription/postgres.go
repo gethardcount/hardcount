@@ -39,8 +39,8 @@ type OutboxEnqueuer interface {
 // subscription.* event is queued in the transaction of the change it reports
 // (ADR-040), so the change and its event commit together: a crash, a
 // cancelled request or a lost lease after the commit cannot drop the event.
-// The router wires it, and webhook.MustWiredOutbox refuses to boot without
-// it. Unset (narrow tests), no events are queued.
+// With none, as in unit tests, no event is queued; wired.Must stops the
+// server from starting that way.
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // enqueueLifecycle queues one subscription event on the caller's tx,

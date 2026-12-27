@@ -107,8 +107,9 @@ DLQ.
 > does not see a hand-rolled `BeginTx` + `Enqueue` + `Commit` with no state
 > write in it; the class B question of the
 > [money-path playbook](../dev/money-path-robustness-playbook.md#b-half-saved)
-> covers that. `webhook.MustWiredOutbox` refuses to boot when a store that
-> queues events has no outbox, because such a store skips its events.
+> covers that. `wired.Must` (until 2026-12-27 `webhook.MustWiredOutbox`)
+> refuses to boot when a store that queues events has no outbox, because such
+> a store skips its events.
 >
 > `EnqueueStandalone` remains for email only, where no business
 > transaction exists:

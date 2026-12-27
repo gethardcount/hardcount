@@ -143,8 +143,8 @@ func (h *emailSettingsHandler) sendTest(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// The recipient is the actor's own address, already on the row as the
-	// actor, so it is not repeated in metadata. audit is non-nil, because
-	// wire.go passes this handler to audit.MustWired.
+	// actor, so it is not repeated in metadata. audit is never nil:
+	// the server does not start without it (wired.Must).
 	_ = h.audit.Log(ctx, tenantID, domain.AuditActionSend, "setting", "smtp", "SMTP test send",
 		map[string]any{"action": "test_email_sent"})
 	respond.JSON(w, r, http.StatusOK, map[string]string{"sent_to": to})

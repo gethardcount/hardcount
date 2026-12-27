@@ -25,7 +25,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/crypto"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/ratelimit"
-	"github.com/gethardcount/hardcount/internal/platform/wired"
 	"github.com/gethardcount/hardcount/internal/pricelist"
 	"github.com/gethardcount/hardcount/internal/pricing"
 	"github.com/gethardcount/hardcount/internal/session"
@@ -69,9 +68,8 @@ func WithInvoiceGrace(d time.Duration) ServerOption {
 }
 
 // wire builds the stores, services and handlers, and the Server that holds
-// what the routes read. Each value is built once what it needs exists. The
-// boot gates near the end refuse to start with an engine collaborator, audit
-// emitter or outbox left unwired.
+// what the routes read. Each value is built once what it needs exists;
+// NewServer then checks that every part is set (wired.Must).
 func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if clk == nil {
 		clk = clock.Real()
@@ -241,11 +239,16 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	invoiceSvc := invoice.NewService(invoiceStore, clk, settingsStore)
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
+	emailOutboxStore := email.NewOutboxStore(db)
 	invoiceH := invoice.NewHandler(invoiceSvc, customerStore, settingsStore, invoice.HandlerDeps{
 		CreditNotes:       &creditNoteListerAdapter{svc: creditNoteSvc},
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
+		EmailEvents:       &invoiceEmailEventsAdapter{store: emailOutboxStore},
+		AuditStamps:       &invoiceAuditStampsAdapter{logger: auditLogger},
+		Subscriptions:     &invoiceSubscriptionLabelAdapter{store: subStore},
+		TopupGrants:       creditStore,
 	})
 
 	// The reconciler asks Stripe for a charge whose outcome is unknown. It
@@ -255,7 +258,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 
 	// The public page: the hosted invoice.
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
-	// A named variable, so audit.MustWired can check its emitter.
 	hostedInvoiceStripe := &hostedInvoiceStripeAdapter{clients: stripeClients, ensurer: paymentMethodsStripe, sessions: checkoutSessionStore, audit: auditLogger}
 	hostedInvoiceH := hostedinvoice.New(hostedinvoice.Deps{
 		Invoices:    invoiceSvc,
@@ -282,9 +284,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if hostedInvoiceBaseURL == "" {
 		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
-	emailOutboxStore := email.NewOutboxStore(db)
-	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
-	invoiceH.SetTopupGrants(creditStore)
 	customerH.SetSentEmailsLister(&customerSentEmailsAdapter{store: emailOutboxStore})
 	outboxSender := email.NewOutboxSender(emailOutboxStore)
 	invoiceH.SetEmailSender(outboxSender)
@@ -302,8 +301,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	creditNoteSvc.SetAuditLogger(auditLogger)
 	stripeAdapter.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditLogger(auditLogger)
-	invoiceH.SetAuditStamps(&invoiceAuditStampsAdapter{logger: auditLogger})
-	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
 	creditNoteH.SetAuditLogger(auditLogger)
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
@@ -357,20 +354,8 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	engine.SetTaxProviderResolver(tax.NewResolver(stripeClients))
 	engine.SetTaxCalculationStore(tax.NewPostgresStore(db))
 
-	// Boot gates: refuse to start with a collaborator unwired, instead of
-	// taking another money path at run time. Most components without their
-	// audit emitter or outbox write nothing and report nothing, so each is listed;
-	// TestMustWired_CoversEveryAuditedComponent and
-	// TestMustWiredOutbox_CoversEveryOutboxHolder pin the lists.
-	audit.MustWired(creditSvc, subSvc, invoiceSvc, creditNoteSvc,
-		stripeAdapter, paymentMethodsSvc, engine, hostedInvoiceStripe,
-		customerSvc, pricingSvc, priceListSvc, providerCostH)
 	unpricedUsage := usage.NewUnpriced(usageStore, pricingStore, clk)
 	unpricedReporter := usage.NewUnpricedReporter(unpricedUsage, usageStore, outboxStore, clk)
-	webhook.MustWiredOutbox(invoiceStore, creditStore, subStore, paymentMethodsStore, creditNoteSvc, creditWarner, unpricedReporter)
-	stripeAdapter.MustHaveAnomalyRecorder()
-	stripeAdapter.MustHandleRefunds()
-	stripeAdapter.MustHandleDisputes()
 
 	// Tax goes through the engine, which owns the tax provider.
 	invoiceSvc.SetTaxCommitter(engine)
@@ -383,7 +368,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
 	invoiceSvc.SetStripeChecker(stripeClients)
 	creditNoteSvc.SetTaxReverser(engine)
-	wired.Must(engine, invoiceStore, invoiceSvc, invoiceH, creditNoteSvc, creditNoteH)
 
 	billingH := billing.NewHandler(engine)
 	createPreviewH := billing.NewCreatePreviewHandler(
@@ -450,15 +434,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		audit: auditLogger,
 	}
 
-	// The handlers, and what was built after the first check. Most handlers
-	// take their emitter as an interface, so a missing one compiles and boots.
-	audit.MustWired(
-		customerH, settingsH, invoiceH, creditNoteH,
-		tenantStripeH, webhookOutH,
-		paymentMethodsH, dashboardAuthH, membersSvc,
-		emailSettingsH,
-	)
-
 	s := &Server{
 		BillingEngine:       engine,
 		SettingsStore:       settingsStore,
@@ -507,6 +482,12 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	s.auditH = auditH
 	s.authSvc = authSvc
 	s.authH = authH
+	s.bootstrapH = tenant.NewBootstrapHandler(db, tenant.BootstrapDeps{
+		HashPassword: user.HashPassword,
+		CreateUserTx: userStore.CreateInTx,
+		CreateKeyTx:  authSvc.CreateKeyTx,
+		Audit:        auditLogger,
+	})
 	s.settingsH = settingsH
 	s.priceListH = priceListH
 	s.webhookH = webhookH

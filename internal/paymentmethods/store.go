@@ -78,9 +78,9 @@ type OutboxEnqueuer interface {
 }
 
 // SetOutboxEnqueuer wires payment_method.attached and .updated into the
-// transaction of the attach each reports (Upsert). Optional: when unset
-// (narrow tests), no event is queued. Production boot refuses an unset one
-// (webhook.MustWiredOutbox).
+// transaction of the attach each reports (Upsert). With none, as in unit
+// tests, no event is queued; wired.Must stops the server from starting that
+// way.
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 const pmSelectCols = `id, tenant_id, livemode, customer_id, stripe_payment_method_id,

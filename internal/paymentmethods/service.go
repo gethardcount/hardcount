@@ -116,11 +116,9 @@ func (s *Service) SetCustomerPagesURL(u string) {
 	s.customerPagesURL = strings.TrimSpace(u)
 }
 
-// SetAuditLogger wires the audit-log writer. Without it, paymentmethods
-// mutations (attach via webhook, set-default, detach, setup-session
-// creation) succeed silently — operator Activity feed and AuditLog page
-// would miss every card-on-file change. Optional: nil = no audit row
-// written, all other behavior unchanged.
+// SetAuditLogger wires the audit-log writer. With none, as in unit tests,
+// a change to a saved card writes no audit row; wired.Must stops the server
+// from starting that way.
 func (s *Service) SetAuditLogger(a AuditWriter) {
 	s.auditLogger = a
 }

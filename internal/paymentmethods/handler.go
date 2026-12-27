@@ -21,10 +21,6 @@ import (
 // detach, plus a "send setup link" affordance (email or copy-link) that
 // mints a Stripe Checkout setup URL the operator hands to the customer —
 // card data goes browser → Stripe, never the operator dashboard.
-//
-// The customer lookup (resolves the recipient email + display name) and
-// the email sender are optional: a Handler without them refuses the
-// email path with 503 and still serves list/setDefault/detach.
 type Handler struct {
 	svc            *Service
 	customerLookup CustomerLookup
@@ -53,13 +49,10 @@ type SetupLinkEmailer interface {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// SetCustomerLookup wires the customer-lookup dependency. Required
-// for the operator send-setup-email endpoint; nil = endpoint refuses
-// with 503.
+// SetCustomerLookup wires the read of a customer's email and name.
 func (h *Handler) SetCustomerLookup(c CustomerLookup) { h.customerLookup = c }
 
-// SetEmailer wires the email sender. Required for operator
-// send-setup-email; nil = endpoint refuses with 503.
+// SetEmailer wires the queue that send-setup-email puts its email on.
 func (h *Handler) SetEmailer(e SetupLinkEmailer) { h.emailer = e }
 
 // SetEmailConfigured records whether this server can send email
@@ -225,26 +218,15 @@ type SendSetupEmailResponse struct {
 	Subject string `json:"subject"`
 }
 
-// operatorSendSetupEmail mints a Stripe Checkout setup-session and
-// enqueues the customer email in one atomic operator action.
-// Industry-primary path (matches Stripe "Send Payment Method",
-// Chargebee "Request Payment Method"). The secondary copy-link path
-// remains via operatorCreateSetupSession.
+// operatorSendSetupEmail makes a Stripe setup page for the customer and emails
+// them the link to it. It answers 202 once the email is in the email queue:
+// the dispatcher sends it, and retries when the mail server is down.
 //
-// Resilience: in production the email is routed through the email
-// outbox — the operator's request succeeds the moment a row lands in
-// the outbox (the dispatcher then handles SMTP delivery + retries +
-// DLQ). The operator sees "Setup link queued for {email}", the
-// row reaches the customer's inbox seconds later. SMTP outages
-// don't fail the operator's action; they show up as stuck-pending
-// rows on the email_outbox dashboard. Bringing this path into the
-// outbox parity matches every other email producer (invoice,
-// receipt and the rest).
-//
-// Failure modes:
-//   - Customer has no email → 422 with code 'missing_email'
-//   - Email/customer lookup not wired → 503 service_unavailable
-//   - Enqueue (or direct SMTP, when outbox disabled) fails → 502 email_enqueue_failed
+// Before it makes the page it refuses, in order: a bad body, a note over
+// 2,000 characters, an unknown customer (404), a customer with no email (422
+// missing_email) and a server that cannot send email (409
+// email_not_configured). When the email cannot be queued it answers 502
+// email_enqueue_failed; the page it made is then never used.
 func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request) {
 	tenantID, customerID, ok := operatorIdentity(r)
 	if !ok {
@@ -253,12 +235,6 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 	}
 	var req SendSetupEmailRequest
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
-		return
-	}
-	if h.customerLookup == nil || h.emailer == nil {
-		respond.Error(w, r, http.StatusServiceUnavailable,
-			"email_unavailable",
-			"email setup-link sending is not configured on this Hardcount instance")
 		return
 	}
 	note := strings.TrimSpace(req.Note)

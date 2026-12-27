@@ -34,8 +34,8 @@ func NewHandler(svc *Service, cookie session.CookieConfig) *Handler {
 	return &Handler{svc: svc, cookie: cookie}
 }
 
-// SetSignInRecorder wires the sign-in throttle. Optional: nil skips it, and
-// the member's browser is then marked at their first sign-in instead.
+// SetSignInRecorder wires the sign-in throttle. With none, as in unit
+// tests, the member's browser is marked at their first sign-in instead.
 func (h *Handler) SetSignInRecorder(s SignInRecorder) { h.signIns = s }
 
 // Routes is the authed surface (mounted under /v1/members).
