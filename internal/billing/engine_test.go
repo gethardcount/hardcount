@@ -601,10 +601,10 @@ type mockInvoices struct {
 	// taxLines is the Stripe Tax lines SetTaxTransaction stored, by invoice.
 	taxLines  map[string][]domain.TaxTransactionLine
 	lineItems []domain.InvoiceLineItem
-	// createErr, when set, is returned by CreateInvoiceWithLineItems[Tx] instead
+	// createErr, when set, is returned by CreateWithLineItemsTx instead
 	// of inserting: it drives the insert-failure tests.
 	createErr error
-	// getErr, when set, is returned by GetInvoice — drives the
+	// getErr, when set, is returned by Get: it drives the
 	// collector's reload-failure arms without breaking the mock's
 	// other by-ID lookups (they still succeed).
 	getErr error

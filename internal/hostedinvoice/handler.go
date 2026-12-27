@@ -32,7 +32,7 @@
 //
 // Dependencies are declared as narrow interfaces so the handler can be
 // tested with in-memory fakes and coupling flows one way: hostedinvoice
-// consumes invoice, customer, settings, credit-note, and a Stripe adapter,
+// consumes invoice, customer, settings, credit-note, and the Stripe payment page,
 // never the reverse.
 package hostedinvoice
 

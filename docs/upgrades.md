@@ -123,11 +123,14 @@ memory, only the requests to sign-in, first setup and the public pages
 
 The check of the money rules is a command of the server's own program, so the
 release image has it. Change a script or a cron line that runs
-`go run ./cmd/hardcount-doctor`. The checks and the exit codes are the same:
+`go run ./cmd/hardcount-doctor`. The checks and the exit codes are the same.
+On Compose, after the upgrade, run it in `deploy/compose`:
 
 ```bash
 docker compose run --rm hardcount-api doctor
 ```
+
+Elsewhere, run `hardcount doctor` with `DATABASE_URL` set.
 
 ### The health check no longer reports the billing scheduler
 

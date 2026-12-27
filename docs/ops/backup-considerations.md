@@ -103,7 +103,7 @@ Each run adds one line to `~/.hardcount/drill.log`, so you can see how long back
 
 Exit codes: `0` passed, `1` a setting is wrong, `2` the backup failed, `3` the restore failed, `4` row counts differ, `5` the container did not start.
 
-**Last, check the money rules on a restored copy.** `hardcount doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. Use the release the copy came from. On one VM, with the settings of `deploy/compose/.env` read as in that test:
+**Last, check the money rules on a restored copy.** `hardcount doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. Use the release the copy came from. On one VM, in the same shell as step 1 of that test:
 
 ```bash
 docker compose run --rm \

@@ -258,14 +258,14 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 
 	// The public page: the hosted invoice.
 	hostedInvoiceBaseURL := srv.HostedInvoiceBaseURL
-	hostedInvoiceStripe := payment.NewPaymentPage(stripeClients, paymentMethodsStripe, checkoutSessionStore, auditLogger)
+	paymentPage := payment.NewPaymentPage(stripeClients, paymentMethodsStripe, checkoutSessionStore, auditLogger)
 	hostedInvoiceH := hostedinvoice.New(hostedinvoice.Deps{
 		Invoices:    invoiceSvc,
 		Customers:   customerStore,
 		Settings:    settingsStore,
 		CreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		TopupGrants: creditStore,
-		Stripe:      hostedInvoiceStripe,
+		Stripe:      paymentPage,
 		StripeReady: stripeClients,
 		BaseURL:     hostedInvoiceBaseURL,
 	})

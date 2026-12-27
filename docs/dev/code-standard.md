@@ -33,7 +33,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 ### Wiring and config
 
 - A constructor takes every dependency: a nil field that means "skip this step" skips work in silence. Use a `Set...` method only to break a real construction cycle.
-- Only `internal/config` and `cmd/*/main.go` read the environment. Each setting is parsed there once, with its default, and code that receives it adds no fallback.
+- Only `internal/config` and the commands in `cmd/` read the environment. Each setting is parsed there once, with its default, and code that receives it adds no fallback.
 - A compose file does not repeat a default: write `${VAR:-}`, so the default in Go applies.
 - No code exists only for a test: no branch, flag, constructor or package variable that a test flips. Tests use the interfaces production uses.
 

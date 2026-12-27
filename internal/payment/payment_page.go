@@ -62,6 +62,10 @@ func NewPaymentPage(clients *StripeClients, ensurer stripeCustomerEnsurer, sessi
 	return &PaymentPage{clients: clients, ensurer: ensurer, sessions: sessions, audit: auditLogger}
 }
 
+// CreateInvoicePaymentSession returns the address of the Stripe page for inv.
+// It reuses the invoice's open page while that is live. It returns
+// ErrChargeInFlight when a payment may already be under way, and
+// stripe_not_connected when the tenant has no key for the mode.
 func (a *PaymentPage) CreateInvoicePaymentSession(
 	ctx context.Context, tenantID string, inv domain.Invoice, successURL, cancelURL string,
 ) (string, error) {
@@ -225,7 +229,7 @@ func hostedInvoiceCheckoutParams(
 	// not copy it to the PaymentIntent. The webhook path routes
 	// payment_intent.succeeded to its invoice by reading
 	// hardcount_invoice_id from the PaymentIntent's metadata
-	// (payment/handler.go). So PaymentIntentData.Metadata is the
+	// (handler.go). So PaymentIntentData.Metadata is the
 	// copy that matters. The session copy lets an operator see it when
 	// looking at a checkout session in the Stripe dashboard.
 	meta := map[string]string{

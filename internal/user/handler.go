@@ -33,7 +33,7 @@ import (
 type Handler struct {
 	users            *Service
 	cookie           session.CookieConfig
-	email            EmailSender // required — production always wires the adapter
+	email            EmailSender // required
 	dashboardBaseURL string      // canonical dashboard origin for reset links; never from request headers. empty => reset emails disabled
 	smtpConfigured   bool        // SMTP wired at boot (email.Sender.IsConfigured); drives the email_delivery hint
 	auditLogger      AuditRecorder
@@ -74,10 +74,9 @@ func (h *Handler) auditResetRequest(ctx context.Context, tenantID, userID string
 	}
 }
 
-// EmailSender is the narrow surface this handler uses to dispatch
-// password-reset emails. email.OutboxSender is the real one. SMTP misconfiguration
-// surfaces as a SendPasswordReset error logged here; the response to
-// the user stays generic to prevent enumeration.
+// EmailSender sends the password-reset email. email.OutboxSender is the real
+// one. A send that fails is only logged: the answer to the user stays the
+// same, so it does not say whether the address has an account.
 type EmailSender interface {
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 }

@@ -19,8 +19,8 @@ func (noStripeKeys) GetPlaintext(context.Context, string, bool) (tenantstripe.Pl
 
 // The hosted Pay session create with no Stripe keys for the mode answers the
 // typed stripe_not_connected, which the public page turns into its own 409.
-// A bare error here became a 502 "failed to create checkout session".
-func TestHostedInvoiceAdapter_NotConnectedIsTyped(t *testing.T) {
+// A bare error would reach the customer as a 502.
+func TestPaymentPage_NotConnectedIsTyped(t *testing.T) {
 	a := &PaymentPage{
 		clients:  NewStripeClients(noStripeKeys{}),
 		sessions: NewCheckoutSessionStore(nil),

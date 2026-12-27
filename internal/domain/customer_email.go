@@ -10,8 +10,9 @@ type CustomerEmail struct {
 	EmailType string
 	Status    string // pending, dispatched, failed or skipped
 	To        string
-	// Trigger is why a payment setup email was sent; empty on other types.
-	// Older card-update emails, from before migration 00274, have one too.
+	// Trigger is why a payment_setup_request email was sent; empty on other
+	// types. Hardcount stopped sending that type at migration 00274, and the
+	// rows from before still show.
 	Trigger string
 
 	CreatedAt    time.Time
@@ -34,9 +35,9 @@ type CustomerEmail struct {
 	// top-up has a number. CreditNoteNumber is set on a credit note's email.
 	InvoiceNumber    string
 	CreditNoteNumber string
-	// InvoiceID and CreditNoteID are the ids of those two, for a link. Only
-	// the list by customer reads them; CreditNoteID is empty when the note no
-	// longer exists.
+	// InvoiceID and CreditNoteID are the ids of those two, for a link.
+	// ListByCustomer fills them, and ListByInvoice leaves them empty.
+	// CreditNoteID is empty when the note no longer exists.
 	InvoiceID    string
 	CreditNoteID string
 }
