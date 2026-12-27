@@ -49,3 +49,28 @@ func TestAddressLimit_OneCountBeforeSignIn(t *testing.T) {
 		t.Errorf("a route that needs a sign-in: status %d, want 401", got)
 	}
 }
+
+// Behind a trusted proxy the count is for the client the proxy names, so one
+// busy client does not use up the requests of everyone behind the proxy.
+func TestAddressLimit_CountsTheClientBehindTheProxy(t *testing.T) {
+	t.Setenv("TRUST_PROXY", "10.0.0.0/8")
+	srv := newTestServer()
+	send := func(client string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader("{"))
+		req.RemoteAddr = "10.0.0.2:4000"
+		req.Header.Set("X-Forwarded-For", client)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	got := 0
+	for i := 0; i < 250 && got != http.StatusTooManyRequests; i++ {
+		got = send("198.51.100.7")
+	}
+	if got != http.StatusTooManyRequests {
+		t.Fatalf("250 requests of one client: last status %d, want 429", got)
+	}
+	if got := send("198.51.100.8"); got != http.StatusBadRequest {
+		t.Errorf("another client behind the same proxy: status %d, want 400", got)
+	}
+}

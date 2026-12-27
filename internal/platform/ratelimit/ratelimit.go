@@ -20,7 +20,7 @@ type Limiter struct {
 	lastSweep time.Time
 }
 
-// New returns a Limiter of n requests per per for each key.
+// New returns a Limiter that allows each key n requests in each period per.
 func New(n int, per time.Duration) *Limiter {
 	return &Limiter{n: n, per: per, keys: make(map[string]*rate.Limiter)}
 }

@@ -222,8 +222,8 @@ const HANDLER_REFUSALS = new Set([400, 404, 409, 412, 422])
 //     code such as provider_error: settle. The handler runs only for a key
 //     with no stored answer, so no earlier try under the key made a refund.
 //   - Anything else: an answer given before the server reads the key: the
-//     session check (401), the cross-site check (403), the rate limit (429)
-//     or a service that is unavailable (503). It says nothing about an
+//     session check (401), the cross-site check (403), a proxy's request
+//     limit (429) or a service that is unavailable (503). It says nothing about an
 //     earlier try under the key, so the key is kept, and after an earlier try
 //     whose result is unknown it still reads as unknown.
 function refundTryOutcome(err: unknown, earlierUnknown: boolean): { unknown: boolean; settles: boolean } {

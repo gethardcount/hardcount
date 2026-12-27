@@ -4,15 +4,15 @@
 // pending while it retries, so the page sat on its skeleton and then showed
 // "wait a moment". Now a 429 is not retried in place. The page shows its
 // error state at once, saying it will try again, and the query is fetched
-// again when the API's Retry-After says the next request will pass.
+// again when Retry-After says the next request will pass.
 //
 // Dependency-free (duck-typed, no import of lib/api) so the unit tests can load it.
 
-// Without a Retry-After header, wait this long. The API always sends one on
-// a rate-limit 429; a proxy in front of it may not.
+// Without a Retry-After header, wait this long: a proxy may not send one.
 export const RATE_LIMIT_DEFAULT_WAIT_MS = 5_000
-// Never wait longer than a minute: every limit the API sets is per minute or
-// per second, and a longer wait means a header we should not trust.
+// Never wait longer than a minute. A page load meets only the limit per
+// address, which refills within a minute, or a proxy's limit, and a longer
+// wait means a header we should not trust.
 export const RATE_LIMIT_MAX_WAIT_MS = 60_000
 const RATE_LIMIT_MIN_WAIT_MS = 1_000
 

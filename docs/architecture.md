@@ -105,7 +105,7 @@ The access log and the metrics name each request by its route's pattern when it 
 | `401` | authentication | `missing credentials`: no key, and no session cookie that is still signed in (an expired or signed-out session included); `invalid or expired API key`: a key that is not valid |
 | `503 authentication_unavailable` | authentication | the session or key store could not be read |
 | `403`, `500` | the route's permission check | `403`: the caller lacks the route's permission, or the route takes only a dashboard session; it comes before Idempotency and the request's time. `500`: the route's entry names no caller, a fault in the table |
-| `429` | the address limit (`mw.LimitByAddress`) | the client address sent more than 200 requests in a minute to the routes that need no sign-in, which share one count in this copy's memory |
+| `429` | the address limit (`mw.LimitByAddress`) | the client address sent more than 200 requests in a minute to `/v1/auth`, `/v1/bootstrap` and `/v1/public`, which share one count in this copy's memory |
 | `422 validation_error` | the query check | a query parameter the route does not take; `param` names the first in sorted order |
 | `409 conflict_idempotency` | Idempotency | the first request with the key is still running or did not finish; answered at once, without waiting for it |
 | `409 conflict_idempotency_unresolved` | Idempotency | the first request's owner died before it stored an answer, so the outcome is unknown |

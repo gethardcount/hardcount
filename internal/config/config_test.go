@@ -228,9 +228,8 @@ func TestLoad_InvoiceGracePeriod(t *testing.T) {
 	}
 }
 
-// TestLoad_ProductionRequiresTrustProxy: sweep-2026-08-30 S3. Behind a
-// balancer with TRUST_PROXY unset, every per-IP bucket is one bucket for the
-// whole install; production refuses to boot. "none" is the explicit "no
+// Production refuses to start with TRUST_PROXY unset: behind a balancer, all
+// clients would share one request limit. "none" is the explicit "no
 // proxy in front" declaration and passes.
 func TestLoad_ProductionRequiresTrustProxy(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://test:test@localhost/test")

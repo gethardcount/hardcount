@@ -92,16 +92,23 @@ meant no limit.
 ### Redis is gone, and so are the limits on API calls
 
 Hardcount used Redis only to count requests. It now counts, in its own
-memory, only the requests that need no sign-in
+memory, only the requests to sign-in, first setup and the public pages
 ([Rate limits](api/rate-limits.md)).
 
-- **On the Compose stack,** start this release with
-  `docker compose up -d --remove-orphans`, which also removes the old Redis
-  container. Without the flag it keeps running, unused. Redis held no billing
-  data.
-- **With a Redis of your own,** switch it off once no copy runs an older
-  release. v0.15.0 in production does not start without it, so keep it while
-  you may still go back.
+- **On the Compose stack,** first delete any `redis` lines from your own
+  `docker-compose.override.yml`. Then, in step 4 of
+  [Upgrade on one VM](#upgrade-on-one-vm), run
+  `docker compose up -d --remove-orphans` instead of `docker compose up -d`.
+  It also removes the old Redis container, which held no billing data. The
+  flag removes every container of this Compose project that its files do not
+  name. If you run others under the same project name (by default the folder's
+  name, `compose`), leave the flag out and remove only Redis with
+  `docker rm -f`.
+- **With a Redis of your own,** keep it running and keep `REDIS_URL` set
+  while you may still go back: v0.15.0 in production does not start without
+  both. Switch it off once no copy runs an older release.
+- **Going back on Compose** needs nothing extra: v0.15.0's own
+  `docker-compose.yml` starts Redis again.
 - **If you relied on a limit for each API key,** set one in your proxy or load
   balancer.
 - **If your code reads the `X-RateLimit-*` headers,** remove that: they are
@@ -109,7 +116,8 @@ memory, only the requests that need no sign-in
 - **`POST /v1/customers/{customer_id}/payment-methods/send-setup-email` no
   longer answers `429` `cooldown_active`.** Each call that succeeds sends an
   email, so send an `Idempotency-Key` when you retry.
-- **If you run several copies,** each counts on its own.
+- **If you run several copies,** each counts on its own, so three copies let
+  one address send up to 600 requests a minute.
 
 ### The health check no longer reports the billing scheduler
 

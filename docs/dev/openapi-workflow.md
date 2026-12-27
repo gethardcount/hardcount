@@ -28,7 +28,8 @@ their SDKs aligned with their HTTP surface.
      each 2xx JSON response's `schema`, with values the handler accepts;
    - the shared error answers where they apply:
      `$ref: "#/components/responses/Unauthorized"` (401) on a route that
-     needs a key, `RateLimited` (429) on a route that needs no sign-in,
+     needs a key, `RateLimited` (429) on a route under `/v1/auth`,
+     `/v1/bootstrap` or `/v1/public`,
      `InvalidBody` (400) on a route with a JSON body, and `PayloadTooLarge`
      (413) on every operation with a JSON request body, except those listed
      with a reason in `payloadTooLargeNotListed`. Give any other error

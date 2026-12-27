@@ -414,7 +414,8 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		emailSender.IsConfigured(),
 	)
 	dashboardAuthH.SetAuditLogger(auditLogger)
-	// The sign-in throttle (ADR-094) counts in Postgres. With no encryption key, in development, it uses a fixed key.
+	// The sign-in throttle (ADR-094) counts in Postgres. With no encryption
+	// key, in development, it uses a fixed one.
 	throttleKey, err := user.ThrottleKey(srv.EncryptionKey)
 	if err != nil {
 		panic(err.Error()) // srv.Check refused a key ThrottleKey refuses

@@ -162,7 +162,7 @@ test('a try that may have made the refund reads as unknown, so the next try keep
 })
 
 // The server gives these answers before it reads the key: the session check
-// (401), the cross-site check (403), the rate limit (429), and a service
+// (401), the cross-site check (403), a proxy's request limit (429), and a service
 // that is unavailable (503), such as a failed reservation of the key. They
 // say nothing about an earlier try under the key, so the key is kept.
 // Dropping it would let the next try refund twice.

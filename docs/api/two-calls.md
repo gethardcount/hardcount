@@ -10,7 +10,8 @@ Each example retries the way the API expects:
 - **It makes the usage event's `idempotency_key` once, before the first
   try,** and sends the same event on every retry. Hardcount never counts one
   key twice, so a retry cannot bill the usage again.
-- **On `429`, it waits the seconds in `Retry-After`.** Hardcount does not
+- **On `429`, it waits the seconds in `Retry-After`,** or as after a `5xx`
+  when there is none. Hardcount does not
   limit these calls, but a proxy in front of it can
   ([Rate limits](rate-limits.md)).
 - **On no answer or a `5xx`, such as `503` `ingest_unavailable`, it waits 2,

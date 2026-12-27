@@ -61,9 +61,9 @@ one at a time. The 20 minutes alternated steady load and bursts at five times
 the rate: steady for 5 minutes, burst for 3, steady 5, burst 3, steady 4. Then
 a test clock (simulated time, a feature since removed) moved 32 days forward
 to bill all 300 customers. Last, each
-of six dashboard calls ran 20 times, one at a time. The release tested had request
-limits for each key, since removed; the general one was raised for creating the
-300 customers, and the usage one was left as shipped. CPU and memory were
+of six dashboard calls ran 20 times, one at a time. The release tested
+still had request limits for each key. The general limit was raised to create
+the 300 customers; the usage limit was left as shipped. CPU and memory were
 sampled every 5 seconds.
 
 **Not covered:**

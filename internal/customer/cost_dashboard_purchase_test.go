@@ -11,6 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
+	"github.com/gethardcount/hardcount/internal/platform/ratelimit"
 )
 
 // recordingStarter records the purchase it was asked to start.
@@ -32,7 +33,7 @@ func (s *recordingStarter) StartCustomerTopup(ctx context.Context, tenantID, cus
 	return "https://billing.example.test/invoice/hc_pinv_x", nil
 }
 
-// limiterSays allows, or refuses with the bucket's next request wait away.
+// limiterSays allows every purchase, or refuses each and says to wait wait.
 type limiterSays struct {
 	allowed bool
 	wait    time.Duration
@@ -96,5 +97,45 @@ func TestStartPurchase_ForTheTokensCustomer(t *testing.T) {
 					starter.tenant, starter.customer, starter.actor, starter.live, cust.ID, cust.Livemode)
 			}
 		})
+	}
+}
+
+// Each customer has their own ten purchases, whichever link starts them.
+func TestStartPurchase_CountsEachCustomerOnTheirOwn(t *testing.T) {
+	svc := NewService(newMemoryStore())
+	ctx := context.Background()
+	h := NewHandler(svc)
+	h.SetPurchases(&recordingStarter{}, ratelimit.New(PurchasesPerHour, time.Hour))
+	newLink := func(customerID string) string {
+		token, err := svc.RotateCostDashboardToken(ctx, "tenant1", customerID)
+		if err != nil {
+			t.Fatalf("rotate: %v", err)
+		}
+		return token
+	}
+	buy := func(token string) int {
+		rr := httptest.NewRecorder()
+		h.PublicCostDashboardRoutes().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/"+token+"/topups", strings.NewReader(`{"amount_cents":2000}`)))
+		return rr.Code
+	}
+	bob, err := svc.Create(ctx, "tenant1", CreateInput{ExternalID: "cus_bob", DisplayName: "Bob"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	ann, err := svc.Create(ctx, "tenant1", CreateInput{ExternalID: "cus_ann", DisplayName: "Ann"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	link := newLink(bob.ID)
+	for i := range 10 {
+		if got := buy(link); got != http.StatusCreated {
+			t.Fatalf("purchase %d of 10: status %d, want 201", i+1, got)
+		}
+	}
+	if got := buy(newLink(bob.ID)); got != http.StatusTooManyRequests {
+		t.Errorf("an eleventh purchase, from a new link: status %d, want 429", got)
+	}
+	if got := buy(newLink(ann.ID)); got != http.StatusCreated {
+		t.Errorf("another customer's first purchase: status %d, want 201", got)
 	}
 }

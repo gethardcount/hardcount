@@ -43,7 +43,7 @@ these happens at the first billing run after its time is up.
 | Rows in one list page | 100; 50 when `limit` is not sent ([pagination](pagination.md)) |
 | Time limit of a request | 30 seconds, then `504` `timeout` ([errors](errors.md#504-gateway-timeout)) |
 | Time the server has to send an answer | Until 35 seconds after the request arrives. A CSV export (`/v1/exports/…`) has a 5-minute time limit, and 5 minutes and 5 seconds to write. |
-| Requests a minute from one address, on the routes that need no sign-in | 200 ([Rate limits](rate-limits.md)) |
+| Requests a minute from one address, to sign-in, first setup and the public pages together | 200 ([Rate limits](rate-limits.md)) |
 
 ## Keys and fields
 

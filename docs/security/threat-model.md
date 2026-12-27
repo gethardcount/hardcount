@@ -32,7 +32,7 @@ This page is for whoever evaluates or runs Hardcount. It says what Hardcount pro
 - **The database.** Limit who can connect, encrypt its disk, and give requests the limited database user ([Postgres](../ops/postgres-requirements.md)).
 - **Backups.** Back up the database and keep them as safe as the database ([Backups](../ops/backup-considerations.md)).
 - **Keys.** Keep `HARDCOUNT_ENCRYPTION_KEY` in a secrets manager, apart from the backups. Hardcount cannot rotate it.
-- **Traffic floods.** Hardcount limits the requests one address sends before sign-in, and nothing else ([Rate limits](../api/rate-limits.md)). A flood is for your load balancer or firewall.
+- **Traffic floods.** Hardcount limits what one address can send to sign-in, first setup and the public pages, but not calls with an API key or a session ([Rate limits](../api/rate-limits.md)). A flood is for your load balancer or firewall.
 - **Logs.** They hold IP addresses and email recipients ([Logs](data.md#logs)). Set their retention and access.
 - **Upgrades.** Only the latest release gets security fixes ([Supported versions](../../SECURITY.md#supported-versions)).
 - **Erasure requests.** Hardcount has no built-in erasure ([Retention and deletion](data.md#retention-and-deletion)).

@@ -17,8 +17,8 @@ import type { Error } from './error';
  * Too many requests from this client address. Wait for the number of
  * seconds in `Retry-After`, then retry.
  *
- * The routes that need no sign-in (`/v1/auth`, `/v1/bootstrap` and
- * `/v1/public`) share one limit of 200 requests a minute for each
+ * The routes under `/v1/auth`, `/v1/bootstrap` and `/v1/public` share
+ * one limit of 200 requests a minute for each
  * client address. Calls with an API key or a dashboard session have no
  * limit.
  */

@@ -1,7 +1,7 @@
 # ADR-142: The server decides whether a gateway serves a customer
 
 **Date:** 2026-12-01
-**Status:** Accepted
+**Status:** Accepted, amended 2026-12-27
 
 ## Summary
 
@@ -131,3 +131,10 @@ A refusal is a `200`, so that a gateway's error handling never meets it.
 - **It does not ride on the gate's reads.** Those cover only gated customers
   a gateway is asking about, on each process apart; the job covers every
   customer who holds credit.
+
+## Amendment 2026-12-27: the gate has no request limit
+
+The gate's own limit, 200 asks a second for each API key, is gone, and
+Hardcount no longer uses Redis
+([ADR-095](095-login-security-roadmap-and-mfa.md#amendment-2026-12-27-one-limit-before-sign-in-in-memory)).
+Each process still reads 5 figures at once.

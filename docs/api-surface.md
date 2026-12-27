@@ -82,9 +82,9 @@ stop at a row limit, or answer in one piece: [Pagination](api/pagination.md).
 
 ## Rate limits
 
-A call with an API key has no limit. The routes that need no sign-in, such as
-a hosted invoice, take 200 requests a minute from one address, then answer
-`429`: [Rate limits](api/rate-limits.md).
+A call with an API key has no limit. Sign-in, first setup and the public
+pages, such as a hosted invoice, together take 200 requests a minute from one
+address, then answer `429`: [Rate limits](api/rate-limits.md).
 
 ## Core routes
 

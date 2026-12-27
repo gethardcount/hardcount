@@ -167,8 +167,8 @@ the routes LiteLLM gates through its deployment hook. Serving
 
 ### How many customers
 
-- **Asks:** no limit. A gateway that asks about each active customer every 2
-  to 5 seconds asks 200 times a second for about 400 to 1,000 customers.
+- **Asks:** no limit. A gateway with 1,000 active customers, asking about each
+  every 2 to 5 seconds, sends 200 to 500 asks a second.
 - **Reads:** 5 figures at once for each server copy, all accounts together. A
   customer who is asked about takes the time of one read in each 5 seconds, or
   in each 10 reads' time when that is longer. Past that, figures are read later
@@ -286,9 +286,10 @@ customer who is close to zero if that matters to you.
 
 #### How often you can poll
 
-Hardcount does not limit the reads. More than about 1,000 customers to poll
-each minute? Poll less often, or send several reads at once. A `429` comes
-only from a limit in your own proxy ([Rate limits](api/rate-limits.md)).
+Hardcount does not limit the reads. The poller below reads one customer at a
+time. If one loop takes longer than you want, send several reads at once. A
+`429` comes only from a limit in your own proxy
+([Rate limits](api/rate-limits.md)).
 
 #### A poller you can run
 

@@ -10,7 +10,7 @@ import (
 )
 
 // addressLimit is how many requests a minute one client address may send to
-// the routes that need no sign-in. Fifty people behind one office address can
+// sign-in, first setup and the public pages. Fifty people behind one office address can
 // each sign in, or open and pay an invoice (about four requests), in the same
 // minute.
 const addressLimit = 200

@@ -1,6 +1,8 @@
 package ratelimit
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,6 +42,27 @@ func TestLimiter_CountsEachKeyOnItsOwn(t *testing.T) {
 	}
 	if wait, ok := l.Allow("a"); ok || wait <= 0 || wait > time.Minute {
 		t.Errorf("a's second request: wait %s, ok %v; want a refusal of at most a minute", wait, ok)
+	}
+}
+
+// Requests of one key that arrive together share its count.
+func TestLimiter_ConcurrentRequestsShareOneCount(t *testing.T) {
+	l := New(50, time.Minute)
+	now := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	var allowed atomic.Int64
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			for range 10 {
+				if _, ok := l.allowAt("a", now); ok {
+					allowed.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got := allowed.Load(); got != 50 {
+		t.Errorf("%d of 200 requests at one instant were allowed, want 50", got)
 	}
 }
 

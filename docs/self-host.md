@@ -6,7 +6,7 @@ Hardcount is one Go program that talks to Postgres.
 
 | | Good for | What you run |
 |---|---|---|
-| **One VM with Docker Compose** | Trying Hardcount, and production for a small team where a few minutes of downtime during a restart is fine | Five containers on one machine |
+| **One VM with Docker Compose** | Trying Hardcount, and production for a small team where a few minutes of downtime during a restart is fine | Four containers on one machine |
 | **Two or more copies behind a load balancer** | High availability: production where a restart or a crashed copy must not cause downtime | Two or more `hardcount-api` copies, a managed Postgres |
 
 Start with one VM; move to two or more copies when downtime during a restart is no longer acceptable. What your customers' calls and their usage do while Hardcount or Postgres is down: [When Hardcount or Postgres is down](stop-usage-when-credit-runs-out.md#when-hardcount-or-postgres-is-down).

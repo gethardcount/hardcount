@@ -9,7 +9,7 @@ and runs nothing.
 
 | Requests | Limit | Counted for each |
 |---|---|---|
-| Sign-in, password reset and invites (`/v1/auth…`), `/v1/bootstrap`, and the hosted invoice and credit pages (`/v1/public/…`), all together | 200 a minute | Client IP address |
+| Sign-in, sign-out, the test/live switch, password reset and invites (`/v1/auth…`), `/v1/bootstrap`, and the hosted invoice and credit pages (`/v1/public/…`), all together | 200 a minute | Client IP address |
 | A purchase from a credit page: `POST /v1/public/cost-dashboard/{token}/topups`, on top of the limit above | 10 an hour | Customer |
 
 No setting changes them. 200 a minute lets about 50 people behind one office
@@ -25,8 +25,8 @@ address can send up to 600 a minute. A restart clears the counts.
 **Behind a load balancer or proxy, set `TRUST_PROXY`,** or every client shares
 its address and one count ([Settings](../settings.md#why-trust_proxy-matters)).
 
-A purchase counts once its token and body are good, even if it is then
-refused, for example because the amount is under the smallest purchase.
+A purchase counts once its body and token are good and the customer is not
+archived, even if it is then refused, for example because the amount is under the smallest purchase.
 
 Sign-in has a second, separate guard: after failed sign-ins for one email it
 answers `429` with code `login_throttled`. See
@@ -52,9 +52,9 @@ ran and nothing was stored.
 ## Set your own limit
 
 If you run Hardcount and want a limit on API calls, set it in the proxy or
-load balancer in front. The Compose stack's nginx carries one per address,
-switched off: [how to switch it on](../production-one-vm.md#3-add-https-with-caddy).
-Its `429` is nginx's own page, with no `Retry-After` header.
+load balancer in front. The Compose stack's nginx carries two for each
+address, switched off: [how to switch them on](../production-one-vm.md#3-add-https-with-caddy).
+Their `429` is nginx's own page, with no `Retry-After` header.
 
 - **Give the usage routes room** (`/v1/usage-events…` and
   `/v1/integrations/litellm…`). LiteLLM can drop an event it was refused, and

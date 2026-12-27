@@ -242,8 +242,8 @@ components:
         Too many requests from this client address. Wait for the number of
         seconds in `Retry-After`, then retry.
 
-        The routes that need no sign-in (`/v1/auth`, `/v1/bootstrap` and
-        `/v1/public`) share one limit of 200 requests a minute for each
+        The routes under `/v1/auth`, `/v1/bootstrap` and `/v1/public` share
+        one limit of 200 requests a minute for each
         client address. Calls with an API key or a dashboard session have no
         limit.
       headers:
@@ -10103,7 +10103,7 @@ paths:
             Too many requests. Code `rate_limited`: this customer has started
             their 10 purchases and the next is not due yet (one every 6
             minutes), or this client address sent more than 200 requests a
-            minute to the routes that need no sign-in. Wait for the seconds in `Retry-After`.
+            minute to sign-in, first setup and the public pages. Wait for the seconds in `Retry-After`.
           headers:
             Retry-After:
               $ref: "#/components/headers/RetryAfter"
@@ -17360,7 +17360,8 @@ paths:
               is the same for an email with no account. A browser that
               signed in to the email before is counted on its own.
             - Code `rate_limited`: the client address sent more than 200
-              requests a minute to the routes that need no sign-in.
+              requests a minute to sign-in, first setup and the public
+              pages.
           headers:
             Retry-After:
               description: Seconds until an attempt is counted again.

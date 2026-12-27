@@ -267,11 +267,11 @@ cmd_up() {
   fi
   if [ "$build" = yes ]; then
     say "Building Hardcount from this checkout. This takes a few minutes the first time."
-    dc up -d --build
+    dc up -d --build --remove-orphans
   else
     say "Starting Hardcount ${HARDCOUNT_VERSION} from the published images."
     say "The first start downloads them, which can take a few minutes."
-    dc up -d --no-build
+    dc up -d --no-build --remove-orphans
   fi || fail "Docker could not start the stack. If the message above says a port is already in use, run './quickstart.sh destroy', then 'HARDCOUNT_PORT=9000 ./quickstart.sh'."
   say "Waiting for Hardcount to be ready..."
   wait_healthy
@@ -326,7 +326,7 @@ cmd_destroy() {
     if ! read -r answer || [ ! -t 0 ]; then say ""; fi
     [ "$answer" = "$PROJECT" ] || fail "nothing was deleted. To delete it, type ${PROJECT}, or run './quickstart.sh destroy --yes'."
   fi
-  dc down -v
+  dc down -v --remove-orphans
   rm -f "$CREDS" .env
   say "Stopped, and the data of this quickstart install is deleted."
 }

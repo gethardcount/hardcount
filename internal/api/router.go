@@ -219,9 +219,9 @@ func (s *Server) routes() chi.Router {
 
 	// Every other /v1 route takes a session cookie or a Bearer key, passes the
 	// route table's permission check, then joins one of three groups, which
-	// differ in Idempotency and time limit. The CSRF guard comes
-	// before authentication, so a cross-site write is refused before the
-	// session cookie is read. The permission check answers a path no route
+	// differ in Idempotency and time limit. The CSRF guard comes before
+	// authentication, so a cross-site write is refused before the session
+	// cookie is read. The permission check answers a path no route
 	// serves with its 404 or 405 (noRoute), so a group's steps and handlers run
 	// only for a listed route the caller may call. chi matches a static path
 	// segment before a parameter, whatever the order of the mounts below, so
