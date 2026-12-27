@@ -49,8 +49,8 @@ func liveRig(t *testing.T) (*LiveStripeClient, *stripe.Client, context.Context) 
 func liveCustomerWithCard(t *testing.T, sc *stripe.Client, ctx context.Context, testPM string) (string, string) {
 	t.Helper()
 	cus, err := sc.V1Customers.Create(ctx, &stripe.CustomerCreateParams{
-		Name:   stripe.String("PI design live test"),
-		Params: stripe.Params{Metadata: map[string]string{"hardcount_test": "two_step_live"}},
+		Name:     stripe.String("PI design live test"),
+		Metadata: map[string]string{"hardcount_test": "two_step_live"},
 	})
 	if err != nil {
 		t.Fatalf("create customer: %v", err)

@@ -563,8 +563,8 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
 		Params: stripe.Params{
 			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.PaymentMethodID)),
-			Metadata:       metadata,
 		},
+		Metadata:    metadata,
 		Description: stripe.String(params.Description),
 	})
 	if err != nil {

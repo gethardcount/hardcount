@@ -287,8 +287,8 @@ func hostedInvoiceCheckoutParams(
 		AdaptivePricing: &stripe.CheckoutSessionCreateAdaptivePricingParams{
 			Enabled: stripe.Bool(false),
 		},
+		Metadata: meta,
 		Params: stripe.Params{
-			Metadata: meta,
 			// The claim id, so every re-drive for this claim gets the
 			// same Stripe session.
 			IdempotencyKey: stripe.String(claim.ID),
