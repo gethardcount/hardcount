@@ -147,6 +147,11 @@ only, and no card is charged for it
   page's **Collect payment** reaches Stripe with that card; Stripe asks
   again. On an invoice you made, the customer gets another email. (A card refused for good is
   refused, [ADR-126](adr/126-a-card-refused-for-good-is-not-retried.md).)
+- **A saved card issued in India is declined when Hardcount charges it.**
+  India requires a mandate for a charge the customer is not present for, and
+  Hardcount asks Stripe for none
+  ([Stripe](https://docs.stripe.com/india-recurring-payments)). The customer
+  pays each invoice you made on its hosted invoice page.
 - **A different card the customer pays with on the hosted page does not
   replace a default that needed confirmation.** It pays that invoice; the
   next invoice charges the old default again, and the bank may ask again.
