@@ -370,14 +370,8 @@ func (s *Stripe) SetPaymentMethodAttacher(a PaymentMethodAttacher) {
 }
 
 // CustomerByStripeIDResolver finds the Hardcount customer that holds a Stripe
-// customer ID, the fallback for setup_intent.succeeded: a Checkout
-// session in setup mode only carries hardcount_customer_id on the SetupIntent
-// when its creator set setup_intent_data.metadata — and not every call site
-// does. Rather than depend on that discipline at every session-creation
-// site, the webhook resolves the customer from the SetupIntent's `customer`
-// field, which Stripe always populates for our customer-scoped setup flows.
-// This makes PM persistence authoritative-by-construction instead of
-// best-effort-by-metadata.
+// customer ID. setup_intent.succeeded uses it for a SetupIntent Hardcount did
+// not create, which has no hardcount_customer_id.
 type CustomerByStripeIDResolver interface {
 	GetByStripeCustomerID(ctx context.Context, tenantID, stripeCustomerID string) (domain.Customer, error)
 }
@@ -1186,16 +1180,10 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	// Hardcount did not create; their card is added beside.
 	fromHardcountSetup := customerID != ""
 
-	// Metadata is best-effort: Stripe Checkout doesn't copy a session's
-	// metadata onto the underlying SetupIntent unless the creator set
-	// setup_intent_data.metadata. Hardcount's setup sessions do; a SetupIntent
-	// Hardcount did not create, or one from a session made before that stamp
-	// shipped, carries none. Fall back to the SetupIntent's
-	// authoritative `customer` field — always set for our customer-scoped
-	// setup flows — so a saved card lands in payment_methods regardless of
-	// which flow created the session. A non-NotFound resolver error is
-	// transient (return → Stripe redelivers); NotFound (the Stripe customer
-	// isn't ours) leaves customerID empty and falls through to the skip below.
+	// With no hardcount_customer_id, Hardcount did not create the SetupIntent.
+	// Its card is still saved when a Hardcount customer holds its Stripe
+	// customer. A failed read of that customer fails the delivery, so Stripe
+	// sends the event again.
 	if customerID == "" {
 		if stripeCustomerID := parsed.Data.Object.Customer; stripeCustomerID != "" {
 			resolved, rerr := s.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
@@ -1213,20 +1201,12 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		return nil
 	}
 	if customerID == "" {
-		// The card was saved at Stripe but we can't yet resolve which Hardcount
-		// customer it belongs to (no hardcount_customer_id in metadata AND the
-		// SetupIntent.customer isn't linked locally yet — a race against the
-		// customer↔Stripe-id link-write, or a session created before the
-		// setup_intent_data.metadata stamp shipped). Return a NON-ErrNotFound
-		// error so HandleWebhook treats it as TRANSIENT: no dedup row is
-		// written, the HTTP layer returns 5xx, and Stripe REDELIVERS — by
-		// which point the link (or a sibling checkout.session.completed) has
-		// resolved the customer. Pre-fix this returned nil → the event was
-		// dedup-marked → the saved card was permanently dropped (the invoice
-		// then looped in auto-charge retry forever). Stripe bounds redelivery
-		// to ~3 days, so a genuinely-foreign event can't redeliver unbounded.
-		return fmt.Errorf("setup_intent.succeeded: customer not yet resolvable for stripe customer %q (pm %s) — retry",
-			parsed.Data.Object.Customer, pmID)
+		// No Hardcount customer holds this card's Stripe customer: the team
+		// saved it for another product on the same Stripe account. A card
+		// saved through Hardcount names its customer in the metadata. The
+		// not-found error makes HandleWebhook acknowledge the event.
+		return fmt.Errorf("setup_intent.succeeded: no Hardcount customer holds stripe customer %q (pm %s): %w",
+			parsed.Data.Object.Customer, pmID, errs.ErrNotFound)
 	}
 	ctx = s.bindEvent(ctx)
 

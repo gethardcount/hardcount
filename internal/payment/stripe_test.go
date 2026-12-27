@@ -1045,42 +1045,25 @@ func TestHandleWebhook_SetupIntent_NoAttacher(t *testing.T) {
 	}
 }
 
-// TestHandleWebhook_SetupIntent_MissingMetadata — a setup_intent with no
-// hardcount metadata AND no resolvable customer shouldn't error (someone else's
-// SI passing through); we just skip.
-// TestHandleWebhook_SetupIntent_UnresolvedCustomerRedelivers locks the
-// dropped-card fix: a setup_intent.succeeded that HAS a payment method but
-// whose customer can't be resolved (no metadata + resolver NotFound — the
-// customer↔Stripe-id link isn't written yet) must REDELIVER, not be acked.
-// Pre-fix it returned nil → the event was dedup-marked → Stripe never
-// redelivered → the saved card was permanently dropped and the invoice
-// looped in auto-charge retry forever.
-func TestHandleWebhook_SetupIntent_UnresolvedCustomerRedelivers(t *testing.T) {
+// TestHandleWebhook_SetupIntent_CardOfAnotherProductAcks: a card saved on a
+// Stripe customer no Hardcount customer holds is acknowledged and recorded,
+// and nothing is attached.
+func TestHandleWebhook_SetupIntent_CardOfAnotherProductAcks(t *testing.T) {
 	store := newMockWebhookStore()
 	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), store, nil)
 	attacher := &recordingAttacher{}
 	stripe.SetPaymentMethodAttacher(attacher)
-	// Resolver can't place cus_foreign (link not yet written) → NotFound.
 	stripe.SetCustomerResolver(&recordingCustomerResolver{wantStripeID: "cus_known", hardcountID: "cus_x"})
 
 	err := stripe.HandleWebhook(context.Background(), "tnt_x", domain.StripeWebhookEvent{
-		StripeEventID: "evt_unresolved",
+		StripeEventID: "evt_foreign",
 		EventType:     "setup_intent.succeeded",
 		Payload: map[string]any{"raw": `{
 			"data": {"object": {"id": "seti_2", "payment_method": "pm_1", "customer": "cus_foreign", "metadata": {}}}
 		}`},
 	})
-	if err == nil {
-		t.Fatal("unresolved-customer setup_intent with a card must redeliver, got nil (would dedup-drop the card)")
-	}
-	if !isTransientWebhookError(err) {
-		t.Fatalf("error must be transient (redeliver), got %v", err)
-	}
-	if attacher.called != 0 {
-		t.Fatalf("attacher must not be called when the customer is unresolved")
-	}
-	if store.ingestCalls != 0 {
-		t.Fatalf("no dedup row may be written on a redeliverable miss (else the redelivery short-circuits); ingestCalls=%d", store.ingestCalls)
+	if err != nil || attacher.called != 0 || store.ingestCalls != 1 {
+		t.Fatalf("err %v, %d cards attached, %d events recorded; want no error, 0 and 1", err, attacher.called, store.ingestCalls)
 	}
 }
 
@@ -1131,11 +1114,9 @@ func (r *recordingCustomerResolver) GetByStripeCustomerID(_ context.Context, _ /
 	return domain.Customer{}, errs.ErrNotFound
 }
 
-// TestHandleWebhook_SetupIntent_ResolvesCustomerByStripeID — the bug fix:
-// a setup_intent.succeeded created by Stripe Checkout carries metadata on the
-// session, NOT the SetupIntent, so hardcount_customer_id is absent. The handler
-// must fall back to the SetupIntent's `customer` field, resolve it to the
-// hardcount customer, and still attach the PM.
+// TestHandleWebhook_SetupIntent_ResolvesCustomerByStripeID: a SetupIntent made
+// outside Hardcount has no hardcount_customer_id. Its card is saved on the
+// Hardcount customer that holds its Stripe customer.
 func TestHandleWebhook_SetupIntent_ResolvesCustomerByStripeID(t *testing.T) {
 	stripe := NewStripe(&mockStripeClient{}, newMockInvoiceUpdater(), newMockWebhookStore(), nil)
 	attacher := &recordingAttacher{}

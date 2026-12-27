@@ -498,8 +498,7 @@ func (s *PostgresStore) GetByExternalID(ctx context.Context, tenantID, externalI
 // TxTenant RLS scope (tenant + livemode) makes this a 1:1 lookup. Used by
 // the setup_intent.succeeded webhook to map the SetupIntent's authoritative
 // `customer` field back to the Hardcount customer when the SetupIntent carries
-// no hardcount_customer_id metadata (Stripe Checkout doesn't copy session
-// metadata onto the SetupIntent). An empty id never matches — the partial
+// no hardcount_customer_id metadata: one made outside Hardcount. An empty id never matches — the partial
 // unique index excludes blank ids — so we fail closed rather than scan.
 func (s *PostgresStore) GetByStripeCustomerID(ctx context.Context, tenantID, stripeCustomerID string) (domain.Customer, error) {
 	if stripeCustomerID == "" {

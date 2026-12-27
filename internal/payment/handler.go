@@ -267,12 +267,8 @@ func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain
 		return event, metaTenant, errEventOtherTenant
 	}
 	if metaTenant == "" && !endpointAuthoritativeEvent(raw.Type) {
-		// A few event types are Hardcount's by the object itself, not by a
-		// metadata marker. Stripe Checkout does not copy a session's
-		// metadata onto the SetupIntent it creates, so Hardcount's
-		// setup_intent.succeeded arrives with empty metadata, and the
-		// handler maps the SetupIntent's customer back to the Hardcount
-		// customer instead.
+		// The object is the tenant's own. endpointAuthoritativeEvent lists the
+		// types let through without the metadata, and why.
 		return event, "", errEventNotHardcount
 	}
 
@@ -308,18 +304,18 @@ func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain
 	}, metaTenant, nil
 }
 
-// endpointAuthoritativeEvent reports whether an event type may be processed
-// using only the endpoint's authoritative tenant + the object's own
-// references, without a hardcount_tenant_id metadata marker. Stripe Checkout
-// doesn't copy a session's metadata onto the SetupIntent it creates, so a
-// Hardcount-originated setup_intent.* arrives with empty metadata; these are
-// recognized downstream by mapping the SetupIntent's `customer` back to the
-// Hardcount customer (setup_failed is a no-op log). Kept deliberately narrow —
-// payment_intent.* still requires the metadata marker so a tenant's own
-// unrelated charges at the same endpoint aren't ingested.
+// endpointAuthoritativeEvent reports whether an event type is processed
+// without hardcount_tenant_id in its metadata, with the endpoint's tenant.
+// The handler then decides by what the object names whether it is Hardcount's.
+// A payment_intent.* event still needs the metadata, so a tenant's own charges
+// on the same Stripe account are not taken in.
 func endpointAuthoritativeEvent(eventType string) bool {
 	switch eventType {
 	case "setup_intent.succeeded", "setup_intent.setup_failed":
+		// A SetupIntent made outside Hardcount has no Hardcount metadata, but
+		// it can save a card on a Hardcount customer's Stripe customer. The
+		// handler finds that customer, and acknowledges a card of anyone else.
+		// setup_failed is only logged.
 		return true
 	case "refund.created", "charge.refund.updated", "refund.updated", "refund.failed":
 		// A Refund carries its own metadata, not the PaymentIntent's, so it

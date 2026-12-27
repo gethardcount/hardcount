@@ -197,7 +197,7 @@ Elsewhere, run `hardcount restore catch-up` with the server's settings, which in
 2. reads every Stripe payment, refund, dispute and saved card from 72 hours before the anchor, and applies them, oldest first, as Stripe's webhooks would have;
 3. lists what it must not apply. That is a payment whose invoice the restore lost or left as a draft, a refund that would refund or reverse tax a second time, and an event it could not apply.
 
-**You see:** the anchor and the time it read events from, a line for each account, such as `hc_ten_… live: payment pages closed 1; events 37 (…): applied 12, already recorded 23, not this account's 2, held with a listed payment or refund 0`, and then `catch-up complete; billing is still paused`. Hardcount can start now.
+**You see:** the anchor and the time it read events from, a line for each account, such as `hc_ten_… live: payment pages closed 1; events 37 (…): applied 12, already recorded 23, not this account's 2, held with a listed payment or refund 0`, and then `catch-up complete; billing is still paused`. `applied` also counts a refund, a dispute or a saved card that is not of a Hardcount payment or customer; it changes nothing. Hardcount can start now.
 
 If it stops, its exit code says what to do. Running it again is safe: an event already applied is not applied twice.
 

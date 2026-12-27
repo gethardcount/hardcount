@@ -79,6 +79,11 @@ test('member.removed carries destructive styling; a plain invite does not', () =
     'inviting someone is not a destructive act')
 })
 
+test("the two webhook resends use the button's word", () => {
+  assert.equal(describeAction(entry({ resource_type: 'webhook_event', metadata: { action: 'replayed' } })), 'Resent a webhook event')
+  assert.equal(describeAction(entry({ resource_type: 'webhook_delivery', metadata: { action: 'replayed_to_endpoint' } })), 'Resent a webhook delivery')
+})
+
 test('rows deep-link to their detail page', () => {
   assert.equal(resourceLink(entry({ resource_type: 'invoice', resource_id: 'hc_inv_1' })), '/invoices/hc_inv_1')
   assert.equal(resourceLink(entry({ resource_type: 'customer', resource_id: 'hc_cus_1' })), '/customers/hc_cus_1')

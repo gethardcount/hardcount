@@ -126,10 +126,12 @@ type AccountCatchUp struct {
 	// Events counts the events Stripe listed, and ByType by event type.
 	Events int
 	ByType map[string]int
-	// Applied counts events applied now, AlreadyRecorded events the
-	// database already held, Skipped events of another tenant or not
-	// Hardcount's, and Held the events held with a listed payment or
-	// refund.
+	// Applied counts the events the webhook handler took now. Some change
+	// nothing: a refund, a dispute or a saved card of a payment or customer
+	// Hardcount does not hold. AlreadyRecorded counts events the database
+	// already held, Skipped events with another tenant's metadata or none
+	// where the type needs it, and Held the events held with a listed payment
+	// or refund.
 	Applied, AlreadyRecorded, Skipped, Held int
 	// Lost are the payments whose invoice the restore lost or left as a
 	// draft, oldest first.
@@ -425,7 +427,6 @@ func catchUpEventBody(ev *stripe.Event) ([]byte, error) {
 type eventObject struct {
 	ID            string            `json:"id"`
 	PaymentIntent json.RawMessage   `json:"payment_intent"`
-	Customer      json.RawMessage   `json:"customer"`
 	Status        string            `json:"status"`
 	Amount        int64             `json:"amount"`
 	Currency      string            `json:"currency"`
@@ -533,24 +534,6 @@ func (c *CatchUp) applyEvent(ctx context.Context, acct tenantstripe.Account, ev 
 	if seen {
 		res.AlreadyRecorded++
 		return nil
-	}
-
-	if event.EventType == "setup_intent.succeeded" && obj.Metadata["hardcount_customer_id"] == "" {
-		ours, err := c.customerKnown(ctx, acct.TenantID, stripeObjectID(obj.Customer))
-		if err != nil {
-			return fmt.Errorf("event %s: %w", event.StripeEventID, err)
-		}
-		if !ours {
-			// A SetupIntent Hardcount did not create. Hardcount's setup
-			// sessions stamp hardcount_customer_id, and link the Stripe
-			// customer before they create the session, so an unstamped one
-			// whose Stripe customer no Hardcount customer holds is the
-			// tenant's own. The live handler asks Stripe to deliver it again
-			// for three days, in case the link is still being written; here
-			// nothing is being written.
-			res.Skipped++
-			return nil
-		}
 	}
 
 	if err := c.stripe.HandleWebhook(ctx, acct.TenantID, event); err != nil {
@@ -670,22 +653,6 @@ func cardEventCustomer(event domain.StripeWebhookEvent, obj eventObject) string 
 		return obj.Metadata["hardcount_customer_id"]
 	}
 	return ""
-}
-
-// customerKnown reports whether a Hardcount customer of the tenant holds the
-// Stripe customer. No Stripe customer is not known.
-func (c *CatchUp) customerKnown(ctx context.Context, tenantID, stripeCustomerID string) (bool, error) {
-	if stripeCustomerID == "" {
-		return false, nil
-	}
-	_, err := c.stripe.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
-	switch {
-	case errors.Is(err, errs.ErrNotFound):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("find the customer of Stripe customer %s: %w", stripeCustomerID, err)
-	}
-	return true, nil
 }
 
 // listedRefund returns the listed refund a refund event belongs to, and nil

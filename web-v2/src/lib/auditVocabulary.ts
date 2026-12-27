@@ -97,7 +97,8 @@ export function describeAction(entry: AuditEntry): string {
         return n > 0 ? `Updated settings (${n} field${n === 1 ? '' : 's'})` : 'Updated settings'
       }
       if (entry.resource_type === 'dunning_run' && metaAction === 'resolved') return `Resolved payment retries (${entry.metadata?.resolution})`
-      if (entry.resource_type === 'webhook_event' && metaAction === 'replayed') return `Replayed webhook event`
+      if (entry.resource_type === 'webhook_event' && metaAction === 'replayed') return 'Resent a webhook event'
+      if (entry.resource_type === 'webhook_delivery' && metaAction === 'replayed_to_endpoint') return 'Resent a webhook delivery'
       if (entry.resource_type === 'stripe_credentials' && metaAction === 'webhook_secret_set') return `Set Stripe webhook secret (${(entry.metadata?.livemode as boolean) ? 'live' : 'test'})`
       return `Updated ${label || entry.resource_type}`
     case 'delete':

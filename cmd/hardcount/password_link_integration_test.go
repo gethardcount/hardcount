@@ -221,7 +221,9 @@ func TestPasswordLinkAdd_NewMemberAgainAndAfterARemoval(t *testing.T) {
 		t.Errorf("--add for a member changed their password: %v", err)
 	}
 
-	seed(t, db, `DELETE FROM user_tenants WHERE user_id = (SELECT id FROM users WHERE email = $1)`, sam)
+	// Everyone is gone, as when two members remove each other at once: --add
+	// works in a workspace with no members.
+	seed(t, db, `DELETE FROM user_tenants WHERE tenant_id = $1`, tenantID)
 	_, token = addLink(t, sam)
 	if err := signIn(first); !errors.Is(err, user.ErrBadCredentials) {
 		t.Errorf("the password from before the removal, link not used: %v, want ErrBadCredentials", err)
