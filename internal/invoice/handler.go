@@ -205,12 +205,20 @@ type auditWriter interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
+// HandlerDeps is what the handler reads and calls beside the invoice service.
 type HandlerDeps struct {
 	CreditNotes CreditNoteLister
 	// IssuedCreditNotes feeds the invoice PDF (download and email).
 	IssuedCreditNotes IssuedCreditNoteLister
 	Charger           PaymentCharger
 	PaymentSetups     PaymentSetupGetter
+	// The activity list's other rows: the emails sent, the audit rows
+	// (ADR-104), and the name of the subscription it links to (ADR-128).
+	EmailEvents   EmailEventLister
+	AuditStamps   AuditStampFetcher
+	Subscriptions SubscriptionLabeler
+	// TopupGrants reads a paid top-up's grant, for its "Credit added" row.
+	TopupGrants TopupGrantReader
 }
 
 func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsReader, deps HandlerDeps) *Handler {
@@ -222,6 +230,10 @@ func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsR
 		pdfCreditNotes: deps.IssuedCreditNotes,
 		charger:        deps.Charger,
 		paymentSetups:  deps.PaymentSetups,
+		emailEvents:    deps.EmailEvents,
+		auditStamps:    deps.AuditStamps,
+		subscriptions:  deps.Subscriptions,
+		topupGrants:    deps.TopupGrants,
 	}
 }
 
@@ -235,27 +247,8 @@ func (h *Handler) SetEmailSender(sender EmailSender) {
 // email_not_configured.
 func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = configured }
 
-// SetAuditStamps wires the timeline's audit enrichment (ADR-104, ADR-128).
-func (h *Handler) SetAuditStamps(f AuditStampFetcher) { h.auditStamps = f }
-
-// SetSubscriptionLabeler wires the subscription name the timeline links to
-// (ADR-128).
-func (h *Handler) SetSubscriptionLabeler(l SubscriptionLabeler) { h.subscriptions = l }
-
 // SetCollector wires the collector finalize calls right after its commit.
 func (h *Handler) SetCollector(c Collector) { h.collector = c }
-
-// SetEmailEvents wires the email_outbox lister used by the timeline
-// to surface customer-notification events.
-func (h *Handler) SetEmailEvents(lister EmailEventLister) {
-	h.emailEvents = lister
-}
-
-// SetTopupGrants wires the read of a paid top-up's grant, for its "Credit
-// added" row.
-func (h *Handler) SetTopupGrants(r TopupGrantReader) {
-	h.topupGrants = r
-}
 
 // SetAuditLogger configures audit logging for financial operations.
 func (h *Handler) SetAuditLogger(l auditWriter) { h.auditLogger = l }

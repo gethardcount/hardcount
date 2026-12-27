@@ -239,11 +239,16 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	invoiceSvc := invoice.NewService(invoiceStore, clk, settingsStore)
 	invoiceSvc.SetCollectionStopper(stripeAdapter)
 	invoiceSvc.SetStripeRefunds(creditNoteSvc)
+	emailOutboxStore := email.NewOutboxStore(db)
 	invoiceH := invoice.NewHandler(invoiceSvc, customerStore, settingsStore, invoice.HandlerDeps{
 		CreditNotes:       &creditNoteListerAdapter{svc: creditNoteSvc},
 		IssuedCreditNotes: &creditNoteListerAdapter{svc: creditNoteSvc},
 		Charger:           stripeAdapter,
 		PaymentSetups:     paymentSetupStore,
+		EmailEvents:       &invoiceEmailEventsAdapter{store: emailOutboxStore},
+		AuditStamps:       &invoiceAuditStampsAdapter{logger: auditLogger},
+		Subscriptions:     &invoiceSubscriptionLabelAdapter{store: subStore},
+		TopupGrants:       creditStore,
 	})
 
 	// The reconciler asks Stripe for a charge whose outcome is unknown. It
@@ -279,9 +284,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	if hostedInvoiceBaseURL == "" {
 		slog.Warn("HOSTED_INVOICE_BASE_URL NOT SET — invoice, receipt and payment-failed emails carry no payment link, the hosted invoice page offers no Pay button, and setup links are refused (return_address_not_set). Set this to the address of your customers' pages (e.g. https://billing.example.com).")
 	}
-	emailOutboxStore := email.NewOutboxStore(db)
-	invoiceH.SetEmailEvents(&invoiceEmailEventsAdapter{store: emailOutboxStore})
-	invoiceH.SetTopupGrants(creditStore)
 	customerH.SetSentEmailsLister(&customerSentEmailsAdapter{store: emailOutboxStore})
 	outboxSender := email.NewOutboxSender(emailOutboxStore)
 	invoiceH.SetEmailSender(outboxSender)
@@ -299,8 +301,6 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	creditNoteSvc.SetAuditLogger(auditLogger)
 	stripeAdapter.SetAuditLogger(auditLogger)
 	invoiceH.SetAuditLogger(auditLogger)
-	invoiceH.SetAuditStamps(&invoiceAuditStampsAdapter{logger: auditLogger})
-	invoiceH.SetSubscriptionLabeler(&invoiceSubscriptionLabelAdapter{store: subStore})
 	creditNoteH.SetAuditLogger(auditLogger)
 	creditNoteH.SetEmailSender(outboxSender)
 	creditNoteH.SetEmailConfigured(emailSender.IsConfigured())
