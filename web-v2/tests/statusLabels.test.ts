@@ -74,10 +74,9 @@ test('a sent email reads Queued, Sent, Failed, Not sent', () => {
   assert.deepEqual(sentEmailStatus({ status: 'skipped' }), { label: 'Not sent: settled first', tone: 'neutral' })
 })
 
-test('credit notes and invitations have words and tones', () => {
+test('credit notes and customers have words and tones', () => {
   assert.deepEqual(genericStatus('issued'), { label: 'Issued', tone: 'info' })
   assert.deepEqual(genericStatus('voided'), { label: 'Void', tone: 'neutral' })
-  assert.deepEqual(genericStatus('accepted'), { label: 'Accepted', tone: 'success' })
   assert.deepEqual(genericStatus('paused'), { label: 'Paused', tone: 'warning' })
 })
 

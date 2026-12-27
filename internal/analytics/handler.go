@@ -23,7 +23,6 @@ func NewHandler(db *postgres.DB) *Handler {
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/overview", h.overview)
-	r.Get("/revenue-chart", h.revenueChart)
 	return r
 }
 
@@ -35,7 +34,6 @@ type Period struct {
 	End       time.Time
 	PrevStart time.Time
 	PrevEnd   time.Time
-	Trunc     string // "day" | "month"
 }
 
 // parsePeriod resolves the `period` query param to a Period window.
@@ -43,7 +41,6 @@ type Period struct {
 func parsePeriod(key string) Period {
 	now := time.Now().UTC()
 	var days int
-	trunc := "day"
 	switch key {
 	case "7d":
 		days = 7
@@ -51,7 +48,6 @@ func parsePeriod(key string) Period {
 		days = 90
 	case "12m":
 		days = 365
-		trunc = "month"
 	case "30d":
 		days = 30
 	default:
@@ -65,6 +61,5 @@ func parsePeriod(key string) Period {
 		End:       now,
 		PrevStart: start.AddDate(0, 0, -days),
 		PrevEnd:   start,
-		Trunc:     trunc,
 	}
 }

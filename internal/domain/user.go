@@ -5,8 +5,8 @@ import "time"
 // User is a dashboard operator account. Hardcount stores the email and a
 // password hash, and sessions are bound to the user (see ADR-011). There is no
 // public sign-up: the one-time bootstrap creates the first operator
-// (tenant.RunBootstrap), and a member invites the others by email
-// (internal/dashmembers, ADR-081).
+// (tenant.RunBootstrap), and `hardcount password-link --add` adds the others
+// (ADR-081).
 type User struct {
 	ID           string     `json:"id"`
 	Email        string     `json:"email"`
@@ -17,7 +17,7 @@ type User struct {
 
 // UserTenant binds a user to a tenant with a role. The role is recorded and
 // not enforced: every member has full access (ADR-081). Bootstrap writes
-// `owner`, and an accepted invitation writes `member`.
+// `owner`, and `hardcount password-link --add` writes `member`.
 type UserTenant struct {
 	UserID   string `json:"user_id"`
 	TenantID string `json:"tenant_id"`

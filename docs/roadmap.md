@@ -193,7 +193,7 @@ July to September 2026:
 - Prepaid commits (credit the customer pays for up front), drawn down by
   later invoices.
 - Provider cost tables and per-customer margin.
-- Team invites.
+- More than one person on a team, each with their own sign-in.
 - Safer handling of card charges whose outcome is unclear, and of unpaid invoices.
 - An automated check that runs the money consistency rules in CI.
 - Running several copies of Hardcount at once, with background jobs handed over in seconds when one stops.

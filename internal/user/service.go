@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -115,7 +117,7 @@ func ValidatePassword(plaintext string) error {
 	// The embedded breached-password list (ADR-095 Phase 0(a)): about
 	// 30,000 passwords of 12 or more characters from the top million of a
 	// breach corpus, matched in any letter case. Checked only when a
-	// password is set (bootstrap, reset, invite accept), never at login.
+	// password is set (bootstrap, reset), never at login.
 	if breachedpw.Contains(plaintext) {
 		return errs.Invalid("password",
 			"is one of the most common passwords. Pick a different one")
@@ -398,15 +400,7 @@ func (s *Service) IssuePasswordLink(ctx context.Context, email string) (Password
 	token, hash := generateResetToken()
 	expiresAt := s.clock.Now(ctx).Add(PasswordResetTokenTTL)
 	workspace, err := s.store.CreateOperatorResetToken(ctx, u.ID, hash, expiresAt, func(tx *sql.Tx) error {
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-			Action:       "password_reset_requested",
-			ResourceType: "user",
-			ResourceID:   u.ID,
-			Metadata:     map[string]any{"via": "command"},
-		}); err != nil {
-			return fmt.Errorf("write the audit row: %w", err)
-		}
-		return nil
+		return s.logCommand(ctx, tx, "password_reset_requested", u.ID, nil)
 	})
 	if errors.Is(err, errNoWorkspace) {
 		return PasswordLink{}, fmt.Errorf("%s belongs to no workspace, so a new password would not let them sign in", u.Email)
@@ -415,6 +409,59 @@ func (s *Service) IssuePasswordLink(ctx context.Context, email string) (Password
 		return PasswordLink{}, err
 	}
 	return PasswordLink{Token: token, Email: u.Email, Workspace: workspace, ExpiresAt: expiresAt}, nil
+}
+
+// AddMember makes the person with email a member of a workspace and makes the
+// link that lets them choose a password, for `hardcount password-link --add`
+// to print. workspaceID may be empty on a server with one workspace. joined is
+// false for someone who is a member already: they keep their password, and
+// only the link is made.
+//
+// Until the person uses the link, their password is a random one nobody
+// knows. That holds for an account that was removed from its workspace too,
+// so its old password does not work again.
+func (s *Service) AddMember(ctx context.Context, email, workspaceID string) (link PasswordLink, joined bool, err error) {
+	address, err := domain.ValidateEmail("email", strings.ToLower(email))
+	if err != nil {
+		return PasswordLink{}, false, fmt.Errorf("%q is not an email address", email)
+	}
+	unknown, _ := generateResetToken()
+	passwordHash, err := HashPassword(unknown)
+	if err != nil {
+		return PasswordLink{}, false, err
+	}
+	token, tokenHash := generateResetToken()
+	expiresAt := s.clock.Now(ctx).Add(PasswordResetTokenTTL)
+	added, err := s.store.AddMember(ctx, NewMember{
+		Email: address, PasswordHash: passwordHash, WorkspaceID: workspaceID, TokenHash: tokenHash, ExpiresAt: expiresAt,
+	}, func(tx *sql.Tx, added AddedMember) error {
+		if added.Joined {
+			if err := s.logCommand(ctx, tx, "member.joined", added.UserID, map[string]any{"new_account": added.NewAccount}); err != nil {
+				return err
+			}
+		}
+		return s.logCommand(ctx, tx, "password_reset_requested", added.UserID, nil)
+	})
+	if err != nil {
+		return PasswordLink{}, false, err
+	}
+	return PasswordLink{Token: token, Email: address, Workspace: added.Workspace, ExpiresAt: expiresAt}, added.Joined, nil
+}
+
+// logCommand writes an audit row about the user for a command run on the
+// server, which has no signed-in actor. more is added to the row's metadata.
+func (s *Service) logCommand(ctx context.Context, tx *sql.Tx, action, userID string, more map[string]any) error {
+	meta := map[string]any{"via": "command"}
+	maps.Copy(meta, more)
+	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		Action:       action,
+		ResourceType: "user",
+		ResourceID:   userID,
+		Metadata:     meta,
+	}); err != nil {
+		return fmt.Errorf("write the audit row: %w", err)
+	}
+	return nil
 }
 
 // CheckResetToken returns nil when the reset link can still be used: the

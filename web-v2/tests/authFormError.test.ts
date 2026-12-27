@@ -40,8 +40,8 @@ test('a password rule reads as a sentence about the password', () => {
 
 test('another refusal keeps the server sentence', () => {
   assert.equal(
-    authFormError(new FakeApiError('this invitation has expired', 409)),
-    'This invitation has expired.',
+    authFormError(new FakeApiError('this workspace is closed', 409)),
+    'This workspace is closed.',
   )
 })
 

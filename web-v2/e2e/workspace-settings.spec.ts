@@ -311,26 +311,25 @@ test('the smallest purchase from the credit page saves in minor units, and blank
 })
 
 test("a new default currency reloads Home's figures", async ({ page }) => {
-  // Home's figures and revenue chart are in the default currency, so a new
+  // Home's figures are in the default currency, so a new
   // one reads them again, within the cache's 30 s too.
   const real = await api<Settings>('GET', '/settings')
   const { zone, currency } = otherSettings(real)
   const endOfTest = await answerSave(page, real)
-  const reads = { overview: 0, chart: 0 }
+  let reads = 0
   page.on('request', r => {
     const url = new URL(r.url())
-    if (url.pathname === '/v1/analytics/overview' && url.searchParams.has('period')) reads.overview++
-    if (url.pathname === '/v1/analytics/revenue-chart') reads.chart++
+    if (url.pathname === '/v1/analytics/overview' && url.searchParams.has('period')) reads++
   })
 
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
-  await expect.poll(() => reads).toEqual({ overview: 1, chart: 1 })
+  await expect.poll(() => reads).toBe(1)
   await openFromSidebar(page, 'Settings')
   await saveZoneAndCurrency(page, zone, currency)
   await openFromSidebar(page, 'Home')
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible()
-  await expect.poll(() => reads).toEqual({ overview: 2, chart: 2 })
+  await expect.poll(() => reads).toBe(2)
   endOfTest()
 })
 

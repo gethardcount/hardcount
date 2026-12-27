@@ -165,10 +165,9 @@ func (s *PostgresStore) SignIn(ctx context.Context, userID, verifiedHash string,
 // CreateInTx inserts a user and their tenant attachment inside the
 // CALLER's transaction — the seam tenant.RunBootstrap needs so the
 // owner user commits (or rolls back) atomically with the tenant, keys,
-// and settings it belongs to (ADR-073). The invite accept uses it too,
-// so a new account commits with the invitation's claim. passwordHash must
-// already be a bcrypt hash (user.HashPassword validates + hashes). No
-// commit here; the caller owns the tx.
+// and settings it belongs to (ADR-073). passwordHash must already be a
+// bcrypt hash (user.HashPassword validates + hashes). No commit here; the
+// caller owns the tx. AddMember uses it too.
 func (s *PostgresStore) CreateInTx(ctx context.Context, tx *sql.Tx, email, passwordHash, tenantID, role string) (domain.User, error) {
 	row := tx.QueryRowContext(ctx, `
 		INSERT INTO users (email, password_hash)
@@ -190,77 +189,112 @@ func (s *PostgresStore) CreateInTx(ctx context.Context, tx *sql.Tx, email, passw
 	return u, nil
 }
 
-// memberElsewhere refuses a second workspace for the account with email.
-// Sign-in opens one workspace per address, so a second membership could never
-// be reached (ADR-081). The accept page shows the message as it is.
-func memberElsewhere(email string) *errs.DomainError {
-	return errs.AlreadyExists("", email+" already belongs to another workspace on this server, and an address can belong to only one. Ask the person who invited you to invite a different address, or sign in to the workspace you already have.").
-		WithCode("member_elsewhere")
-}
-
-// AttachTenantInTx adds the user to tenantID with role on the caller's
-// transaction, which must be a bypass one, and does not commit. It locks the
-// user's row first, so two accepts of one account run one after the other.
-// A member of any other workspace is refused (memberElsewhere), even one who
-// is also a member of tenantID. A member of tenantID alone is left as they
-// are.
-func (s *PostgresStore) AttachTenantInTx(ctx context.Context, tx *sql.Tx, userID, tenantID, role string) error {
-	var email string
-	if err := tx.QueryRowContext(ctx, `SELECT email::text FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&email); err != nil {
-		return fmt.Errorf("lock user: %w", err)
-	}
-	elsewhere, err := hasMembershipElsewhere(ctx, tx, userID, tenantID)
-	if err != nil {
-		return err
-	}
-	if elsewhere {
-		return memberElsewhere(email)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO user_tenants (user_id, tenant_id, role)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (user_id, tenant_id) DO NOTHING
-	`, userID, tenantID, role); err != nil {
-		return fmt.Errorf("attach tenant: %w", err)
-	}
-	return nil
-}
-
-// CheckJoin returns the refusal AttachTenantInTx would give u for tenantID,
-// and nil otherwise. It takes no lock, so the accept checks again.
-func (s *PostgresStore) CheckJoin(ctx context.Context, u domain.User, tenantID string) error {
+// AddMember implements Store.AddMember.
+func (s *PostgresStore) AddMember(ctx context.Context, in NewMember, then func(tx *sql.Tx, added AddedMember) error) (AddedMember, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
-		return err
+		return AddedMember{}, err
 	}
 	defer postgres.Rollback(tx)
-	elsewhere, err := hasMembershipElsewhere(ctx, tx, u.ID, tenantID)
+	workspaceID, err := workspaceToJoin(ctx, tx, in.WorkspaceID)
 	if err != nil {
-		return err
+		return AddedMember{}, err
 	}
-	if elsewhere {
-		return memberElsewhere(u.Email)
+
+	// The user's row stays locked to commit, so two runs for one account go
+	// one after the other and cannot put it in two workspaces.
+	var added AddedMember
+	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE email = $1 FOR UPDATE`, in.Email).Scan(&added.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		u, err := s.CreateInTx(ctx, tx, in.Email, in.PasswordHash, workspaceID, memberRole)
+		if err != nil {
+			return AddedMember{}, err
+		}
+		added = AddedMember{UserID: u.ID, Joined: true, NewAccount: true}
+	} else if err != nil {
+		return AddedMember{}, fmt.Errorf("lock user: %w", err)
+	} else if added.Joined, err = joinWorkspace(ctx, tx, added.UserID, workspaceID, in); err != nil {
+		return AddedMember{}, err
 	}
-	return nil
+
+	if added.Workspace, err = insertOperatorToken(ctx, tx, added.UserID, in.TokenHash, in.ExpiresAt); err != nil {
+		return AddedMember{}, err
+	}
+	if err := then(tx, added); err != nil {
+		return AddedMember{}, err
+	}
+	return added, tx.Commit()
 }
 
-// hasMembershipElsewhere reports whether the user is a member of a workspace
-// other than tenantID. It fails on a transaction that is not a bypass one:
-// row-level security would hide the other workspaces' memberships there, and
-// the answer would be false.
-func hasMembershipElsewhere(ctx context.Context, tx *sql.Tx, userID, tenantID string) (bool, error) {
-	var bypass, elsewhere bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(current_setting('app.bypass_rls', true), '') = 'on',
-		       EXISTS (SELECT 1 FROM user_tenants WHERE user_id = $1 AND tenant_id <> $2)
-	`, userID, tenantID).Scan(&bypass, &elsewhere)
+// memberRole is what a person added to a workspace gets. The bootstrap
+// account is the owner. The role is recorded and not enforced (ADR-081).
+const memberRole = "member"
+
+// workspaceToJoin returns id when a workspace has it. With no id it returns
+// the server's only workspace, and refuses when there are several: the
+// message lists them.
+func workspaceToJoin(ctx context.Context, tx *sql.Tx, id string) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM tenants WHERE $1 IN ('', id) ORDER BY created_at, id`, id)
 	if err != nil {
-		return false, fmt.Errorf("look for another workspace: %w", err)
+		return "", fmt.Errorf("find the workspace: %w", err)
 	}
-	if !bypass {
-		return false, errors.New("user: the membership check needs a bypass transaction")
+	defer func() { _ = rows.Close() }()
+	var ids, lines []string
+	for rows.Next() {
+		var tenantID, name string
+		if err := rows.Scan(&tenantID, &name); err != nil {
+			return "", fmt.Errorf("find the workspace: %w", err)
+		}
+		ids, lines = append(ids, tenantID), append(lines, "  "+tenantID+"  "+name)
 	}
-	return elsewhere, nil
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("find the workspace: %w", err)
+	}
+	switch {
+	case len(ids) == 1:
+		return ids[0], nil
+	case len(ids) > 1:
+		return "", fmt.Errorf("this server has several workspaces; choose one with --workspace ID:\n%s", strings.Join(lines, "\n"))
+	case id != "":
+		return "", fmt.Errorf("no workspace has the id %s", id)
+	default:
+		return "", errors.New("this server has no workspace yet; set it up first")
+	}
+}
+
+// joinWorkspace makes an existing account a member of the workspace and
+// reports whether it did. It changes nothing for someone who is a member
+// already, and refuses a member of another workspace: an email signs in to
+// one workspace, so a second membership could not be reached (ADR-081).
+//
+// An account in no workspace belongs to someone removed earlier. It also gets
+// the new password hash, and its unused reset links stop working, so neither
+// the password nor a link from before the removal opens the account again.
+func joinWorkspace(ctx context.Context, tx *sql.Tx, userID, workspaceID string, in NewMember) (bool, error) {
+	var here, elsewhere bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(bool_or(tenant_id = $2), false), COALESCE(bool_or(tenant_id <> $2), false)
+		FROM user_tenants WHERE user_id = $1`, userID, workspaceID).Scan(&here, &elsewhere); err != nil {
+		return false, fmt.Errorf("read the memberships: %w", err)
+	}
+	if here {
+		return false, nil
+	}
+	if elsewhere {
+		return false, fmt.Errorf("%s belongs to another workspace on this server, and an email can belong to only one; use a different email", in.Email)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = $1 WHERE id = $2`, in.PasswordHash, userID); err != nil {
+		return false, fmt.Errorf("replace the old password: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`, userID); err != nil {
+		return false, fmt.Errorf("end the old reset links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO user_tenants (user_id, tenant_id, role) VALUES ($1, $2, $3)`,
+		userID, workspaceID, memberRole); err != nil {
+		return false, fmt.Errorf("join the workspace: %w", err)
+	}
+	return true, nil
 }
 
 func (s *PostgresStore) TenantsForUser(ctx context.Context, userID string) ([]domain.UserTenant, error) {
@@ -340,6 +374,20 @@ func (s *PostgresStore) CreateOperatorResetToken(ctx context.Context, userID, to
 		return "", err
 	}
 	defer postgres.Rollback(tx)
+	workspace, err := insertOperatorToken(ctx, tx, userID, tokenHash, expiresAt)
+	if err != nil {
+		return "", err
+	}
+	if err := then(tx); err != nil {
+		return "", err
+	}
+	return workspace, tx.Commit()
+}
+
+// insertOperatorToken inserts a reset token for the user, with no send cap,
+// and readies tx for its audit rows. It returns the name of the workspace the
+// user signs in to, or errNoWorkspace.
+func insertOperatorToken(ctx context.Context, tx *sql.Tx, userID, tokenHash string, expiresAt time.Time) (string, error) {
 	workspace, err := stampAccountAudit(ctx, tx, userID)
 	if err != nil {
 		return "", err
@@ -350,10 +398,7 @@ func (s *PostgresStore) CreateOperatorResetToken(ctx context.Context, userID, to
 	`, userID, tokenHash, expiresAt); err != nil {
 		return "", fmt.Errorf("create reset token: %w", err)
 	}
-	if err := then(tx); err != nil {
-		return "", err
-	}
-	return workspace, tx.Commit()
+	return workspace, nil
 }
 
 // stampAccountAudit readies tx for an audit row about the user's account:

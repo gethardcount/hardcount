@@ -16,7 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
 
-// Revenue and the revenue chart count what customers paid, once, when the
+// Revenue counts what customers paid, once, when the
 // money arrived. The invoice that bought credit counts its payment; an invoice
 // that credit paid adds nothing, since its money was already counted; an
 // invoice paid partly by card counts the card part.
@@ -61,17 +61,4 @@ func TestRevenue_CountsEachPaymentOnce(t *testing.T) {
 		t.Errorf("overview revenue %d, want %d", overview.Revenue, want)
 	}
 
-	var chart struct {
-		Data []RevenueDataPoint `json:"data"`
-	}
-	if err := json.Unmarshal(get("/revenue-chart?period=30d", h.revenueChart), &chart); err != nil {
-		t.Fatalf("decode revenue chart: %v", err)
-	}
-	var sum int64
-	for _, p := range chart.Data {
-		sum += p.RevenueCents
-	}
-	if sum != want {
-		t.Errorf("revenue chart sums to %d, want %d", sum, want)
-	}
 }

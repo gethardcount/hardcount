@@ -101,8 +101,7 @@ components:
       in: cookie
       name: hardcount_session
       description: |
-        The dashboard's sign-in cookie. `POST /v1/auth/login` sets it, and
-        so does `POST /v1/auth/accept-invite` when it creates a new account.
+        The dashboard's sign-in cookie. `POST /v1/auth/login` sets it.
         Routes under `/v1` that take an API key accept it in its place.
         When a request carries a valid cookie and a key, the cookie is used;
         an expired cookie is skipped and the key is checked. Operations that
@@ -415,53 +414,6 @@ components:
           message: must start with https://
           request_id: req_dbjg652q3gpgqfoq5cd0
           param: url
-
-    MemberInvitation:
-      type: object
-      description: |
-        An invitation for a teammate to join this account's dashboard.
-        `POST /v1/members/invite` returns it, and `GET /v1/members` lists
-        the ones that are pending or expired, newest first. An accepted or
-        revoked invitation is not returned.
-      required: [id, email, role, status, expires_at, created_at]
-      properties:
-        id:
-          type: string
-          description: The invitation's id (`hc_minv_…`).
-          example: hc_minv_davn542q3gpgqfoq5ccg
-        email:
-          type: string
-          description: The invited address, in lower case. It becomes the new member's sign-in email.
-        role:
-          type: string
-          description: |
-            Always `member` for an invitation. Roles are recorded but not
-            enforced yet: every member can do everything in the dashboard.
-        status:
-          type: string
-          enum: [pending, expired]
-          description: |
-            `pending` until `expires_at` passes, then `expired`. The server
-            works it out each time it answers.
-        invited_by_email:
-          type: string
-          description: The sign-in email of the member who sent the invitation. Absent when that user no longer exists.
-        expires_at:
-          type: string
-          format: date-time
-          description: When the accept link stops working, 7 days after `created_at`.
-        created_at:
-          type: string
-          format: date-time
-          description: When the invitation was created and its email queued.
-      example:
-        id: hc_minv_davn542q3gpgqfoq5ccg
-        email: sam@northwind.example
-        role: member
-        status: pending
-        invited_by_email: maya@northwind.example
-        expires_at: "2026-11-04T15:00:00Z"
-        created_at: "2026-10-28T15:00:00Z"
 
     CustomerPlanChange:
       description: |
@@ -4132,37 +4084,9 @@ components:
       type: string
       description: |
         The window an analytics call covers, ending now: the last 7, 30 or
-        90 days, or `12m` for the last 365 days in monthly buckets. The
-        other periods use daily buckets.
+        90 days, or `12m` for the last 365 days.
       enum: ["7d", "30d", "90d", "12m"]
       default: "30d"
-
-    AnalyticsRevenuePoint:
-      type: object
-      description: |
-        Paid-invoice revenue in one bucket of `GET /v1/analytics/revenue-chart`:
-        a UTC day, or a UTC month for `12m`. Only invoices in the account's
-        default currency are counted.
-      required: [date, revenue_cents, invoice_count]
-      properties:
-        date:
-          type: string
-          description: Bucket start, `YYYY-MM-DD` (or `YYYY-MM` for `12m`), in UTC.
-        revenue_cents:
-          type: integer
-          format: int64
-          description: |
-            What customers paid for the invoices paid in the bucket, by card or
-            offline, in the minor unit of the default currency (cents for
-            USD). Credit applied to an invoice is not counted again. A credit
-            note that lowered an invoice before it was paid is not counted.
-        invoice_count:
-          type: integer
-          description: Invoices paid in the bucket.
-      example:
-        date: "2026-11-01"
-        revenue_cents: 8650
-        invoice_count: 1
 
     AnalyticsOverview:
       type: object
@@ -6532,8 +6456,7 @@ components:
           type: string
           description: |
             A readable label for the resource, such as an invoice number or
-            a key's name. For a `user` resource, the user's or invitee's
-            email. Absent when there is none.
+            a key's name. For a `user` resource, the user's email. Absent when there is none.
         metadata:
           type: object
           additionalProperties: true
@@ -17647,252 +17570,6 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
-  /v1/auth/invite/{token}:
-    get:
-      tags: [Dashboard]
-      x-internal: true
-      security: []
-      summary: Preview a team invitation
-      operationId: getInvitation
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        The accept page calls it first. No sign-in is needed: the token from
-        the invite link is the credential, as with a password reset link.
-        Returns the invited email, the account's name, and whether the
-        invitee has to create an account. An unknown, expired, revoked or
-        used token gets the same 422, so the answer does not tell a
-        guesser which tokens exist. A valid token whose email is already
-        a member of another account gets a 409: the accept would refuse
-        it.
-      parameters:
-        - name: token
-          in: path
-          required: true
-          schema:
-            type: string
-          description: The token from the invite link.
-      responses:
-        "200":
-          description: Invitation preview
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [email, tenant_id, tenant_name, needs_new_account, expires_at, invited_by_email]
-                properties:
-                  email:
-                    type: string
-                    description: The invited address.
-                  tenant_id:
-                    type: string
-                    description: The account the invitation is for.
-                  tenant_name:
-                    type: string
-                    description: The account's name. Empty if it could not be read.
-                  needs_new_account:
-                    type: boolean
-                    description: True when no account has this email, so accepting needs a password.
-                  invited_by_email:
-                    type: string
-                    description: The email of the member who sent the invitation. Empty when that user no longer exists.
-                  expires_at:
-                    type: string
-                    format: date-time
-                    description: When the invite link stops working.
-              example:
-                email: sam@northwind.example
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                tenant_name: Northwind AI
-                needs_new_account: true
-                invited_by_email: maya@northwind.example
-                expires_at: "2026-11-04T15:00:00Z"
-        "409":
-          description: |
-            The invited email is a member of another account on this
-            server (code `member_elsewhere`). An email signs in to one
-            account, so the invitation cannot be accepted while that
-            lasts. The invitation stays pending.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: member_elsewhere
-                  message: sam@northwind.example already belongs to another workspace on this server, and an address can belong to only one. Ask the person who invited you to invite a different address, or sign in to the workspace you already have.
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "422":
-          description: "The token is unknown, expired, revoked or already used (`param: token`)."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: this invitation link is invalid, expired, revoked, or already used
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: token
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
-  /v1/auth/accept-invite:
-    post:
-      tags: [Dashboard]
-      x-internal: true
-      security: []
-      summary: Accept a team invitation
-      operationId: acceptInvitation
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Uses up the invite token and adds the invitee to the account as a
-        member. The token works once: of two requests that race, or an
-        accept racing a revoke, only one wins.
-
-        - No account has the invited email: `password` is required.
-          Hardcount creates the account, signs it in with a new session
-          cookie, and answers `session_minted: true`.
-        - An account has the email: Hardcount adds the membership but does
-          not sign the user in, because holding the email alone must not
-          open an existing account. The user signs in with their own
-          password afterwards, and `password` is ignored. A user who is
-          a member of another account on this server is refused (409): an
-          email signs in to one account.
-
-        A new account's password is checked before the token is used up:
-        if it fails the check (422, `param: password`), the invitation can
-        still be accepted. The membership, a new account's session and the
-        audit row are saved together: if the session or the audit row cannot
-        be saved the accept answers `500`, nothing changes and the
-        invitation can be accepted again.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [token]
-              properties:
-                token:
-                  type: string
-                  description: The token from the invite link.
-                password:
-                  type: string
-                  minLength: 12
-                  description: |
-                    Required when no account has the invited email: at least
-                    12 characters, at most 72 bytes, and not one of the most
-                    common passwords. Ignored otherwise.
-            example:
-              token: 4b8e1d6a9c2f5e7b0d3a6c9f2e5b8d1a4c7f0e3b6d9a2c5f8e1b4d7a0c3f6e9b
-              password: violet-harbor-lantern-42
-      responses:
-        "200":
-          description: Membership added. The answer sets the session cookie when `session_minted` is true.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [user_id, email, tenant_id, session_minted, livemode, expires_at]
-                properties:
-                  user_id:
-                    type: string
-                    description: The member's user id (`hc_usr_…`).
-                  email:
-                    type: string
-                    description: The member's sign-in email.
-                  tenant_id:
-                    type: string
-                    description: The account the member joined.
-                  session_minted:
-                    type: boolean
-                    description: True for a new account, which this answer signed in by setting the session cookie. False for an existing account, which signs in with its own password.
-                  livemode:
-                    type: boolean
-                    description: The new session's mode. Always false (test).
-                  expires_at:
-                    type: string
-                    description: Session expiry (RFC 3339) when `session_minted` is true; an empty string otherwise.
-              example:
-                user_id: hc_usr_2b7e9c4a1f6d3b8e5c0a7f2d
-                email: sam@northwind.example
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                session_minted: true
-                livemode: false
-                expires_at: "2026-11-08T15:30:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "403":
-          description: A browser page on another site sent the request (code `forbidden`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: cross-site request blocked
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            The invitation cannot be accepted now. Nothing changed, and
-            the invitation stays pending.
-
-            - Code `member_elsewhere`: the invited email is a member of
-              another account on this server. An email signs in to one
-              account.
-            - Code `already_exists`, `param: email`: another invitation to
-              the same email created its account while this accept ran.
-              Opening the link again shows why it cannot be accepted
-              (`member_elsewhere`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              examples:
-                member_elsewhere:
-                  summary: The email is a member of another account
-                  value:
-                    error:
-                      type: invalid_request_error
-                      code: member_elsewhere
-                      message: sam@northwind.example already belongs to another workspace on this server, and an address can belong to only one. Ask the person who invited you to invite a different address, or sign in to the workspace you already have.
-                      request_id: req_dbjg652q3gpgqfoq5cd0
-                already_exists:
-                  summary: Another invitation created the email's account first
-                  value:
-                    error:
-                      type: invalid_request_error
-                      code: already_exists
-                      message: an account with this email already exists
-                      request_id: req_dbjg652q3gpgqfoq5cd0
-                      param: email
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: |
-            The token is unknown, expired, revoked or already used
-            (`param: token`), a new account's password fails the check
-            (`param: password`), or the body has an unknown field.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: this invitation link is invalid, expired, revoked, or already used
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: token
-        "429":
-          $ref: "#/components/responses/RateLimited"
-
   /v1/members:
     get:
       tags: [Dashboard]
@@ -17900,24 +17577,23 @@ paths:
       operationId: listMembers
       security:
         - SessionCookie: []
-      summary: List team members and invitations
+      summary: List team members
       description: |
         Used by the dashboard; not part of the integration API.
 
-        Lists the account's members, the earliest to join first, and its
-        invitations that are pending or expired, newest first. An accepted
-        or revoked invitation is not listed. Only a dashboard session can
-        call it: an API key gets 403, because a team change is made by a
-        person. Roles are recorded but not enforced yet: every member can
-        do everything in the dashboard.
+        Lists the account's members, the earliest to join first. Only a
+        dashboard session can call it: an API key gets 403, because a team
+        change is made by a person. Roles are recorded but not enforced
+        yet: every member can do everything in the dashboard. A person is
+        added on the server, with `hardcount password-link --add`.
       responses:
         "200":
-          description: Members and invitations
+          description: The members
           content:
             application/json:
               schema:
                 type: object
-                required: [members, invitations]
+                required: [members]
                 properties:
                   members:
                     type: array
@@ -17933,29 +17609,17 @@ paths:
                           description: The member's sign-in email.
                         role:
                           type: string
-                          description: "`owner` for the user created at setup, `member` for an invited one. Not enforced yet."
+                          description: "`owner` for the user created at setup, `member` for a person added later. Not enforced yet."
                         joined_at:
                           type: string
                           format: date-time
                           description: When the person joined this account.
-                  invitations:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/MemberInvitation"
               example:
                 members:
                   - user_id: hc_usr_8d3f1a6c2e9b4d7f0a5c3e1b
                     email: maya@northwind.example
                     role: owner
                     joined_at: "2026-10-01T08:00:00Z"
-                invitations:
-                  - id: hc_minv_davn542q3gpgqfoq5ccg
-                    email: sam@northwind.example
-                    role: member
-                    status: pending
-                    invited_by_email: maya@northwind.example
-                    expires_at: "2026-11-04T15:00:00Z"
-                    created_at: "2026-10-28T15:00:00Z"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -17970,178 +17634,6 @@ paths:
                   code: forbidden
                   message: this endpoint requires a dashboard session — sign in to the dashboard to manage team membership
                   request_id: req_dbjg652q3gpgqfoq5cd0
-  /v1/members/invite:
-    post:
-      tags: [Dashboard]
-      x-internal: true
-      operationId: inviteMember
-      security:
-        - SessionCookie: []
-      summary: Invite a teammate by email
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Creates an invitation that works for 7 days and queues an email
-        with the accept link. The link is built from `DASHBOARD_BASE_URL`,
-        never from the request's headers. An email can have only one
-        invitation that can still be accepted: revoke it to send a new one.
-        An expired invitation to the same email is revoked and replaced by
-        the new one. The invitation, its email and its audit row are saved
-        together; if the email or the audit row cannot be saved, the route
-        answers `500` and nothing changes.
-
-        Nothing is created when the server cannot deliver the link: the
-        answer is 409 with code `invalid_state` when `DASHBOARD_BASE_URL`
-        is not set, or `email_not_configured` when this server has no SMTP.
-        `can_send_invites` on `GET /v1/whoami` tells you in advance.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [email]
-              properties:
-                email:
-                  type: string
-                  format: email
-                  description: The teammate's email, one plain address. It is stored in lower case.
-            example:
-              email: sam@northwind.example
-      responses:
-        "201":
-          description: Invitation created and its email queued
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MemberInvitation"
-              example:
-                id: hc_minv_davn542q3gpgqfoq5ccg
-                email: sam@northwind.example
-                role: member
-                status: pending
-                invited_by_email: maya@northwind.example
-                expires_at: "2026-11-04T15:00:00Z"
-                created_at: "2026-10-28T15:00:00Z"
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: |
-            The caller is not a dashboard session (an API key), is no longer
-            a member of the account (message `you are no longer a member of
-            this workspace`), or a browser page on another site sent the request
-            (`cross-site request blocked`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: this endpoint requires a dashboard session — sign in to the dashboard to manage team membership
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "409":
-          description: |
-            No invitation was created. Codes: `invalid_state`
-            (`DASHBOARD_BASE_URL` is not set), `email_not_configured` (this
-            server has no SMTP, so the link could not be delivered), or
-            `already_exists` with `param: email` (the email is already a
-            member, or already has an invitation that can still be
-            accepted).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: already_exists
-                  message: a pending invitation for this email already exists — revoke it first to re-send
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: email
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          description: "`email` is empty or not one plain address, or the body has an unknown field. `param` names it."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: invalid email
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: email
-  /v1/members/invitations/{id}:
-    delete:
-      tags: [Dashboard]
-      x-internal: true
-      operationId: revokeMemberInvitation
-      security:
-        - SessionCookie: []
-      summary: Revoke an invitation
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Revokes an invitation that is not accepted or revoked yet, an
-        expired one included. Its accept link stops working at once; if an
-        accept races the revoke, only one of them wins. An accepted or
-        already revoked invitation is a 404. The revoke and its audit row
-        are saved together; if the row cannot be written the route answers
-        `500` and the invitation is not revoked.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-          description: The invitation's id (`hc_minv_…`).
-      responses:
-        "204":
-          description: Invitation revoked
-        "400":
-          $ref: "#/components/responses/InvalidBody"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: |
-            The caller is not a dashboard session (an API key), is no longer
-            a member of the account (message `you are no longer a member of
-            this workspace`), or a browser page on another site sent the request
-            (`cross-site request blocked`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: authentication_error
-                  code: forbidden
-                  message: this endpoint requires a dashboard session — sign in to the dashboard to manage team membership
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "404":
-          description: No invitation with this id that can still be revoked (code `not_found`).
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: not_found
-                  message: invitation not found
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
-        "422":
-          $ref: "#/components/responses/BodyNotAllowed"
   /v1/members/{userID}:
     delete:
       tags: [Dashboard]
@@ -18153,9 +17645,8 @@ paths:
       description: |
         Used by the dashboard; not part of the integration API.
 
-        Removes the user from the account, ends their sessions in this
-        account (test and live mode), and revokes the invitations they sent
-        that were not yet accepted. Their sessions in other accounts are not
+        Removes the user from the account and ends their sessions in it
+        (test and live mode). Their sessions in other accounts are not
         touched. These steps and the audit row commit together; if one
         fails the route answers `500` and nothing changes.
 
@@ -18230,8 +17721,7 @@ paths:
         in. Any valid credential can call it, a usage-only key included. With
         an API key the answer has `key_id` and `key_type`; with a dashboard
         session it has `user_id` and `email` instead. Every answer has
-        `tenant_id`, `livemode`, `can_send_invites` and
-        `smtp_configured`.
+        `tenant_id`, `livemode` and `smtp_configured`.
       responses:
         "200":
           description: The credential's account, mode and server email setup
@@ -18239,7 +17729,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tenant_id, livemode, can_send_invites, smtp_configured]
+                required: [tenant_id, livemode, smtp_configured]
                 properties:
                   tenant_id:
                     type: string
@@ -18247,12 +17737,6 @@ paths:
                   livemode:
                     type: boolean
                     description: The mode the credential works in, true for live.
-                  can_send_invites:
-                    type: boolean
-                    description: |
-                      Whether this server can invite a teammate. False when
-                      email sending (SMTP) or DASHBOARD_BASE_URL is not set
-                      up; inviting then fails with 409.
                   smtp_configured:
                     type: boolean
                     description: |
@@ -18275,7 +17759,6 @@ paths:
               example:
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 livemode: false
-                can_send_invites: true
                 smtp_configured: true
                 key_id: hc_key_dajqj1iq3gpgqfoq5ca0
                 key_type: secret
@@ -19781,53 +19264,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
-  /v1/analytics/revenue-chart:
-    get:
-      tags: [Dashboard]
-      x-internal: true
-      summary: Get revenue over time
-      operationId: getAnalyticsRevenueChart
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Returns paid-invoice revenue per day, or per month for `12m`.
-        Only invoices in the account's default currency are counted; the
-        currency is the `currency` of `GET /v1/analytics/overview`.
-        Buckets with no paid invoices are left out.
-      parameters:
-        - name: period
-          in: query
-          description: The window. Any other value is treated as `30d`. `12m` is 365 days.
-          schema:
-            $ref: "#/components/schemas/AnalyticsPeriod"
-      responses:
-        "200":
-          description: Revenue series.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [period, data]
-                properties:
-                  period:
-                    $ref: "#/components/schemas/AnalyticsPeriod"
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/AnalyticsRevenuePoint"
-              example:
-                period: "30d"
-                data:
-                  - date: "2026-10-15"
-                    revenue_cents: 4900
-                    invoice_count: 1
-                  - date: "2026-11-01"
-                    revenue_cents: 8650
-                    invoice_count: 1
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
   /v1/integrations/litellm/spend:
     post:
       tags: [Usage]
@@ -20479,7 +19915,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [smtp_configured, smtp_host, from_address, tls_mode, links, can_send_invites]
+                required: [smtp_configured, smtp_host, from_address, tls_mode, links]
                 properties:
                   smtp_configured:
                     type: boolean
@@ -20511,9 +19947,6 @@ paths:
                         effect:
                           type: string
                           description: What doesn't work while it is unset.
-                  can_send_invites:
-                    type: boolean
-                    description: Whether this server can invite a teammate (SMTP and `DASHBOARD_BASE_URL` are set up).
               example:
                 smtp_configured: true
                 smtp_host: smtp.postmarkapp.com
@@ -20525,8 +19958,7 @@ paths:
                     effect: Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, customers can't buy credit from their credit page, and the customer page can't email or copy a link to add a payment method.
                   - env: DASHBOARD_BASE_URL
                     set: true
-                    effect: Password reset and team invite emails can't be sent.
-                can_send_invites: true
+                    effect: Password reset emails can't be sent, and hardcount password-link can't make a link.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -21048,10 +20480,10 @@ paths:
         10,000".
 
         Settings changes, sign-ins, sign-outs, mode switches, password
-        resets and accepted invites are always recorded in test mode, so
+        resets and people added to the team are always recorded in test mode, so
         they do not appear when you read the log in live mode. The account,
         key and owner rows written at setup are in live mode. Every other
-        row, team invites and removals included, is in the mode the change
+        row, a member's removal included, is in the mode the change
         was made in.
       parameters:
         - name: resource_type

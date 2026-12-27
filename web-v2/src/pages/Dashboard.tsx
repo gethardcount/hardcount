@@ -4,8 +4,6 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, formatCents } from '@/lib/api'
-import { fillRevenueBuckets } from '@/lib/revenueChart'
-import { formatCompactCents } from '@/lib/money'
 import { ATTENTION_LISTS, homeAttentionLines, type AttentionSeverity } from '@/lib/homeAttention'
 import type { Invoice } from '@/lib/api'
 import { timeAgo, wallClockNow } from '@/lib/effectiveNow'
@@ -20,18 +18,13 @@ import { Button } from '@/components/ui/button'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 import { SetupChecklistCard } from '@/components/OnboardingLauncher'
 import { UnpricedUsageCard } from '@/components/UnpricedUsageCard'
-import {
-  Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from 'recharts'
 import { invoiceStatus, type StatusDisplay, type StatusTone } from '@/lib/statusLabels'
 import { invoiceRowAmount } from '@/lib/invoiceTerminal'
 import { StatusBadge } from '@/components/StatusBadge'
 import { TrendCard } from '@/components/analytics/TrendCard'
-import { TrendCardSkeleton, ChartCardSkeleton } from '@/components/analytics/CardSkeleton'
+import { TrendCardSkeleton } from '@/components/analytics/CardSkeleton'
 import { PeriodTabs } from '@/components/analytics/PeriodTabs'
-import { PERIOD_LABELS, type Period } from '@/components/analytics/period'
-import { tooltipStyle, useChartTheme } from '@/lib/chartTheme'
-import { revenueBucketLabel } from '@/lib/chartLabels'
+import { type Period } from '@/components/analytics/period'
 
 // The job in one line, for an account that is new.
 const WELCOME_LINE = "Hardcount prices your gateway's usage, keeps each customer's credit, and charges cards through your Stripe account."
@@ -44,15 +37,10 @@ function useListTotal(key: string, read: () => Promise<{ total: number }>) {
 export default function DashboardPage() {
   usePageTitle('Home')
   const [period, setPeriod] = useState<Period>('30d')
-  const theme = useChartTheme()
 
   const { data: overview, isLoading: overviewLoading, error: errorObj, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['dashboard-overview', period],
     queryFn: () => api.getAnalyticsOverview(period),
-  })
-  const { data: chartRes, isLoading: chartLoading, dataUpdatedAt: chartFetchedAt } = useQuery({
-    queryKey: ['dashboard-chart', period],
-    queryFn: () => api.getRevenueChart(period),
   })
   const { data: recentInvoices, isLoading: recentInvoicesLoading } = useQuery({
     queryKey: ['dashboard-recent-invoices'],
@@ -71,16 +59,6 @@ export default function DashboardPage() {
       <p className="text-sm font-semibold text-foreground">Welcome to Hardcount</p>
       <p className="mt-1 text-sm text-muted-foreground">{WELCOME_LINE}</p>
     </div>
-  )
-
-  const chartData = useMemo(() => chartRes?.data ?? [], [chartRes])
-  // The server returns only buckets with revenue; the chart plots every bucket
-  // in the window, zero where nothing was paid, so a gap reads as a gap. The
-  // window is anchored on the fetch time, the closest client-side match to the
-  // server's time.Now().
-  const chartSeries = useMemo(
-    () => fillRevenueBuckets(chartData, chartRes?.period ?? period, chartFetchedAt),
-    [chartData, chartRes?.period, period, chartFetchedAt],
   )
 
   // Needs attention: each count is the total of the list its line opens
@@ -194,73 +172,6 @@ export default function DashboardPage() {
               value={amountsCardValue(overview.usage_billed_by_currency, overview.currency)}
             />
           </div>
-
-          {/* What customers paid, per day or month */}
-          {chartLoading ? (
-            <div className="mt-6"><ChartCardSkeleton height={220} /></div>
-          ) : (
-            <Card className="mt-6">
-              <CardContent className="p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">Paid</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Last {PERIOD_LABELS[period].toLowerCase()}</p>
-                  </div>
-                </div>
-                {chartData.length > 0 ? (
-                  <div role="img" aria-label={`Paid over the last ${PERIOD_LABELS[period].toLowerCase()}`}>
-                  <ResponsiveContainer width="100%" height={220}>
-                    <AreaChart data={chartSeries} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
-                      <defs>
-                        <linearGradient id="dashRev" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={theme.primary} stopOpacity={0.18} />
-                          <stop offset="100%" stopColor={theme.primary} stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={theme.grid} />
-                      <XAxis
-                        dataKey="date"
-                        tickFormatter={revenueBucketLabel}
-                        tick={{ fontSize: 11, fill: theme.tick }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        tickFormatter={(c: number) => formatCompactCents(c, overview.currency)}
-                        tick={{ fontSize: 11, fill: theme.tick }}
-                        axisLine={false}
-                        tickLine={false}
-                        width={55}
-                      />
-                      <Tooltip
-                        formatter={(value) => [formatCents(Number(value), overview.currency), 'Paid']}
-                        labelFormatter={(label) => revenueBucketLabel(String(label))}
-                        contentStyle={tooltipStyle(theme)}
-                        itemStyle={{ color: theme.tooltipText }}
-                        cursor={{ fill: theme.grid }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="revenue_cents"
-                        stroke={theme.primary}
-                        strokeWidth={2}
-                        fill="url(#dashRev)"
-                        dot={false}
-                        activeDot={{ r: 4, fill: theme.tooltipBg, stroke: theme.primary, strokeWidth: 2 }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                  </div>
-                ) : (
-                  <div className="h-[220px] flex items-center justify-center text-sm text-muted-foreground">
-                    {/* The chart sums the workspace currency only, like the
-                        Paid card, so the empty text names it. */}
-                    No paid {overview.currency?.toUpperCase()} invoices in this period.
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
 
           {/* Recent activity */}
           <Card className="mt-6">

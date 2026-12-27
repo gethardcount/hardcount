@@ -28,6 +28,26 @@ const (
 	ResetSendWindow     = time.Hour
 )
 
+// NewMember is a person to add to a workspace, with the reset token that lets
+// them choose a password. An empty WorkspaceID means the server's only one.
+type NewMember struct {
+	Email        string
+	PasswordHash string
+	WorkspaceID  string
+	TokenHash    string
+	ExpiresAt    time.Time
+}
+
+// AddedMember is what AddMember did: who the person is, the name of the
+// workspace they sign in to, whether they joined it now, and whether their
+// account is new.
+type AddedMember struct {
+	UserID     string
+	Workspace  string
+	Joined     bool
+	NewAccount bool
+}
+
 type Store interface {
 	// GetByEmail loads the user with the given email (case-insensitive
 	// via citext). Returns errs.ErrNotFound when no row matches.
@@ -66,6 +86,19 @@ type Store interface {
 	// Returns errNoWorkspace, and writes nothing, for a user with no
 	// workspace.
 	CreateOperatorResetToken(ctx context.Context, userID, tokenHash string, expiresAt time.Time, then func(tx *sql.Tx) error) (workspace string, err error)
+
+	// AddMember makes the person with in.Email a member of a workspace and
+	// inserts a reset token for them, in one transaction. A new account and
+	// an account in no workspace get in.PasswordHash. A member of the
+	// workspace already keeps their password and gets only the token.
+	// Refused, with nothing written: a member of another workspace, an
+	// unknown in.WorkspaceID, and an empty one on a server with several
+	// workspaces.
+	//
+	// then runs last, on the same transaction, which is ready for audit rows
+	// in the person's workspace. It must not commit or roll back tx; an error
+	// it returns undoes everything and is returned.
+	AddMember(ctx context.Context, in NewMember, then func(tx *sql.Tx, added AddedMember) error) (AddedMember, error)
 
 	// ResetPassword spends the token whose hash is tokenHash, voids the
 	// user's other tokens, sets passwordHash and stamps the transaction for

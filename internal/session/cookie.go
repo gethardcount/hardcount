@@ -31,8 +31,7 @@ func DefaultCookieConfig(appEnv, domain string) CookieConfig {
 }
 
 // SetCookie writes the session cookie on the response. Sign-in
-// (internal/user) and invite accept (internal/dashmembers) call it after
-// IssueTx.
+// (internal/user) calls it after IssueTx.
 func (c CookieConfig) SetCookie(w http.ResponseWriter, raw string, expires time.Time) {
 	maxAge := int(time.Until(expires).Seconds())
 	if maxAge < 0 {

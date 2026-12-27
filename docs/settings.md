@@ -73,7 +73,7 @@ Without `SMTP_HOST`, Hardcount sends no email: every send fails with "SMTP not c
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Login for the email server. | Unset: Hardcount sends without logging in. |
 | `SMTP_FROM` | The sender address on every email. | `billing@hardcount.local` |
 | `HOSTED_INVOICE_BASE_URL` | The address of your customers' pages, with no path: the invoice link in emails, and where Stripe returns a customer who paid, or who saved a card from a setup link you send or make on the customer's page (`send-setup-email`, `setup-session`). | Unset, with a warning: emails have no invoice link, the invoice page shows no **Pay** button, customers cannot buy credit from their credit page, and setup links are refused with `return_address_not_set`. A `setup-session` call that sends its own `return_url` still works. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
-| `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset and team-invite links. | Unset, with a warning: password-reset emails are not sent, invites are refused, and `hardcount password-link` makes no link. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
+| `DASHBOARD_BASE_URL` | The dashboard's address, for password-reset links. | Unset, with a warning: password-reset emails are not sent, and `hardcount password-link` makes no link. A set value that is not a full `http://` or `https://` address with a host stops start-up. |
 
 ## Background jobs
 

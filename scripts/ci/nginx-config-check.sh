@@ -82,10 +82,9 @@ done <<'EOF'
 /v1/public/cost-dashboard/hc_pcd_secret07 /
 /credit/hc_pcd_secret15 /credit/hc_pcd_secret16
 /v1/public/cost-dashboard/hc_pcd_secret17/topups /credit/hc_pcd_secret18
-/v1/auth/invite/secret08 /accept-invite?token=secret09
 /reset-password?token=secret10&next=1 /
 /v1/auth/password-reset/check?token=secret11 /reset-password?token=secret12
-/accept-invite?a=1&token=secret13&token=secret14 /
+/reset-password?a=1&token=secret13&token=secret14 /
 /invoices/hc_inv_visible /invoices
 EOF
 for c in proxy dash; do

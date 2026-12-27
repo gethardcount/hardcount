@@ -1,5 +1,5 @@
 // Settings → Email states. The bug class: an operator only learned that this
-// server can't send email from a per-invoice notice or "Invites are off".
+// server can't send email from a per-invoice notice.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { emailSetupSummary, testEmailOutcome, tlsModeLabel, type EmailSettingsStatus } from '../src/lib/emailSettings.ts'
@@ -10,7 +10,7 @@ const links = [
 ]
 const ready: EmailSettingsStatus = {
   smtp_configured: true, smtp_host: 'smtp.example.com', from_address: 'billing@example.com', tls_mode: 'starttls',
-  links, can_send_invites: true,
+  links,
 }
 
 test('no SMTP is off, whatever the links say', () => {

@@ -48,8 +48,7 @@ export interface AuditLogEntry {
   resource_id: string;
   /**
      * A readable label for the resource, such as an invoice number or
-     * a key's name. For a `user` resource, the user's or invitee's
-     * email. Absent when there is none.
+     * a key's name. For a `user` resource, the user's email. Absent when there is none.
      */
   resource_label?: string;
   /**

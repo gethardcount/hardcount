@@ -12,9 +12,7 @@
  * OpenAPI spec version: 2026-04-07
  */
 import type { ListMembers200MembersItem } from './listMembers200MembersItem';
-import type { MemberInvitation } from './memberInvitation';
 
 export type ListMembers200 = {
   members: ListMembers200MembersItem[];
-  invitations: MemberInvitation[];
 };

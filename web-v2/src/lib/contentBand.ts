@@ -30,8 +30,7 @@
 //
 // Capped rather than full-bleed because the app has ZERO xl:/2xl: breakpoints —
 // every grid finalises at lg: (1024), so above that width STRETCHES rather than
-// reflowing. Uncapped at 2560 would give four ~570px KPI tiles and a ~2300x220
-// revenue chart, a ~10:1 aspect that flattens the trend slope it exists to show.
+// reflowing. Uncapped at 2560 would give four ~570px KPI tiles.
 //
 // Nothing changes below a ~1520px viewport: at 1440 the available width is
 // already under 1600, so the cap does not bind and every existing 1280-based

@@ -121,7 +121,7 @@ Each row links to the full record. Browse by Topic, or search this page for a te
 | [078](078-prepaid-commits-phase-1.md) | 2026-07-05 | Accepted (amended); ADR-132 removes the void re-grant limitation | Credits | A prepaid commit is a credit grant funded at invoice finalize and retired on void |
 | [079](079-provider-cost-tables.md) | 2026-07-05 | Accepted (amended) | Pricing & usage | Stamp each usage event's provider cost at ingest; report usage margin per customer |
 | [080](080-paid-commit-cn-relief.md) | 2026-07-06 | Accepted; ADR-132 changes the ratio-integrity line | Credits | Refund unused paid commit credits at the price paid per credit, in one transaction |
-| [081](081-minimal-team-invites.md) | 2026-07-06 | Accepted | Auth & security | Invite teammates by single-use email link; removal ends sessions; roles are not enforced |
+| [081](081-minimal-team-invites.md) | 2026-07-06 | Accepted (amended 2026-12-28) | Auth & security | Each person has their own sign-in, added on the server; removal ends sessions; roles are not enforced |
 | [082](082-email-recipient-semantics.md) | 2026-07-06 | Accepted (amended) | Platform & ops | Up to 10 extra addresses are CC'd on six email types, never on credential emails |
 | [083](083-recipe-adoption-conformance-gate.md) | 2026-07-07 | Superseded by ADR-085 | Pricing & usage | A recipe reuses an existing plan or meter only if its money settings match |
 | [085](085-recipe-idempotent-apply.md) | 2026-07-08 | Accepted (amended); ADR-130 removes rule adoption (built in #1386) and step 4 (built in #1389) | Pricing & usage | Making a plan from a price list only adds: each call makes one new plan; a taken code is refused (since 2026-12-23) |

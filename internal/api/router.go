@@ -85,7 +85,6 @@ type Server struct {
 	sessionSvc      *session.Service
 	userSvc         *user.Service
 	dashboardAuthH  *user.Handler
-	membersSvc      *dashmembers.Service
 	membersH        *dashmembers.Handler
 	emailSettingsH  *emailSettingsHandler
 	gateH           *gate.Handler
@@ -184,16 +183,14 @@ func (s *Server) routes() chi.Router {
 	})
 
 	// The dashboard's account routes (sign-in and sign-out, the mode switch,
-	// password reset, invitations) take no API key. The CSRF guard is
-	// here because sign-in sets the session cookie: a cross-site POST would
-	// fix a sign-in.
+	// password reset) take no API key. The CSRF guard is here because sign-in
+	// sets the session cookie: a cross-site POST would fix a sign-in.
 	r.Route("/v1/auth", func(r chi.Router) {
 		r.Use(mw.CSRFGuard(allowedOrigins))
 		r.Use(limitByAddress)
 		r.Use(refuseUnknownQuery)
 		r.Use(mw.Timeout(requestTimeout))
 		r.Use(requestTime)
-		s.membersH.RegisterPublicRoutes(r)
 		r.Mount("/", s.dashboardAuthH.Routes())
 	})
 

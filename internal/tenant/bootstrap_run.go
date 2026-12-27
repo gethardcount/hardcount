@@ -23,6 +23,12 @@ var ErrAlreadyBootstrapped = errs.InvalidState("bootstrap already completed — 
 // account. The CLI prints re-run guidance on it; HTTP maps it to 409.
 var ErrOwnerEmailExists = errs.AlreadyExists("owner_email", "an account with this email already exists")
 
+// AuditEmitter writes an audit row on the caller's transaction (ADR-090).
+// *audit.Logger satisfies it.
+type AuditEmitter interface {
+	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
+}
+
 // BootstrapDeps are the cross-domain seams RunBootstrap needs. The
 // tenant package must not import its peer package user, so callers
 // wire these (router.go and cmd/hardcount-bootstrap both pass

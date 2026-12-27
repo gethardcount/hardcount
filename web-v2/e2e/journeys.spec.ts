@@ -89,7 +89,7 @@ test.describe('signed out', () => {
     await expect(page.getByText('invoice not found')).toHaveCount(0)
   })
 
-  test('a reset or invite link with a dead code says the link is no longer valid, as the API does', async ({ page }) => {
+  test('a reset link with a dead code says the link is no longer valid, as the API does', async ({ page }) => {
     const answer = (path: RegExp) => page.waitForResponse(r => path.test(new URL(r.url()).pathname))
 
     const checking = answer(/^\/v1\/auth\/password-reset\/check$/)
@@ -102,14 +102,6 @@ test.describe('signed out', () => {
     await page.getByRole('link', { name: 'Request a new reset link' }).click()
     await expect(page).toHaveURL(/\/forgot-password$/)
     await expect(page.getByLabel('Email')).toBeVisible()
-
-    const previewing = answer(/^\/v1\/auth\/invite\//)
-    await page.goto('/accept-invite?token=hc_inv_does_not_exist')
-    const preview = await previewing
-    expect(preview.status()).toBe(422)
-    await expect(page.getByText('This invitation link is no longer valid.', { exact: false })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^(Accept invitation|Create account & join)$/ })).toHaveCount(0)
-    await expect(page.getByRole('link', { name: 'Go to sign in' })).toHaveAttribute('href', '/login')
   })
 
   test('repeated wrong passwords: the sign-in page says how long to wait', async ({ page }) => {

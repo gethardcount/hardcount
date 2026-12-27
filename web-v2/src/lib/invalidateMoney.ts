@@ -40,14 +40,12 @@ export function invalidateMoneySurfaces(
 }
 
 // The reads the server scopes to, or orders by, the account's default
-// currency: Home's figures and revenue chart (GET /v1/analytics/overview and
-// /revenue-chart) and the credit note totals (the default currency
-// first). A Settings save that changes the
+// currency: Home's figures (GET /v1/analytics/overview) and the credit note
+// totals (the default currency first). A Settings save that changes the
 // default currency invalidates them, so no page keeps the old currency's
 // figures.
 export function invalidateDefaultCurrencyFigures(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: ['dashboard-overview'] })
-  qc.invalidateQueries({ queryKey: ['dashboard-chart'] })
   qc.invalidateQueries({ queryKey: ['credit-notes', 'stats'] })
 }
 

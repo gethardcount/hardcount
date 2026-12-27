@@ -24,7 +24,6 @@ const (
 	// page).
 	TypePaymentSetupLink = "payment_setup_link"
 	TypePasswordReset    = "password_reset"
-	TypeMemberInvite     = "member_invite"
 	// TypeCreditNote is the operator-initiated credit-note document
 	// email (ADR-082 rider). No CHECK constraint exists on
 	// email_outbox.email_type, so appending a type needs no migration.
@@ -93,12 +92,6 @@ type outboxMessage struct {
 	SetupURL         string `json:"setup_url,omitempty"`
 	OperatorNote     string `json:"operator_note,omitempty"`
 	PasswordResetURL string `json:"password_reset_url,omitempty"`
-	InviteURL        string `json:"invite_url,omitempty"`
-	InviterEmail     string `json:"inviter_email,omitempty"`
-	TenantName       string `json:"tenant_name,omitempty"`
-	// InviteeHasAccount picks the invite email's words: an invitee with a
-	// sign-in account is told to sign in, a new one to set a password.
-	InviteeHasAccount bool `json:"invitee_has_account,omitempty"`
 	// PublicToken is the Stripe-equivalent hosted_invoice_url credential
 	// (T0-17). Carried on invoice-related email types so the dispatcher
 	// can build the hosted-invoice CTA URL for the rendered HTML body.
@@ -131,8 +124,7 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 // payload once the row will not be sent again (status dispatched or
 // skipped). Each one is a credential or a document copy that only the
 // send itself needs: a link whose token grants access (setup, password
-// reset, invite), the hosted-invoice token, and the
-// rendered PDF. Sent rows are kept as the delivery record, so without
+// reset), the hosted-invoice token, and the rendered PDF. Sent rows are kept as the delivery record, so without
 // this these values would stay readable in the database for as long as
 // the row exists. Every other key stays; the invoice timeline and the
 // Sent-emails panel read to, invoice_number and trigger from sent rows.
@@ -142,7 +134,6 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 var scrubbedPayloadKeys = []string{
 	"setup_url",
 	"password_reset_url",
-	"invite_url",
 	"public_token",
 	"pdf",
 }
@@ -214,10 +205,8 @@ func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, 
 // enqueueTx is enqueue on the caller's transaction (ADR-040 amendment): the
 // email rides the state-change tx, so a process death or failover between
 // "state committed" and "email row committed" cannot lose the email with the
-// state standing. A money email's caller wraps this in a SAVEPOINT, because
-// an email failure must never veto the money write. The team invite does
-// not: an invitation without its email is a dead end, so its failure rolls
-// the invitation back.
+// state standing. The caller wraps this in a SAVEPOINT, because an email
+// failure must never veto the money write.
 func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) error {
 	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
@@ -352,24 +341,5 @@ func (s *OutboxSender) SendPasswordReset(ctx context.Context, tenantID, to, disp
 		To:               to,
 		CustomerName:     displayName,
 		PasswordResetURL: resetURL,
-	})
-}
-
-// SendMemberInviteTx enqueues a team-invite email on the caller's
-// transaction, so the invitation and its email commit together. The URL
-// carries the raw invite token. hasAccount is whether the invitee already
-// has a sign-in account (Sender.SendMemberInvite). Unlike the other flows
-// this is tenant-initiated (inviter sits inside tenantID) rather than
-// system-initiated. Satisfies dashmembers.InviteEmailSender.
-func (s *OutboxSender) SendMemberInviteTx(ctx context.Context, tx *sql.Tx, tenantID, to, inviterEmail, tenantName, acceptURL string, hasAccount bool) error {
-	if acceptURL == "" {
-		return fmt.Errorf("accept_url required: refusing to enqueue member-invite email with no link")
-	}
-	return s.enqueueTx(ctx, tx, tenantID, TypeMemberInvite, outboxMessage{
-		To:                to,
-		InviterEmail:      inviterEmail,
-		TenantName:        tenantName,
-		InviteURL:         acceptURL,
-		InviteeHasAccount: hasAccount,
 	})
 }

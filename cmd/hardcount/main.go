@@ -441,7 +441,9 @@ Commands:
                        Hardcount's rules. Reads only. Exits 1 if it finds one
   password-link EMAIL  Print a link that sets a new password for that person.
                        It works once, for an hour. Needs DASHBOARD_BASE_URL,
-                       but no email setup and no running server
+                       but no email setup and no running server.
+                       --add makes the person a member first; --workspace ID
+                       says of which workspace, when there are several
   version              Print version
   help                 Show this help
 

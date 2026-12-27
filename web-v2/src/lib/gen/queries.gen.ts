@@ -34,8 +34,6 @@ import type {
   APIKey,
   APIKeyCreated,
   APIKeyRotation,
-  AcceptInvitation200,
-  AcceptInvitationBody,
   AddPlanPriceBody,
   AdjustCreditsBody,
   AggregateUsageEventsParams,
@@ -89,15 +87,12 @@ import type {
   ForbiddenResponse,
   GateDecision,
   GetAnalyticsOverviewParams,
-  GetAnalyticsRevenueChart200,
-  GetAnalyticsRevenueChartParams,
   GetCreditBalance200,
   GetCreditGrantsParams,
   GetCustomerMarginParams,
   GetCustomerUsageParams,
   GetEmailSettings200,
   GetHealth200,
-  GetInvitation200,
   GetInvoiceUnusedCreditParams,
   GetPublicCostDashboard200,
   GetWhoami200,
@@ -105,7 +100,6 @@ import type {
   HostedInvoice,
   InvalidBodyResponse,
   InvalidPageResponse,
-  InviteMemberBody,
   Invoice,
   InvoiceCreateRequest,
   InvoiceDisputeList,
@@ -163,7 +157,6 @@ import type {
   Login200,
   LoginBody,
   MarginReport,
-  MemberInvitation,
   Meter,
   MoveCustomerPlanBody,
   PayloadTooLargeResponse,
@@ -9432,210 +9425,6 @@ export function useCheckPasswordResetToken<TData = Awaited<ReturnType<typeof che
 
 
 
-export const getGetInvitationUrl = (token: string,) => {
-
-
-
-
-  return `/v1/auth/invite/${token}`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * The accept page calls it first. No sign-in is needed: the token from
- * the invite link is the credential, as with a password reset link.
- * Returns the invited email, the account's name, and whether the
- * invitee has to create an account. An unknown, expired, revoked or
- * used token gets the same 422, so the answer does not tell a
- * guesser which tokens exist. A valid token whose email is already
- * a member of another account gets a 409: the accept would refuse
- * it.
- * @summary Preview a team invitation
- */
-export const getInvitation = async (token: string, options?: RequestInit): Promise<GetInvitation200> => {
-
-  return orvalClient<GetInvitation200>(getGetInvitationUrl(token),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetInvitationQueryKey = (token: string,) => {
-    return [
-    `/v1/auth/invite/${token}`
-    ] as const;
-    }
-
-
-export const getGetInvitationQueryOptions = <TData = Awaited<ReturnType<typeof getInvitation>>, TError = Error | RateLimitedResponse>(token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetInvitationQueryKey(token);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getInvitation>>> = () => getInvitation(token, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: token !== null && token !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetInvitationQueryResult = NonNullable<Awaited<ReturnType<typeof getInvitation>>>
-export type GetInvitationQueryError = Error | RateLimitedResponse
-
-
-export function useGetInvitation<TData = Awaited<ReturnType<typeof getInvitation>>, TError = Error | RateLimitedResponse>(
- token: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getInvitation>>,
-          TError,
-          Awaited<ReturnType<typeof getInvitation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetInvitation<TData = Awaited<ReturnType<typeof getInvitation>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getInvitation>>,
-          TError,
-          Awaited<ReturnType<typeof getInvitation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetInvitation<TData = Awaited<ReturnType<typeof getInvitation>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Preview a team invitation
- */
-
-export function useGetInvitation<TData = Awaited<ReturnType<typeof getInvitation>>, TError = Error | RateLimitedResponse>(
- token: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getInvitation>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetInvitationQueryOptions(token,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getAcceptInvitationUrl = () => {
-
-
-
-
-  return `/v1/auth/accept-invite`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Uses up the invite token and adds the invitee to the account as a
- * member. The token works once: of two requests that race, or an
- * accept racing a revoke, only one wins.
- *
- * - No account has the invited email: `password` is required.
- *   Hardcount creates the account, signs it in with a new session
- *   cookie, and answers `session_minted: true`.
- * - An account has the email: Hardcount adds the membership but does
- *   not sign the user in, because holding the email alone must not
- *   open an existing account. The user signs in with their own
- *   password afterwards, and `password` is ignored. A user who is
- *   a member of another account on this server is refused (409): an
- *   email signs in to one account.
- *
- * A new account's password is checked before the token is used up:
- * if it fails the check (422, `param: password`), the invitation can
- * still be accepted. The membership, a new account's session and the
- * audit row are saved together: if the session or the audit row cannot
- * be saved the accept answers `500`, nothing changes and the
- * invitation can be accepted again.
- * @summary Accept a team invitation
- */
-export const acceptInvitation = async (acceptInvitationBody: AcceptInvitationBody, options?: RequestInit): Promise<AcceptInvitation200> => {
-
-  return orvalClient<AcceptInvitation200>(getAcceptInvitationUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(acceptInvitationBody)
-  }
-);}
-
-
-
-
-
-export const getAcceptInvitationMutationOptions = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptInvitation>>, TError,{data: AcceptInvitationBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof acceptInvitation>>, TError,{data: AcceptInvitationBody}, TContext> => {
-
-const mutationKey = ['acceptInvitation'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof acceptInvitation>>, {data: AcceptInvitationBody}> = (props) => {
-          const {data} = props ?? {};
-
-          return  acceptInvitation(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type AcceptInvitationMutationResult = NonNullable<Awaited<ReturnType<typeof acceptInvitation>>>
-    export type AcceptInvitationMutationBody = AcceptInvitationBody
-    export type AcceptInvitationMutationError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse
-
-    /**
- * @summary Accept a team invitation
- */
-export const useAcceptInvitation = <TError = InvalidBodyResponse | Error | PayloadTooLargeResponse | RateLimitedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof acceptInvitation>>, TError,{data: AcceptInvitationBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof acceptInvitation>>,
-        TError,
-        {data: AcceptInvitationBody},
-        TContext
-      > => {
-      return useMutation(getAcceptInvitationMutationOptions(options), queryClient);
-    }
-
 export const getListMembersUrl = () => {
 
 
@@ -9647,13 +9436,12 @@ export const getListMembersUrl = () => {
 /**
  * Used by the dashboard; not part of the integration API.
  *
- * Lists the account's members, the earliest to join first, and its
- * invitations that are pending or expired, newest first. An accepted
- * or revoked invitation is not listed. Only a dashboard session can
- * call it: an API key gets 403, because a team change is made by a
- * person. Roles are recorded but not enforced yet: every member can
- * do everything in the dashboard.
- * @summary List team members and invitations
+ * Lists the account's members, the earliest to join first. Only a
+ * dashboard session can call it: an API key gets 403, because a team
+ * change is made by a person. Roles are recorded but not enforced
+ * yet: every member can do everything in the dashboard. A person is
+ * added on the server, with `hardcount password-link --add`.
+ * @summary List team members
  */
 export const listMembers = async ( options?: RequestInit): Promise<ListMembers200> => {
 
@@ -9724,7 +9512,7 @@ export function useListMembers<TData = Awaited<ReturnType<typeof listMembers>>, 
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary List team members and invitations
+ * @summary List team members
  */
 
 export function useListMembers<TData = Awaited<ReturnType<typeof listMembers>>, TError = UnauthorizedResponse | Error>(
@@ -9745,171 +9533,6 @@ export function useListMembers<TData = Awaited<ReturnType<typeof listMembers>>, 
 
 
 
-export const getInviteMemberUrl = () => {
-
-
-
-
-  return `/v1/members/invite`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Creates an invitation that works for 7 days and queues an email
- * with the accept link. The link is built from `DASHBOARD_BASE_URL`,
- * never from the request's headers. An email can have only one
- * invitation that can still be accepted: revoke it to send a new one.
- * An expired invitation to the same email is revoked and replaced by
- * the new one. The invitation, its email and its audit row are saved
- * together; if the email or the audit row cannot be saved, the route
- * answers `500` and nothing changes.
- *
- * Nothing is created when the server cannot deliver the link: the
- * answer is 409 with code `invalid_state` when `DASHBOARD_BASE_URL`
- * is not set, or `email_not_configured` when this server has no SMTP.
- * `can_send_invites` on `GET /v1/whoami` tells you in advance.
- * @summary Invite a teammate by email
- */
-export const inviteMember = async (inviteMemberBody: InviteMemberBody, options?: RequestInit): Promise<MemberInvitation> => {
-
-  return orvalClient<MemberInvitation>(getInviteMemberUrl(),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(inviteMemberBody)
-  }
-);}
-
-
-
-
-
-export const getInviteMemberMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inviteMember>>, TError,{data: InviteMemberBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof inviteMember>>, TError,{data: InviteMemberBody}, TContext> => {
-
-const mutationKey = ['inviteMember'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof inviteMember>>, {data: InviteMemberBody}> = (props) => {
-          const {data} = props ?? {};
-
-          return  inviteMember(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type InviteMemberMutationResult = NonNullable<Awaited<ReturnType<typeof inviteMember>>>
-    export type InviteMemberMutationBody = InviteMemberBody
-    export type InviteMemberMutationError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse
-
-    /**
- * @summary Invite a teammate by email
- */
-export const useInviteMember = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inviteMember>>, TError,{data: InviteMemberBody}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof inviteMember>>,
-        TError,
-        {data: InviteMemberBody},
-        TContext
-      > => {
-      return useMutation(getInviteMemberMutationOptions(options), queryClient);
-    }
-
-export const getRevokeMemberInvitationUrl = (id: string,) => {
-
-
-
-
-  return `/v1/members/invitations/${id}`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Revokes an invitation that is not accepted or revoked yet, an
- * expired one included. Its accept link stops working at once; if an
- * accept races the revoke, only one of them wins. An accepted or
- * already revoked invitation is a 404. The revoke and its audit row
- * are saved together; if the row cannot be written the route answers
- * `500` and the invitation is not revoked.
- * @summary Revoke an invitation
- */
-export const revokeMemberInvitation = async (id: string, options?: RequestInit): Promise<void> => {
-
-  return orvalClient<void>(getRevokeMemberInvitationUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getRevokeMemberInvitationMutationOptions = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse | BodyNotAllowedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeMemberInvitation>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
-): UseMutationOptions<Awaited<ReturnType<typeof revokeMemberInvitation>>, TError,{id: string}, TContext> => {
-
-const mutationKey = ['revokeMemberInvitation'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revokeMemberInvitation>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
-
-          return  revokeMemberInvitation(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type RevokeMemberInvitationMutationResult = NonNullable<Awaited<ReturnType<typeof revokeMemberInvitation>>>
-
-    export type RevokeMemberInvitationMutationError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse | BodyNotAllowedResponse
-
-    /**
- * @summary Revoke an invitation
- */
-export const useRevokeMemberInvitation = <TError = InvalidBodyResponse | UnauthorizedResponse | Error | PayloadTooLargeResponse | BodyNotAllowedResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revokeMemberInvitation>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof revokeMemberInvitation>>,
-        TError,
-        {id: string},
-        TContext
-      > => {
-      return useMutation(getRevokeMemberInvitationMutationOptions(options), queryClient);
-    }
-
 export const getRemoveMemberUrl = (userID: string,) => {
 
 
@@ -9921,9 +9544,8 @@ export const getRemoveMemberUrl = (userID: string,) => {
 /**
  * Used by the dashboard; not part of the integration API.
  *
- * Removes the user from the account, ends their sessions in this
- * account (test and live mode), and revokes the invitations they sent
- * that were not yet accepted. Their sessions in other accounts are not
+ * Removes the user from the account and ends their sessions in it
+ * (test and live mode). Their sessions in other accounts are not
  * touched. These steps and the audit row commit together; if one
  * fails the route answers `500` and nothing changes.
  *
@@ -10005,8 +9627,7 @@ export const getGetWhoamiUrl = () => {
  * in. Any valid credential can call it, a usage-only key included. With
  * an API key the answer has `key_id` and `key_type`; with a dashboard
  * session it has `user_id` and `email` instead. Every answer has
- * `tenant_id`, `livemode`, `can_send_invites` and
- * `smtp_configured`.
+ * `tenant_id`, `livemode` and `smtp_configured`.
  * @summary Get the account and mode of the current credential
  */
 export const getWhoami = async ( options?: RequestInit): Promise<GetWhoami200> => {
@@ -11930,120 +11551,6 @@ export function useGetAnalyticsOverview<TData = Awaited<ReturnType<typeof getAna
 
 
 
-export const getGetAnalyticsRevenueChartUrl = (params?: GetAnalyticsRevenueChartParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/analytics/revenue-chart?${stringifiedParams}` : `/v1/analytics/revenue-chart`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Returns paid-invoice revenue per day, or per month for `12m`.
- * Only invoices in the account's default currency are counted; the
- * currency is the `currency` of `GET /v1/analytics/overview`.
- * Buckets with no paid invoices are left out.
- * @summary Get revenue over time
- */
-export const getAnalyticsRevenueChart = async (params?: GetAnalyticsRevenueChartParams, options?: RequestInit): Promise<GetAnalyticsRevenueChart200> => {
-
-  return orvalClient<GetAnalyticsRevenueChart200>(getGetAnalyticsRevenueChartUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetAnalyticsRevenueChartQueryKey = (params?: GetAnalyticsRevenueChartParams,) => {
-    return [
-    `/v1/analytics/revenue-chart`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getGetAnalyticsRevenueChartQueryOptions = <TData = Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError = UnauthorizedResponse | ForbiddenResponse>(params?: GetAnalyticsRevenueChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetAnalyticsRevenueChartQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>> = () => getAnalyticsRevenueChart(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetAnalyticsRevenueChartQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>>
-export type GetAnalyticsRevenueChartQueryError = UnauthorizedResponse | ForbiddenResponse
-
-
-export function useGetAnalyticsRevenueChart<TData = Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params: undefined |  GetAnalyticsRevenueChartParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAnalyticsRevenueChart>>,
-          TError,
-          Awaited<ReturnType<typeof getAnalyticsRevenueChart>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAnalyticsRevenueChart<TData = Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsRevenueChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getAnalyticsRevenueChart>>,
-          TError,
-          Awaited<ReturnType<typeof getAnalyticsRevenueChart>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetAnalyticsRevenueChart<TData = Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsRevenueChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Get revenue over time
- */
-
-export function useGetAnalyticsRevenueChart<TData = Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError = UnauthorizedResponse | ForbiddenResponse>(
- params?: GetAnalyticsRevenueChartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalyticsRevenueChart>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetAnalyticsRevenueChartQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
 export const getIngestLitellmSpendUrl = () => {
 
 
@@ -13364,10 +12871,10 @@ export const getListAuditLogUrl = (params?: ListAuditLogParams,) => {
  * 10,000".
  *
  * Settings changes, sign-ins, sign-outs, mode switches, password
- * resets and accepted invites are always recorded in test mode, so
+ * resets and people added to the team are always recorded in test mode, so
  * they do not appear when you read the log in live mode. The account,
  * key and owner rows written at setup are in live mode. Every other
- * row, team invites and removals included, is in the mode the change
+ * row, a member's removal included, is in the mode the change
  * was made in.
  * @summary List audit log entries
  */

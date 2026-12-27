@@ -17,7 +17,7 @@ export type ListMembers200MembersItem = {
   user_id: string;
   /** The member's sign-in email. */
   email: string;
-  /** `owner` for the user created at setup, `member` for an invited one. Not enforced yet. */
+  /** `owner` for the user created at setup, `member` for a person added later. Not enforced yet. */
   role: string;
   /** When the person joined this account. */
   joined_at: string;

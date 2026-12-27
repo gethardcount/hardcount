@@ -41,9 +41,8 @@ const routes: Route[] = [
   { name: 'hosted invoice (public)', path: s => `/invoice/${s.invoice.public_token}`, heading: s => `Invoice ${s.invoice.invoice_number}`, public: true },
   { name: 'sign in (public)', path: () => '/login', text: 'Sign in to the dashboard', public: true },
   { name: 'forgot password (public)', path: () => '/forgot-password', text: 'Reset your password', public: true },
-  // The emailed links, opened with no code: each says the link is no good.
+  // The emailed link, opened with no code, says the link is no good.
   { name: 'reset password, no code (public)', path: () => '/reset-password', text: 'This reset link is no longer valid.', public: true },
-  { name: 'accept invite, no code (public)', path: () => '/accept-invite', text: 'This invitation link is no longer valid.', public: true },
   // Where Stripe Checkout sends a customer back after adding a card, or not.
   { name: 'payment method added (public)', path: () => '/payment-method-added?status=success', heading: () => 'Payment method added', public: true },
   { name: 'payment method setup canceled (public)', path: () => '/payment-method-added?status=cancel', heading: () => 'Setup canceled', public: true },

@@ -13,7 +13,7 @@
 
 // Requests whose 401 is part of signing in or out, not a sign of a lost
 // session. The check itself (whoami) is here too, so it cannot report itself.
-const IGNORED_PATHS = ['/auth/login', '/auth/logout', '/whoami', '/auth/password-reset', '/auth/invite/', '/auth/accept-invite']
+const IGNORED_PATHS = ['/auth/login', '/auth/logout', '/whoami', '/auth/password-reset']
 
 export function isSessionProbePath(path: string): boolean {
   return IGNORED_PATHS.some(p => path.startsWith(p))

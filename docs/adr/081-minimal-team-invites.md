@@ -1,7 +1,7 @@
 # ADR-081: Minimal team invites (no RBAC)
 
 Date: 2026-07-06
-Status: Accepted (amended 2026-11-10, amended 2026-11-16, amended 2026-11-17)
+Status: Accepted (amended 2026-11-10, amended 2026-11-16, amended 2026-11-17, amended 2026-12-28)
 Amends: ADR-011 (which shipped single-user auth and deferred invites)
 Trigger: DP-readiness cut-reinstatement #2 ("Single dashboard seat" in the
 DP-readiness register, maintained in the internal `velox-ops` repo) — a
@@ -12,7 +12,7 @@ user, undercutting a feature the README sells.
 
 ## Summary
 
-Teammates join an account through a single-use email invite (`POST /v1/members/invite`) valid for 7 days, so people stop sharing one password and audit rows name the real person. There is no role-based access control: every member has full access, and the recorded role is not enforced. Only a signed-in dashboard user can invite or remove members, because an API key has no person to attribute the act to. Removing a member ends all their sessions, and nobody can remove themselves, so one member always stays, even when two removals run at once. An invitation is saved with its email, and an accept saves the account and the membership with its claim on the invitation, so a failure leaves nothing half done (amendment 2026-11-10), and a new account's session and the audit row join that transaction (amendment 2026-11-16). Only a current member can invite, revoke an invitation or remove a member (amendments 2026-11-16 and 2026-11-17). An address signs in to one workspace on a server, so an accept is refused while the invited account is a member of another workspace (amendment 2026-11-17). Status: active, amending [ADR-011](011-email-password-auth-and-clean-api-keys.md); roles, MFA and SSO are not built.
+Each person on a team has their own sign-in, so people do not share one password and audit rows name the real person. There is no role-based access control: every member has full access, and the recorded role is not enforced. Since the amendment of 2026-12-28 a person is added on the server, with `hardcount password-link --add EMAIL`, which prints a link that lets them choose a password; the emailed invites this record first decided are gone. Only a signed-in dashboard user can remove a member, because an API key has no person to attribute the act to. Removing a member ends their sessions in that workspace, and nobody can remove themselves, so one member always stays, even when two removals run at once (amendments 2026-11-10 and 2026-11-17). An address signs in to one workspace on a server, so adding a member of another workspace is refused (amendment 2026-11-17). Status: active, amending [ADR-011](011-email-password-auth-and-clean-api-keys.md); roles, MFA and SSO are not built.
 
 ## Decision
 
@@ -170,3 +170,17 @@ The "first-joined workspace" consequence above no longer arises from an
 accept. An account that already holds two memberships keeps both and signs in
 to the first-joined one
 ([#1839](https://github.com/gethardcount/hardcount/pull/1839)).
+
+## Amendment 2026-12-28: a person is added on the server, not by an emailed invite
+
+The emailed invite is removed: sending, revoking, previewing and accepting one, its email, and its page. A team adds a person a few times a year, and the invite needed working email, a second kind of token, four routes and a page to do it. `hardcount password-link --add EMAIL` does it on the server, with no email set up.
+
+- One transaction adds the account or the membership, the reset token and both audit rows: `member.joined` with `via: command`, and `password_reset_requested`.
+- The role is `member`, as an accepted invite gave.
+- Until the person uses the link, their password is a random one nobody knows. That holds for a person removed earlier too, so the password from before the removal does not work again.
+- Someone who is a member already is not changed: the command only prints a link.
+- A member of another workspace is refused. With several workspaces on the server, the command asks for `--workspace ID`.
+
+Two removals in one workspace still run one after the other, on the advisory lock. The `FOR KEY SHARE` lock on the caller's membership is gone: it ordered a removal against that member's invites.
+
+The `member_invitations` table and its rows stay, and nothing writes them. The audit log reads an old invite's address from there.

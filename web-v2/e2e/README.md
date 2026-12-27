@@ -7,9 +7,9 @@ the screen, and that the main things an operator does work end to end.
 - `smoke.spec.ts` opens every page at 1440px and 390px wide. A page fails if
   the browser logs a console error, an API call answers 400 or more, the page
   scrolls sideways, or its heading is missing. Each page is its own test, so a
-  failure names the page. Public pages (sign-in, password reset, invite,
+  failure names the page. Public pages (sign-in, password reset,
   the Stripe return page, the hosted invoice) are opened
-  signed out, and the emailed-link pages with no code.
+  signed out, and the reset page with no code.
 - `journeys.spec.ts` signs in, creates a customer, puts them on a plan,
   finds an open invoice in the invoices list and opens it, opens the
   public invoice page, grants credit and sells credit. An expired top-up's

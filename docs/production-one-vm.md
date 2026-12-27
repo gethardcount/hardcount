@@ -195,7 +195,7 @@ Each container keeps at most five compressed 10 MB log files (Docker's `local` l
 
 ## 5. Connect email
 
-Hardcount sends invoices, receipts, payment-failed emails, password resets and team invites through your email provider's SMTP server.
+Hardcount sends invoices, receipts, payment-failed emails and password resets through your email provider's SMTP server.
 
 1. Add your provider's SMTP settings to `.env`. Use an address on a domain you have set up with your provider for `SMTP_FROM`.
 
@@ -344,7 +344,7 @@ Anyone who can open your address and knows a team member's password can sign in.
 
 Hardcount has no two-factor sign-in yet, so a stolen password is enough to sign in. If your team wants a second factor, you can put sign-in behind your own SSO or VPN. This is optional: Hardcount runs in production without it.
 
-To do it, let only your team reach `/v1/auth/`. Every sign-in, password reset and invite acceptance goes through that path, and the dashboard shows no data until someone signs in. If your SSO tool needs a page to send people through, add the sign-in page, `/login`.
+To do it, let only your team reach `/v1/auth/`. Every sign-in and password reset goes through that path, and the dashboard shows no data until someone signs in. If your SSO tool needs a page to send people through, add the sign-in page, `/login`.
 
 Keep these paths reachable from the internet. The dashboard shares its address with them:
 

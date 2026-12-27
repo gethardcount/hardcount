@@ -99,9 +99,8 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 // Mirror of ProtectedRoute for pages that only make sense when logged out
 // (login, forgot-password). A signed-in user landing on /login is sent to the
 // dashboard instead of being shown a sign-in form for an account they're
-// already in. Token-driven flows (reset-password, accept-invite) deliberately
-// skip this — those tokens are the proof of intent and may apply to a
-// different account than the active session.
+// already in. The reset-password page does not use it: its link may be for a
+// different account than the one signed in.
 function PublicOnlyRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const location = useLocation()
@@ -125,7 +124,6 @@ const Layout = lazy(() => import('@/components/Layout').then(m => ({ default: m.
 const LoginPage = lazy(() => import('@/pages/Login'))
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPassword'))
 const ResetPasswordPage = lazy(() => import('@/pages/ResetPassword'))
-const AcceptInvitePage = lazy(() => import('@/pages/AcceptInvite'))
 const DashboardPage = lazy(() => import('@/pages/Dashboard'))
 const CustomersPage = lazy(() => import('@/pages/Customers'))
 const PricingPage = lazy(() => import('@/pages/Pricing'))
@@ -171,9 +169,7 @@ const router = createBrowserRouter(createRoutesFromElements(
   <Route element={<RouteShell />} errorElement={<RouteError />}>
     <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />
     <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage /></PublicOnlyRoute>} />
-    <Route path="/reset-password" element={<PublicOnlyRoute><ResetPasswordPage /></PublicOnlyRoute>} />
-    {/* Token-driven: no PublicOnlyRoute — see comment above. */}
-    <Route path="/accept-invite" element={<AcceptInvitePage />} />
+    <Route path="/reset-password" element={<ResetPasswordPage />} />
     {/* Every signed-in page. ProtectedRoute sends a signed-out visitor to
         sign in first, and Layout draws the sidebar around the page. Both
         stay mounted while the operator moves between these pages. */}

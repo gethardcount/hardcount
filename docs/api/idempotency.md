@@ -188,7 +188,7 @@ and run every time:
 
 - The usage routes: `/v1/usage-events…` and `/v1/integrations/litellm…`. Use
   each event's `idempotency_key`.
-- Sign-in, password reset and invites (`/v1/auth…`) and `/v1/bootstrap`.
+- Sign-in and password reset (`/v1/auth…`) and `/v1/bootstrap`.
 - The public pages (`/v1/public/…`).
 - The route Stripe calls (`/v1/webhooks…`).
 - The requests whose answer carries a secret shown only once. Hardcount

@@ -133,9 +133,12 @@ export function describeAction(entry: AuditEntry): string {
     case 'change_plan': return `Changed plan${label ? ` for ${label}` : ''}`
 
     // Team membership (ADR-081). resource_type is 'user'; resource_label is the
-    // invitee/member email where one is known, '' on revoke/remove.
+    // person's email where one is known. Only an earlier release wrote the two
+    // invite actions.
     case 'member.invited': return `Invited ${label || 'a team member'}`
-    case 'member.joined': return `Joined the team${label ? ` (${label})` : ''}`
+    case 'member.joined':
+      if (entry.metadata?.via === 'command') return `Added ${label || 'a team member'} on the server`
+      return `Joined the team${label ? ` (${label})` : ''}`
     case 'member.invite_revoked': return 'Revoked a team invitation'
     case 'member.removed': return 'Removed a team member'
 
@@ -212,7 +215,7 @@ export const AUDIT_ACTIONS = [
   'finalize', 'void', 'run', 'grant', 'revoke',
   'export', 'collect', 'send', 'rotate',
   'credit.adjustment', 'credit.deduction', 'credit_note.issued',
-  'member.invited', 'member.joined', 'member.invite_revoked', 'member.removed',
+  'member.joined', 'member.removed',
   'login', 'logout', 'mode_changed',
   'password_reset_requested', 'password_reset_completed',
 ]

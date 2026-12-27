@@ -21,8 +21,8 @@ import (
 // Settings → Email: a read-only view of this server's email setup, and a
 // "Send test email" action. Email settings live in the server environment
 // (SMTP_*, the link base URLs), not in the database. Without this page, an
-// operator would learn that email is off only from a per-invoice notice or
-// the Team tab. This page puts the whole picture in one place.
+// operator would learn that email is off only from a per-invoice
+// notice. This page puts the whole picture in one place.
 
 // emailLinkEnv is one environment variable an email link is built from.
 type emailLinkEnv struct {
@@ -40,8 +40,6 @@ type emailSettingsStatus struct {
 	TLSMode        string `json:"tls_mode"`
 	// Links lists every email-link env var, set or not, in a fixed order.
 	Links []emailLinkEnv `json:"links"`
-	// The flag whoami carries, so the page needs one request.
-	CanSendInvites bool `json:"can_send_invites"`
 }
 
 type emailStatusSender interface {
@@ -53,9 +51,8 @@ type emailStatusSender interface {
 }
 
 type emailSettingsHandler struct {
-	sender         emailStatusSender
-	links          []emailLinkEnv
-	canSendInvites bool
+	sender emailStatusSender
+	links  []emailLinkEnv
 	// userEmail resolves the signed-in member's email. The test email goes
 	// only there, so this endpoint cannot be used to mail anyone else.
 	userEmail func(ctx context.Context, userID string) (string, error)
@@ -75,7 +72,7 @@ func emailLinkEnvs(srv config.Server) []emailLinkEnv {
 		{Env: "HOSTED_INVOICE_BASE_URL", Set: srv.HostedInvoiceBaseURL != "",
 			Effect: "Invoice, receipt and payment-failed emails go out without a link to the invoice page, the page has no Pay button, customers can't buy credit from their credit page, and the customer page can't email or copy a link to add a payment method."},
 		{Env: "DASHBOARD_BASE_URL", Set: srv.DashboardBaseURL != "",
-			Effect: "Password reset and team invite emails can't be sent."},
+			Effect: "Password reset emails can't be sent, and hardcount password-link can't make a link."},
 	}
 }
 
@@ -93,7 +90,6 @@ func (h *emailSettingsHandler) status(w http.ResponseWriter, r *http.Request) {
 		FromAddress:    h.sender.FromAddress(),
 		TLSMode:        h.sender.TLSMode(),
 		Links:          h.links,
-		CanSendInvites: h.canSendInvites,
 	})
 }
 

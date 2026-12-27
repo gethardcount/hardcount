@@ -24,7 +24,7 @@ only that account's rows. A leak means one of these failed:
 - A query ran with `app.bypass_rls` on, which skips RLS, and its own
   account filter was wrong or missing. Background jobs and sign-in use this
   mode. So does reading an account's Stripe keys to call Stripe, and one
-  area a signed-in user works in for one account: team members and invites.
+  area a signed-in user works in for one account: team members.
   Check every area on the [full list](../../architecture.md#design-rules).
 
 In the code, the first kind of transaction is `postgres.TxTenant` and the

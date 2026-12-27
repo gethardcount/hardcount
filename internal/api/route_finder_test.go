@@ -65,8 +65,8 @@ func TestRouteFinder_FindsEveryRouteAndItsParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	if checked < 140 {
-		t.Fatalf("checked %d routes, want every route of the router (148 today)", checked)
+	if checked < 130 {
+		t.Fatalf("checked %d routes, want every route of the router (138 today)", checked)
 	}
 	// No route serves these, though chi's Find names a mount for some: they
 	// have no pattern, and noRoute answers them, 405 with the path's methods

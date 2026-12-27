@@ -144,7 +144,9 @@ func TestPasswordLink_RefusalsWriteNothing(t *testing.T) {
 	}{
 		{"no email given", base, nil, "usage: hardcount password-link EMAIL"},
 		{"a blank email", base, []string{" "}, "usage: hardcount password-link EMAIL"},
-		{"a flag it does not have", base, []string{"--add"}, "usage: hardcount password-link EMAIL"},
+		{"a flag it does not have", base, []string{"--remove", linkEmail}, "usage: hardcount password-link EMAIL"},
+		{"add with no email", base, []string{"--add"}, "usage: hardcount password-link EMAIL"},
+		{"a workspace without --add", base, []string{"--workspace", "x", linkEmail}, "usage: hardcount password-link EMAIL"},
 		{"address not set", "", []string{linkEmail}, "DASHBOARD_BASE_URL is not set"},
 		{"address without https", "app.example.com", []string{linkEmail}, "is not a full address"},
 		{"no such account", base, []string{"nobody@password-link.test"}, "no account has the email nobody@password-link.test"},
@@ -161,5 +163,125 @@ func TestPasswordLink_RefusalsWriteNothing(t *testing.T) {
 	}
 	if n := count(t, `SELECT (SELECT count(*) FROM password_reset_tokens) + (SELECT count(*) FROM audit_log WHERE action = 'password_reset_requested')`); n != 0 {
 		t.Errorf("the refusals wrote %d rows, want 0", n)
+	}
+}
+
+// addLink runs password-link --add with args and returns what it printed and
+// the token in its link.
+func addLink(t *testing.T, args ...string) (printed, token string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := passwordLink(append([]string{"--add"}, args...), &out, &errOut); code != 0 {
+		t.Fatalf("--add %v: exit %d, %s", args, code, errOut.String())
+	}
+	_, rest, _ := strings.Cut(out.String(), "reset-password?token=")
+	token, _, _ = strings.Cut(rest, "\n")
+	if token == "" {
+		t.Fatalf("--add %v printed no link:\n%s", args, out.String())
+	}
+	return out.String(), token
+}
+
+// --add makes a new person a member who chooses a password with the link.
+// Running it again for them changes nothing but makes a link: the password
+// they chose still works. Once removed and added back, they are a member
+// again, and neither that password nor a link from before the removal works. Each join leaves one audit row that names no email.
+func TestPasswordLinkAdd_NewMemberAgainAndAfterARemoval(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	_, tenantID := newLinkUser(t, db)
+	t.Setenv("DATABASE_URL", ownerRoleURL(t))
+	t.Setenv("DASHBOARD_BASE_URL", "https://app.example.com")
+	users := user.NewService(user.NewPostgresStore(db), clock.Real(), session.NewService(session.NewPostgresStore(db)), audit.NewLogger(db))
+	const sam, first, second = "sam@password-link.test", "sam-first-password-12", "sam-second-password-34"
+	signIn := func(password string) error {
+		_, err := users.Login(t.Context(), user.LoginInput{Email: sam, Password: password})
+		return err
+	}
+
+	printed, token := addLink(t, "Sam@Password-Link.test")
+	if !strings.Contains(printed, "Added "+sam+" to the workspace Northwind.") {
+		t.Errorf("a new person's output:\n%s", printed)
+	}
+	if n := count(t, `SELECT count(*) FROM user_tenants ut JOIN users u ON u.id = ut.user_id
+		WHERE u.email = $1 AND ut.tenant_id = $2 AND ut.role = 'member'`, sam, tenantID); n != 1 {
+		t.Errorf("%d memberships with the role member, want 1", n)
+	}
+	if _, err := users.ConfirmReset(t.Context(), token, first); err != nil {
+		t.Fatalf("choose a password: %v", err)
+	}
+	if err := signIn(first); err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+
+	printed, unused := addLink(t, sam)
+	if !strings.Contains(printed, "is already a member") {
+		t.Errorf("a member's output:\n%s", printed)
+	}
+	if err := signIn(first); err != nil {
+		t.Errorf("--add for a member changed their password: %v", err)
+	}
+
+	seed(t, db, `DELETE FROM user_tenants WHERE user_id = (SELECT id FROM users WHERE email = $1)`, sam)
+	_, token = addLink(t, sam)
+	if err := signIn(first); !errors.Is(err, user.ErrBadCredentials) {
+		t.Errorf("the password from before the removal, link not used: %v, want ErrBadCredentials", err)
+	}
+	if _, err := users.ConfirmReset(t.Context(), unused, first); err == nil {
+		t.Error("a link from before the removal still sets the password")
+	}
+	if _, err := users.ConfirmReset(t.Context(), token, second); err != nil {
+		t.Fatalf("choose a password after the return: %v", err)
+	}
+	if err := signIn(second); err != nil {
+		t.Errorf("sign in after the return: %v", err)
+	}
+
+	for _, newAccount := range []string{"true", "false"} {
+		if n := count(t, `SELECT count(*) FROM audit_log WHERE action = 'member.joined' AND tenant_id = $1 AND NOT livemode
+			AND actor_type = 'system' AND COALESCE(resource_label, '') = ''
+			AND metadata = jsonb_build_object('via', 'command', 'new_account', $2::boolean)`, tenantID, newAccount); n != 1 {
+			t.Errorf("%d member.joined rows with new_account %s, want 1", n, newAccount)
+		}
+	}
+}
+
+// --add on a server with two workspaces lists them until one is named, and
+// refuses a member of the other one. Its refusals write nothing.
+func TestPasswordLinkAdd_WorkspaceChoiceAndRefusals(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	_, northwind := newLinkUser(t, db)
+	contoso := testutil.CreateTestTenant(t, db, "Contoso")
+	t.Setenv("DATABASE_URL", ownerRoleURL(t))
+	t.Setenv("DASHBOARD_BASE_URL", "https://app.example.com")
+	const sam = "sam@password-link.test"
+	for _, c := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"no workspace named", []string{sam}, []string{"--workspace ID", northwind + "  Northwind", contoso + "  Contoso"}},
+		{"an unknown workspace", []string{"--workspace", "hc_ten_none", sam}, []string{"no workspace has the id hc_ten_none"}},
+		{"a member of the other workspace", []string{"--workspace", contoso, linkEmail}, []string{"belongs to another workspace"}},
+		{"not an email", []string{"--workspace", contoso, "sam"}, []string{"is not an email address"}},
+	} {
+		var out, errOut bytes.Buffer
+		code := passwordLink(append([]string{"--add"}, c.args...), &out, &errOut)
+		if code != 1 || out.Len() != 0 {
+			t.Errorf("%s: exit %d, stdout %q, want exit 1 and nothing", c.name, code, out.String())
+		}
+		for _, want := range c.want {
+			if !strings.Contains(errOut.String(), want) {
+				t.Errorf("%s: stderr %q, want %q in it", c.name, errOut.String(), want)
+			}
+		}
+	}
+	if n := count(t, `SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM user_tenants)
+		+ (SELECT count(*) FROM password_reset_tokens) + (SELECT count(*) FROM audit_log WHERE action IN ('member.joined', 'password_reset_requested'))`); n != 2 {
+		t.Errorf("%d rows after the refusals, want the 2 of the first member", n)
+	}
+
+	addLink(t, "--workspace", contoso, sam)
+	if n := count(t, `SELECT count(*) FROM user_tenants ut JOIN users u ON u.id = ut.user_id WHERE u.email = $1 AND ut.tenant_id = $2`, sam, contoso); n != 1 {
+		t.Errorf("%d memberships in the named workspace, want 1", n)
 	}
 }
