@@ -341,8 +341,10 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	attempted := 0
 	for _, row := range batch {
 		// Stop when the tick is told to stop (a shutdown, a pause, a lost
-		// lease): a try on an ended ctx fails and counts as one of the row's
-		// tries. The remaining rows stay leased.
+		// lease). Each remaining row's send would fail at once on the ended
+		// ctx, and a row on its last try would be marked failed without
+		// being sent. A row left here stays pending and is claimed again
+		// when its lease ends; the claim has already counted this try.
 		if ctx.Err() != nil {
 			break
 		}

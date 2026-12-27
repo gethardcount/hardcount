@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// TestLease_ConstantsLeaveNoElectionGap pins the invariant every unfenced
-// writer rests on: a holder that abandons itself (AbandonAfter after its
-// last acknowledged renew, then at most one StatementTimeout for a statement
-// already issued) stops before any successor can be elected (LeaseTTL after
-// that same renew).
+// TestLease_ConstantsLeaveNoElectionGap checks that a running holder that
+// cannot renew stops before a successor can start. It stops AbandonAfter
+// after its last acknowledged renew, plus at most one StatementTimeout for a
+// statement already issued; a successor can start LeaseTTL after that same
+// renew. A frozen process is the exception (see the package comment).
 func TestLease_ConstantsLeaveNoElectionGap(t *testing.T) {
 	if AbandonAfter+StatementTimeout >= LeaseTTL {
 		t.Fatalf("AbandonAfter (%v) + StatementTimeout (%v) must be < LeaseTTL (%v)", AbandonAfter, StatementTimeout, LeaseTTL)

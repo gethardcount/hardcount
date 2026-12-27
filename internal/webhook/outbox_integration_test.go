@@ -326,6 +326,61 @@ func TestOutbox_ProcessBatch_DLQ(t *testing.T) {
 	}
 }
 
+// TestOutbox_ProcessBatch_StopsWhenTheTickEnds: the tick is told to stop
+// during the first of two rows, both on their last try. The other row is not
+// handed over and stays pending with no error, so a later claim sends it.
+//
+// Mutation-verify: delete the loop's ctx.Err() check. The other row is then
+// handed over on the ended ctx and marked failed without being sent.
+func TestOutbox_ProcessBatch_StopsWhenTheTickEnds(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
+	defer cancel()
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Tick End")
+	store := webhook.NewOutboxStore(db)
+
+	ids := make([]string, 2)
+	for i := range ids {
+		var err error
+		if ids[i], err = store.EnqueueCommitted(ctx, tenantID, "invoice.paid", nil); err != nil {
+			t.Fatalf("enqueue: %v", err)
+		}
+	}
+	// Raw SQL: production reaches a row's last try only through 14 failed
+	// ones, about two days of waiting.
+	if _, err := testutil.AdminPool(t).ExecContext(ctx,
+		`UPDATE webhook_outbox SET attempts = $2 WHERE tenant_id = $1`, tenantID, webhook.MaxOutboxAttempts-1); err != nil {
+		t.Fatalf("set attempts: %v", err)
+	}
+
+	tick, end := context.WithCancel(ctx)
+	defer end()
+	var handed []string
+	if _, err := store.ProcessBatch(tick, 5, func(rowCtx context.Context, row webhook.OutboxRow) error {
+		handed = append(handed, row.ID)
+		if len(handed) == 1 {
+			end()
+			return nil
+		}
+		return rowCtx.Err()
+	}); err != nil {
+		t.Fatalf("process batch: %v", err)
+	}
+
+	if len(handed) != 1 {
+		t.Errorf("rows handed over: %d, want 1", len(handed))
+	}
+	left := ids[0]
+	if handed[0] == left {
+		left = ids[1]
+	}
+	status, _, _ := readOutbox(t, db, left)
+	lastErr, _ := readOutboxRetry(t, db, left)
+	if status != webhook.OutboxPending || lastErr != "" {
+		t.Errorf("the other row: status %q, last_error %q, want pending with no error", status, lastErr)
+	}
+}
+
 // TestOutbox_Counts verifies PendingCount and FailedCount match reality —
 // these feed operator dashboards, so accuracy is non-negotiable.
 func TestOutbox_Counts(t *testing.T) {

@@ -515,7 +515,10 @@ guard: a charge hold, a locked row read again, or a fixed Stripe key.
   rows while its claim lasts. Delivery stays at-least-once, as before.
 - A pause stops new claims within the same time, not at once.
 - The two outbox loops now stop between rows once their tick is told to stop.
-  Before, each remaining row of the batch lost one try.
+  Before, each remaining row failed at once and was marked: a wait and an
+  error, or `failed` without being sent if it was on its last try. Now it
+  stays pending and is claimed again when its claim ends. The try counts
+  either way, because the claim counts it.
 - `credit.balance_low` can go out twice for one fall, if a process wakes with
   an old figure and clears the warning. Accepted.
 
