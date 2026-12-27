@@ -127,11 +127,11 @@ type AccountCatchUp struct {
 	Events int
 	ByType map[string]int
 	// Applied counts the events the webhook handler took now. Some change
-	// nothing: a refund, a dispute or a saved card of a payment or customer
-	// Hardcount does not hold. AlreadyRecorded counts events the database
-	// already held, Skipped events with another tenant's metadata or none
-	// where the type needs it, and Held the events held with a listed payment
-	// or refund.
+	// nothing: a refund or dispute of a payment, or a card of a customer, that
+	// Hardcount does not have. AlreadyRecorded counts events the database
+	// already held. Skipped counts events the webhook endpoint does not process
+	// either: another tenant's, or with no hardcount_tenant_id on a type that
+	// must have it. Held counts events held with a listed payment or refund.
 	Applied, AlreadyRecorded, Skipped, Held int
 	// Lost are the payments whose invoice the restore lost or left as a
 	// draft, oldest first.

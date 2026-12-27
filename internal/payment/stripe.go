@@ -1201,10 +1201,11 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		return nil
 	}
 	if customerID == "" {
-		// No Hardcount customer holds this card's Stripe customer: the team
-		// saved it for another product on the same Stripe account. A card
-		// saved through Hardcount names its customer in the metadata. The
-		// not-found error makes HandleWebhook acknowledge the event.
+		// No Hardcount customer holds this card's Stripe customer, or it has
+		// none. The card was saved outside Hardcount, such as for another
+		// product on the same Stripe account: a card saved through Hardcount
+		// names its customer in the metadata. The not-found error makes
+		// HandleWebhook acknowledge the event.
 		return fmt.Errorf("setup_intent.succeeded: no Hardcount customer holds stripe customer %q (pm %s): %w",
 			parsed.Data.Object.Customer, pmID, errs.ErrNotFound)
 	}

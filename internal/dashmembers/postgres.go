@@ -70,9 +70,9 @@ func (s *PostgresStore) ListMembers(ctx context.Context, tenantID string) ([]Mem
 // audit row (stampForAudit), and calls then last. then must not commit or roll
 // back; an error it returns rolls everything back and is returned.
 //
-// The caller must be a member (403) and not the one removed (409), so one
-// member stays. A userID that is not a member is errs.ErrNotFound. Nothing
-// changes in any of the three cases.
+// The caller must be a member (403) and not the one removed (409). A
+// userID that is not a member is errs.ErrNotFound. Nothing changes in any of
+// the three cases.
 //
 // No lock orders two removals. Two members who remove each other at the same
 // instant can both succeed and leave the workspace with no member;

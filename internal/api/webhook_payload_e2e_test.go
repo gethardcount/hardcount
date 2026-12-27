@@ -398,8 +398,8 @@ func TestE2E_WebhookPayloads_InvoicePaymentPaymentMethod(t *testing.T) {
 	}
 
 	// A card saved for another product on the same Stripe account: Hardcount
-	// does not know the customer, so the event is acknowledged and recorded,
-	// and no card is saved. A 500 would make Stripe send it again for days.
+	// does not know the customer. The event is answered 200 and queues nothing.
+	// A 500 would make Stripe send it again for days.
 	deliver(stripeEvent("evt_wp_seti_foreign", "setup_intent.succeeded", map[string]any{
 		"id": "seti_wp_foreign", "object": "setup_intent", "status": "succeeded", "payment_method": "pm_other_product",
 		"customer": "cus_other_product", "metadata": map[string]any{},

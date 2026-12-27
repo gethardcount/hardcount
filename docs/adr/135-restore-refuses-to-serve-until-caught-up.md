@@ -1,7 +1,7 @@
 # ADR-135: A restored database does not serve until it has caught up with Stripe
 
 **Date:** 2026-11-09
-**Status:** Accepted (amended 2026-12-28)
+**Status:** Accepted ([amended 2026-12-28](#amendment-2026-12-28-a-saved-card-of-an-unknown-customer-is-acknowledged))
 
 ## Summary
 
@@ -32,7 +32,7 @@ Stripe documents the recovery for missed events: "If your webhook endpoint was t
       - a refund Hardcount made (`hardcount_cn_id`) of a payment an invoice holds, when the restored database does not hold the refund. Applied, it would be acknowledged with no record, and the invoice would show the money as refundable again;
       - the same for a refund made in Stripe on an invoice reported to Stripe Tax. The old server may have recorded it and reversed its tax. Applying it would reverse the tax again, under a new credit note;
       - a saved-card event of a lost customer with no listed payment, and an event whose handler fails. The run goes on past a failed event, as webhook deliveries do: the handlers are written for events out of order.
-   4. A `setup_intent.succeeded` with no `hardcount_customer_id`, whose Stripe customer no Hardcount customer holds, is the tenant's own. It goes through the handler like any other event, which acknowledges it and saves no card (amended 2026-12-28).
+   4. A `setup_intent.succeeded` with no `hardcount_customer_id`, whose Stripe customer no Hardcount customer holds, is skipped as the tenant's own. The live handler asks Stripe to deliver it again, in case the link to the customer is still being written; during the catch-up nothing is being written.
    5. The operator acknowledges each listed item with `--acknowledge` and its id (`pi_…`, `re_…` or `evt_…`) on a rerun, right away. Its event and held events then get their dedup rows, with no other change. An acknowledged failed event is tried once more, and recorded only if it fails again. The operator refunds in Stripe, before that rerun, a listed payment to give back, so its refund is held with it. Hardcount can start once everything is acknowledged. The operator then grants credit for each payment kept, and records each listed refund, while billing is still paused (the manual steps in [Restore Hardcount](../ops/restore.md)).
 5. **Exit codes.** 0: done, and the marker is deleted. 1: a temporary error; a rerun is safe. 2: refused before reading Stripe. 3: a listed item is not acknowledged. 4: a live key does not work, refused by Stripe or of the other mode. Only live-mode accounts decide the code; test-mode problems are reported and do not keep the marker.
 6. **A key for this run.** `--stripe-key <tenant>:<live|test>=@<file>` replaces a stored key for this run only, and never saves it. It serves a key revoked since the backup, which the dashboard cannot fix while serve refuses to start, and an account connected after the backup, which the restored database has no key for. The key's prefix must match the mode it is given for (`sk_live_` or `rk_live_` for live), and the tenant must be in the restored database: either mistake would skip every event and finish with nothing applied.
@@ -82,3 +82,7 @@ Stripe documents the recovery for missed events: "If your webhook endpoint was t
 - [ADR-134](134-refunds-made-in-stripe-are-recorded.md): the refund handler the catch-up feeds.
 - [ADR-127](127-a-lost-charge-result-is-resolved-by-asking-stripe.md): asking Stripe about a charge whose result is unknown.
 - [Restore Hardcount](../ops/restore.md).
+
+## Amendment 2026-12-28: a saved card of an unknown customer is acknowledged
+
+This replaces item 4 of the list of what the catch-up does. The live handler no longer asks Stripe to send a `setup_intent.succeeded` again when no Hardcount customer holds its Stripe customer. Hardcount stores a customer's Stripe ID before it makes a page that saves a card, so there is no link still being written. The handler acknowledges the event and saves no card. The catch-up has no rule of its own for it now: it gives the event to the handler and counts it as applied.
