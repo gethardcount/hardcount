@@ -21,7 +21,7 @@ original text.
 
 ### Added
 
-- **`hardcount password-link EMAIL` prints a link that sets a new password for that person.** For a server with no email set up: until now a forgotten password had no way back there but SQL ([how](docs/ops/email-setup.md#reset-a-password-without-email)). ([#PRNUM](https://github.com/gethardcount/hardcount/pull/PRNUM))
+- **`hardcount password-link EMAIL` prints a link that sets a new password for that person.** For a server with no email set up: until now a forgotten password had no way back there but SQL ([how](docs/ops/email-setup.md#reset-a-password-without-email)). ([#2246](https://github.com/gethardcount/hardcount/pull/2246))
 
 ### Changed
 
