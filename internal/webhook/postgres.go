@@ -803,8 +803,8 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 	}
 	defer postgres.Rollback(tx)
 
-	// MATERIALIZED keeps the claim to limit: see claimBatch in
-	// internal/email/outbox.go.
+	// The WITH runs the SELECT once; a repeat would take more than limit
+	// (see claimBatch in internal/email/outbox.go).
 	rows, err := tx.QueryContext(ctx, `
 		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries

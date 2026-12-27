@@ -45,7 +45,8 @@ func TestDeleteInBatches(t *testing.T) {
 	}
 	_ = held.Rollback()
 
-	// One batch takes no more rows than its size, in the plan that took too many.
+	// One batch takes no more rows than its size, even when Postgres picks a
+	// plan that would repeat the batch's SELECT.
 	seed()
 	if n, err := testutil.OpenRescanPlanDB(t).DeleteOneBatchOf(ctx, 2, "login_throttle", `subject LIKE $1`, "ba7c%"); err != nil || n != 2 || left() != 5 {
 		t.Errorf("one batch of 2 deleted %d, %v, %d left; want 2 and 5 left", n, err, left())

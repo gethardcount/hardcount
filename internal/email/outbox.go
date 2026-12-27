@@ -373,9 +373,11 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 // FOR UPDATE SKIP LOCKED and, in the same statement, bumps attempts and
 // leases them via next_attempt_at.
 //
-// MATERIALIZED makes Postgres run the SELECT once. Without it, Postgres may
-// run it again for each row it looks at, and each run skips the rows already
-// locked and takes limit more: one claim of 5 took 154 emails.
+// The SELECT is in a WITH so that Postgres runs it once. As a subquery of the
+// UPDATE, it may run again for each row of the table. Each run skips the rows
+// this statement has already updated and takes up to limit others, so one
+// claim could take the whole queue. MATERIALIZED says so in the SQL: Postgres
+// never folds a WITH that has FOR UPDATE into the main query.
 func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {

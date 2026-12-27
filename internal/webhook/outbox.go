@@ -167,14 +167,14 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	// and lost ALL marks if a late row pushed past the tick deadline.
 	// The attempts bump at claim is the single increment site — a
 	// claim-then-crash row still advances toward DLQ.
-	// MATERIALIZED keeps the claim to limit: see claimBatch in
-	// internal/email/outbox.go.
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return 0, fmt.Errorf("outbox: begin claim tx: %w", err)
 	}
 	defer postgres.Rollback(tx)
 
+	// The WITH runs the SELECT once; a repeat would take more than limit
+	// (see claimBatch in internal/email/outbox.go).
 	rows, err := tx.QueryContext(ctx, `
 		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_outbox

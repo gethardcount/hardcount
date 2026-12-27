@@ -66,8 +66,8 @@ func TestListPendingDeliveries_LeasesClaimedRows(t *testing.T) {
 	}
 }
 
-// One claim takes no more rows than its limit, whatever plan Postgres picks.
-// OpenRescanPlanDB forces the plan that took too many.
+// One claim takes no more rows than its limit, even when Postgres picks a plan
+// that would repeat the claim's SELECT.
 func TestListPendingDeliveries_ClaimsNoMoreThanItsLimit(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
@@ -80,20 +80,20 @@ func TestListPendingDeliveries_ClaimsNoMoreThanItsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create endpoint: %v", err)
 	}
+	evt, err := store.CreateEvent(ctx, tenantID, domain.WebhookEvent{
+		EventType: "invoice.finalized", Payload: map[string]any{"id": "inv_1"},
+	})
+	if err != nil {
+		t.Fatalf("create event: %v", err)
+	}
+	// A delivery with no retry time is due at once.
 	for range 12 {
-		evt, err := store.CreateEvent(ctx, tenantID, domain.WebhookEvent{
-			EventType: "invoice.finalized", Payload: map[string]any{"id": "inv_1"},
-		})
-		if err != nil {
-			t.Fatalf("create event: %v", err)
-		}
-		del, err := store.CreateDelivery(ctx, tenantID, domain.WebhookDelivery{
+		_, err := store.CreateDelivery(ctx, tenantID, domain.WebhookDelivery{
 			WebhookEndpointID: ep.ID, WebhookEventID: evt.ID, Status: domain.DeliveryPending,
 		})
 		if err != nil {
 			t.Fatalf("create delivery: %v", err)
 		}
-		setDuePast(t, db, del.ID)
 	}
 
 	claimed, err := webhook.NewPostgresStore(testutil.OpenRescanPlanDB(t)).ListPendingDeliveries(ctx, 5)

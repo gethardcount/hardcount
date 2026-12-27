@@ -115,12 +115,12 @@ func OpenExecModeDB(t *testing.T, mode pgx.QueryExecMode) *sql.DB {
 	return pool
 }
 
-// OpenRescanPlanDB opens an app-user connection to the test database whose
-// planner settings leave a join one plan: read the inner side again for each
-// outer row. An UPDATE or DELETE that takes its rows from a subquery with
-// LIMIT and FOR UPDATE SKIP LOCKED then takes too many, unless that subquery
-// is materialized. Left alone, the planner picks that plan only for some table
-// sizes, so a test of the limit would pass by luck. Call it after SetupTestDB.
+// OpenRescanPlanDB opens an app-user connection on which Postgres runs the
+// inner side of a join again for each outer row. It is for tests of a
+// statement that takes its rows from a subquery with LIMIT and FOR UPDATE SKIP
+// LOCKED: run again, that subquery takes more rows each time. Left alone,
+// Postgres picks this plan only for some table sizes, so a test could pass by
+// luck. The settings below rule out the other plans. Call it after SetupTestDB.
 func OpenRescanPlanDB(t *testing.T) *postgres.DB {
 	t.Helper()
 	cfg, err := pgx.ParseConfig(envOr("TEST_DATABASE_URL", defaultAppDBURL))
