@@ -10,11 +10,9 @@ import (
 type StatusRow struct {
 	Role         Role
 	Held         bool
-	HolderID     string
 	HasTicked    bool
 	LastTickAgeS float64
 	Paused       bool
-	PauseReason  string
 }
 
 // Status reads the leader_status view for all roles. It is the cluster fact
@@ -22,8 +20,7 @@ type StatusRow struct {
 // that has never ticked reports HasTicked=false with LastTickAgeS=0.
 func Status(ctx context.Context, db *sql.DB) ([]StatusRow, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT role, held, COALESCE(holder_id, ''), last_tick_age_s,
-		       paused_at IS NOT NULL, COALESCE(pause_reason, '')
+		SELECT role, held, last_tick_age_s, paused_at IS NOT NULL
 		  FROM leader_status
 		 ORDER BY role`)
 	if err != nil {
@@ -35,7 +32,7 @@ func Status(ctx context.Context, db *sql.DB) ([]StatusRow, error) {
 		var r StatusRow
 		var age sql.NullFloat64
 		var role string
-		if err := rows.Scan(&role, &r.Held, &r.HolderID, &age, &r.Paused, &r.PauseReason); err != nil {
+		if err := rows.Scan(&role, &r.Held, &age, &r.Paused); err != nil {
 			return nil, fmt.Errorf("leader status: scan: %w", err)
 		}
 		r.Role = Role(role)

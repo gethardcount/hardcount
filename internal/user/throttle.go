@@ -37,10 +37,10 @@ import (
 // 1 minute, then 2, 4 and 8, then 15 minutes per attempt. An attempt made
 // during a wait is refused before any account lookup or bcrypt, and is not
 // counted. A count whose last attempt is over 24 hours old starts again.
-// Proof of the account (the right password, a completed password reset, an
-// accepted invite) marks the browser and clears this address's count. Only
-// the right password from a browser the email's count held clears that
-// count too (SignedIn says why).
+// Proof of the account (the right password or a completed password reset)
+// marks the browser and clears this address's count. Only the right password
+// from a browser the email's count held clears that count too (SignedIn says
+// why).
 //
 // Every subject is an HMAC keyed from HARDCOUNT_ENCRYPTION_KEY, and the typed
 // email is used as typed (trimmed, lower-cased), so an email with no account
@@ -156,7 +156,7 @@ type ThrottleVerdict struct {
 }
 
 // subject is the hex HMAC of the kind and its parts, NUL-separated. Only
-// the last part (the email) is free text, so no two inputs collide.
+// the last part (the email) can hold a NUL, so no two inputs collide.
 func (t *LoginThrottle) subject(kind string, parts ...string) string {
 	m := hmac.New(sha256.New, t.key)
 	m.Write([]byte("v1\x00" + kind))
@@ -172,14 +172,12 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-// deviceToken reads the hardcount_device cookie. A missing or malformed value
-// reads as "".
+// deviceToken reads the hardcount_device cookie. A missing value, or one that
+// is not as long as the values Hardcount sets, reads as "". Any other value is
+// only a key to look up: one no browser signed in with finds no row.
 func deviceToken(r *http.Request) string {
 	c, err := r.Cookie(DeviceCookieName)
 	if err != nil || len(c.Value) != 64 {
-		return ""
-	}
-	if _, err := hex.DecodeString(c.Value); err != nil || strings.ToLower(c.Value) != c.Value {
 		return ""
 	}
 	return c.Value
@@ -304,11 +302,11 @@ func (t *LoginThrottle) SignedIn(w http.ResponseWriter, r *http.Request, email s
 	return t.proved(w, r, email, v.countedForEmail)
 }
 
-// InboxProved records a completed password reset or an accepted invite.
-// Each proves the inbox, so it marks the browser and clears this address's
-// count for the email, like a sign-in. It leaves the email's count running:
-// the marked browser is no longer held by it, and clearing it would end
-// other people's wait early (see SignedIn).
+// InboxProved records a completed password reset. The reset proves the
+// inbox, so it marks the browser and clears this address's count for the
+// email, like a sign-in. It leaves the email's count running: the marked
+// browser is no longer held by it, and clearing it would end other people's
+// wait early (see SignedIn).
 func (t *LoginThrottle) InboxProved(w http.ResponseWriter, r *http.Request, email string) error {
 	return t.proved(w, r, email, false)
 }

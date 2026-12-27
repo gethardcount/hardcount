@@ -225,19 +225,18 @@ func TestLease_RenewFailureCancelsWork(t *testing.T) {
 }
 
 // failingRenews is an Executor that delegates everything except RENEW, which
-// fails after the first — simulates a database that stops answering.
+// always fails: a database that stops answering.
 type failingRenews struct {
 	*sql.DB
-	renews atomic.Int64
 }
 
-func (f *failingRenews) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
-	if strings.Contains(q, "SET heartbeat_at = now()") && f.renews.Add(1) > 0 {
+func (f *failingRenews) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+	if strings.Contains(q, "SET heartbeat_at = now()") {
 		cctx, cancel := context.WithCancel(ctx)
 		cancel() // an already-cancelled ctx: the driver errors immediately
-		return f.DB.QueryRowContext(cctx, q, args...)
+		return f.DB.ExecContext(cctx, q, args...)
 	}
-	return f.DB.QueryRowContext(ctx, q, args...)
+	return f.DB.ExecContext(ctx, q, args...)
 }
 
 // TestLease_HeartbeatTimeoutAbandons: when RENEW cannot be acknowledged, the

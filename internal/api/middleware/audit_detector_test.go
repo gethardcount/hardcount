@@ -21,13 +21,11 @@ func withRecord(r chi.Router) {
 	}))
 }
 
-// byPattern is the route the tests give the detector: the record's pattern,
-// exempt when listed as "METHOD pattern". In the server, api.auditRoute
-// gives it.
-func byPattern(exempt map[string]bool) func(*http.Request) (string, bool) {
-	return func(r *http.Request) (string, bool) {
-		pattern := request.Of(r.Context()).Route().Pattern
-		return pattern, exempt[r.Method+" "+pattern]
+// byPattern exempts the routes listed as "METHOD pattern". In the server,
+// api.isAuditExempt decides.
+func byPattern(exempt map[string]bool) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		return exempt[r.Method+" "+request.Of(r.Context()).Route().Pattern]
 	}
 }
 

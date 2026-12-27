@@ -164,7 +164,7 @@ func (s *Server) routes() chi.Router {
 	r.Use(mw.SecurityHeaders(s.opts.appEnv))
 	// At the root, not on /v1, so the detector also sees the routes outside
 	// /v1's authentication (ADR-090).
-	r.Use(mw.AuditCoverage(auditRoute))
+	r.Use(mw.AuditCoverage(isAuditExempt))
 
 	// Public. Every group refuses a query parameter its route does not take
 	// (refuseUnknownQuery).

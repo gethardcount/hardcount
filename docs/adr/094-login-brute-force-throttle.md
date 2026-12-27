@@ -281,8 +281,9 @@ the per-email count does not slow a browser that signed in before.
   hours starts over.
 - **No lockout, and a way back in.** A browser with the cookie is counted
   only under its own subject, so guesses from elsewhere do not slow it,
-  whatever the address. A completed password reset and an accepted invite
-  prove the inbox: each marks the browser and clears this address's count.
+  whatever the address. A completed password reset proves the inbox: it
+  marks the browser and clears this address's count. (An accepted invite
+  did the same until [2026-12-27](#amendment-2026-12-27-an-accepted-invite-marks-no-browser).)
   So a person held out on a new browser gets back in by resetting from it,
   when email is set up (`SMTP_HOST` and `DASHBOARD_BASE_URL`). Without
   email, the way back in is a known browser, or an operator running
@@ -294,10 +295,9 @@ the per-email count does not slow a browser that signed in before.
   success should reset the failure count, and without the reset a private
   window or a script with no cookie jar would pile up waits. Such a sign-in
   cannot end a running wait, because during one the attempt is refused. A
-  sign-in from a known browser, a reset and an invite accept leave the
-  email's count running. Clearing it there would end other people's wait
-  early, which tells a guesser that the email has an account and gives them
-  new guesses.
+  sign-in from a known browser and a reset leave the email's count running.
+  Clearing it there would end other people's wait early, which tells a
+  guesser that the email has an account and gives them new guesses.
 - **No enumeration.** Subjects are keyed on the typed email, trimmed and
   lower-cased, and checked before the account lookup. An email with no
   account is counted and answered exactly like a real one.
@@ -356,3 +356,12 @@ decision: a lock lets anyone who knows an email hold its owner out.
 - **The residuals above still apply** where they concern the IP: IPv6
   addresses are counted one by one (no /64 bucketing), and the bcrypt CPU
   budget stays deferred.
+
+## Amendment 2026-12-27: an accepted invite marks no browser
+
+Accepting an invite no longer touches the throttle. The accept signs the new
+member in, so the mark only mattered later: when they signed out, came back
+to sign in for the first time, and someone was guessing at their new email at
+that moment. That browser now waits like any new one, and a password reset
+from it lets it in. Their first sign-in marks the browser, as for everyone
+else.

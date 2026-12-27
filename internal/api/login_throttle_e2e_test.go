@@ -392,35 +392,3 @@ func TestE2E_LoginThrottle_PasswordResetLetsTheOwnerBackIn(t *testing.T) {
 	// Any other new browser still waits: a reset does not end the wait early.
 	trySignIn(t, ts, "203.0.113.81", throttleOwner, newPassword, nil).wantThrottled(t, "new password from another new browser")
 }
-
-// TestE2E_LoginThrottle_InviteAcceptMarksTheBrowser: a new member who
-// accepts an invite proved their inbox and set a password. The browser that
-// accepted becomes known, so guesses made at the email before do not hold it
-// out. The email's wait keeps running for other new browsers.
-func TestE2E_LoginThrottle_InviteAcceptMarksTheBrowser(t *testing.T) {
-	t.Setenv("DASHBOARD_BASE_URL", "http://dash.throttle-e2e.test")
-	// Invites are refused with no SMTP. No dispatcher runs here.
-	t.Setenv("SMTP_HOST", "smtp.throttle-e2e.invalid")
-	db, ts := throttleServer(t)
-	const member, memberPassword, desk = "teammate@throttle-e2e.test", "teammate-pw-1234", "203.0.113.90"
-
-	owner := login(t, ts, throttleOwner, throttlePassword)
-	inv := postWithCookie(t, ts, "/v1/members/invite", owner, map[string]any{"email": member})
-	assertStatus(t, inv, http.StatusCreated)
-	_ = inv.Body.Close()
-	token := flowEmailLinkToken(t, db, "member_invite", "invite_url")
-
-	// Someone guesses at the address before the account exists.
-	tripAccount(t, ts, member, "192.0.2")
-
-	accept := authPost(t, ts, "/v1/auth/accept-invite", desk, nil, map[string]any{
-		"token": token, "password": memberPassword,
-	}).want(t, http.StatusOK, "accept the invite")
-	if accept.session == nil || accept.browser == nil {
-		t.Fatalf("accept set session %v, hardcount_device %v; want both", accept.session != nil, accept.browser != nil)
-	}
-	// The browser that accepted is known: the wait does not hold it out.
-	trySignIn(t, ts, desk, member, memberPassword, accept.browser).want(t, http.StatusOK, "member at the desk that accepted")
-	// Another new browser still waits: accepting does not end the wait early.
-	trySignIn(t, ts, "203.0.113.91", member, memberPassword, nil).wantThrottled(t, "member from another new browser")
-}

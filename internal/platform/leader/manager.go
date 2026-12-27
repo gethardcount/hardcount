@@ -28,17 +28,12 @@ type Manager struct {
 	db       Executor
 	holderID string
 	onLost   LostFunc
-
-	driftOnce sync.Once
 }
 
 // New returns a manager whose statements run on db.
 func New(db Executor, onLost LostFunc) *Manager {
 	return &Manager{db: db, holderID: holderID(), onLost: onLost}
 }
-
-// HolderID is this process's lease identity (observability).
-func (m *Manager) HolderID() string { return m.holderID }
 
 // The four statements. Each runs in autocommit, with no SET, no session
 // state and no BEGIN, so a pooler may route each one to a different backend.
@@ -75,9 +70,9 @@ ON CONFLICT (role) DO UPDATE
    AND (leader_leases.last_tick_ended_at IS NULL
         OR leader_leases.last_tick_ended_at <= now() - make_interval(secs => $4))
    AND (leader_leases.not_before IS NULL OR leader_leases.not_before <= now())
-RETURNING holder_token, now()`
+RETURNING holder_token`
 
-	// sqlRenew is the heartbeat. No row back is a definite loss: a takeover,
+	// sqlRenew is the heartbeat. No row updated is a definite loss: a takeover,
 	// a release, or a pause, which sets the holder to NULL. With no
 	// expires_at predicate, a holder may renew its own expired lease that no
 	// one has taken. The row lock decides a renew racing a takeover on an
@@ -86,8 +81,7 @@ RETURNING holder_token, now()`
 UPDATE leader_leases
    SET heartbeat_at = now(),
        expires_at   = now() + make_interval(secs => $3)
- WHERE role = $1 AND holder_token = $2 AND holder_id IS NOT NULL
-RETURNING now()`
+ WHERE role = $1 AND holder_token = $2 AND holder_id IS NOT NULL`
 
 	// sqlWhyLost runs once after a renew finds no row, for the log line only.
 	sqlWhyLost = `SELECT holder_id, holder_token, paused_by IS NOT NULL FROM leader_leases WHERE role = $1`
@@ -125,13 +119,13 @@ UPDATE leader_leases
 
 // Lead implements Gate.
 func (m *Manager) Lead(ctx context.Context, role Role, interval time.Duration, work func(context.Context)) (bool, error) {
-	token, dbNow, ok, err := m.acquire(ctx, role, interval)
+	token, ok, err := m.acquire(ctx, role, interval)
 	if err != nil || !ok {
 		return false, err
 	}
 
 	workCtx, cancel := context.WithCancelCause(WithToken(ctx, role, token))
-	hb := m.startHeartbeat(role, token, dbNow, cancel)
+	hb := m.startHeartbeat(role, token, cancel)
 
 	// The release always runs, on a panic too. The runner's recover wraps
 	// Lead, so a panic in work unwinds through this defer first. returned
@@ -175,17 +169,17 @@ func (m *Manager) Lead(ctx context.Context, role Role, interval time.Duration, w
 	return true, nil
 }
 
-func (m *Manager) acquire(ctx context.Context, role Role, interval time.Duration) (token int64, dbNow time.Time, ok bool, err error) {
+func (m *Manager) acquire(ctx context.Context, role Role, interval time.Duration) (token int64, ok bool, err error) {
 	sctx, cancel := context.WithTimeout(ctx, StatementTimeout)
 	defer cancel()
-	err = m.db.QueryRowContext(sctx, sqlAcquire, string(role), m.holderID, LeaseTTL.Seconds(), interval.Seconds()).Scan(&token, &dbNow)
+	err = m.db.QueryRowContext(sctx, sqlAcquire, string(role), m.holderID, LeaseTTL.Seconds(), interval.Seconds()).Scan(&token)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, time.Time{}, false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, time.Time{}, false, err
+		return 0, false, err
 	}
-	return token, dbNow, true, nil
+	return token, true, nil
 }
 
 // The release outcomes are the $3 of sqlRelease. releaseFailed (the work
@@ -228,16 +222,13 @@ func (h *heartbeat) stop() {
 // The database stamped expires_at >= T_send + LeaseTTL on its own clock, so
 // cancelling at T_send + AbandonAfter (< LeaseTTL - StatementTimeout) means
 // no statement of ours starts after a successor could exist. No app
-// timestamp is compared with a database timestamp. RETURNING now() is used
-// only to observe drift between the database clock and the app's clock, as
-// a duration against a duration.
-func (m *Manager) startHeartbeat(role Role, token int64, dbNowAtAcquire time.Time, cancel context.CancelCauseFunc) *heartbeat {
+// timestamp is compared with a database timestamp.
+func (m *Manager) startHeartbeat(role Role, token int64, cancel context.CancelCauseFunc) *heartbeat {
 	h := &heartbeat{done: make(chan struct{})}
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
-		lastAck := time.Now()       // monotonic
-		lastDBNow := dbNowAtAcquire // DB clock at the last ack
+		lastAck := time.Now() // monotonic
 		ticker := time.NewTicker(HeartbeatEvery)
 		defer ticker.Stop()
 		for {
@@ -252,14 +243,12 @@ func (m *Manager) startHeartbeat(role Role, token int64, dbNowAtAcquire time.Tim
 			}
 			sendAt := time.Now()
 			sctx, scancel := context.WithTimeout(context.Background(), StatementTimeout) //nolint:forbidigo // ctx-root: the lease's own statement
-			var dbNow time.Time
-			err := m.db.QueryRowContext(sctx, sqlRenew, string(role), token, LeaseTTL.Seconds()).Scan(&dbNow)
+			renewed, err := m.renew(sctx, role, token)
 			scancel()
 			switch {
+			case renewed:
+				lastAck = sendAt
 			case err == nil:
-				m.observeDrift(role, dbNow.Sub(lastDBNow), sendAt.Sub(lastAck))
-				lastAck, lastDBNow = sendAt, dbNow
-			case errors.Is(err, sql.ErrNoRows):
 				m.lost(role, token, m.whyLost(role, token), cancel)
 				return
 			default:
@@ -270,6 +259,16 @@ func (m *Manager) startHeartbeat(role Role, token int64, dbNowAtAcquire time.Tim
 		}
 	}()
 	return h
+}
+
+// renew extends the lease and reports whether this tick still holds it.
+func (m *Manager) renew(ctx context.Context, role Role, token int64) (bool, error) {
+	res, err := m.db.ExecContext(ctx, sqlRenew, string(role), token, LeaseTTL.Seconds())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (m *Manager) whyLost(role Role, token int64) string {
@@ -296,22 +295,5 @@ func (m *Manager) lost(role Role, token int64, reason string, cancel context.Can
 	cancel(ErrLeaseLost)
 	if m.onLost != nil {
 		m.onLost(role, reason)
-	}
-}
-
-// observeDrift compares how far the database clock moved with how far the
-// monotonic clock moved over the same span between acks: a duration against
-// a duration. It warns once if they differ by more than StatementTimeout.
-// The app host's clock does not affect correctness, but a skewed database
-// clock across a failover is worth a line in the log.
-func (m *Manager) observeDrift(role Role, dbDelta, monoDelta time.Duration) {
-	diff := dbDelta - monoDelta
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff > StatementTimeout {
-		m.driftOnce.Do(func() {
-			slog.Warn("leader: database clock advanced differently from the process clock between heartbeats", "role", role, "db_delta", dbDelta, "process_delta", monoDelta)
-		})
 	}
 }

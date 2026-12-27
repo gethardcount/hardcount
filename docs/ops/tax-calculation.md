@@ -59,7 +59,7 @@ This happens with Stripe Tax. The request is refused and nothing changes: a top-
 |---|---|---|
 | `422` `tax_customer_data_invalid` | The customer's address or tax ID is missing or invalid | Fix the customer's billing profile |
 | `422` `tax_jurisdiction_unsupported` | Stripe Tax can't calculate tax for this customer's region | Add a tax registration for that region in Stripe |
-| `503` `tax_provider_outage` | Stripe Tax couldn't be reached | Check [status.stripe.com](https://status.stripe.com) and wait until it is back |
+| `503` `tax_provider_outage` | Stripe Tax couldn't be reached, or answered with a server error | Check [status.stripe.com](https://status.stripe.com) and wait until it is back |
 | `503` `tax_provider_auth` | Stripe rejected the API key | Update the Stripe keys under **Settings → Payments** |
 | `503` `tax_provider_not_configured` | Stripe isn't connected in this mode | Connect Stripe for this mode (test or live), or choose another tax provider under **Settings → Tax**, which changes both live and test |
 | `503` `tax_unknown` | The calculation failed for another reason, which the message gives | Try once more. If it keeps failing, check the server log |
