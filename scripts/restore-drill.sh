@@ -251,9 +251,8 @@ else
   RESULT=FAIL
 fi
 
-# Strip query params from URL for the log line — we don't want credentials.
-SOURCE_LABEL="${SOURCE_DATABASE_URL%%\?*}"
-SOURCE_LABEL="${SOURCE_LABEL##*@}"   # trim user:pass@
+# The log line names the host, port and database psql connected to.
+SOURCE_LABEL=$(psql "$SOURCE_DATABASE_URL" -X -tA -c "\echo :HOST':':PORT'/':DBNAME" 2>/dev/null) || SOURCE_LABEL=unknown
 {
   echo "$(date -u +"%Y-%m-%dT%H:%M:%SZ") $RESULT backup=${BACKUP_DURATION}s restore=${RESTORE_DURATION}s total=${TOTAL_DURATION}s source=$SOURCE_LABEL"
 } >> "$DRILL_LOG" 2>/dev/null || true

@@ -485,7 +485,8 @@ func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err 
 	if appURL != "" {
 		u, perr := neturl.Parse(appURL)
 		if perr != nil || u.User == nil {
-			return "", "", fmt.Errorf("APP_DATABASE_URL is not a parseable connection URL with credentials: %v", perr)
+			// The error names the setting only: the URL holds the password.
+			return "", "", errors.New("APP_DATABASE_URL must be a URL with a user name and password: postgres://USER:PASSWORD@HOST:5432/NAME, with special characters in them percent-encoded, such as ? as %3F and # as %23. On Docker Compose, set a new password instead: see deploy/compose/README.md")
 		}
 		username := u.User.Username()
 		password, _ := u.User.Password()
