@@ -13,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
-
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
@@ -106,7 +103,7 @@ func TestOutbox_Enqueue_TxAtomicity(t *testing.T) {
 // row transitions to 'dispatched', attempts=1, dispatched_at populated.
 func TestOutbox_ProcessBatch_Success(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Success")
@@ -147,7 +144,7 @@ func TestOutbox_ProcessBatch_Success(t *testing.T) {
 // MUST NOT re-claim the row.
 func TestOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Retry")
@@ -200,7 +197,7 @@ func TestOutbox_ProcessBatch_RetryBackoff(t *testing.T) {
 // attempt keeps its error and its place on the backoff ramp.
 func TestOutbox_ProcessBatch_MarkSurvivesTheBatchsEnd(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Batch End")
 	store := webhook.NewOutboxStore(db)
 	id, err := store.EnqueueCommitted(ctx, tenantID, "test.batch_end", nil)
@@ -239,7 +236,7 @@ func TestOutbox_ProcessBatch_PanicIsRetried(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Panic")
@@ -276,7 +273,7 @@ func TestOutbox_ProcessBatch_PanicIsRetried(t *testing.T) {
 // exactly what the dead-letter-queue contract promises.
 func TestOutbox_ProcessBatch_DLQ(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery), 30*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 30*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox DLQ")
@@ -329,6 +326,61 @@ func TestOutbox_ProcessBatch_DLQ(t *testing.T) {
 	}
 }
 
+// TestOutbox_ProcessBatch_StopsWhenTheTickEnds: the tick is told to stop
+// during the first of two rows, both on their last try. The other row is not
+// handed over and stays pending with no error, so a later claim sends it.
+//
+// Mutation-verify: delete the loop's ctx.Err() check. The other row is then
+// handed over on the ended ctx and marked failed without being sent.
+func TestOutbox_ProcessBatch_StopsWhenTheTickEnds(t *testing.T) {
+	db := testutil.SetupTestDB(t)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
+	defer cancel()
+	tenantID := testutil.CreateTestTenant(t, db, "Outbox Tick End")
+	store := webhook.NewOutboxStore(db)
+
+	ids := make([]string, 2)
+	for i := range ids {
+		var err error
+		if ids[i], err = store.EnqueueCommitted(ctx, tenantID, "invoice.paid", nil); err != nil {
+			t.Fatalf("enqueue: %v", err)
+		}
+	}
+	// Raw SQL: production reaches a row's last try only through 14 failed
+	// ones, about two days of waiting.
+	if _, err := testutil.AdminPool(t).ExecContext(ctx,
+		`UPDATE webhook_outbox SET attempts = $2 WHERE tenant_id = $1`, tenantID, webhook.MaxOutboxAttempts-1); err != nil {
+		t.Fatalf("set attempts: %v", err)
+	}
+
+	tick, end := context.WithCancel(ctx)
+	defer end()
+	var handed []string
+	if _, err := store.ProcessBatch(tick, 5, func(rowCtx context.Context, row webhook.OutboxRow) error {
+		handed = append(handed, row.ID)
+		if len(handed) == 1 {
+			end()
+			return nil
+		}
+		return rowCtx.Err()
+	}); err != nil {
+		t.Fatalf("process batch: %v", err)
+	}
+
+	if len(handed) != 1 {
+		t.Errorf("rows handed over: %d, want 1", len(handed))
+	}
+	left := ids[0]
+	if handed[0] == left {
+		left = ids[1]
+	}
+	status, _, _ := readOutbox(t, db, left)
+	lastErr, _ := readOutboxRetry(t, db, left)
+	if status != webhook.OutboxPending || lastErr != "" {
+		t.Errorf("the other row: status %q, last_error %q, want pending with no error", status, lastErr)
+	}
+}
+
 // TestOutbox_Counts verifies PendingCount and FailedCount match reality —
 // these feed operator dashboards, so accuracy is non-negotiable.
 func TestOutbox_Counts(t *testing.T) {
@@ -367,11 +419,9 @@ func TestOutbox_Counts(t *testing.T) {
 // posture named all three drainers as pinned by concurrent-claimer tests,
 // but only the email outbox and the webhook RETRY claim had one — this
 // drainer's claim was held by convention. Two dispatchers racing the same
-// due set must attempt each row exactly once: a dual-leader window (before
-// ADR-114, a failover released the session advisory lock while the old
-// leader's tick was still running; today the lease fence closes that window
-// at the claim, and this test still pins the row lease beneath it) would
-// otherwise mint the same webhook event twice under two different ids — a
+// due set must attempt each row exactly once: a process frozen past its
+// leader lease can claim beside its successor for a few seconds (ADR-114),
+// and would otherwise mint the same webhook event twice under two different ids — a
 // semantic duplicate consumers cannot dedupe.
 //
 // What this pins is the LEASE: the 50ms handler sleep keeps the winner's
@@ -387,7 +437,7 @@ func TestOutbox_Counts(t *testing.T) {
 // the sibling test's mutation, not this one's.
 func TestOutbox_ProcessBatch_ConcurrentClaimersDisjoint(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery), 20*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 20*time.Second)
 	defer cancel()
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Disjoint Claims")
@@ -444,7 +494,7 @@ func TestOutbox_ProcessBatch_ConcurrentClaimersDisjoint(t *testing.T) {
 // rows → same) — red either way.
 func TestOutbox_ProcessBatch_SkipsRowsLockedBySibling(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox Skip Locked")
 	store := webhook.NewOutboxStore(db)

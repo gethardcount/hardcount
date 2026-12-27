@@ -2,11 +2,11 @@ package email
 
 import (
 	"context"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/platform/leader"
 
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -55,7 +55,7 @@ func skewMakeDue(t *testing.T, db *postgres.DB, id string) {
 // permanent list — the row goes 'failed' on the first claim and this fails.
 func TestEmailOutbox_UnknownType_StaysPendingThenNewerHandlerDelivers(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Skew Pending")
 	store := NewOutboxStore(db)
 
@@ -95,7 +95,7 @@ func TestEmailOutbox_UnknownType_StaysPendingThenNewerHandlerDelivers(t *testing
 // ends in the dead-letter queue — at the attempt cap, not on first sight.
 func TestEmailOutbox_UnknownType_DLQAfterCap(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Skew DLQ")
 	store := NewOutboxStore(db)
 

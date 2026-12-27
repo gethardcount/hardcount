@@ -124,7 +124,7 @@ func (m *Manager) Lead(ctx context.Context, role Role, interval time.Duration, w
 		return false, err
 	}
 
-	workCtx, cancel := context.WithCancelCause(WithToken(ctx, role, token))
+	workCtx, cancel := context.WithCancelCause(ctx)
 	hb := m.startHeartbeat(role, token, cancel)
 
 	// The release always runs, on a panic too. The runner's recover wraps

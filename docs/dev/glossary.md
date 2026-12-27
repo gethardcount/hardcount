@@ -39,11 +39,6 @@ them to use Hardcount.
   It is renewed during the tick and released after it.
   It expires 10 seconds after the last renewal.
   [More](../adr/114-leader-leases-tick-scoped-fencing.md)
-- **fencing token**: A number for each job in `leader_leases`
-  (`holder_token`) that goes up every time a copy takes the lease. The
-  queries that claim due work check it with `leader_fence`, so a former
-  leader that stalled claims nothing.
-  [More](../adr/114-leader-leases-tick-scoped-fencing.md#fencing-boundary-the-five-claim-funnels)
 - **hardcount doctor**: A read-only command that scans a Hardcount database for
   states no correct code could produce, such as invoice totals that do not
   add up. It exits 1 when it finds a problem, or 2 if a check cannot run or

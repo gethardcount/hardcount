@@ -83,8 +83,8 @@ func newS1Rig(t *testing.T, name string) *s1Rig {
 
 func (r *s1Rig) at(t time.Time) context.Context { return clock.WithEffectiveNow(r.base, t) }
 
-// runClose is the operator path: POST /v1/billing/run's engine call, unfenced
-// (ADR-114 §97), synchronous, drains the tenant.
+// runClose is the operator path: POST /v1/billing/run's engine call,
+// synchronous, drains the tenant.
 func (r *s1Rig) runClose(t *testing.T) int {
 	t.Helper()
 	gen, failures := r.closer.engine.RunCycleForTenant(r.at(r.close), r.f.tenantID, 50)

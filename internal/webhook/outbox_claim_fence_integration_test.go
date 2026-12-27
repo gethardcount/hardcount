@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -43,7 +42,7 @@ func newClaimFence(t *testing.T, tenantName string) *claimFence {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
 	ctx, cancel := context.WithTimeout(
-		leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery),
+		postgres.WithLivemode(context.Background(), false),
 		60*time.Second)
 	t.Cleanup(cancel)
 	tenantID := testutil.CreateTestTenant(t, db, tenantName)

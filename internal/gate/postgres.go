@@ -8,7 +8,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/errs"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
@@ -158,17 +157,11 @@ func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, 
 // Warn records that the customer was warned (credit_low_warned_at) and runs
 // send in the same transaction, so the event is queued once even if the job
 // restarts or moves to another server. It does neither, and returns false,
-// when any of these fails:
+// when either fails:
 //   - The customer is not warned yet: otherwise one fall would be sent twice.
 //   - They have held credit in currency: otherwise a customer who never had
 //     any would be told it is low.
-//   - This process still leads the credit_warning job (leader_fence):
-//     otherwise a process that lost the job could act on an old figure.
 func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency string, send func(*sql.Tx) error) (bool, error) {
-	token, err := leader.Fence(ctx, leader.RoleCreditWarning)
-	if err != nil {
-		return false, err
-	}
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return false, err
@@ -178,9 +171,8 @@ func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency
 		UPDATE customers SET credit_low_warned_at = now()
 		WHERE tenant_id = $1 AND id = $2 AND credit_low_warned_at IS NULL
 		  AND EXISTS (SELECT 1 FROM customer_credit_ledger g
-		               WHERE g.tenant_id = $1 AND g.customer_id = $2 AND g.currency = $3 AND g.entry_type = 'grant')
-		  AND leader_fence($4, $5)`,
-		tenantID, customerID, currency, string(leader.RoleCreditWarning), token)
+		               WHERE g.tenant_id = $1 AND g.customer_id = $2 AND g.currency = $3 AND g.entry_type = 'grant')`,
+		tenantID, customerID, currency)
 	if err != nil {
 		return false, err
 	}
@@ -196,13 +188,8 @@ func (s *PostgresStore) Warn(ctx context.Context, tenantID, customerID, currency
 	return true, nil
 }
 
-// Rearm clears the customer's warning, so the next fall is sent. Like Warn,
-// it writes nothing once this process no longer leads the job.
+// Rearm clears the customer's warning, so the next fall is sent.
 func (s *PostgresStore) Rearm(ctx context.Context, tenantID, customerID string) error {
-	token, err := leader.Fence(ctx, leader.RoleCreditWarning)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return err
@@ -210,8 +197,8 @@ func (s *PostgresStore) Rearm(ctx context.Context, tenantID, customerID string) 
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE customers SET credit_low_warned_at = NULL
-		WHERE tenant_id = $1 AND id = $2 AND credit_low_warned_at IS NOT NULL AND leader_fence($3, $4)`,
-		tenantID, customerID, string(leader.RoleCreditWarning), token); err != nil {
+		WHERE tenant_id = $1 AND id = $2 AND credit_low_warned_at IS NOT NULL`,
+		tenantID, customerID); err != nil {
 		return err
 	}
 	return tx.Commit()

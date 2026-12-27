@@ -1344,9 +1344,9 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 
 // StartRetryWorker runs the webhook_delivery role: a leader-gated loop
 // (ADR-114) that retries pending deliveries on the given interval. Blocks
-// until ctx is cancelled. The claim lease alone is a correct multi-replica
-// guard; the gate makes its sizing non-critical and the fence in
-// ListPendingDeliveries makes a superseded leader's claim return nothing.
+// until ctx is cancelled. Two processes that run it at once never hold
+// one delivery together: each delivery has its own claim
+// (ListPendingDeliveries).
 func (s *Service) StartRetryWorker(ctx context.Context, interval time.Duration, gate leader.Gate) {
 	slog.Info("webhook retry worker started", "interval", interval.String())
 	scheduler.Run(ctx, leader.RoleWebhookDelivery, interval, gate, func(ctx context.Context) {

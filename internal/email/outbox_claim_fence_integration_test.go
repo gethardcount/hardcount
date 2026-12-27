@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/email"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -43,7 +41,7 @@ func newEmailClaimFence(t *testing.T, tenantName string) *emailClaimFence {
 	db := testutil.SetupTestDB(t)
 	admin := testutil.AdminPool(t)
 	ctx, cancel := context.WithTimeout(
-		leadertest.Token(t, admin, postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox),
+		postgres.WithLivemode(context.Background(), false),
 		60*time.Second)
 	t.Cleanup(cancel)
 	return &emailClaimFence{

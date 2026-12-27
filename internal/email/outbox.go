@@ -16,7 +16,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
@@ -341,6 +340,14 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 
 	attempted := 0
 	for _, row := range batch {
+		// Stop when the tick is told to stop (a shutdown, a pause, a lost
+		// lease). Each remaining row's send would fail at once on the ended
+		// ctx, and a row on its last try would be marked failed without
+		// being sent. A row left here stays pending and is claimed again
+		// when its lease ends; the claim has already counted this try.
+		if ctx.Err() != nil {
+			break
+		}
 		// Budget gate: don't start a row into a nearly-dead batch ctx —
 		// a send cancelled mid-DATA can be a delivered-but-errored
 		// duplicate. Marks are DETACHED, so no outcome is ever lost;
@@ -366,11 +373,6 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 // FOR UPDATE SKIP LOCKED and, in the same statement, bumps attempts and
 // leases them via next_attempt_at.
 func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, error) {
-	// Leader-only funnel (ADR-114): see subscription.GetDueBilling.
-	token, err := leader.Fence(ctx, leader.RoleEmailOutbox)
-	if err != nil {
-		return nil, err
-	}
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return nil, fmt.Errorf("email outbox: begin claim tx: %w", err)
@@ -384,14 +386,13 @@ func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, e
 		WHERE id IN (
 			SELECT id FROM email_outbox
 			WHERE status = 'pending' AND next_attempt_at <= now()
-			  AND leader_fence($3, $4)
 			ORDER BY next_attempt_at
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING id, tenant_id, livemode, email_type, payload, status, attempts,
 		          next_attempt_at, COALESCE(last_error,''), created_at, dispatched_at
-	`, int(ClaimLease(limit).Seconds()), limit, string(leader.RoleEmailOutbox), token)
+	`, int(ClaimLease(limit).Seconds()), limit)
 	if err != nil {
 		return nil, fmt.Errorf("email outbox: claim: %w", err)
 	}

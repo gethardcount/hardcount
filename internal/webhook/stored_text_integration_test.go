@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 	"github.com/gethardcount/hardcount/internal/webhook"
@@ -52,7 +50,7 @@ type storedDelivery struct {
 func sendOneEvent(t *testing.T, name string, client webhook.HTTPClient) (context.Context, *postgres.DB, string, *webhook.Service) {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookDelivery), 30*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 30*time.Second)
 	t.Cleanup(cancel)
 	tenantID := testutil.CreateTestTenant(t, db, name)
 	svc := webhook.NewTestService(webhook.NewPostgresStore(db), client)
@@ -185,7 +183,7 @@ func TestDelivery_FailedAttemptWithLongError_IsRecorded(t *testing.T) {
 // the row waited out its claim lease, more than a minute.
 func TestOutbox_HandlerErrorCutInsideACharacter_SchedulesTheRetry(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx, cancel := context.WithTimeout(leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox), 15*time.Second)
+	ctx, cancel := context.WithTimeout(postgres.WithLivemode(context.Background(), false), 15*time.Second)
 	defer cancel()
 	tenantID := testutil.CreateTestTenant(t, db, "Outbox long error")
 	store := webhook.NewOutboxStore(db)

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -66,7 +65,7 @@ func TestP5_WebhookOutboxLeaseInvariant(t *testing.T) {
 // goroutine before the birth lease expires.
 func TestP5_EventAndDeliveriesOneTx_BornLeased(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Born Leased")
 	store := NewPostgresStore(db)
 	ep := seedEndpoint(t, db, ctx, tenantID)
@@ -162,7 +161,7 @@ func TestP5_UpdateDeliveryCAS_StaleMarkDropped(t *testing.T) {
 // window did exactly that, with a fresh undedupable event id).
 func TestP5_HandlerOwnsOutboxMark(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleWebhookOutbox, leader.RoleWebhookDelivery)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Handler Owns Mark")
 	store := NewPostgresStore(db)
 	outbox := NewOutboxStore(db)

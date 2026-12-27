@@ -6,9 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
-
 	"github.com/gethardcount/hardcount/internal/billing"
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -40,7 +37,7 @@ import (
 // Run with -race to also catch any data race in the engine under concurrency.
 func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	db := testutil.SetupTestDB(t) // skips on -short
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	customerStore := customer.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)
@@ -126,19 +123,13 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 // sub+period must still produce exactly one invoice. Since ADR-115 the guard is
 // the period CAS at the head of the closer tx, not the invoice index: the loser
 // observes subscription.ErrPeriodMoved and writes nothing — it never reaches
-// the index. The scheduler legs carry a live billing lease (their fetch is
-// fenced, ADR-114); the manual legs are unfenced on purpose.
-//
-// Repaired 2026-08-30: the ctx carried no lease token, so both RunCycle legs
-// failed their fetch with leader.ErrNoToken and the error was discarded — the
-// test raced two manual runs only. The scheduler errors are asserted empty now,
-// and a hooked subtest pins the loser's exit deterministically.
+// the index. A hooked subtest pins the loser's exit deterministically.
 //
 // Mutation-verify: WHERE id-only CAS → the loser passes the CAS and hits the
 // cycle index instead: alreadyExists > 0 and moved == 0.
 func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	subStore := subscription.NewPostgresStore(db)
 	invoiceStore := invoice.NewPostgresStore(db)

@@ -13,8 +13,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/tenantstripe"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -554,7 +552,7 @@ func TestE2E_WebhookPayloads_CreditBalance(t *testing.T) {
 		"customer_id": customerID, "currency": "USD", "amount_cents": -100, "description": "a cent or so",
 	}).want(t, 201, "deduct")
 	events.next("deduct")
-	srv.CreditWarner.Run(leadertest.Token(t, testutil.AdminPool(t), testutil.AtRealTime(), leader.RoleCreditWarning))
+	srv.CreditWarner.Run(testutil.AtRealTime())
 	got = events.next("usage below the threshold", domain.EventCreditBalanceLow)
 	low := got[domain.EventCreditBalanceLow]
 	checkEventResource(t, "credit.balance_low", low, balance("USD"))

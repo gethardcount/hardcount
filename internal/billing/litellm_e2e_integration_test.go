@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 
 	"github.com/gethardcount/hardcount/internal/auth"
@@ -50,7 +48,7 @@ import (
 func TestLiteLLM_WedgeE2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	// livemode=false test partition; tenant bound below for the handler path.
-	baseCtx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	baseCtx := postgres.WithLivemode(context.Background(), false)
 
 	customerStore := customer.NewPostgresStore(db)
 	pricingStore := pricing.NewPostgresStore(db)

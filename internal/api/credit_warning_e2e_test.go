@@ -8,8 +8,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/clock"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -61,7 +59,7 @@ func TestE2E_CreditWarning(t *testing.T) {
 		})
 	}
 	admin := testutil.AdminPool(t)
-	lease := leadertest.Token(t, admin, testutil.AtRealTime(), leader.RoleCreditWarning)
+	ctx := testutil.AtRealTime()
 	lows := func(cust string) []outboxEvent {
 		t.Helper()
 		var out []outboxEvent
@@ -94,45 +92,32 @@ func TestE2E_CreditWarning(t *testing.T) {
 
 	grant(5000)
 	use("cw-card", 2000) // no credit: 2000 past zero, and never warned
-	srv.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
 	warnings("5000 left", 0)
 
 	use("cw-acme", 4200)
-	srv.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
 	warnings("800 left", 1)
 	use("cw-acme", 100)
-	srv.CreditWarner.Run(lease)
-	replica.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
+	replica.CreditWarner.Run(ctx)
 	warnings("700 left, on both servers", 1)
 
 	grant(200)
-	srv.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
 	warnings("a top-up to 900", 1)
 	if !warned() {
 		t.Error("a top-up short of the level re-armed the warning")
 	}
 	grant(2000)
-	srv.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
 	if warned() {
 		t.Error("a top-up to 2900 left the warning set")
 	}
 	use("cw-acme", 2000)
-	srv.CreditWarner.Run(lease)
+	srv.CreditWarner.Run(ctx)
 	warnings("900 left after the top-up", 2)
 
-	// Another holder takes the lease: the old one's runs write nothing.
-	grant(2000)
-	taken := leadertest.Token(t, admin, testutil.AtRealTime(), leader.RoleCreditWarning)
-	srv.CreditWarner.Run(lease)
-	if !warned() {
-		t.Error("a run on a lost lease re-armed the warning")
-	}
-	srv.CreditWarner.Run(taken)
-	use("cw-acme", 2000)
-	srv.CreditWarner.Run(lease)
-	warnings("a run on a lost lease", 2)
-	replica.CreditWarner.Run(taken)
-	warnings("the new holder's run", 3)
 	if n := len(lows(card)); n != 0 {
 		t.Errorf("%d warnings for a customer who never held credit", n)
 	}
@@ -147,7 +132,7 @@ func TestE2E_CreditWarning(t *testing.T) {
 		expires_at = CASE WHEN amount_cents = 1500 THEN now() - interval '1 minute' END WHERE customer_id = $1`, quiet); err != nil {
 		t.Fatal(err)
 	}
-	replica.CreditWarner.Run(taken)
+	replica.CreditWarner.Run(ctx)
 	if got := lows(quiet); len(got) != 1 || got[0].Data["reason"] != "expiry" {
 		t.Errorf("after an expiry: %v, want one warning with reason expiry", got)
 	}

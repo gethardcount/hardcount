@@ -7,8 +7,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/usage"
 
 	"github.com/gethardcount/hardcount/internal/customer"
@@ -35,7 +33,7 @@ import (
 // while real-now is inside that period.
 func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	customerStore := customer.NewPostgresStore(db)
 	subStore := subscription.NewPostgresStore(db)

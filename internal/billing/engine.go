@@ -219,8 +219,7 @@ type InvoiceCharger interface {
 type SubscriptionReader interface {
 	// GetDueBilling returns up to limit due active subscriptions of every
 	// tenant in ctx's livemode, for the scheduled run (the scheduler calls it
-	// once per livemode). Only the billing leader's tick can call it: it
-	// needs the billing leader's lease (leader.Fence). exclude is the ids the
+	// once per livemode). exclude is the ids the
 	// run (drainDue) already tried. dueBy is the run's start less the invoice
 	// grace (INVOICE_GRACE_PERIOD, ADR-120): a subscription is due once its
 	// period end is at or before dueBy. billSubscription checks the same

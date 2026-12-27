@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gethardcount/hardcount/internal/platform/leader"
 	"github.com/gethardcount/hardcount/internal/platform/listorder"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -384,8 +383,8 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 
 // GetDueBilling returns up to limit active subscriptions, across every
 // tenant in ctx's livemode, that are due by dueBy and not in exclude, oldest
-// period end first. Only the replica holding the billing lease
-// (leader.RoleBilling) may call it.
+// period end first. The billing job calls it (leader.RoleBilling). Two runs
+// that read the same subscription do not bill it twice: see queryDue.
 //
 // dueBy is the run's start less INVOICE_GRACE_PERIOD (ADR-120). A row is due
 // once its due instant (domain.SubscriptionDueInstantSQL, the period end) is
@@ -396,14 +395,6 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 // A subscription whose last attempt failed is due like any other.
 func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
 	live, err := postgres.Livemode(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// Take the billing leader's token (ADR-114). The query below proves it
-	// with leader_fence in its own snapshot, so a caller whose lease expired
-	// or passed to another holder reads no rows. Outside a leader's tick Fence
-	// returns an error; there is no unfenced fallback.
-	token, err := leader.Fence(ctx, leader.RoleBilling)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +410,7 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 	// first read, of the subscription itself, because a live transaction sees
 	// only live rows.
 	return queryDue(ctx, tx, dueBy, exclude, limit,
-		"AND s.livemode = $4 AND leader_fence($5, $6)", live, string(leader.RoleBilling), token)
+		"AND s.livemode = $4", live)
 }
 
 // queryDue is the query of both due scans: the active subscriptions tx can

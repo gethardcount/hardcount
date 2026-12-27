@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/testutil"
@@ -24,7 +22,7 @@ import (
 func TestDueScans_ExcludeAppliesBeforeLimit(t *testing.T) {
 	db := testutil.SetupTestDB(t)
 	store := subscription.NewPostgresStore(db)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleBilling)
+	ctx := postgres.WithLivemode(context.Background(), false)
 
 	const tenantID = "hc_ten_dueexcl"
 	wallNow := time.Now().UTC().Truncate(time.Microsecond)

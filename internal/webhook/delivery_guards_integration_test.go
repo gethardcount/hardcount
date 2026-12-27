@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -41,7 +39,7 @@ func newGuardFixture(t *testing.T, tenantName string) guardFixture {
 	t.Helper()
 	db := testutil.SetupTestDB(t)
 	tick, cancel := context.WithTimeout(
-		leadertest.Token(t, testutil.AdminPool(t), context.Background(), leader.RoleWebhookDelivery),
+		context.Background(),
 		60*time.Second)
 	t.Cleanup(cancel)
 	ctx := postgres.WithLivemode(tick, false)

@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 	"github.com/gethardcount/hardcount/internal/testutil"
 )
@@ -21,9 +19,7 @@ import (
 // outlives its born-lease and the retry worker claims the row underneath it.
 func TestUpdateDelivery_AttemptCountCAS(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	admin := testutil.AdminPool(t)
-	base := postgres.WithLivemode(context.Background(), false)
-	ctx := leadertest.Token(t, admin, base, leader.RoleWebhookDelivery)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "Attempt CAS")
 	store := NewPostgresStore(db)
 

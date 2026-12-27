@@ -189,7 +189,7 @@ Each role is one row in the `leader_leases` table.
   the next one. There is no standing leader, so there is nothing to fail
   over.
 
-Three things keep a tick from running twice:
+Three things keep work from being done twice:
 
 - **A dead holder cannot keep the row.** With no renew for 10 s, the lease
   expires on the database clock, and any replica takes it on its next poll
@@ -198,12 +198,12 @@ Three things keep a tick from running twice:
 - **A holder that cannot renew stops itself** after 6 s without an
   acknowledged renew. That is inside the 10 s, so it is gone before another
   replica can start.
-- **Every claim statement re-checks the tick's token.** The row carries a
-  number that goes up on every acquire (the fence token). A tick's claims
-  (due subscriptions, outbox rows, pending deliveries)
-  check it with `leader_fence(role, token)`, so a tick that outlived its
-  lease claims nothing. Work already claimed is protected by a
-  compare-and-swap update when it is written.
+- **Each piece of work has its own claim.** A process that froze past its
+  lease can go on after it wakes, until its next renew, beside the replica
+  that took over. Only one of the two can hold an email, a webhook or a
+  delivery, and a billing period closes once. As on any crash, one that was
+  sent but not yet marked as sent goes out again. One low-credit fall can
+  also send two `credit.balance_low` events.
 
 ## Pause a role on purpose
 
@@ -214,6 +214,8 @@ SELECT leader_unpause('email_outbox');
 
 While a role is paused, no replica takes it. Work queues up and resumes on
 unpause: an outbox drains, and a billing cycle catches up on its next tick.
+A tick that is running when you pause stops at its next renew: within about
+3 s, or about 10 s when the database is slow. A batch it has already claimed can still be sent.
 A pause survives restarts, because it is a row, not a process. So
 **unpause is part of the change**, and `hardcount_leader_paused` is the
 reminder.
@@ -225,8 +227,9 @@ table:
 - Deleting a row does no harm. The next poll's acquire recreates it with a
   fresh token, seeded from the clock so it lands above any token ever
   issued.
-- The fence token and the pause state are stored in that row. A token set
-  by hand can make a running tick's claims return nothing, with no error.
+- That row holds the pause state and the tick's token, a number that goes
+  up each time the lease is taken. A token set
+  by hand stops the running tick at its next renew.
 
 ## Metrics for the roles
 
@@ -248,8 +251,8 @@ table:
 | `released` | A renew found the row already released |
 | `panicked` | The tick's work panicked. In billing only that step or row stopped, and the rest of the tick ran. See below |
 
-For `heartbeat_timeout`, `takeover` and `released`, correctness held (the
-fence token and the row compare-and-swap). Find out why the leader lost
+For `heartbeat_timeout`, `takeover` and `released`, nothing is
+billed or claimed twice (see [How the jobs share work](#how-the-jobs-share-work)). Find out why the leader lost
 its lease: a frozen process, a database stall, or a connection pooler
 problem.
 

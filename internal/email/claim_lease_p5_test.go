@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/gethardcount/hardcount/internal/platform/leader"
-	"github.com/gethardcount/hardcount/internal/platform/leader/leadertest"
 	"net"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gethardcount/hardcount/internal/platform/leader"
 
 	"github.com/gethardcount/hardcount/internal/email"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -43,7 +43,7 @@ func TestP5_LeaseInvariantChain(t *testing.T) {
 // dispatched assertion fails.
 func TestP5_MarkSurvivesBatchCtxDeath(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Mark Detach")
 	store := email.NewOutboxStore(db)
 
@@ -79,7 +79,7 @@ func TestP5_MarkSurvivesBatchCtxDeath(t *testing.T) {
 // wastes 15 cycles.
 func TestP5_PermanentErrorsDLQImmediately(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Permanent DLQ")
 	store := email.NewOutboxStore(db)
 
@@ -104,7 +104,7 @@ func TestP5_PermanentErrorsDLQImmediately(t *testing.T) {
 // waits for its retry, like any other error.
 func TestP5_PanicRowDoesNotStrandBatch(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Panic Poison")
 	store := email.NewOutboxStore(db)
 
@@ -143,7 +143,7 @@ func TestP5_PanicRowDoesNotStrandBatch(t *testing.T) {
 // LOCKED + leased).
 func TestP5_ConcurrentClaimersDisjoint(t *testing.T) {
 	db := testutil.SetupTestDB(t)
-	ctx := leadertest.Token(t, testutil.AdminPool(t), postgres.WithLivemode(context.Background(), false), leader.RoleEmailOutbox)
+	ctx := postgres.WithLivemode(context.Background(), false)
 	tenantID := testutil.CreateTestTenant(t, db, "P5 Disjoint Claims")
 	store := email.NewOutboxStore(db)
 
