@@ -651,7 +651,7 @@ the backup.
 
 Hardcount no longer holds a LiteLLM call whose customer or meter does not
 exist. It refuses the call, and you send it again once the customer exists
-([what to do](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+([what to do](integrations/litellm-reference.md#usage-for-a-customer-hardcount-does-not-know-yet)).
 Migration 00322 deletes the usage still held.
 
 Before you upgrade, open the **Usage** page in each mode. For each customer it

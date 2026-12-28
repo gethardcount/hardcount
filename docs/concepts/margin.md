@@ -19,7 +19,7 @@ million tokens. Provider costs are always in USD.
 
 Hardcount records the cost on each usage event when it arrives. A call
 from LiteLLM brings LiteLLM's cost, and Hardcount uses it
-([details](../integrations/litellm.md#things-to-know)). For other usage,
+([details](../integrations/litellm-reference.md#things-to-know)). For other usage,
 the cost is its quantity times the matching provider cost. A cost you save or change later
 applies only to events that arrive after it. So save your costs before the
 usage arrives.

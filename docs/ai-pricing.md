@@ -94,7 +94,7 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
     as `cache_write_30m` and `cache_write_12h`. LiteLLM reports them on a
     `/v1/responses` call. On a `/v1/chat/completions` call it gives no split
     by lifetime: those writes bill as `input`, at 1x
-    ([how](integrations/litellm.md#what-lands-in-hardcount)).
+    ([how](integrations/litellm-reference.md#what-lands-in-hardcount)).
   - **Fast mode and regional processing** cost more than the standard
     rate: regional processing adds 10% for models released on or after
     March 5, 2026. The list bills both at the standard rate.
@@ -276,6 +276,16 @@ takes the plan's currency.
    `&offset=100` to look further ([Lists](api-surface.md#lists)).
 
    **You see:** the two IDs, such as `hc_mtr_… hc_pln_…`.
+
+   No meter ID? A plan from a price list makes the `tokens` meter. With no such
+   plan, make the meter by hand, then run the first command again:
+
+   ```bash
+   curl -s -X POST "$HARDCOUNT/v1/meters" \
+     -H "Authorization: Bearer $HARDCOUNT_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"event_name":"tokens","name":"Tokens","unit":"tokens"}'
+   ```
 
 2. **Add the price.**
 
@@ -568,7 +578,7 @@ cost. To change it, set the model's price or a provider discount in
 LiteLLM. The costs you save in Hardcount are used for usage that arrives
 with no cost: events you send to the API yourself, and parts of some
 LiteLLM calls
-([which, and the LiteLLM settings](integrations/litellm.md#things-to-know)).
+([which, and the LiteLLM settings](integrations/litellm-reference.md#things-to-know)).
 
 1. **Save what your provider charges you per token.** Do this before the
    usage arrives. Hardcount records the cost on each event when it arrives, so
@@ -580,7 +590,7 @@ LiteLLM calls
    prices as your cost. Save a cost only where you pay something else.
    Usage through Bedrock, Google Cloud or Azure names another provider, so
    when it arrives with no cost, the list's costs do not cover it
-   ([why](integrations/litellm.md#things-to-know)).
+   ([why](integrations/litellm-reference.md#things-to-know)).
 
    `model` must be the name the usage carries exactly, either `model` or
    `model_raw`. A cost on `claude-opus-5` does not cover

@@ -35,7 +35,7 @@ can send them for you: see [LiteLLM integration](../integrations/litellm.md).
 A customer or meter that does not exist is refused with `422`, and nothing
 is stored. A LiteLLM proxy's batch still answers `200`, with the refused
 calls in `errors`
-([what to do](../integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+([what to do](../integrations/litellm-reference.md#usage-for-a-customer-hardcount-does-not-know-yet)).
 
 A `timestamp` may not be more than 5 minutes ahead of the current time.
 There is no limit into the past, but see [Late usage](#late-usage).

@@ -49,7 +49,7 @@ Each copy answers API requests. Background jobs are different: billing runs and 
 
 5. Set the load balancer's timeouts. Its read or idle timeout must be above 35 seconds, the server's write timeout. Then a slow request gets the server's own 504, not a dropped connection. The Compose stack's nginx uses 40s.
 
-6. Set the load balancer's request body limit. Allow bodies above 32 MB on `POST /v1/integrations/litellm/spend`, where LiteLLM sends its batches; 1 MB is enough on every other route. The Compose stack's nginx uses `client_max_body_size 33m` for that route. A lower limit turns full batches away with `413`, and LiteLLM does not send them again, so that usage is never billed ([LiteLLM size limit](../integrations/litellm.md#keep-each-send-under-the-size-limit)).
+6. Set the load balancer's request body limit. Allow bodies above 32 MB on `POST /v1/integrations/litellm/spend`, where LiteLLM sends its batches; 1 MB is enough on every other route. The Compose stack's nginx uses `client_max_body_size 33m` for that route. A lower limit turns full batches away with `413`, and LiteLLM does not send them again, so that usage is never billed ([LiteLLM size limit](../integrations/litellm-reference.md#keep-each-send-under-the-size-limit)).
 
 7. Keep the tokens in links out of the load balancer's access log. Some links carry a token that works like a password: whoever has a hosted invoice link can pay the invoice, and whoever has a password-reset link can set the password. If the load balancer logs URLs, redact the paths and the `token=` value that the Compose stack's [`nginx-log-redact.conf`](../../deploy/compose/nginx-log-redact.conf) lists, in the URL and in the Referer. The dashboard image sends its own security headers, so the load balancer adds none.
 

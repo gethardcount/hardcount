@@ -30,6 +30,7 @@ the [quick start](quick-start.md).
   [Connect Stripe](guides/connect-stripe.md) ·
   [Manage API keys](api-keys.md) · [Set up tax](ops/tax-calculation.md).
 - **API reference:** [API overview](api-surface.md) ·
+  [LiteLLM reference](integrations/litellm-reference.md) ·
   [Authentication and keys](api/authentication.md) ·
   [Errors](api/errors.md) · [Idempotency](api/idempotency.md) ·
   [Pagination](api/pagination.md) · [Versioning](versioning.md) ·
