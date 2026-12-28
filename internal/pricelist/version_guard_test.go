@@ -74,7 +74,7 @@ import (
 // bump: no rate changed.
 // ai_models 2.2.0 on 2026-12-28: prices for Claude Opus 5.6 and Sonnet 5.6.
 // Not 3.0.0: the two older lists had that version, and a plan made from one
-// keeps its version number, so it would read as up to date.
+// keeps its version number, so its page would name a version it does not have.
 var pinnedCatalog = map[string]string{
 	"ai_models@2.2.0": "3a0ced0d6c32307f6b1f5c4a6aa180a14b801447fdaa98c77b5e9899ef56eb39",
 }

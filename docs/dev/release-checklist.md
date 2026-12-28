@@ -109,7 +109,8 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
     ```
 
   Then run `go test ./internal/pricelist/ ./internal/integrations/litellm/`.
-- [ ] Open [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing) and compare its **Standard** prices with the `openai` block of `ai_models.yaml`: short and long context, cached input, both cache writes, `chat-latest`, Codex and the embeddings. The list leaves out the page's other specialized models on purpose. If a price moved or a model was added, change the block (and, for a new model, `modelFamilies` in `mapper.go`), bump the version, and add a CHANGELOG line as above. When you have checked it, change the page's date in the list's description.
+- [ ] Open [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing) and compare its **Standard** prices with the `openai` block of `ai_models.yaml`: short and long context, cached input, both cache writes, `chat-latest`, Codex and the embeddings. The list leaves out the page's other specialized models on purpose. If nothing changed, leave the file alone: any edit to it needs a new version. If a price moved, fix it in the block. If a model was added, add its prices, and its id to `modelFamilies` in `internal/integrations/litellm/mapper.go`; add it also to `promptTiers` there if it has long-context prices, and to `openaiWriteFee` if it has cache-write prices (without that, its cache writes bill as input). Then change the page's date in the list's description, bump the version, add a CHANGELOG line as above, and run the same tests.
+- [ ] If the list changed, copy its version and description to the two examples in `api/openapi.yaml`, and its version and models to `docs/ai-pricing.md`. No test compares them.
 
 ## The release commit
 
