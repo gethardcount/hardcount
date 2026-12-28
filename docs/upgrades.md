@@ -100,7 +100,46 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
-## Upgrade to the next release
+## Upgrade to v0.16.0
+
+v0.16.0 has eleven migrations, 00318 to 00328. One of them, 00326, can stop
+the upgrade: start with
+[Before you upgrade to v0.16.0](#before-you-upgrade-to-v0160). v0.15.0 does
+not run on the upgraded database, which has lost columns it reads. To go
+back, restore the backup ([Going back](#going-back)). There is nothing to add
+in Stripe.
+
+### Before you upgrade to v0.16.0
+
+On v0.15.0, in this order:
+
+1. **Check your settings** against [Settings that are gone](#settings-that-are-gone).
+   Set `HOSTED_INVOICE_BASE_URL` if you had only `CUSTOMER_PORTAL_URL`, and
+   `DATABASE_URL` if you had only `DB_HOST` and the others.
+2. **Run [00326's query](#migration-00326-usage-drafts-and-invoices-without-their-tax)**
+   and do its step for each row. Any row it still lists stops the upgrade.
+3. **Record each lost dispute that has no credit note**
+   ([query](#lost-disputes-on-a-top-up-with-no-credit-note)). After the
+   upgrade there is no button or route for it.
+4. **Release the LiteLLM usage still held,** on the **Usage** page in each
+   mode ([how](#held-litellm-usage-is-removed)). The upgrade deletes the rest.
+5. **List the invoices Stripe refused as below its minimum charge**
+   ([query](#invoices-stripe-refused-as-below-its-minimum-charge)), and keep
+   the list. The upgrade drops what marks them.
+6. **If your code calls the API,** read the sections below that say "Breaking",
+   or that name a route or field you use, and change it with the upgrade.
+7. **Stop every copy of v0.15.0,** even a single copy whose deploy starts the
+   new process before it stops the old one.
+8. **Take the backup** ([step 2](#before-you-upgrade)), then run 00326's query
+   once more.
+
+   **You see:** no rows. With every copy stopped first, nothing is recorded
+   after the backup, so a restore loses nothing.
+9. **Upgrade,** as [Upgrade on one VM](#upgrade-on-one-vm) or
+   [Upgrade two or more copies](#upgrade-two-or-more-copies) says.
+
+Right after it, press **Update prices** on each plan made from the AI price
+list ([why](#claude-opus-56-and-sonnet-56-press-update-prices)).
 
 ### Claude Opus 5.6 and Sonnet 5.6: press Update prices
 
@@ -161,10 +200,8 @@ memory, only the requests to sign-in, first setup and the public pages
 
 - **On the Compose stack,** first delete any `redis` lines from your own
   `docker-compose.override.yml`. Then, in step 4 of
-  [Upgrade on one VM](#upgrade-on-one-vm), run
-  `docker compose up -d --remove-orphans` instead of `docker compose up -d`.
-  It also removes the old Redis container, which held no billing data. The
-  flag removes every container of this Compose project that its files do not
+  [Upgrade on one VM](#upgrade-on-one-vm), `--remove-orphans` removes the old
+  Redis container, which held no billing data. The flag removes every container of this Compose project that its files do not
   name. If you run others under the same project name (by default the folder's
   name, `compose`), leave the flag out and remove only Redis with
   `docker rm -f`.
@@ -3597,16 +3634,16 @@ that keeps running fails on every subscription it reads: the migration drops
 
 These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
-release starts. This example moves to `v0.15.0`.
+release starts. This example moves to `v0.16.0`.
 
 1. Do the three steps in [Before you upgrade](#before-you-upgrade). If you
-   came from [Before you upgrade to this release](#before-you-upgrade-to-this-release),
+   came from [Before you upgrade to v0.16.0](#before-you-upgrade-to-v0160),
    which had you take the backup with every copy stopped, don't take it
    again.
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
-   HARDCOUNT_VERSION=v0.15.0
+   HARDCOUNT_VERSION=v0.16.0
    cd /opt/hardcount
    git fetch --tags
    git checkout "$HARDCOUNT_VERSION"
@@ -3638,11 +3675,14 @@ release starts. This example moves to `v0.15.0`.
 4. Start the new images.
 
    ```bash
-   docker compose up -d
+   docker compose up -d --remove-orphans
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** `hardcount v0.15.0`, and
+   `--remove-orphans` removes the Redis container v0.15.0 used
+   ([when to leave it out](#redis-is-gone-and-so-are-the-limits-on-api-calls)).
+
+   **You see:** `hardcount v0.16.0`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
    again.
 
@@ -3743,8 +3783,8 @@ On one VM:
    ```
 
    **You see:** `All critical tables present.`, a "Restore Summary" block
-   whose `Migration:` line is the backup's newest migration, such as `307`
-   for v0.14.0, and
+   whose `Migration:` line is the backup's newest migration, such as `317`
+   for v0.15.0, and
    `Restore complete.` The limited database user keeps its access. The backup
    carries its access rights, including the rights to tables that a later
    upgrade creates.
@@ -3753,10 +3793,10 @@ On one VM:
    the release. The restore marked the database as restored and paused
    billing, so the old release will not start until the catch-up has run.
    - Put back the old release's files and images, and see its plan. This
-     example goes back to `v0.14.0`.
+     example goes back to `v0.15.0`.
 
      ```bash
-     HARDCOUNT_VERSION=v0.14.0
+     HARDCOUNT_VERSION=v0.15.0
      cd /opt/hardcount
      git checkout "$HARDCOUNT_VERSION"
      cd deploy/compose
@@ -3798,7 +3838,7 @@ On one VM:
      docker compose exec hardcount-api /usr/local/bin/hardcount version
      ```
 
-     **You see:** `hardcount v0.14.0`, and
+     **You see:** `hardcount v0.15.0`, and
      `curl -fsS http://localhost:8080/health/ready` answers
      `"status":"ok"`.
 

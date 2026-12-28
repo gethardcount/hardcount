@@ -7,26 +7,11 @@ first. Every shipped change, with its date, is in the
 
 ## Now
 
-Making the billing path simpler to read and harder to get wrong, one part at
-a time. A part is finished when each thing is done one way, nothing falls
-back silently, and what nobody uses is gone.
-
-- **Done:** API keys, the path a request travels, and time: each piece of
-  work uses one instant. Subscriptions: a customer has one plan, which bills
-  only its usage at the end of each calendar month. Invoices and payments:
-  a usage invoice is paid from credit only, and the tax is on the credit
-  purchase.
-- **Removed on the way,** because only a general subscription product needs
-  them. In subscriptions: trials, pausing collection, seat counts, item
-  changes in the middle of a period, spend thresholds, base fees, yearly
-  plans, scheduled plan changes and cancels. In prices: customer price
-  overrides, graduated and package prices. In invoices and payments:
-  automatic payment retries, writing off an invoice, and hand-made credit
-  notes.
-- **After that:** signing in.
-
-The first items under [Next](#next) are built beside this work, one at a
-time.
+No large feature is being built. The work of making the billing path simpler
+is finished with v0.16.0: the [CHANGELOG](../CHANGELOG.md) names what was
+removed. Until someone runs Hardcount, the work is bugs, those that affect
+money first, and security updates. What comes next depends on what the first
+people who use it need: [tell us](https://github.com/gethardcount/hardcount/discussions).
 
 ## Next
 
@@ -37,7 +22,7 @@ finding: if you bill another way and something here is in your way,
 [say so](https://github.com/gethardcount/hardcount/issues). Nothing below
 works only with LiteLLM. The usage API stays the contract.
 
-In this order:
+In this order, unless the first users need something else:
 
 1. **Usage on the customer's credit page.** Today the page shows the credit
    left and, once you turn it on, **Buy credit**. The period's usage is in
@@ -126,7 +111,16 @@ Each item waits until someone using Hardcount needs it:
 
 ## Shipped recently
 
-Some of these were removed later: [Now](#now) lists what.
+Some of these were removed later: the [CHANGELOG](../CHANGELOG.md) says when.
+
+December 2026, v0.16.0:
+
+- **Hardcount runs on Postgres alone.** Redis is gone, with the limits on API calls and many settings ([upgrade notes](upgrades.md#upgrade-to-v0160)).
+- **Finalize works the tax out and issues the invoice in one step,** or changes nothing and says why.
+- **A subscription that could not be billed is tried again on every run,** until its cause is fixed.
+- **A person is added to the team, or given a new password, with one command** and no email ([how](ops/email-setup.md#add-a-person-to-the-team)).
+- **The money rules are checked by `hardcount doctor`,** which the release image has.
+- **Claude Opus 5.6 and Sonnet 5.6 are in the AI price list** ([how to update a plan](ai-pricing.md#update-a-plan-from-the-list)).
 
 December 2026, v0.15.0:
 
