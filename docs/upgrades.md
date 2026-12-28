@@ -3707,7 +3707,7 @@ release starts. This example moves to `v0.16.1`.
 
    ```bash
    docker compose pull
-   docker compose run --rm hardcount-api migrate status
+   docker compose run --rm -T hardcount-api migrate status </dev/null
    ```
 
    **You see:** a few `Container … Running` lines, then the plan. It lists
@@ -3789,19 +3789,24 @@ cd /opt/hardcount
 git checkout "$HARDCOUNT_VERSION"
 cd deploy/compose
 sed -i.bak "s|^HARDCOUNT_IMAGE=.*|HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:${HARDCOUNT_VERSION}|; s|^HARDCOUNT_DASHBOARD_IMAGE=.*|HARDCOUNT_DASHBOARD_IMAGE=ghcr.io/gethardcount/hardcount-dashboard:${HARDCOUNT_VERSION}|" .env && rm .env.bak
-docker compose run --rm hardcount-api migrate status
+docker compose run --rm -T hardcount-api migrate status </dev/null \
+  | grep "up to date, nothing to apply" \
+  && docker compose up -d \
+  && docker compose exec hardcount-api /usr/local/bin/hardcount version
 ```
 
-**You see:** `state:        up to date, nothing to apply`. Any other state means
-a migration ran: do not start the old version, and go back as below. Then start
-it:
+**You see:** `state:        up to date, nothing to apply`, then
+`hardcount v0.16.0`.
 
-```bash
-docker compose up -d
-docker compose exec hardcount-api /usr/local/bin/hardcount version
-```
+The old version starts only after the first of these lines. If that line is
+missing, the old version was not started. Run
+`docker compose run --rm hardcount-api migrate status` to see why. If its state
+is `ahead`, a migration ran: go back as below.
 
-**You see:** `hardcount v0.16.0`.
+If the version is not `v0.16.0`, your terminal still holds the newer release's
+`HARDCOUNT_IMAGE`: open a new terminal and run the block again. If git refuses
+with `Your local changes … would be overwritten`, set your edits aside as step 2
+of [Upgrade on one VM](#upgrade-on-one-vm) says, and run the block again.
 
 ### When one of them had a migration
 

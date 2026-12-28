@@ -96,8 +96,8 @@ docker compose exec postgres psql -U hardcount_app -d hardcount -tAc "SHOW idle_
 **You see:** `30s`. A Compose volume created before the stack set it shows `0`. Postgres runs its setup script only on an empty volume, so set it yourself, then restart Hardcount:
 
 ```bash
-docker compose exec postgres psql -U hardcount -d hardcount \
-  -c "ALTER ROLE hardcount_app SET idle_in_transaction_session_timeout = '30s'"
+docker compose exec -T postgres psql -U hardcount -d hardcount \
+  -c "ALTER ROLE hardcount_app SET idle_in_transaction_session_timeout = '30s'" </dev/null
 docker compose restart hardcount-api
 ```
 

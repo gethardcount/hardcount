@@ -19,6 +19,11 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Commands on the upgrade and restore pages all run when you paste them together.** `docker compose` could take the lines pasted after it as its own input. The restore page's step then deleted the database and did not create it again.
+- **Going back without a restore starts the old version only if the database needs none** ([Going back](docs/upgrades.md#going-back)).
+
 ## [0.16.1] - 2026-12-28
 
 The dashboard no longer sends you to sign in when a session check fails, exports every credit note you filtered, and says when a new price leaves usage unbilled until the next period. Going back to an earlier release works when its steps are pasted into one terminal.
