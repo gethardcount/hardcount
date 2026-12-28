@@ -12,11 +12,20 @@ export const EFFECTIVE_LABELS: Record<PriceEffective, string> = {
   from_now: 'From now',
 }
 
+// Until the next period an added price bills nothing, so its usage can stay
+// unbilled: the hints for a price added and for an update, which can add
+// prices, say so.
+const NEXT_PERIOD_HINTS = {
+  add: 'Until then, events this price matches are billed as they are today: by another price of the plan that matches them, or not at all.',
+  price: "This period keeps today's prices.",
+  update: "This period keeps today's prices. Until then, usage that only a new price matches is not billed.",
+}
+
 // The hint under each choice: for a price added, a price changed, or an
 // update from a price list, which changes many. An added price has no old
 // rate: before it, its events went to another price of the plan, or to none.
 export function effectiveHint(what: 'add' | 'price' | 'update', e: PriceEffective): string {
-  if (e === 'next_period') return "This period keeps today's prices."
+  if (e === 'next_period') return NEXT_PERIOD_HINTS[what]
   switch (what) {
     case 'add':
       return 'Events this price matches pay it from the moment you save. Before that they are billed as they were: by another price of the plan that matched them, or not at all.'

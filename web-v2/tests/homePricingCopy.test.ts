@@ -38,6 +38,13 @@ test('removing a price says when it stops billing', () => {
   assert.doesNotMatch(priceRemoveSentence(true), /midnight|later today|still pays|unless they were/)
 })
 
+// Usage with no price today stays unbilled until an added price counts.
+test('adding prices from the next period says their usage can stay unbilled until then', () => {
+  assert.match(effectiveHint('add', 'next_period'), /^Until then, .* or not at all\.$/)
+  assert.match(effectiveHint('update', 'next_period'), /Until then, usage that only a new price matches is not billed\.$/)
+  assert.equal(effectiveHint('price', 'next_period'), "This period keeps today's prices.")
+})
+
 // An added price has no old rate. Before it, its events went to a broader
 // price, to none, or to a price waiting to be removed; the hint is true for all.
 test('adding a price from now promises no old rate', () => {
