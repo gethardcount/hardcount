@@ -217,9 +217,8 @@ export default function InvoicesPage() {
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  // Server-side streaming export: full tenant dataset (every column
-  // on Invoice including period boundaries + lifecycle timestamps),
-  // not just the currently-visible page.
+  // The server streams every invoice with every column. It takes none of the
+  // page's filters, so the button says "all".
   const handleExport = async () => {
     try {
       await downloadServerCSV('/v1/exports/invoices.csv', 'invoices.csv')
@@ -287,7 +286,7 @@ export default function InvoicesPage() {
           {total > 0 && (
             <Button variant="outline" size="sm" onClick={handleExport}>
               <Download size={16} className="mr-2" />
-              Export CSV
+              Export all as CSV
             </Button>
           )}
           <div className="flex flex-wrap gap-1 bg-muted rounded-lg p-1">
@@ -338,6 +337,7 @@ export default function InvoicesPage() {
             clearable
             className="min-w-0 w-full sm:w-56"
           />
+          <span className="w-full sm:w-auto text-sm text-muted-foreground">Created</span>
           <DatePicker
             value={dateFrom}
             onChange={(v) => setUrlState({ dateFrom: v, page: '1' })}

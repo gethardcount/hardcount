@@ -19,8 +19,17 @@ original text.
 
 ## [Unreleased]
 
+### Added
+
+- **API: a customer's outstanding balance says whether credit paid part of it.** `outstanding_balance.credit_applied` in `GET /v1/customers/{id}/overview` covers every invoice in the balance ([#1241](https://github.com/gethardcount/hardcount/issues/1241)).
+
 ### Fixed
 
+- **Prices from the next billing period: the dashboard says usage can stay unbilled until then.** **Add price** and **Update prices** now say so where you choose when the prices count.
+- **A failed session check no longer sends you to sign in.** The dashboard offers Retry, and asks you to sign in only when the session is gone ([#1440](https://github.com/gethardcount/hardcount/issues/1440)).
+- **The credit notes file holds every note that matches the page's filters and search.** It stopped at 100. The invoices and customers buttons now read **Export all as CSV**, as those files ignore the filters ([#1439](https://github.com/gethardcount/hardcount/issues/1439)).
+- **A webhook event no endpoint listened for reads as not sent,** not as queued. **Resend** is left out while you have no active endpoint ([#1541](https://github.com/gethardcount/hardcount/issues/1541)).
+- **Outstanding on the customer page opens the customer's open invoices only.** It listed paid and voided ones too ([#1437](https://github.com/gethardcount/hardcount/issues/1437)).
 - **Going back to an earlier release: the steps no longer start the newer one again.** Pasted into one terminal, they left `HARDCOUNT_IMAGE` set there, and Compose uses that before the changed `.env`. So the newer release upgraded the restored database a second time. The backup itself was never touched. The other pages that load `.env` for one command no longer leave its settings in your terminal either ([Going back](docs/upgrades.md#going-back)).
 
 ## [0.16.0] - 2026-12-28

@@ -17,6 +17,15 @@ export interface CreditNoteCsvInput {
 
 export const CREDIT_NOTE_CSV_HEADERS = ['Number', 'Customer', 'Invoice', 'Status', 'Refund', 'Refund status', 'Credit', 'Returned another way', 'Reason', 'Amount', 'Currency', 'Date']
 
+// creditNoteMatchesSearch: the search box finds a note by its number, its
+// reason, its customer's name or its invoice's number, in any letter case.
+export function creditNoteMatchesSearch(
+  n: Pick<CreditNoteCsvInput, 'credit_note_number' | 'reason'>, search: string, customerName?: string, invoiceNumber?: string,
+): boolean {
+  const q = search.toLowerCase()
+  return [n.credit_note_number, n.reason, customerName, invoiceNumber].some(s => s?.toLowerCase().includes(q))
+}
+
 const amount = (cents: number) => (cents / 100).toFixed(2)
 
 export function creditNoteCsvRow(n: CreditNoteCsvInput, customerName: string, invoiceNumber: string): string[] {

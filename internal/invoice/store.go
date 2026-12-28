@@ -142,6 +142,9 @@ type OutstandingBalance struct {
 	TotalCents  int64            `json:"total_cents"`
 	UnpaidCount int              `json:"unpaid_count"`
 	ByCurrency  []CurrencyAmount `json:"by_currency"`
+	// CreditApplied is true when customer credit paid part of any of these
+	// invoices, so their amounts due are below their totals.
+	CreditApplied bool `json:"credit_applied"`
 }
 
 // CurrencyAmount is an amount in one currency's minor units.

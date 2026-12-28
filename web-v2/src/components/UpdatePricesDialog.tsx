@@ -207,7 +207,7 @@ function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
 
         {p && !err && asksWhen(p) && (
           <EffectiveChoice name="update-prices-effective" value={effective} disabled={writing}
-            onChange={(v) => setInput(() => setEffective(v))} hint={(v) => effectiveHint('update', v)} />
+            onChange={(v) => setInput(() => setEffective(v))} hint={(v) => effectiveHint(p.prices.changes.some(c => c.kind === 'add') ? 'update_adds' : 'update', v)} />
         )}
         {clash && <ClashCallout what="update" planId={plan.id} priceId={clash} />}
 

@@ -105,21 +105,6 @@ export function invoiceCreditNote(inv: {
   return `${formatCents(applied, inv.currency)} credit applied · ${formatCents(inv.amount_due_cents, inv.currency)} due`
 }
 
-// outstandingIncludesCredit: does any invoice counted in Outstanding have
-// credit applied? Outstanding counts the same invoices the server does
-// (GetOutstandingBalance): unpaid (pending, failed, unknown) and not draft,
-// voided or uncollectible. A paid invoice that had credit says nothing about
-// what is owed now.
-const UNPAID = new Set(['pending', 'failed', 'unknown'])
-const NOT_OWED = new Set(['draft', 'voided', 'uncollectible'])
-export function outstandingIncludesCredit(invoices: readonly {
-  status: string
-  payment_status: string
-  credits_applied_cents?: number
-}[]): boolean {
-  return invoices.some(inv => UNPAID.has(inv.payment_status) && !NOT_OWED.has(inv.status) && (inv.credits_applied_cents ?? 0) > 0)
-}
-
 // ledgerEntryLabel names a ledger entry type in plain words. "usage" is the
 // ledger's word for credit applied to an invoice.
 export function ledgerEntryLabel(entryType: string): string {

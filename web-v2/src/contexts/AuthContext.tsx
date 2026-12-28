@@ -22,6 +22,9 @@ export interface UserContext {
 interface AuthState {
   user: UserContext | null
   loading: boolean
+  // The error of a session check that failed with anything but a 401. The
+  // operator may still be signed in, so a page offers Retry, not sign-in.
+  checkError: unknown
   // True after a session ended while the dashboard was open (not after a
   // deliberate sign-out). The sign-in page says so; cleared on sign-in.
   sessionEnded: boolean
@@ -69,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // router; the check is per page load, which is what the probe is too.
   const skipProbe = isCustomerTokenRoute(window.location.pathname)
   const [loading, setLoading] = useState(!skipProbe)
+  const [checkError, setCheckError] = useState<unknown>(null)
   const [sessionEnded, setSessionEnded] = useState(false)
 
   // The api client reports every 401; the watcher confirms with whoami and,
@@ -91,32 +95,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => installSessionEndWatcher(null)
   }, [])
 
+  // loading is true during the check, so Retry shows the spinner and cannot
+  // be pressed twice.
   const refresh = useCallback(async () => {
+    setLoading(true)
     try {
       const info = await authApi.whoami()
       const next = toUserContext(info)
       if (next) setSessionEnded(false)
       setUser(next)
+      setCheckError(null)
     } catch (err) {
-      // 401 means no session — the user will be sent to /login by
-      // ProtectedRoute. Anything else is logged but treated the same
-      // to avoid pinning the app on a transient error.
-      if (!(err instanceof ApiError) || err.status !== 401) {
-        console.error('whoami failed:', err)
-      }
+      // Only a 401 means there is no session: ProtectedRoute then sends the
+      // operator to sign in. After any other failure it offers Retry.
       setUser(null)
+      setCheckError(err instanceof ApiError && err.status === 401 ? null : err)
+    } finally {
+      setLoading(false)
     }
   }, [])
 
-  // Session bootstrap: ask the server who owns the cookie, once, on
-  // mount. This is the rule's own sanctioned case (synchronizing with an
-  // external system — the session store); every setState here runs after
-  // an await, so no cascading sync render exists. The linter's
-  // interprocedural pass can't see through the async boundary.
+  // Ask the server who owns the cookie, once, on mount. loading starts true,
+  // so the one state set before the request changes nothing.
   useEffect(() => {
     if (skipProbe) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async session fetch; all state sets are post-await
-    refresh().finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the session check; see above
+    void refresh()
   }, [refresh, skipProbe])
 
   const login = useCallback(async (email: string, password: string) => {
@@ -126,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // explains it instead of bouncing back to itself.
     await confirmSessionKept(authApi.whoami, err => err instanceof ApiError && err.status === 401)
     setSessionEnded(false)
+    setCheckError(null)
     setUser({
       user_id: res.user_id,
       tenant_id: res.tenant_id,
@@ -224,7 +229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, loading, sessionEnded, login, logout, refresh, setMode }}>
+    <AuthContext.Provider value={{ user, loading, checkError, sessionEnded, login, logout, refresh, setMode }}>
       {children}
     </AuthContext.Provider>
   )

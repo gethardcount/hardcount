@@ -31,4 +31,9 @@ export type CustomerOverviewOutstandingBalance = {
      * largest first. Empty when nothing is owed.
      */
   by_currency: CustomerOverviewOutstandingBalanceByCurrencyItem[];
+  /**
+     * Whether customer credit paid part of any of these invoices,
+     * so that their amounts due are below their totals.
+     */
+  credit_applied: boolean;
 };

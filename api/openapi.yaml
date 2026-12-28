@@ -3798,7 +3798,7 @@ components:
             $ref: "#/components/schemas/Invoice"
         outstanding_balance:
           type: object
-          required: [total_cents, unpaid_count, by_currency]
+          required: [total_cents, unpaid_count, by_currency, credit_applied]
           description: |
             Invoices that are not draft, voided or uncollectible and
             whose payment is pending, failed or unknown.
@@ -3829,6 +3829,11 @@ components:
                     type: integer
                     format: int64
                     description: Amount due in this currency, in its minor unit (cents for USD).
+            credit_applied:
+              type: boolean
+              description: |
+                Whether customer credit paid part of any of these invoices,
+                so that their amounts due are below their totals.
       example:
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
         active_subscriptions:
@@ -3879,6 +3884,7 @@ components:
           by_currency:
             - currency: USD
               amount_cents: 3650
+          credit_applied: true
 
     PaymentMethod:
       type: object
@@ -8923,6 +8929,7 @@ paths:
                   by_currency:
                     - currency: USD
                       amount_cents: 3650
+                  credit_applied: true
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
