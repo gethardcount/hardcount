@@ -17,7 +17,7 @@ import { RecordedFromStripeTag } from '@/components/StripeRefundActions'
 import { useCardRefundActions } from '@/components/CardRefundActions'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { downloadCSV } from '@/lib/csv'
-import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow } from '@/lib/creditNoteCsv'
+import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow, creditNoteMatchesSearch } from '@/lib/creditNoteCsv'
 import { creditNoteStatFigures, creditNotesListView } from '@/lib/creditNoteStats'
 import { useSortable, type SortDir } from '@/hooks/useSortable'
 import { useUrlState } from '@/hooks/useUrlState'
@@ -163,6 +163,7 @@ export default function CreditNotesPage() {
   const unknownCustomer = customersData ? 'Unknown customer' : '…'
 
   const navigate = useNavigate()
+  const [exporting, setExporting] = useState(false)
 
   // Header, tabs and stat cards come from the server, which counts every note
   // and sums money per currency. The list below is a page of at most 100 rows
@@ -177,13 +178,7 @@ export default function CreditNotesPage() {
   // Filter + search
   const filtered = useMemo(() => notes.filter(n => {
     if (filterStatus && n.status !== filterStatus) return false
-    if (search) {
-      const q = search.toLowerCase()
-      const custName = customerMap[n.customer_id]?.display_name?.toLowerCase() || ''
-      const invNum = invoiceMap[n.invoice_id]?.invoice_number?.toLowerCase() || ''
-      if (!n.credit_note_number.toLowerCase().includes(q) && !custName.includes(q) && !invNum.includes(q) && !n.reason.toLowerCase().includes(q)) return false
-    }
-    return true
+    return creditNoteMatchesSearch(n, search, customerMap[n.customer_id]?.display_name, invoiceMap[n.invoice_id]?.invoice_number)
   }), [notes, filterStatus, search, customerMap, invoiceMap])
 
   // Server-side sort end-to-end. Client-side re-sort would only sort
@@ -208,13 +203,30 @@ export default function CreditNotesPage() {
   const currentPage = Math.min(page, totalPages || 1)
   const paginated = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
-  const handleExport = () => {
-    const rows = filtered.map(n => creditNoteCsvRow(
-      n,
-      customerMap[n.customer_id]?.display_name || '',
-      invoiceMap[n.invoice_id]?.invoice_number || '',
-    ))
-    downloadCSV('credit-notes.csv', CREDIT_NOTE_CSV_HEADERS, rows)
+  // The file holds every credit note that matches the filters and the
+  // search. The page loads at most 100, so the export reads them all again.
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      const query: Record<string, string> = { sort: sortKey, dir: sortDir }
+      if (filterStatus) query.status = filterStatus
+      if (refundStatusFilter) query.refund_status = refundStatusFilter
+      const all = (await api.listAllCreditNotes(query)).data
+      const [customers, invoices] = await Promise.all([
+        api.listCustomersByIds([...new Set(all.map(n => n.customer_id).filter(Boolean))]),
+        api.listInvoicesByIds([...new Set(all.map(n => n.invoice_id).filter(Boolean))]),
+      ])
+      const names = new Map(customers.data.map(c => [c.id, c.display_name]))
+      const numbers = new Map(invoices.data.map(i => [i.id, i.invoice_number]))
+      const rows = all
+        .filter(n => creditNoteMatchesSearch(n, search, names.get(n.customer_id), numbers.get(n.invoice_id)))
+        .map(n => creditNoteCsvRow(n, names.get(n.customer_id) || '', numbers.get(n.invoice_id) || ''))
+      downloadCSV('credit-notes.csv', CREDIT_NOTE_CSV_HEADERS, rows)
+    } catch (err) {
+      showApiError(err, 'Export failed')
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
@@ -227,8 +239,8 @@ export default function CreditNotesPage() {
         </div>
         <div className="flex items-center gap-2">
           {notes.length > 0 && (
-            <Button variant="outline" size="sm" onClick={handleExport}>
-              <Download size={16} className="mr-2" /> Export
+            <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting}>
+              <Download size={16} className="mr-2" /> {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
           )}
         </div>

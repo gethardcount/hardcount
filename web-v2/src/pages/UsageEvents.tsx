@@ -179,7 +179,7 @@ export default function UsageEventsPage() {
   // total makes this one request count the workspace's events, which on
   // this path are all older than the window.
   const filtersForEmpty = { customer: filterCustomer, meter: filterMeter, dim: filterDim }
-  const checkAnyEver = !loading && !error && events.length === 0 && needsAnyEventCheck(range, filtersForEmpty)
+  const checkAnyEver = !loading && !error && total === 0 && needsAnyEventCheck(range, filtersForEmpty)
   const { data: anyEver = null, isPending: anyEverPending } = useQuery({
     queryKey: ['usage-events-any-ever'],
     queryFn: async () => ((await api.listUsageEvents('limit=1')).data ?? []).length > 0,
@@ -338,6 +338,16 @@ export default function UsageEventsPage() {
         <Card className="mt-6">
           <CardContent className="p-0">
             <TableSkeleton columns={4} />
+          </CardContent>
+        </Card>
+      ) : events.length === 0 && total > 0 ? (
+        // The address names a page past the end, such as an old bookmark.
+        <Card className="mt-6">
+          <CardContent className="px-6 py-8 text-center">
+            <p className="text-sm text-muted-foreground mb-3">This page is out of range for the current filters</p>
+            <Button variant="outline" size="sm" onClick={() => setUrlState({ page: '1' })}>
+              Back to first page
+            </Button>
           </CardContent>
         </Card>
       ) : events.length === 0 ? (

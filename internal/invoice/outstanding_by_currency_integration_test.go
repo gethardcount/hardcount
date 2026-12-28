@@ -26,13 +26,14 @@ func TestGetOutstandingBalance_ByCurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create customer: %v", err)
 	}
+	credit := int64(0)
 	mk := func(num, currency string, due int64, status domain.InvoiceStatus, pay domain.InvoicePaymentStatus) {
 		t.Helper()
 		now := time.Now().UTC()
 		if _, err := testutil.CreateInvoice(ctx, store, tenantID, domain.Invoice{
 			CustomerID: cust.ID, InvoiceNumber: num,
 			Status: status, PaymentStatus: pay,
-			Currency: currency, SubtotalCents: due, TotalAmountCents: due, AmountDueCents: due,
+			Currency: currency, SubtotalCents: due + credit, TotalAmountCents: due + credit, CreditsAppliedCents: credit, AmountDueCents: due,
 			BillingPeriodStart: now.Add(-time.Hour), BillingPeriodEnd: now, IssuedAt: &now,
 		}, nil); err != nil {
 			t.Fatalf("create %s: %v", num, err)
@@ -42,7 +43,8 @@ func TestGetOutstandingBalance_ByCurrency(t *testing.T) {
 	mk("INV-OBC-2", "USD", 619_00, domain.InvoiceFinalized, domain.PaymentFailed)
 	mk("INV-OBC-3", "EUR", 49_00, domain.InvoiceFinalized, domain.PaymentPending)
 	mk("INV-OBC-4", "GBP", 999_00, domain.InvoiceUncollectible, domain.PaymentFailed) // excluded
-	mk("INV-OBC-5", "CAD", 300_00, domain.InvoiceFinalized, domain.PaymentSucceeded)  // excluded
+	credit = 5_00
+	mk("INV-OBC-5", "CAD", 300_00, domain.InvoiceFinalized, domain.PaymentSucceeded) // excluded, its credit too
 
 	got, err := store.GetOutstandingBalance(ctx, tenantID, cust.ID)
 	if err != nil {
@@ -53,6 +55,9 @@ func TestGetOutstandingBalance_ByCurrency(t *testing.T) {
 	}
 	if got.TotalCents != 788_00 {
 		t.Errorf("total_cents: got %d, want 78800 (kept as the all-currency sum for API callers)", got.TotalCents)
+	}
+	if got.CreditApplied {
+		t.Error("credit_applied: got true, want false: only an invoice that is not owed had credit")
 	}
 	want := []invoice.CurrencyAmount{
 		{Currency: "USD", AmountCents: 739_00},
@@ -65,5 +70,10 @@ func TestGetOutstandingBalance_ByCurrency(t *testing.T) {
 		if got.ByCurrency[i] != want[i] {
 			t.Errorf("by_currency[%d]: got %+v, want %+v", i, got.ByCurrency[i], want[i])
 		}
+	}
+
+	mk("INV-OBC-6", "EUR", 10_00, domain.InvoiceFinalized, domain.PaymentPending)
+	if got, err = store.GetOutstandingBalance(ctx, tenantID, cust.ID); err != nil || !got.CreditApplied {
+		t.Errorf("credit on an owed invoice: credit_applied = %v, %v; want true", got.CreditApplied, err)
 	}
 }

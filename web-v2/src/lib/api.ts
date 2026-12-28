@@ -408,6 +408,8 @@ export const api = {
     apiRequest<{ sent_to: string }>('POST', '/settings/email/test'),
 
   // Credit Notes
+  listAllCreditNotes: (query: Record<string, string>) => listAll<CreditNote>('/credit-notes', query),
+  listInvoicesByIds: (ids: string[]) => listByIds<Invoice>('/invoices', ids),
   listCreditNotes: (params?: string) => apiRequest<ListPage<CreditNote>>('GET', `/credit-notes${params ? '?' + params : ''}`),
   // Every credit note of one invoice.
   listInvoiceCreditNotes: (invoiceId: string) => listAll<CreditNote>('/credit-notes', { invoice_id: invoiceId }),
@@ -851,6 +853,8 @@ export interface CustomerOverview {
     unpaid_count: number
     // One amount per currency, largest first.
     by_currency?: { currency: string; amount_cents: number }[]
+    // Customer credit paid part of one of these invoices.
+    credit_applied?: boolean
   }
 }
 

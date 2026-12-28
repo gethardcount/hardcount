@@ -3,6 +3,7 @@ import type { ReactNode, ErrorInfo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useLocation, useRouteError } from 'react-router-dom'
 import { returnPath } from '@/lib/returnPath'
+import { LoadError } from '@/components/LoadError'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
@@ -79,12 +80,19 @@ function RouteError() {
 }
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, checkError, refresh } = useAuth()
   const location = useLocation()
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" />
+      </div>
+    )
+  }
+  if (checkError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <LoadError what="your session" error={checkError} onRetry={() => void refresh()} />
       </div>
     )
   }

@@ -81,7 +81,7 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT currency, SUM(amount_due_cents), COUNT(*)
+		SELECT currency, SUM(amount_due_cents), COUNT(*), bool_or(credits_applied_cents > 0)
 		FROM invoices
 		WHERE customer_id = $1
 		  AND payment_status IN ('pending', 'failed', 'unknown')
@@ -98,7 +98,8 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	for rows.Next() {
 		var a CurrencyAmount
 		var n int
-		if err := rows.Scan(&a.Currency, &a.AmountCents, &n); err != nil {
+		var credit bool
+		if err := rows.Scan(&a.Currency, &a.AmountCents, &n, &credit); err != nil {
 			return OutstandingBalance{}, err
 		}
 		var serr error
@@ -106,6 +107,7 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 			return OutstandingBalance{}, fmt.Errorf("outstanding balance: %w", serr)
 		}
 		out.UnpaidCount += n
+		out.CreditApplied = out.CreditApplied || credit
 		if a.AmountCents > 0 {
 			out.ByCurrency = append(out.ByCurrency, a)
 		}
