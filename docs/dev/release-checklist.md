@@ -120,7 +120,7 @@ One pull request, merged before the tag, names the new release everywhere a read
 - `docs/quick-start.md` (step 1 and `--branch`) and `docs/first-invoice.md` (the version and its link);
 - `README.md` (the quick start's `--branch`);
 - `docs/production-one-vm.md`, `deploy/compose/README.md`, `docs/ops/high-availability.md` and `docs/versioning.md`;
-- `docs/upgrades.md`: the upgrade example moves to the new release, and the going-back example to the previous one.
+- `docs/upgrades.md`: the upgrade example moves to the new release, and the going-back example to the previous one. A release with no migration changes only the example under "When the newer release had no migration".
 
 Then `grep -rn` for the previous release in `docs/` and `deploy/` finds only history (the CHANGELOG, records and decisions) and the going-back example. The same pull request turns the CHANGELOG's Unreleased section into the release's, with a **Before upgrading** block: migrations and what can stop them, settings that now refuse a value, anything to add in Stripe, API answers that changed, and the Compose steps.
 

@@ -1,8 +1,8 @@
 # Upgrade Hardcount
 
 An upgrade moves Hardcount to a newer release. Its database changes
-(migrations) run as part of the upgrade. Take a backup first: it is the
-only way back.
+(migrations) run as part of the upgrade. Take a backup first: once a migration
+has run, it is the only way back.
 
 ## Before you upgrade
 
@@ -27,8 +27,9 @@ only way back.
 
 A quick start keeps running the version its `.env` names. A newer
 `quickstart.sh` says so and does not change the `.env`. The steps below take no
-backup, because a quick start holds trial data. After step 5 there is no way
-back to the old version except to delete the install and start again.
+backup, because a quick start holds trial data. When the new release has
+migrations, there is no way back after step 5 except to delete the install and
+start again.
 
 1. In `deploy/compose`, stop it: `./quickstart.sh stop`. You see "Stopped.
    Your data is kept."
@@ -99,6 +100,25 @@ Then go on one of two ways:
    says what the statement changes for the customer.
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
+
+## Upgrade to v0.16.1
+
+v0.16.1 has no migration and no setting change, and there is nothing to add in
+Stripe.
+
+- **From v0.16.0,** it is a change of images: follow
+  [Upgrade on one VM](#upgrade-on-one-vm). Several copies can be upgraded one at
+  a time.
+- **From v0.15.0,** go straight to v0.16.1, but do the ten steps of
+  [Before you upgrade to v0.16.0](#before-you-upgrade-to-v0160) first. The eleven
+  migrations of v0.16.0 run as v0.16.1 starts, and all of
+  [Upgrade to v0.16.0](#upgrade-to-v0160) applies to you.
+- **Going back to v0.16.0** needs no restore, as the database is the same
+  ([how](#when-the-newer-release-had-no-migration)).
+
+If your code reads `GET /v1/customers/{id}/overview`: `outstanding_balance` has a
+new field, `credit_applied`. It is `true` when credit paid part of any invoice in
+the balance.
 
 ## Upgrade to v0.16.0
 
@@ -3655,7 +3675,7 @@ that keeps running fails on every subscription it reads: the migration drops
 
 These steps follow [Production on one VM](production-one-vm.md), with
 Hardcount in `/opt/hardcount`. Database changes run by themselves as the new
-release starts. This example moves to `v0.16.0`.
+release starts. This example moves to `v0.16.1`.
 
 1. Do the three steps in [Before you upgrade](#before-you-upgrade). If you
    came from [Before you upgrade to v0.16.0](#before-you-upgrade-to-v0160),
@@ -3664,7 +3684,7 @@ release starts. This example moves to `v0.16.0`.
 2. Get the new release's files and point `.env` at its images.
 
    ```bash
-   HARDCOUNT_VERSION=v0.16.0
+   HARDCOUNT_VERSION=v0.16.1
    cd /opt/hardcount
    git fetch --tags
    git checkout "$HARDCOUNT_VERSION"
@@ -3693,8 +3713,8 @@ release starts. This example moves to `v0.16.0`.
    **You see:** a few `Container … Running` lines, then the plan. It lists
    the migrations to apply, or says `up to date, nothing to apply`.
 
-4. Start the new images. `--remove-orphans` removes the Redis container
-   v0.15.0 used, and any other container of this Compose project that is not
+4. Start the new images. Coming from v0.15.0 or earlier, `--remove-orphans`
+   removes the Redis container it used, and any other container of this Compose project that is not
    Hardcount's. If you run others in a folder of the same name, `compose`,
    leave it out
    ([how to remove only Redis](#redis-is-gone-and-so-are-the-limits-on-api-calls)).
@@ -3704,7 +3724,7 @@ release starts. This example moves to `v0.16.0`.
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
 
-   **You see:** `hardcount v0.16.0`, and
+   **You see:** `hardcount v0.16.1`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
    again.
 
@@ -3753,7 +3773,37 @@ docker compose up -d hardcount-api
 
 ## Going back
 
-To go back, restore the backup you took before the upgrade. Never roll the
+Whether you need the backup depends on one thing: did the upgrade run a
+migration? The notes of each release you passed say so.
+
+### When the newer release had no migration
+
+The database is the same, so nothing is restored and nothing is lost: put the
+old version back in `.env` and start it. From v0.16.1 to v0.16.0, on one VM:
+
+```bash
+HARDCOUNT_VERSION=v0.16.0
+cd /opt/hardcount
+git checkout "$HARDCOUNT_VERSION"
+cd deploy/compose
+sed -i.bak "s|^HARDCOUNT_IMAGE=.*|HARDCOUNT_IMAGE=ghcr.io/gethardcount/hardcount:${HARDCOUNT_VERSION}|; s|^HARDCOUNT_DASHBOARD_IMAGE=.*|HARDCOUNT_DASHBOARD_IMAGE=ghcr.io/gethardcount/hardcount-dashboard:${HARDCOUNT_VERSION}|" .env && rm .env.bak
+docker compose run --rm hardcount-api migrate status
+```
+
+**You see:** `state:        up to date, nothing to apply`. Any other state means
+a migration ran: do not start the old version, and go back as below. Then start
+it:
+
+```bash
+docker compose up -d
+docker compose exec hardcount-api /usr/local/bin/hardcount version
+```
+
+**You see:** `hardcount v0.16.0`.
+
+### When a migration ran
+
+Restore the backup you took before the upgrade. Never roll the
 database back with `hardcount migrate rollback`: it runs only with
 `APP_ENV=local`, because it loses data the newer release wrote. Without a
 backup, a database upgrade cannot be undone.

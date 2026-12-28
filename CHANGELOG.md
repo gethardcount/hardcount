@@ -19,18 +19,34 @@ original text.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-28
+
+The dashboard no longer signs you out when a session check fails, exports every credit note you filtered, and says when a new price leaves usage unbilled until the next period. Going back to an earlier release works when its steps are pasted into one terminal.
+
+The live checks of v0.16.0 were not repeated: no code for payments, email, LiteLLM, tax or PDFs changed since. Still not checked live: hosted invoice Pay and an automatic card charge on a Stripe account registered in India, and canceling a refund in the Stripe Dashboard.
+
+**Before upgrading:**
+
+- **From v0.16.0:** no migration, nothing to set, and nothing to add in Stripe. It is a change of images, and going back to v0.16.0 needs no restore ([upgrade notes](docs/upgrades.md#upgrade-to-v0161)).
+- **From v0.15.0:** follow [Before you upgrade to v0.16.0](docs/upgrades.md#before-you-upgrade-to-v0160) first. Its eleven migrations run as v0.16.1 starts, and going back then needs the backup.
+- **One API answer has a new field:** `outstanding_balance.credit_applied` in `GET /v1/customers/{id}/overview`.
+
 ### Added
 
-- **API: a customer's outstanding balance says whether credit paid part of it.** `outstanding_balance.credit_applied` in `GET /v1/customers/{id}/overview` covers every invoice in the balance ([#1241](https://github.com/gethardcount/hardcount/issues/1241)).
+- **API: a customer's outstanding balance says whether credit paid part of it.** `outstanding_balance.credit_applied` in `GET /v1/customers/{id}/overview` covers every invoice in the balance, and the dashboard's **Amount due after credit applied** now reads it ([#1241](https://github.com/gethardcount/hardcount/issues/1241)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+
+### Changed
+
+- **The guides to LiteLLM and to selling prepaid credit are short enough to follow in one sitting.** The rest is on five new pages, and old links still work. ([#2255](https://github.com/gethardcount/hardcount/pull/2255))
 
 ### Fixed
 
-- **Prices from the next billing period: the dashboard says usage can stay unbilled until then.** **Add price** and **Update prices** now say so where you choose when the prices count.
-- **A failed session check no longer sends you to sign in.** The dashboard offers Retry, and asks you to sign in only when the session is gone ([#1440](https://github.com/gethardcount/hardcount/issues/1440)).
-- **The credit notes file holds every note that matches the page's filters and search.** It stopped at 100. The invoices and customers buttons now read **Export all as CSV**, as those files ignore the filters ([#1439](https://github.com/gethardcount/hardcount/issues/1439)).
-- **A webhook event no endpoint listened for reads as not sent,** not as queued. **Resend** is left out while you have no active endpoint ([#1541](https://github.com/gethardcount/hardcount/issues/1541)).
-- **Outstanding on the customer page opens the customer's open invoices only.** It listed paid and voided ones too ([#1437](https://github.com/gethardcount/hardcount/issues/1437)).
-- **Going back to an earlier release: the steps no longer start the newer one again.** Pasted into one terminal, they left `HARDCOUNT_IMAGE` set there, and Compose uses that before the changed `.env`. So the newer release upgraded the restored database a second time. The backup itself was never touched. The other pages that load `.env` for one command no longer leave its settings in your terminal either ([Going back](docs/upgrades.md#going-back)).
+- **Prices from the next billing period: the dashboard says usage can stay unbilled until then.** **Add price** and **Update prices** now say so where you choose when the prices count. ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **A failed session check no longer sends you to sign in.** The dashboard offers Retry, and asks you to sign in only when the session is gone ([#1440](https://github.com/gethardcount/hardcount/issues/1440)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **The credit notes file holds every note that matches the page's filters and search.** It stopped at 100. The invoices and customers buttons now read **Export all as CSV**, as those files ignore the filters ([#1439](https://github.com/gethardcount/hardcount/issues/1439)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **A webhook event no endpoint listened for reads as not sent,** not as queued. **Resend** is left out while you have no active endpoint ([#1541](https://github.com/gethardcount/hardcount/issues/1541)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **Outstanding on the customer page opens the customer's open invoices only.** It listed paid and voided ones too ([#1437](https://github.com/gethardcount/hardcount/issues/1437)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **Going back to an earlier release: the steps no longer start the newer one again.** Pasted into one terminal, they left `HARDCOUNT_IMAGE` set there, and Compose uses that before the changed `.env`. So the newer release upgraded the restored database a second time. The backup itself was never touched. The other pages that load `.env` for one command no longer leave its settings in your terminal either ([Going back](docs/upgrades.md#going-back)). ([#2253](https://github.com/gethardcount/hardcount/pull/2253))
 
 ## [0.16.0] - 2026-12-28
 
@@ -6491,7 +6507,8 @@ Documentation only: the README heading "Fewer dependencies" uses typographic quo
 
 ---
 
-[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/gethardcount/hardcount/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/gethardcount/hardcount/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/gethardcount/hardcount/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/gethardcount/hardcount/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/gethardcount/hardcount/compare/v0.13.2...v0.14.0
