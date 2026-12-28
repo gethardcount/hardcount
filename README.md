@@ -56,7 +56,7 @@ sequenceDiagram
     Note over H: Each month: an invoice and PDF,<br/>paid from the credit
 ```
 
-**Selling credit.** You send a customer an invoice for credit. They pay it by card on its page, or you charge their saved card. You can also let them buy credit on their own credit page. The credit arrives with the payment, and you can [refund what a customer has not used](docs/guides/sell-prepaid-credit.md#refund-unused-credit). [Sell prepaid credit](docs/guides/sell-prepaid-credit.md)
+**Selling credit.** You send a customer an invoice for credit. They pay it by card on its page, or you charge their saved card. You can also let them buy credit on their own credit page. The credit arrives with the payment, and you can [refund what a customer has not used](docs/guides/refund-unused-credit.md). [Sell prepaid credit](docs/guides/sell-prepaid-credit.md)
 
 **With LiteLLM, you write no code.** LiteLLM sends each call's usage to Hardcount. A plugin file asks Hardcount before each call, and refuses a customer whose credit has run out. [Connect LiteLLM](docs/integrations/litellm.md)
 

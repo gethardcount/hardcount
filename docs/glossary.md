@@ -314,7 +314,7 @@ follows.
   **Generate URL** on the customer's page shows it. The same token opens a
   second address, `public_url`: the same figures as JSON, for your own app
   (`GET /v1/public/cost-dashboard/{token}`, the cost dashboard below).
-  [More](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)
+  [More](guides/let-customers-buy-credit.md)
 - **cost dashboard**: A view of one customer's usage, charges and expected
   bill for the current period. It never shows your provider cost. It comes
   in two forms: a card on the customer page in the dashboard, and a JSON

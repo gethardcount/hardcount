@@ -19,7 +19,7 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
 - Hardcount's usage for a customer is short of LiteLLM's. This can happen
   with no outage at all: LiteLLM does not send the calls it still holds when
   the proxy stops
-  ([why](../../integrations/litellm.md#calls-lost-when-the-proxy-stops)).
+  ([why](../../integrations/litellm-reference.md#calls-lost-when-the-proxy-stops)).
   LiteLLM 1.83.9 does not write those to its spend log either, so this page
   cannot find them.
 
@@ -32,7 +32,7 @@ Hardcount commands use `API` and `KEY` from [Before you start](index.md#before-y
 Hardcount answers 503 while it cannot reach its database, and refuses
 connections while it restarts. LiteLLM sends such a batch again only in some
 cases, and only for a short time
-([what LiteLLM sends again](../../integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)).
+([what LiteLLM sends again](../../integrations/litellm-reference.md#what-litellm-sends-again-and-what-is-lost)).
 A batch it does not send again is lost, with every call in it.
 
 ## Check
@@ -73,7 +73,7 @@ write the window in UTC, ending in `Z`.
    - Failed calls and LiteLLM cache hits are left out: Hardcount bills
      neither.
    - Vertex AI Live calls are left out too: Hardcount does not bill them
-     ([which calls bill](../../integrations/litellm.md#which-litellm-calls-bill)).
+     ([which calls bill](../../integrations/litellm-reference.md#which-litellm-calls-bill)).
      The spend log does not keep the route that marks them, so the SQL
      finds them by the call ID LiteLLM gives them: `vertex-ai-live-`, then
      a time.

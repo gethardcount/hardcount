@@ -15,8 +15,8 @@ does not answer at all, your gateway serves or refuses, as you choose
 ([how far](#how-far-past-zero-a-customer-can-go),
 [when Hardcount is down](#when-hardcount-or-postgres-is-down)).
 
-What the customer sees from the cut-off to paying again:
-[Sell prepaid credit](guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out).
+What the customer sees, from the cut-off to paying again, is
+[below](#what-the-customer-sees-when-their-credit-runs-out).
 
 ## Hardcount records usage. It never refuses it.
 
@@ -158,7 +158,7 @@ code `authentication_unavailable`: Hardcount cannot check your key.
 
 | What is down | The gate | The LiteLLM plugin, by default | Usage sent meanwhile |
 |---|---|---|---|
-| Hardcount: stopped, restarting or out of reach | No answer, or a `502` from a proxy in front of it. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Not taken. With the retry settings of [step 3](integrations/litellm.md#3-add-hardcount-to-the-proxy-config), LiteLLM tries again for up to 75 seconds, or about 20 when its queue is full, then drops it ([how](integrations/litellm.md#what-litellm-sends-again-and-what-is-lost)). |
+| Hardcount: stopped, restarting or out of reach | No answer, or a `502` from a proxy in front of it. After a restart it holds no figures, so a customer with much usage can get `503` `gate_unavailable` on the first ask ([above](#when-there-is-no-answer)). | Uses the customer's last answer while it is under 5 minutes old (`HARDCOUNT_LAST_ANSWER_SECONDS`). With none, it serves (`HARDCOUNT_ON_ERROR=serve`). | Not taken. With the retry settings of [step 3](integrations/litellm.md#3-add-hardcount-to-the-proxy-config), LiteLLM tries again for up to 75 seconds, or about 20 when its queue is full, then drops it ([how](integrations/litellm-reference.md#what-litellm-sends-again-and-what-is-lost)). |
 | Postgres | `503` `authentication_unavailable` on every ask: Hardcount cannot check the key. | The same as no answer. | `503` `authentication_unavailable`. LiteLLM drops or retries it as above. |
 
 - **To refuse while Hardcount cannot answer,** set `HARDCOUNT_ON_ERROR=refuse`
@@ -180,6 +180,26 @@ the routes LiteLLM gates through its deployment hook. Serving
   customer who is asked about takes the time of one read in each 5 seconds, or
   in each 10 reads' time when that is longer. Past that, figures are read later
   than they are due, and first asks answer `503`.
+
+## What the customer sees when their credit runs out
+
+Hardcount sends the customer nothing when their credit runs low or runs out.
+What they see comes from your gateway, then from their credit page:
+
+| When | What the customer sees |
+|---|---|
+| Their credit runs low | Nothing from Hardcount. Once you set a level under **Settings → Invoicing**, `credit.balance_low` goes to your webhook, and telling the customer is up to you. |
+| Their credit is used up | Their calls are refused. Through the [LiteLLM plugin](integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out), a call answers `402` with `{"error":{"message":"Your prepaid credit is used up. Top up to continue.","type":"invalid_request_error","param":null,"code":"402"}}`. With `HARDCOUNT_TOP_UP_URL` set, the message ends "Top up at <your address>." |
+| Their month's invoice, if credit did not cover it | Once email is set up, the invoice by email, once, saying the amount due is taken from their next credit purchase. Its page has no **Pay** button. |
+| They buy credit | Their credit page, or a top-up you send them. The credit page shows how far past zero they are, such as "$0.80 past zero. Your next credit purchase pays it first." |
+| Their payment goes through | The credit first covers what they used past zero. Your gateway serves them at its next ask: a credit change shows on the next ask, and a gateway keeps an answer for at most 5 seconds. |
+
+**Put the customer's credit page in the refusal your own gateway shows,** so
+the customer knows where to buy. `page_url` from
+[this call](guides/let-customers-buy-credit.md#turn-on-the-credit-page) is that address.
+It is shown only once, so store it for each customer when you make it. The
+LiteLLM plugin's `HARDCOUNT_TOP_UP_URL` is one address for every customer,
+such as your own billing page that sends each customer to theirs.
 
 ## The live balance
 

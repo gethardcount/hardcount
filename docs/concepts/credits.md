@@ -129,8 +129,8 @@ the usage invoices the credit pays carry none. To withdraw a top-up nobody
 paid, void it: it granted nothing.
 
 More: [Sell prepaid credit](../guides/sell-prepaid-credit.md), with every
-call and what the customer sees, and
-[tax on prepaid credit](../ai-pricing.md#tax-on-prepaid-credit).
+call, [Let customers buy credit](../guides/let-customers-buy-credit.md), with
+what they see, and [tax on prepaid credit](../ai-pricing.md#tax-on-prepaid-credit).
 
 ## Worked example: $10,000 of credit, one month of usage
 

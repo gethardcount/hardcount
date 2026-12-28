@@ -30,7 +30,7 @@ In this order, unless the first users need something else:
 2. **Automatic top-ups.** When the balance falls below a level, the
    customer's card is charged for more credit. Today this is your own code,
    from the recipe in the guide
-   ([how](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+   ([how](guides/automatic-top-up.md)).
 3. **A check against the gateway's own log.** Today you compare Hardcount's
    usage with the gateway's spend log with SQL
    ([how](ops/runbook/litellm-spend-gap.md)).
@@ -133,7 +133,7 @@ December 2026, v0.14.0:
 December 2026, v0.13.0 (see the [changelog](../CHANGELOG.md)):
 
 - **Usage invoices are paid from prepaid credit only, and the tax is on the credit purchase** ([upgrade notes](upgrades.md#upgrade-to-v0130)).
-- **Customers buy credit on their credit page,** which shows what they have left ([how](guides/sell-prepaid-credit.md#let-customers-buy-from-their-credit-page)).
+- **Customers buy credit on their credit page,** which shows what they have left ([how](guides/let-customers-buy-credit.md)).
 - **A gate your gateway asks before each call,** and a LiteLLM plugin that asks it and refuses a customer whose credit has run out ([how](stop-usage-when-credit-runs-out.md)).
 - **Prices at your markup over the Anthropic and OpenAI price lists,** updated from the list on the plan's page ([how](ai-pricing.md#price-lists)).
 - **The low-credit warning counts usage not yet invoiced** ([events](api/webhook-events.md)).

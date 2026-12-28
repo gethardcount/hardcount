@@ -651,7 +651,7 @@ the backup.
 
 Hardcount no longer holds a LiteLLM call whose customer or meter does not
 exist. It refuses the call, and you send it again once the customer exists
-([what to do](integrations/litellm.md#usage-for-a-customer-hardcount-does-not-know-yet)).
+([what to do](integrations/litellm-reference.md#usage-for-a-customer-hardcount-does-not-know-yet)).
 Migration 00322 deletes the usage still held.
 
 Before you upgrade, open the **Usage** page in each mode. For each customer it
@@ -1457,7 +1457,7 @@ balance above the threshold and does nothing. It then tops up only on
 has refused the customer. Read `GET /v1/credits/balance/{customer_id}/live`
 instead, and compare `estimated_remaining_cents`, in its `balances` list,
 with the threshold
-([the handler](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+([the handler](guides/automatic-top-up.md)).
 The new handler works with the event before and after the upgrade.
 
 After the upgrade:
@@ -1580,7 +1580,7 @@ v0.12.0, in this order:
    usage on an invoice you make by hand: voiding drops what it charged.
 5. Give back the credit each listed customer has left. Refund credit sold
    on a top-up with a credit note with a `commit_relief` block on that
-   top-up ([how](guides/sell-prepaid-credit.md#refund-unused-credit)). It
+   top-up ([how](guides/refund-unused-credit.md)). It
    keeps back what the customer's usage not yet billed will draw. Take the
    rest, and credit a credit note or a void gave back, with **Credits →
    Deduct**, and pay the customer for it outside Hardcount. Deduct takes

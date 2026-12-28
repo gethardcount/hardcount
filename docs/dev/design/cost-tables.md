@@ -152,7 +152,7 @@ ingest.
 
 - **Provider must match.** LiteLLM's own figure for each kind of token is used
   first, and a cost rate only where it cannot be
-  ([LiteLLM](../../integrations/litellm.md#things-to-know)). A cost rate matches
+  ([LiteLLM](../../integrations/litellm-reference.md#things-to-know)). A cost rate matches
   an event on `provider`, `model` and `token_type`. LiteLLM sets `provider` from `custom_llm_provider`, so
   Claude called through AWS Bedrock arrives with provider `bedrock`, and through
   Google Vertex with provider `vertex_ai`, not `anthropic`. Add rates for those

@@ -2,7 +2,7 @@
 
 > - **Decided:** a paid prepaid-commit invoice can be refunded with a credit note that retires its unused credits and refunds their cash at the purchase rate, not at face value. One cumulative rounding anchor makes any series of partial refunds add up exactly.
 > - **Shipped:** v0.2.0, in [#391](https://github.com/gethardcount/hardcount/pull/391) (migration `0138_commit_cn_relief`). Design written 2026-07-06.
-> - **Current docs:** [Refund unused credit](../../guides/sell-prepaid-credit.md#refund-unused-credit) in the guide to selling prepaid credit. The current rules are [ADR-080](../../adr/080-paid-commit-cn-relief.md) and `POST /v1/invoices/{id}/unused-credit/refund` in [`api/openapi.yaml`](../../../api/openapi.yaml). Where this page and the code disagree, the code wins.
+> - **Current docs:** [Refund unused credit](../../guides/refund-unused-credit.md). The current rules are [ADR-080](../../adr/080-paid-commit-cn-relief.md) and `POST /v1/invoices/{id}/unused-credit/refund` in [`api/openapi.yaml`](../../../api/openapi.yaml). Where this page and the code disagree, the code wins.
 
 > **Where the body is out of date** (checked against code 2026-10-18):
 >

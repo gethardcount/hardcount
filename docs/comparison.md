@@ -54,7 +54,7 @@ These replace LiteLLM rather than sit next to it.
 
 ## What Hardcount does not do, and who does
 
-**Automatic top-up** is the gap most likely to matter. Flexprice, Stripe's token billing, Autumn and Credyt all have it. Lago has it with a premium licence. With Hardcount, your own code tops up when its low-credit webhook arrives ([how](guides/sell-prepaid-credit.md#automatic-top-up-with-your-own-code)).
+**Automatic top-up** is the gap most likely to matter. Flexprice, Stripe's token billing, Autumn and Credyt all have it. Lago has it with a premium licence. With Hardcount, your own code tops up when its low-credit webhook arrives ([how](guides/automatic-top-up.md)).
 
 | Hardcount does not do | Who does |
 |---|---|

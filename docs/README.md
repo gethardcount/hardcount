@@ -24,8 +24,13 @@ the [quick start](quick-start.md).
 - **Guides:** [AI pricing reference](ai-pricing.md) ·
   [Bill for AI tokens by model](guides/bill-for-ai-tokens.md) ·
   [Sell prepaid credit](guides/sell-prepaid-credit.md) ·
+  [Let customers buy credit](guides/let-customers-buy-credit.md) ·
+  [Automatic top-up](guides/automatic-top-up.md) ·
+  [Refund unused credit](guides/refund-unused-credit.md) ·
+  [Move customers to prepaid credit](guides/move-customers-to-prepaid-credit.md) ·
   [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md) ·
   [Send usage from LiteLLM](integrations/litellm.md) ·
+  [LiteLLM reference](integrations/litellm-reference.md) ·
   [Receive webhooks](guides/receive-webhooks.md) ·
   [Connect Stripe](guides/connect-stripe.md) ·
   [Manage API keys](api-keys.md) · [Set up tax](ops/tax-calculation.md).
