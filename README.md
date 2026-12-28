@@ -145,7 +145,7 @@ The demo sells a test customer $50.00 of credit and sends usage, the way LiteLLM
 - **A lost answer from Stripe does not charge a card twice.** Hardcount writes the payment on the invoice before any money moves. If no answer comes, it asks Stripe about that payment before it charges again. [Every payment failure, and what happens](docs/payments.md)
 - **If Hardcount is down, your gateway keeps working.** The LiteLLM plugin serves by default, and you can make it refuse. Usage sent meanwhile can be lost, and you can send it again from LiteLLM's spend log. [When Hardcount is down](docs/stop-usage-when-credit-runs-out.md#when-hardcount-or-postgres-is-down)
 
-For engineers: [how Hardcount is built, and the evidence for each rule](docs/ENGINEERING.md).
+**For engineers:** [how the hard parts work](docs/how-the-hard-parts-work.md): the transactional outbox, leader leases, locks, reconcilers, and a card charge whose answer got lost. Each with its code and its test.
 
 ---
 

@@ -15,8 +15,9 @@
 
 ## Summary
 
-Five background jobs must run on only one replica at a time: billing, dunning,
-the webhook and email outbox dispatchers, and webhook delivery. Each job now
+Five background jobs must run on only one replica at a time: billing, the
+webhook and email outbox dispatchers, webhook delivery, and the low-credit
+warning. Each job now
 has one row in the `leader_leases` table, which a replica claims for one tick
 with a single SQL statement on the database clock, renews every 3 s while the
 tick runs, and releases when the tick ends. The claim returns a fencing token,

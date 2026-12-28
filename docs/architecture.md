@@ -126,7 +126,7 @@ The access log and the metrics name each request by its route's pattern when it 
 
 ## Design rules
 
-**One package per domain.** A business domain is one part of billing, such as invoices or payments. Its package under `internal/` usually holds a handler (`handler.go`), a service (`service.go`) and a store (`store.go`, `postgres.go`). The handler decodes the request, calls the service and writes the response. Transactions, money math and state changes live in the service, and SQL lives in the store.
+**One package per domain.** A business domain is one part of billing, such as invoices or payments. Its package under `internal/` usually holds a handler (`handler.go`), a service (`service.go`) and a store (`store.go`, `postgres.go`). The handler decodes the request, calls the service and writes the response. The rules and the money math live in the service, and SQL lives in the store. Most transactions open in a store method, such as `payInvoice`: a check that must see the locked row runs there, inside the transaction. A service opens one when several writes must commit together.
 
 **A domain does not call another domain's service or store.** It declares a small interface for what it needs, and `internal/api` passes in the real one at start-up. `billing` is the coordinator: it calls the other domains through interfaces it defines.
 
@@ -151,7 +151,7 @@ The access log and the metrics name each request by its route's pattern when it 
 - `BeginTx` refuses a `TxTenant` without a mode (`ErrLivemodeUnset`) or a tenant ID (`ErrTenantUnset`);
 - the database refuses an insert when `app.livemode` is not `on` or `off`, and RLS then shows no row.
 
-**A job that must run once takes a leader lease.** Every copy of Hardcount runs the same loops. A leader lease is a row in `leader_leases` that lets one copy run one tick (one pass of the job's loop). It expires 10 seconds after its last renewal, so another copy takes over when a leader stops. A copy that froze past its lease can run beside the next one for a few seconds, so the lease is not what keeps work from happening twice. Each email and webhook has its own claim, and each billing period closes once ([ADR-114](adr/114-leader-leases-tick-scoped-fencing.md)).
+**A job that must run once takes a leader lease,** and its writes are safe if two copies run at once. [How, and why](how-the-hard-parts-work.md#3-one-copy-runs-each-background-job)
 
 **Stripe charges the card. Hardcount owns the invoice.** Hardcount uses Stripe PaymentIntents, and Checkout Sessions for hosted pages that take a payment or save a card, never Stripe Billing or Stripe Invoices.
 
@@ -189,13 +189,7 @@ Under `internal/`:
 
 ## Background work
 
-Five jobs take a [leader lease](#design-rules):
-
-- **`billing`**, every hour (5 minutes when `APP_ENV=local`). Runs for live mode, then test mode. Retries stuck charges, and tax records Stripe Tax did not take: an issued invoice's tax, or a reversal of it. Charges invoices waiting for payment. Closes billing periods into invoices. Expires credits. Withdraws the top-ups customers started from their credit page and left unpaid. Sends the hourly `usage.unpriced` report.
-- **`webhook_outbox`**, every 2 seconds. Sends queued webhook events.
-- **`email_outbox`**, every 5 seconds. Sends queued emails.
-- **`webhook_delivery`**, every 30 seconds. Retries failed deliveries.
-- **`credit_warning`**, every minute. Runs for live mode, then test mode. Sends `credit.balance_low` when a customer's live credit falls below the account's threshold.
+Five jobs take a leader lease: `billing`, `webhook_outbox`, `webhook_delivery`, `email_outbox` and `credit_warning`. [What each does, and how often](how-the-hard-parts-work.md#3-one-copy-runs-each-background-job)
 
 An **outbox** is a table of messages waiting to be sent (`webhook_outbox`, `email_outbox`). Write to one in the same transaction as the change that needs the message: `OutboxStore.Enqueue(ctx, tx, ...)`.
 
