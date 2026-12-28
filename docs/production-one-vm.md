@@ -96,11 +96,13 @@ An account (a "tenant" in the API) is one business, with its own data, dashboard
 Run this on the VM. The reply holds your password and a live API key, so it must not cross the network before HTTPS is set up.
 
 ```bash
+(
 set -a; . ./.env; set +a
 curl -X POST http://localhost:8080/v1/bootstrap \
   -H "Authorization: Bearer ${HARDCOUNT_BOOTSTRAP_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"tenant_name":"Acme","owner_email":"you@example.com","owner_password":"a-strong-password-12ch"}'
+)
 ```
 
 **You see:** JSON with `owner_email`, `owner_password`, `secret_key_test` (`hc_secret_test_…`) and `secret_key_live` (`hc_secret_live_…`).
@@ -300,6 +302,7 @@ This test restores the newest dump into a second, empty database on the same ser
 
    ```bash
    cd /opt/hardcount/deploy/compose
+   (
    set -a; . ./.env; set +a
    docker compose exec -T postgres createdb -U hardcount hardcount_restore_test
    docker run --rm \
@@ -309,6 +312,7 @@ This test restores the newest dump into a second, empty database on the same ser
      -e DATABASE_URL="postgres://hardcount:${POSTGRES_PASSWORD}@localhost:5432/hardcount_restore_test?sslmode=disable" \
      -e HARDCOUNT_RESTORE_CONFIRM=yes \
      postgres:16 bash /scripts/restore.sh /var/backups/hardcount/latest.dump
+   )
    ```
 
    **You see:** `All critical tables present.` and then `Restore complete.`
