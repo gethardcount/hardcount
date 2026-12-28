@@ -16,7 +16,7 @@ labels on a usage event, such as `model` or `token_type`.
 | Prepaid commits | Sell "pay $9k, get $10k of usage" on a top-up, a one-off invoice with that one line. The credit is added when the top-up is paid, in the same step, valid for as many days as you set or for good. Each later usage invoice uses it up when Hardcount collects it, free (promotional) credit first. | [AI pricing](ai-pricing.md#sell-prepaid-credit-a-prepaid-commit) |
 | Margin per customer | Enter what each AI provider charges you per token, once. Hardcount then shows each customer's usage revenue next to what it cost you. Covers usage only: credits and taxes are left out. | [AI pricing](ai-pricing.md#see-your-margin) |
 | Exact decimals | Quantities can be fractions, such as part of a GPU-hour, with up to 12 decimal places. Prices are kept exactly as written, such as $3.00 per 1M tokens. Each invoice line is rounded to whole cents. | [AI pricing](ai-pricing.md#price-a-model-the-list-does-not-cover) |
-| Usage your customers can see | A usage and cost breakdown per customer in the dashboard, and a JSON link your app can show the customer ("$4.31 of GPT-4 this billing period"). With the same token, a credit page (`/credit/{token}`) shows the customer the credit left and, once you turn it on, lets them buy more. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#the-same-figure-on-the-credit-page) · [Sell prepaid credit](guides/sell-prepaid-credit.md#let-customers-buy-from-their-cost-link) |
+| Usage your customers can see | A usage and cost breakdown per customer in the dashboard, and a JSON link your app can show the customer ("$4.31 of GPT-4 this billing period"). With the same token, a credit page (`/credit/{token}`) shows the customer the credit left and, once you turn it on, lets them buy more. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md#the-same-figure-on-the-credit-page) · [Sell prepaid credit](guides/let-customers-buy-credit.md) |
 
 ## Runs on your own servers
 
@@ -49,8 +49,8 @@ full access ([Roadmap](roadmap.md#later)).
 | Credit balance | Give customers credit and see every change to it. Each grant, use, expiry and adjustment is its own record; a grant also keeps a running count of how much of it is used. | [The Hardcount API](api-surface.md#credits-and-refunds) |
 | Live balance | The credit left after usage not yet invoiced, so your gateway can stop serving a customer whose credit has run out. A usage-only API key can read it. | [Stop usage when credit runs out](stop-usage-when-credit-runs-out.md) |
 | Credit notes and refunds | A credit note records money given back on a paid invoice: a refund made in Stripe, or a top-up's unused credit refunded. | [The Hardcount API](api-surface.md#credits-and-refunds) |
-| Refund of unused credit | Revoke the credit a customer has not used on a paid top-up, and refund what they paid for it, at the price they paid. | [Sell prepaid credit](guides/sell-prepaid-credit.md#refund-unused-credit) |
-| Money returned in Stripe | A refund of a top-up's payment made in Stripe, or a dispute the customer's bank wins, revokes the unused credit that money paid for. | [Sell prepaid credit](guides/sell-prepaid-credit.md#money-returned-in-stripe-revokes-the-credit) |
+| Refund of unused credit | Revoke the credit a customer has not used on a paid top-up, and refund what they paid for it, at the price they paid. | [Sell prepaid credit](guides/refund-unused-credit.md) |
+| Money returned in Stripe | A refund of a top-up's payment made in Stripe, or a dispute the customer's bank wins, revokes the unused credit that money paid for. | [Sell prepaid credit](guides/refund-unused-credit.md#money-returned-in-stripe-revokes-the-credit) |
 
 ## Reliability
 

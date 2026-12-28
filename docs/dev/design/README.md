@@ -17,7 +17,7 @@ Come here for the reasoning behind a feature. The user docs start at
 | [Multi-dimensional meters](multi-dim-meters.md) | One meter prices each model and token type at its own rate. | v0.1.0, [#20](https://github.com/gethardcount/hardcount/pull/20) | [AI pricing](../../ai-pricing.md#how-hardcount-picks-the-price-for-an-event); ADR-044, ADR-045, ADR-070 |
 | [Provider cost tables](cost-tables.md) | Record what each AI provider charges you, to show your margin. | v0.1.0, [#373](https://github.com/gethardcount/hardcount/pull/373) | [AI pricing](../../ai-pricing.md#see-your-margin); ADR-079 |
 | [Prepaid commits](prepaid-commits.md) | Credit a customer pays for up front, then uses up. | v0.1.0, [#371](https://github.com/gethardcount/hardcount/pull/371) | [AI pricing](../../ai-pricing.md#sell-prepaid-credit-a-prepaid-commit); ADR-078 |
-| [Paid-commit credit-note relief](commit-cn-relief.md) | Refund the unused part of a paid prepaid commit, at the purchase rate. | v0.2.0, [#391](https://github.com/gethardcount/hardcount/pull/391) | [Refund unused credit](../../guides/sell-prepaid-credit.md#refund-unused-credit), [ADR-080](../../adr/080-paid-commit-cn-relief.md), [API reference](../../../api/openapi.yaml) |
+| [Paid-commit credit-note relief](commit-cn-relief.md) | Refund the unused part of a paid prepaid commit, at the purchase rate. | v0.2.0, [#391](https://github.com/gethardcount/hardcount/pull/391) | [Refund unused credit](../../guides/refund-unused-credit.md), [ADR-080](../../adr/080-paid-commit-cn-relief.md), [API reference](../../../api/openapi.yaml) |
 
 The decision records (ADRs) are in [docs/adr/](../../adr/README.md). Failure
 modes found while benchmarking are in the

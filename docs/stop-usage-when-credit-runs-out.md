@@ -15,8 +15,8 @@ does not answer at all, your gateway serves or refuses, as you choose
 ([how far](#how-far-past-zero-a-customer-can-go),
 [when Hardcount is down](#when-hardcount-or-postgres-is-down)).
 
-What the customer sees from the cut-off to paying again:
-[Sell prepaid credit](guides/sell-prepaid-credit.md#what-the-customer-sees-when-their-credit-runs-out).
+What the customer sees, from the cut-off to paying again, is
+[below](#what-the-customer-sees-when-their-credit-runs-out).
 
 ## Hardcount records usage. It never refuses it.
 
@@ -180,6 +180,26 @@ the routes LiteLLM gates through its deployment hook. Serving
   customer who is asked about takes the time of one read in each 5 seconds, or
   in each 10 reads' time when that is longer. Past that, figures are read later
   than they are due, and first asks answer `503`.
+
+## What the customer sees when their credit runs out
+
+Hardcount sends the customer nothing when their credit runs low or runs out.
+What they see comes from your gateway, then from their credit page:
+
+| When | What the customer sees |
+|---|---|
+| Their credit runs low | Nothing from Hardcount. Once you set a level under **Settings → Invoicing**, `credit.balance_low` goes to your webhook, and telling the customer is up to you. |
+| Their credit is used up | Their calls are refused. Through the [LiteLLM plugin](integrations/litellm.md#6-stop-a-customer-whose-credit-has-run-out), a call answers `402` with `{"error":{"message":"Your prepaid credit is used up. Top up to continue.","type":"invalid_request_error","param":null,"code":"402"}}`. With `HARDCOUNT_TOP_UP_URL` set, the message ends "Top up at <your address>." |
+| Their month's invoice, if credit did not cover it | Once email is set up, the invoice by email, once, saying the amount due is taken from their next credit purchase. Its page has no **Pay** button. |
+| They buy credit | Their credit page, or a top-up you send them. The credit page shows how far past zero they are, such as "$0.80 past zero. Your next credit purchase pays it first." |
+| Their payment goes through | The credit first covers what they used past zero. Your gateway serves them at its next ask: a credit change shows on the next ask, and a gateway keeps an answer for at most 5 seconds. |
+
+**Put the customer's credit page in the refusal your own gateway shows,** so
+the customer knows where to buy. `page_url` from
+[this call](guides/let-customers-buy-credit.md#turn-on-the-credit-page) is that address.
+It is shown only once, so store it for each customer when you make it. The
+LiteLLM plugin's `HARDCOUNT_TOP_UP_URL` is one address for every customer,
+such as your own billing page that sends each customer to theirs.
 
 ## The live balance
 
