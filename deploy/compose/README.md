@@ -124,7 +124,7 @@ echo "ALTER ROLE hardcount_app PASSWORD :'pw';" | docker compose exec -T postgre
 )
 ```
 
-The first line loads `.env`, so the password is the one the API uses; the
+The `set -a` line loads `.env`, so the password is the one the API uses; the
 command stops if it is empty rather than set an empty password. The SQL goes
 in on standard input because `psql -c` does not fill in `:'pw'`.
 
