@@ -78,6 +78,7 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
    On one VM, the database has no port open on the VM. So run the script in a Postgres container next to it:
 
    ```bash
+   (
    set -a; . ./.env; set +a
    docker run --rm -i \
      --network "container:$(docker compose ps -q postgres)" \
@@ -85,6 +86,7 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
      -v /var/backups/hardcount:/var/backups/hardcount:ro \
      -e DATABASE_URL="postgres://hardcount:${POSTGRES_PASSWORD}@localhost:5432/hardcount?sslmode=disable" \
      postgres:16 bash /scripts/restore.sh /var/backups/hardcount/hardcount_20261019_030000.dump
+   )
    ```
 
    **You see:** a warning box with the `Target` database and the `Source` file, then `Type 'yes' to proceed:`. Check both, then type `yes`.

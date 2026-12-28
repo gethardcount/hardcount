@@ -102,10 +102,12 @@ Compose puts `POSTGRES_PASSWORD` into `DATABASE_URL`, and `HARDCOUNT_APP_DB_PASS
 The admin user's password differs from `POSTGRES_PASSWORD`. If that setting holds a `%`, change it first, as in the entry above: the URL reads `%` and two hex digits as another character. Postgres sets that password only on its very first start, on an empty data volume. On an existing volume, set it yourself, then run `docker compose up -d`:
 
 ```bash
+(
 set -a; . ./.env; set +a
 echo "ALTER ROLE :\"role\" PASSWORD :'pw';" | docker compose exec -T postgres \
   psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-hardcount}" -d "${POSTGRES_DB:-hardcount}" \
   -v role="${POSTGRES_USER:-hardcount}" -v pw="${POSTGRES_PASSWORD:?set it in .env first}"
+)
 ```
 
 The old password is not needed: inside the container, `psql` connects over a local socket, which the Postgres image trusts. The rest works as in the next entry.
@@ -114,10 +116,12 @@ The old password is not needed: inside the container, `psql` connects over a loc
 The `hardcount_app` user is missing, or its password differs from `HARDCOUNT_APP_DB_PASSWORD`. If that setting holds a `%`, change it first, as in the entry above: the URL reads `%` and two hex digits as another character. Postgres creates that user only on its very first start, on an empty data volume. On an existing volume, set the password yourself:
 
 ```bash
+(
 set -a; . ./.env; set +a
 echo "ALTER ROLE hardcount_app PASSWORD :'pw';" | docker compose exec -T postgres \
   psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-hardcount}" -d "${POSTGRES_DB:-hardcount}" \
   -v pw="${HARDCOUNT_APP_DB_PASSWORD:?set it in .env first}"
+)
 ```
 
 The first line loads `.env`, so the password is the one the API uses; the
