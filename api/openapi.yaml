@@ -3884,7 +3884,7 @@ components:
           by_currency:
             - currency: USD
               amount_cents: 3650
-          credit_applied: false
+          credit_applied: true
 
     PaymentMethod:
       type: object
@@ -8929,7 +8929,7 @@ paths:
                   by_currency:
                     - currency: USD
                       amount_cents: 3650
-                  credit_applied: false
+                  credit_applied: true
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

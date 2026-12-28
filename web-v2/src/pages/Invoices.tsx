@@ -337,7 +337,7 @@ export default function InvoicesPage() {
             clearable
             className="min-w-0 w-full sm:w-56"
           />
-          <span className="text-sm text-muted-foreground">Created</span>
+          <span className="w-full sm:w-auto text-sm text-muted-foreground">Created</span>
           <DatePicker
             value={dateFrom}
             onChange={(v) => setUrlState({ dateFrom: v, page: '1' })}

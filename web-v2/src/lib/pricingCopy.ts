@@ -13,18 +13,20 @@ export const EFFECTIVE_LABELS: Record<PriceEffective, string> = {
 }
 
 // Until the next period an added price bills nothing, so its usage can stay
-// unbilled: the hints for a price added and for an update, which can add
-// prices, say so.
+// unbilled. The hints for a price added and for an update that adds prices
+// say so.
 const NEXT_PERIOD_HINTS = {
   add: 'Until then, events this price matches are billed as they are today: by another price of the plan that matches them, or not at all.',
   price: "This period keeps today's prices.",
-  update: "This period keeps today's prices. Until then, usage that only a new price matches is not billed.",
+  update: "This period keeps today's prices.",
+  update_adds: "This period keeps today's prices. Until the next one, usage that only an added price matches is not billed.",
 }
 
 // The hint under each choice: for a price added, a price changed, or an
-// update from a price list, which changes many. An added price has no old
-// rate: before it, its events went to another price of the plan, or to none.
-export function effectiveHint(what: 'add' | 'price' | 'update', e: PriceEffective): string {
+// update from a price list, which changes many (update_adds when it also adds
+// some). An added price has no old rate: before it, its events went to another
+// price of the plan, or to none.
+export function effectiveHint(what: 'add' | 'price' | 'update' | 'update_adds', e: PriceEffective): string {
   if (e === 'next_period') return NEXT_PERIOD_HINTS[what]
   switch (what) {
     case 'add':
@@ -32,6 +34,7 @@ export function effectiveHint(what: 'add' | 'price' | 'update', e: PriceEffectiv
     case 'price':
       return "Usage from the moment you save pays the new price. Usage before it keeps the old one, and this period's invoice shows a line for each."
     case 'update':
+    case 'update_adds':
       return "Usage from the moment you update pays the new prices. Each changed price gets a line for before and after the update on this period's invoices."
   }
 }

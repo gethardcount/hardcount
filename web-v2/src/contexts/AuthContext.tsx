@@ -22,7 +22,7 @@ export interface UserContext {
 interface AuthState {
   user: UserContext | null
   loading: boolean
-  // Why the session check failed, when the server gave no answer. The
+  // The error of a session check that failed with anything but a 401. The
   // operator may still be signed in, so a page offers Retry, not sign-in.
   checkError: unknown
   // True after a session ended while the dashboard was open (not after a
@@ -95,7 +95,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => installSessionEndWatcher(null)
   }, [])
 
+  // loading is true during the check, so Retry shows the spinner and cannot
+  // be pressed twice.
   const refresh = useCallback(async () => {
+    setLoading(true)
     try {
       const info = await authApi.whoami()
       const next = toUserContext(info)
@@ -107,18 +110,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // operator to sign in. After any other failure it offers Retry.
       setUser(null)
       setCheckError(err instanceof ApiError && err.status === 401 ? null : err)
+    } finally {
+      setLoading(false)
     }
   }, [])
 
-  // Session bootstrap: ask the server who owns the cookie, once, on
-  // mount. This is the rule's own sanctioned case (synchronizing with an
-  // external system — the session store); every setState here runs after
-  // an await, so no cascading sync render exists. The linter's
-  // interprocedural pass can't see through the async boundary.
+  // Ask the server who owns the cookie, once, on mount. loading starts true,
+  // so the one state set before the request changes nothing.
   useEffect(() => {
     if (skipProbe) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async session fetch; all state sets are post-await
-    refresh().finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the session check; see above
+    void refresh()
   }, [refresh, skipProbe])
 
   const login = useCallback(async (email: string, password: string) => {

@@ -83,7 +83,12 @@ export default function WebhookEventsPage() {
   }, [customersData])
   // With no active endpoint, a resend reaches no one, so Resend is left out.
   // While the endpoints load, or after a failed load, it stays.
-  const { data: endpoints } = useQuery({ queryKey: ['webhook-endpoints'], queryFn: () => api.listWebhookEndpoints() })
+  // Read again on return to the tab, as an endpoint may be added in another.
+  const { data: endpoints } = useQuery({
+    queryKey: ['webhook-endpoints'],
+    queryFn: () => api.listWebhookEndpoints(),
+    refetchOnWindowFocus: 'always',
+  })
   const canResend = !endpoints || endpoints.data.some(e => e.active)
   const [expanded, setExpanded] = useState<string | null>(null)
   // Clone event id of the operator's most recent replay. The timeline
@@ -337,7 +342,7 @@ function DeliveryTimeline({ eventID, highlightEventId, canResend }: { eventID: s
   if (deliveries.length === 0) {
     return (
       <div className="px-6 py-4 text-sm text-muted-foreground">
-        Not sent: no active endpoint listened for this event. {canResend ? 'Resend it to send it now.' : 'Add or resume an endpoint, then resend it.'}
+        Not sent: no active endpoint listened for this event. {canResend ? 'When one does, resend it.' : 'Add or resume an endpoint, then resend it.'}
       </div>
     )
   }
