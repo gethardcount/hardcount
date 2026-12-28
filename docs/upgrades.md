@@ -114,7 +114,7 @@ Stripe.
   migrations of v0.16.0 run as v0.16.1 starts, and all of
   [Upgrade to v0.16.0](#upgrade-to-v0160) applies to you.
 - **Going back to v0.16.0** needs no restore, as the database is the same
-  ([how](#when-the-newer-release-had-no-migration)).
+  ([how](#when-no-release-in-between-had-a-migration)).
 
 If your code reads `GET /v1/customers/{id}/overview`: `outstanding_balance` has a
 new field, `credit_applied`. It is `true` when credit paid part of any invoice in
@@ -3713,9 +3713,9 @@ release starts. This example moves to `v0.16.1`.
    **You see:** a few `Container … Running` lines, then the plan. It lists
    the migrations to apply, or says `up to date, nothing to apply`.
 
-4. Start the new images. Coming from v0.15.0 or earlier, `--remove-orphans`
-   removes the Redis container it used, and any other container of this Compose project that is not
-   Hardcount's. If you run others in a folder of the same name, `compose`,
+4. Start the new images. `--remove-orphans` removes every container of this
+   Compose project that is not Hardcount's, including the Redis container v0.15.0
+   and earlier used. If you run others in a folder of the same name, `compose`,
    leave it out
    ([how to remove only Redis](#redis-is-gone-and-so-are-the-limits-on-api-calls)).
 
@@ -3773,10 +3773,12 @@ docker compose up -d hardcount-api
 
 ## Going back
 
-Whether you need the backup depends on one thing: did the upgrade run a
-migration? The notes of each release you passed say so.
+Whether you need the backup depends on the release you go back to. Read the
+notes of every release after it, up to the one you run now. If any of them has
+a migration, restore the backup. From v0.16.1, going back to v0.16.0 needs no
+restore; going back to v0.15.0 does.
 
-### When the newer release had no migration
+### When no release in between had a migration
 
 The database is the same, so nothing is restored and nothing is lost: put the
 old version back in `.env` and start it. From v0.16.1 to v0.16.0, on one VM:
@@ -3801,7 +3803,7 @@ docker compose exec hardcount-api /usr/local/bin/hardcount version
 
 **You see:** `hardcount v0.16.0`.
 
-### When a migration ran
+### When one of them had a migration
 
 Restore the backup you took before the upgrade. Never roll the
 database back with `hardcount migrate rollback`: it runs only with

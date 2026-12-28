@@ -21,7 +21,7 @@ original text.
 
 ## [0.16.1] - 2026-12-28
 
-The dashboard no longer signs you out when a session check fails, exports every credit note you filtered, and says when a new price leaves usage unbilled until the next period. Going back to an earlier release works when its steps are pasted into one terminal.
+The dashboard no longer sends you to sign in when a session check fails, exports every credit note you filtered, and says when a new price leaves usage unbilled until the next period. Going back to an earlier release works when its steps are pasted into one terminal.
 
 The live checks of v0.16.0 were not repeated: no code for payments, email, LiteLLM, tax or PDFs changed since. Still not checked live: hosted invoice Pay and an automatic card charge on a Stripe account registered in India, and canceling a refund in the Stripe Dashboard.
 
@@ -43,6 +43,7 @@ The live checks of v0.16.0 were not repeated: no code for payments, email, LiteL
 
 - **Prices from the next billing period: the dashboard says usage can stay unbilled until then.** **Add price** and **Update prices** now say so where you choose when the prices count. ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
 - **A failed session check no longer sends you to sign in.** The dashboard offers Retry, and asks you to sign in only when the session is gone ([#1440](https://github.com/gethardcount/hardcount/issues/1440)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
+- **A Usage page address past the last page says so,** and offers **Back to first page**. It said there was no usage yet. ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
 - **The credit notes file holds every note that matches the page's filters and search.** It stopped at 100. The invoices and customers buttons now read **Export all as CSV**, as those files ignore the filters ([#1439](https://github.com/gethardcount/hardcount/issues/1439)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
 - **A webhook event no endpoint listened for reads as not sent,** not as queued. **Resend** is left out while you have no active endpoint ([#1541](https://github.com/gethardcount/hardcount/issues/1541)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))
 - **Outstanding on the customer page opens the customer's open invoices only.** It listed paid and voided ones too ([#1437](https://github.com/gethardcount/hardcount/issues/1437)). ([#2254](https://github.com/gethardcount/hardcount/pull/2254))

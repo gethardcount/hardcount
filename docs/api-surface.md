@@ -49,11 +49,13 @@ This page covers the routes most integrations use. Every route, field and
 status is in the OpenAPI file (a standard, machine-readable API
 description):
 
-- On a running install, the dashboard serves it:
-  `http://localhost/openapi.yaml` with the Compose stack, or
-  `http://localhost:5173/openapi.yaml` under `make dev`. The API itself, on
-  `:8080`, does not. Open it in any OpenAPI viewer, or import it into
-  Postman or Insomnia.
+- Online, with every route, field and example:
+  <https://gethardcount.com/docs/api/endpoints/>. It describes the latest
+  release.
+- On a running install, at your dashboard's address with `/openapi.yaml`, such as
+  `http://localhost:8080/openapi.yaml` after the quick start, or
+  `http://localhost:5173/openapi.yaml` under `make dev`. Open the file in any
+  OpenAPI viewer, or import it into Postman or Insomnia.
 - In the repository: [`api/openapi.yaml`](../api/openapi.yaml).
 
 There is no official SDK (client library) yet. Call the API with any HTTP
