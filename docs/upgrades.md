@@ -3803,6 +3803,11 @@ missing, the old version was not started. Run
 `docker compose run --rm hardcount-api migrate status` to see why. If its state
 is `ahead`, a migration ran: go back as below.
 
+If the version is not `v0.16.0`, your terminal still holds the newer release's
+`HARDCOUNT_IMAGE`: open a new terminal and run the block again. If git refuses
+with `Your local changes … would be overwritten`, set your edits aside as step 2
+of [Upgrade on one VM](#upgrade-on-one-vm) says, and run the block again.
+
 ### When one of them had a migration
 
 Restore the backup you took before the upgrade. Never roll the

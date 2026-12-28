@@ -21,7 +21,8 @@ original text.
 
 ### Fixed
 
-- **Upgrade and going-back steps work when you paste them all at once.** `docker compose run` took the commands pasted after it as its own input, so they never ran. The step that sets the Postgres idle limit skipped its restart the same way. Going back without a restore now also starts the old version only if the database needs no restore ([Going back](docs/upgrades.md#going-back)).
+- **Commands on the upgrade and restore pages all run when you paste them together.** `docker compose` could take the lines pasted after it as its own input. The restore page's step then deleted the database and did not create it again.
+- **Going back without a restore starts the old version only if the database needs none** ([Going back](docs/upgrades.md#going-back)).
 
 ## [0.16.1] - 2026-12-28
 

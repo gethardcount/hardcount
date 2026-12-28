@@ -43,11 +43,11 @@ A backup more than 26 days old cannot be caught up. The catch-up reads Stripe's 
 5. **Restore into an empty database.** The script cannot remove a table that the backup does not hold, and such a table can stop the restore or a later upgrade. To empty the database, delete it and create it again as its owner. On one VM:
 
    ```bash
-   docker compose exec -T postgres dropdb -U hardcount hardcount
-   docker compose exec -T postgres createdb -U hardcount hardcount
+   docker compose exec -T postgres dropdb -U hardcount hardcount </dev/null
+   docker compose exec -T postgres createdb -U hardcount hardcount </dev/null
    ```
 
-   **You see:** no output. To keep the old database for a later look, rename it instead of deleting it. Replace the first line with `docker compose exec -T postgres psql -U hardcount -d postgres -c 'ALTER DATABASE hardcount RENAME TO hardcount_old'`.
+   **You see:** no output. To keep the old database for a later look, rename it instead of deleting it. Replace the first line with `docker compose exec -T postgres psql -U hardcount -d postgres -c 'ALTER DATABASE hardcount RENAME TO hardcount_old' </dev/null`.
 
    Elsewhere, run the same `dropdb` and `createdb` as the owner. Or create a new database as the owner, and change the database name in `DATABASE_URL` and `APP_DATABASE_URL` to it.
 6. **On a new Postgres server, create the limited user.** The limited user, `hardcount_app`, is the user that Hardcount's requests run as, so that Row-Level Security applies to them ([Postgres requirements](postgres-requirements.md)). Users belong to the server, so a backup cannot carry them, and the script stops without this one. Run this as the server's admin user (`psql "<admin URL>"`), with the password that `APP_DATABASE_URL` holds. The second line sets the timeout that [Postgres requirements](postgres-requirements.md#timeouts-on-the-limited-user) calls required.
