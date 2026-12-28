@@ -81,6 +81,10 @@ export default function WebhookEventsPage() {
     for (const c of customersData?.data ?? []) m[c.id] = c.display_name
     return m
   }, [customersData])
+  // With no active endpoint, a resend reaches no one, so Resend is left out.
+  // While the endpoints load, or after a failed load, it stays.
+  const { data: endpoints } = useQuery({ queryKey: ['webhook-endpoints'], queryFn: () => api.listWebhookEndpoints() })
+  const canResend = !endpoints || endpoints.data.some(e => e.active)
   const [expanded, setExpanded] = useState<string | null>(null)
   // Clone event id of the operator's most recent replay. The timeline
   // highlights and scrolls to its deliveries — in a family of 30+ rows
@@ -176,7 +180,7 @@ export default function WebhookEventsPage() {
                       expanded={isExpanded}
                       highlightEventId={highlightEventId}
                       onToggle={() => setExpanded(isExpanded ? null : event.id)}
-                      onReplay={() => handleReplay(event.id)}
+                      onReplay={canResend ? () => handleReplay(event.id) : undefined}
                     />
                   )
                 })}
@@ -229,7 +233,8 @@ function EventRows({
   expanded: boolean
   highlightEventId: string | null
   onToggle: () => void
-  onReplay: () => void
+  // Left out when there is no active endpoint to send to.
+  onReplay?: () => void
   customerName: Record<string, string>
 }) {
   return (
@@ -265,24 +270,26 @@ function EventRows({
           {timeAgo(event.created_at, wallClockNow())}
         </TableCell>
         <TableCell className="text-right">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs"
-            onClick={e => {
-              e.stopPropagation()
-              onReplay()
-            }}
-          >
-            <RefreshCw size={12} className="mr-1.5" />
-            Resend
-          </Button>
+          {onReplay && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={e => {
+                e.stopPropagation()
+                onReplay()
+              }}
+            >
+              <RefreshCw size={12} className="mr-1.5" />
+              Resend
+            </Button>
+          )}
         </TableCell>
       </TableRow>
       {expanded && (
         <TableRow className="bg-muted/30">
           <TableCell colSpan={6} className="p-0">
-            <DeliveryTimeline eventID={event.id} highlightEventId={highlightEventId} />
+            <DeliveryTimeline eventID={event.id} highlightEventId={highlightEventId} canResend={!!onReplay} />
           </TableCell>
         </TableRow>
       )}
@@ -292,7 +299,7 @@ function EventRows({
 
 // DeliveryTimeline fetches the per-attempt history for a given event and
 // renders a stripped-down timeline.
-function DeliveryTimeline({ eventID, highlightEventId }: { eventID: string; highlightEventId: string | null }) {
+function DeliveryTimeline({ eventID, highlightEventId, canResend }: { eventID: string; highlightEventId: string | null; canResend: boolean }) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['webhook-deliveries', eventID],
     queryFn: () => api.listWebhookDeliveries(eventID),
@@ -330,7 +337,7 @@ function DeliveryTimeline({ eventID, highlightEventId }: { eventID: string; high
   if (deliveries.length === 0) {
     return (
       <div className="px-6 py-4 text-sm text-muted-foreground">
-        No delivery attempts yet {'\u2014'} the event is queued.
+        Not sent: no active endpoint listened for this event. {canResend ? 'Resend it to send it now.' : 'Add or resume an endpoint, then resend it.'}
       </div>
     )
   }
