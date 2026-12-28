@@ -39,7 +39,7 @@ picks a version.
   day the file was first written. It is not an API version: it does not
   change when the API changes, and you cannot request it.
 - **Every JSON answer carries a `Hardcount-Version` header:** the release of
-  the server that answered. A release image says its tag, such as `v0.16.0`.
+  the server that answered. A release image says its tag, such as `v0.16.1`.
   An image built from `main` says `dev-` and the commit, such as
   `dev-9c4a343`. A server built from source says `dev`.
 
@@ -81,8 +81,8 @@ Read these before every upgrade:
    v0.6.0, a release with steps to take repeats them under **Before you
    upgrade**. v0.4.0 has them too.
 
-Take a backup before you upgrade. To go back, restore that backup: see
-[Going back](upgrades.md#going-back).
+Take a backup before you upgrade. To go back past a migration, restore that
+backup: see [Going back](upgrades.md#going-back).
 
 ## Security fixes
 
