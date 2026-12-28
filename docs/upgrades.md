@@ -3832,8 +3832,8 @@ On one VM:
 
      **You see:** `state:        up to date, nothing to apply`. If it says
      `behind`, do not go on: this is still the newer release, and it would
-     upgrade the restored database again. Your terminal holds the old
-     `HARDCOUNT_IMAGE`: open a new terminal and run these again. If git
+     upgrade the restored database again. Your terminal still holds the newer
+     release's `HARDCOUNT_IMAGE`: open a new terminal and run these again. If git
      refuses with `Your local changes … would be overwritten`, set your
      edits aside as step 2 of [Upgrade on one VM](#upgrade-on-one-vm) says,
      and run these again.
