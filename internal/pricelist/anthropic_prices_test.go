@@ -10,7 +10,7 @@ import (
 // anthropicPricesChecked is the date anthropicListPrices was last compared
 // with Anthropic's pricing page. When you check the page again, update the
 // table and this date (docs/dev/release-checklist.md).
-const anthropicPricesChecked = "2026-12-16"
+const anthropicPricesChecked = "2026-12-28"
 
 // anthropicPricingPage is the page the table is copied from.
 const anthropicPricingPage = "https://platform.claude.com/docs/en/about-claude/pricing"
@@ -36,6 +36,7 @@ var anthropicListPrices = []anthropicListPrice{
 	{"claude-mythos-5.1", "", "10", "50", "0.25", "12.50", "20", true, anthropicPricesChecked},
 	{"claude-fable-5", "", "10", "50", "1", "12.50", "20", true, anthropicPricesChecked},
 	{"claude-mythos-5", "", "10", "50", "1", "12.50", "20", true, anthropicPricesChecked},
+	{"claude-opus-5.6", "", "4", "20", "0.20", "5", "8", true, anthropicPricesChecked},
 	{"claude-opus-5.5", "", "4", "20", "0.20", "5", "8", true, anthropicPricesChecked},
 	{"claude-opus-5", "", "5", "25", "0.50", "6.25", "10", true, anthropicPricesChecked},
 	{"claude-opus-4.8", "", "5", "25", "0.50", "6.25", "10", true, anthropicPricesChecked},
@@ -44,6 +45,7 @@ var anthropicListPrices = []anthropicListPrice{
 	{"claude-opus-4.5", "", "5", "25", "0.50", "6.25", "10", true, anthropicPricesChecked},
 	{"claude-opus-4.1", "", "15", "75", "1.50", "18.75", "30", true, anthropicPricesChecked},
 	{"claude-opus-4", "", "15", "75", "1.50", "18.75", "30", true, anthropicPricesChecked},
+	{"claude-sonnet-5.6", "", "2", "10", "0.10", "2.50", "4", true, anthropicPricesChecked},
 	{"claude-sonnet-5.5", "", "2", "10", "0.10", "2.50", "4", true, anthropicPricesChecked},
 	{"claude-sonnet-5", "", "2", "10", "0.20", "2.50", "4", true, anthropicPricesChecked},
 	{"claude-sonnet-4.6", "", "3", "15", "0.30", "3.75", "6", true, anthropicPricesChecked},

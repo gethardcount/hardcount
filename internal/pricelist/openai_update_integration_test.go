@@ -43,8 +43,8 @@ func TestApplyUpdate_OpenAIFromList1_0_0(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.From.Version != "1.0.0" || p.To.Version != "2.1.0" {
-		t.Errorf("preview from %v to %v, want 1.0.0 to 2.1.0", p.From, p.To)
+	if p.From.Version != "1.0.0" || p.To.Version != "2.2.0" {
+		t.Errorf("preview from %v to %v, want 1.0.0 to 2.2.0", p.From, p.To)
 	}
 	adds, long, rates := 0, 0, []string{}
 	for _, l := range p.Prices.Changes {

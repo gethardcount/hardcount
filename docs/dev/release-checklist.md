@@ -109,6 +109,7 @@ A top-up is the invoice that sells credit ([Sell prepaid credit](../guides/sell-
     ```
 
   Then run `go test ./internal/pricelist/ ./internal/integrations/litellm/`.
+- [ ] Open [OpenAI's pricing page](https://developers.openai.com/api/docs/pricing) and compare its **Standard** prices with the `openai` block of `ai_models.yaml`: short and long context, cached input, both cache writes, `chat-latest`, Codex and the embeddings. The list leaves out the page's other specialized models on purpose. If a price moved or a model was added, change the block (and, for a new model, `modelFamilies` in `mapper.go`), bump the version, and add a CHANGELOG line as above. When you have checked it, change the page's date in the list's description.
 
 ## The release commit
 

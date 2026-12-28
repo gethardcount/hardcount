@@ -215,6 +215,8 @@ func TestLiteLLM_ModelFamiliesE2E(t *testing.T) {
 		t.Fatalf("resend of a stored call: %s, want accepted 0, deduplicated 1", got)
 	}
 
+	rt.spend("fam_opus56", "claude-opus-5-6", 1_000_000, 0, 100_000)
+	rt.spend("fam_sonnet56", "anthropic/claude-sonnet-5-6", 2_000_000, 1_000_000, 100_000)
 	rt.spend("fam_opus55", "claude-opus-5-5", 1_000_000, 0, 100_000)
 	rt.spend("fam_sonnet55", "anthropic/claude-sonnet-5-5", 2_000_000, 1_000_000, 100_000)
 	rt.spend("fam_sonnet5", "claude-sonnet-5", 1_000_000, 0, 100_000)
@@ -241,6 +243,11 @@ func TestLiteLLM_ModelFamiliesE2E(t *testing.T) {
 	subtotal, lines := rt.close()
 	want := map[string]int64{
 		"Tokens (claude-opus-5 · input)":                            500, // the stored old row
+		"Tokens (claude-opus-5.6 · input)":                          400,
+		"Tokens (claude-opus-5.6 · output)":                         200,
+		"Tokens (claude-sonnet-5.6 · input)":                        200,
+		"Tokens (claude-sonnet-5.6 · cache_read)":                   10,
+		"Tokens (claude-sonnet-5.6 · output)":                       100,
 		"Tokens (claude-opus-5.5 · input)":                          400,
 		"Tokens (claude-opus-5.5 · output)":                         200,
 		"Tokens (claude-sonnet-5.5 · input)":                        200,

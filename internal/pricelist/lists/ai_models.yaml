@@ -1,5 +1,5 @@
 key: ai_models
-version: 2.1.0
+version: 2.2.0
 name: AI models token pricing
 summary: |
   Ready-made pricing for reselling Claude (Anthropic) and GPT (OpenAI) API
@@ -10,11 +10,11 @@ description: |
 
     • A usage meter that counts tokens
     • Per-token prices for every Claude model on Anthropic's pricing page
-      on 2026-12-13: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.5,
-      Sonnet 5.5, Haiku 5.5), Fable 5.1 and Mythos 5.1, the earlier 5 and 4.x
-      models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
+      on 2026-12-28: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.6,
+      Sonnet 5.6, Haiku 5.5), Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1,
+      the earlier 5 and 4.x models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
       last published prices
-    • Per-token prices from OpenAI's pricing page on 2026-12-13 for the
+    • Per-token prices from OpenAI's pricing page on 2026-12-28 for the
       GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
       embedding models; the o-series reasoning models and older GPT-5,
       GPT-4 and 3.5 models at their last published prices. Specialized and
@@ -23,7 +23,7 @@ description: |
       cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
       cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
       (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-      Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
+      Opus 5.6, Sonnet 5.6, Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
       5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
       prices it
     • A second, higher set of prices for long prompts: Haiku 5.5's above
@@ -461,6 +461,40 @@ providers:
       - meter: tokens
         dimension_match: { model: claude-mythos-5.1, token_type: cache_write_1h }
         unit_amount_cents: '0.002'
+
+      # Claude Opus 5.6 — input $4 / output $20 per million; cache read 0.05x input (page-checked 2026-12-28).
+      - meter: tokens
+        dimension_match: { model: claude-opus-5.6, token_type: input }
+        unit_amount_cents: '0.0004'
+      - meter: tokens
+        dimension_match: { model: claude-opus-5.6, token_type: output }
+        unit_amount_cents: '0.002'
+      - meter: tokens
+        dimension_match: { model: claude-opus-5.6, token_type: cache_read }
+        unit_amount_cents: '0.00002'
+      - meter: tokens
+        dimension_match: { model: claude-opus-5.6, token_type: cache_write_5m }
+        unit_amount_cents: '0.0005'
+      - meter: tokens
+        dimension_match: { model: claude-opus-5.6, token_type: cache_write_1h }
+        unit_amount_cents: '0.0008'
+
+      # Claude Sonnet 5.6 — input $2 / output $10 per million; cache read 0.05x input (page-checked 2026-12-28).
+      - meter: tokens
+        dimension_match: { model: claude-sonnet-5.6, token_type: input }
+        unit_amount_cents: '0.0002'
+      - meter: tokens
+        dimension_match: { model: claude-sonnet-5.6, token_type: output }
+        unit_amount_cents: '0.001'
+      - meter: tokens
+        dimension_match: { model: claude-sonnet-5.6, token_type: cache_read }
+        unit_amount_cents: '0.00001'
+      - meter: tokens
+        dimension_match: { model: claude-sonnet-5.6, token_type: cache_write_5m }
+        unit_amount_cents: '0.00025'
+      - meter: tokens
+        dimension_match: { model: claude-sonnet-5.6, token_type: cache_write_1h }
+        unit_amount_cents: '0.0004'
 
       # Claude Opus 5.5 — input $4 / output $20 per million; cache read 0.05x input (page-checked 2026-10-22).
       - meter: tokens

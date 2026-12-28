@@ -34,7 +34,7 @@ many plans as you need. The call:
 
 | Provider (`providers`) | Models it prices | Kinds of token (`token_type`) |
 |---|---|---|
-| `anthropic` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
+| `anthropic` | `claude-fable-5.2`, `claude-mythos-5.2`, `claude-fable-5.1`, `claude-mythos-5.1`, `claude-opus-5.6`, `claude-sonnet-5.6`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5` (two prices, by `context_tier`), `claude-fable-5`, `claude-mythos-5`, `claude-opus-5`, `claude-sonnet-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-opus-4.5`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-4.6`, `claude-sonnet-4.5`, `claude-sonnet-4`, `claude-haiku-4.5`, `claude-3.5-sonnet`, `claude-3.5-haiku`, `claude-3-opus`, `claude-3-sonnet`, `claude-3-haiku` | `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h` |
 | `openai` | `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro` (each of these with two prices, by `context_tier`), `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.3-codex`, `gpt-5.2`, `gpt-5.2-pro`, `chat-latest`, `gpt-5.1`, `gpt-5.1-codex`, `gpt-5.1-codex-max`, `gpt-5.1-codex-mini`, `gpt-5.1-chat`, `gpt-5.1-chat-latest`, `gpt-5`, `gpt-5-codex`, `gpt-5-chat`, `gpt-5-chat-latest`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, `o1`, `o1-pro`, `o1-mini`, `o3`, `o3-pro`, `o3-mini`, `o4-mini`, `text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002` | `input`, `output`, `cache_read` where the model has it, and `cache_write_30m` and `cache_write_12h` on the GPT-6 and GPT-5.6 models |
 
 Send the model name exactly as the table shows it, in the `model`
@@ -86,7 +86,7 @@ dimension. A LiteLLM proxy does this for you: Hardcount turns a name such as
   a regional endpoint costs you 10% more than global for Claude 4.5 and
   later models; the list charges the same for both. Fast mode, US-only
   inference and batch prices are not applied.
-- **OpenAI's prices are from its pricing page on 2026-12-13, plus your
+- **OpenAI's prices are from its pricing page on 2026-12-28, plus your
   markup.** Models the page no longer lists keep their last published
   price. The list bills some calls below what OpenAI charges you:
   - **Cache writes on GPT-5.6 and later** cost 1.25x input for the
@@ -132,7 +132,7 @@ curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
 
 ```text
 [{"key":"ai_models","name":"AI models token pricing","providers":["anthropic","openai"]}]
-{"id":"hc_pln_…","code":"gpt_api","price_list":{"key":"ai_models","version":"2.1.0","markup_percent":"30","providers":["openai"]}}
+{"id":"hc_pln_…","code":"gpt_api","price_list":{"key":"ai_models","version":"2.2.0","markup_percent":"30","providers":["openai"]}}
 ```
 
 - **`name` and `code` are required.** They follow the rules of
@@ -163,7 +163,7 @@ curl -s -X POST "$HARDCOUNT/v1/price-lists/ai_models/plans" \
 A release can bring a new version of `ai_models`, with new models or new
 prices. A plan made from the list keeps its prices until you update it. Its
 page says which list made it, such as "Made from the price list “AI models
-token pricing”, version 2.1.0, at a 30% markup, for Anthropic."
+token pricing”, version 2.2.0, at a 30% markup, for Anthropic."
 
 1. On the plan's page, click **Update prices**. The dialog shows what the
    list in this release changes on the plan, at its markup and providers.
@@ -229,8 +229,8 @@ jq '{markup_percent, providers, fingerprint}' preview.json \
 you edited:
 
 ```text
-{"to":{"key":"ai_models","version":"2.1.0"},"markup_percent":"30","up_to_date":false,"changes":134,"left_alone":["edited"]}
-{"to":{"key":"ai_models","version":"2.1.0"},"markup_percent":"30"}
+{"to":{"key":"ai_models","version":"2.2.0"},"markup_percent":"30","up_to_date":false,"changes":144,"left_alone":["edited"]}
+{"to":{"key":"ai_models","version":"2.2.0"},"markup_percent":"30"}
 ```
 
 If anything the preview shows changed after it, such as a price or cost it
@@ -249,7 +249,7 @@ agreed to 20%:
    customers get this plan** unticked: it starts ticked only for your first
    plan.
 2. Click **Create plan**. The new plan's page says "Made from the price list
-   “AI models token pricing”, version 2.1.0, at a 20% markup, for
+   “AI models token pricing”, version 2.2.0, at a 20% markup, for
    Anthropic." It updates from the list as the first plan does.
 3. On Bob's page, click **Move** and pick the new plan. His usage so far is
    billed at the old plan's prices, and the new plan bills from now.

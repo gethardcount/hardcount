@@ -196,7 +196,7 @@ func TestCreatePlan_TwiceAtOnceMakesOnePlan(t *testing.T) {
 			if !errors.Is(err, errs.ErrAlreadyExists) || errs.Field(err) != field {
 				t.Fatalf("second create: %v on %q, want already exists on %s", err, errs.Field(err), field)
 			}
-			for table, want := range map[string]int{"meters": 1, "plans": 1, "plan_prices": 359, "plan_price_lists": 1, "provider_cost_rates": 289} {
+			for table, want := range map[string]int{"meters": 1, "plans": 1, "plan_prices": 369, "plan_price_lists": 1, "provider_cost_rates": 299} {
 				if n := countRows(t, f.db, tenantID, table); n != want {
 					t.Errorf("%s: %d rows, want the first create's %d", table, n, want)
 				}
