@@ -194,10 +194,8 @@ export default function CustomersPage() {
     createMutation.mutate(data)
   })
 
-  // Export uses the server-side streaming endpoint so the full
-  // tenant dataset is dumped (not just the page currently in view).
-  // Client-side row-build approach previously here only exported
-  // the visible page — wrong for "I take my data" use case.
+  // The server streams every customer. It takes none of the page's filters,
+  // so the button says "all".
   const handleExport = async () => {
     try {
       await downloadServerCSV('/v1/exports/customers.csv', 'customers.csv')
@@ -219,7 +217,7 @@ export default function CustomersPage() {
           {total > 0 && (
             <Button variant="outline" size="sm" onClick={handleExport}>
               <Download size={16} className="mr-2" />
-              Export CSV
+              Export all as CSV
             </Button>
           )}
           <Button size="sm" onClick={() => setShowCreate(true)}>

@@ -2,7 +2,7 @@
 // side by side with nothing to tell them apart.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow } from '../src/lib/creditNoteCsv.ts'
+import { CREDIT_NOTE_CSV_HEADERS, creditNoteCsvRow, creditNoteMatchesSearch } from '../src/lib/creditNoteCsv.ts'
 
 const note = {
   credit_note_number: 'CN-0001',
@@ -32,4 +32,10 @@ test('each credit note row names its currency', () => {
 test('the export names money returned another way', () => {
   const row = creditNoteCsvRow({ ...note, out_of_band_amount_cents: 1400 }, 'Acme', 'INV-0001')
   assert.equal(row[CREDIT_NOTE_CSV_HEADERS.indexOf('Returned another way')], '14.00')
+})
+
+test('the search finds a note by number, reason, customer or invoice', () => {
+  for (const q of ['', 'cn-0001', 'DUPL', 'acme', 'inv-0001'])
+    assert.equal(creditNoteMatchesSearch(note, q, 'Acme', 'INV-0001'), true, q)
+  assert.equal(creditNoteMatchesSearch(note, 'globex', 'Acme', undefined), false)
 })
