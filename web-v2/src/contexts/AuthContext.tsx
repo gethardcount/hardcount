@@ -22,6 +22,9 @@ export interface UserContext {
 interface AuthState {
   user: UserContext | null
   loading: boolean
+  // Why the session check failed, when the server gave no answer. The
+  // operator may still be signed in, so a page offers Retry, not sign-in.
+  checkError: unknown
   // True after a session ended while the dashboard was open (not after a
   // deliberate sign-out). The sign-in page says so; cleared on sign-in.
   sessionEnded: boolean
@@ -69,6 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // router; the check is per page load, which is what the probe is too.
   const skipProbe = isCustomerTokenRoute(window.location.pathname)
   const [loading, setLoading] = useState(!skipProbe)
+  const [checkError, setCheckError] = useState<unknown>(null)
   const [sessionEnded, setSessionEnded] = useState(false)
 
   // The api client reports every 401; the watcher confirms with whoami and,
@@ -97,14 +101,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next = toUserContext(info)
       if (next) setSessionEnded(false)
       setUser(next)
+      setCheckError(null)
     } catch (err) {
-      // 401 means no session — the user will be sent to /login by
-      // ProtectedRoute. Anything else is logged but treated the same
-      // to avoid pinning the app on a transient error.
-      if (!(err instanceof ApiError) || err.status !== 401) {
-        console.error('whoami failed:', err)
-      }
+      // Only a 401 means there is no session: ProtectedRoute then sends the
+      // operator to sign in. After any other failure it offers Retry.
       setUser(null)
+      setCheckError(err instanceof ApiError && err.status === 401 ? null : err)
     }
   }, [])
 
@@ -126,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // explains it instead of bouncing back to itself.
     await confirmSessionKept(authApi.whoami, err => err instanceof ApiError && err.status === 401)
     setSessionEnded(false)
+    setCheckError(null)
     setUser({
       user_id: res.user_id,
       tenant_id: res.tenant_id,
@@ -224,7 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, loading, sessionEnded, login, logout, refresh, setMode }}>
+    <AuthContext.Provider value={{ user, loading, checkError, sessionEnded, login, logout, refresh, setMode }}>
       {children}
     </AuthContext.Provider>
   )
