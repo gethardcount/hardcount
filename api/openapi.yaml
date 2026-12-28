@@ -3101,8 +3101,8 @@ components:
             • Per-token prices for every Claude model on Anthropic's pricing page
               on 2026-12-28: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.6,
               Sonnet 5.6, Haiku 5.5), Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1,
-              the earlier 5 and 4.x models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-              last published prices
+              the earlier 5 and 4.x models, and Haiku 4.5. The 3.x models, which the
+              page no longer lists, are priced at their last published prices
             • Per-token prices from OpenAI's pricing page on 2026-12-28 for the
               GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
               embedding models; the o-series reasoning models and older GPT-5,
@@ -3112,9 +3112,9 @@ components:
               cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
               cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
               (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-              Opus 5.6, Sonnet 5.6, Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-              5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-              prices it
+              Opus 5.6, Sonnet 5.6, Opus 5.5 and Sonnet 5.5, and 0.025x on Fable
+              5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1. OpenAI's cached input is
+              discounted as OpenAI prices it
             • A second, higher set of prices for long prompts: Haiku 5.5's above
               100,000 tokens, and above 272,000 tokens for the OpenAI models that
               have them (GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4). A prompt counts
@@ -18562,8 +18562,8 @@ paths:
                         • Per-token prices for every Claude model on Anthropic's pricing page
                           on 2026-12-28: the current lineup (Fable 5.2, Mythos 5.2, Opus 5.6,
                           Sonnet 5.6, Haiku 5.5), Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1,
-                          the earlier 5 and 4.x models, Haiku 4.5 and Haiku 3.5. Older 3.x models are priced at their
-                          last published prices
+                          the earlier 5 and 4.x models, and Haiku 4.5. The 3.x models, which the
+                          page no longer lists, are priced at their last published prices
                         • Per-token prices from OpenAI's pricing page on 2026-12-28 for the
                           GPT-6 and GPT-5.x models, chat-latest, GPT-4.1, GPT-4o and the
                           embedding models; the o-series reasoning models and older GPT-5,
@@ -18573,9 +18573,9 @@ paths:
                           cache writes cost 1.25x input (5-minute) or 2x input (1-hour); OpenAI
                           cache writes, on GPT-5.6 and later, 1.25x (30-minute) or 2.5x
                           (12-hour). Claude cache reads cost 0.1x input on most models, 0.05x on
-                          Opus 5.6, Sonnet 5.6, Opus 5.5 and Sonnet 5.5, and 0.025x on Fable 5.2, Mythos 5.2, Fable
-                          5.1 and Mythos 5.1. OpenAI's cached input is discounted as OpenAI
-                          prices it
+                          Opus 5.6, Sonnet 5.6, Opus 5.5 and Sonnet 5.5, and 0.025x on Fable
+                          5.2, Mythos 5.2, Fable 5.1 and Mythos 5.1. OpenAI's cached input is
+                          discounted as OpenAI prices it
                         • A second, higher set of prices for long prompts: Haiku 5.5's above
                           100,000 tokens, and above 272,000 tokens for the OpenAI models that
                           have them (GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4). A prompt counts
