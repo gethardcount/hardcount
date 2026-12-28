@@ -34,7 +34,7 @@ A Velox install (Hardcount's name before v0.9.0) cannot be upgraded: see [Coming
 3. See what the upgrade will change. `migrate status` only reads.
 
    ```bash
-   docker compose run --rm hardcount-api migrate status
+   docker compose run --rm -T hardcount-api migrate status </dev/null
    ```
 
    **You see:** the plan. If it says `ahead`, this install ran newer code than the release: check out a newer release and build again. If it says `no migration record`, stop: the upgrade will not run ([why](../../docs/ops/runbook/migration-failed-midway.md#tables-but-no-migration-record)).

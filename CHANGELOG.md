@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Upgrade and going-back steps work when you paste them all at once.** `docker compose run` took the commands pasted after it as its own input, so they never ran. The step that sets the Postgres idle limit skipped its restart the same way. Going back without a restore now also starts the old version only if the database needs no restore ([Going back](docs/upgrades.md#going-back)).
+
 ## [0.16.1] - 2026-12-28
 
 The dashboard no longer sends you to sign in when a session check fails, exports every credit note you filtered, and says when a new price leaves usage unbilled until the next period. Going back to an earlier release works when its steps are pasted into one terminal.
