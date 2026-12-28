@@ -26,7 +26,7 @@ and it needs steps 1 to 4 too: the credit goes down only as usage arrives.
 After step 6 the page is reference, and you can stop there.
 
 **LiteLLM version:** this page is written for 1.112.0, which each change is
-tested with. An older LiteLLM loses more calls, and bills some Claude calls
+tested with. The plugin is also tested with 1.113.4. An older LiteLLM loses more calls, and bills some Claude calls
 too little: [what is different](#older-litellm-versions).
 
 **The plugin serves when Hardcount cannot answer,** by default
@@ -510,7 +510,7 @@ Not tested:
 - A proxy with several workers.
 - Python below 3.13.
 
-Tested with LiteLLM 1.112.0 on each change, and once with 1.83.9 and 1.111.0, all on Python 3.13.
+Tested with LiteLLM 1.112.0 on each change, and once with 1.83.9, 1.111.0 and 1.113.4, all on Python 3.13.
 
 ---
 
