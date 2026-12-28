@@ -19,6 +19,10 @@ original text.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Going back to an earlier release: the steps no longer start the newer one again.** Pasted into one terminal, they left `HARDCOUNT_IMAGE` set there, and Compose uses that before the changed `.env`. So the newer release upgraded the restored database a second time. The backup itself was never touched. The other pages that load `.env` for one command no longer leave its settings in your terminal either ([Going back](docs/upgrades.md#going-back)).
+
 ## [0.16.0] - 2026-12-28
 
 Hardcount is simpler to run: it needs no Redis and has fewer settings, and a person is added to the team with one command. Finalize works out an invoice's tax and issues it in one step, or changes nothing. The AI price list has Claude Opus 5.6 and Sonnet 5.6.

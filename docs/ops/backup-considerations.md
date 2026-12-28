@@ -103,12 +103,15 @@ Each run adds one line to `~/.hardcount/drill.log`, so you can see how long back
 
 Exit codes: `0` passed, `1` a setting is wrong, `2` the backup failed, `3` the restore failed, `4` row counts differ, `5` the container did not start.
 
-**Last, check the money rules on a restored copy.** `hardcount doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. Use the release the copy came from. On one VM, in the same shell as step 1 of that test:
+**Last, check the money rules on a restored copy.** `hardcount doctor` reads the database and reports money records that break Hardcount's rules. The drill removes its copy, so restore into a spare database instead, such as the test database of [Test a restore](../production-one-vm.md#test-a-restore), and run the doctor before you delete it. Use the release the copy came from. On one VM, in `/opt/hardcount/deploy/compose`:
 
 ```bash
+(
+set -a; . ./.env; set +a
 docker compose run --rm \
   -e DATABASE_URL="postgres://hardcount:${POSTGRES_PASSWORD}@postgres:5432/hardcount_restore_test?sslmode=disable" \
   hardcount-api doctor
+)
 ```
 
 Elsewhere, run `hardcount doctor` with `DATABASE_URL` set to the copy.

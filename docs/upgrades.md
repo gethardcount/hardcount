@@ -3789,9 +3789,12 @@ On one VM:
 
 3. Empty the database and restore the backup into it. `dropdb` deletes the
    database Hardcount runs on, so check first that step 2 found the right file. Use your
-   backup's file name in the last line.
+   backup's file name in the last line. Keep the parentheses: they stop your
+   terminal from holding the settings in `.env`, which would win over the
+   change step 4 makes there.
 
    ```bash
+   (
    set -a; . ./.env; set +a
    docker compose exec -T postgres dropdb -U hardcount hardcount
    docker compose exec -T postgres createdb -U hardcount hardcount
@@ -3802,6 +3805,7 @@ On one VM:
      -e DATABASE_URL="postgres://hardcount:${POSTGRES_PASSWORD}@localhost:5432/hardcount?sslmode=disable" \
      -e HARDCOUNT_RESTORE_CONFIRM=yes \
      postgres:16 bash /scripts/restore.sh /var/backups/hardcount/hardcount_20261019_143000.dump
+   )
    ```
 
    **You see:** `All critical tables present.`, a "Restore Summary" block
@@ -3826,7 +3830,10 @@ On one VM:
      docker compose run --rm hardcount-api migrate status
      ```
 
-     **You see:** `state:        up to date, nothing to apply`. If git
+     **You see:** `state:        up to date, nothing to apply`. If it says
+     `behind`, do not go on: this is still the newer release, and it would
+     upgrade the restored database again. Your terminal still holds the newer
+     release's `HARDCOUNT_IMAGE`: open a new terminal and run these again. If git
      refuses with `Your local changes … would be overwritten`, set your
      edits aside as step 2 of [Upgrade on one VM](#upgrade-on-one-vm) says,
      and run these again.
