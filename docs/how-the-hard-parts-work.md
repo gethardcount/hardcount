@@ -36,14 +36,15 @@ flowchart LR
 - the paid invoice, with its number;
 - the credit it sold;
 - its webhook events;
-- its audit row;
 - the receipt email.
+
+A payment you record by hand saves its audit row there too, and sends no receipt.
 
 **Nothing calls Stripe while a transaction is open.** A slow answer would hold a connection and its locks for as long as it takes. So Hardcount commits, calls Stripe, and then saves the answer in a new transaction.
 
 **A function that is given a transaction uses only that one.** If it took a second connection, it would wait for the pool while holding the first. With as many of them at once as the pool has connections, none could finish. A test refuses such a call.
 
-**Where it ends.** That test covers functions that are given a transaction. For a function that opens its own, code review holds both rules. One write may also be left out: a payment email that cannot be saved is logged and skipped, and the payment is still recorded.
+**Where it ends.** That test covers functions that are given a transaction. For a function that opens its own, code review holds both rules, and load tests cover a few. One write may also be left out: a payment email that cannot be saved is logged and skipped, and the payment is still recorded.
 
 Code: [`postgres_payment.go`](../internal/invoice/postgres_payment.go) · Tests: [`outbox_in_tx_integration_test.go`](../internal/payment/outbox_in_tx_integration_test.go), [`tx_connection_test.go`](../internal/arch/tx_connection_test.go) · Decision: [ADR-040](adr/040-outbox-always-on.md)
 
@@ -55,7 +56,7 @@ Code: [`postgres_payment.go`](../internal/invoice/postgres_payment.go) · Tests:
 
 1. **Claim.** A short transaction takes a batch with `FOR UPDATE SKIP LOCKED`, and moves each row's next try into the future. That is the claim's lease.
 2. **Send,** after that transaction has ended, so no lock on the row is held.
-3. **Mark** the result. A failure counts only if the claim is still its own: once another copy has taken the row, a late failure changes nothing.
+3. **Mark** the result. A late failure changes nothing once another copy has taken the row, or, for a delivery to your server, once that copy has recorded its result.
 
 If the server dies after step 1, the lease ends and the row is claimed again.
 
@@ -98,14 +99,14 @@ Code: [`webhook/outbox.go`](../internal/webhook/outbox.go), [`webhook/service.go
 
 At the end it deletes old idempotency keys and old sign-in attempts.
 
-- **The times:** a lease lasts 10 seconds and is renewed every 3. A copy that gets no renewal through for 6 seconds stops its own work, before anyone else can take the lease. Only the database's clock decides when a lease ends, so two servers' clocks need not agree.
+- **The times:** a lease lasts 10 seconds and is renewed every 3. A copy that gets no renewal through for 6 to 9 seconds stops its own work, before anyone else can take the lease. Only the database's clock decides when a lease ends, so two servers' clocks need not agree.
 - **Why a row and not an advisory lock:** a session lock lives as long as its connection. When a server's network fails, that connection can outlive the server.
 - **Why billing repairs first:** a charge that did succeed is marked paid before anything could charge that invoice again.
 - **One bad row does not stop the rest.** A subscription that fails or panics is recorded, and the run goes on with the next one.
 
 **Where it ends.** A copy that freezes and wakes up can run beside its successor for a few seconds. So the lease is not what stops double work. Each email and webhook has its own claim, and each billing period closes once: that is the next section.
 
-Code: [`leader/manager.go`](../internal/platform/leader/manager.go), [`billing/scheduler.go`](../internal/billing/scheduler.go) · Tests: [`lease_integration_test.go`](../internal/platform/leader/lease_integration_test.go), [`failover_integration_test.go`](../internal/platform/leader/failover_integration_test.go), [`scheduler_panic_integration_test.go`](../internal/billing/scheduler_panic_integration_test.go) · Decision: [ADR-114](adr/114-leader-leases-tick-scoped-fencing.md)
+Code: [`leader/manager.go`](../internal/platform/leader/manager.go), [`billing/scheduler.go`](../internal/billing/scheduler.go) · Tests: [`lease_integration_test.go`](../internal/platform/leader/lease_integration_test.go), [`failover_integration_test.go`](../internal/platform/leader/failover_integration_test.go), [`billing_failure_integration_test.go`](../internal/billing/billing_failure_integration_test.go) · Decision: [ADR-114](adr/114-leader-leases-tick-scoped-fencing.md)
 
 ## 4. Two at once
 
@@ -124,7 +125,7 @@ The other money paths use the same tools. Each lock is held until its transactio
 | Subscription row | Every write that ends a billing period and bills it | Two runs bill the same usage twice. The second one finds the period already moved and writes nothing. |
 | Plan row | A bill, and a price change on that plan | A bill misses a price change that took effect during its period, and charges the old price. |
 | Invoice row | A payment, a decline, a void, a refund record, the start of a charge, and the opening of a payment page | One payment is recorded twice, a late decline overwrites a payment, or a card charge and a payment page run at once. |
-| Charge hold (5 minutes) | A card charge, before it calls Stripe | Two charges of one invoice run at once, or an invoice is voided while its card is being charged. |
+| Charge hold (5 minutes) | A card charge, before it calls Stripe, and the automatic collection of an invoice | Two charges of one invoice run at once, or an invoice is voided while its card is being charged. |
 | Customer's credit | Every write to the customer's credit ledger | Two invoices spend the same credit. |
 | Invoice's credit notes | Every new credit note on the invoice | Two refunds each fit the amount left, and together exceed it. |
 | Account's number row | Every new invoice and credit note number | Two documents get the same number. |
@@ -133,7 +134,7 @@ The other money paths use the same tools. Each lock is held until its transactio
 
 **Where it ends.** No test checks the order for a new writer. Review does.
 
-Code: [`engine.go`](../internal/billing/engine.go), [`subscription/postgres.go`](../internal/subscription/postgres.go) · Tests: [`period_closer_integration_test.go`](../internal/billing/period_closer_integration_test.go), and [four leaders racing, one killed mid-run](../internal/billing/exactly_once_failover_integration_test.go) · Decision: [ADR-115](adr/115-one-closer-for-the-billing-period.md)
+Code: [`engine.go`](../internal/billing/engine.go), [`subscription/postgres.go`](../internal/subscription/postgres.go) · Tests: [`period_closer_integration_test.go`](../internal/billing/period_closer_integration_test.go), and [four leaders racing, and a leader killed mid-run](../internal/billing/exactly_once_failover_integration_test.go) · Decision: [ADR-115](adr/115-one-closer-for-the-billing-period.md)
 
 ## 5. A card charge whose answer got lost
 
@@ -177,7 +178,7 @@ Code: [`payment/stripe.go`](../internal/payment/stripe.go), [`charge_hold.go`](.
 
 **The problem.** Some work can only happen after a commit, because it is a call to Stripe. A crash in between leaves it undone, with no error anywhere.
 
-**What Hardcount does.** Four sweeps (reconcilers) open every billing run. Each finds unfinished work and does it again. Doing it twice is safe.
+**What Hardcount does.** Four sweeps (reconcilers) open every billing run. Each finds unfinished work and finishes it. Running one twice is safe.
 
 | Sweep | What it finds |
 |---|---|
@@ -210,7 +211,7 @@ Code: [`reconciler_driver.go`](../internal/billing/reconciler_driver.go), [`paym
 
 If the key cannot be saved, the request is refused with `503` and nothing runs. The first request runs to its end even if its client hangs up.
 
-**Where it ends.** An answer that says nothing changed, such as a `422`, is not stored: the client can correct the request and use the same key. Without a key, a repeated request runs again.
+**Where it ends.** A `401`, `403`, `409`, `422` or `503` is not stored, because nothing changed: the same key can be used again. Without a key, a repeated request runs again.
 
 Code: [`idempotency.go`](../internal/api/middleware/idempotency.go) · Test: [`idempotency_integration_test.go`](../internal/api/middleware/idempotency_integration_test.go) · For API users: [Idempotency](api/idempotency.md)
 
@@ -222,9 +223,9 @@ Code: [`idempotency.go`](../internal/api/middleware/idempotency.go) · Test: [`i
 
 - An ask takes at most 2 seconds.
 - No figure older than 5 minutes is given. With none, the answer is `503`, and the gateway decides.
-- The slower a figure is to work out, the less often it is: one customer uses about a tenth of one connection at most.
+- A figure that is slow to work out is worked out less often: in each copy, one customer uses about a tenth of one connection at most.
 
-**Where it ends.** A customer can go past zero, by up to 5 minutes of usage. Their next credit pays it first.
+**Where it ends.** A customer can go past zero by up to 5 minutes of usage, and by more if the gateway serves on a `503`. Their next credit pays it first.
 
 Code: [`gate.go`](../internal/gate/gate.go) · Test: [`gate_test.go`](../internal/gate/gate_test.go) · Decision: [ADR-142](adr/142-the-server-decides-the-gate.md)
 
@@ -234,14 +235,14 @@ A rule that lives in a habit is lost with the next hurried change. These fail th
 
 | Rule | Test |
 |---|---|
-| One account cannot read another's rows: Postgres row-level security hides them | [`rls_isolation_test.go`](../internal/platform/postgres/rls_isolation_test.go) |
+| One account cannot read another's rows: Postgres row-level security hides them | [`rls_isolation_test.go`](../internal/platform/postgres/rls_isolation_test.go), and [every such table has its policy](../internal/platform/postgres/rls_enumeration_test.go) |
 | Code that skips row-level security is on a list | [`txbypass_allowlist_test.go`](../internal/arch/txbypass_allowlist_test.go) |
-| A package imports another only if the list says so | [`boundaries_test.go`](../internal/arch/boundaries_test.go) |
+| A business package imports another only if the list says so | [`boundaries_test.go`](../internal/arch/boundaries_test.go) |
 | A function given a transaction takes no second connection | [`tx_connection_test.go`](../internal/arch/tx_connection_test.go) |
 | Every function that writes the credit ledger is listed with the callers that take the credit lock | [`ledger_writers_test.go`](../internal/arch/ledger_writers_test.go) |
-| A webhook event is queued in its change's transaction | [`webhook_emit_catalog_test.go`](../internal/arch/webhook_emit_catalog_test.go) |
+| The webhook package has no way to queue an event without the caller's transaction | [`webhook_emit_catalog_test.go`](../internal/arch/webhook_emit_catalog_test.go) |
 | Every goroutine has a named owner | [`goroutines_test.go`](../internal/arch/goroutines_test.go) |
-| Every scheduled job runs under one of the leader roles, and every role has its job | [`singleton_loops_test.go`](../internal/arch/singleton_loops_test.go) |
+| Every `scheduler.Run` loop names a leader role, and every role has exactly one loop | [`singleton_loops_test.go`](../internal/arch/singleton_loops_test.go) |
 
 What no test can see in the code, `hardcount doctor` looks for in the data: totals that do not add up, and work that should have happened by now. It only reads, and you can run it on your own database. [`doctor.go`](../cmd/hardcount/doctor.go)
 
