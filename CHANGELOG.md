@@ -19,6 +19,18 @@ original text.
 
 ## [Unreleased]
 
+### Added
+
+- **API: a customer's outstanding balance says whether credit paid part of it.** `outstanding_balance.credit_applied` in `GET /v1/customers/{id}/overview` covers every invoice in the balance ([#1241](https://github.com/gethardcount/hardcount/issues/1241)).
+
+### Fixed
+
+- **Prices from the next billing period: the dashboard says usage can stay unbilled until then.** **Add price** and **Update prices** now say so where you choose when the prices count.
+- **A failed session check no longer sends you to sign in.** The dashboard offers Retry, and asks you to sign in only when the session is gone ([#1440](https://github.com/gethardcount/hardcount/issues/1440)).
+- **The credit notes file holds every note that matches the page's filters and search.** It stopped at 100. The invoices and customers buttons now read **Export all as CSV**, as those files ignore the filters ([#1439](https://github.com/gethardcount/hardcount/issues/1439)).
+- **A webhook event no endpoint listened for reads as not sent,** not as queued. **Resend** is left out while you have no active endpoint ([#1541](https://github.com/gethardcount/hardcount/issues/1541)).
+- **Outstanding on the customer page opens the customer's open invoices only.** It listed paid and voided ones too ([#1437](https://github.com/gethardcount/hardcount/issues/1437)).
+
 ## [0.16.0] - 2026-12-28
 
 Hardcount is simpler to run: it needs no Redis and has fewer settings, and a person is added to the team with one command. Finalize works out an invoice's tax and issues it in one step, or changes nothing. The AI price list has Claude Opus 5.6 and Sonnet 5.6.

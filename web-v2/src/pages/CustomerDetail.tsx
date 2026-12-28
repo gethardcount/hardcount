@@ -35,7 +35,7 @@ import { useCustomerCurrency, useCustomerSubscriptions } from '@/hooks/useCustom
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 import { paymentTermOptions } from '@/lib/paymentTerms'
 import { invoiceCurrencyPin, type CustomerCurrency } from '@/lib/customerCurrency'
-import { invoiceCreditNote, outstandingIncludesCredit } from '@/lib/customerCredits'
+import { invoiceCreditNote } from '@/lib/customerCredits'
 import { CustomerCreditStat } from '@/components/customer/CustomerCreditStat'
 import { CustomerCreditsSection } from '@/components/customer/CustomerCreditsSection'
 import { genericStatus, invoiceStatus, sentEmailStatus, subscriptionStatus } from '@/lib/statusLabels'
@@ -504,7 +504,7 @@ export default function CustomerDetailPage() {
                     · {overview?.outstanding_balance?.unpaid_count} invoice{overview?.outstanding_balance?.unpaid_count === 1 ? '' : 's'}
                   </span>
                 </p>
-                {outstandingIncludesCredit(overview?.recent_invoices ?? []) && (
+                {overview?.outstanding_balance?.credit_applied && (
                   <p className="text-xs text-muted-foreground mt-0.5">Amount due after credit applied</p>
                 )}
               </Link>

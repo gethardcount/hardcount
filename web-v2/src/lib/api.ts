@@ -853,6 +853,8 @@ export interface CustomerOverview {
     unpaid_count: number
     // One amount per currency, largest first.
     by_currency?: { currency: string; amount_cents: number }[]
+    // Customer credit paid part of one of these invoices.
+    credit_applied?: boolean
   }
 }
 

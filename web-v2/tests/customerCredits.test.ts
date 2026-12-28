@@ -3,7 +3,7 @@
 // $4,160 sat beside a $4,660 invoice with no word about the credit.
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { creditTotalsLine, grantState, grantRevokedLine, grantUsedCents, invoiceCreditNote, ledgerEntryLabel, ledgerEntryTitle, outstandingIncludesCredit, splitGrants } from '../src/lib/customerCredits.ts'
+import { creditTotalsLine, grantState, grantRevokedLine, grantUsedCents, invoiceCreditNote, ledgerEntryLabel, ledgerEntryTitle, splitGrants } from '../src/lib/customerCredits.ts'
 
 const NOW = Date.parse('2026-10-16T12:00:00Z')
 
@@ -85,16 +85,6 @@ test('expiry and usage entries read in plain words, not the server ids', () => {
   assert.equal(ledgerEntryTitle({ entry_type: 'usage', description: 'Applied to invoice hc_inv_9' }), 'Applied')
   assert.equal(ledgerEntryTitle({ entry_type: 'grant', description: 'Welcome credit' }), 'Welcome credit')
   assert.equal(ledgerEntryTitle({ entry_type: 'adjustment', description: '' }), 'Adjustment')
-})
-
-test('"after credit applied" is said only when an unpaid invoice had credit', () => {
-  const paid = { status: 'paid', payment_status: 'succeeded', credits_applied_cents: 50000 }
-  const openNoCredit = { status: 'finalized', payment_status: 'pending', credits_applied_cents: 0 }
-  const openWithCredit = { status: 'finalized', payment_status: 'pending', credits_applied_cents: 50000 }
-  const voided = { status: 'voided', payment_status: 'pending', credits_applied_cents: 50000 }
-  assert.equal(outstandingIncludesCredit([paid, openNoCredit]), false)
-  assert.equal(outstandingIncludesCredit([voided]), false)
-  assert.equal(outstandingIncludesCredit([paid, openWithCredit]), true)
 })
 
 test('commit credit removed by a refund or a lost dispute is "revoked", not used', () => {
