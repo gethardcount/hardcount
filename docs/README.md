@@ -60,7 +60,8 @@ the [quick start](quick-start.md).
   [Threat model](security/threat-model.md) ·
   [What data Hardcount stores](security/data.md) ·
   [Verify a release](ops/verify-a-release.md).
-- **Internals:** [Architecture](architecture.md) ·
+- **Internals:** [How the hard parts work](how-the-hard-parts-work.md) ·
+  [Architecture](architecture.md) ·
   [How we test](testing.md) · [How Hardcount keeps a bill right](ENGINEERING.md) ·
   Benchmarks: [what a crash does to your bills](benchmarks/failure-correctness.md)
   and [how fast Hardcount takes usage](benchmarks/sustained-throughput.md) ·
