@@ -62,9 +62,9 @@ sequenceDiagram
 
 **With any other gateway, you make two calls:** one to [ask before serving](docs/stop-usage-when-credit-runs-out.md), and one to [send the usage after](docs/first-invoice.md).
 
-**Prices.** Each customer is on a plan: a list of prices for each model and type of token. Usage of a model with no price is recorded but not billed, and Hardcount tells you, so you can add one. [How a price is picked](docs/ai-pricing.md#how-hardcount-picks-the-price-for-an-event)
+**Prices.** Each customer needs a plan: a list of prices for each model and type of token. Usage of a model with no price is recorded but not billed, and Hardcount tells you, so you can add one. [How a price is picked](docs/ai-pricing.md#how-hardcount-picks-the-price-for-an-event)
 
-**A customer can go a little past zero.** Hardcount's figure and the answer your gateway keeps are each some seconds old. In our tests, a customer was refused 1 to 7 seconds after passing zero. One with very many events takes longer, and one your gateway does not ask about is not stopped. No card is charged for it: their next credit purchase pays it first. [How far past zero](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)
+**A customer can go a little past zero.** Hardcount's figure and the answer your gateway keeps are each some seconds old. In our tests, with usage sent at once, a customer was refused 1 to 7 seconds after passing zero. LiteLLM sends usage every 5 seconds, which can add up to 5 more. A customer with very many events takes longer, and one your gateway does not ask about is not stopped. No card is charged for it: their next credit purchase pays it first. [How far past zero](docs/stop-usage-when-credit-runs-out.md#how-far-past-zero-a-customer-can-go)
 
 ---
 
@@ -115,7 +115,7 @@ cd hardcount/deploy/compose
 ./quickstart.sh
 ```
 
-If port 8080 is taken, start with `HARDCOUNT_PORT=9000 ./quickstart.sh`.
+If port 8080 is taken, run `./quickstart.sh destroy`, then `HARDCOUNT_PORT=9000 ./quickstart.sh`, and use port 9000 below.
 
 **You see:** "Hardcount is running.", then your dashboard address, email, password and a test API key. The script also saves them, and a live key, in `deploy/compose/quickstart-credentials.json`.
 

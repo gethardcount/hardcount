@@ -39,10 +39,10 @@ A Velox install (Hardcount's name before v0.9.0) cannot be upgraded: see [Coming
 
    **You see:** the plan. If it says `ahead`, this install ran newer code than the release: check out a newer release and build again. If it says `no migration record`, stop: the upgrade will not run ([why](../../docs/ops/runbook/migration-failed-midway.md#tables-but-no-migration-record)).
 
-4. Start the new build. It applies the database upgrades as it starts.
+4. Start the new build. It applies the database upgrades as it starts. `--remove-orphans` removes the Redis container earlier releases used. If you run other containers under the same project name, [remove only Redis](../../docs/upgrades.md#redis-is-gone-and-so-are-the-limits-on-api-calls).
 
    ```bash
-   docker compose up -d
+   docker compose up -d --remove-orphans
    ```
 
    **You see:** after a few seconds, `curl -fsS http://localhost/health/ready` (`localhost:8080` if `NGINX_HTTP_PORT=127.0.0.1:8080`, as in Production on one VM) answers `"status":"ok"` again.

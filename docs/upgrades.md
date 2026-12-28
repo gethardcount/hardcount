@@ -115,7 +115,9 @@ On v0.15.0, in this order:
 
 1. **Check your settings** against [Settings that are gone](#settings-that-are-gone).
    Set `HOSTED_INVOICE_BASE_URL` if you had only `CUSTOMER_PORTAL_URL`, and
-   `DATABASE_URL` if you had only `DB_HOST` and the others.
+   `DATABASE_URL` if you had only `DB_HOST` and the others. On Compose, delete
+   any `redis` lines from your own `docker-compose.override.yml` when you get
+   the new release's files, before you pull its images.
 2. **Run [00326's query](#migration-00326-usage-drafts-and-invoices-without-their-tax)**
    and do its step for each row. Any row it still lists stops the upgrade.
 3. **Record each lost dispute that has no credit note**
@@ -123,23 +125,40 @@ On v0.15.0, in this order:
    upgrade there is no button or route for it.
 4. **Release the LiteLLM usage still held,** on the **Usage** page in each
    mode ([how](#held-litellm-usage-is-removed)). The upgrade deletes the rest.
+   A released call from before the customer's plan started is not billed:
+   charge it on a one-off invoice.
 5. **List the invoices Stripe refused as below its minimum charge**
    ([query](#invoices-stripe-refused-as-below-its-minimum-charge)), and keep
-   the list. The upgrade drops what marks them.
-6. **If your code calls the API,** read the sections below that say "Breaking",
-   or that name a route or field you use, and change it with the upgrade.
-7. **Stop every copy of v0.15.0,** even a single copy whose deploy starts the
-   new process before it stops the old one.
-8. **Take the backup** ([step 2](#before-you-upgrade)), then run 00326's query
+   the list. The upgrade drops what marks them. Run the three queries under
+   [Invoices you create](#invoices-you-create) too, and do their steps.
+6. **If your code calls the API, or you have alerts on Hardcount's metrics,**
+   read the sections below that name a route, field or metric you use, and
+   change it with the upgrade.
+7. **If you added your own price for Claude Opus 5.6 or Sonnet 5.6,** add the
+   same prices again, counting **From now**, for the names `claude-opus-5.6`
+   and `claude-sonnet-5.6`. LiteLLM calls arrive under those names once the new
+   release starts, and are not billed without them
+   ([why](#claude-opus-56-and-sonnet-56-press-update-prices)).
+8. **Stop every copy of v0.15.0,** even a single copy whose deploy starts the
+   new process before it stops the old one. On Compose, run
+   `docker compose stop hardcount-api`, and leave Postgres running: the next
+   step needs it.
+9. **Take the backup** ([step 2](#before-you-upgrade)), then run 00326's query
    once more.
 
    **You see:** no rows. With every copy stopped first, nothing is recorded
    after the backup, so a restore loses nothing.
-9. **Upgrade,** as [Upgrade on one VM](#upgrade-on-one-vm) or
-   [Upgrade two or more copies](#upgrade-two-or-more-copies) says.
+10. **Upgrade,** as [Upgrade on one VM](#upgrade-on-one-vm) or
+    [Upgrade two or more copies](#upgrade-two-or-more-copies) says.
 
-Right after it, press **Update prices** on each plan made from the AI price
-list ([why](#claude-opus-56-and-sonnet-56-press-update-prices)).
+Right after it:
+
+- **Press Update prices** on each plan made from the AI price list
+  ([why](#claude-opus-56-and-sonnet-56-press-update-prices)).
+- **Send the usage from while Hardcount was stopped.** LiteLLM tries for a
+  minute or so, then drops it: find those calls and send them again
+  ([how](ops/runbook/litellm-spend-gap.md)). If your own code sends usage, send
+  again what failed.
 
 ### Claude Opus 5.6 and Sonnet 5.6: press Update prices
 
@@ -161,6 +180,8 @@ names, `claude-opus-5.6` and `claude-sonnet-5.6`.
 - On a plan you made by hand, which has no **Update prices**, add prices for
   the two new names, counting from now
   ([how](ai-pricing.md#change-a-price)).
+- On either, add them before you upgrade, and no call in between goes
+  unbilled.
 
 Leave the old price in place: it still bills the calls from before the
 upgrade.
@@ -201,10 +222,10 @@ memory, only the requests to sign-in, first setup and the public pages
 - **On the Compose stack,** first delete any `redis` lines from your own
   `docker-compose.override.yml`. Then, in step 4 of
   [Upgrade on one VM](#upgrade-on-one-vm), `--remove-orphans` removes the old
-  Redis container, which held no billing data. The flag removes every container of this Compose project that its files do not
-  name. If you run others under the same project name (by default the folder's
-  name, `compose`), leave the flag out and remove only Redis with
-  `docker rm -f`.
+  Redis container, which held no billing data. The flag removes every
+  container of this Compose project that its files do not name. If you run
+  others under the same project name (by default the folder's name,
+  `compose`), leave the flag out and remove only Redis with `docker rm -f`.
 - **With a Redis of your own,** keep it running and keep `REDIS_URL` set
   while you may still go back: v0.15.0 in production does not start without
   both. Switch it off once no copy runs an older release.
@@ -3672,15 +3693,16 @@ release starts. This example moves to `v0.16.0`.
    **You see:** a few `Container … Running` lines, then the plan. It lists
    the migrations to apply, or says `up to date, nothing to apply`.
 
-4. Start the new images.
+4. Start the new images. `--remove-orphans` removes the Redis container
+   v0.15.0 used, and any other container of this Compose project that is not
+   Hardcount's. If you run others in a folder of the same name, `compose`,
+   leave it out
+   ([how to remove only Redis](#redis-is-gone-and-so-are-the-limits-on-api-calls)).
 
    ```bash
    docker compose up -d --remove-orphans
    docker compose exec hardcount-api /usr/local/bin/hardcount version
    ```
-
-   `--remove-orphans` removes the Redis container v0.15.0 used
-   ([when to leave it out](#redis-is-gone-and-so-are-the-limits-on-api-calls)).
 
    **You see:** `hardcount v0.16.0`, and
    `curl -fsS http://localhost:8080/health/ready` answers `"status":"ok"`
