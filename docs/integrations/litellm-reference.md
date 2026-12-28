@@ -10,7 +10,8 @@ the way, and every setting of the plugin. To connect a proxy, start with the
 | How a call becomes usage, and which calls bill | [What lands in Hardcount](#what-lands-in-hardcount) |
 | How calls get lost, and how to lose fewer | [What LiteLLM can lose](#what-litellm-can-lose-and-what-to-do) |
 | What the counts and errors of a send mean | [Response](#response) |
-| Why a call was refused | [Usage for a customer Hardcount does not know yet](#usage-for-a-customer-hardcount-does-not-know-yet) |
+| Why the plugin refused a call | [What a caller gets](#what-a-caller-gets) |
+| Why a call's usage was refused, and how to send it again | [Usage for a customer Hardcount does not know yet](#usage-for-a-customer-hardcount-does-not-know-yet) |
 
 ## The plugin
 

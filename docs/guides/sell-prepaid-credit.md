@@ -20,6 +20,14 @@ page, does step 1.
   ([Connect Stripe](connect-stripe.md)). Recording a payment you received
   does not need it.
 
+From the `hardcount` folder of the quick start:
+
+```bash
+export HARDCOUNT=http://localhost:8080
+export HARDCOUNT_KEY=$(jq -r .secret_key_test deploy/compose/quickstart-credentials.json)
+CUSTOMER_ID=hc_cus_…   # your customer's ID
+```
+
 The seller name in the customer's email and on their payment page is the
 business name in **Settings → General**.
 
@@ -174,6 +182,8 @@ curl -s "$HARDCOUNT/v1/credits/balance/$CUSTOMER_ID/live" \
 
 **You see:** `{"currency":"USD","estimated_remaining_cents":10000}`, and less as
 usage arrives.
+
+<a id="its-history"></a>
 
 The top-up's page in the dashboard shows its history, and so does this call, also
 for a top-up nobody has paid:

@@ -29,7 +29,8 @@ calls, and bills some Claude calls too little:
 
 1. **Hardcount running, and a secret API key.** From the `hardcount` folder
    of the [quick start](../quick-start.md), save its address and the test
-   secret key it saved:
+   secret key it saved. You also need `jq`, a tool that reads JSON (macOS:
+   `brew install jq`; Debian or Ubuntu: `sudo apt install jq`).
 
    ```bash
    export HARDCOUNT=http://localhost:8080
@@ -372,8 +373,11 @@ credit runs out** on their page.
 
 - A customer served in the last 300 seconds is served until that answer is 300
   seconds old. At 2 calls a second of $0.01 each, that is $6.
-- A customer with no such answer is served until Hardcount answers, with no
-  limit. With `refuse`, they get `503`, or `424` on some routes.
+- A customer refused in the last 300 seconds stays refused until that answer is
+  300 seconds old.
+- A customer with no answer in the last 300 seconds is served until Hardcount
+  answers, with no limit. Decide whether that suits you before you bill real
+  customers. With `refuse`, they get `503`, or `424` on some routes.
 
 Every setting, status and limit of the plugin:
 [LiteLLM reference](litellm-reference.md#the-plugin).
@@ -399,9 +403,11 @@ call is not billed, and takes nothing off the customer's credit.
    ([how](../ops/runbook/litellm-spend-gap.md)).
 3. **Long prompts?** Set `turn_off_message_logging: true` under
    `litellm_settings`. A send over 32 MB is refused, with every call in it, and
-   this leaves the text out ([why](litellm-reference.md#keep-each-send-under-the-size-limit)).
-4. **Before you stop the proxy,** stop new calls and wait 15 seconds, or the last
-   calls are not sent.
+   this leaves the text out, for every logging callback of the proxy
+   ([why](litellm-reference.md#keep-each-send-under-the-size-limit)).
+4. **Before you stop the proxy,** stop new calls and wait 15 seconds. If its log
+   shows `retrying request`, wait until that ends. Otherwise the last calls are
+   not sent.
 
 ## More about LiteLLM
 
