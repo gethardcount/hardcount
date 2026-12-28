@@ -72,8 +72,11 @@ import (
 // choices (overridable) and replaced lists are gone, parseList refuses
 // those keys, and the description says how to use the list now. A MINOR
 // bump: no rate changed.
+// ai_models 2.2.0 on 2026-12-28: prices for Claude Opus 5.6 and Sonnet 5.6.
+// Not 3.0.0: the two older lists had that version, and a plan made from one
+// keeps its version number, so its page would name a version it does not have.
 var pinnedCatalog = map[string]string{
-	"ai_models@2.1.0": "3c7f3ba310cebe00262d2b51eac13f003acc907441bc0967a6af488867a13604",
+	"ai_models@2.2.0": "d5e05f563b64b6f069cb75876a27bcafbe11460defa551ad8c10e72474934304",
 }
 
 // TestPriceLists_VersionMovesWithContent asserts every embedded list's

@@ -102,6 +102,38 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+### Claude Opus 5.6 and Sonnet 5.6: press Update prices
+
+The AI price list moves to version 2.2.0, with prices for Claude Opus 5.6
+and Claude Sonnet 5.6. A plan made from the list gets them when you press
+**Update prices** on its page
+([how](ai-pricing.md#update-a-plan-from-the-list)). Pick **From now**, and
+do it right after upgrading. Until then, their usage is recorded but not
+billed, and it does not lower a customer's credit. **Home** lists it as
+usage no price bills.
+
+**If you added a price for either model yourself, it stops taking new
+calls.** It names the model as Home showed it, such as `claude-opus-5-6` or
+`anthropic/claude-opus-5-6`. LiteLLM calls now arrive under the list's
+names, `claude-opus-5.6` and `claude-sonnet-5.6`.
+
+- On a plan made from the list, press **Update prices** as above. If you
+  charge your own rate, change the new prices to it afterwards.
+- On a plan you made by hand, which has no **Update prices**, add prices for
+  the two new names, counting from now
+  ([how](ai-pricing.md#change-a-price)).
+
+Leave the old price in place: it still bills the calls from before the
+upgrade.
+
+**A provider cost you saved under the old name still applies** to calls
+LiteLLM sends under exactly that name, ahead of the list's cost. Delete it
+to use the list's. This changes your margin report, not an invoice.
+
+Usage that no price billed before the update stays unbilled. To bill it,
+send a one-off invoice
+([find how much](ops/runbook/usage-with-no-price.md)).
+
 ### Settings that are gone
 
 Hardcount no longer reads these. One still set does nothing, so check your

@@ -80,11 +80,11 @@ func TestCreatePlan_BuildsFullGraph(t *testing.T) {
 	if _, err := f.svc.CreatePlan(ctx, tenantID, "ai_models", allProviders); err != nil {
 		t.Fatal(err)
 	}
-	// Anthropic's 27 price sets × 5 token roles, then OpenAI's 224 prices;
+	// Anthropic's 29 price sets × 5 token roles, then OpenAI's 224 prices;
 	// a cost for each but the 70 for long prompts.
 	for table, want := range map[string]int{
-		"meters": 1, "plans": 1, "plan_prices": 359, "plan_price_versions": 359,
-		"plan_price_lists": 1, "provider_cost_rates": 289, "webhook_endpoints": 0,
+		"meters": 1, "plans": 1, "plan_prices": 369, "plan_price_versions": 369,
+		"plan_price_lists": 1, "provider_cost_rates": 299, "webhook_endpoints": 0,
 	} {
 		if n := countRows(t, f.db, tenantID, table); n != want {
 			t.Errorf("%s: %d rows, want %d", table, n, want)

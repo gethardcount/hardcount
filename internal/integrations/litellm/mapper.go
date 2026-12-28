@@ -191,11 +191,13 @@ type Mapping struct {
 // keeps its own name and has no price: it is never priced as another model.
 // So every model with a price needs its own entry. The order does not matter.
 var modelFamilies = []modelFamily{
-	// Current Anthropic lineup (pricing page checked 2026-11-23).
+	// Current Anthropic lineup (pricing page checked 2026-12-28).
 	{"claude-fable-5-2", "claude-fable-5.2"},
 	{"claude-mythos-5-2", "claude-mythos-5.2"},
 	{"claude-fable-5-1", "claude-fable-5.1"},
 	{"claude-mythos-5-1", "claude-mythos-5.1"},
+	{"claude-opus-5-6", "claude-opus-5.6"},
+	{"claude-sonnet-5-6", "claude-sonnet-5.6"},
 	{"claude-opus-5-5", "claude-opus-5.5"},
 	{"claude-sonnet-5-5", "claude-sonnet-5.5"},
 	{"claude-haiku-5-5", "claude-haiku-5.5"},

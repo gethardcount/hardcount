@@ -21,6 +21,7 @@ original text.
 
 ### Added
 
+- **The AI price list has Claude Opus 5.6 ($4 / $20) and Claude Sonnet 5.6 ($2 / $10).** On a plan made from the list, press **Update prices** and pick **From now**: until then their usage is not billed and does not lower credit. A price you added for them yourself stops taking new calls, also on a plan made by hand ([upgrade notes](docs/upgrades.md#claude-opus-56-and-sonnet-56-press-update-prices)). ([#2251](https://github.com/gethardcount/hardcount/pull/2251))
 - **`hardcount password-link EMAIL` prints a link that sets a new password for that person.** For a server with no email set up: until now a forgotten password had no way back there but SQL ([how](docs/ops/email-setup.md#reset-a-password-without-email)). ([#2246](https://github.com/gethardcount/hardcount/pull/2246))
 - **`hardcount password-link --add EMAIL` adds a person to the team.** It prints a link that lets them choose a password, and needs no email set up ([how](docs/ops/email-setup.md#add-a-person-to-the-team)). ([#2248](https://github.com/gethardcount/hardcount/pull/2248))
 

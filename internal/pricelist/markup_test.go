@@ -57,10 +57,10 @@ func TestTakeFromList_ChoosesProviders(t *testing.T) {
 		named, taken []string
 		prices       int
 	}{
-		{nil, []string{"anthropic", "openai"}, 359},
-		{[]string{"anthropic"}, []string{"anthropic"}, 135},
+		{nil, []string{"anthropic", "openai"}, 369},
+		{[]string{"anthropic"}, []string{"anthropic"}, 145},
 		{[]string{"openai"}, []string{"openai"}, 224},
-		{[]string{"openai", "anthropic"}, []string{"anthropic", "openai"}, 359},
+		{[]string{"openai", "anthropic"}, []string{"anthropic", "openai"}, 369},
 	} {
 		taken, raised, err := takeFromList(list, c.named, decimal.Zero)
 		if err != nil {
@@ -76,7 +76,7 @@ func TestTakeFromList_ChoosesProviders(t *testing.T) {
 			}
 		}
 	}
-	if len(list.Providers) != 2 || len(list.Prices) != 359 {
-		t.Errorf("the registry's list has %d providers and %d prices after the choices, want 2 and 359", len(list.Providers), len(list.Prices))
+	if len(list.Providers) != 2 || len(list.Prices) != 369 {
+		t.Errorf("the registry's list has %d providers and %d prices after the choices, want 2 and 369", len(list.Providers), len(list.Prices))
 	}
 }
