@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -54,13 +53,13 @@ type deadlockOnceStore struct {
 	cancel atomic.Bool
 }
 
-// CancelTx runs the real cancel. When armed, its bill step fails as a write
-// that lost a deadlock does, so the flip it made is rolled back.
-func (s *deadlockOnceStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
+// EnqueueCanceledTx queues the real event. When armed, it fails as a write that
+// lost a deadlock does, so the cancel before it is rolled back.
+func (s *deadlockOnceStore) EnqueueCanceledTx(ctx context.Context, tx *sql.Tx, canceled domain.Subscription) error {
 	if s.cancel.CompareAndSwap(true, false) {
-		billFn = func(*sql.Tx, domain.Subscription) error { return errDeadlockLost() }
+		return errDeadlockLost()
 	}
-	return s.PostgresStore.CancelTx(ctx, tx, id, expected, at, billFn)
+	return s.PostgresStore.EnqueueCanceledTx(ctx, tx, canceled)
 }
 
 // subRig is one customer's active subscription on a monthly plan, for June

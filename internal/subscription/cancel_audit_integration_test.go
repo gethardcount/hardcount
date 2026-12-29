@@ -64,7 +64,7 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 }
 
 // Real-Postgres shared-fate coverage for the ADR-090 cancel emission
-// (Service.EndPlan → cancelWrites.write inside the CancelTx closure).
+// (Service.EndPlan → endPlanTx).
 // The cancel flip and its audit row ride ONE transaction, so:
 //   - a committed cancel ALWAYS carries exactly one 'cancel' row, and
 //   - a failed emission rolls the cancel back (no canceled-but-unrecorded sub).

@@ -57,7 +57,7 @@ func (e *Engine) BillFinalOnCancel(ctx context.Context, sub domain.Subscription)
 // row. It is for the tests that drive a cancel's bill on a transaction they
 // hold open themselves. The pricing reads run while tx is open, which
 // production never does: a cancel prices before its transaction
-// (subscription.Service.prepareEnd).
+// (subscription.Service.pricePlanEnd).
 func (e *Engine) BillCancelOnTx(ctx context.Context, tx *sql.Tx, canceled domain.Subscription) (domain.Invoice, func(), error) {
 	if canceled.CanceledAt == nil {
 		return domain.Invoice{}, nil, errors.New("BillCancelOnTx: the subscription has no canceled_at")
