@@ -29,7 +29,7 @@ test('the customer page counts the past plans it did not load, and says when a r
 
   failing = true
   await page.reload()
-  // The Plan card and Upcoming invoices each say so.
+  // The Plan card and Upcoming invoice each say so.
   const failed = main.getByRole('alert').filter({ hasText: "Couldn't load this customer's plan" })
   await expect(failed).toHaveCount(2)
   await expect(main.getByText('Loading…')).toHaveCount(0)
@@ -39,6 +39,24 @@ test('the customer page counts the past plans it did not load, and says when a r
   await failed.first().getByRole('button', { name: 'Retry' }).click()
   await expect(failed).toHaveCount(0)
   await expect(main.getByRole('link', { name: plan.name })).toBeVisible()
+})
+
+// A failed read of the sent emails is an error with Retry: shown as an empty
+// card, it said the customer was never emailed.
+test('the customer page says when the sent emails could not be read', async ({ page }) => {
+  const customer = await createCustomer()
+  let failing = true
+  await page.route(url => url.pathname === `/v1/customers/${customer.id}/sent-emails`, route =>
+    failing ? route.fulfill({ status: 500, body: '{}' }) : route.fallback())
+
+  await page.goto(`/customers/${customer.id}`)
+  const main = page.getByRole('main')
+  const failed = main.getByRole('alert').filter({ hasText: "Couldn't load the sent emails" })
+  await expect(failed).toBeVisible()
+  await expect(main.getByText('No emails sent in the last 30 days')).toHaveCount(0)
+  failing = false
+  await failed.getByRole('button', { name: 'Retry' }).click()
+  await expect(main.getByText('No emails sent in the last 30 days')).toBeVisible()
 })
 
 // A billing failure shows on the customer page with its reason.

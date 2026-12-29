@@ -271,11 +271,8 @@ func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, cust
 	return sub, true, nil
 }
 
-// CancelTx: see the Store interface. billFn gets the row as the cancel
-// UPDATE left it, which is also the row returned and the one
-// subscription.canceled carries. The final invoice's collection runs after
-// the commit, in the caller's CollectFinalInvoice (ADR-056).
-func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
+// CancelTx: see the Store interface.
+func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	var canceled domain.Subscription
 	err := scanSubRow(tx.QueryRowContext(ctx, `
 		UPDATE subscriptions
@@ -309,19 +306,14 @@ func (s *PostgresStore) CancelTx(ctx context.Context, tx *sql.Tx, id string, exp
 	if err := intervalCloseForCancel(ctx, tx, canceled, at); err != nil {
 		return domain.Subscription{}, err
 	}
-	if billFn != nil {
-		if err := billFn(tx, canceled); err != nil {
-			return domain.Subscription{}, err
-		}
-	}
-	// Queue subscription.canceled with the row as the cancel left it.
-	// canceled_by comes from cancelActorLabel, the rule the ADR-090 audit
-	// row in this transaction uses, so the webhook and the audit row agree
-	// on who canceled.
-	if err := s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCanceled, canceled, map[string]any{"canceled_by": cancelActorLabel(ctx)}); err != nil {
-		return domain.Subscription{}, err
-	}
 	return canceled, nil
+}
+
+// EnqueueCanceledTx: see the Store interface. canceled_by comes from
+// cancelActorLabel, the rule the ADR-090 audit row in this transaction uses,
+// so the webhook and the audit row agree on who canceled.
+func (s *PostgresStore) EnqueueCanceledTx(ctx context.Context, tx *sql.Tx, canceled domain.Subscription) error {
+	return s.enqueueLifecycle(ctx, tx, domain.EventSubscriptionCanceled, canceled, map[string]any{"canceled_by": cancelActorLabel(ctx)})
 }
 
 // refuseStartBeforeEndTx refuses sub with 409 concurrent_change when a

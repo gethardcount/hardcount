@@ -1,9 +1,8 @@
 // Per-customer usage view. Two stacked sections:
 //
 //   1. <UpcomingInvoicesSection> — Stripe / Lago / Orb / Metronome
-//      pattern. Per-subscription "what will the next invoice charge?"
-//      cards, each with cycle progress, projected total, and a link
-//      to the last finalized invoice for rollover transparency.
+//      pattern. One card for the customer's plan: cycle progress, the
+//      total so far, and a link to the last finalized invoice for rollover transparency.
 //   2. <ActivitySection> — AWS / Datadog / OpenAI pattern. Customer-
 //      level rolling-window view with daily bar chart and per-meter
 //      drill-down for multi-dim attribution.
@@ -67,7 +66,7 @@ export function CostDashboard({ customer, currency }: { customer: Customer; curr
 }
 
 // ============================================================================
-// Upcoming invoice: the plan's period so far, its projection and last invoice
+// Upcoming invoice: the plan's period, its total so far and last invoice
 // ============================================================================
 
 function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
@@ -83,7 +82,7 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
 
   return (
     <section>
-      <h2 className="text-base font-semibold text-foreground mb-3">Upcoming invoices</h2>
+      <h2 className="text-base font-semibold text-foreground mb-3">Upcoming invoice</h2>
 
       {isLoading ? (
         <Card>
@@ -114,9 +113,9 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
 }
 
 function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscription; customerId: string; effectiveNow: EffectiveNow | undefined }) {
-  // The plan's next invoice as create_preview prices it. A failure is
-  // shown with Retry, and an empty preview as $0.00 with the server's
-  // notes — both used to read "Projection unavailable".
+  // The plan's next invoice as create_preview prices it: the usage recorded so
+  // far. A failure is shown with Retry, and an empty preview as $0.00 with the
+  // server's notes.
   const { data: preview, error: previewError, refetch: refetchPreview, isFetching: previewFetching } = useQuery({
     queryKey: ['upcoming-preview', customerId, sub.id],
     queryFn: () => api.createInvoicePreview({ customer_id: customerId }),
@@ -166,21 +165,16 @@ function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscript
           )}
         </div>
 
-        {/* Projection */}
-        {view.kind === 'lines' && preview ? (
-          <ProjectionBreakdown preview={preview} />
-        ) : view.kind === 'empty' ? (
+        {view.kind === 'lines' || view.kind === 'empty' ? (
           <div className="flex items-baseline justify-between pt-1">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Projected total</p>
-            <p className="text-2xl font-semibold tabular-nums">
-              {formatCents(0, view.currency)}
-            </p>
+            <p className="text-xs uppercase tracking-wide text-muted-foreground">Total so far</p>
+            <p className="text-2xl font-semibold tabular-nums">{formatCents(view.total, view.currency)}</p>
           </div>
         ) : view.kind === 'none' ? (
           <p className="text-xs text-muted-foreground">{view.message}</p>
         ) : view.kind === 'error' ? (
           <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">Couldn&apos;t load the projection.</p>
+            <p className="text-xs text-muted-foreground">Couldn&apos;t load the total so far.</p>
             <Button size="sm" variant="outline" onClick={() => refetchPreview()} disabled={previewFetching}>Retry</Button>
           </div>
         ) : null}
@@ -221,47 +215,6 @@ function CycleProgress({ start, end, label, now }: { start: string; end: string;
       </div>
       <div className="h-1.5 rounded-full bg-muted overflow-hidden">
         {progress && <div className="h-full bg-primary rounded-full" style={{ width: `${progress.pct}%` }} />}
-      </div>
-    </div>
-  )
-}
-
-function ProjectionBreakdown({ preview }: { preview: InvoicePreview }) {
-  // Group line items: base/plan vs usage. The wire shape doesn't have
-  // a strict line_type taxonomy, so we lean on heuristics: lines with
-  // a meter_id are usage, lines without are base/recurring. Falls
-  // back to "Other" for anything that doesn't fit.
-  const baseLines = preview.lines.filter(l => !l.meter_id)
-  const usageLines = preview.lines.filter(l => l.meter_id)
-  // A meter has one line for each price, so count the meters.
-  const meterCount = new Set(usageLines.map(l => l.meter_id)).size
-  const total = preview.totals[0]?.amount_cents ?? 0
-  const currency = preview.totals[0]?.currency ?? 'USD'
-
-  return (
-    <div className="space-y-2 pt-1">
-      <div className="flex items-baseline justify-between">
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">Projected total</p>
-        <p className="text-2xl font-semibold tabular-nums">{formatCents(total, currency)}</p>
-      </div>
-      <div className="text-xs text-muted-foreground space-y-0.5">
-        {baseLines.map((l, i) => (
-          <div key={`base-${i}`} className="flex justify-between">
-            <span>├ {l.description || 'Base'}</span>
-            <span className="tabular-nums">{formatCents(l.amount_cents, l.currency)}</span>
-          </div>
-        ))}
-        {usageLines.length > 0 && (
-          <div className="flex justify-between">
-            <span>└ Usage ({meterCount} meter{meterCount === 1 ? '' : 's'})</span>
-            <span className="tabular-nums">
-              {formatCents(
-                usageLines.reduce((s, l) => s + l.amount_cents, 0),
-                currency,
-              )}
-            </span>
-          </div>
-        )}
       </div>
     </div>
   )
@@ -437,8 +390,8 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
         </Card>
       ) : (
         <div className="space-y-4">
-          {/* Window total — primary KPI for this surface (cycle
-              projection lives on the Upcoming card above). */}
+          {/* Window total — primary KPI for this surface (the
+              period's total so far is on the Upcoming invoice card above). */}
           <Card>
             <CardContent className="px-5 py-4">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{activityTotalLabel(data.period)}</p>

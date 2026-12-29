@@ -147,7 +147,7 @@ func requireOneCancel(t *testing.T, ctx context.Context, db *postgres.DB, tenant
 // free (another writer could lock it at once) and no session of the app role
 // is idle in a transaction.
 //
-// Mutation: in Service.cancel, plan inside the store's callback → the row is
+// Mutation: price inside WithCustomerRulesLock's function → the row is
 // held while pricing and a session is idle in transaction.
 func TestCancel_PricingHoldsNoLockAndNoTransaction(t *testing.T) {
 	db := testutil.SetupTestDB(t)
@@ -245,7 +245,7 @@ func (tr *offTxTracer) offTx() []string {
 // read on another connection there holds the cancel's locks while it waits
 // for a free connection, the pool stall P1-23 removed.
 //
-// Mutation: plan inside the store's callback (M1) → a statement on another
+// Mutation: price inside WithCustomerRulesLock's function (M1) → a statement on another
 // connection is listed.
 func TestCancel_TransactionReadsOnlyItsOwnConnection(t *testing.T) {
 	testutil.SetupTestDB(t) // migrate and clean; each case opens its own traced pool
@@ -407,7 +407,7 @@ func (r *manySubsCancelRig) finalInvoices(t *testing.T) map[string]domain.Invoic
 // and asked for a second one to price: 20 held every connection, none could
 // price, and all waited until their deadline.
 //
-// Mutation: plan inside the store's callback (M1) → the barrier is never
+// Mutation: price inside WithCustomerRulesLock's function (M1) → the barrier is never
 // reached and the cancels time out.
 func TestCancel_25ConcurrentAgainstPoolOf20_AllFinish(t *testing.T) {
 	const cancels, poolSize = 25, 20

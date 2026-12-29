@@ -9479,14 +9479,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [customer_id, tenant_id, livemode, billing_period, subscriptions, usage, totals, projected_total_cents, credits, purchase]
+                required: [customer_id, livemode, billing_period, subscriptions, usage, totals, credits, purchase]
                 properties:
                   customer_id:
                     type: string
                     description: The customer the token belongs to.
-                  tenant_id:
-                    type: string
-                    description: The account the customer belongs to.
                   livemode:
                     type: boolean
                     description: |
@@ -9622,14 +9619,6 @@ paths:
                           description: |
                             The usage cost in this currency, in its minor unit
                             (cents for USD).
-                  projected_total_cents:
-                    type: integer
-                    format: int64
-                    description: |
-                      The metered cost of the current billing period so far,
-                      in minor units. It adds up every entry of `totals`,
-                      whatever its currency, so use `totals` when there is
-                      more than one.
                   credits:
                     type: array
                     description: |
@@ -9719,7 +9708,6 @@ paths:
                           in minor units.
               example:
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
-                tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
                 livemode: false
                 billing_period:
                   start: "2026-10-01T00:00:00Z"
@@ -9745,7 +9733,6 @@ paths:
                 totals:
                   - currency: USD
                     amount_cents: 3750
-                projected_total_cents: 3750
                 credits:
                   - currency: USD
                     balance_cents: 5000

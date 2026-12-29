@@ -270,7 +270,7 @@ func (r *usageCancelRig) emailed(invoiceID string) int {
 // not, nothing is charged, the customer is emailed the invoice once, and it
 // stays queued for their next credit.
 //
-// Mutation seam: in subscription.Service.cancelOnce, drop the
+// Mutation seam: in subscription.Service.collectPlanEnd, drop the
 // collectFinalInvoice call → no email.
 func TestCancel_FinalInvoiceBillsTheUsageAndIsCollected(t *testing.T) {
 	const usageCents = 3000

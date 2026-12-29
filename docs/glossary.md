@@ -315,8 +315,8 @@ follows.
   second address, `public_url`: the same figures as JSON, for your own app
   (`GET /v1/public/cost-dashboard/{token}`, the cost dashboard below).
   [More](guides/let-customers-buy-credit.md)
-- **cost dashboard**: A view of one customer's usage, charges and expected
-  bill for the current period. It never shows your provider cost. It comes
+- **cost dashboard**: A view of one customer's usage and charges so far in
+  the current period. It never shows your provider cost. It comes
   in two forms: a card on the customer page in the dashboard, and a JSON
   address for your own app, opened with the token of the customer's
   **credit page** (above), which is shown once. That address changes

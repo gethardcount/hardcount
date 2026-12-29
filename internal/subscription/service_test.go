@@ -72,9 +72,9 @@ func (m *memStore) active(tenantID, customerID string) (domain.Subscription, boo
 }
 
 // CancelTx mirrors the store's compare-and-set: a canceled row is already
-// terminated, and any other row must still hold expected. billFn runs after
-// the flip; the lock's rollback undoes both when it fails.
-func (m *memStore) CancelTx(_ context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(*sql.Tx, domain.Subscription) error) (domain.Subscription, error) {
+// terminated, and any other row must still hold expected. The lock's rollback
+// undoes the flip when a later write fails.
+func (m *memStore) CancelTx(_ context.Context, _ *sql.Tx, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error) {
 	s, ok := m.subs[id]
 	if !ok {
 		return domain.Subscription{}, errs.ErrNotFound
@@ -89,13 +89,11 @@ func (m *memStore) CancelTx(_ context.Context, tx *sql.Tx, id string, expected P
 	s.CanceledAt = &at
 	s.UpdatedAt = at
 	m.subs[id] = s
-	if billFn != nil {
-		if err := billFn(tx, s); err != nil {
-			return domain.Subscription{}, err
-		}
-	}
 	return s, nil
 }
+
+// EnqueueCanceledTx queues nothing: the event has its own tests on Postgres.
+func (m *memStore) EnqueueCanceledTx(context.Context, *sql.Tx, domain.Subscription) error { return nil }
 
 func (m *memStore) Get(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	s, ok := m.subs[id]

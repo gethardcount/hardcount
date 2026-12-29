@@ -85,13 +85,11 @@ func NewCostDashboardAssembler(customers CustomerTokenLookup, usageSvc *Customer
 //
 // Its lists are never null, so an embedded page can loop over them unchecked.
 type CostDashboardProjection struct {
-	CustomerID          string                      `json:"customer_id"`
-	TenantID            string                      `json:"tenant_id"`
-	BillingPeriod       CostDashboardPeriod         `json:"billing_period"`
-	Subscriptions       []CostDashboardSubscription `json:"subscriptions"`
-	Usage               []CostDashboardMeter        `json:"usage"`
-	Totals              []CostDashboardTotal        `json:"totals"`
-	ProjectedTotalCents int64                       `json:"projected_total_cents"`
+	CustomerID    string                      `json:"customer_id"`
+	BillingPeriod CostDashboardPeriod         `json:"billing_period"`
+	Subscriptions []CostDashboardSubscription `json:"subscriptions"`
+	Usage         []CostDashboardMeter        `json:"usage"`
+	Totals        []CostDashboardTotal        `json:"totals"`
 	// Credits has one entry for each currency, ordered by currency.
 	Credits []CostDashboardCredits `json:"credits"`
 	// Livemode is false for test data. The page then shows a "Test mode"
@@ -256,7 +254,6 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 		return CostDashboardProjection{
 			Credits:       credits,
 			CustomerID:    cust.ID,
-			TenantID:      cust.TenantID,
 			BillingPeriod: CostDashboardPeriod{Source: "no_subscription"},
 			Subscriptions: []CostDashboardSubscription{},
 			Usage:         []CostDashboardMeter{},
@@ -273,7 +270,6 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 
 	proj := CostDashboardProjection{
 		CustomerID: cust.ID,
-		TenantID:   cust.TenantID,
 		Livemode:   cust.Livemode,
 		Purchase:   purchase,
 		BillingPeriod: CostDashboardPeriod{
@@ -324,10 +320,6 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 
 	for _, t := range res.Totals {
 		proj.Totals = append(proj.Totals, CostDashboardTotal(t))
-		var err error
-		if proj.ProjectedTotalCents, err = domain.SumCents(proj.ProjectedTotalCents, t.AmountCents); err != nil {
-			return CostDashboardProjection{}, fmt.Errorf("cost dashboard projected total: %w", err)
-		}
 	}
 	proj.Credits = credits
 

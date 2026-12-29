@@ -6,8 +6,8 @@
 //
 // The sidebar hit exactly this (walked 2026-08-03): at an 800px window, 229px
 // of navigation sat below the fold — Audit Log, Webhooks, API Keys and
-// Settings — with the list appearing to simply end at "Dunning
-// policies". Nothing was broken: the pane scrolls fine and every item is
+// Settings — with the list appearing to simply end above them.
+// Nothing was broken: the pane scrolls fine and every item is
 // reachable and clickable. It just gave no reason to try.
 //
 // The fix is a fade at whichever edge has content beyond it, which is what

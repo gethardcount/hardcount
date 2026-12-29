@@ -53,7 +53,7 @@ from the credit (step 6).
    token type. Each customer is on one plan, billed each calendar month.
 
    **You see:** the plan under **Pricing**, and on the customer page the
-   plan under **Plan** and the bill so far under "Upcoming invoices".
+   plan under **Plan** and the bill so far under "Upcoming invoice".
 
 4. **Your gateway stops a customer who has run out.** Before each call, it
    asks Hardcount's gate whether the customer has credit left: the credit,

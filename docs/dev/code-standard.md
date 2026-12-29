@@ -43,6 +43,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 - If you drop an error, write `_ =` and the reason on the same line. A deferred `rows.Close()` or `tx.Rollback()` needs no comment.
 - **Guard a state change in the write itself.** Name the states the row may come from (`WHERE status = ANY($1)`), not the ones it may not (`status <> 'voided'`): a deny-list lets in a state added later. Then check the row count: zero means another writer won. A check read before the write can be stale. See also [playbook item 5](money-path-robustness-playbook.md#d-race).
 - Keep a function under about 200 lines and a file under about 3,000. Split money code only in a PR that changes nothing else.
+- **Write a flow so it reads top to bottom.** One main function calls its steps in order, and each step returns its result. Hand a function to another function only when it has to be, such as for a lock or a second try, and only one level deep. A long function that reads top to bottom is fine, within the limit above.
 - Pass a service straight in where it fits the caller's interface. Write an adapter, in `internal/api/adapters.go`, only when the types differ.
 - Delete what no production path reaches, even if a test calls it: code, scripts, configs.
 - A new dependency needs a reason in the PR.

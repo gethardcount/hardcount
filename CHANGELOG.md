@@ -23,6 +23,7 @@ original text.
 
 - **One migration, 00329,** which refuses nothing. Going back to v0.16.1 then needs the backup ([upgrade notes](docs/upgrades.md#upgrade-to-the-next-release)).
 - **If your code reads a subscription's `code`,** in the API or in a `subscription.*` webhook event, read `id` instead.
+- **If your app shows the cost dashboard,** read `totals` in place of `projected_total_cents`.
 
 ### Removed
 
@@ -31,9 +32,12 @@ original text.
 ### Changed
 
 - **The audit log, and the refusal of a billing currency, name a customer's plan** ("Started a customer's plan: Acme Pro"). They showed the subscription's id.
+- **Breaking for apps that show the cost dashboard: `projected_total_cents` and `tenant_id` are gone** from `GET /v1/public/cost-dashboard/{token}`. Read `totals`, which has one amount for each currency ([upgrade notes](docs/upgrades.md#the-cost-dashboards-answer-loses-two-fields)).
+- **The customer page calls the usage priced so far "Total so far".** It said "Projected total", but it never was a forecast.
 
 ### Fixed
 
+- **The customer page says when it could not load the sent emails,** and offers **Retry**. It said no email was sent in the last 30 days.
 - **Commands on the upgrade and restore pages all run when you paste them together.** `docker compose` could take the lines pasted after it as its own input. The restore page's step then deleted the database and did not create it again.
 - **Going back without a restore starts the old version only if the database needs none** ([Going back](docs/upgrades.md#going-back)).
 

@@ -27,7 +27,7 @@ import (
 // final write wins but every caller returns success. Callers that then acted
 // on that "success" (e.g. credit-refund, email dispatch) would fire N times.
 // The end checks under the customer-rules lock that the record it priced is
-// still the customer's active one (pricedEnd.checkTx), so exactly one caller
+// still the customer's active one (checkPlanNotMovedTx), so exactly one caller
 // ends the record and writes its audit row. The rest find the plan already
 // ended, change nothing and answer no error.
 func TestEndPlan_OneWinnerUnderContention(t *testing.T) {
@@ -127,7 +127,7 @@ func TestCancelTx_RefusesAnEndedRecord(t *testing.T) {
 	}
 
 	err = store.WithCustomerRulesLock(ctx, tenantID, sub.CustomerID, func(tx *sql.Tx, _ domain.CustomerStatus) error {
-		_, err := store.CancelTx(ctx, tx, "hc_sub_does_not_exist", snap, time.Now().UTC(), bill)
+		_, err := store.CancelTx(ctx, tx, "hc_sub_does_not_exist", snap, time.Now().UTC())
 		return err
 	})
 	if !errors.Is(err, errs.ErrNotFound) {

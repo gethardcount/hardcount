@@ -42,7 +42,7 @@ func SnapshotOf(sub domain.Subscription) PeriodSnapshot {
 //     first;
 //   - a plan's end finds that the subscription started after the end's
 //     instant, or that its period starts after it, or that another plan
-//     change committed first (prepareEnd, checkTx);
+//     change committed first (pricePlanEnd, checkPlanNotMovedTx);
 //   - a period close or a cancel's final invoice finds a from_now price
 //     version on its plan that it did not price (billing proveFromNowTx).
 //
@@ -99,12 +99,13 @@ type Store interface {
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error
 
 	// CancelTx cancels the subscription at `at` on tx, which it does not
-	// commit, and runs billFn on it. A plan's end and a move run it under the
-	// customer-rules lock, before their other writes. billFn inserts the
-	// final invoice, priced before this call; it may be nil. A billing
-	// failure rolls the cancel back. Otherwise a canceled subscription would
-	// keep a partial period that is never invoiced: nothing else bills it
-	// later.
+	// commit, and returns the row as the cancel left it. A plan's end and a
+	// move run it under the customer-rules lock, before their other writes.
+	//
+	// The caller must then write, on the same tx and in this order, the final
+	// invoice priced before this call, the audit row and EnqueueCanceledTx,
+	// and roll back when one fails. A cancel committed without its invoice
+	// would leave a partial period that nothing bills later.
 	//
 	// Its first statement is an UPDATE that matches only an active row that
 	// still holds `expected`'s period start and end, the row the caller
@@ -116,9 +117,12 @@ type Store interface {
 	//     and the caller prices again.
 	//
 	// It then ends the subscription's open billing_intervals row (the one
-	// with no ends_at, ADR-101) at `at`, no later than the period end, before
-	// billFn runs.
-	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error)
+	// with no ends_at, ADR-101) at `at`, no later than the period end.
+	CancelTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, at time.Time) (domain.Subscription, error)
+
+	// EnqueueCanceledTx queues subscription.canceled on tx, with the row
+	// CancelTx returned. It is the last write of a plan's end.
+	EnqueueCanceledTx(ctx context.Context, tx *sql.Tx, canceled domain.Subscription) error
 }
 
 // ListBillingFailing is the one value of ListFilter.Billing and of the
