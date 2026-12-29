@@ -420,8 +420,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	sub := h.subscriptionLink(ctx, tenantID, inv)
 
-	// Each issued credit note's audit trail, read last: the invoice's paid row
-	// and the credit-note rows both use it.
+	// Each issued credit note's audit trail. The invoice's paid row and the
+	// credit-note rows both use it.
 	cnAudit := map[string][]domain.AuditEntry{}
 	for _, cn := range cns {
 		if cn.Status == domain.CreditNoteIssued && cn.IssuedAt != nil {
@@ -488,8 +488,9 @@ func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv dom
 // lifecycleTimelineEvents renders the invoice's own life, from its columns:
 // created, finalized, voided, written off, paid, and the credit a paid top-up
 // added. An invoice no charge has touched yet still shows how it began.
-// lifecycle (lifecycleAuditRows) names who did each step; cns and cnAudit say
-// whether a credit note marked it paid.
+// lifecycle holds the audit row of each step (lifecycleAuditRows): who did it,
+// the amount written off and the note of a payment. cns and cnAudit say
+// whether a credit note marked the invoice paid.
 func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.AuditEntry, sub *activity.Part, cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry, grant *topupGrant) []TimelineEvent {
 	var events []TimelineEvent
 	lifecycleActor := func(key string) *activity.Actor {
@@ -566,10 +567,10 @@ func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.Aud
 	return events
 }
 
-// paidByCreditNote returns the credit note that marked the invoice paid, as a
-// link, and who issued it; nil when none did. A note that left nothing due
-// did so when its issue row says so (ADR-061 amendment 2026-10-19), and only a
-// note from before migration 00281 could.
+// paidByCreditNote returns a link to the credit note that marked the invoice
+// paid, and who issued it. Both are nil when no note did. The note's own audit
+// row says that it did (marked_invoice_paid). Only notes from before migration
+// 00281 have it (ADR-061 amendment 2026-10-19).
 func paidByCreditNote(cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry) (byNote *activity.Part, byNoteActor *activity.Actor) {
 	for _, cn := range cns {
 		for _, e := range cnAudit[cn.ID] {
@@ -647,9 +648,9 @@ func creditNoteTimelineEvents(cns []domain.CreditNote, cnAudit map[string][]doma
 	return events
 }
 
-// emailTimelineEvents renders the emails sent to the customer about the
-// invoice: the lasting trace that they were told. A credit note's email links
-// the note.
+// emailTimelineEvents renders each email to the customer about the invoice,
+// whether it was sent, failed or was skipped. A credit note's email links the
+// note.
 func emailTimelineEvents(emails []domain.CustomerEmail, cns []domain.CreditNote) []TimelineEvent {
 	cnLinks := map[string]activity.Part{}
 	for _, cn := range cns {

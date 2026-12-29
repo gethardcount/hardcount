@@ -184,10 +184,11 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	return f
 }
 
-// readFact reads one fact for the invoices of a page it can matter to. id
-// gives the id to ask with, or "" to leave the invoice out; when it leaves
-// out every invoice, nothing is read. A failed read is logged at level, and
-// the fact is then empty: the page is still shown.
+// readFact reads one fact about a page of invoices, in one query. For each
+// invoice, id returns the invoice or customer id to ask about, or "" to leave
+// that invoice out. With no id left there is no query. A failed read is logged
+// and returns an empty fact, so the page is still shown. level picks the log
+// level; what names the fact in the log line.
 func readFact[T any](
 	ctx context.Context, tenantID string, page []domain.Invoice, what string,
 	level func(context.Context, error) slog.Level,

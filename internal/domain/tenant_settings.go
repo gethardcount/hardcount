@@ -47,8 +47,9 @@ type TenantSettings struct {
 	DefaultProductTaxCode string `json:"default_product_tax_code,omitempty"`
 	CompanyName           string `json:"company_name,omitempty"`
 	// The registered business address, as flat fields. It is printed in the
-	// invoice "From" block. The fields mirror the customer side's billing_profile.Address shape,
-	// so the code stays consistent and the frontend can share components.
+	// invoice "From" block. The fields mirror the customer side's
+	// billing_profile.Address shape, so the code stays consistent and the
+	// frontend can share components.
 	CompanyAddressLine1 string `json:"company_address_line1,omitempty"`
 	CompanyAddressLine2 string `json:"company_address_line2,omitempty"`
 	CompanyCity         string `json:"company_city,omitempty"`
