@@ -63,7 +63,7 @@ type Biller interface {
 // DueBiller bills one subscription now, through the same attempt the billing
 // run makes: a compare-and-set on the PeriodSnapshot it read, catch-up over
 // several ended periods, and the billing-failure record. closeEndedPeriods
-// calls it, which a plan's end or move runs first (prepareEnd).
+// calls it, which a plan's end or move runs first (pricePlanEnd).
 //
 // It is its own one-method interface, not a method on Biller, so the fakes of
 // Biller do not all grow. Implemented by *billing.Engine. It waits for no
@@ -318,59 +318,8 @@ func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string) (d
 	return s.store.Get(ctx, tenantID, id)
 }
 
-// cancelAttempts is how many times a plan's end prices its bill. The bill is
-// priced before the end's transaction (ADR-139). What it read can change
-// before that transaction locks the row: a period close, or another change
-// of the plan. The end then wrote nothing, so it prices again from the new
-// row. A second change answers ErrPeriodMoved: when other writers keep
-// changing the subscription, the end does not loop to win.
-const cancelAttempts = 2
-
 // errAlreadyTerminated is CancelTx's answer when its compare-and-set on the
 // PeriodSnapshot finds the row already canceled.
 func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 	return errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", status))
-}
-
-// cancelWrites is what a plan's end writes on its transaction after its
-// compare-and-set: the final invoice it priced, and its audit row. An end,
-// a move and an archive share it.
-type cancelWrites struct {
-	finalInv  domain.Invoice
-	afterBill func()
-}
-
-// write writes bill's final invoice and the cancel's audit row on tx, for c
-// as the cancel left it. Any error rolls the whole cancel back.
-func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, bill BillWriter, c domain.Subscription) error {
-	inv, afterBill, err := bill(ctx, tx, c)
-	if err != nil {
-		return err
-	}
-	w.finalInv, w.afterBill = inv, afterBill
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
-		Action:        domain.AuditActionCancel,
-		ResourceType:  "subscription",
-		ResourceID:    c.ID,
-		ResourceLabel: c.Code,
-		Metadata: map[string]any{
-			"customer_id": c.CustomerID,
-			"plan_id":     c.PlanID,
-			"canceled_by": cancelActorLabel(ctx),
-		},
-	}); err != nil {
-		return fmt.Errorf("audit emission: %w", err)
-	}
-	return nil
-}
-
-// afterCommit runs the bill's after-commit step, then collects the final
-// invoice from credit, after the transaction: the collect takes the
-// invoice's own hold and writes in its own transactions. The invoice
-// committed with the cancel.
-func (w *cancelWrites) afterCommit(ctx context.Context, s *Service, canceled domain.Subscription) {
-	if w.afterBill != nil {
-		w.afterBill()
-	}
-	s.collectFinalInvoice(ctx, canceled, w.finalInv)
 }

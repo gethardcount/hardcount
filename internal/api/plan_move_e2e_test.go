@@ -353,7 +353,7 @@ func TestE2E_PlanEndRacesPeriodClose(t *testing.T) {
 // invoice would bill again the morning its predecessor's billed, so a move,
 // an end and an archive each answer 409 concurrent_change and change nothing.
 //
-// Mutation-verify: drop the StartedAt check in prepareEnd → the move answers
+// Mutation-verify: drop the StartedAt check in pricePlanEnd → the move answers
 // 200 and the morning is billed twice.
 func TestE2E_PlanChange_RecordNewerThanTheRequest(t *testing.T) {
 	r := newLagRigBare(t, 100_000)
@@ -414,7 +414,7 @@ func TestE2E_PlanMove_AfterAnEndThatArrivedLater(t *testing.T) {
 // finds a record it did not price, prices again with it, then moves the
 // customer.
 //
-// Mutation-verify: drop checkTx from MovePlan, or try once in changePlan →
+// Mutation-verify: drop checkPlanNotMovedTx from movePlanOnce, or try once in MovePlan →
 // the move answers 409.
 func TestE2E_PlanMove_PricesAgainWhenAPlanSetCommitsFirst(t *testing.T) {
 	r := newLagRigBare(t, 0)

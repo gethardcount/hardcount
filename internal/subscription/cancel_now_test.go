@@ -20,8 +20,15 @@ func cancelWithBill(ctx context.Context, store *PostgresStore, tenantID, id stri
 	}
 	var canceled domain.Subscription
 	err = store.WithCustomerRulesLock(ctx, tenantID, sub.CustomerID, func(tx *sql.Tx, _ domain.CustomerStatus) error {
-		canceled, err = store.CancelTx(ctx, tx, id, expected, at, billFn)
-		return err
+		if canceled, err = store.CancelTx(ctx, tx, id, expected, at); err != nil {
+			return err
+		}
+		if billFn != nil {
+			if err := billFn(tx, canceled); err != nil {
+				return err
+			}
+		}
+		return store.EnqueueCanceledTx(ctx, tx, canceled)
 	})
 	if err != nil {
 		return domain.Subscription{}, err
