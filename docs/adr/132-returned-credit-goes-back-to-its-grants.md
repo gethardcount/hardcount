@@ -1,7 +1,7 @@
 # ADR-132: Returned credit goes back to the grants it came from
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-14, 2026-12-15, 2026-12-16)
+**Status:** Accepted (amended 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-29)
 
 ## Summary
 
@@ -125,7 +125,8 @@ usage row.
    (or, before cut 8, an unpaid note), every cent of the return is drawn
    credit. Such a return
    larger than the attributed outstanding plus the legacy rows is refused
-   as corrupt, not minted.
+   as corrupt, not minted. *(Removed by the amendment of 2026-12-29: no
+   release wrote such a row.)*
 8. **Locks.** The return's immediate caller holds the invoice row (the
    void, the credit note's issue, finalize's held relief; since 2026-12-15
    only the void). The return then
@@ -311,3 +312,19 @@ writes, update the block by its id alone: nothing else can move
 `consumed_cents` while the return holds the credit lock, so the compare
 never failed. `credit_block_changed` is gone with it. Each of those
 updates still fails, as a plain error, unless it changes exactly one row.
+
+## Amendment 2026-12-29: a draw that names no grants is refused
+
+Point 7 is removed. Draws have named their grants since #382 (2026-07-05).
+v0.1.0, the first release, is a day later and has it. So no release ever wrote
+a draw without them.
+
+- **A void refuses such a draw.** The error names the ledger row, as for a draw
+  whose grants do not add up to it. Nothing is voided and no credit moves.
+- **All of a return goes back to its grants.** None of it becomes new credit
+  with no expiry, so the return row never adds drainable capacity of its own.
+- **Rows of earlier releases still read as before.** A credit note before
+  v0.13.0 could write new credit beside the restored part, and
+  `ListGrantSummaries` still shows that rest.
+- **A draw whose grants cannot be recorded fails.** `drainMetadataJSON`
+  returned `{}` for them, which would have made such a row.

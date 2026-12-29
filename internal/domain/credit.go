@@ -106,23 +106,14 @@ const (
 )
 
 // CreditReturn is what a void's hand-back of an invoice's drawn credit did
-// (ADR-132). The whole amount is one
-// grant row on the ledger. The part the invoice drew from credit blocks goes
-// back to those blocks, with their expiry and kind. The rest stays on the row
-// as new credit with no expiry.
+// (ADR-132). The credit goes back to the blocks the invoice drew it from, with
+// their expiry and kind.
 type CreditReturn struct {
-	// ReturnedCents is the whole amount handed back: the row's amount_cents.
+	// ReturnedCents is the amount handed back.
 	ReturnedCents int64
-	// RestoredCents is the part that went back to the blocks the invoice
-	// drew from.
-	RestoredCents int64
-	// ExpiredOnReturnCents is the part of RestoredCents that expired at once,
-	// because its block was already past its expiry.
+	// ExpiredOnReturnCents is the part of it that expired at once, because its
+	// block was already past its expiry.
 	ExpiredOnReturnCents int64
-	// UnattributedCents is the part handed back as new credit with no expiry.
-	// It is credit the invoice drew before drains recorded their blocks
-	// (2026-07-05).
-	UnattributedCents int64
 }
 
 // CreditBalance holds a customer's settled credit totals in one currency.
