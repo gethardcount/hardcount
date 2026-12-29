@@ -430,8 +430,8 @@ func TestLiveBalance_DashboardReadsUsageOnce(t *testing.T) {
 		t.Fatalf("dashboard: %v", err)
 	}
 	proj := got.(usage.CostDashboardProjection)
-	if proj.ProjectedTotalCents != 2500 || dashboardUSD(proj.Credits).EstimatedRemainingCents != 7500 {
-		t.Fatalf("projected = %d, estimated = %d; want 2500 and 7500", proj.ProjectedTotalCents, dashboardUSD(proj.Credits).EstimatedRemainingCents)
+	if len(proj.Totals) != 1 || proj.Totals[0].AmountCents != 2500 || dashboardUSD(proj.Credits).EstimatedRemainingCents != 7500 {
+		t.Fatalf("totals = %+v, estimated = %d; want one of 2500, and 7500", proj.Totals, dashboardUSD(proj.Credits).EstimatedRemainingCents)
 	}
 }
 

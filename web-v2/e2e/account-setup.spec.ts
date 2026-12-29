@@ -173,16 +173,13 @@ test('create a meter and a plan, then price the meter on the plan; the change ap
   await expect(pricedBy).toContainText('$0.002 / call')
 })
 
-// The customer page's upcoming invoice shows the total the API previews, and
-// the sum of its usage lines.
+// The customer page's upcoming invoice shows the total the API previews.
 async function expectUpcomingInvoiceMatchesAPI(page: Page, customerId: string): Promise<Preview> {
   const preview = await api<Preview>('POST', '/invoices/create_preview', { customer_id: customerId })
   expect(preview.totals).toHaveLength(1)
   await page.goto(`/customers/${customerId}`)
-  const upcoming = page.getByRole('main').locator('section').filter({ has: page.getByRole('heading', { name: 'Upcoming invoices' }) })
-  const usage = preview.lines.filter(l => l.line_type === 'usage')
-  await expect(upcoming.getByText('Projected total', { exact: true }).locator('..')).toContainText(usd(preview.totals[0].amount_cents))
-  await expect(upcoming.getByText(`└ Usage (${usage.length} meter${usage.length === 1 ? '' : 's'})`).locator('..')).toContainText(usd(usage.reduce((sum, l) => sum + l.amount_cents, 0)))
+  const upcoming = page.getByRole('main').locator('section').filter({ has: page.getByRole('heading', { name: 'Upcoming invoice' }) })
+  await expect(upcoming.getByText('Total so far', { exact: true }).locator('..')).toContainText(usd(preview.totals[0].amount_cents))
   return preview
 }
 

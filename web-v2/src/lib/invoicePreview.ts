@@ -1,13 +1,10 @@
-// What the customer page's "Upcoming invoices" card shows (M-SUB-2,
+// What the customer page's "Upcoming invoice" card shows (M-SUB-2,
 // M-SUB-8).
 //
-// Three states used to look alike: a preview with no lines yet (a usage plan
-// early in its period) drew a headerless empty table on one page and
-// "Projection unavailable" on the other, and a failed request was swallowed
-// into the same words. Now:
-//   - lines  → the lines and the total;
-//   - empty  → $0.00, with the server's notes (lib/invoicePreviewNotes) in
-//              place of the table;
+// Each state of the preview reads differently:
+//   - lines  → the total;
+//   - empty  → no lines yet, as for a plan early in its period: $0.00, with
+//              the server's notes (lib/invoicePreviewNotes);
 //   - none   → the server says there is nothing to preview (no period, no
 //              items, no active subscription), in its own words;
 //   - error  → "Couldn't load" with Retry.

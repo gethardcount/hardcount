@@ -100,7 +100,7 @@ export function sellerMissing(
 }
 
 // SELLER_SETTINGS_PATH is where the company name and address are set.
-export const SELLER_SETTINGS_PATH = '/settings?tab=business'
+export const SELLER_SETTINGS_PATH = '/settings'
 
 export interface IssueDates {
   issued: string

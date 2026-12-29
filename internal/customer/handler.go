@@ -495,9 +495,9 @@ func reference(kind activity.LinkKind, id, label string) activity.Part {
 //
 // Sanitization: customer PII (email, display_name, external_id,
 // metadata, billing_profile) is NEVER on this response. Only
-// billing-relevant fields: customer_id, tenant_id, billing_period,
-// subscriptions (id + plan name + period only), usage (meter + rules
-// + totals), totals, projected_total_cents.
+// billing-relevant fields: customer_id, billing_period, subscriptions
+// (id + plan name + period only), usage (meter + prices + totals),
+// totals, credits and what the customer can buy.
 func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 	token, ok := costDashboardToken(w, r)
 	if !ok {
