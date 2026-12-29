@@ -1,12 +1,10 @@
-// What the Next Invoice Preview card says beside (or instead of) its lines:
-// the preview's warnings, which the server writes in plain sentences, such
-// as usage that matched no price. A preview with no lines is never an empty
-// table with no words.
+// What the customer page's "Upcoming invoice" card says under its total: the
+// preview's warnings, which the server writes in plain sentences, such as
+// usage that matched no price.
 export const NO_INVOICE_EXPECTED = 'No invoice is expected for this period.'
 
-// invoicePreviewNotes: `empty` is true when the preview has no lines (the
-// card then shows `notes` in place of the table). `notes` are the server's
-// warnings; with no lines and no warnings, the one note is
+// invoicePreviewNotes: `empty` is true when the preview has no lines. `notes`
+// are the server's warnings; with no lines and no warnings, the one note is
 // NO_INVOICE_EXPECTED.
 export function invoicePreviewNotes(p: { lines: readonly unknown[]; warnings?: readonly string[] | null }): { empty: boolean; notes: string[] } {
   const warnings = (p.warnings ?? []).map(w => w.trim()).filter(w => w !== '')

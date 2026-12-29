@@ -21,7 +21,7 @@ original text.
 
 ### Changed
 
-- **Breaking for apps that show the cost dashboard: `projected_total_cents` and `tenant_id` are gone** from `GET /v1/public/cost-dashboard/{token}`. Read `totals`, which has the same amount for each currency ([upgrade notes](docs/upgrades.md#the-cost-dashboards-answer-loses-two-fields)).
+- **Breaking for apps that show the cost dashboard: `projected_total_cents` and `tenant_id` are gone** from `GET /v1/public/cost-dashboard/{token}`. Read `totals`, which has one amount for each currency ([upgrade notes](docs/upgrades.md#the-cost-dashboards-answer-loses-two-fields)).
 - **The customer page calls the usage priced so far "Total so far".** It said "Projected total", but it never was a forecast.
 
 ### Fixed

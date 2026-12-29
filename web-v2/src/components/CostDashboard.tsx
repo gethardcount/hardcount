@@ -1,9 +1,8 @@
 // Per-customer usage view. Two stacked sections:
 //
 //   1. <UpcomingInvoicesSection> — Stripe / Lago / Orb / Metronome
-//      pattern. Per-subscription "what will the next invoice charge?"
-//      cards, each with cycle progress, the total so far, and a link
-//      to the last finalized invoice for rollover transparency.
+//      pattern. One card for the customer's plan: cycle progress, the
+//      total so far, and a link to the last finalized invoice for rollover transparency.
 //   2. <ActivitySection> — AWS / Datadog / OpenAI pattern. Customer-
 //      level rolling-window view with daily bar chart and per-meter
 //      drill-down for multi-dim attribution.
@@ -391,8 +390,8 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
         </Card>
       ) : (
         <div className="space-y-4">
-          {/* Window total — primary KPI for this surface (cycle
-              projection lives on the Upcoming card above). */}
+          {/* Window total — primary KPI for this surface (the
+              period's total so far is on the Upcoming invoice card above). */}
           <Card>
             <CardContent className="px-5 py-4">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{activityTotalLabel(data.period)}</p>
