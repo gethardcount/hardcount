@@ -101,6 +101,18 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
+## Upgrade to the next release
+
+### The cost dashboard's answer loses two fields
+
+`GET /v1/public/cost-dashboard/{token}` no longer returns `projected_total_cents`
+and `tenant_id`.
+
+- **Read `totals` in place of `projected_total_cents`.** It has one amount for
+  each currency. For a customer billed in one currency, `totals[0].amount_cents`
+  is the same number. When `totals` is empty, the amount is 0.
+- **`tenant_id` has no replacement.** It was your own account's ID.
+
 ## Upgrade to v0.16.1
 
 v0.16.1 has no migration and no setting change, and there is nothing to add in

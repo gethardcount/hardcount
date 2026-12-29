@@ -51,7 +51,6 @@ import { UnclearChargeWarning } from '@/components/UnclearChargeWarning'
 
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/LoadError'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -1100,13 +1099,6 @@ export default function InvoiceDetailPage() {
                   // empty reasons would just be noise — the Tax column
                   // already conveys the default-path case.
                   const reasonLabel = taxReasonLabel(item.tax_reason, owedToCredit)
-                  // Operators occasionally see "prorated 20/31 days" and
-                  // wonder why the count is what it is. The tooltip
-                  // surfaces the day-grade math: period boundaries snap
-                  // to 00:00 in tenant TZ, days counted inclusive of
-                  // signup day. Makes the *why* one hover away without
-                  // bloating the line description.
-                  const prorationMatch = /prorated (\d+)\/(\d+) days/.exec(item.description)
                   const qty = formatLineQuantity(item.quantity)
                   const rate = invoiceLineRate(item, invoice.currency, formatRate(item.unit_amount_decimal, invoice.currency))
                   return (
@@ -1114,18 +1106,7 @@ export default function InvoiceDetailPage() {
                       {/* A long description wraps rather than push Amount off a phone. */}
                       <TableCell className="whitespace-normal">
                         <div className="flex items-center gap-2 flex-wrap">
-                          {prorationMatch ? (
-                            <Tooltip>
-                              <TooltipTrigger render={<span className="text-sm text-foreground cursor-help underline decoration-dotted underline-offset-2" />}>
-                                {item.description}
-                              </TooltipTrigger>
-                              <TooltipContent className="max-w-xs">
-                                {`Started mid-period, so this charge covers ${prorationMatch[1]} of ${prorationMatch[2]} days. Days count in your account's timezone, including the start day.`}
-                              </TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            <span className="text-sm text-foreground">{item.description}</span>
-                          )}
+                          <span className="text-sm text-foreground">{item.description}</span>
                           {invoice.billing_reason !== 'topup' && (
                             <span className="text-xs text-muted-foreground">({formatLineType(item.line_type)})</span>
                           )}
@@ -1135,17 +1116,11 @@ export default function InvoiceDetailPage() {
                             </Badge>
                           )}
                         </div>
-                        {/* ADR-031: surface the line's own period when it
-                            differs from the invoice header. Period mismatch
-                            has multiple causes (in_advance base on a mixed
-                            invoice, partial cycle from mid-period activation,
-                            segment-aware billing under plan changes) — the
-                            explicit dates convey what the line covers without
-                            us guessing the cause. */}
                         {credit && (
                           <div className="text-xs text-muted-foreground mt-0.5">{formatCents(credit.creditCents, invoice.currency)} of prepaid credit</div>
                         )}
                         <div className="sm:hidden text-xs text-muted-foreground font-mono tabular-nums mt-0.5">{qty} × {rate}</div>
+                        {/* The line's own period, when it is not the invoice's. */}
                         {item.billing_period_start && item.billing_period_end && (
                           item.billing_period_start !== invoice.billing_period_start ||
                           item.billing_period_end !== invoice.billing_period_end

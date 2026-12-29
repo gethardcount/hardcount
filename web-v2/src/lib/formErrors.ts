@@ -17,16 +17,15 @@ import { errorToast, type ErrorToast } from './errorCopy'
  * Pass `fields` as either:
  *   - `string[]` of form field names when server and form names match, or
  *   - `Record<string, string>` mapping server-field → form-field when they
- *     differ (e.g. backend `percent_off` maps to form `discountValue`).
+ *     differ (e.g. backend `external_id` maps to form `externalId`).
  *
  * @example
  * applyApiError(form, err, ['external_id', 'display_name', 'email'])
  *
  * @example
  * applyApiError(form, err, {
- *   percent_off: 'discountValue',
- *   amount_off: 'discountValue',
- *   max_redemptions: 'maxRedemptions',
+ *   external_id: 'externalId',
+ *   display_name: 'displayName',
  * })
  */
 export function applyApiError<T extends FieldValues>(

@@ -263,13 +263,10 @@ export default function SettingsPage() {
 
   useEffect(() => { loadSettings() }, [])
 
-  // Tab values: 'general' is the default home; 'business' is accepted
-  // as a back-compat alias since older bookmarks / external links
-  // (docs, support emails) point at ?tab=business.
+  // The open tab is ?tab=. Any other value, or none, opens General.
   const tab = ((): 'general' | 'invoicing' | 'tax' | 'payments' | 'email' | 'team' => {
     const q = searchParams.get('tab')
     if (q === 'invoicing' || q === 'tax' || q === 'payments' || q === 'email' || q === 'team') return q
-    if (q === 'business') return 'general'
     return 'general'
   })()
   const setTab = (t: string) => setSearchParams(t === 'general' ? {} : { tab: t })
@@ -1837,11 +1834,8 @@ function DisconnectAction({ mode, onDone }: { mode: 'test' | 'live'; onDone: () 
 // Stripe-dashboard-style masked display: "sk_live_51ab••••••••wxyz".
 // Prefix (from DB) is the key type + a few account-identifying chars — lets
 // the tenant match what they see in their Stripe dashboard at a glance.
-// Falls back to "•••• {last4}" for rows created before 0033 (prefix empty).
 function formatSecretKey(prefix: string | undefined, last4: string | undefined): string {
-  if (!last4) return '—'
-  if (prefix) return `${prefix}••••••••${last4}`
-  return `•••• ${last4}`
+  return prefix && last4 ? `${prefix}••••••••${last4}` : '—'
 }
 
 function ReadOnlyRow({ label, value, mono, action }: {

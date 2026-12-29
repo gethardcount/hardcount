@@ -21,8 +21,6 @@ import type { GetPublicCostDashboard200UsageItem } from './getPublicCostDashboar
 export type GetPublicCostDashboard200 = {
   /** The customer the token belongs to. */
   customer_id: string;
-  /** The account the customer belongs to. */
-  tenant_id: string;
   /** False for a test-mode customer: show a test-mode notice. */
   livemode: boolean;
   /** The period the usage covers. */
@@ -33,13 +31,6 @@ export type GetPublicCostDashboard200 = {
   usage: GetPublicCostDashboard200UsageItem[];
   /** One entry per currency present in `usage`. */
   totals: GetPublicCostDashboard200TotalsItem[];
-  /**
-     * The metered cost of the current billing period so far,
-     * in minor units. It adds up every entry of `totals`,
-     * whatever its currency, so use `totals` when there is
-     * more than one.
-     */
-  projected_total_cents: number;
   /**
      * The customer's credit position, one entry per currency,
      * ordered by currency. `balance_cents` is the ledger

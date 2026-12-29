@@ -281,12 +281,11 @@ export default function CustomerDetailPage() {
   }
 
   // Sent emails — last 30 days, Stripe shape (customer page email log).
-  // Empty list is the common case for a fresh customer; failing the
-  // query (e.g. backend not deployed yet) falls back to empty so the
-  // page still renders.
-  const { data: sentEmailsData } = useQuery({
+  // An empty list is the common case for a fresh customer. A failed read is
+  // shown as one: an empty card would say the customer was never emailed.
+  const { data: sentEmailsData, error: sentEmailsError, refetch: refetchSentEmails } = useQuery({
     queryKey: ['customer-sent-emails', id],
-    queryFn: () => api.listCustomerSentEmails(id!).catch(() => ({ data: [], total: 0 })),
+    queryFn: () => api.listCustomerSentEmails(id!),
     enabled: !!id,
   })
   const sentEmails = sentEmailsData?.data ?? []
@@ -815,7 +814,11 @@ export default function CustomerDetailPage() {
                       </div>
                     </div>
                   ))}
-                  {sentEmails.length === 0 && (
+                  {!sentEmailsData ? (
+                    sentEmailsError
+                      ? <LoadError what="the sent emails" error={sentEmailsError} onRetry={() => { void refetchSentEmails() }} className="py-6" />
+                      : <p className="px-6 py-4 text-sm text-muted-foreground">Loading…</p>
+                  ) : sentEmails.length === 0 && (
                     <p className="px-6 py-4 text-sm text-muted-foreground">No emails sent in the last 30 days</p>
                   )}
                 </div>

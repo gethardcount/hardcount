@@ -250,7 +250,7 @@ customer it is billed to. Give the header only to clients you trust.
 3. **See what the usage will bill.** The customer's first invoice is issued
    when its billing month ends. Until then, the
    customer's page in the dashboard shows the invoice so far, under
-   **Upcoming invoices**. From the API:
+   **Upcoming invoice**. From the API:
 
    ```bash
    jq -n --arg cus "$CUSTOMER_ID" '{customer_id: $cus}' \

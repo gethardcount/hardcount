@@ -14,7 +14,7 @@
  *      (found on the FLOW D4 walk, 2026-07-28).
  *   3. That fix covered `paid || voided` and stopped there, so a WRITTEN-OFF
  *      invoice still showed the amber demand — while the hosted invoice page,
- *      facing the same customer from the same dunning email, already said
+ *      facing the same customer from the same failed-payment email, already said
  *      "This invoice is closed". Two public pages, opposite answers, same
  *      invoice (found live on TC Walk Co VLX-000152, 2026-08-05).
  *
@@ -61,8 +61,8 @@ export function invoiceAmountLabel(status: string | undefined | null): string {
 // `payment_status` and `amount_due_cents` mean different things by status: a
 // void keeps both as they were, a settle zeroes amount_due, a write-off is no
 // longer collected. Read raw, a voided invoice showed "pending" and "$29.00
-// due" on Home, the command palette, the Invoices and
-// Dunning lists and the customer's "Last invoice", while its own page said
+// due" on Home, the command palette, the Invoices
+// list and the customer's "Last invoice", while its own page said
 // $0.00 (product sweep 2026-10-21, A7 / E1 / E2 / E3). Screens read these
 // fields only through the helpers below; the lint rule in eslint.config.js
 // fails a raw read anywhere outside src/lib.

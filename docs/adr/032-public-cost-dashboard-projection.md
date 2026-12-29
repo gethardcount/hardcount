@@ -1,6 +1,6 @@
 # ADR-032: Public cost-dashboard projection — token shape + sanitization contract
 
-**Status:** Accepted (corrected 2026-08-03, amended 2026-10-12, 2026-12-09)
+**Status:** Accepted (corrected 2026-08-03, amended 2026-10-12, 2026-12-09, 2026-12-29)
 **Date:** 2026-05-14
 **Related**: ADR-021 (hosted-invoice public token shape), ADR-031 (per-plan bill_timing)
 
@@ -37,11 +37,11 @@ The projection is built by composing the existing `CustomerUsageService.Get` (sa
 
 | Field | Public? | Why |
 |---|---|---|
-| customer_id, tenant_id | yes | Caller has the token; these are not secrets. |
+| customer_id | yes | Caller has the token; this is not a secret. |
 | billing_period { start, end, source } | yes | Cycle-bound context. `source` is `"subscription"` or `"no_subscription"`. |
 | subscriptions[].{id, plan_name, currency, period} | yes | What's running and when the cycle closes. |
 | usage[].{meter_key, meter_name, unit, currency, totals, rules[]} | yes | Cost attribution — the whole point. |
-| totals[], projected_total_cents | yes | Headline number partners surface to their customer. |
+| totals[] | yes | Headline number partners surface to their customer. |
 | **email** | NO | PII |
 | **display_name** | NO | PII |
 | **external_id** | NO | Caller chose this id privately |
@@ -169,3 +169,10 @@ A customer who sees their credit run low on the cost link should be able to buy 
 - **The seller's list shows no notice** for a top-up the customer started while it waits: the customer is the one to pay it.
 - **The customer has a page at the link,** `/credit/{token}` at `HOSTED_INVOICE_BASE_URL`, the address the rotate answer gives as `page_url`. It shows the credit left in each currency and, unless a purchase is refused whatever the amount for a reason known before the tax provider is asked, an amount box and **Buy credit**. The projection says which in `purchase`: the currency and the smallest amount, or null, also when that could not be read; the purchase checks again. The purchase's refusals are written for the customer, and the page shows them as written. nginx logs `[redacted]` in place of the token, as for the other links.
 
+## Amendment 2026-12-29: `tenant_id` and `projected_total_cents` are gone
+
+- **`projected_total_cents` repeated `totals`.** With two currencies it added
+  them together, which is no amount of money. `totals` has one entry for each
+  currency.
+- **`tenant_id` had no use on the page.** It is the seller's account, which the
+  customer's app has no need to know.
