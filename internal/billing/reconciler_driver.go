@@ -48,14 +48,6 @@ import (
 //     every such PaymentIntent by id. The auto-charge retry's idempotency
 //     key cannot find a lost charge: another charge kind, a changed card or
 //     a pruned key goes around it (#976).
-//
-// The interface has one work method (Reconcile), not separate find and do
-// steps, so that the obligation queue planned in ADR-062 (the sweeps' work
-// moved onto the generalised webhook_outbox and done by one worker) is one
-// more Reconciler in s.reconcilers(). It reuses the driver below, the leader
-// gate (only the replica leading billing runs it), the per-mode run (live,
-// then test), the logging and the metric. Separate find and do steps would be
-// thrown away when that queue replaces the per-sweep scans.
 type Reconciler interface {
 	Name() string
 	Reconcile(ctx context.Context, batch int) (int, []error)
@@ -84,8 +76,6 @@ func (s *Scheduler) reconcilers() []Reconciler {
 		// payment_unknown reads charge results from Stripe (succeeded, failed
 		// or still in flight); it does not redo local work that failed. It
 		// runs through this driver only for the shared log line and metric.
-		// It never moves to the obligation queue (ADR-062, the planned single
-		// worker for owed local work): the result it needs is at Stripe.
 		rs = append(rs, reconcilerFunc{"payment_unknown", s.paymentReconciler.Run})
 	}
 	if s.taxTransactions != nil {

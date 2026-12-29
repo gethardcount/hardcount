@@ -420,21 +420,86 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	sub := h.subscriptionLink(ctx, tenantID, inv)
 
+	// Each issued credit note's audit trail. The invoice's paid row and the
+	// credit-note rows both use it.
+	cnAudit := map[string][]domain.AuditEntry{}
+	for _, cn := range cns {
+		if cn.Status == domain.CreditNoteIssued && cn.IssuedAt != nil {
+			cnAudit[cn.ID] = auditRows("credit_note", cn.ID)
+		}
+	}
+
 	// ── Rows ──
 
-	var events []TimelineEvent
+	events := lifecycleTimelineEvents(inv, lifecycle, sub, cns, cnAudit, grant)
+	events = append(events, creditNoteTimelineEvents(cns, cnAudit)...)
+	events = append(events, emailTimelineEvents(emails, cns)...)
 
-	// Lifecycle rows synthesised from invoice columns. Without these,
-	// freshly-finalized invoices that haven't seen a charge yet render an
-	// empty timeline. Mirrors Stripe's "Invoice activity" section, which
-	// always anchors on Created → Finalized.
+	// Card disputes: an opened row at Stripe's creation time, and a closed
+	// row once Stripe closes it.
+	if derr == nil {
+		events = append(events, disputeTimelineEvents(disputes)...)
+	}
+
+	// Refunds made in Stripe that no credit note records: one row at
+	// Stripe's own time. A recorded one shows as its credit note's row.
+	if srerr == nil {
+		events = append(events, stripeRefundTimelineEvents(stripeRefunds)...)
+	}
+
+	// Payments render from ONE owner: the charge-attempt facts (ADR-103).
+	if aerr == nil {
+		events = renderChargeAttempts(events, attempts, inv)
+	}
+
+	for i := range events {
+		events[i].fillFromLine()
+	}
+
+	// Full-precision ascending with CAUSAL tie ranks — see
+	// sortInvoiceTimeline.
+	sortInvoiceTimeline(events)
+
+	respond.JSON(w, r, http.StatusOK, map[string]any{"events": events, "degraded": degraded, "truncated": truncated})
+}
+
+// subscriptionLink is the link part to the invoice's subscription, or nil
+// when it has none or the subscription is gone. A failed lookup draws no
+// link: the row still says everything else.
+func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv domain.Invoice) *activity.Part {
+	if inv.SubscriptionID == "" {
+		return nil
+	}
+	label, err := h.subscriptions.SubscriptionLabel(ctx, tenantID, inv.SubscriptionID)
+	if err != nil {
+		if !errors.Is(err, errs.ErrNotFound) {
+			slog.WarnContext(ctx, "payment timeline: subscription label lookup failed; rows carry no subscription link",
+				"invoice_id", inv.ID, "subscription_id", inv.SubscriptionID, "error", err)
+		}
+		return nil
+	}
+	if label == "" {
+		label = inv.SubscriptionID
+	}
+	p := activity.L(activity.LinkSubscription, inv.SubscriptionID, label)
+	return &p
+}
+
+// lifecycleTimelineEvents renders the invoice's own life, from its columns:
+// created, finalized, voided, written off, paid, and the credit a paid top-up
+// added. An invoice no charge has touched yet still shows how it began.
+// lifecycle holds the audit row of each step (lifecycleAuditRows): who did it,
+// the amount written off and the note of a payment. cns and cnAudit say
+// whether a credit note marked the invoice paid.
+func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.AuditEntry, sub *activity.Part, cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry, grant *topupGrant) []TimelineEvent {
+	var events []TimelineEvent
 	lifecycleActor := func(key string) *activity.Actor {
 		if e, ok := lifecycle[key]; ok {
 			return actorFrom(&e)
 		}
 		return nil
 	}
-	addLifecycle := func(idKind, eventType string, at time.Time, rank int, line activity.Line) int {
+	addLifecycle := func(idKind, eventType string, at time.Time, rank int, line activity.Line) {
 		events = append(events, TimelineEvent{
 			ID:        "lifecycle:" + idKind + ":" + inv.ID,
 			Timestamp: at.Format(time.RFC3339),
@@ -444,7 +509,6 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			EventType: eventType,
 			Line:      line,
 		})
-		return len(events) - 1
 	}
 	addLifecycle("created", "invoice.created", inv.CreatedAt, rankInvoiceCreated,
 		createdLine(inv, lifecycleActor("invoice.created"), sub))
@@ -479,31 +543,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		addLifecycle("uncollectible", "invoice.marked_uncollectible", *inv.UncollectibleAt, rankLifecycleTerminal,
 			uncollectibleLine(inv, writtenOff, lifecycleActor("invoice.marked_uncollectible")))
 	}
-	// Each issued credit note's audit trail, read once: the paid row and the
-	// credit-note rows both use it.
-	cnAudit := map[string][]domain.AuditEntry{}
-	for _, cn := range cns {
-		if cn.Status == domain.CreditNoteIssued && cn.IssuedAt != nil {
-			cnAudit[cn.ID] = auditRows("credit_note", cn.ID)
-		}
-	}
 	if inv.PaidAt != nil {
-		// A credit note that left nothing due marked the invoice paid when
-		// its issue row says so (ADR-061 amendment 2026-10-19): the paid row
-		// names it, and whoever issued it. Only a note from before migration
-		// 00281 could.
-		var byNote *activity.Part
-		var byNoteActor *activity.Actor
-		for _, cn := range cns {
-			for _, e := range cnAudit[cn.ID] {
-				if e.Action == "credit_note.issued" && e.Metadata["marked_invoice_paid"] == true {
-					link := activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)
-					byNote = &link
-					ec := e
-					byNoteActor = actorFrom(&ec)
-				}
-			}
-		}
+		byNote, byNoteActor := paidByCreditNote(cns, cnAudit)
 		var note string
 		if e, ok := lifecycle["invoice.paid"]; ok {
 			note, _ = e.Metadata["note"].(string)
@@ -523,16 +564,34 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 				creditAddedLine(grant.cents, inv.Currency, grant.expiresAt))
 		}
 	}
+	return events
+}
 
-	// Credit-note rows. The settlement waterfall on the page already shows
-	// credit notes channel-by-channel; these rows give the SAME facts a
-	// place in the chronology. There is one timeline (ADR-104): every CN
-	// row sorts by its issued_at.
-	cnLinks := map[string]activity.Part{}
+// paidByCreditNote returns a link to the credit note that marked the invoice
+// paid, and who issued it. Both are nil when no note did. The note's own audit
+// row says that it did (marked_invoice_paid). Only notes from before migration
+// 00281 have it (ADR-061 amendment 2026-10-19).
+func paidByCreditNote(cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry) (byNote *activity.Part, byNoteActor *activity.Actor) {
 	for _, cn := range cns {
-		if cn.CreditNoteNumber != "" {
-			cnLinks[cn.CreditNoteNumber] = activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)
+		for _, e := range cnAudit[cn.ID] {
+			if e.Action == "credit_note.issued" && e.Metadata["marked_invoice_paid"] == true {
+				link := activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)
+				byNote = &link
+				ec := e
+				byNoteActor = actorFrom(&ec)
+			}
 		}
+	}
+	return byNote, byNoteActor
+}
+
+// creditNoteTimelineEvents renders each issued credit note at its issued_at,
+// and a row of its own when its failed card refund was returned another way.
+// The page's settlement section shows the same notes channel by channel; here
+// they have their place in time. Drafts and voided notes have no row.
+func creditNoteTimelineEvents(cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry) []TimelineEvent {
+	var events []TimelineEvent
+	for _, cn := range cns {
 		if cn.Status != domain.CreditNoteIssued || cn.IssuedAt == nil {
 			continue
 		}
@@ -586,9 +645,20 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	return events
+}
 
-	// Customer-notification email rows: the durable trace that the
-	// customer was told.
+// emailTimelineEvents renders each email to the customer about the invoice,
+// whether it was sent, failed or was skipped. A credit note's email links the
+// note.
+func emailTimelineEvents(emails []domain.CustomerEmail, cns []domain.CreditNote) []TimelineEvent {
+	cnLinks := map[string]activity.Part{}
+	for _, cn := range cns {
+		if cn.CreditNoteNumber != "" {
+			cnLinks[cn.CreditNoteNumber] = activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)
+		}
+	}
+	var events []TimelineEvent
 	for _, evt := range emails {
 		var cnLink *activity.Part
 		if evt.EmailType == "credit_note" && evt.CreditNoteNumber != "" {
@@ -612,55 +682,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			Line:      line,
 		})
 	}
-
-	// Card disputes: an opened row at Stripe's creation time, and a closed
-	// row once Stripe closes it.
-	if derr == nil {
-		events = append(events, disputeTimelineEvents(disputes)...)
-	}
-
-	// Refunds made in Stripe that no credit note records: one row at
-	// Stripe's own time. A recorded one shows as its credit note's row.
-	if srerr == nil {
-		events = append(events, stripeRefundTimelineEvents(stripeRefunds)...)
-	}
-
-	// Payments render from ONE owner: the charge-attempt facts (ADR-103).
-	if aerr == nil {
-		events = renderChargeAttempts(events, attempts, inv)
-	}
-
-	for i := range events {
-		events[i].fillFromLine()
-	}
-
-	// Full-precision ascending with CAUSAL tie ranks — see
-	// sortInvoiceTimeline.
-	sortInvoiceTimeline(events)
-
-	respond.JSON(w, r, http.StatusOK, map[string]any{"events": events, "degraded": degraded, "truncated": truncated})
-}
-
-// subscriptionLink is the link part to the invoice's subscription, or nil
-// when it has none or the subscription is gone. A failed lookup draws no
-// link: the row still says everything else.
-func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv domain.Invoice) *activity.Part {
-	if inv.SubscriptionID == "" {
-		return nil
-	}
-	label, err := h.subscriptions.SubscriptionLabel(ctx, tenantID, inv.SubscriptionID)
-	if err != nil {
-		if !errors.Is(err, errs.ErrNotFound) {
-			slog.WarnContext(ctx, "payment timeline: subscription label lookup failed; rows carry no subscription link",
-				"invoice_id", inv.ID, "subscription_id", inv.SubscriptionID, "error", err)
-		}
-		return nil
-	}
-	if label == "" {
-		label = inv.SubscriptionID
-	}
-	p := activity.L(activity.LinkSubscription, inv.SubscriptionID, label)
-	return &p
+	return events
 }
 
 // disputeTimelineEvents renders each dispute as the rows it has earned so
