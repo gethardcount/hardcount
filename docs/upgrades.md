@@ -103,15 +103,15 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
-This release has one migration, 00329. Nothing can stop it, and there is no
+This release has one migration, 00329, which refuses nothing. There is no
 setting to change and nothing to add in Stripe. v0.16.1 does not run on the
 upgraded database, which has lost columns it reads. To go back, restore the
 backup ([Going back](#going-back)).
 
 ### Migration 00329: a subscription's code and a line's pricing mode are removed
 
-Both said nothing: a subscription's `code` repeated its `id`, and a usage
-line's `pricing_mode` was always `per_unit`. No bill changes.
+Since v0.13.0 both said nothing: a new subscription's `code` repeated its `id`,
+and a new usage line's `pricing_mode` was always `per_unit`. No bill changes.
 
 - **`code` is gone from a subscription,** in the API and in the
   `subscription.created` and `subscription.canceled` webhook events. Read `id`
@@ -119,8 +119,9 @@ line's `pricing_mode` was always `per_unit`. No bill changes.
   its id.
 - **`pricing_mode` is gone from an invoice line and from a preview line.** Every
   usage line bills its quantity times its unit price.
-- **The audit log names a subscription by its plan,** for example "Created Acme
-  Pro". Entries written before the upgrade keep the name they had.
+- **The audit log shows a plan's name where it showed a subscription's id,** for
+  example "Started a customer's plan: Acme Pro". An entry written before the
+  upgrade keeps the id or code it was saved with.
 
 **Before you upgrade, save any code you still use.** v0.12.0 and earlier let you
 set one. The migration deletes them. As the database owner, on the release you

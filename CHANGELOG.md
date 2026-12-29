@@ -21,16 +21,16 @@ original text.
 
 **Before upgrading:**
 
-- **One migration, 00329,** which nothing can stop. Going back to v0.16.1 then needs the backup ([upgrade notes](docs/upgrades.md#upgrade-to-the-next-release)).
+- **One migration, 00329,** which refuses nothing. Going back to v0.16.1 then needs the backup ([upgrade notes](docs/upgrades.md#upgrade-to-the-next-release)).
 - **If your code reads a subscription's `code`,** in the API or in a `subscription.*` webhook event, read `id` instead.
 
 ### Removed
 
-- **Breaking for API callers: a subscription's `code`, a line's `pricing_mode` and `GET /v1/exports/subscriptions.csv`.** The code repeated the id, the mode was always `per_unit`, and nothing in the dashboard used the file ([upgrade notes](docs/upgrades.md#migration-00329-a-subscriptions-code-and-a-lines-pricing-mode-are-removed)).
+- **Breaking for API callers: a subscription's `code`, a line's `pricing_mode` and `GET /v1/exports/subscriptions.csv`.** Since v0.13.0 the code repeated the id and the mode was always `per_unit`, and nothing in the dashboard used the file ([upgrade notes](docs/upgrades.md#migration-00329-a-subscriptions-code-and-a-lines-pricing-mode-are-removed)).
 
 ### Changed
 
-- **The audit log, and the refusal of a billing currency, name a customer's plan** ("Created Acme Pro"). They showed the subscription's id.
+- **The audit log, and the refusal of a billing currency, name a customer's plan** ("Started a customer's plan: Acme Pro"). They showed the subscription's id.
 
 ### Fixed
 

@@ -139,7 +139,7 @@ func TestBillingProfileCurrency_FailsClosedWithoutChecker(t *testing.T) {
 // plan currency → 409.
 func TestBillingProfileCurrency_Guard(t *testing.T) {
 	// Mismatch: a subscription priced in USD, profile wants EUR.
-	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currency: SubscriptionCurrency{Name: "Acme Pro", Currency: "USD"}}, nil)
+	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currency: SubscriptionCurrency{PlanName: "Acme Pro", Currency: "USD"}}, nil)
 	_, err := svc.UpsertBillingProfile(context.Background(), "t1", domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "EUR",
 	})

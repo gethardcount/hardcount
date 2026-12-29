@@ -66,7 +66,7 @@ func readExportRows(t *testing.T, db *postgres.DB, tenantID, resourceType string
 	return out
 }
 
-// TestExportsAudit_EachExportWritesExactlyOneRow drives all five CSV exports
+// TestExportsAudit_EachExportWritesExactlyOneRow drives every CSV export
 // through the real router with a real API key and proves each one leaves exactly
 // one action=export row, attributed to the caller, naming the file it handed over.
 func TestExportsAudit_EachExportWritesExactlyOneRow(t *testing.T) {

@@ -309,7 +309,7 @@ func planChangedAsCustomer(err error) error {
 // transaction.
 func (a *subscriptionCheckerAdapter) PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (customer.SubscriptionCurrency, error) {
 	p, err := a.subs.CustomerPlanCurrencyTx(ctx, tx, customerID)
-	return customer.SubscriptionCurrency{Name: p.SubName, Currency: p.Currency}, err
+	return customer.SubscriptionCurrency{PlanName: p.PlanName, Currency: p.Currency}, err
 }
 
 // customerTopupStarter adapts the invoice service to customer.TopupStarter:

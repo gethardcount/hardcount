@@ -44,9 +44,7 @@ type StripeSyncer interface {
 // subscription bills on: what the billing-profile currency guard compares
 // against.
 type SubscriptionCurrency struct {
-	// Name is the subscription's name, taken from its plan. The refusal
-	// names the plan by it.
-	Name     string
+	PlanName string // the refusal names the plan by it
 	Currency string
 }
 
@@ -613,7 +611,7 @@ func (s *Service) checkProfileCurrency(ctx context.Context, tx *sql.Tx, bp domai
 	if sub.Currency != "" && !strings.EqualFold(sub.Currency, bp.Currency) {
 		return errs.InvalidState(fmt.Sprintf(
 			"billing profile currency %s conflicts with the customer's plan %q, which bills in %s — invoices would relabel plan prices in %s without conversion; end the customer's plan first, or keep the currency",
-			bp.Currency, sub.Name, strings.ToUpper(sub.Currency), bp.Currency))
+			bp.Currency, sub.PlanName, strings.ToUpper(sub.Currency), bp.Currency))
 	}
 	return nil
 }

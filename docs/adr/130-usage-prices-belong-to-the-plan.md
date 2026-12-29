@@ -1127,6 +1127,8 @@ the API and in recipes. The price routes refuse each by name, `"mode":
   the migration can say `graduated` or `package`, and shows its effective
   rate, amount ÷ quantity, as it did. Every new usage line is stamped with
   its price's rate.
+  (Since 2026-12-29 lines have no `pricing_mode`: migration 00329 drops the
+  column. An old line keeps its amounts and effective rate.)
 - **The migration stops,** naming each one, while a graduated or package
   version can still price usage: a price's latest version, or one in force
   after the start of an active subscription's period not billed yet. It

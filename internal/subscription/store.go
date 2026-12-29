@@ -9,11 +9,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// SubPlanCurrency is the name of a customer's active subscription and its
-// plan's currency (CustomerPlanCurrency). The customer currency pin (ADR-100)
+// SubPlanCurrency is the name and the currency of a customer's plan
+// (CustomerPlanCurrency). The customer currency pin (ADR-100)
 // uses it to keep a customer's billing in one currency.
 type SubPlanCurrency struct {
-	SubName  string
+	PlanName string
 	Currency string
 }
 

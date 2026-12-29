@@ -44,8 +44,8 @@ customer is emailed each one that credit does not cover.
 
 `POST /v1/customers` puts the new customer on a plan in the same
 transaction: the plan `plan_id` names, or else the mode's default plan. The
-plan is a subscription named after it, with its own ID as its `code`, and its
-first period starts as any subscription's does. A plan that is archived, or
+plan is a subscription named after it, and its first period starts as any
+subscription's does. A plan that is archived, or
 not in the account and mode, is refused, and no customer is created. With
 no default plan and no `plan_id`, the customer starts with no plan: their
 usage is recorded and not billed, and Home counts them.

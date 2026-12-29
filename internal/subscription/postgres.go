@@ -484,10 +484,10 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 //
 // The UPDATE locks the row FOR NO KEY UPDATE, as an UPDATE does when no
 // column it sets is in a unique index that a foreign key can use. Under READ
-// COMMITTED, a second period close
-// that waits on this lock re-checks the WHERE against the row the first one
-// committed. It matches no row and writes nothing, and the engine rolls back
-// its transaction before any invoice exists.
+// COMMITTED, a second period close that waits on this lock re-checks the WHERE
+// against the row the first one committed. It matches no row and writes
+// nothing, and the engine rolls back its transaction before any invoice
+// exists.
 //
 // The tx carries the tenant's RLS scope.
 func (s *PostgresStore) ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error {
@@ -759,9 +759,8 @@ func buildSubWhere(f ListFilter) (string, []any) {
 	return where, args
 }
 
-// CustomerPlanCurrency returns the name of the customer's active
-// subscription and its plan's currency, the zero value when they have no
-// plan. Backs the ADR-100 currency checks of a billing profile and a manual
+// CustomerPlanCurrency returns the name and the currency of the customer's
+// plan, the zero value when they have no plan. Backs the ADR-100 currency checks of a billing profile and a manual
 // invoice.
 func (s *PostgresStore) CustomerPlanCurrency(ctx context.Context, tenantID, customerID string) (SubPlanCurrency, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
@@ -777,13 +776,13 @@ func (s *PostgresStore) CustomerPlanCurrency(ctx context.Context, tenantID, cust
 func (s *PostgresStore) CustomerPlanCurrencyTx(ctx context.Context, tx *sql.Tx, customerID string) (SubPlanCurrency, error) {
 	var sc SubPlanCurrency
 	err := tx.QueryRowContext(ctx, `
-		SELECT sub.display_name, p.currency
+		SELECT p.name, p.currency
 		FROM subscriptions sub
 		JOIN plans p
 		  ON p.id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'`,
-		customerID).Scan(&sc.SubName, &sc.Currency)
+		customerID).Scan(&sc.PlanName, &sc.Currency)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubPlanCurrency{}, nil
 	}
