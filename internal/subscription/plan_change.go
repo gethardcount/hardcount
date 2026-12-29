@@ -33,7 +33,7 @@ type PlanChange struct {
 type planEnd struct {
 	customerID string
 	at         time.Time
-	sub        domain.Subscription // the active record as priced; zero when none
+	sub        domain.Subscription // the active record pricePlanEnd read; zero when none
 	writeBill  BillWriter
 
 	// Set by endPlanTx.
@@ -43,9 +43,10 @@ type planEnd struct {
 }
 
 // pricePlanEnd reads the customer's active record and prices its final bill at
-// the request's instant, with no transaction open. A record on plan keep is
-// not priced: a move to the plan the customer has changes nothing. An ended
-// period is billed first (closeEndedPeriods).
+// the request's instant, with no transaction open. A move passes the
+// plan it goes to as keep, and a record already on it is not priced, because
+// nothing will change. An end passes "". An ended period is billed first
+// (closeEndedPeriods).
 //
 // A record that started after the instant is refused with ErrPeriodMoved: a
 // move that committed first made it, so its final bill at this instant would
@@ -63,9 +64,9 @@ func (s *Service) pricePlanEnd(ctx context.Context, tenantID, customerID, keep s
 	if sub, err = s.closeEndedPeriods(ctx, tenantID, sub.ID); err != nil {
 		return nil, err
 	}
-	// Canceled meanwhile, started after the request's instant, or in a period
-	// that starts after it: priced from such a row, the final invoice would
-	// bill nothing for a period the record is already in. Read again.
+	// Refuse a record that was canceled meanwhile, or that started, or whose
+	// period started, after the request's instant. Its final invoice would end
+	// before the period it bills. The caller tries once more.
 	if sub.Status != domain.SubscriptionActive ||
 		(sub.StartedAt != nil && sub.StartedAt.After(e.at)) ||
 		(sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodStart.After(e.at)) {
@@ -94,9 +95,9 @@ func (s *Service) checkPlanNotMovedTx(ctx context.Context, tx *sql.Tx, e *planEn
 }
 
 // endPlanTx ends the record on tx: the cancel, then its final invoice, its
-// audit row and subscription.canceled. The cancel answers ErrPeriodMoved when
-// a period close came between. Any error rolls the whole end back. It does
-// nothing when the customer has no plan.
+// audit row and subscription.canceled. ErrPeriodMoved means a period close came
+// between, or the plan's prices changed. Any error rolls the whole end back. It
+// does nothing when the customer has no plan.
 func (s *Service) endPlanTx(ctx context.Context, tx *sql.Tx, e *planEnd) error {
 	if e.sub.ID == "" {
 		return nil
@@ -128,10 +129,9 @@ func (s *Service) collectPlanEnd(ctx context.Context, e *planEnd) {
 	s.collectFinalInvoice(ctx, e.ended, e.finalInv)
 }
 
-// finishPlanChange answers a plan change that committed: the customer as they
-// are now and the final invoice, which it collects. The customer is read
-// before the collection, which can outlast the request, so a change that
-// committed answers what it did.
+// finishPlanChange reads the customer, collects the final invoice, and returns
+// both. It runs after the commit. It reads first because the collection can
+// outlast the request.
 func (s *Service) finishPlanChange(ctx context.Context, tenantID string, e *planEnd) (PlanChange, error) {
 	cust, err := s.customers.Get(ctx, tenantID, e.customerID)
 	s.collectPlanEnd(ctx, e)
@@ -141,9 +141,9 @@ func (s *Service) finishPlanChange(ctx context.Context, tenantID string, e *plan
 	return PlanChange{Customer: cust, FinalInvoiceID: e.finalInv.ID}, nil
 }
 
-// logPlanMoved records that a plan change is tried once more.
-func logPlanMoved(ctx context.Context, tenantID, customerID string) {
-	slog.InfoContext(ctx, "plan change: the customer's plan changed while it was priced; nothing was written, trying once more",
+// logPlanChangeRetry records that a plan change is tried once more.
+func logPlanChangeRetry(ctx context.Context, tenantID, customerID string) {
+	slog.InfoContext(ctx, "plan change: the customer's plan, period or prices changed while its end was priced; trying once more",
 		"customer_id", customerID, "tenant_id", tenantID)
 }
 
@@ -151,21 +151,22 @@ func logPlanMoved(ctx context.Context, tenantID, customerID string) {
 // usage so far is billed on a final invoice and collected from credit. A
 // customer with no plan is left as they are.
 //
-// The bill is priced before the transaction (ADR-139), so a period close or
-// another plan change can come between. The attempt then wrote nothing, and
-// one more prices the plan as it is now. A second change answers
-// ErrPeriodMoved. An ended period that pricePlanEnd billed stays billed.
+// The bill is priced before the transaction (ADR-139), so a period close, a
+// price change or another plan change can come between. The transaction then
+// writes nothing, and a second attempt prices the plan as it is now. A second
+// change answers ErrPeriodMoved. An ended period that pricePlanEnd billed stays
+// billed.
 func (s *Service) EndPlan(ctx context.Context, tenantID, customerID string) (PlanChange, error) {
 	change, err := s.endPlanOnce(ctx, tenantID, customerID)
 	if errors.Is(err, ErrPeriodMoved) {
-		logPlanMoved(ctx, tenantID, customerID)
+		logPlanChangeRetry(ctx, tenantID, customerID)
 		change, err = s.endPlanOnce(ctx, tenantID, customerID)
 	}
 	return change, err
 }
 
-// endPlanOnce is one attempt of EndPlan. ErrPeriodMoved means the plan
-// changed while its end was priced, and nothing was written.
+// endPlanOnce is one attempt of EndPlan. ErrPeriodMoved means what it priced
+// changed before the transaction, which wrote nothing.
 func (s *Service) endPlanOnce(ctx context.Context, tenantID, customerID string) (PlanChange, error) {
 	e, err := s.pricePlanEnd(ctx, tenantID, customerID, "")
 	if err != nil {
@@ -200,8 +201,7 @@ func (s *Service) endPlanOnce(ctx context.Context, tenantID, customerID string) 
 // whose currency is not the billing profile's. CreateOnPlanTx reads the plan
 // again under the lock, so a plan archived meanwhile is refused too.
 //
-// It tries once more, as EndPlan does, when the plan moved while its end was
-// priced.
+// It tries once more, as EndPlan does, when what it priced changed.
 func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID string) (PlanChange, error) {
 	planID = strings.TrimSpace(planID)
 	if planID == "" {
@@ -230,14 +230,14 @@ func (s *Service) MovePlan(ctx context.Context, tenantID, customerID, planID str
 	}
 	change, err := s.movePlanOnce(ctx, tenantID, customerID, plan, loc)
 	if errors.Is(err, ErrPeriodMoved) {
-		logPlanMoved(ctx, tenantID, customerID)
+		logPlanChangeRetry(ctx, tenantID, customerID)
 		change, err = s.movePlanOnce(ctx, tenantID, customerID, plan, loc)
 	}
 	return change, err
 }
 
-// movePlanOnce is one attempt of MovePlan. ErrPeriodMoved means the
-// customer's plan changed while its end was priced, and nothing was written.
+// movePlanOnce is one attempt of MovePlan. ErrPeriodMoved means what it priced
+// changed before the transaction, which wrote nothing.
 func (s *Service) movePlanOnce(ctx context.Context, tenantID, customerID string, plan domain.Plan, loc *time.Location) (PlanChange, error) {
 	old, err := s.pricePlanEnd(ctx, tenantID, customerID, plan.ID)
 	if err != nil {
