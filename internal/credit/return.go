@@ -53,10 +53,8 @@ type restorePlan struct {
 	// Legs is one entry per block, in restore order, with what goes back
 	// to it.
 	Legs []drainedBlock
-	// RestoredCents is the sum of Legs: min(amount, OutstandingCents).
-	RestoredCents int64
-	// OutstandingCents is what the invoice drew from blocks and no earlier
-	// return has restored yet.
+	// OutstandingCents is what the invoice drew and no earlier return has
+	// restored yet. Legs add up to the amount, or to this when it is less.
 	OutstandingCents int64
 }
 
@@ -69,10 +67,10 @@ type restorePlan struct {
 // anything is taken. The walk runs to the end even after `amount` is placed,
 // to add up what is still outstanding and to check the attribution.
 //
-// It refuses a usage row whose blocks do not add up to what the row drew, a
-// row that names none included, and an earlier return that restored more to a block than the invoice drew from
-// it: either means the ledger is corrupt, and placing credit on a guess would
-// hide it.
+// It refuses a usage row whose blocks do not add up to what the row drew; a
+// row that names no blocks adds up to 0. It also refuses earlier returns that
+// restored more to a block than the invoice drew from it. Both mean the ledger
+// is corrupt, and placing credit on a guess would hide it.
 func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (restorePlan, error) {
 	var plan restorePlan
 	skip := make(map[string]int64, len(restored))
@@ -128,7 +126,6 @@ func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (re
 	for _, id := range order {
 		plan.Legs = append(plan.Legs, drainedBlock{BlockID: id, TakeCents: perBlock[id]})
 	}
-	plan.RestoredCents = amount - left
 	return plan, nil
 }
 
@@ -244,9 +241,9 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: %w", in.InvoiceID, err)
 	}
-	if plan.RestoredCents != in.AmountCents {
-		// Every cent of this return is credit the invoice drew, so every cent
-		// has a block to go back to.
+	if in.AmountCents > plan.OutstandingCents {
+		// Refuse to return more than the draws have outstanding: the
+		// difference has no block to go back to.
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf(
 			"credit return for invoice %s: %d to return, %d outstanding on the blocks it drew from; refusing to mint the difference",
 			in.InvoiceID, in.AmountCents, plan.OutstandingCents)
@@ -307,8 +304,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		followUps = append(followUps, followUp{block: b, take: leg.TakeCents, action: action})
 	}
 
-	row.ConsumedCents = plan.RestoredCents
-	row.Metadata = map[string]any{"restored_blocks": plan.Legs, "restored_cents": plan.RestoredCents}
+	row.ConsumedCents = in.AmountCents
+	row.Metadata = map[string]any{"restored_blocks": plan.Legs, "restored_cents": in.AmountCents}
 	out, _, err := s.insertEntryInTx(ctx, tx, tenantID, row)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
@@ -451,9 +448,6 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 // counts an invoice only while auto_charge_pending is set.
 func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.entry_type, g.currency, g.amount_cents, g.consumed_cents, g.expires_at,
 			(g.expires_at IS NOT NULL AND `+domain.CreditDrawOwedSQL("g")+`),

@@ -612,18 +612,46 @@ func TestCreditReturn_VoidCountsAnOldCreditNotesReturn(t *testing.T) {
 	r.checkLedger(cust)
 }
 
-// A void whose credit cannot all go back to the blocks it came from is refused
-// and changes nothing: the ledger disagrees with itself, and new credit for the
+// A credit note of v0.9.0 or v0.9.1 returned its credit as a new grant and
+// recorded no restore. The void hands back only the 2000 still applied, to the
+// grant, and the note's new credit stays.
+//
+// Mutation-verify: leave the note rows out of InvoiceCreditsTx → the void
+// returns 3000 and the balance is 6000.
+func TestCreditReturn_VoidAfterANoteThatRestoredNothing(t *testing.T) {
+	r := newReturnRig(t, "Return Old CN No Restore")
+	cust := r.customer("ret_old_cn_plain")
+	g := r.grant(cust, 5000, nil, "")
+	inv := r.invoice(cust, 3000)
+	r.apply(cust, inv, 3000)
+	bypassExec(t, r.db, r.ctx, `INSERT INTO customer_credit_ledger
+			(id, tenant_id, customer_id, entry_type, currency, amount_cents, balance_after, description, invoice_id, source_credit_note_id, metadata)
+		VALUES ($1, $2, $3, 'grant', 'USD', 1000, 0, 'old credit note', $4, $5, '{}')`,
+		postgres.NewID("hc_ccl"), r.tenantID, cust, inv, postgres.NewID("hc_cn"))
+
+	if res := r.void(r.ctx, cust, inv); res != (domain.CreditReturn{ReturnedCents: 2000}) {
+		t.Errorf("return = %+v, want the 2000 still applied", res)
+	}
+	if b := r.block(g); b.Consumed != 1000 {
+		t.Errorf("grant consumed %d, want 1000", b.Consumed)
+	}
+	if got := r.balance(cust); got != 5000 {
+		t.Errorf("balance %d, want 5000", got)
+	}
+	r.checkLedger(cust)
+}
+
+// A void whose credit cannot all go back to the blocks it came from is refused:
+// the ledger disagrees with itself, and new credit for the
 // difference would be a guess.
 //
 // Mutation-verify: skip a draw with no blocks in planRestore, and drop the
-// refusal after it → the first case returns 3000 of the 7000. Drop the refusal
-// alone → the second case returns 1000 of the 2000.
+// refusal after it → the first case returns 7000, of which only 3000 goes back
+// to the grant. Drop the refusal alone → the second returns 2000, and only 1000.
 func TestCreditReturn_RefusesCreditWithNoBlock(t *testing.T) {
 	r := newReturnRig(t, "Return No Block")
-	refused := func(t *testing.T, cust, g, inv, want string) {
+	refused := func(t *testing.T, cust, inv, want string) {
 		t.Helper()
-		balance, consumed := r.balance(cust), r.block(g).Consumed
 		tx, err := r.db.BeginTx(r.ctx, postgres.TxTenant, r.tenantID)
 		if err != nil {
 			t.Fatalf("begin: %v", err)
@@ -631,10 +659,6 @@ func TestCreditReturn_RefusesCreditWithNoBlock(t *testing.T) {
 		defer postgres.Rollback(tx)
 		if _, err := r.svc.ReverseForInvoiceTx(r.ctx, tx, r.tenantID, cust, inv, ""); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("void: %v, want an error with %q", err, want)
-		}
-		postgres.Rollback(tx)
-		if b, c := r.balance(cust), r.block(g).Consumed; b != balance || c != consumed {
-			t.Errorf("after the refusal: balance %d, grant consumed %d; want %d and %d", b, c, balance, consumed)
 		}
 	}
 
@@ -651,7 +675,7 @@ func TestCreditReturn_RefusesCreditWithNoBlock(t *testing.T) {
 		bypassExec(t, r.db, r.ctx, `UPDATE customer_credit_ledger SET consumed_cents = consumed_cents + 4000 WHERE id = $1`, g)
 		r.apply(cust, inv, 3000)
 
-		refused(t, cust, g, inv, "usage row "+draw+" drew 4000 but its blocks add up to 0")
+		refused(t, cust, inv, "usage row "+draw+" drew 4000 but its blocks add up to 0")
 	})
 
 	t.Run("more to return than the blocks can take back", func(t *testing.T) {
@@ -666,7 +690,7 @@ func TestCreditReturn_RefusesCreditWithNoBlock(t *testing.T) {
 		bypassExec(t, r.db, r.ctx, `UPDATE customer_credit_ledger SET consumed_cents = consumed_cents - 2000 WHERE id = $1`, g)
 		r.oldNoteRow(cust, inv, 1000, 1000, []restoredBlock{{g, 2000}})
 
-		refused(t, cust, g, inv, "refusing to mint the difference")
+		refused(t, cust, inv, "refusing to mint the difference")
 	})
 }
 

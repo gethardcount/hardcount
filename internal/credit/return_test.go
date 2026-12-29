@@ -38,13 +38,13 @@ func TestPlanRestore_Order(t *testing.T) {
 			name:   "one row, whole return: reverse drain order",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)}},
 			amount: 100,
-			want:   restorePlan{Legs: blocks("B", 70, "A", 30), RestoredCents: 100, OutstandingCents: 100},
+			want:   restorePlan{Legs: blocks("B", 70, "A", 30), OutstandingCents: 100},
 		},
 		{
 			name:   "partial: the last-drawn block first",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)}},
 			amount: 50,
-			want:   restorePlan{Legs: blocks("B", 50), RestoredCents: 50, OutstandingCents: 100},
+			want:   restorePlan{Legs: blocks("B", 50), OutstandingCents: 100},
 		},
 		{
 			name: "two rows: the newer row first",
@@ -53,7 +53,7 @@ func TestPlanRestore_Order(t *testing.T) {
 				{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)},
 			},
 			amount: 40,
-			want:   restorePlan{Legs: blocks("C", 20, "B", 20), RestoredCents: 40, OutstandingCents: 120},
+			want:   restorePlan{Legs: blocks("C", 20, "B", 20), OutstandingCents: 120},
 		},
 		{
 			name: "after an earlier return: what it restored is skipped",
@@ -63,7 +63,7 @@ func TestPlanRestore_Order(t *testing.T) {
 			},
 			restored: map[string]int64{"C": 20, "B": 10},
 			amount:   50,
-			want:     restorePlan{Legs: blocks("B", 50), RestoredCents: 50, OutstandingCents: 90},
+			want:     restorePlan{Legs: blocks("B", 50), OutstandingCents: 90},
 		},
 		{
 			name: "same block on two rows: the skip runs over both",
@@ -73,13 +73,13 @@ func TestPlanRestore_Order(t *testing.T) {
 			},
 			restored: map[string]int64{"A": 7},
 			amount:   8,
-			want:     restorePlan{Legs: blocks("A", 8), RestoredCents: 8, OutstandingCents: 8},
+			want:     restorePlan{Legs: blocks("A", 8), OutstandingCents: 8},
 		},
 		{
-			name:   "more to return than is outstanding: the rest is unplaced",
+			name:   "more to return than is outstanding: the rest is not placed",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 30, Blocks: blocks("A", 30)}},
 			amount: 100,
-			want:   restorePlan{Legs: blocks("A", 30), RestoredCents: 30, OutstandingCents: 30},
+			want:   restorePlan{Legs: blocks("A", 30), OutstandingCents: 30},
 		},
 	}
 	for _, tc := range cases {

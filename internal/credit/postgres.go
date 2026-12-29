@@ -185,8 +185,8 @@ func (s *PostgresStore) appendEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 // makes several entries as one change (a credit return, ADR-132) inserts each
 // through here and emits the crossings once, for the net change.
 //
-// entry.ConsumedCents is written as given. Only a return row sets it (the
-// part it restored to other blocks); it must be within the row's amount.
+// entry.ConsumedCents is written as given. Only a return row sets it, to
+// its whole amount, which it restored to other blocks.
 func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, int64, error) {
 	// Every row stores its currency (ADR-129), uppercase. This is the
 	// chokepoint for every writer that appends through the store; a row with

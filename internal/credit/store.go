@@ -70,8 +70,8 @@ type Store interface {
 	// hands back the difference.
 	InvoiceCreditsTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string) ([]InvoiceCredits, error)
 	// ReturnCreditTx hands back credit an invoice drew, on the caller's tx
-	// (ADR-132): the part the invoice drew from credit blocks goes back to
-	// those blocks, last drawn first, keeping their expiry and kind; a share
+	// (ADR-132). It goes back to the blocks the invoice drew it from, last
+	// drawn first, and keeps their expiry and kind; a share
 	// whose grant is past expiry expires at once, by the expiry sweep's
 	// rule. The whole amount is one grant row with the voided invoice as its
 	// source.
