@@ -81,8 +81,8 @@ func queuedWithNoCard(inv domain.Invoice, ready bool) bool {
 }
 
 // readAttentionFacts reads one tenant's attention facts for a page of
-// invoices. Every read is display-only: a read error leaves its fact false
-// for the page, the same safe direction a per-row error took before.
+// invoices. Every read is display-only: a read error is logged and leaves its
+// fact empty for the page.
 func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page []domain.Invoice) attentionFacts {
 	f := attentionFacts{}
 
@@ -103,11 +103,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		}
 	}
 
-	if ids := distinct(page, func(inv domain.Invoice) string { return inv.CustomerID }); len(ids) > 0 {
-		if ready, err := s.paymentMethods.PaymentReadyCustomers(ctx, tenantID, ids); err == nil {
-			f.paymentReady = ready
-		}
-	}
+	f.paymentReady = readFact(ctx, tenantID, page, "saved cards", warnLevel,
+		func(inv domain.Invoice) string { return inv.CustomerID },
+		s.paymentMethods.PaymentReadyCustomers)
 
 	// Email presence drives the no_payment_method banner variant (the
 	// collector's invoice email skips silently with no address, so the banner
@@ -118,18 +116,16 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// harmless. On a read error CustomerHasEmail stays false: the classifier's
 	// false-branch copy states engine behavior rather than asserting the
 	// customer's email state, so the banner is honest even when undetermined.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
-			return inv.CustomerID
-		}
-		return ""
-	}); len(ids) > 0 {
-		if custs, err := s.customerReader.GetMany(ctx, tenantID, ids); err == nil {
-			f.hasEmail = make(map[string]bool, len(custs))
-			for _, c := range custs {
-				f.hasEmail[c.ID] = c.Email != ""
+	customers := readFact(ctx, tenantID, page, "customer emails", warnLevel,
+		func(inv domain.Invoice) string {
+			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
+				return inv.CustomerID
 			}
-		}
+			return ""
+		}, s.customerReader.GetMany)
+	f.hasEmail = make(map[string]bool, len(customers))
+	for _, c := range customers {
+		f.hasEmail[c.ID] = c.Email != ""
 	}
 
 	// A refused card (#966), or a bank's request that the customer confirm
@@ -137,110 +133,100 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 	// invoices open for payment, unpaid top-ups among them, join the read. A
 	// read error leaves it empty: the notice then shows the ordinary decline,
 	// which still leads with Update payment method.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		refused, err := s.cardRefusals.RetryBlockingDeclinesOnDefaultCards(ctx, tenantID, ids)
-		if err != nil {
-			slog.Warn("invoice: attention could not read refused cards", "error", err,
-				"tenant_id", tenantID, "invoices", len(ids))
-		}
-		f.refusedCard = refused
-	}
+	f.refusedCard = readFact(ctx, tenantID, page, "refused cards", warnLevel,
+		failedAndOpen, s.cardRefusals.RetryBlockingDeclinesOnDefaultCards)
 
 	// A live hosted payment page holds every Hardcount charge (ADR-068). Only an
 	// unpaid invoice open for payment (domain.Invoice.OpenForPayment) can have
 	// one that matters. A read error leaves it false: the banner then offers
 	// Retry, which a live page refuses with a clear message.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.OpenForPayment() &&
-			(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		if live, err := s.paymentPages.PaymentPagesLive(ctx, tenantID, ids); err == nil {
-			f.pageLive = live
-		}
-	}
+	f.pageLive = readFact(ctx, tenantID, page, "open payment pages", warnLevel,
+		func(inv domain.Invoice) string {
+			if inv.OpenForPayment() &&
+				(inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed) {
+				return inv.ID
+			}
+			return ""
+		}, s.paymentPages.PaymentPagesLive)
 
 	// A charge hold on a failed invoice refuses its Retry (ADR-127), so only
-	// failed invoices join the read. A read error leaves it false (logged):
-	// the notice then offers Retry, which the server refuses with the hold's
-	// message.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		held, err := s.store.ChargesHeld(ctx, tenantID, ids)
-		if err != nil {
-			slog.WarnContext(ctx, "invoice: attention could not read charge holds", "error", err,
-				"tenant_id", tenantID, "invoices", len(ids))
-		}
-		f.chargeHeld = held
-	}
+	// failed invoices join the read. A read error leaves it false: the notice
+	// then offers Retry, which the server refuses with the hold's message.
+	f.chargeHeld = readFact(ctx, tenantID, page, "charge holds", warnLevel,
+		failedAndOpen, s.store.ChargesHeld)
 
 	// A second payment, or one on a voided invoice, keeps its notice until it
 	// is refunded, so only invoices flagged with one join the read. A read
-	// error leaves the map nil (logged), and the notice stays.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.HasPaymentToReturn() {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		toRefund, err := s.store.PaymentsToRefund(ctx, tenantID, ids)
-		if err != nil {
-			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read payments to refund", "error", err,
-				"tenant_id", tenantID, "invoices", len(ids))
-		}
-		f.toRefund = toRefund
-	}
+	// error leaves the map nil, and the notice stays.
+	f.toRefund = readFact(ctx, tenantID, page, "payments to refund", logging.ErrorLevel,
+		func(inv domain.Invoice) string {
+			if inv.HasPaymentToReturn() {
+				return inv.ID
+			}
+			return ""
+		}, s.store.PaymentsToRefund)
 
 	// A lost dispute (#979), or a chargeback open on a top-up, can sit on any
 	// invoice that took a payment, and a paid invoice is where it usually
 	// does, so every non-draft row joins the read: one indexed query for the
-	// page. A read error leaves the map empty and the notice off (logged);
-	// the dispute itself stays on the invoice's timeline and in its disputes
-	// list.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.Status != domain.InvoiceDraft {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		disputes, err := s.disputes.NoticeDisputesByInvoices(ctx, tenantID, ids)
-		if err != nil {
-			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read disputes", "error", err,
-				"tenant_id", tenantID, "invoices", len(ids))
-		}
-		f.dispute = disputes
-	}
+	// page. A read error leaves the map empty and the notice off; the dispute
+	// itself stays on the invoice's timeline and in its disputes list.
+	f.dispute = readFact(ctx, tenantID, page, "disputes", logging.ErrorLevel,
+		notDraft, s.disputes.NoticeDisputesByInvoices)
 
 	// A refund made in Stripe that Hardcount flagged (ADR-134) sits on a paid
 	// invoice, so every non-draft row joins the read: one indexed query for
-	// the page. A read error leaves the notice off (logged); the refund stays
-	// on the invoice's timeline and in its stripe-refunds list.
-	if ids := distinct(page, func(inv domain.Invoice) string {
-		if inv.Status != domain.InvoiceDraft {
-			return inv.ID
-		}
-		return ""
-	}); len(ids) > 0 {
-		review, err := s.stripeRefunds.StripeRefundsNeedingReview(ctx, tenantID, ids)
-		if err != nil {
-			slog.Log(ctx, logging.ErrorLevel(ctx, err), "invoice: attention could not read refunds made in Stripe", "error", err,
-				"tenant_id", tenantID, "invoices", len(ids))
-		}
-		f.refundReview = review
-	}
+	// the page. A read error leaves the notice off; the refund stays on the
+	// invoice's timeline and in its stripe-refunds list.
+	f.refundReview = readFact(ctx, tenantID, page, "refunds made in Stripe", logging.ErrorLevel,
+		notDraft, s.stripeRefunds.StripeRefundsNeedingReview)
 
 	return f
+}
+
+// readFact reads one fact for the invoices of a page it can matter to. id
+// gives the id to ask with, or "" to leave the invoice out; when it leaves
+// out every invoice, nothing is read. A failed read is logged at level, and
+// the fact is then empty: the page is still shown.
+func readFact[T any](
+	ctx context.Context, tenantID string, page []domain.Invoice, what string,
+	level func(context.Context, error) slog.Level,
+	id func(domain.Invoice) string,
+	read func(ctx context.Context, tenantID string, ids []string) (T, error),
+) T {
+	var none T
+	ids := distinct(page, id)
+	if len(ids) == 0 {
+		return none
+	}
+	fact, err := read(ctx, tenantID, ids)
+	if err != nil {
+		slog.Log(ctx, level(ctx, err), "invoice: attention could not read "+what, "error", err,
+			"tenant_id", tenantID, "ids", len(ids))
+		return none
+	}
+	return fact
+}
+
+// warnLevel is readFact's level for a fact whose absence only makes the
+// notice less exact.
+func warnLevel(context.Context, error) slog.Level { return slog.LevelWarn }
+
+// failedAndOpen picks an invoice whose payment failed and that can still be
+// paid.
+func failedAndOpen(inv domain.Invoice) string {
+	if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
+		return inv.ID
+	}
+	return ""
+}
+
+// notDraft picks every invoice that is not a draft.
+func notDraft(inv domain.Invoice) string {
+	if inv.Status != domain.InvoiceDraft {
+		return inv.ID
+	}
+	return ""
 }
 
 // distinct collects the non-empty keys key returns over the page, each once,
