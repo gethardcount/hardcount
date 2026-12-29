@@ -9,8 +9,8 @@ import (
 
 func TestBuildSubWhere_Search(t *testing.T) {
 	where, args := buildSubWhere(ListFilter{Search: "acme"})
-	if !strings.Contains(where, "(s.display_name ILIKE $1 OR s.code ILIKE $1)") {
-		t.Fatalf("want display_name/code ILIKE clause reusing one placeholder, got %q", where)
+	if !strings.Contains(where, "(s.display_name ILIKE $1 OR s.id ILIKE $1)") {
+		t.Fatalf("want display_name/id ILIKE clause reusing one placeholder, got %q", where)
 	}
 	if len(args) != 1 || args[0] != "%acme%" {
 		t.Fatalf("want single pattern arg %%acme%%, got %v", args)

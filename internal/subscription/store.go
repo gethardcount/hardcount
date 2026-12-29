@@ -9,11 +9,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// SubPlanCurrency is the code of a customer's active subscription and its
+// SubPlanCurrency is the name of a customer's active subscription and its
 // plan's currency (CustomerPlanCurrency). The customer currency pin (ADR-100)
 // uses it to keep a customer's billing in one currency.
 type SubPlanCurrency struct {
-	SubCode  string
+	SubName  string
 	Currency string
 }
 
@@ -134,7 +134,7 @@ type ListFilter struct {
 	// record (ADR-119). Empty = no filter.
 	// The handler rejects any other value.
 	Billing string
-	// Search filters by display_name OR code, case-insensitive
+	// Search filters by display_name OR id, case-insensitive
 	// substring (ILIKE, metacharacters escaped). Empty = no filter.
 	// Backs the dashboard list search box and the command palette.
 	Search string

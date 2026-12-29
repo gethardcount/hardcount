@@ -118,7 +118,6 @@ type Coverage struct {
 type Subscription struct {
 	ID          string `json:"id"`
 	TenantID    string `json:"tenant_id,omitempty"`
-	Code        string `json:"code"`
 	DisplayName string `json:"display_name"`
 	CustomerID  string `json:"customer_id"`
 	// PlanID is the plan the subscription bills now. It is empty only on a

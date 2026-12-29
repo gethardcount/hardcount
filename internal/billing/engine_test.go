@@ -1094,9 +1094,6 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 				if item.AmountCents != 15000 {
 					t.Errorf("API amount: got %d, want 15000", item.AmountCents)
 				}
-				if item.PricingMode != "per_unit" {
-					t.Errorf("API pricing_mode: got %q, want per_unit", item.PricingMode)
-				}
 				if item.PriceID != "prc_api" {
 					t.Errorf("API price_id: got %q, want prc_api", item.PriceID)
 				}
@@ -1104,9 +1101,6 @@ func TestRunCycle_LineItemDetails(t *testing.T) {
 			if item.MeterID == "mtr_storage" {
 				if item.AmountCents != 625000 { // 250 qty * 2500 flat rate
 					t.Errorf("storage amount: got %d, want 625000", item.AmountCents)
-				}
-				if item.PricingMode != "per_unit" {
-					t.Errorf("storage pricing_mode: got %q, want per_unit", item.PricingMode)
 				}
 			}
 		}

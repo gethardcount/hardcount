@@ -47,7 +47,7 @@ func newCycleRig(t *testing.T, name string, periodStart, now time.Time) *cycleRi
 	periodEnd := periodStart.AddDate(0, 1, 0)
 	subStore := subscription.NewPostgresStore(db)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-cycle", DisplayName: "Cycle Sub", CustomerID: cust.ID,
+		DisplayName: "Cycle Sub", CustomerID: cust.ID,
 		PlanID:    plan.ID,
 		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,

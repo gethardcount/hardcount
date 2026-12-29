@@ -60,7 +60,7 @@ func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventT
 // Column sets
 // ---------------------------------------------------------------------------
 
-const subCols = `id, tenant_id, code, display_name, customer_id,
+const subCols = `id, tenant_id, display_name, customer_id,
 	COALESCE(plan_id,''),
 	status,
 	started_at, canceled_at,
@@ -72,7 +72,7 @@ const subCols = `id, tenant_id, code, display_name, customer_id,
 // Subscription CRUD
 // ---------------------------------------------------------------------------
 
-// Create writes sub, with the code and name it carries, in a transaction of
+// Create writes sub, with the name it carries, in a transaction of
 // its own. Only tests call it: production creates a record through
 // CreateOnPlanTx, for a customer create or a move. sub.PlanID is required.
 func (s *PostgresStore) Create(ctx context.Context, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
@@ -127,8 +127,7 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 
 // createInTx inserts the subscription row and its billing interval, and
 // queues subscription.created, on tx without committing, so the caller's
-// other writes share the transaction. A record with no code takes its id as
-// its code: a plan set by a customer create or a move names none.
+// other writes share the transaction.
 //
 // An archived customer never gets here: a move refuses one under the
 // customer-rules lock (MovePlan), and a customer create inserted the customer,
@@ -136,21 +135,18 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
-	if sub.Code == "" {
-		sub.Code = id
-	}
 
 	// The plan's foreign-key check takes the plan FOR KEY SHARE, so a price
 	// write on it (which holds it FOR UPDATE) commits before or after this
 	// create, never during (ADR-130 §4).
 	err := scanSubRow(tx.QueryRowContext(ctx, `
-		INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
+		INSERT INTO subscriptions (id, tenant_id, display_name, customer_id, plan_id, status,
 			started_at,
 			current_billing_period_start, current_billing_period_end,
 			created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)
 		RETURNING `+subCols,
-		id, tenantID, sub.Code, sub.DisplayName, sub.CustomerID, sub.PlanID,
+		id, tenantID, sub.DisplayName, sub.CustomerID, sub.PlanID,
 		sub.Status, postgres.NullableTime(sub.StartedAt),
 		postgres.NullableTime(sub.CurrentBillingPeriodStart),
 		postgres.NullableTime(sub.CurrentBillingPeriodEnd),
@@ -159,14 +155,9 @@ func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 	// A customer has one plan at a time: migration 00283's unique index on
 	// active subscriptions refuses a second one, in this transaction.
-	switch postgres.UniqueViolationConstraint(err) {
-	case "":
-	case "idx_subscriptions_one_active_per_customer":
+	if postgres.UniqueViolationConstraint(err) == "idx_subscriptions_one_active_per_customer" {
 		return domain.Subscription{}, errs.AlreadyExists("customer_id",
 			"this customer already has an active plan, and a customer has one plan at a time; move them with POST /v1/customers/{id}/plan").WithCode("customer_has_plan")
-	default:
-		return domain.Subscription{}, errs.AlreadyExists("code",
-			fmt.Sprintf("subscription code %q already exists", sub.Code))
 	}
 	if err != nil {
 		return domain.Subscription{}, err
@@ -492,8 +483,8 @@ func (s *PostgresStore) GetDueBillingForTenant(ctx context.Context, tenantID str
 // matched: ErrPeriodMoved, or ErrNotFound when the row is gone.
 //
 // The UPDATE locks the row FOR NO KEY UPDATE, as an UPDATE does when no
-// column it sets is in a unique index (the key from migration 0020 is
-// (tenant_id, livemode, code)). Under READ COMMITTED, a second period close
+// column it sets is in a unique index that a foreign key can use. Under READ
+// COMMITTED, a second period close
 // that waits on this lock re-checks the WHERE against the row the first one
 // committed. It matches no row and writes nothing, and the engine rolls back
 // its transaction before any invoice exists.
@@ -666,7 +657,7 @@ func scanSubRow(row rowScanner, sub *domain.Subscription) error {
 	var failedFor, failedAt sql.NullTime
 	var lastError string
 	dest := []any{
-		&sub.ID, &sub.TenantID, &sub.Code, &sub.DisplayName, &sub.CustomerID,
+		&sub.ID, &sub.TenantID, &sub.DisplayName, &sub.CustomerID,
 		&sub.PlanID,
 		&sub.Status, &sub.StartedAt, &sub.CanceledAt,
 		&sub.CurrentBillingPeriodStart,
@@ -747,11 +738,11 @@ func buildSubWhere(f ListFilter) (string, []any) {
 		clauses = append(clauses, domain.SubscriptionBillingFailingSQL("s"))
 	}
 	if f.Search != "" {
-		// Match the search text in display_name or code. Both columns
+		// Match the search text in the name or the id. Both columns
 		// share one placeholder, since Postgres allows repeating $N, so
 		// the pattern is passed once. EscapeLike makes % and _ match
 		// literally, so "100%" matches only "100%".
-		clauses = append(clauses, fmt.Sprintf("(s.display_name ILIKE $%d OR s.code ILIKE $%d)", idx, idx))
+		clauses = append(clauses, fmt.Sprintf("(s.display_name ILIKE $%d OR s.id ILIKE $%d)", idx, idx))
 		args = append(args, "%"+postgres.EscapeLike(f.Search)+"%")
 	}
 
@@ -768,52 +759,7 @@ func buildSubWhere(f ListFilter) (string, []any) {
 	return where, args
 }
 
-// StreamForExport walks EVERY subscription in the date range in ONE snapshot
-// transaction. See customer.PostgresStore.StreamForExport for why an export
-// takes a single snapshot instead of paging a list method (issue #475).
-func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(sub domain.Subscription) error) error {
-	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
-	if err != nil {
-		return err
-	}
-	defer postgres.Rollback(tx)
-
-	// Filter created_at to [from, to], each bound only when set. RLS
-	// (TxTenant) scopes tenant and livemode, as in List.
-	where := ""
-	var args []any
-	if !from.IsZero() {
-		args = append(args, from)
-		where += fmt.Sprintf(" AND s.created_at >= $%d", len(args))
-	}
-	if !to.IsZero() {
-		args = append(args, to)
-		where += fmt.Sprintf(" AND s.created_at <= $%d", len(args))
-	}
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+`
-		FROM subscriptions s
-		WHERE TRUE`+where+`
-		ORDER BY s.created_at DESC, s.id DESC`, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var sub domain.Subscription
-		if err := scanSubRow(rows, &sub); err != nil {
-			return err
-		}
-		if err := fn(sub); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
-}
-
-// CustomerPlanCurrency returns the code of the customer's active
+// CustomerPlanCurrency returns the name of the customer's active
 // subscription and its plan's currency, the zero value when they have no
 // plan. Backs the ADR-100 currency checks of a billing profile and a manual
 // invoice.
@@ -831,13 +777,13 @@ func (s *PostgresStore) CustomerPlanCurrency(ctx context.Context, tenantID, cust
 func (s *PostgresStore) CustomerPlanCurrencyTx(ctx context.Context, tx *sql.Tx, customerID string) (SubPlanCurrency, error) {
 	var sc SubPlanCurrency
 	err := tx.QueryRowContext(ctx, `
-		SELECT sub.code, p.currency
+		SELECT sub.display_name, p.currency
 		FROM subscriptions sub
 		JOIN plans p
 		  ON p.id = sub.plan_id
 		WHERE sub.customer_id = $1
 		  AND sub.status = 'active'`,
-		customerID).Scan(&sc.SubCode, &sc.Currency)
+		customerID).Scan(&sc.SubName, &sc.Currency)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubPlanCurrency{}, nil
 	}

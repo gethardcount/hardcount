@@ -353,7 +353,7 @@ func newManySubsCancelRig(t *testing.T, db *postgres.DB, name string, n int, tax
 			t.Fatalf("create customer %d: %v", i, err)
 		}
 		sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-			Code: fmt.Sprintf("sub-many-%d", i), DisplayName: "Many", CustomerID: cust.ID,
+			DisplayName: "Many", CustomerID: cust.ID,
 			PlanID:    plan.ID,
 			Status:    domain.SubscriptionActive,
 			StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: &periodEnd,

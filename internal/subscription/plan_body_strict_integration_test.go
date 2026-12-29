@@ -159,7 +159,7 @@ func TestGetSubscription_NoUsageCapKeys(t *testing.T) {
 	f := newStrictFixture(t, "Strict Get No Cap Keys")
 
 	sub, err := NewPostgresStore(f.db).Create(f.ctx, f.tenant, domain.Subscription{
-		Code: "shape-1", DisplayName: "Shape", CustomerID: f.custID, Status: domain.SubscriptionActive,
+		DisplayName: "Shape", CustomerID: f.custID, Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &f.now, CurrentBillingPeriodEnd: bivPE(f.now), PlanID: f.planID,
 	})
 	if err != nil {

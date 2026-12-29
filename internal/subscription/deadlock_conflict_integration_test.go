@@ -97,7 +97,7 @@ func newSubRig(t *testing.T, db *postgres.DB, name string) *subRig {
 	})
 	store := NewPostgresStore(db)
 	sub, err := store.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-rig", DisplayName: "sub-rig", CustomerID: cust.ID,
+		DisplayName: "sub-rig", CustomerID: cust.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &proPeriodStart,
 		CurrentBillingPeriodStart: &proPeriodStart,

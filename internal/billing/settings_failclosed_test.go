@@ -105,7 +105,7 @@ func cancelFixture(settings SettingsReader) (*Engine, domain.Subscription, *mock
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	cancelAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	sub := domain.Subscription{
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
+		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		Status:                    domain.SubscriptionCanceled,
 		PlanID:                    "pln_api",
 		CurrentBillingPeriodStart: &periodStart,

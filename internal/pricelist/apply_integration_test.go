@@ -415,9 +415,9 @@ func TestApplyUpdate_FromNowOnAUsedPlan(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('hc_cus_ufn', $1, 'ufn', 'ufn')`, tenantID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (id, tenant_id, display_name, customer_id, plan_id, status,
 			started_at, current_billing_period_start, current_billing_period_end)
-		VALUES ('hc_sub_ufn', $1, 'ufn', 'ufn', 'hc_cus_ufn', $2, 'active', $3, $3, $4)`, tenantID, planID, now.AddDate(0, 0, -5), now.AddDate(0, 0, 25)); err != nil {
+		VALUES ('hc_sub_ufn', $1, 'ufn', 'hc_cus_ufn', $2, 'active', $3, $3, $4)`, tenantID, planID, now.AddDate(0, 0, -5), now.AddDate(0, 0, 25)); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

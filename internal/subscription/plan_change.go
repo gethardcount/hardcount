@@ -267,7 +267,7 @@ func (s *Service) auditCreatedTx(ctx context.Context, tx *sql.Tx, sub domain.Sub
 		Action:        domain.AuditActionCreate,
 		ResourceType:  "subscription",
 		ResourceID:    sub.ID,
-		ResourceLabel: sub.Code,
+		ResourceLabel: sub.DisplayName,
 		Metadata:      map[string]any{"customer_id": sub.CustomerID, "plan_id": sub.PlanID},
 	}); err != nil {
 		return fmt.Errorf("audit emission: %w", err)

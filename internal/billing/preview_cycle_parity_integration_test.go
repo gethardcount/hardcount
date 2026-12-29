@@ -84,7 +84,7 @@ func previewParityScenarios() []previewParityScenario {
 				p := f.plan(t, "stub", 5)
 				start := day(12) // May 13
 				sub, err := f.subs.Create(clock.WithEffectiveNow(f.ctx, start), f.tenantID, domain.Subscription{
-					Code: "sub-stub", DisplayName: "sub-stub", CustomerID: f.custID,
+					DisplayName: "sub-stub", CustomerID: f.custID,
 					Status:                    domain.SubscriptionActive,
 					StartedAt:                 &start,
 					CurrentBillingPeriodStart: &start,

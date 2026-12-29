@@ -421,7 +421,7 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, invoice_id, tenant_id, line_type, COALESCE(meter_id,''), description,
 			quantity, unit_amount_cents, amount_cents, tax_rate, tax_amount_cents,
-			total_amount_cents, currency, COALESCE(pricing_mode,''),
+			total_amount_cents, currency,
 			COALESCE(price_id,''), billing_period_start, billing_period_end,
 			created_at, tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
 			commit_granted_cents, nominal_unit_amount_decimal, COALESCE(meter_unit,''), dimension_match,
@@ -442,7 +442,7 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 		if err := rows.Scan(&item.ID, &item.InvoiceID, &item.TenantID, &item.LineType,
 			&item.MeterID, &item.Description, &item.Quantity, &item.UnitAmountCents,
 			&item.AmountCents, &item.TaxRate, &item.TaxAmountCents, &item.TotalAmountCents,
-			&item.Currency, &item.PricingMode, &item.PriceID,
+			&item.Currency, &item.PriceID,
 			&item.BillingPeriodStart, &item.BillingPeriodEnd, &item.CreatedAt,
 			&item.TaxJurisdiction, &item.TaxCode, &item.TaxabilityReason, &item.QuantityDecimal,
 			&item.CommitGrantedCents, &nominal, &item.MeterUnit, &match, &item.CreditValidDays); err != nil {

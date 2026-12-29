@@ -43,7 +43,6 @@ func TestWireShape_SnakeCase(t *testing.T) {
 					Quantity:        decimal.RequireFromString("1234567.891234"),
 					UnitAmountCents: 0,
 					AmountCents:     3000,
-					PricingMode:     "per_unit",
 				},
 			},
 			Totals: []PreviewTotal{
@@ -116,7 +115,7 @@ func TestWireShape_SnakeCase(t *testing.T) {
 		for _, k := range []string{
 			"line_type", "description", "meter_id", "price_id",
 			"dimension_match", "currency", "quantity",
-			"unit_amount_cents", "amount_cents", "pricing_mode",
+			"unit_amount_cents", "amount_cents",
 		} {
 			if _, ok := usageLine[k]; !ok {
 				t.Errorf("usage line missing %q (keys=%v)", k, mapKeys(usageLine))

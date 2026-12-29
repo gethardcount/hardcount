@@ -135,13 +135,13 @@ func newMeteredFixture(t *testing.T, name string) *meteredFixture {
 		cycleStart: cycleStart,
 		cycleEnd:   cycleEnd,
 	}
-	f.subID = f.insertSubscription(t, ctx, cust.ID, "code-metered")
+	f.subID = f.insertSubscription(t, ctx, cust.ID)
 	return f
 }
 
 // insertSubscription inserts an active subscription on the fixture's plan for
 // customerID, mid-cycle, and returns its id.
-func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, customerID, code string) string {
+func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, customerID string) string {
 	t.Helper()
 	subID := postgres.NewID("hc_sub")
 	tx, err := f.db.BeginTx(ctx, postgres.TxTenant, f.tenantID)
@@ -153,11 +153,11 @@ func (f *meteredFixture) insertSubscription(t *testing.T, ctx context.Context, c
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			started_at, current_billing_period_start, current_billing_period_end,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $7, $8, $9, $9)
-	`, subID, f.tenantID, code, "Metered Sub", customerID, f.planID, f.cycleStart, f.cycleEnd, now)
+		) VALUES ($1, $2, $3, $4, $5, 'active', $6, $6, $7, $8, $8)
+	`, subID, f.tenantID, "Metered Sub", customerID, f.planID, f.cycleStart, f.cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}

@@ -242,10 +242,7 @@ func (a *invoiceSubscriptionLabelAdapter) SubscriptionLabel(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
-	if sub.DisplayName != "" {
-		return sub.DisplayName, nil
-	}
-	return sub.Code, nil
+	return sub.DisplayName, nil
 }
 
 // customerEmailFetcherAdapter adapts customer.PostgresStore to
@@ -312,7 +309,7 @@ func planChangedAsCustomer(err error) error {
 // transaction.
 func (a *subscriptionCheckerAdapter) PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (customer.SubscriptionCurrency, error) {
 	p, err := a.subs.CustomerPlanCurrencyTx(ctx, tx, customerID)
-	return customer.SubscriptionCurrency{Code: p.SubCode, Currency: p.Currency}, err
+	return customer.SubscriptionCurrency{Name: p.SubName, Currency: p.Currency}, err
 }
 
 // customerTopupStarter adapts the invoice service to customer.TopupStarter:

@@ -480,7 +480,6 @@ func (b ratedBucket) invoiceLine(currency, suffix string) domain.InvoiceLineItem
 		AmountCents:              b.amount,
 		TotalAmountCents:         b.amount,
 		Currency:                 currency,
-		PricingMode:              string(domain.PricingPerUnit),
 		PriceID:                  b.price.ID,
 		DimensionMatch:           lineMatch(b.price),
 		NominalUnitAmountDecimal: nominalRate(b.price),
@@ -522,7 +521,6 @@ func (b ratedBucket) previewLine(currency string) PreviewLine {
 		Quantity:                 b.agg.Quantity,
 		UnitAmountCents:          b.unitAmount(),
 		AmountCents:              b.amount,
-		PricingMode:              string(domain.PricingPerUnit),
 		NominalUnitAmountDecimal: nominalRate(b.price),
 	}
 }

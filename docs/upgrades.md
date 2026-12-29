@@ -101,6 +101,46 @@ Then go on one of two ways:
 2. **Restore the backup** taken before the upgrade, start the previous
    release, do the steps the section gives, and upgrade again.
 
+## Upgrade to the next release
+
+This release has one migration, 00329. Nothing can stop it, and there is no
+setting to change and nothing to add in Stripe. v0.16.1 does not run on the
+upgraded database, which has lost columns it reads. To go back, restore the
+backup ([Going back](#going-back)).
+
+### Migration 00329: a subscription's code and a line's pricing mode are removed
+
+Both said nothing: a subscription's `code` repeated its `id`, and a usage
+line's `pricing_mode` was always `per_unit`. No bill changes.
+
+- **`code` is gone from a subscription,** in the API and in the
+  `subscription.created` and `subscription.canceled` webhook events. Read `id`
+  instead. `?search=` on `GET /v1/subscriptions` still finds a subscription by
+  its id.
+- **`pricing_mode` is gone from an invoice line and from a preview line.** Every
+  usage line bills its quantity times its unit price.
+- **The audit log names a subscription by its plan,** for example "Created Acme
+  Pro". Entries written before the upgrade keep the name they had.
+
+**Before you upgrade, save any code you still use.** v0.12.0 and earlier let you
+set one. The migration deletes them. As the database owner, on the release you
+run now:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT id, tenant_id, livemode, code FROM subscriptions WHERE code <> id;
+```
+
+**You see:** one row for each subscription with a code of its own, or
+`(0 rows)`. Lines from those releases can also say `graduated` or `package` in
+`pricing_mode`. Their amounts stay; the word goes.
+
+### The subscriptions CSV is removed
+
+`GET /v1/exports/subscriptions.csv` answers `404`. No page of the dashboard used
+it. Read `GET /v1/subscriptions` instead, which gives the same fields a page at a
+time.
+
 ## Upgrade to v0.16.1
 
 v0.16.1 has no migration and no setting change, and there is nothing to add in

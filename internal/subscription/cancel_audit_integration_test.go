@@ -52,7 +52,7 @@ func seedCancelAuditSub(t *testing.T, ctx context.Context, db *postgres.DB, tena
 		t.Fatalf("create plan: %v", err)
 	}
 	sub, err := NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-cancel-audit-" + suffix, DisplayName: "Cancel Audit " + suffix, CustomerID: cust.ID,
+		DisplayName: "Cancel Audit " + suffix, CustomerID: cust.ID,
 		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
 		PlanID: plan.ID,
@@ -112,8 +112,8 @@ func TestCancelAudit_SharedFate(t *testing.T) {
 		if len(rows) != 1 || rows[0].Action != domain.AuditActionCancel {
 			t.Fatalf("want exactly one 'cancel' audit row for %s; got %+v", sub.ID, rows)
 		}
-		if rows[0].ResourceLabel != sub.Code {
-			t.Errorf("resource_label: got %q, want %q", rows[0].ResourceLabel, sub.Code)
+		if rows[0].ResourceLabel != sub.DisplayName {
+			t.Errorf("resource_label: got %q, want %q", rows[0].ResourceLabel, sub.DisplayName)
 		}
 		if rows[0].Metadata["customer_id"] != sub.CustomerID {
 			t.Errorf("metadata customer_id: got %v, want %q", rows[0].Metadata["customer_id"], sub.CustomerID)

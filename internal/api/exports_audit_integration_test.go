@@ -100,7 +100,6 @@ func TestExportsAudit_EachExportWritesExactlyOneRow(t *testing.T) {
 	}{
 		{"customers", "/v1/exports/customers.csv", "customer", "all"},
 		{"invoices", "/v1/exports/invoices.csv", "invoice", "all"},
-		{"subscriptions", "/v1/exports/subscriptions.csv", "subscription", "all"},
 		{"usage events", "/v1/exports/usage-events.csv?from=2026-01-01&to=2026-03-01", "usage_event", ""},
 		{"audit log", "/v1/exports/audit-log.csv", "audit_log", "all"},
 	}
@@ -386,7 +385,7 @@ func TestExportsAudit_FailClosed_NoBytesStreamWhenTheRowCannotBeWritten(t *testi
 	// Stores are nil on purpose: reaching them at all would be the bug. The
 	// handler must refuse before it touches tenant data.
 	auditor := &failingAuditor{}
-	h := newExportsHandler(nil, nil, nil, nil, auditor, &panicStreamer{t: t})
+	h := newExportsHandler(nil, nil, nil, auditor, &panicStreamer{t: t})
 
 	// csvHeader is the first cell of THIS export's header row. The absence check
 	// must be per-export: a shared grep for a handful of column names was
@@ -397,11 +396,10 @@ func TestExportsAudit_FailClosed_NoBytesStreamWhenTheRowCannotBeWritten(t *testi
 		path      string
 		csvHeader string
 	}{
-		"customers":     {h.exportCustomers, "/v1/exports/customers.csv", "external_id"},
-		"invoices":      {h.exportInvoices, "/v1/exports/invoices.csv", "invoice_number"},
-		"subscriptions": {h.exportSubscriptions, "/v1/exports/subscriptions.csv", "current_billing_period_end"},
-		"usage events":  {h.exportUsageEvents, "/v1/exports/usage-events.csv?from=2026-01-01&to=2026-02-01", "dimensions_json"},
-		"audit log":     {h.exportAuditLog, "/v1/exports/audit-log.csv", "resource_label"},
+		"customers":    {h.exportCustomers, "/v1/exports/customers.csv", "external_id"},
+		"invoices":     {h.exportInvoices, "/v1/exports/invoices.csv", "invoice_number"},
+		"usage events": {h.exportUsageEvents, "/v1/exports/usage-events.csv?from=2026-01-01&to=2026-02-01", "dimensions_json"},
+		"audit log":    {h.exportAuditLog, "/v1/exports/audit-log.csv", "resource_label"},
 	}
 
 	for name, tc := range exports {

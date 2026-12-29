@@ -82,7 +82,7 @@ func TestCollect_CreditInAnotherCurrencyIsNotApplied(t *testing.T) {
 		t.Fatalf("create plan: %v", err)
 	}
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-ccy-eur", DisplayName: "EUR", CustomerID: cust.ID,
+		DisplayName: "EUR", CustomerID: cust.ID,
 		PlanID:    plan.ID,
 		Status:    domain.SubscriptionActive,
 		StartedAt: &periodStart, CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

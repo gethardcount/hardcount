@@ -61,7 +61,7 @@ export class ApiError extends Error {
 }
 
 function humanizeError(msg: string): string {
-  // "already exists: subscription code "acme-pro"" → "A subscription with code "acme-pro" already exists"
+  // already exists: plan code "acme-pro" → A plan with that identifier ("acme-pro") already exists. …
   const alreadyExists = msg.match(/already exists: (\w+) (?:code|with external_id|key) "(.+?)"/)
   if (alreadyExists) {
     const resource = alreadyExists[1].replace(/_/g, ' ')
@@ -567,7 +567,6 @@ export interface BillingFailure {
 export interface Subscription {
   id: string
   billing_failure?: BillingFailure
-  code: string
   display_name: string
   customer_id: string
   // plan_id is absent only on a canceled subscription an earlier release
@@ -726,7 +725,6 @@ export interface LineItem {
   // for non-trivial values; see taxReasonLabel in lib/taxReasons.ts.
   tax_reason?: string
   currency: string
-  pricing_mode?: string
   // The period the line covers. A base-fee line an earlier release billed
   // in advance covers the period after its invoice's. When null, the line
   // covers the invoice's billing_period_start/end.
@@ -1099,7 +1097,6 @@ export interface InvoicePreviewLine {
   quantity: string
   unit_amount_cents: number
   amount_cents: number
-  pricing_mode?: string
 }
 
 export interface InvoicePreviewTotal {

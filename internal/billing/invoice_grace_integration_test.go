@@ -90,7 +90,7 @@ func TestInvoiceGrace_CatchUpBillsOlderPeriodsAtOnceAndTheNewestAfterItsGrace(t 
 	env.engine.SetInvoiceGrace(testGrace)
 	feb := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
 	mar, apr := feb.AddDate(0, 1, 0), feb.AddDate(0, 2, 0)
-	a := env.subWith(t, domain.Subscription{Code: "sub-grace-catchup", Status: domain.SubscriptionActive}, env.planOK, feb, mar)
+	a := env.subWith(t, domain.Subscription{DisplayName: "sub-grace-catchup", Status: domain.SubscriptionActive}, env.planOK, feb, mar)
 
 	env.clock.Set(apr.Add(30 * time.Minute))
 	if gen, errs := env.engine.RunCycle(env.ctx, 50); gen != 1 || len(errs) != 0 {

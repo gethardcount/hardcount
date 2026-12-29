@@ -53,7 +53,6 @@ func TestRenderPDF(t *testing.T) {
 			AmountCents:      12500,
 			TotalAmountCents: 12500,
 			Currency:         "USD",
-			PricingMode:      "graduated",
 		},
 		{
 			LineType:         domain.LineTypeUsage,
@@ -64,7 +63,6 @@ func TestRenderPDF(t *testing.T) {
 			AmountCents:      2500,
 			TotalAmountCents: 2500,
 			Currency:         "USD",
-			PricingMode:      "per_unit",
 		},
 	}
 

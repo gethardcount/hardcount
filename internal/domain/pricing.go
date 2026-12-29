@@ -10,15 +10,6 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// PricingMode is how an invoice line's usage was priced. Every price bills
-// quantity × unit_amount_cents, so a new line says per_unit. A line built
-// before migration 00277 can say graduated or package: those prices were
-// removed then.
-type PricingMode string
-
-// PricingPerUnit is the mode of every usage line built now.
-const PricingPerUnit PricingMode = "per_unit"
-
 // PriceShape is how a price bills a quantity: quantity × UnitAmountCents
 // (ADR-130 §3, as amended 2026-12-07). A plan price and a price version each
 // carry one. The rate is in the currency's minor unit and carries decimals

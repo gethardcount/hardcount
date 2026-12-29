@@ -82,7 +82,6 @@ import type {
   ExportAuditLogCsvParams,
   ExportCustomersCsvParams,
   ExportInvoicesCsvParams,
-  ExportSubscriptionsCsvParams,
   ExportUsageEventsCsvParams,
   ForbiddenResponse,
   GateDecision,
@@ -561,7 +560,7 @@ export const getCreateCustomerUrl = () => {
  * `plan_id` names, else the mode's default plan. `external_id` must be
  * unique in the account and mode. The customer and their plan are one
  * transaction: a refused plan creates nothing. The plan is an active
- * subscription with the plan's name, its own ID as its `code`, and a
+ * subscription with the plan's name, and it sends a
  * `subscription.created` event. The create is written to the audit
  * log.
  * @summary Create a customer
@@ -11057,124 +11056,6 @@ export function useExportInvoicesCsv<TData = Awaited<ReturnType<typeof exportInv
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getExportInvoicesCsvQueryOptions(params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getExportSubscriptionsCsvUrl = (params?: ExportSubscriptionsCsvParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/v1/exports/subscriptions.csv?${stringifiedParams}` : `/v1/exports/subscriptions.csv`
-}
-
-/**
- * Used by the dashboard; not part of the integration API.
- *
- * Streams every subscription in the caller's mode, newest first,
- * from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
- * started_at, canceled_at, current_billing_period_start,
- * current_billing_period_end, plan_id (the
- * subscription's plan), created_at.
- *
- * Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work
- * as in the customers export.
- * @summary Export subscriptions as CSV
- */
-export const exportSubscriptionsCsv = async (params?: ExportSubscriptionsCsvParams, options?: RequestInit): Promise<string> => {
-
-  return orvalClient<string>(getExportSubscriptionsCsvUrl(params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getExportSubscriptionsCsvQueryKey = (params?: ExportSubscriptionsCsvParams,) => {
-    return [
-    `/v1/exports/subscriptions.csv`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getExportSubscriptionsCsvQueryOptions = <TData = Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError = UnauthorizedResponse | ForbiddenResponse | Error>(params?: ExportSubscriptionsCsvParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getExportSubscriptionsCsvQueryKey(params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportSubscriptionsCsv>>> = () => exportSubscriptionsCsv(params, requestOptions);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ExportSubscriptionsCsvQueryResult = NonNullable<Awaited<ReturnType<typeof exportSubscriptionsCsv>>>
-export type ExportSubscriptionsCsvQueryError = UnauthorizedResponse | ForbiddenResponse | Error
-
-
-export function useExportSubscriptionsCsv<TData = Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError = UnauthorizedResponse | ForbiddenResponse | Error>(
- params: undefined |  ExportSubscriptionsCsvParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof exportSubscriptionsCsv>>,
-          TError,
-          Awaited<ReturnType<typeof exportSubscriptionsCsv>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useExportSubscriptionsCsv<TData = Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError = UnauthorizedResponse | ForbiddenResponse | Error>(
- params?: ExportSubscriptionsCsvParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof exportSubscriptionsCsv>>,
-          TError,
-          Awaited<ReturnType<typeof exportSubscriptionsCsv>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useExportSubscriptionsCsv<TData = Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError = UnauthorizedResponse | ForbiddenResponse | Error>(
- params?: ExportSubscriptionsCsvParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Export subscriptions as CSV
- */
-
-export function useExportSubscriptionsCsv<TData = Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError = UnauthorizedResponse | ForbiddenResponse | Error>(
- params?: ExportSubscriptionsCsvParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportSubscriptionsCsv>>, TError, TData>>, request?: SecondParameter<typeof orvalClient>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getExportSubscriptionsCsvQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

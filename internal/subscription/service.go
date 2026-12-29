@@ -352,7 +352,7 @@ func (w *cancelWrites) write(ctx context.Context, s *Service, tx *sql.Tx, bill B
 		Action:        domain.AuditActionCancel,
 		ResourceType:  "subscription",
 		ResourceID:    c.ID,
-		ResourceLabel: c.Code,
+		ResourceLabel: c.DisplayName,
 		Metadata: map[string]any{
 			"customer_id": c.CustomerID,
 			"plan_id":     c.PlanID,

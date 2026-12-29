@@ -89,7 +89,7 @@ func TestLiteLLM_WedgeE2E(t *testing.T) {
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-wedge", DisplayName: "Wedge sub", CustomerID: cust.ID,
+		DisplayName: "Wedge sub", CustomerID: cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,

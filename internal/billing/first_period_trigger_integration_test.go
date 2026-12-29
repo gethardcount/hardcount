@@ -57,7 +57,7 @@ func TestFirstPeriod_CreatedMidDay_BillsFromTheDaysStart_E2E(t *testing.T) {
 	periodEnd := domain.NextBillingPeriodEnd(periodStart, time.UTC)
 
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-first-period", DisplayName: "First Period",
+		DisplayName:               "First Period",
 		CustomerID:                cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,

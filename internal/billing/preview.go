@@ -30,7 +30,6 @@ type PreviewLine struct {
 	Quantity        decimal.Decimal   `json:"quantity"`
 	UnitAmountCents int64             `json:"unit_amount_cents"`
 	AmountCents     int64             `json:"amount_cents"`
-	PricingMode     string            `json:"pricing_mode,omitempty"`
 	// PlanID is the plan whose prices priced the line's window,
 	// internal-only (json:"-").
 	PlanID string `json:"-"`

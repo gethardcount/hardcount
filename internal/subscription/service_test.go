@@ -27,11 +27,6 @@ func newMemStore() *memStore {
 }
 
 func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscription) (domain.Subscription, error) {
-	for _, existing := range m.subs {
-		if existing.TenantID == tenantID && existing.Code == s.Code {
-			return domain.Subscription{}, fmt.Errorf("%w: subscription code %q", errs.ErrAlreadyExists, s.Code)
-		}
-	}
 	s.ID = fmt.Sprintf("hc_sub_%d", len(m.subs)+1)
 	s.TenantID = tenantID
 	now := clock.Now(ctx)
@@ -41,10 +36,8 @@ func (m *memStore) create(ctx context.Context, tenantID string, s domain.Subscri
 	return s, nil
 }
 
-// CreateOnPlanTx is a move's create: it stores the record with its own id as
-// its code, as the real store does for a record made through the plan routes.
+// CreateOnPlanTx is a move's create.
 func (m *memStore) CreateOnPlanTx(ctx context.Context, _ *sql.Tx, tenantID string, s domain.Subscription) (domain.Subscription, bool, error) {
-	s.Code = fmt.Sprintf("hc_sub_%d", len(m.subs)+1)
 	created, err := m.create(ctx, tenantID, s)
 	return created, err == nil, err
 }
@@ -184,7 +177,7 @@ func seedActiveSub(t *testing.T, svc *Service) string {
 	now := svc.clock.Now(context.Background())
 	ps, pe := firstPeriodFromStart(now, time.UTC)
 	sub, err := svc.store.(*memStore).create(context.Background(), "t1", domain.Subscription{
-		Code: "sub-end", DisplayName: "End", CustomerID: "cus_1", Status: domain.SubscriptionActive,
+		DisplayName: "End", CustomerID: "cus_1", Status: domain.SubscriptionActive,
 		StartedAt: &ps, CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 		PlanID: "pln_1",
 	})
@@ -501,7 +494,6 @@ func TestSubMutators_StampTheDecidedTime(t *testing.T) {
 		// Seed a sub directly via the store, so the mutator runs on a row
 		// it did not make.
 		sub, err := store.create(context.Background(), "t1", domain.Subscription{
-			Code:        "sub-pinned",
 			DisplayName: "Pinned",
 			CustomerID:  "cus_1",
 			Status:      status,

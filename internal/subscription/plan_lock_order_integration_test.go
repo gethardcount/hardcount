@@ -147,7 +147,7 @@ func TestPlanLock_CreateWaitsForAPlanWriter(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		_, err := r.store.Create(clock.WithEffectiveNow(r.ctx, lockOrderPS), r.tenantID, domain.Subscription{
-			Code: "create-" + hi.Code, DisplayName: "create", CustomerID: r.custID,
+			DisplayName: "create", CustomerID: r.custID,
 			Status:                    domain.SubscriptionActive,
 			StartedAt:                 &lockOrderPS,
 			CurrentBillingPeriodStart: &lockOrderPS,

@@ -181,7 +181,7 @@ func newUsageCancelRig(t *testing.T, db *postgres.DB, name string, o cancelRigOp
 
 	lastStart, periodStart := rigLastPeriodStart, rigPeriodStart
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-cancel", DisplayName: "Cancel", CustomerID: cust.ID,
+		DisplayName: "Cancel", CustomerID: cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &lastStart,
@@ -341,7 +341,7 @@ func newUnpaidRig(t *testing.T, name string) *unpaidRig {
 	e.WireTestDefaults()
 
 	r.sub, err = r.subStore.Create(ctx, r.tenantID, domain.Subscription{
-		Code: "sub-unpaid", DisplayName: "Unpaid", CustomerID: cust.ID,
+		DisplayName: "Unpaid", CustomerID: cust.ID,
 		PlanID:    plan.ID,
 		Status:    domain.SubscriptionActive,
 		StartedAt: &lastStart, CurrentBillingPeriodStart: &lastStart, CurrentBillingPeriodEnd: &periodStart,
