@@ -185,8 +185,8 @@ func (s *PostgresStore) appendEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 // makes several entries as one change (a credit return, ADR-132) inserts each
 // through here and emits the crossings once, for the net change.
 //
-// entry.ConsumedCents is written as given. Only a return row sets it (the
-// part it restored to other blocks); it must be within the row's amount.
+// entry.ConsumedCents is written as given. Only a return row sets it, to
+// its whole amount, which it restored to other blocks.
 func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, int64, error) {
 	// Every row stores its currency (ADR-129), uppercase. This is the
 	// chokepoint for every writer that appends through the store; a row with
@@ -576,12 +576,16 @@ func (s *PostgresStore) AdjustAtomicAudited(
 		CreatedAt:    now,
 	}
 
+	metadata, err := drainMetadataJSON(drainedFrom)
+	if err != nil {
+		return domain.CreditLedgerEntry{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
 			amount_cents, balance_after, description, metadata, created_at, currency)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 	`, entry.ID, entry.TenantID, entry.CustomerID, entry.EntryType,
-		entry.AmountCents, entry.BalanceAfter, entry.Description, drainMetadataJSON(drainedFrom), entry.CreatedAt, entry.Currency,
+		entry.AmountCents, entry.BalanceAfter, entry.Description, metadata, entry.CreatedAt, entry.Currency,
 	); err != nil {
 		if postgres.IsForeignKeyViolation(err) {
 			return domain.CreditLedgerEntry{}, fmt.Errorf("customer %q not found", customerID)
@@ -733,19 +737,18 @@ type drainedBlock struct {
 }
 
 // drainMetadataJSON renders the drained-block attribution as the ledger
-// entry's metadata document. Empty drain → '{}' (metadata column is NOT NULL).
-func drainMetadataJSON(drainedFrom []drainedBlock) []byte {
+// entry's metadata document. An entry that drained nothing, a positive
+// adjustment, gets '{}' (metadata column is NOT NULL).
+func drainMetadataJSON(drainedFrom []drainedBlock) ([]byte, error) {
 	if len(drainedFrom) == 0 {
-		return []byte("{}")
+		return []byte("{}"), nil
 	}
 	doc, err := json.Marshal(map[string]any{"drained_blocks": drainedFrom})
 	if err != nil {
-		// A map of two scalar-field structs cannot fail to marshal; keep
-		// the entry writable regardless — the drain itself must not abort
-		// over its audit stamp.
-		return []byte("{}")
+		// Written without its blocks, a draw could not be returned by a void.
+		return nil, fmt.Errorf("record the drained blocks: %w", err)
 	}
-	return doc
+	return doc, nil
 }
 
 // ApplyToInvoiceAtomic debits the customer's credit balance and reduces the
@@ -928,12 +931,16 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	if err != nil {
 		return 0, err
 	}
+	metadata, err := drainMetadataJSON(drainedFrom)
+	if err != nil {
+		return 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO customer_credit_ledger (id, tenant_id, customer_id, entry_type,
 			amount_cents, balance_after, description, invoice_id, metadata, created_at, currency)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	`, entryID, tenantID, customerID, domain.CreditUsage,
-		-deduct, balanceAfter, desc, invoiceID, drainMetadataJSON(drainedFrom), createdAt, currency,
+		-deduct, balanceAfter, desc, invoiceID, metadata, createdAt, currency,
 	); err != nil {
 		if postgres.IsForeignKeyViolation(err) {
 			return 0, fmt.Errorf("customer %q not found", customerID)

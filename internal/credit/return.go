@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -15,12 +14,11 @@ import (
 )
 
 // A credit return hands back credit an invoice drew from the customer's
-// balance (ADR-132). Only a void writes one (ReverseForInvoiceTx). The part
-// the invoice drew from credit blocks goes back to those blocks, so it keeps
-// their expiry and kind. The whole amount is one grant row with the voided
-// invoice as its source. Its consumed_cents is the restored part, so the row
-// adds the whole amount to the balance but only the unattributed rest to
-// drainable capacity.
+// balance (ADR-132). Only a void writes one (ReverseForInvoiceTx). The credit
+// goes back to the blocks the invoice drew it from, so it keeps their expiry
+// and kind. The whole amount is one grant row with the voided invoice as its
+// source. Its consumed_cents is the whole amount too, so the row adds it to
+// the balance and no drainable capacity of its own.
 //
 // Releases before v0.13.0 also wrote returns when a credit note was issued
 // on the invoice.
@@ -33,7 +31,7 @@ type ReturnEntry struct {
 	InvoiceID  string
 	Currency   string
 	// AmountCents is credit the invoice drew. The return refuses more than
-	// its blocks and its usage rows from before 2026-07-05 can take back.
+	// its blocks can take back.
 	AmountCents int64
 	Description string
 	// At is the return's instant; zero means clock.Now(ctx). The return is
@@ -43,8 +41,7 @@ type ReturnEntry struct {
 }
 
 // usageDraw is one usage row of the invoice: what it drew, and from which
-// blocks in drain order. Blocks is nil for a row written before drains
-// recorded their blocks (2026-07-05).
+// blocks in drain order.
 type usageDraw struct {
 	EntryID     string
 	AmountCents int64
@@ -56,13 +53,9 @@ type restorePlan struct {
 	// Legs is one entry per block, in restore order, with what goes back
 	// to it.
 	Legs []drainedBlock
-	// RestoredCents is the sum of Legs: min(amount, OutstandingCents).
-	RestoredCents int64
-	// OutstandingCents is what the invoice drew from blocks and no earlier
-	// return has restored yet.
+	// OutstandingCents is what the invoice drew and no earlier return has
+	// restored yet. Legs add up to the amount, or to this when it is less.
 	OutstandingCents int64
-	// LegacyCents is what the invoice's unattributed usage rows drew.
-	LegacyCents int64
 }
 
 // planRestore decides which blocks a return of `amount` goes back to.
@@ -74,10 +67,10 @@ type restorePlan struct {
 // anything is taken. The walk runs to the end even after `amount` is placed,
 // to add up what is still outstanding and to check the attribution.
 //
-// It refuses a usage row whose blocks do not add up to what the row drew, and
-// an earlier return that restored more to a block than the invoice drew from
-// it: either means the ledger is corrupt, and placing credit on a guess would
-// hide it.
+// It refuses a usage row whose blocks do not add up to what the row drew; a
+// row that names no blocks adds up to 0. It also refuses earlier returns that
+// restored more to a block than the invoice drew from it. Both mean the ledger
+// is corrupt, and placing credit on a guess would hide it.
 func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (restorePlan, error) {
 	var plan restorePlan
 	skip := make(map[string]int64, len(restored))
@@ -91,13 +84,6 @@ func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (re
 	perBlock := map[string]int64{}
 	var order []string
 	for _, d := range draws {
-		if d.Blocks == nil {
-			var err error
-			if plan.LegacyCents, err = domain.SumCents(plan.LegacyCents, d.AmountCents); err != nil {
-				return restorePlan{}, fmt.Errorf("usage row %s: %w", d.EntryID, err)
-			}
-			continue
-		}
 		var sum int64
 		for _, b := range d.Blocks {
 			if b.BlockID == "" || b.TakeCents <= 0 {
@@ -140,7 +126,6 @@ func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (re
 	for _, id := range order {
 		plan.Legs = append(plan.Legs, drainedBlock{BlockID: id, TakeCents: perBlock[id]})
 	}
-	plan.RestoredCents = amount - left
 	return plan, nil
 }
 
@@ -256,12 +241,12 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: %w", in.InvoiceID, err)
 	}
-	if in.AmountCents-plan.RestoredCents > plan.LegacyCents {
-		// Every cent of this return is credit the invoice drew. More of it
-		// than the unattributed rows drew has no block to go back to.
+	if in.AmountCents > plan.OutstandingCents {
+		// Refuse to return more than the draws have outstanding: the
+		// difference has no block to go back to.
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf(
-			"credit return for invoice %s: %d to return, %d outstanding on recorded blocks, %d drawn by rows without a record; refusing to mint the difference",
-			in.InvoiceID, in.AmountCents, plan.OutstandingCents, plan.LegacyCents)
+			"credit return for invoice %s: %d to return, %d outstanding on the blocks it drew from; refusing to mint the difference",
+			in.InvoiceID, in.AmountCents, plan.OutstandingCents)
 	}
 
 	ids := make([]string, len(plan.Legs))
@@ -283,20 +268,11 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 			return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: block %s has %d of %d consumed, less than the %d to restore", in.InvoiceID, b.ID, b.ConsumedCents, b.AmountCents, leg.TakeCents)
 		}
 	}
-	unattributed := in.AmountCents - plan.RestoredCents
-	if unattributed > 0 && plan.LegacyCents > 0 {
-		// No silent fallback: name the invoice whose credit could not be
-		// traced to its blocks.
-		slog.WarnContext(ctx, "credit return: part of the credit goes back as new credit with no expiry, because the invoice drew it before drains recorded their blocks (2026-07-05)",
-			"invoice_id", in.InvoiceID, "customer_id", in.CustomerID, "currency", currency,
-			"returned_cents", in.AmountCents, "restored_cents", plan.RestoredCents,
-			"unattributed_cents", unattributed)
-	}
 	if s.beforeRestore != nil {
 		s.beforeRestore(ctx, tx)
 	}
 
-	result := domain.CreditReturn{ReturnedCents: in.AmountCents, RestoredCents: plan.RestoredCents, UnattributedCents: unattributed}
+	result := domain.CreditReturn{ReturnedCents: in.AmountCents}
 	type followUp struct {
 		block  blockState
 		take   int64
@@ -328,10 +304,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		followUps = append(followUps, followUp{block: b, take: leg.TakeCents, action: action})
 	}
 
-	row.ConsumedCents = plan.RestoredCents
-	if len(plan.Legs) > 0 {
-		row.Metadata = map[string]any{"restored_blocks": plan.Legs, "restored_cents": plan.RestoredCents}
-	}
+	row.ConsumedCents = in.AmountCents
+	row.Metadata = map[string]any{"restored_blocks": plan.Legs, "restored_cents": in.AmountCents}
 	out, _, err := s.insertEntryInTx(ctx, tx, tenantID, row)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
@@ -420,7 +394,6 @@ func invoiceDrawsTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoi
 			return nil, fmt.Errorf("invoice %s drew credit in %s, the return is in %s", invoiceID, cur, currency)
 		}
 		if raw != nil {
-			d.Blocks = []drainedBlock{}
 			if err := json.Unmarshal(raw, &d.Blocks); err != nil {
 				return nil, fmt.Errorf("usage row %s: read drained_blocks: %w", d.EntryID, err)
 			}
@@ -475,9 +448,6 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 // counts an invoice only while auto_charge_pending is set.
 func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.entry_type, g.currency, g.amount_cents, g.consumed_cents, g.expires_at,
 			(g.expires_at IS NOT NULL AND `+domain.CreditDrawOwedSQL("g")+`),

@@ -105,7 +105,7 @@ func TestReverseForInvoiceTx_SecondReversalRefused(t *testing.T) {
 	if err := tx1.Commit(); err != nil {
 		t.Fatalf("commit first tx: %v", err)
 	}
-	if reversed.ReturnedCents != 4000 || reversed.RestoredCents != 4000 {
+	if reversed.ReturnedCents != 4000 {
 		t.Errorf("first reversal: %+v, want 4000 returned, all of it restored to the grant", reversed)
 	}
 

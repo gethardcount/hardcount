@@ -38,13 +38,13 @@ func TestPlanRestore_Order(t *testing.T) {
 			name:   "one row, whole return: reverse drain order",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)}},
 			amount: 100,
-			want:   restorePlan{Legs: blocks("B", 70, "A", 30), RestoredCents: 100, OutstandingCents: 100},
+			want:   restorePlan{Legs: blocks("B", 70, "A", 30), OutstandingCents: 100},
 		},
 		{
 			name:   "partial: the last-drawn block first",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)}},
 			amount: 50,
-			want:   restorePlan{Legs: blocks("B", 50), RestoredCents: 50, OutstandingCents: 100},
+			want:   restorePlan{Legs: blocks("B", 50), OutstandingCents: 100},
 		},
 		{
 			name: "two rows: the newer row first",
@@ -53,7 +53,7 @@ func TestPlanRestore_Order(t *testing.T) {
 				{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30, "B", 70)},
 			},
 			amount: 40,
-			want:   restorePlan{Legs: blocks("C", 20, "B", 20), RestoredCents: 40, OutstandingCents: 120},
+			want:   restorePlan{Legs: blocks("C", 20, "B", 20), OutstandingCents: 120},
 		},
 		{
 			name: "after an earlier return: what it restored is skipped",
@@ -63,7 +63,7 @@ func TestPlanRestore_Order(t *testing.T) {
 			},
 			restored: map[string]int64{"C": 20, "B": 10},
 			amount:   50,
-			want:     restorePlan{Legs: blocks("B", 50), RestoredCents: 50, OutstandingCents: 90},
+			want:     restorePlan{Legs: blocks("B", 50), OutstandingCents: 90},
 		},
 		{
 			name: "same block on two rows: the skip runs over both",
@@ -73,22 +73,13 @@ func TestPlanRestore_Order(t *testing.T) {
 			},
 			restored: map[string]int64{"A": 7},
 			amount:   8,
-			want:     restorePlan{Legs: blocks("A", 8), RestoredCents: 8, OutstandingCents: 8},
+			want:     restorePlan{Legs: blocks("A", 8), OutstandingCents: 8},
 		},
 		{
-			name: "a row with no record is legacy, and recorded blocks come first",
-			draws: []usageDraw{
-				{EntryID: "u2", AmountCents: 40},
-				{EntryID: "u1", AmountCents: 60, Blocks: blocks("A", 60)},
-			},
-			amount: 100,
-			want:   restorePlan{Legs: blocks("A", 60), RestoredCents: 60, OutstandingCents: 60, LegacyCents: 40},
-		},
-		{
-			name:   "more to return than is outstanding: the rest is unplaced",
+			name:   "more to return than is outstanding: the rest is not placed",
 			draws:  []usageDraw{{EntryID: "u1", AmountCents: 30, Blocks: blocks("A", 30)}},
 			amount: 100,
-			want:   restorePlan{Legs: blocks("A", 30), RestoredCents: 30, OutstandingCents: 30},
+			want:   restorePlan{Legs: blocks("A", 30), OutstandingCents: 30},
 		},
 	}
 	for _, tc := range cases {
@@ -115,7 +106,7 @@ func TestPlanRestore_RefusesCorruptAttribution(t *testing.T) {
 	}{
 		{"blocks do not add up to the row", []usageDraw{{EntryID: "u1", AmountCents: 100, Blocks: blocks("A", 30)}}, nil, "add up to"},
 		{"a block with no take", []usageDraw{{EntryID: "u1", AmountCents: 0, Blocks: blocks("A", 0)}}, nil, "with take"},
-		{"an empty record", []usageDraw{{EntryID: "u1", AmountCents: 10, Blocks: []drainedBlock{}}}, nil, "add up to"},
+		{"a row that names no blocks, beside one that does", []usageDraw{{EntryID: "u2", AmountCents: 40}, {EntryID: "u1", AmountCents: 60, Blocks: blocks("A", 60)}}, nil, "usage row u2 drew 40 but its blocks add up to 0"},
 		{"earlier returns restored more than was drawn", []usageDraw{{EntryID: "u1", AmountCents: 10, Blocks: blocks("A", 10)}}, map[string]int64{"A": 11}, "more to block A"},
 		{"earlier returns restored to a block never drawn", []usageDraw{{EntryID: "u1", AmountCents: 10, Blocks: blocks("A", 10)}}, map[string]int64{"Z": 1}, "more to block Z"},
 	}

@@ -31,7 +31,7 @@ func (f *fakeCreditReverser) ReverseForInvoiceTx(_ context.Context, _ *sql.Tx, t
 	if f.ret != nil {
 		return *f.ret, f.err
 	}
-	return domain.CreditReturn{ReturnedCents: f.reversed, RestoredCents: f.reversed}, f.err
+	return domain.CreditReturn{ReturnedCents: f.reversed}, f.err
 }
 
 // txAuditCapture records the in-tx audit rows (ADR-090).
@@ -134,9 +134,9 @@ func TestVoid_CreditReversalAtomic(t *testing.T) {
 			ret  domain.CreditReturn
 			want map[string]any
 		}{
-			{"some expired", domain.CreditReturn{ReturnedCents: 900, RestoredCents: 900, ExpiredOnReturnCents: 200},
+			{"some expired", domain.CreditReturn{ReturnedCents: 900, ExpiredOnReturnCents: 200},
 				map[string]any{"credits_reversed_cents": int64(900), "expired_on_return_cents": int64(200)}},
-			{"all live", domain.CreditReturn{ReturnedCents: 900, RestoredCents: 900},
+			{"all live", domain.CreditReturn{ReturnedCents: 900},
 				map[string]any{"credits_reversed_cents": int64(900)}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

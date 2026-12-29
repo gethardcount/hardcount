@@ -355,7 +355,7 @@ func (m *memStore) ReturnCreditTx(ctx context.Context, _ *sql.Tx, tenantID strin
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
-	return out, domain.CreditReturn{ReturnedCents: in.AmountCents, UnattributedCents: in.AmountCents}, nil
+	return out, domain.CreditReturn{ReturnedCents: in.AmountCents}, nil
 }
 
 func (m *memStore) InvoiceCreditsTx(_ context.Context, _ *sql.Tx, _, customerID, invoiceID string) ([]InvoiceCredits, error) {

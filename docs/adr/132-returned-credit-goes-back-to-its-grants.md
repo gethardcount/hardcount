@@ -1,7 +1,7 @@
 # ADR-132: Returned credit goes back to the grants it came from
 
 **Date:** 2026-10-30
-**Status:** Accepted (amended 2026-12-14, 2026-12-15, 2026-12-16)
+**Status:** Accepted (amended 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-29)
 
 ## Summary
 
@@ -76,7 +76,8 @@ usage row.
    is written). The row is written with
    `consumed_cents` = the restored part and metadata `restored_blocks` and
    `restored_cents`. So it adds the whole amount to the balance, but only
-   the unattributed rest to drainable capacity. `InvoiceCreditsTx` and the
+   the unattributed rest to drainable capacity. *(Since 2026-12-29 a new row
+   has no such rest.)* `InvoiceCreditsTx` and the
    void's "still applied" sum are unchanged.
 4. **Past expiry: the sweep's rule.** At the return's instant on the
    customer's clock (a test clock's frozen time for a pinned customer), a
@@ -125,7 +126,8 @@ usage row.
    (or, before cut 8, an unpaid note), every cent of the return is drawn
    credit. Such a return
    larger than the attributed outstanding plus the legacy rows is refused
-   as corrupt, not minted.
+   as corrupt, not minted. *(Since the amendment of
+   2026-12-29 only this refusal is left: no release wrote a legacy row.)*
 8. **Locks.** The return's immediate caller holds the invoice row (the
    void, the credit note's issue, finalize's held relief; since 2026-12-15
    only the void). The return then
@@ -311,3 +313,18 @@ writes, update the block by its id alone: nothing else can move
 `consumed_cents` while the return holds the credit lock, so the compare
 never failed. `credit_block_changed` is gone with it. Each of those
 updates still fails, as a plain error, unless it changes exactly one row.
+
+## Amendment 2026-12-29: a draw that names no grants is refused
+
+Point 7's new credit is removed. Its refusal of a return larger than the
+invoice's outstanding draws stays. Draws have named their grants since #382,
+which is in v0.1.0, the first release. So no release ever wrote a draw without
+them.
+
+- **A void refuses such a draw,** as one whose grants do not add up to it.
+  Nothing is voided and no credit moves. The server log names the ledger row.
+- **All of a return goes back to its grants.** None of it becomes new credit
+  with no expiry, so the return row adds no drainable capacity of its own.
+- **Rows of earlier releases still read as before.** Before v0.9.2 a void and a
+  credit note wrote the whole return as new credit, and before v0.13.0 a credit
+  note could still write part of it so. `ListGrantSummaries` shows that credit.
