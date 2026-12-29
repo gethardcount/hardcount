@@ -56,7 +56,7 @@ func TestConcurrentBilling_ExactlyOneInvoice(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-concurrency", DisplayName: "Concurrency Sub",
+		DisplayName:               "Concurrency Sub",
 		CustomerID:                cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,
@@ -142,7 +142,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 	periodStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-race2", DisplayName: "Race2", CustomerID: cust.ID,
+		DisplayName: "Race2", CustomerID: cust.ID,
 		PlanID: plan.ID,
 		Status: domain.SubscriptionActive, StartedAt: &periodStart,
 		CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
@@ -220,7 +220,7 @@ func TestManualRunVsSchedulerRace_ExactlyOneInvoice(t *testing.T) {
 			t.Fatalf("customer 2: %v", err)
 		}
 		sub2, err := subStore.Create(ctx, tenantID, domain.Subscription{
-			Code: "sub-race3", DisplayName: "Race3", CustomerID: cust2.ID,
+			DisplayName: "Race3", CustomerID: cust2.ID,
 			PlanID: plan.ID,
 			Status: domain.SubscriptionActive, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),
@@ -279,7 +279,7 @@ func TestRunCycleForTenant_BillsOnlyCallerLivemode(t *testing.T) {
 		}
 		plan, meter := billedPlan(t, modeCtx, db, tenantID, "flat-"+suffix)
 		sub, err := subStore.Create(modeCtx, tenantID, domain.Subscription{
-			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
+			DisplayName: suffix, CustomerID: cust.ID,
 			PlanID: plan.ID,
 			Status: domain.SubscriptionActive, StartedAt: &periodStart,
 			CurrentBillingPeriodStart: &periodStart, CurrentBillingPeriodEnd: bivPE(periodStart),

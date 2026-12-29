@@ -149,3 +149,12 @@ test('audit amounts use the currency the row recorded, and no symbol when it rec
   assert.equal(auditAmount(2000, undefined), '20.00')
   assert.equal(auditAmount('0.0003', ''), '0.000003')
 })
+
+// A subscription's label is its plan's name, so its rows must not read as if
+// the plan itself was created or ended for everyone.
+test('a customer starting or ending a plan does not read as the plan being created or ended', () => {
+  const sub = { resource_type: 'subscription', resource_label: 'Acme Pro' }
+  assert.equal(describeAction(entry({ ...sub, action: 'create' })), "Started a customer's plan: Acme Pro")
+  assert.equal(describeAction(entry({ ...sub, action: 'cancel' })), "Ended a customer's plan: Acme Pro")
+  assert.equal(describeAction(entry({ action: 'create', resource_type: 'plan', resource_label: 'Acme Pro' })), 'Created Acme Pro')
+})

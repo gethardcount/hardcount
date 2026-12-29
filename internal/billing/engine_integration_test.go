@@ -153,7 +153,7 @@ func TestFullBillingCycle_E2E(t *testing.T) {
 	periodEnd := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 
 	sub, err := subStore.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-e2e-001", DisplayName: "Pro Monthly",
+		DisplayName:               "Pro Monthly",
 		CustomerID:                cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,

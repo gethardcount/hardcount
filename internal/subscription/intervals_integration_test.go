@@ -102,7 +102,7 @@ func ivActiveSub(t *testing.T, store *PostgresStore, ctx context.Context, tenant
 	t.Helper()
 	// Pin the create to the period start, matching the fixture period.
 	sub, err := store.Create(clock.WithEffectiveNow(ctx, ivPS), tenantID, domain.Subscription{
-		Code: code, DisplayName: code, CustomerID: custID,
+		DisplayName: code, CustomerID: custID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &ivPS,
 		CurrentBillingPeriodStart: &ivPS,

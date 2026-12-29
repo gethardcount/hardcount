@@ -72,8 +72,6 @@ export interface InvoiceLineItem {
   total_amount_cents: number;
   /** The line's currency, the same as the invoice's. */
   currency: string;
-  /** On a usage line, the shape of its price: `per_unit`. A line billed before graduated and package prices were removed can say `graduated` or `package`. Absent on other lines. */
-  pricing_mode?: string;
   /** On a usage line, the plan price that billed it. Absent on other lines. */
   price_id?: string;
   /** On a usage line, the labels its price takes. Absent for a price that takes every event, and on other lines. */

@@ -41,7 +41,7 @@ func TestCancelTx_BillFailure_RealTxRollsBackCancel(t *testing.T) {
 
 	store := NewPostgresStore(db)
 	created, err := store.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-cancel-rb", DisplayName: "Cancel RB", CustomerID: cust.ID,
+		DisplayName: "Cancel RB", CustomerID: cust.ID,
 		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: bivPS(time.Now().UTC()), CurrentBillingPeriodEnd: bivPE(time.Now().UTC()),
 		PlanID: plan.ID,

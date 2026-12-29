@@ -140,7 +140,7 @@ func seedDraftInvoiceWithLines(t *testing.T, db *postgres.DB, tenantID string, l
 
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-line-item", DisplayName: "Line Item Sub",
+		DisplayName:               "Line Item Sub",
 		CustomerID:                cust.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,

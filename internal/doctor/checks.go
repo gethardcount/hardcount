@@ -187,7 +187,7 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		Name:   "canceled_status_iff_canceled_at",
 		Domain: "subscriptions",
 		Why:    "canceled status and canceled_at imply each other",
-		SQL:    `SELECT id, tenant_id, code, status, canceled_at, updated_at FROM subscriptions WHERE (status = 'canceled') <> (canceled_at IS NOT NULL);`,
+		SQL:    `SELECT id, tenant_id, display_name, status, canceled_at, updated_at FROM subscriptions WHERE (status = 'canceled') <> (canceled_at IS NOT NULL);`,
 	},
 	{
 		Name:   "cycle_invoice_unique_per_subscription_period",
@@ -251,13 +251,13 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		Name:   "billing_period_never_inverted",
 		Domain: "subscriptions",
 		Why:    "a billing period can never strictly invert (start > end)",
-		SQL:    `SELECT id, tenant_id, code, status, current_billing_period_start, current_billing_period_end FROM subscriptions WHERE current_billing_period_start IS NOT NULL AND current_billing_period_end IS NOT NULL AND current_billing_period_start > current_billing_period_end;`,
+		SQL:    `SELECT id, tenant_id, display_name, status, current_billing_period_start, current_billing_period_end FROM subscriptions WHERE current_billing_period_start IS NOT NULL AND current_billing_period_end IS NOT NULL AND current_billing_period_start > current_billing_period_end;`,
 	},
 	{
 		Name:   "live_sub_cycle_stamps_complete",
 		Domain: "subscriptions",
 		Why:    "an active subscription needs started_at and a period with both ends: the billing run never bills one without a period",
-		SQL:    `SELECT id, tenant_id, code, status, created_at, started_at, current_billing_period_start, current_billing_period_end FROM subscriptions WHERE status = 'active' AND (current_billing_period_start IS NULL OR current_billing_period_end IS NULL OR started_at IS NULL);`,
+		SQL:    `SELECT id, tenant_id, display_name, status, created_at, started_at, current_billing_period_start, current_billing_period_end FROM subscriptions WHERE status = 'active' AND (current_billing_period_start IS NULL OR current_billing_period_end IS NULL OR started_at IS NULL);`,
 	},
 	{
 		Name:   "transport_outbox_dispatched_iff_dispatched_at",

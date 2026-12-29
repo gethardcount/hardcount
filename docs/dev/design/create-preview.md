@@ -118,8 +118,7 @@ Response `200`:
       "currency": "USD",
       "quantity": "1000000.000000000000",
       "unit_amount_cents": 0,
-      "amount_cents": 3000,
-      "pricing_mode": "flat"
+      "amount_cents": 3000
     },
     {
       "line_type": "usage",

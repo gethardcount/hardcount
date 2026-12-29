@@ -92,8 +92,8 @@ func TestMeterSum_EveryPathUnchanged(t *testing.T) {
 						t.Fatalf("list lines: %v", err)
 					}
 					for _, l := range lines {
-						fmt.Fprintf(&out, "  line %s %q qty=%s unit=%d amount=%d mode=%s rule=%s\n",
-							l.LineType, l.Description, l.QuantityDecimal.String(), l.UnitAmountCents, l.AmountCents, l.PricingMode, keys[l.PriceID])
+						fmt.Fprintf(&out, "  line %s %q qty=%s unit=%d amount=%d rule=%s\n",
+							l.LineType, l.Description, l.QuantityDecimal.String(), l.UnitAmountCents, l.AmountCents, keys[l.PriceID])
 					}
 				}
 
@@ -118,8 +118,8 @@ func writePreview(out *strings.Builder, stage string, p billing.PreviewResult, k
 			dm = append(dm, fmt.Sprintf("%s=%v", k, v))
 		}
 		sort.Strings(dm)
-		fmt.Fprintf(out, "  line %s %q qty=%s unit=%d amount=%d mode=%s rule=%s match=%s\n",
-			l.LineType, l.Description, l.Quantity.String(), l.UnitAmountCents, l.AmountCents, l.PricingMode, keys[l.PriceID], strings.Join(dm, ","))
+		fmt.Fprintf(out, "  line %s %q qty=%s unit=%d amount=%d rule=%s match=%s\n",
+			l.LineType, l.Description, l.Quantity.String(), l.UnitAmountCents, l.AmountCents, keys[l.PriceID], strings.Join(dm, ","))
 	}
 	for _, tot := range p.Totals {
 		fmt.Fprintf(out, "  total %+v\n", tot)
@@ -144,48 +144,48 @@ func writePreview(out *strings.Builder, stage string, p billing.PreviewResult, k
 // window.
 var everyPathGolden = map[string]string{
 	"two pricing rules and the meter's own price, period close": `open preview:
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
+  line usage "Calls (a)" qty=6 unit=2 amount=12 rule=model_a match=model=a
+  line usage "Calls (b)" qty=11 unit=3 amount=28 rule=model_b match=model=b
+  line usage "Calls (calls)" qty=10 unit=1 amount=10 rule=calls_flat match=
   total {Currency:USD AmountCents:50}
 open live: unbilled=50
 later preview:
-  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
+  line usage "Calls (a)" qty=12 unit=2 amount=24 rule=model_a match=model=a
+  line usage "Calls (b)" qty=22 unit=2 amount=55 rule=model_b match=model=b
+  line usage "Calls (calls)" qty=20 unit=1 amount=20 rule=calls_flat match=
   total {Currency:USD AmountCents:99}
 later live: unbilled=99
 invoice subscription_cycle: subtotal=99 total=99
-  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a
-  line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b
-  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat
+  line usage "Calls (a)" qty=12 unit=2 amount=24 rule=model_a
+  line usage "Calls (b)" qty=22 unit=2 amount=55 rule=model_b
+  line usage "Calls (calls)" qty=20 unit=1 amount=20 rule=calls_flat
 `,
 	"two pricing rules and the meter's own price, immediate cancel": `open preview:
-  line usage "Calls (a)" qty=6 unit=2 amount=12 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=11 unit=3 amount=28 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=10 unit=1 amount=10 mode=per_unit rule=calls_flat match=
+  line usage "Calls (a)" qty=6 unit=2 amount=12 rule=model_a match=model=a
+  line usage "Calls (b)" qty=11 unit=3 amount=28 rule=model_b match=model=b
+  line usage "Calls (calls)" qty=10 unit=1 amount=10 rule=calls_flat match=
   total {Currency:USD AmountCents:50}
 open live: unbilled=50
 later preview:
-  line usage "Calls (a)" qty=12 unit=2 amount=24 mode=per_unit rule=model_a match=model=a
-  line usage "Calls (b)" qty=22 unit=2 amount=55 mode=per_unit rule=model_b match=model=b
-  line usage "Calls (calls)" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat match=
+  line usage "Calls (a)" qty=12 unit=2 amount=24 rule=model_a match=model=a
+  line usage "Calls (b)" qty=22 unit=2 amount=55 rule=model_b match=model=b
+  line usage "Calls (calls)" qty=20 unit=1 amount=20 rule=calls_flat match=
   total {Currency:USD AmountCents:99}
 later live: unbilled=99
 invoice subscription_cancel: subtotal=99 total=99
-  line usage "Calls (a) - plan ended mid-period" qty=12 unit=2 amount=24 mode=per_unit rule=model_a
-  line usage "Calls (b) - plan ended mid-period" qty=22 unit=2 amount=55 mode=per_unit rule=model_b
-  line usage "Calls (calls) - plan ended mid-period" qty=20 unit=1 amount=20 mode=per_unit rule=calls_flat
+  line usage "Calls (a) - plan ended mid-period" qty=12 unit=2 amount=24 rule=model_a
+  line usage "Calls (b) - plan ended mid-period" qty=22 unit=2 amount=55 rule=model_b
+  line usage "Calls (calls) - plan ended mid-period" qty=20 unit=1 amount=20 rule=calls_flat
 `,
 	"the meter's own price only, period close": `open preview:
-  line usage "Calls (calls)" qty=27 unit=1 amount=27 mode=per_unit rule=calls_flat match=
+  line usage "Calls (calls)" qty=27 unit=1 amount=27 rule=calls_flat match=
   total {Currency:USD AmountCents:27}
 open live: unbilled=27
 later preview:
-  line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat match=
+  line usage "Calls (calls)" qty=54 unit=1 amount=54 rule=calls_flat match=
   total {Currency:USD AmountCents:54}
 later live: unbilled=54
 invoice subscription_cycle: subtotal=54 total=54
-  line usage "Calls (calls)" qty=54 unit=1 amount=54 mode=per_unit rule=calls_flat
+  line usage "Calls (calls)" qty=54 unit=1 amount=54 rule=calls_flat
 `,
 }

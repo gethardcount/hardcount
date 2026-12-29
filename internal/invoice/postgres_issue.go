@@ -403,15 +403,15 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO invoice_line_items (id, invoice_id, tenant_id, line_type, meter_id,
 				description, quantity, unit_amount_cents, amount_cents, tax_rate,
-				tax_amount_cents, total_amount_cents, currency, pricing_mode,
+				tax_amount_cents, total_amount_cents, currency,
 				price_id, billing_period_start, billing_period_end, created_at,
 				tax_jurisdiction, tax_code, tax_reason, quantity_decimal,
 				commit_granted_cents, nominal_unit_amount_decimal, meter_unit, dimension_match, credit_valid_days)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 		`, itemID, inv.ID, tenantID, items[i].LineType, postgres.NullableString(items[i].MeterID),
 			items[i].Description, items[i].Quantity, items[i].UnitAmountCents, items[i].AmountCents,
 			items[i].TaxRate, items[i].TaxAmountCents, items[i].TotalAmountCents,
-			items[i].Currency, postgres.NullableString(items[i].PricingMode),
+			items[i].Currency,
 			postgres.NullableString(items[i].PriceID),
 			postgres.NullableTime(items[i].BillingPeriodStart), postgres.NullableTime(items[i].BillingPeriodEnd),
 			now, items[i].TaxJurisdiction, items[i].TaxCode, items[i].TaxabilityReason, items[i].QuantityDecimal,

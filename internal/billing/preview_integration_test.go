@@ -120,11 +120,11 @@ func (f *previewFixture) seedSubscription(
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $9)
-	`, subID, f.tenantID, "code-"+externalID, planCode+"-sub", cust.ID, plan.ID,
+		) VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $8)
+	`, subID, f.tenantID, planCode+"-sub", cust.ID, plan.ID,
 		cycleStart, cycleEnd, now)
 	if err != nil {
 		t.Fatalf("insert sub: %v", err)

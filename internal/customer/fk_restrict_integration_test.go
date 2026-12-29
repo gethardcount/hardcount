@@ -52,7 +52,7 @@ func TestFK_RestrictOnDelete(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-fk-test", DisplayName: "FK Sub",
+		DisplayName:               "FK Sub",
 		CustomerID:                cust.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &now,

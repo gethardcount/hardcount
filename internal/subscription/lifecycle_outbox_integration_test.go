@@ -84,7 +84,7 @@ func TestLifecycleEvents_EnqueuedInTransitionTx(t *testing.T) {
 		// A real create stamps the current billing period, which the
 		// create's interval writer (ADR-101) requires.
 		s := domain.Subscription{
-			Code: code, DisplayName: code, CustomerID: cust.ID,
+			DisplayName: code, CustomerID: cust.ID,
 			Status:                    domain.SubscriptionActive,
 			CurrentBillingPeriodStart: bivPS(time.Now().UTC()),
 			CurrentBillingPeriodEnd:   bivPE(time.Now().UTC()),

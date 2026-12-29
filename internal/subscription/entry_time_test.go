@@ -78,7 +78,7 @@ func newSubTimeSvc(t *testing.T, base time.Time, server clock.Clock) (*Service, 
 	svc := newPlanSvc(store, server)
 	ps, pe := base.Add(-3*24*time.Hour), base.Add(28*24*time.Hour)
 	seed := domain.Subscription{
-		Code: "sub-time", DisplayName: "Time", CustomerID: "cus_time", Status: domain.SubscriptionActive,
+		DisplayName: "Time", CustomerID: "cus_time", Status: domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,
 		PlanID: "pln_1",
 	}

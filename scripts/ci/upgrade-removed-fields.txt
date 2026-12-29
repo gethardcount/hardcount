@@ -39,3 +39,8 @@ invoice tax_status
 invoice tax_deferred_at
 invoice tax_pending_reason
 invoice tax_error_code
+
+# How a usage line was priced: per_unit on every line since 00277 removed
+# graduated and package prices, and 00329 drops the column. The line keeps its
+# quantity, unit price and amount, which the job compares.
+line_item pricing_mode

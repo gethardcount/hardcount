@@ -104,10 +104,10 @@ func seedUnpricedSub(t *testing.T, ctx context.Context, f *meteredFixture, ext, 
 	defer postgres.Rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $3, $4, $5, 'active', $6, $7, $8, $8)
+		) VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $8)
 	`, subID, f.tenantID, "code-"+ext, cust.ID, planID, f.cycleStart, f.cycleEnd, now); err != nil {
 		t.Fatalf("insert sub: %v", err)
 	}

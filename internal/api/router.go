@@ -235,7 +235,7 @@ func (s *Server) routes() chi.Router {
 			r.Use(refuseUnknownQuery)
 			r.Use(mw.Timeout(exportTimeout))
 			r.Use(requestTime)
-			exportsH := newExportsHandler(s.customerStore, s.invoiceStore, s.subStore, s.usageStore, s.auditLogger, s.auditLogger)
+			exportsH := newExportsHandler(s.customerStore, s.invoiceStore, s.usageStore, s.auditLogger, s.auditLogger)
 			r.Mount("/exports", exportsH.Routes())
 		})
 

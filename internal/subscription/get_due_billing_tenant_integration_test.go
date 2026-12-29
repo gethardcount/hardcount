@@ -51,7 +51,7 @@ func TestGetDueBillingForTenant_ScopesToTenant(t *testing.T) {
 			t.Fatalf("%s plan: %v", suffix, err)
 		}
 		sub, err := store.Create(ctx, tenantID, domain.Subscription{
-			Code: "sub-" + suffix, DisplayName: suffix, CustomerID: cust.ID,
+			DisplayName: suffix, CustomerID: cust.ID,
 			Status:                    domain.SubscriptionActive,
 			StartedAt:                 &past,
 			CurrentBillingPeriodStart: &past, CurrentBillingPeriodEnd: bivPE(past),
@@ -124,7 +124,7 @@ func TestGetDueBillingForTenant_ExcludesNotDue(t *testing.T) {
 			t.Fatalf("customer: %v", err)
 		}
 		s, err := store.Create(ctx, tenantID, domain.Subscription{
-			Code: code, DisplayName: code, CustomerID: cust.ID,
+			DisplayName: code, CustomerID: cust.ID,
 			Status:                    domain.SubscriptionActive,
 			StartedAt:                 &start,
 			CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: &end,

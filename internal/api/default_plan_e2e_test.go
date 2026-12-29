@@ -22,7 +22,7 @@ func TestCustomerCreate_StartsOnAPlan(t *testing.T) {
 	r.must(http.MethodPatch, "/v1/plans/"+r.planA, at, map[string]any{"default_for_new_customers": true}, http.StatusOK)
 
 	// No plan_id: the default plan, as a subscription that starts at 00:00
-	// that day, named after the plan, with its id as its code.
+	// that day, named after the plan.
 	c2 := r.must(http.MethodPost, "/v1/customers", at, map[string]any{"external_id": "c2", "display_name": "C2"}, http.StatusCreated)
 	if c2["plan_id"] != r.planA {
 		t.Fatalf("create with no plan_id: plan_id %v, want the default %s", c2["plan_id"], r.planA)
@@ -33,9 +33,9 @@ func TestCustomerCreate_StartsOnAPlan(t *testing.T) {
 		t.Fatalf("c2 has %d subscriptions, want 1", len(subs))
 	}
 	sub := subs[0].(map[string]any)
-	if sub["display_name"] != "plan_a" || sub["code"] != sub["id"] || sub["status"] != "active" ||
+	if sub["display_name"] != "plan_a" || sub["status"] != "active" ||
 		sub["current_billing_period_start"] != lagP0.Format(time.RFC3339) || sub["current_billing_period_end"] != lagB.Format(time.RFC3339) {
-		t.Errorf("c2's subscription = %v, want plan_a's name, its id as code, active over [%v, %v)", sub, lagP0, lagB)
+		t.Errorf("c2's subscription = %v, want plan_a's name, active over [%v, %v)", sub, lagP0, lagB)
 	}
 	if n := flowCount(t, r.db, `SELECT count(*) FROM webhook_outbox
 		WHERE event_type = $1 AND payload->'subscription'->>'customer_id' = $2`, domain.EventSubscriptionCreated, c2ID); n != 1 {

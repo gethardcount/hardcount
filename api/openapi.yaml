@@ -882,7 +882,7 @@ components:
         A subscription bills in one currency, the currency of its plan. A
         customer has one `active` subscription at a time, so one plan.
         Usage is invoiced when a period ends.
-      required: [id, code, display_name, customer_id, status, created_at, updated_at]
+      required: [id, display_name, customer_id, status, created_at, updated_at]
       properties:
         id:
           type: string
@@ -890,11 +890,6 @@ components:
         tenant_id:
           type: string
           description: The account the subscription belongs to.
-        code:
-          type: string
-          description: |
-            Your code for the subscription: letters, digits, hyphens and
-            underscores. Unique in your account and mode (live or test).
         display_name:
           type: string
           description: The subscription's name, as shown in the dashboard.
@@ -976,7 +971,6 @@ components:
       example:
         id: hc_sub_dauq502q3gpgqfoq5c2g
         tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-        code: acme-pro
         display_name: Acme Pro
         customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
         plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
@@ -2245,9 +2239,6 @@ components:
         currency:
           type: string
           description: The line's currency, the same as the invoice's.
-        pricing_mode:
-          type: string
-          description: "On a usage line, the shape of its price: `per_unit`. A line billed before graduated and package prices were removed can say `graduated` or `package`. Absent on other lines."
         price_id:
           type: string
           description: On a usage line, the plan price that billed it. Absent on other lines.
@@ -2302,7 +2293,6 @@ components:
         tax_amount_cents: 0
         total_amount_cents: 3750
         currency: USD
-        pricing_mode: per_unit
         price_id: hc_prc_dajr672q3gpgqfoq5c20
         billing_period_start: "2026-10-01T00:00:00Z"
         billing_period_end: "2026-11-01T00:00:00Z"
@@ -2664,7 +2654,6 @@ components:
             tax_amount_cents: 0
             total_amount_cents: 4900
             currency: USD
-            pricing_mode: per_unit
             price_id: hc_prc_dajr672q3gpgqfoq5c21
             billing_period_start: "2026-10-01T00:00:00Z"
             billing_period_end: "2026-11-01T00:00:00Z"
@@ -2683,7 +2672,6 @@ components:
             tax_amount_cents: 0
             total_amount_cents: 3750
             currency: USD
-            pricing_mode: per_unit
             price_id: hc_prc_dajr672q3gpgqfoq5c20
             billing_period_start: "2026-10-01T00:00:00Z"
             billing_period_end: "2026-11-01T00:00:00Z"
@@ -3839,7 +3827,6 @@ components:
         active_subscriptions:
           - id: hc_sub_dauq502q3gpgqfoq5c2g
             tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-            code: acme-pro
             display_name: Acme Pro
             customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
             plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
@@ -7472,7 +7459,6 @@ components:
             quantity: "49000"
             unit_amount_cents: 0
             amount_cents: 4900
-            pricing_mode: per_unit
           - line_type: usage
             description: Tokens (tokens)
             meter_id: hc_mtr_dajr122q3gpgqfoq5c10
@@ -7482,7 +7468,6 @@ components:
             quantity: "12500000"
             unit_amount_cents: 0
             amount_cents: 3750
-            pricing_mode: per_unit
         totals:
           - currency: USD
             amount_cents: 8650
@@ -7532,10 +7517,6 @@ components:
           type: integer
           format: int64
           description: The line's amount, in the currency's minor unit (cents for USD).
-        pricing_mode:
-          type: string
-          enum: [per_unit]
-          description: The shape of the line's price. Every price bills per unit.
       example:
         line_type: usage
         description: Tokens (tokens)
@@ -7546,7 +7527,6 @@ components:
         quantity: "12500000"
         unit_amount_cents: 0
         amount_cents: 3750
-        pricing_mode: per_unit
 
     InvoicePreviewTotal:
       type: object
@@ -7672,7 +7652,7 @@ paths:
         `plan_id` names, else the mode's default plan. `external_id` must be
         unique in the account and mode. The customer and their plan are one
         transaction: a refused plan creates nothing. The plan is an active
-        subscription with the plan's name, its own ID as its `code`, and a
+        subscription with the plan's name, and it sends a
         `subscription.created` event. The create is written to the audit
         log.
       parameters:
@@ -8588,7 +8568,7 @@ paths:
                 error:
                   type: invalid_request_error
                   code: invalid_state
-                  message: billing profile currency EUR conflicts with subscription acme-pro's plan currency USD — invoices would relabel plan prices in EUR without conversion; end the customer's plan first, or keep the currency
+                  message: billing profile currency EUR conflicts with the customer's plan "Acme Pro", which bills in USD — invoices would relabel plan prices in EUR without conversion; end the customer's plan first, or keep the currency
                   request_id: req_dbjg652q3gpgqfoq5cd0
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
@@ -8884,7 +8864,6 @@ paths:
                 active_subscriptions:
                   - id: hc_sub_dauq502q3gpgqfoq5c2g
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    code: acme-pro
                     display_name: Acme Pro
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
@@ -13266,7 +13245,7 @@ paths:
             enum: [failing]
         - name: search
           in: query
-          description: Case-insensitive substring match on display name or code.
+          description: Case-insensitive substring match on display name or ID.
           schema:
             type: string
         - name: sort
@@ -13310,7 +13289,6 @@ paths:
                 data:
                   - id: hc_sub_dauq502q3gpgqfoq5c2g
                     tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                    code: acme-pro
                     display_name: Acme Pro
                     customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                     plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
@@ -13368,7 +13346,6 @@ paths:
               example:
                 id: hc_sub_dauq502q3gpgqfoq5c2g
                 tenant_id: hc_ten_dajqj02q3gpgqfoq5c00
-                code: acme-pro
                 display_name: Acme Pro
                 customer_id: hc_cus_dakhnk2q3gpgqfoq5c0g
                 plan_id: hc_pln_dajr5o2q3gpgqfoq5c1g
@@ -14479,7 +14456,6 @@ paths:
                     quantity: "49000"
                     unit_amount_cents: 0
                     amount_cents: 4900
-                    pricing_mode: per_unit
                   - line_type: usage
                     description: Tokens (tokens)
                     meter_id: hc_mtr_dajr122q3gpgqfoq5c10
@@ -14489,7 +14465,6 @@ paths:
                     quantity: "12500000"
                     unit_amount_cents: 0
                     amount_cents: 3750
-                    pricing_mode: per_unit
                 totals:
                   - currency: USD
                     amount_cents: 8650
@@ -14620,7 +14595,6 @@ paths:
                     tax_amount_cents: 0
                     total_amount_cents: 4900
                     currency: USD
-                    pricing_mode: per_unit
                     price_id: hc_prc_dajr672q3gpgqfoq5c21
                     billing_period_start: "2026-10-01T00:00:00Z"
                     billing_period_end: "2026-11-01T00:00:00Z"
@@ -14639,7 +14613,6 @@ paths:
                     tax_amount_cents: 0
                     total_amount_cents: 3750
                     currency: USD
-                    pricing_mode: per_unit
                     price_id: hc_prc_dajr672q3gpgqfoq5c20
                     billing_period_start: "2026-10-01T00:00:00Z"
                     billing_period_end: "2026-11-01T00:00:00Z"
@@ -18901,71 +18874,6 @@ paths:
         Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work
         as in the customers export.
       operationId: exportInvoicesCsv
-      parameters:
-        - name: from
-          in: query
-          description: Lower bound on created_at, inclusive. RFC 3339 or `YYYY-MM-DD`.
-          schema:
-            type: string
-        - name: to
-          in: query
-          description: Upper bound on created_at, inclusive. RFC 3339 or `YYYY-MM-DD` (end of that day, UTC).
-          schema:
-            type: string
-      responses:
-        "200":
-          description: CSV file (sent as an attachment).
-          content:
-            text/csv:
-              schema:
-                type: string
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "422":
-          description: "`from` or `to` is malformed, or `to` is before `from`."
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: invalid_request_error
-                  code: validation_error
-                  message: 'must be RFC3339 (e.g. 2026-01-01T00:00:00Z) or YYYY-MM-DD'
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-                  param: from
-        "500":
-          description: The export's audit row could not be written; nothing was sent.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  type: api_error
-                  code: internal_error
-                  message: an internal error occurred
-                  request_id: req_dbjg652q3gpgqfoq5cd0
-
-  /v1/exports/subscriptions.csv:
-    get:
-      tags: [Dashboard]
-      x-internal: true
-      summary: Export subscriptions as CSV
-      description: |
-        Used by the dashboard; not part of the integration API.
-
-        Streams every subscription in the caller's mode, newest first,
-        from one consistent snapshot. Columns: id, code, display_name, customer_id, status,
-        started_at, canceled_at, current_billing_period_start,
-        current_billing_period_end, plan_id (the
-        subscription's plan), created_at.
-
-        Audit row, `EXPORT_INCOMPLETE` marker and formula escaping work
-        as in the customers export.
-      operationId: exportSubscriptionsCsv
       parameters:
         - name: from
           in: query

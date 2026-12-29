@@ -40,7 +40,7 @@ func TestEndPlan_OneWinnerUnderContention(t *testing.T) {
 	svc.SetCustomerReader(customer.NewPostgresStore(db))
 	svc.SetAuditLogger(logger)
 	tenantID := testutil.CreateTestTenant(t, db, "Sub Cancel Race")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_cancel_race", "plan_cancel_race", "sub-cancel-race")
+	subID := seedActiveSubscription(t, db, tenantID, "cus_cancel_race", "plan_cancel_race")
 	seeded, err := svc.Get(ctx, tenantID, subID)
 	if err != nil {
 		t.Fatalf("get seeded sub: %v", err)
@@ -106,7 +106,7 @@ func TestCancelTx_RefusesAnEndedRecord(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	store := subscription.NewPostgresStore(db)
 	tenantID := testutil.CreateTestTenant(t, db, "CancelTx ended")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_canceltx", "plan_canceltx", "sub-canceltx")
+	subID := seedActiveSubscription(t, db, tenantID, "cus_canceltx", "plan_canceltx")
 	sub, err := store.Get(ctx, tenantID, subID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -148,14 +148,14 @@ func TestCreate_SecondActiveRecordIsCustomerHasPlan(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	store := subscription.NewPostgresStore(db)
 	tenantID := testutil.CreateTestTenant(t, db, "Second active record")
-	subID := seedActiveSubscription(t, db, tenantID, "cus_second", "plan_second", "sub-second-1")
+	subID := seedActiveSubscription(t, db, tenantID, "cus_second", "plan_second")
 	first, err := store.Get(ctx, tenantID, subID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
 	now := time.Now().UTC()
 	_, err = store.Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-second-2", DisplayName: "Second", CustomerID: first.CustomerID, PlanID: first.PlanID,
+		DisplayName: "Second", CustomerID: first.CustomerID, PlanID: first.PlanID,
 		Status: domain.SubscriptionActive, StartedAt: &now,
 		CurrentBillingPeriodStart: &now, CurrentBillingPeriodEnd: bivPE(now),
 	})
@@ -166,7 +166,7 @@ func TestCreate_SecondActiveRecordIsCustomerHasPlan(t *testing.T) {
 
 // seedActiveSubscription creates the FK chain (customer → plan → subscription)
 // and returns an active subscription's ID ready for state-transition testing.
-func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, planCode, subCode string) string {
+func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, planCode string) string {
 	t.Helper()
 	ctx := postgres.WithLivemode(context.Background(), false)
 
@@ -187,7 +187,7 @@ func seedActiveSubscription(t *testing.T, db *postgres.DB, tenantID, custExt, pl
 
 	now := time.Now().UTC()
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: subCode, DisplayName: "Transition Sub",
+		DisplayName:               "Transition Sub",
 		CustomerID:                cust.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &now,
@@ -287,13 +287,13 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 	}
 
 	t.Run("truncation shape: start kept, the period end decides", func(t *testing.T) {
-		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_tr", "plan_cas_tr", "sub-cas-tr")
+		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_tr", "plan_cas_tr")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1)
 		race(t, subID, func(int) time.Time { return p0 })
 	})
 
 	t.Run("close shape: start and period end move", func(t *testing.T) {
-		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_cl", "plan_cas_cl", "sub-cas-cl")
+		subID := seedActiveSubscription(t, db, tenantID, "cus_cas_cl", "plan_cas_cl")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, subID, p0, p1)
 		race(t, subID, func(int) time.Time { return p1 })
 
@@ -321,7 +321,7 @@ func TestClosePeriodTx_CASOneWinner(t *testing.T) {
 	})
 
 	t.Run("immediate cancel first defeats every closer", func(t *testing.T) {
-		cancelSubID := seedActiveSubscription(t, db, tenantID, "cus_cas_cxl", "plan_cas_cxl", "sub-cas-cxl")
+		cancelSubID := seedActiveSubscription(t, db, tenantID, "cus_cas_cxl", "plan_cas_cxl")
 		subscriptiontest.SetBillingCycle(t, ctx, db, tenantID, cancelSubID, p0, p1)
 		read, err := store.Get(ctx, tenantID, cancelSubID)
 		if err != nil {

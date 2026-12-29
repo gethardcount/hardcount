@@ -62,9 +62,9 @@ func TestPostgresStore_FromNowWrite(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO customers (id, tenant_id, external_id, display_name) VALUES ('hc_cus_fnw', $1, 'fnw', 'fnw')`, tenantID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (id, tenant_id, code, display_name, customer_id, plan_id, status,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (id, tenant_id, display_name, customer_id, plan_id, status,
 			started_at, current_billing_period_start, current_billing_period_end)
-		VALUES ('hc_sub_fnw', $1, 'fnw', 'fnw', 'hc_cus_fnw', $2, 'active', $3, $4, $5)`,
+		VALUES ('hc_sub_fnw', $1, 'fnw', 'hc_cus_fnw', $2, 'active', $3, $4, $5)`,
 		tenantID, plan.ID, now.AddDate(0, -2, 0), now.AddDate(0, 0, -5), now.AddDate(0, 0, 25)); err != nil {
 		t.Fatal(err)
 	}

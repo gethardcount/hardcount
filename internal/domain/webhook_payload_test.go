@@ -137,7 +137,6 @@ func goldenSubscription() Subscription {
 	return Subscription{
 		ID:                          "hc_sub_golden",
 		TenantID:                    "hc_ten_golden",
-		Code:                        "acme-pro",
 		DisplayName:                 "Acme Pro",
 		CustomerID:                  "hc_cus_golden",
 		PlanID:                      "hc_pln_pro",

@@ -38,7 +38,7 @@ status?: ListSubscriptionsStatus;
  */
 billing?: ListSubscriptionsBilling;
 /**
- * Case-insensitive substring match on display name or code.
+ * Case-insensitive substring match on display name or ID.
  */
 search?: string;
 /**

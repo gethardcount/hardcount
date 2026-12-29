@@ -47,7 +47,7 @@ func TestRecordChargeAttempt_UpsertContract(t *testing.T) {
 	ps := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	pe := ps.AddDate(0, 1, 0)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-attempts", DisplayName: "Attempts Sub", CustomerID: cust.ID,
+		DisplayName: "Attempts Sub", CustomerID: cust.ID,
 		Status:    domain.SubscriptionActive,
 		StartedAt: &ps, PlanID: plan.ID,
 		CurrentBillingPeriodStart: &ps, CurrentBillingPeriodEnd: &pe,

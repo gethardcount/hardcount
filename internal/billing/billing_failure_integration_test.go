@@ -134,7 +134,7 @@ func (env *billFailureEnv) newEngine(subs billing.SubscriptionReader, pr billing
 // March 1 to end.
 func (env *billFailureEnv) dueSub(t *testing.T, code string, plan domain.Plan, end time.Time) domain.Subscription {
 	t.Helper()
-	return env.subWith(t, domain.Subscription{Code: code, Status: domain.SubscriptionActive}, plan, env.periodStart, end)
+	return env.subWith(t, domain.Subscription{DisplayName: code, Status: domain.SubscriptionActive}, plan, env.periodStart, end)
 }
 
 // envPeriodCents is what each period of an env subscription bills: 4900
@@ -146,17 +146,17 @@ const envPeriodCents = 4900
 // makes an invoice of envPeriodCents.
 func (env *billFailureEnv) subWith(t *testing.T, tmpl domain.Subscription, plan domain.Plan, start, end time.Time) domain.Subscription {
 	t.Helper()
-	cust, err := customer.NewPostgresStore(env.db).Create(env.ctx, env.tenantID, domain.Customer{ExternalID: "cus-" + tmpl.Code, DisplayName: tmpl.Code})
+	cust, err := customer.NewPostgresStore(env.db).Create(env.ctx, env.tenantID, domain.Customer{ExternalID: "cus-" + tmpl.DisplayName, DisplayName: tmpl.DisplayName})
 	if err != nil {
-		t.Fatalf("customer of %s: %v", tmpl.Code, err)
+		t.Fatalf("customer of %s: %v", tmpl.DisplayName, err)
 	}
-	tmpl.DisplayName, tmpl.CustomerID = tmpl.Code, cust.ID
+	tmpl.CustomerID = cust.ID
 	tmpl.PlanID = plan.ID
 	tmpl.StartedAt = &start
 	tmpl.CurrentBillingPeriodStart, tmpl.CurrentBillingPeriodEnd = &start, bivPE(start)
 	sub, err := env.subs.Create(env.ctx, env.tenantID, tmpl)
 	if err != nil {
-		t.Fatalf("subscription %s: %v", tmpl.Code, err)
+		t.Fatalf("subscription %s: %v", tmpl.DisplayName, err)
 	}
 	subscriptiontest.SetBillingCycle(t, env.ctx, env.db, env.tenantID, sub.ID, start, end)
 	useEveryMonth(t, env.ctx, env.db, env.tenantID, cust.ID, env.meterOf[plan.ID], start, envPeriodCents)
@@ -384,7 +384,7 @@ func TestBillingFailure_MultiPeriodCatchupRecordsTheFailingPeriod(t *testing.T) 
 	env := newBillFailureEnv(t, "Billing Failure Catchup")
 	jan := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	feb, mar := jan.AddDate(0, 1, 0), jan.AddDate(0, 2, 0)
-	a := env.subWith(t, domain.Subscription{Code: "sub-three-periods", Status: domain.SubscriptionActive}, env.planOK, jan, feb)
+	a := env.subWith(t, domain.Subscription{DisplayName: "sub-three-periods", Status: domain.SubscriptionActive}, env.planOK, jan, feb)
 
 	inserts := 0
 	env.invs.onCreateTx = func(domain.Invoice) error {
@@ -547,7 +547,7 @@ func TestBillingFailure_PanicAfterAnInvoiceLogsTheRealCount(t *testing.T) {
 	env := newBillFailureEnv(t, "Billing Failure Panic Count")
 	jan := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	feb := jan.AddDate(0, 1, 0)
-	a := env.subWith(t, domain.Subscription{Code: "sub-three-periods", Status: domain.SubscriptionActive}, env.planOK, jan, feb)
+	a := env.subWith(t, domain.Subscription{DisplayName: "sub-three-periods", Status: domain.SubscriptionActive}, env.planOK, jan, feb)
 	inserts := 0
 	env.invs.onCreateTx = func(domain.Invoice) error {
 		if inserts++; inserts == 2 {

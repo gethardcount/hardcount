@@ -69,6 +69,7 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'api_key') return `Created API key${label ? ` "${label}"` : ''}`
       if (entry.resource_type === 'webhook_endpoint') return `Created webhook endpoint${label ? ` ${label}` : ''}`
       if (entry.resource_type === 'stripe_credentials') return `Connected Stripe (${(entry.metadata?.livemode as boolean) ? 'live' : 'test'})`
+      if (entry.resource_type === 'subscription') return `Started a customer's plan${label ? `: ${label}` : ''}`
       return `Created ${label || entry.resource_type}`
     case 'update':
       // Sub-action discriminator for the update bucket: surface a
@@ -106,7 +107,9 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'webhook_endpoint') return `Deleted webhook endpoint`
       if (entry.resource_type === 'stripe_credentials') return `Disconnected Stripe (${(entry.metadata?.livemode as boolean) ? 'live' : 'test'})`
       return `Deleted ${label || entry.resource_type}`
-    case 'cancel': return `Canceled ${label || 'subscription'}`
+    // Only a subscription is canceled. Its label is its plan's name, or its id
+    // on a row of v0.16.1 or earlier.
+    case 'cancel': return `Ended a customer's plan${label ? `: ${label}` : ''}`
     case 'finalize': return `Finalized ${label || 'invoice'}`
     // A top-up's row says so (metadata.billing_reason): it has no number, its
     // email is its payment link, and voiding it withdraws it.

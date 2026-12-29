@@ -139,15 +139,15 @@ func TestBillingProfileCurrency_FailsClosedWithoutChecker(t *testing.T) {
 // plan currency → 409.
 func TestBillingProfileCurrency_Guard(t *testing.T) {
 	// Mismatch: a subscription priced in USD, profile wants EUR.
-	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currency: SubscriptionCurrency{Code: "sub-1", Currency: "USD"}}, nil)
+	svc, cust := newArchiveTestSvc(t, &fakeSubChecker{currency: SubscriptionCurrency{PlanName: "Acme Pro", Currency: "USD"}}, nil)
 	_, err := svc.UpsertBillingProfile(context.Background(), "t1", domain.CustomerBillingProfile{
 		CustomerID: cust.ID, Currency: "EUR",
 	})
 	if !errors.Is(err, errs.ErrInvalidState) {
 		t.Fatalf("EUR profile over USD plan: err = %v, want InvalidState (silent re-denomination)", err)
 	}
-	if !strings.Contains(err.Error(), "sub-1") {
-		t.Errorf("409 message must name the conflicting subscription: %q", err.Error())
+	if !strings.Contains(err.Error(), `plan "Acme Pro"`) {
+		t.Errorf("409 message must name the conflicting plan: %q", err.Error())
 	}
 
 	// Match (case-normalized): "usd" → stored "USD", allowed.

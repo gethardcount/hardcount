@@ -68,7 +68,6 @@ var notListRoutes = map[string]string{
 	"/v1/exports/audit-log.csv":              "a CSV download of every matching row",
 	"/v1/exports/customers.csv":              "a CSV download of every matching row",
 	"/v1/exports/invoices.csv":               "a CSV download of every matching row",
-	"/v1/exports/subscriptions.csv":          "a CSV download of every matching row",
 	"/v1/exports/usage-events.csv":           "a CSV download of every matching row",
 	"/v1/auth/password-reset/check":          "one object: whether a reset link works",
 	"/v1/public/invoices/{token}":            "the hosted invoice page's data",

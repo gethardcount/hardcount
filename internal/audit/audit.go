@@ -107,7 +107,7 @@ func (l *Logger) decryptActorName(e *domain.AuditEntry) {
 // resourceLabel is the human-readable name the /audit-logs page
 // renders ("Updated pro-monthly" instead of the generic "Updated
 // subscription"). Each caller passes the appropriate field — typically
-// sub.Code, invoice.InvoiceNumber, customer.DisplayName, plan.Code,
+// sub.DisplayName, invoice.InvoiceNumber, customer.DisplayName, plan.Code,
 // etc. Pass "" when no label is available (event happens
 // before the resource is hydratable, or the resource has no operator-
 // facing name); the page falls back to the resource_type.

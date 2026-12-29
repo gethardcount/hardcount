@@ -24,8 +24,7 @@
 //
 // Consumers do not all compare `to` the same way:
 //   - Inclusive (`<= to`): the invoice list and invoices.csv,
-//     customers.csv, subscriptions.csv, usage-events.csv, the audit log and
-//     audit-log.csv.
+//     customers.csv, usage-events.csv, the audit log and audit-log.csv.
 //   - Exclusive (`< to`): the usage event list and aggregate
 //     (/v1/usage-events, /v1/usage-events/aggregate), all through
 //     usage.buildUsageWhere, and customer usage and margin

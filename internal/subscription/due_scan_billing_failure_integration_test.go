@@ -88,12 +88,12 @@ func (s *bfSeed) sub(r bfRow) string {
 	s.exec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 		VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, r.id, s.tenantID, s.now)
 	s.exec(`INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			livemode,
 			billing_failed_for, billing_failed_at, billing_last_error,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1,
+		) VALUES ($1, $2, $1, 'cus_' || $1,
 		          (SELECT id FROM plans WHERE tenant_id = $2 LIMIT 1), $3,
 		          $4, $5, false, $6, $7, $8, $4, $4)`,
 		r.id, s.tenantID, r.status, r.periodEnd.Add(-30*24*time.Hour), r.periodEnd,

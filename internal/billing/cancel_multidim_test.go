@@ -29,7 +29,7 @@ func TestBillFinalOnImmediateCancel_MultiDimMeterBilled(t *testing.T) {
 	cancelAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC) // mid-period
 
 	sub := domain.Subscription{
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "tokens",
+		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		Status:                    domain.SubscriptionCanceled,
 		PlanID:                    "pln_tok",
 		CurrentBillingPeriodStart: &periodStart,
@@ -119,7 +119,7 @@ func TestBillFinalOnImmediateCancel_SingleRuleMeterStillBilled(t *testing.T) {
 	cancelAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 
 	sub := domain.Subscription{
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
+		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		Status:                    domain.SubscriptionCanceled,
 		PlanID:                    "pln_api",
 		CurrentBillingPeriodStart: &periodStart,
@@ -175,7 +175,7 @@ func TestBillFinalOnImmediateCancel_HonorsDueOnReceipt(t *testing.T) {
 	cancelAt := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 
 	sub := domain.Subscription{
-		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1", Code: "api",
+		ID: "sub_1", TenantID: "t1", CustomerID: "cus_1",
 		Status:                    domain.SubscriptionCanceled,
 		PlanID:                    "pln_api",
 		CurrentBillingPeriodStart: &periodStart,

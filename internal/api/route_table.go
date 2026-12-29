@@ -301,13 +301,12 @@ var routeTable = map[routeKey]routeDecl{
 	// --- tenant-wide reads ------------------------------------------------
 	// The audit log's export needs what reading it does: the file is the
 	// same data.
-	{"GET", "/v1/exports/audit-log.csv"}:     needs(apikeyRead).withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type").withAudit(explicit("api.exportsHandler.exportAuditLog (auditExport, before the first byte)")),
-	{"GET", "/v1/exports/customers.csv"}:     needs(customerRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportCustomers (auditExport, before the first byte)")),
-	{"GET", "/v1/exports/invoices.csv"}:      needs(invoiceRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportInvoices (auditExport, before the first byte)")),
-	{"GET", "/v1/exports/subscriptions.csv"}: needs(subscriptionRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportSubscriptions (auditExport, before the first byte)")),
-	{"GET", "/v1/exports/usage-events.csv"}:  needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to").withAudit(explicit("api.exportsHandler.exportUsageEvents (auditExport, before the first byte)")),
-	{"GET", "/v1/analytics/overview"}:        needs(invoiceRead).withQuery("period"),
-	{"GET", "/v1/audit-log"}:                 needs(apikeyRead).withPaging().withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type"),
+	{"GET", "/v1/exports/audit-log.csv"}:    needs(apikeyRead).withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type").withAudit(explicit("api.exportsHandler.exportAuditLog (auditExport, before the first byte)")),
+	{"GET", "/v1/exports/customers.csv"}:    needs(customerRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportCustomers (auditExport, before the first byte)")),
+	{"GET", "/v1/exports/invoices.csv"}:     needs(invoiceRead).withQuery("from", "to").withAudit(explicit("api.exportsHandler.exportInvoices (auditExport, before the first byte)")),
+	{"GET", "/v1/exports/usage-events.csv"}: needs(usageRead).withQuery("customer_id", "dimensions", "from", "meter_id", "to").withAudit(explicit("api.exportsHandler.exportUsageEvents (auditExport, before the first byte)")),
+	{"GET", "/v1/analytics/overview"}:       needs(invoiceRead).withQuery("period"),
+	{"GET", "/v1/audit-log"}:                needs(apikeyRead).withPaging().withQuery("action", "actor_id", "date_from", "date_to", "resource_id", "resource_type"),
 
 	// --- pricing, settings and tooling -----------------------------------
 	// Meters, plans and prices.

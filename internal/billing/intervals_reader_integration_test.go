@@ -97,7 +97,7 @@ func (f *parityFixture) plan(t *testing.T, code string, centsPerCall int64) doma
 func (f *parityFixture) activeSub(t *testing.T, code string, at time.Time, planID string) domain.Subscription {
 	t.Helper()
 	sub, err := f.subs.Create(clock.WithEffectiveNow(f.ctx, at), f.tenantID, domain.Subscription{
-		Code: code, DisplayName: code, CustomerID: f.custID,
+		DisplayName: code, CustomerID: f.custID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &parityPS,
 		CurrentBillingPeriodStart: &parityPS,

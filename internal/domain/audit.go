@@ -52,8 +52,8 @@ const (
 	AuditActionRun = "run"
 	// AuditActionExport covers bulk data egress: the /v1/exports/*.csv
 	// streams that hand an operator a whole table in one request. They cover
-	// customers and their PII, every invoice, every subscription, a year of
-	// usage events, and the audit log itself.
+	// customers and their PII, every invoice, a year of usage events, and the
+	// audit log itself.
 	//
 	// It is the first action in this vocabulary that records a read. Every
 	// other value marks a state change. A tamper-evidence system that cannot
@@ -62,8 +62,8 @@ const (
 	// row is written before the first byte streams, and it fails closed
 	// (exportsHandler.auditExport, ADR-090 §7).
 	//
-	// resource_type is the exported resource (customer, invoice,
-	// subscription, usage_event or audit_log). resource_id is empty, because
-	// a bulk export has no single subject.
+	// resource_type is the exported resource (customer, invoice, usage_event
+	// or audit_log; subscription on rows of releases that had that export).
+	// resource_id is empty, because a bulk export has no single subject.
 	AuditActionExport = "export"
 )

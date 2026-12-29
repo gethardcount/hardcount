@@ -19,7 +19,6 @@ import (
 	"github.com/gethardcount/hardcount/internal/customer"
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/invoice"
-	"github.com/gethardcount/hardcount/internal/subscription"
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
@@ -46,7 +45,7 @@ import (
 // usage that did not happen. Under one MVCC snapshot, this cannot arise
 // (#475).
 //
-// Date filters: the four data exports accept ?from=<RFC3339>&to=<RFC3339>.
+// Date filters: the three data exports accept ?from=<RFC3339>&to=<RFC3339>.
 // usage_events requires both, because the table has no bound: without a
 // range, an export would walk the entire history.
 //
@@ -98,29 +97,26 @@ type auditStreamer interface {
 }
 
 type exportsHandler struct {
-	customers     *customer.PostgresStore
-	invoices      *invoice.PostgresStore
-	subscriptions *subscription.PostgresStore
-	usage         *usage.PostgresStore
-	audit         exportAuditor
-	auditLog      auditStreamer
+	customers *customer.PostgresStore
+	invoices  *invoice.PostgresStore
+	usage     *usage.PostgresStore
+	audit     exportAuditor
+	auditLog  auditStreamer
 }
 
 func newExportsHandler(
 	c *customer.PostgresStore,
 	i *invoice.PostgresStore,
-	s *subscription.PostgresStore,
 	u *usage.PostgresStore,
 	auditor exportAuditor,
 	auditLog auditStreamer,
 ) *exportsHandler {
 	return &exportsHandler{
-		customers:     c,
-		invoices:      i,
-		subscriptions: s,
-		usage:         u,
-		audit:         auditor,
-		auditLog:      auditLog,
+		customers: c,
+		invoices:  i,
+		usage:     u,
+		audit:     auditor,
+		auditLog:  auditLog,
 	}
 }
 
@@ -128,7 +124,6 @@ func (h *exportsHandler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/customers.csv", h.exportCustomers)
 	r.Get("/invoices.csv", h.exportInvoices)
-	r.Get("/subscriptions.csv", h.exportSubscriptions)
 	r.Get("/usage-events.csv", h.exportUsageEvents)
 	r.Get("/audit-log.csv", h.exportAuditLog)
 	return r
@@ -466,41 +461,6 @@ func (h *exportsHandler) exportInvoices(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// ---- Subscriptions ----
-
-func (h *exportsHandler) exportSubscriptions(w http.ResponseWriter, r *http.Request) {
-	from, to, err := parseDateRange(r)
-	if err != nil {
-		respond.FromError(w, r, err, "export")
-		return
-	}
-
-	h.streamCSV(w, r, csvExport{
-		name: "subscriptions", resourceType: "subscription", scope: exportScope(from, to),
-		columns: []string{
-			"id", "code", "display_name", "customer_id",
-			"status",
-			"started_at", "canceled_at",
-			"current_billing_period_start", "current_billing_period_end",
-			"plan_id",
-			"created_at",
-		},
-		rows: func(ctx context.Context, tenantID string, write func(cells ...string) error) error {
-			return h.subscriptions.StreamForExport(ctx, tenantID, from, to, func(sub domain.Subscription) error {
-				return write(
-					sub.ID, csvSafe(sub.Code), csvSafe(sub.DisplayName), sub.CustomerID,
-					string(sub.Status),
-					timePtrCSV(sub.StartedAt), timePtrCSV(sub.CanceledAt),
-					timePtrCSV(sub.CurrentBillingPeriodStart),
-					timePtrCSV(sub.CurrentBillingPeriodEnd),
-					sub.PlanID,
-					sub.CreatedAt.UTC().Format(time.RFC3339),
-				)
-			})
-		},
-	})
-}
-
 // ---- Usage events ----
 
 // usageExportSpanTooLong reports whether from..to is longer than
@@ -656,7 +616,7 @@ func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) 
 				}
 				// Run csvSafe on every column that is not an id Hardcount made or a
 				// closed vocabulary. resource_label carries customer display names
-				// and plan or subscription codes. actor_name is a customer's display
+				// and plan or subscription names. actor_name is a customer's display
 				// name on customer-actor rows. metadata is a free-form bag.
 				//
 				// request_id is neutralized too, on purpose. Hardcount makes it on

@@ -582,7 +582,6 @@ type InvoiceLineItem struct {
 	TaxabilityReason string `json:"tax_reason,omitempty"`
 	TotalAmountCents int64  `json:"total_amount_cents"`
 	Currency         string `json:"currency"`
-	PricingMode      string `json:"pricing_mode,omitempty"`
 	// PriceID is the plan price that billed a usage line, and DimensionMatch
 	// the events that price takes (ADR-130 §16). Empty on other lines.
 	PriceID        string            `json:"price_id,omitempty"`

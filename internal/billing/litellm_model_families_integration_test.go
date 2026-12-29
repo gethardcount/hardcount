@@ -89,7 +89,7 @@ func newPriceListTenantFor(t *testing.T, db *postgres.DB, name string, providers
 	periodStart := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
 	periodEnd := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	sub, err := subscription.NewPostgresStore(db).Create(ctx, tenantID, domain.Subscription{
-		Code: "sub-fam", DisplayName: "Families", CustomerID: cust.ID,
+		DisplayName: "Families", CustomerID: cust.ID,
 		PlanID:                    plan.ID,
 		Status:                    domain.SubscriptionActive,
 		StartedAt:                 &periodStart,

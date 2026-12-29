@@ -46,10 +46,10 @@ func TestDueScans_ExcludeAppliesBeforeLimit(t *testing.T) {
 		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, wallNow)
 		mustExec(`INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			livemode, created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_de', 'active', $3, $4, false, $3, $3)`,
+		) VALUES ($1, $2, $1, 'cus_' || $1, 'pln_de', 'active', $3, $4, false, $3, $3)`,
 			id, tenantID, periodEnd.Add(-30*24*time.Hour), periodEnd)
 	}
 	// Wall subs, oldest first. Ages far past any other test's seed, so these

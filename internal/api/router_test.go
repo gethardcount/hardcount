@@ -144,7 +144,7 @@ func TestRouter_ChainsRunInOrderAndEachRouteIsInOneGroup(t *testing.T) {
 		},
 		exports: {
 			"GET /v1/exports/audit-log.csv", "GET /v1/exports/customers.csv", "GET /v1/exports/invoices.csv",
-			"GET /v1/exports/subscriptions.csv", "GET /v1/exports/usage-events.csv",
+			"GET /v1/exports/usage-events.csv",
 		},
 	}
 	steps := []chainStep{csrfMW, authMW, permissionMW, limiterMW, queryMW, idempotencyMW, timeoutMW, requestTimeMW}

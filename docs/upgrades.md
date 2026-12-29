@@ -103,6 +103,45 @@ Then go on one of two ways:
 
 ## Upgrade to the next release
 
+This release has one migration, 00329, which refuses nothing. There is no
+setting to change and nothing to add in Stripe. v0.16.1 does not run on the
+upgraded database, which has lost columns it reads. To go back, restore the
+backup ([Going back](#going-back)).
+
+### Migration 00329: a subscription's code and a line's pricing mode are removed
+
+Since v0.13.0 both said nothing: a new subscription's `code` repeated its `id`,
+and a new usage line's `pricing_mode` was always `per_unit`. No bill changes.
+
+- **`code` is gone from a subscription,** in the API and in the
+  `subscription.created` and `subscription.canceled` webhook events. Read `id`
+  instead. `?search=` on `GET /v1/subscriptions` still finds a subscription by
+  its id.
+- **`pricing_mode` is gone from an invoice line and from a preview line.** Every
+  usage line bills its quantity times its unit price.
+- **The audit log shows a plan's name where it showed a subscription's id,** for
+  example "Started a customer's plan: Acme Pro". An entry written before the
+  upgrade keeps the id or code it was saved with.
+
+**Before you upgrade, save any code you still use.** v0.12.0 and earlier let you
+set one. The migration deletes them. As the database owner, on the release you
+run now:
+
+```sql
+SET app.bypass_rls = 'on';
+SELECT id, tenant_id, livemode, code FROM subscriptions WHERE code <> id;
+```
+
+**You see:** one row for each subscription with a code of its own, or
+`(0 rows)`. Lines from those releases can also say `graduated` or `package` in
+`pricing_mode`. Their amounts stay; the word goes.
+
+### The subscriptions CSV is removed
+
+`GET /v1/exports/subscriptions.csv` answers `404`. No page of the dashboard used
+it. Read `GET /v1/subscriptions` instead, which gives the same fields a page at a
+time.
+
 ### The cost dashboard's answer loses two fields
 
 `GET /v1/public/cost-dashboard/{token}` no longer returns `projected_total_cents`

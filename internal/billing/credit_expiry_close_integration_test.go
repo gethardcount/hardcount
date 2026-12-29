@@ -113,7 +113,7 @@ func (x *expiryEnv) subFor(t *testing.T, custID, code string, plan domain.Plan) 
 	t.Helper()
 	start := x.periodStart
 	sub, err := x.subs.Create(x.ctx, x.tenantID, domain.Subscription{
-		Code: code, DisplayName: code, CustomerID: custID, Status: domain.SubscriptionActive,
+		DisplayName: code, CustomerID: custID, Status: domain.SubscriptionActive,
 		PlanID:                    plan.ID,
 		StartedAt:                 &start,
 		CurrentBillingPeriodStart: &start, CurrentBillingPeriodEnd: bivPE(start),

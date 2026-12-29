@@ -19,8 +19,19 @@ original text.
 
 ## [Unreleased]
 
+**Before upgrading:**
+
+- **One migration, 00329,** which refuses nothing. Going back to v0.16.1 then needs the backup ([upgrade notes](docs/upgrades.md#upgrade-to-the-next-release)).
+- **If your code reads a subscription's `code`,** in the API or in a `subscription.*` webhook event, read `id` instead.
+- **If your app shows the cost dashboard,** read `totals` in place of `projected_total_cents`.
+
+### Removed
+
+- **Breaking for API callers: a subscription's `code`, a line's `pricing_mode` and `GET /v1/exports/subscriptions.csv`.** Since v0.13.0 the code repeated the id and the mode was always `per_unit`, and nothing in the dashboard used the file ([upgrade notes](docs/upgrades.md#migration-00329-a-subscriptions-code-and-a-lines-pricing-mode-are-removed)).
+
 ### Changed
 
+- **The audit log, and the refusal of a billing currency, name a customer's plan** ("Started a customer's plan: Acme Pro"). They showed the subscription's id.
 - **Breaking for apps that show the cost dashboard: `projected_total_cents` and `tenant_id` are gone** from `GET /v1/public/cost-dashboard/{token}`. Read `totals`, which has one amount for each currency ([upgrade notes](docs/upgrades.md#the-cost-dashboards-answer-loses-two-fields)).
 - **The customer page calls the usage priced so far "Total so far".** It said "Projected total", but it never was a forecast.
 

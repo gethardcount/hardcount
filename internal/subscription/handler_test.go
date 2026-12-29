@@ -2,7 +2,6 @@ package subscription
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -33,7 +32,6 @@ func seedSub(t *testing.T, store *memStore, tenantID, custID, initialPlan string
 func seedSubAt(t *testing.T, store *memStore, tenantID, custID, initialPlan string, periodStart, periodEnd time.Time) string {
 	t.Helper()
 	sub, err := store.create(context.Background(), tenantID, domain.Subscription{
-		Code:        fmt.Sprintf("sub-%d", len(store.subs)+1),
 		DisplayName: "Test Sub", CustomerID: custID,
 		Status:                    domain.SubscriptionActive,
 		CurrentBillingPeriodStart: &periodStart,

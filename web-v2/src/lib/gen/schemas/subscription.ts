@@ -28,11 +28,6 @@ export interface Subscription {
   id: string;
   /** The account the subscription belongs to. */
   tenant_id?: string;
-  /**
-     * Your code for the subscription: letters, digits, hyphens and
-     * underscores. Unique in your account and mode (live or test).
-     */
-  code: string;
   /** The subscription's name, as shown in the dashboard. */
   display_name: string;
   /** The customer the subscription bills (`hc_cus_…`). */

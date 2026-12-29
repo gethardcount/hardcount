@@ -4,7 +4,7 @@ import { api, apiListAll, uniq } from './api'
 export interface Customer { id: string; display_name: string; external_id: string; email: string }
 export interface Plan { id: string; name: string; code: string }
 export interface Meter { id: string; name: string; event_name: string }
-export interface Subscription { id: string; display_name: string; code: string; status: string }
+export interface Subscription { id: string; display_name: string; status: string }
 export interface Invoice {
   id: string
   invoice_number: string

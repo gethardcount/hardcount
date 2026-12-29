@@ -138,11 +138,11 @@ func TestBillingGauges_DueAndFailingPartition(t *testing.T) {
 		mustExec(`INSERT INTO customers (id, tenant_id, external_id, display_name, email, created_at, updated_at)
 			VALUES ('cus_' || $1, $2, $1, $1, '', $3, $3)`, id, tenantID, now)
 		mustExec(`INSERT INTO subscriptions (
-			id, tenant_id, code, display_name, customer_id, plan_id, status,
+			id, tenant_id, display_name, customer_id, plan_id, status,
 			current_billing_period_start, current_billing_period_end,
 			livemode, billing_failed_for,
 			created_at, updated_at
-		) VALUES ($1, $2, $1, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, false, $6, $4, $4)`,
+		) VALUES ($1, $2, $1, 'cus_' || $1, 'pln_bfgauge', $3, $4, $5, false, $6, $4, $4)`,
 			id, tenantID, status, periodEnd.Add(-30*24*time.Hour), periodEnd,
 			postgres.NullableTime(failedFor))
 	}
