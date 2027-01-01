@@ -14,28 +14,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
-// DispatcherConfig controls the outbox dispatcher loop.
+// DispatcherConfig sets how the Dispatcher runs.
 type DispatcherConfig struct {
-	// Interval is the poll cadence between ProcessBatch calls. Default 5s if zero.
-	// A little slower than webhooks (2s) because SMTP latency + provider rate
-	// limits make sub-second reactions pointless for email.
+	// Interval is the wait between two batches, 5 s if zero. Sending an email
+	// takes long enough that a shorter wait would gain nothing.
 	Interval time.Duration
-	// BatchSize bounds how many rows are claimed per tick. Default 5 if
-	// zero — sized with the P5 lease arithmetic (see outbox.go
-	// PerRowBudget/ClaimLease): every claimed row must fit inside
-	// BatchTimeout, and the claim lease must exceed BatchTimeout.
+	// BatchSize is the most emails claimed at once, 5 if zero.
 	BatchSize int
-	// BatchTimeout bounds how long a single tick may run. Defaults to
-	// BatchSize×PerRowBudget. Row locks are NOT held for the batch —
-	// the claim tx commits immediately; the lease owns exclusion.
+	// BatchTimeout limits one batch, BatchSize times PerRowBudget if zero. It
+	// must be long enough for every row, and shorter than
+	// ClaimLease(BatchSize).
 	BatchTimeout time.Duration
 }
 
-// EmailDeliverer is the SMTP-sending narrow interface the dispatcher calls.
-// Satisfied by *email.Sender. Defined here so tests can inject fakes without
-// touching the production Sender. ctx carries the row's livemode (set by
-// Dispatcher.handle from the email_outbox row) so brand lookups inside
-// the Sender resolve against the correct tenant_settings row.
+// EmailDeliverer sends an email. *Sender implements it. ctx must carry the
+// email's mode, because the seller's name and logo are read for that mode.
 type EmailDeliverer interface {
 	SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error
 	SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error
@@ -46,10 +39,8 @@ type EmailDeliverer interface {
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 }
 
-// Dispatcher drains the email_outbox by deserialising each row's payload and
-// invoking the matching Send* method on the wrapped EmailDeliverer (the real
-// SMTP Sender in production). Handler semantics: a row is marked 'dispatched'
-// once the Send* call returns nil.
+// Dispatcher sends the emails that wait in email_outbox. Each is marked
+// dispatched once its Send method returns no error.
 type Dispatcher struct {
 	settled InvoiceSettledChecker
 	outbox  *OutboxStore
@@ -58,20 +49,17 @@ type Dispatcher struct {
 	gate    leader.Gate
 }
 
-// NewDispatcher constructs the outbox drainer. gate is the leader gate
-// (ADR-114) — a required constructor parameter so a dispatcher cannot be
-// wired ungated; tests pass leader.AlwaysLead{}.
+// NewDispatcher returns a dispatcher. gate lets it run only on the leader
+// (ADR-114). It is a required argument, so that it cannot be forgotten; tests
+// pass leader.AlwaysLead{}.
 func NewDispatcher(outbox *OutboxStore, sender EmailDeliverer, cfg DispatcherConfig, gate leader.Gate) *Dispatcher {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 5 * time.Second
 	}
 	if cfg.BatchSize <= 0 {
-		// 5 rows/tick: with PerRowBudget=60s the invariant chain
-		// BatchSize×PerRowBudget ≤ BatchTimeout < ClaimLease holds as
-		// 300s ≤ 300s < 360s (P5 panel lease arithmetic). Throughput is
-		// about 20-30/min on one replica, not 5 per 5s: a tick is due one
-		// interval after the last one ENDED, so a 5s poll leads every
-		// second poll, or every third when the sends take over 5s.
+		// 5 rows at 60 s each fit in BatchTimeout (300 s), which is shorter
+		// than the lease (360 s). One process then sends 20 to 30 emails a
+		// minute, not 60: the wait starts when the last batch ends.
 		cfg.BatchSize = 5
 	}
 	if cfg.BatchTimeout <= 0 {
@@ -80,12 +68,10 @@ func NewDispatcher(outbox *OutboxStore, sender EmailDeliverer, cfg DispatcherCon
 	return &Dispatcher{outbox: outbox, sender: sender, cfg: cfg, gate: gate}
 }
 
-// Config exposes the resolved (defaulted) dispatcher configuration —
-// the lease-invariant test asserts the constants relation against it.
+// Config returns the configuration with its defaults filled in.
 func (d *Dispatcher) Config() DispatcherConfig { return d.cfg }
 
-// Start runs the dispatcher loop until ctx is cancelled. Intended to be
-// launched as a goroutine from cmd/hardcount during boot.
+// Start runs the dispatcher until ctx ends.
 func (d *Dispatcher) Start(ctx context.Context) {
 	slog.InfoContext(ctx, "email outbox dispatcher started",
 		"interval", d.cfg.Interval.String(),
@@ -94,9 +80,8 @@ func (d *Dispatcher) Start(ctx context.Context) {
 	scheduler.Run(ctx, leader.RoleEmailOutbox, d.cfg.Interval, d.gate, d.tick)
 }
 
-// tick drains one batch. Errors are logged and swallowed — the next tick will
-// retry. The per-tick timeout bounds a tick so leased rows are re-claimable
-// on schedule (no row locks are held across a batch post-ADR-072).
+// tick works through one batch. An error is logged, and the next tick tries
+// again.
 func (d *Dispatcher) tick(ctx context.Context) {
 	batchCtx, cancel := context.WithTimeout(ctx, d.cfg.BatchTimeout)
 	defer cancel()
@@ -111,21 +96,19 @@ func (d *Dispatcher) tick(ctx context.Context) {
 	}
 }
 
-// InvoiceSettledChecker tells the dispatcher whether a queued email's invoice
-// is paid, voided, uncollectible or gone. Satisfied
-// by the invoice store through a composition-root adapter — the email
-// package never imports a peer domain. Optional: nil skips the gate.
+// InvoiceSettledChecker tells whether the invoice of a waiting email is paid,
+// voided, uncollectible or gone. Without one, no email is skipped.
 type InvoiceSettledChecker interface {
-	// InvoiceTerminalState returns "" while the invoice is still live,
-	// else "paid" / "voided" / "uncollectible" / "gone". Which of them makes
-	// an email obsolete depends on its type (obsoleteStates).
+	// InvoiceTerminalState returns "paid", "voided", "uncollectible", "gone",
+	// or "" for an invoice in any other state. obsoleteStates says which of
+	// them make an email pointless.
 	InvoiceTerminalState(ctx context.Context, tenantID, invoiceNumber string) (string, error)
-	// InvoiceTerminalStateByID is InvoiceTerminalState by the invoice's id,
-	// for a row naming an invoice with no number (a top-up's offer).
+	// InvoiceTerminalStateByID is the same by the invoice's ID, for a top-up,
+	// which has no number until it is paid.
 	InvoiceTerminalStateByID(ctx context.Context, tenantID, invoiceID string) (string, error)
 }
 
-// SetSettledChecker wires the staleness gate (see handle).
+// SetSettledChecker sets the check that lets handle skip an email.
 func (d *Dispatcher) SetSettledChecker(c InvoiceSettledChecker) { d.settled = c }
 
 // obsoleteStates lists, for each email type, the invoice states in which a
@@ -133,34 +116,28 @@ func (d *Dispatcher) SetSettledChecker(c InvoiceSettledChecker) { d.settled = c 
 // always sent.
 var obsoleteStates = map[string][]string{
 	TypePaymentFailed: SkipReasons(),
-	// A top-up's offer asks the customer to buy credit: once the top-up is
-	// paid or withdrawn, the link sells nothing.
+	// Once a top-up is paid or withdrawn, its link sells nothing.
 	TypeTopupOffer: SkipReasons(),
-	// The invoice email asks for money that a voided invoice no longer owes. A
-	// paid or uncollectible invoice's PDF is still the customer's record.
+	// A voided invoice is no longer owed. After any other end, the PDF is
+	// still the customer's record.
 	TypeInvoice: {SkipReasonVoided},
 }
 
-// handle is the per-row handler. It demarshals the payload based on
-// email_type and dispatches to the matching Send* method. Returning nil
-// marks the row 'dispatched'; returning an error schedules a retry (or DLQ
-// after MaxOutboxAttempts); returning ErrEmailObsolete marks it 'skipped'
-// (an *ObsoleteError also records which state the invoice reached);
-// returning ErrUnknownEmailType (a type this binary has no case for)
-// schedules a retry so a newer replica can claim the row.
+// handle sends one email. Its error decides what happens to the row: with
+// ErrEmailObsolete it is skipped, after a permanent error
+// (IsPermanentSendError) it is given up, and after any other it is tried
+// again, until MaxOutboxAttempts.
 func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 	msg, err := decodeMessage(row.EmailType, row.Payload)
 	if err != nil {
-		// Non-retryable — identical failure on every attempt. The
-		// ErrPayloadDecode sentinel makes ProcessBatch DLQ it NOW
-		// instead of riding 15 no-op cycles over ~72h (P5 panel).
+		// It would fail the same way each time, so ErrPayloadDecode gives the
+		// row up now.
 		return fmt.Errorf("%w: %v", ErrPayloadDecode, err)
 	}
 
-	// Skip an email that its invoice's state has made obsolete while the row
-	// waited, such as "update your payment method" after the customer paid.
-	// If the state cannot be read, the email is sent: a database error must
-	// not lose a customer's mail.
+	// Skip an email that has become pointless while it waited, such as "update
+	// your payment method" after the customer paid. If the state cannot be
+	// read, send it: a database error must not lose an email.
 	if skipIn := obsoleteStates[row.EmailType]; d.settled != nil && len(skipIn) > 0 && (msg.InvoiceNumber != "" || msg.InvoiceID != "") {
 		livemodeCtx := postgres.WithLivemode(ctx, row.Livemode)
 		invoice := msg.InvoiceNumber
@@ -181,11 +158,9 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		}
 	}
 
-	// Pin the row's livemode on the per-call ctx so the Sender's
-	// settings.Get for branding hits the right tenant_settings row
-	// (TxTenant under the hood). Without this, dispatcher-driven
-	// sends would default to live regardless of which mode the
-	// email was enqueued under.
+	// The dispatcher has no mode of its own, so use the row's. Without one,
+	// the email would go out with no seller name or logo, and an invoice email
+	// with a pay link would fail.
 	ctx = postgres.WithLivemode(ctx, row.Livemode)
 
 	switch row.EmailType {
@@ -199,8 +174,9 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		return d.sender.SendPaymentReceipt(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.AmountCents, msg.Currency, msg.PublicToken, msg.topupCredit())
 	case TypePaymentFailed:
-		// Only reason: a row the previous release queued holds its reason in
-		// failure_reason, unfiltered (outboxMessage.Reason).
+		// Use only msg.Reason. An email that an older version queued has a
+		// failure_reason instead, which may hold Hardcount's own words
+		// (outboxMessage.Reason).
 		return d.sender.SendPaymentFailed(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName, msg.InvoiceNumber,
 			msg.Reason, msg.PublicToken, msg.DeclineAsk)
 	case TypePaymentSetupLink:
@@ -212,24 +188,20 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 		return d.sender.SendCreditNote(ctx, row.TenantID, msg.To, msg.Cc, msg.CustomerName,
 			msg.CreditNoteNumber, msg.InvoiceNumber, msg.AmountCents, msg.RevokedCreditCents, msg.ReturnedByBank, msg.Currency, msg.PDF)
 	default:
-		// Retryable, not permanent: see ErrUnknownEmailType.
+		// Try again later (ErrUnknownEmailType).
 		slog.WarnContext(ctx, "email outbox: unknown email_type in this binary — retrying so a newer replica can claim it (rolling-deploy skew?)",
 			"outbox_id", row.ID, "tenant_id", row.TenantID, "email_type", row.EmailType, "attempts", row.Attempts)
 		return fmt.Errorf("%w — no dispatcher case in this binary", ErrUnknownEmailType)
 	}
 }
 
-// decodeMessage turns the jsonb payload into a strongly-typed message. The
-// schema is intentionally a single union struct (rather than per-type
-// structs) because the outbox is a log and we care more about simple
-// read-back than strict schema segmentation.
+// decodeMessage reads a row's payload. All email types share one struct.
 func decodeMessage(emailType string, payload map[string]any) (outboxMessage, error) {
 	var msg outboxMessage
 	if payload == nil {
 		return msg, fmt.Errorf("empty payload")
 	}
-	// Re-marshal and unmarshal so field parsing uses json tags and numeric
-	// normalisation (jsonb comes back as map[string]any with float64 numbers).
+	// Go through JSON, so that the json tags and number types apply.
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return msg, err

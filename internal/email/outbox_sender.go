@@ -10,109 +10,85 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Email type tags written into email_outbox.email_type. Kept stable because
-// they live in row data; adding new types is append-only.
-//
-// payment_failed: a Stripe charge attempt failed (decline, insufficient
-// funds, etc.).
+// The values of email_outbox.email_type. Rows keep them, so never rename one.
 const (
 	TypeInvoice        = "invoice"
 	TypePaymentReceipt = "payment_receipt"
 	TypePaymentFailed  = "payment_failed"
-	// TypePaymentSetupLink is the operator-initiated "add a payment
-	// method" email (operator clicks Send setup email on a customer
-	// page).
+	// TypePaymentSetupLink asks a customer to add a payment method. An
+	// operator sends it from the customer page.
 	TypePaymentSetupLink = "payment_setup_link"
 	TypePasswordReset    = "password_reset"
-	// TypeCreditNote is the operator-initiated credit-note document
-	// email (ADR-082 rider). No CHECK constraint exists on
-	// email_outbox.email_type, so appending a type needs no migration.
+	// TypeCreditNote sends a credit note's PDF.
 	TypeCreditNote = "credit_note"
 	// TypeTopupOffer is the link to buy prepaid credit on an unpaid top-up.
 	// Its payload names the top-up by invoice_id, because a top-up has no
-	// number until it is paid: the staleness gate and the invoice's and
-	// customer's email lists find it by that id.
+	// number until it is paid.
 	TypeTopupOffer = "topup_offer"
 )
 
-// outboxMessage is the union payload persisted to email_outbox.payload. Each
-// email_type populates the subset of fields it needs; unused fields stay zero.
-// Keeping it a single struct (not a tagged union of N structs) avoids per-type
-// serialisation ceremony — the dispatcher reads the type tag and knows which
-// fields are meaningful.
+// outboxMessage is the payload of an email_outbox row. Each email type fills
+// the fields it needs.
 type outboxMessage struct {
 	To string `json:"to"`
-	// Cc carries the additional billing recipients (ADR-082) for the
-	// CC-eligible types. Old rows without the key decode to nil —
-	// primary-only delivery, degraded-but-correct during binary skew.
+	// Cc is the customer's other billing addresses. Only emails about an
+	// invoice or a credit note have any.
 	Cc            []string `json:"cc,omitempty"`
 	CustomerName  string   `json:"customer_name,omitempty"`
 	InvoiceNumber string   `json:"invoice_number,omitempty"`
-	// InvoiceID names the invoice of a row that has no number: a top-up's
-	// offer, which the staleness gate drops once the top-up is paid or
-	// withdrawn.
+	// InvoiceID is set instead of InvoiceNumber for a top-up offer.
 	InvoiceID string `json:"invoice_id,omitempty"`
-	// CreditNoteNumber names the CN document on TypeCreditNote rows
-	// (InvoiceNumber then carries the APPLIED invoice for the body copy).
+	// CreditNoteNumber is set for TypeCreditNote. InvoiceNumber is then the
+	// invoice that the note is for.
 	CreditNoteNumber string `json:"credit_note_number,omitempty"`
-	// RevokedCreditCents is the credit a TypeCreditNote row's note
-	// revoked (a top-up's refund). A row without it credited its amount.
+	// RevokedCreditCents is the credit that a refund of a top-up took back.
+	// Zero for any other credit note.
 	RevokedCreditCents int64 `json:"revoked_credit_cents,omitempty"`
-	// ReturnedByBank marks a TypeCreditNote row whose note records a dispute
-	// the customer's bank won: its amount is what the bank returned.
+	// ReturnedByBank is true for the credit note of a dispute that the
+	// customer's bank won. AmountCents is then what the bank returned.
 	ReturnedByBank bool   `json:"returned_by_bank,omitempty"`
 	AmountCents    int64  `json:"amount_cents,omitempty"`
 	Currency       string `json:"currency,omitempty"`
-	// CreditCents and CreditValidDays are the credit a top-up sells, on its
-	// offer and its receipt (domain.TopupCredit). A receipt row without
-	// credit_cents is an ordinary invoice's receipt.
+	// CreditCents and CreditValidDays are the credit that a top-up sells, for
+	// its offer and its receipt (domain.TopupCredit). A receipt without them
+	// is for an ordinary invoice.
 	CreditCents     int64 `json:"credit_cents,omitempty"`
 	CreditValidDays *int  `json:"credit_valid_days,omitempty"`
-	// TaxCents and TaxName are the tax in a top-up offer's AmountCents. An
-	// offer queued before top-ups carried tax has neither.
+	// TaxCents and TaxName are the tax within a top-up offer's AmountCents.
 	TaxCents int64  `json:"tax_cents,omitempty"`
 	TaxName  string `json:"tax_name,omitempty"`
-	// Reason is the payment_failed email's reason line: Stripe's message
-	// for a card error, or the different-card message
-	// (payment.customerFailureReason). The previous release's settle
-	// transaction wrote it as failure_reason instead, unfiltered (it could
-	// be Hardcount's own "reconciled: requires_payment_method"); the dispatcher
-	// never read that for payment_failed, and still doesn't.
+	// Reason is why a payment failed, in words for the customer
+	// (payment.customerFailureReason). Rows from an older version have
+	// failure_reason instead. It is not read, because it may hold Hardcount's
+	// own words, such as "reconciled: requires_payment_method".
 	Reason string `json:"reason,omitempty"`
-	// DeclineAsk selects the copy of a payment-failed email: "new_card" for a
-	// card the bank refused for good (#966), "confirm" for a payment the bank
-	// wants the customer to confirm
-	// (authentication_required). Empty is the ordinary copy.
+	// DeclineAsk chooses the text of a payment-failed email: "new_card" when
+	// the bank refused the card for good, "confirm" when the bank wants the
+	// customer to confirm the payment. Empty is the ordinary text.
 	DeclineAsk domain.DeclineAsk `json:"decline_ask,omitempty"`
-	// SetupURL + OperatorNote carry the operator-initiated
-	// "add a payment method" email payload (TypePaymentSetupLink).
-	// SetupURL is the Stripe Checkout setup-session URL; OperatorNote
-	// is the optional free-form prefix the operator typed in the
-	// dialog (empty → template falls back to generic copy).
+	// SetupURL is the Stripe Checkout page where the customer adds a payment
+	// method, for TypePaymentSetupLink. OperatorNote is what the operator
+	// wrote to go with it, or empty.
 	SetupURL         string `json:"setup_url,omitempty"`
 	OperatorNote     string `json:"operator_note,omitempty"`
 	PasswordResetURL string `json:"password_reset_url,omitempty"`
-	// PublicToken is the Stripe-equivalent hosted_invoice_url credential
-	// (T0-17). Carried on invoice-related email types so the dispatcher
-	// can build the hosted-invoice CTA URL for the rendered HTML body.
-	// InvoiceWrittenOff marks an uncollectible invoice. A written-off
-	// invoice is never collected by a machine and its hosted page has no
-	// Pay button (ADR-110), so the setup-link email asks the customer to
-	// contact the seller rather than promising "we'll collect it
-	// automatically", and the invoice email offers "View invoice", not
-	// "View & pay".
+	// InvoiceWrittenOff is true for an uncollectible invoice. Nothing charges
+	// it and its hosted page has no Pay button (ADR-110), so the invoice email
+	// offers "View invoice", not "View & pay".
 	InvoiceWrittenOff bool `json:"invoice_written_off,omitempty"`
-	// InvoicePaidFromCredit marks a usage invoice, paid from the customer's
-	// prepaid credit only (domain.Invoice.PaidFromCreditOnly). Its hosted
-	// page has no Pay button, so the invoice email offers "View invoice" and
-	// says the next credit purchase pays it.
-	InvoicePaidFromCredit bool   `json:"invoice_paid_from_credit,omitempty"`
-	PublicToken           string `json:"public_token,omitempty"`
-	PDF                   []byte `json:"pdf,omitempty"`
+	// InvoicePaidFromCredit is true for a usage invoice, which only prepaid
+	// credit can pay (domain.Invoice.PaidFromCreditOnly). Its hosted page has
+	// no Pay button either, so the email says that the next credit purchase
+	// pays it.
+	InvoicePaidFromCredit bool `json:"invoice_paid_from_credit,omitempty"`
+	// PublicToken gives access to the hosted invoice page. The email's link is
+	// made from it.
+	PublicToken string `json:"public_token,omitempty"`
+	PDF         []byte `json:"pdf,omitempty"`
 }
 
-// topupCredit is the credit a receipt names: nil unless the row is a
-// top-up's receipt.
+// topupCredit returns the credit that a top-up's receipt names, or nil for
+// another receipt.
 func (m outboxMessage) topupCredit() *domain.TopupCredit {
 	if m.CreditCents == 0 {
 		return nil
@@ -120,16 +96,13 @@ func (m outboxMessage) topupCredit() *domain.TopupCredit {
 	return &domain.TopupCredit{CreditCents: m.CreditCents, ValidDays: m.CreditValidDays}
 }
 
-// scrubbedPayloadKeys are the outboxMessage keys removed from a row's
-// payload once the row will not be sent again (status dispatched or
-// skipped). Each one is a credential or a document copy that only the
-// send itself needs: a link whose token grants access (setup, password
-// reset), the hosted-invoice token, and the rendered PDF. Sent rows are kept as the delivery record, so without
-// this these values would stay readable in the database for as long as
-// the row exists. Every other key stays; the invoice timeline and the
-// Sent-emails panel read to, invoice_number and trigger from sent rows.
+// scrubbedPayloadKeys are removed from a row's payload once the email is sent
+// or skipped: links and tokens that give access, and the PDF. Sent rows are
+// kept as a record, so these would otherwise stay readable in the database.
+// The other keys stay, because the invoice timeline and the list of sent
+// emails show them.
 //
-// A new outboxMessage field must be added here or to the kept list in
+// Add a new outboxMessage field here or to the list in
 // TestOutboxMessage_EveryPayloadKeyIsClassified.
 var scrubbedPayloadKeys = []string{
 	"setup_url",
@@ -138,20 +111,13 @@ var scrubbedPayloadKeys = []string{
 	"pdf",
 }
 
-// scrubbedPayloadSQL is the payload expression the terminal marks assign:
-// jsonb minus a text[] of keys. The keys are the constants above, never
-// input, so building the literal is safe.
+// scrubbedPayloadSQL is the payload without those keys, as SQL. It is built
+// only from the constants above, so it cannot carry input.
 var scrubbedPayloadSQL = `payload - '{` + strings.Join(scrubbedPayloadKeys, ",") + `}'::text[]`
 
-// OutboxSender satisfies the domain email interfaces (invoice.EmailSender,
-// payment.EmailReceipt, payment.EmailPaymentFailed) by
-// enqueueing a row into email_outbox instead of calling SMTP directly. The
-// dispatcher drains the queue asynchronously.
-//
-// It requires a tenantID on every call because the outbox is tenant-scoped
-// via RLS (and operators need per-tenant visibility on failures). Callers
-// already know the tenant at every site — they just weren't passing it
-// through.
+// OutboxSender queues an email in email_outbox instead of sending it, and the
+// Dispatcher sends it later. It implements invoice.EmailSender,
+// payment.EmailReceipt and payment.EmailPaymentFailed.
 type OutboxSender struct {
 	store *OutboxStore
 }
@@ -160,22 +126,15 @@ func NewOutboxSender(store *OutboxStore) *OutboxSender {
 	return &OutboxSender{store: store}
 }
 
-// preparePayload runs the shared half of every enqueue — the tenant guard
-// and the tag-driven payload derivation — so the post-commit path
-// (enqueue) and the in-tx path (enqueueTx) cannot drift apart.
+// preparePayload checks the tenant and turns msg into the row's payload, for
+// enqueue and enqueueTx.
 func preparePayload(tenantID, emailType string, msg outboxMessage) (map[string]any, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("email outbox sender: tenant_id required for %s", emailType)
 	}
-	// Marshal-then-unmarshal-to-map: drives the wire payload off the
-	// outboxMessage struct's `json:` tags so adding a new field to the
-	// struct can't silently drop on the way out. Pre-2026-05-29 this
-	// was a hand-written map[string]any of 18 keys — when SetupURL +
-	// OperatorNote were added to the struct, nobody updated the map,
-	// and the operator-initiated "Send setup email" path silently
-	// dropped the Stripe Checkout URL → customers received an email
-	// promising "use the secure link below" with no link.
-	// feedback_no_silent_fallbacks + feedback_audit_overlapping_flows.
+	// Go through JSON, so that a new field of outboxMessage is always in the
+	// payload. A list of keys written by hand could miss one, and the customer
+	// would get an email without its link.
 	payloadBytes, err := json.Marshal(msg)
 	if err != nil {
 		return nil, fmt.Errorf("marshal outbox payload: %w", err)
@@ -187,12 +146,8 @@ func preparePayload(tenantID, emailType string, msg outboxMessage) (map[string]a
 	return payload, nil
 }
 
-// enqueue writes the row in its own transaction. ctx must carry livemode
-// (set by the caller's auth middleware or, for system-initiated emails
-// fired from background workers, derived from the originating row):
-// EnqueueStandalone opens TxTenant, and the email_outbox BEFORE INSERT
-// trigger stamps the session's mode on the row, so the dispatcher routes
-// a test-mode email as test mode.
+// enqueue queues an email in a transaction of its own. ctx must carry the
+// mode, which the database writes on the row.
 func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, msg outboxMessage) error {
 	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
@@ -202,11 +157,9 @@ func (s *OutboxSender) enqueue(ctx context.Context, tenantID, emailType string, 
 	return err
 }
 
-// enqueueTx is enqueue on the caller's transaction (ADR-040 amendment): the
-// email rides the state-change tx, so a process death or failover between
-// "state committed" and "email row committed" cannot lose the email with the
-// state standing. The caller wraps this in a SAVEPOINT, because an email
-// failure must never veto the money write.
+// enqueueTx queues an email in the caller's transaction, so a crash cannot
+// keep the change and lose its email (ADR-040). The caller must use a
+// savepoint, because a failed email must not undo a payment.
 func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emailType string, msg outboxMessage) error {
 	payload, err := preparePayload(tenantID, emailType, msg)
 	if err != nil {
@@ -216,26 +169,24 @@ func (s *OutboxSender) enqueueTx(ctx context.Context, tx *sql.Tx, tenantID, emai
 	return err
 }
 
-// SendInvoice enqueues an invoice email. Satisfies invoice.EmailSender.
+// SendInvoice implements invoice.EmailSender.
 func (s *OutboxSender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	return s.enqueue(ctx, tenantID, TypeInvoice, outboxMessage{
-		To:            to,
-		Cc:            cc,
-		CustomerName:  customerName,
-		InvoiceNumber: invoiceNumber,
-		AmountCents:   totalCents,
-		Currency:      currency,
-		PublicToken:   publicToken,
-		PDF:           pdfBytes,
-		// Rows an older binary queued decode to false: the ordinary copy.
+		To:                    to,
+		Cc:                    cc,
+		CustomerName:          customerName,
+		InvoiceNumber:         invoiceNumber,
+		AmountCents:           totalCents,
+		Currency:              currency,
+		PublicToken:           publicToken,
+		PDF:                   pdfBytes,
 		InvoiceWrittenOff:     writtenOff,
 		InvoicePaidFromCredit: paidFromCredit,
 	})
 }
 
-// SendTopupOffer enqueues the link to buy prepaid credit on an unpaid top-up.
-// It carries no PDF: a top-up has no document until it is paid. Satisfies
-// invoice.EmailSender.
+// SendTopupOffer implements invoice.EmailSender. It has no PDF, because a
+// top-up has no document until it is paid.
 func (s *OutboxSender) SendTopupOffer(ctx context.Context, tenantID, invoiceID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error {
 	return s.enqueue(ctx, tenantID, TypeTopupOffer, outboxMessage{
 		InvoiceID:       invoiceID,
@@ -252,10 +203,8 @@ func (s *OutboxSender) SendTopupOffer(ctx context.Context, tenantID, invoiceID, 
 	})
 }
 
-// SendPaymentReceiptTx enqueues a receipt email on the caller's transaction,
-// so the paid-flip and its receipt commit together (ADR-040 amendment).
-// credit is set only for a top-up, whose receipt says what credit was added.
-// Satisfies payment.EmailReceipt.
+// SendPaymentReceiptTx implements payment.EmailReceipt. credit is set only for
+// a top-up, whose receipt says what credit was added.
 func (s *OutboxSender) SendPaymentReceiptTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error {
 	msg := outboxMessage{
 		To:            to,
@@ -272,9 +221,7 @@ func (s *OutboxSender) SendPaymentReceiptTx(ctx context.Context, tx *sql.Tx, ten
 	return s.enqueueTx(ctx, tx, tenantID, TypePaymentReceipt, msg)
 }
 
-// SendPaymentFailedTx enqueues a payment-failed email on the caller's
-// transaction, so the failed-stamp and its notice commit together (ADR-040
-// amendment). Satisfies payment.EmailPaymentFailed.
+// SendPaymentFailedTx implements payment.EmailPaymentFailed.
 func (s *OutboxSender) SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error {
 	return s.enqueueTx(ctx, tx, tenantID, TypePaymentFailed, outboxMessage{
 		To:            to,
@@ -287,19 +234,11 @@ func (s *OutboxSender) SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tena
 	})
 }
 
-// SendPaymentSetupLink enqueues the operator-initiated "add a payment
-// method" email: the operator's "Send setup email" dashboard action. Routes through the unified template
-// (renderPaymentSetupLinkHTML) with operatorNote prefacing the body
-// when set. Industry standard — every other operator-action email
-// goes through the outbox for resilience; this brings the setup-link
-// path into parity.
+// SendPaymentSetupLink queues the email that asks a customer to add a payment
+// method. operatorNote, when set, comes first in the text.
 func (s *OutboxSender) SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error {
-	// Required at enqueue time — see Sender.SendPaymentSetupLink for
-	// rationale. A row written with empty SetupURL would dispatch
-	// successfully (the outbox layer doesn't know what each email type
-	// needs) and produce a button-less email at render time. Reject
-	// here so the operator sees a clear error on their dashboard click
-	// instead of the customer receiving broken mail.
+	// Refuse now, while the operator sees the error. Without the link, the
+	// customer would get an email that promises one.
 	if setupURL == "" {
 		return fmt.Errorf("setup_url required: refusing to enqueue payment-setup email with no link")
 	}
@@ -311,10 +250,9 @@ func (s *OutboxSender) SendPaymentSetupLink(ctx context.Context, tenantID, to, c
 	})
 }
 
-// SendCreditNote enqueues a credit-note document email (ADR-082
-// rider). invoiceNumber is the APPLIED invoice — named in the body so
-// finance can match the credit to the bill it adjusts. No CTA link: no
-// hosted CN page exists, the PDF is the document.
+// SendCreditNote queues a credit note's email. invoiceNumber is the invoice
+// that the note is for. There is no link, because a credit note has no hosted
+// page.
 func (s *OutboxSender) SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error {
 	return s.enqueue(ctx, tenantID, TypeCreditNote, outboxMessage{
 		To:                 to,
@@ -330,9 +268,8 @@ func (s *OutboxSender) SendCreditNote(ctx context.Context, tenantID, to string, 
 	})
 }
 
-// SendPasswordReset enqueues a password-reset email. The URL carries the
-// one-time-use raw reset token that lands the dashboard user on the
-// frontend password-reset confirmation page.
+// SendPasswordReset queues a password-reset email. resetURL holds the token,
+// which works once.
 func (s *OutboxSender) SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error {
 	if resetURL == "" {
 		return fmt.Errorf("reset_url required: refusing to enqueue password-reset email with no link")
