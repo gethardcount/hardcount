@@ -6,19 +6,17 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The engine's money sums and products are checked against int64: a wrapped
-// value would bill, credit or show a wrong amount. Each returns
-// domain.ErrAmountOverflow instead. On an invoice path that refuses the
-// invoice (nothing is written; a close is retried, ADR-119); on a read path
-// it is the read's error. Inside int64 they return what the plain operators
-// did, so no amount that fitted changes.
+// These functions add and subtract cents, and return domain.ErrAmountOverflow
+// when the result does not fit in an int64. Go would wrap it, and the invoice
+// or the balance would show a wrong amount. Use them for every sum of money in
+// this package.
 
-// addCents adds two cent amounts of any sign.
+// addCents returns a + b.
 func addCents(a, b int64) (int64, error) {
 	return domain.SumCents(a, b)
 }
 
-// subCents is a − b for cent amounts of any sign.
+// subCents returns a − b.
 func subCents(a, b int64) (int64, error) {
 	if b == math.MinInt64 {
 		if a >= 0 {

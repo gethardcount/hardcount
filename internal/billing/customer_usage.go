@@ -8,15 +8,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// RateCurrentPeriod and RateWindow price a subscription's usage for customer
-// usage, the public cost dashboard and the margin report. They use the rater
-// (rate.go) that prices the invoice, so the customer page prices usage the
-// way the invoice does (ADR-130 §10).
+// This file prices a subscription's usage for the customer usage page, the
+// public cost page and the margin report, with the code that prices the
+// invoice (rate.go), so they agree with it (ADR-130).
 
-// RateCurrentPeriod rates the usage of sub's current period as the period
-// close would bill it now (rateCurrentPeriod). The live balance's unbilled
-// usage sums the same rating (unbilledUsageCents). A subscription with no
-// current period gives an empty result.
+// RateCurrentPeriod prices the usage of sub's current period as an invoice
+// built now would. Without a current period, the result is empty.
 func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription) (domain.RatedSubscription, error) {
 	cp, err := e.rateCurrentPeriod(ctx, sub)
 	if err != nil {
@@ -28,15 +25,13 @@ func (e *Engine) RateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	return domain.RatedSubscription{Usage: ratedRows(cp.buckets), MeterIDs: cp.meterIDs}, nil
 }
 
-// RateWindow estimates the price of sub's usage over [from, to); nothing
-// bills from it. The plan's prices are read at its pin of the current
-// period (readEstimate, ADR-130 §10), not at each past period's own. A
-// subscription with no current period is priced as if its period started
-// at `from`.
+// RateWindow estimates what sub's usage over [from, to) costs. No invoice is
+// made from it. All of it is priced at the prices of sub's current period, not
+// at those of each past period (ADR-130). Without a current period, one is
+// taken to start at from.
 //
-// A canceled subscription is rated up to its cancel. Its billing_intervals
-// rows alone do not say where that is: a scheduled cancel of v0.10.x ended
-// only the open row, and an earlier one can end after canceled_at.
+// A canceled subscription is priced up to its cancel. billing_intervals alone
+// does not say when that was: on data from v0.10 an interval can end later.
 func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, to time.Time) (domain.RatedSubscription, error) {
 	if sub.CanceledAt != nil && sub.CanceledAt.Before(to) {
 		to = *sub.CanceledAt
@@ -61,7 +56,7 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.meters}, nil
 }
 
-// ratedRows is each bucket as a RatedUsage row.
+// ratedRows returns the buckets as RatedUsage rows.
 func ratedRows(buckets []ratedBucket) []domain.RatedUsage {
 	out := make([]domain.RatedUsage, 0, len(buckets))
 	for _, b := range buckets {

@@ -11,42 +11,25 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// collectBudget bounds one collect: credits, the charge (chargeLimit) and the
-// settle or decline after it, or the invoice email of a usage invoice or a
-// customer with no card.
+// collectBudget is the time collecting one invoice may take: credit, the card
+// charge and saving its result, or the email.
 const collectBudget = 5 * time.Minute
 
-// CollectInvoice collects one just-finalized invoice now, in the caller's
-// request or tick, instead of waiting for the next auto-charge sweep.
+// CollectInvoice collects an invoice right after it was finalized, so it does
+// not wait for the next auto-charge sweep. It does what the sweep does for one
+// invoice (collectOne). Errors are only logged: finalizing put the invoice in
+// the sweep's queue, so a later run finishes what fails here.
 //
-// It is a nudge, not a second collector. The finalize write already queued
-// the invoice (auto_charge_pending is set in the same statement that makes it
-// finalized), and this runs the sweep's own collectOne on that one row,
-// which takes the invoice's charge hold as the sweep does. So a crash before
-// or during this call loses nothing: the sweep finds the flag on its next
-// tick and finishes the job. Errors are logged, never returned, for the same
-// reason.
+// asOf is when credit is applied, and when the invoice counts as paid if
+// nothing is left due. A period close passes its period's end. nil means the
+// time on ctx. Credit bought after asOf is used too; asOf only decides which
+// grants had expired, and for the invoice of a period or a cancel that is its
+// issued_at instead (domain.DrawsCreditAsOfIssue).
 //
-// asOf is the instant credits are applied at, and the paid_at of an invoice
-// settled with nothing owed, as when credit covers it. A
-// period close passes its period's end, so paid_at lands there. A nil asOf
-// uses the instant bound on ctx (a request's, or a job's row's). The credit
-// ledger's entry is dated when it is written, whatever asOf is.
+// It does nothing for an invoice that is not finalized.
 //
-// The draw tests only each grant's expiry, so credit bought after asOf is
-// drawn too. A period close's invoice and a cancel's final invoice test
-// expiry at their issued_at (the period end, or the cancel), however late
-// they are collected; any other invoice tests it at asOf
-// (domain.DrawsCreditAsOfIssue).
-//
-// A draft is not collected: the call returns at once for an invoice that is not finalized,
-// and taking the charge hold (ClaimAutoCollect) requires status=finalized
-// too.
-//
-// Collection is not abortable by the caller's cancellation. Request-time
-// callers would otherwise abort the Stripe call at its most ambiguous moment
-// on a client disconnect, along with the charger's 'unknown' outcome write.
-// The collect has collectBudget, and the charge in it chargeLimit.
+// It keeps running when ctx is canceled. Otherwise a client that hangs up
+// could stop a charge after it was sent and before its result is saved.
 func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string, asOf *time.Time) {
 	ctx, cancel := run.Detach(ctx, collectBudget)
 	defer cancel()
@@ -70,12 +53,11 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 	}
 }
 
-// collectFailureNext says what happens next to an invoice the finalize-time
-// collect did not finish. "The auto-charge sweep will retry" is true only
-// while the invoice is still queued: a definite refusal took it out of the
-// queue (ClaimAutoCollect needs payment_status 'pending', and chargeCard
-// cleared the flag), and an unclear answer, or a payment whose settle failed,
-// left it 'unknown', which the sweep never takes.
+// collectFailureNext says, for the log, what happens to an invoice that
+// CollectInvoice did not finish. The sweep tries again only while the invoice
+// is in its queue. A refused charge took it out. So did an answer that was
+// unclear, or a payment that could not be saved: the invoice is then
+// "unknown", which the sweep never takes.
 func collectFailureNext(err error) string {
 	var notMade *notCollectedError
 	var pe *payment.PaymentError

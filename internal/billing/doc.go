@@ -1,5 +1,4 @@
-// Package billing contains the billing cycle engine, scheduler, and invoice
-// preview. It orchestrates across domain boundaries (subscription, usage,
-// pricing, invoice) via narrow interfaces without those domains knowing about
-// each other.
+// Package billing turns usage into invoices. It closes billing periods, prices
+// their usage, writes the invoices and collects them, and runs the hourly
+// billing job. It also computes previews, live balances and tax.
 package billing

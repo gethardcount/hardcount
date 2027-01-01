@@ -17,39 +17,36 @@ import (
 	"github.com/gethardcount/hardcount/internal/subscription"
 )
 
-// This file saves why a subscription's last billing attempt failed (ADR-119).
-// A failure that counts (billClassCounted) is saved on the subscription row,
-// for the operator to read. It stops nothing: the next billing run tries the
+// This file saves why a subscription's last billing attempt failed, for the
+// operator to read (ADR-119). It stops nothing: the next run tries the
 // subscription again.
 //
-// The saved failure is keyed to the due instant it failed on
-// (domain.DueInstant). Nothing here clears it after a successful bill: the
-// period advance moves the due instant, and that voids the record in the
-// same statement.
+// The failure is saved with the time its period was due (domain.DueInstant).
+// Nothing clears it after a bill that works: the period moves on, and a
+// failure saved for an earlier one no longer counts.
 
 // Failure classes. Only billClassCounted is saved.
 const (
-	// billClassInterrupted: the run's own ctx is done (shutdown, a lost
-	// lease, a request timeout). Nothing is known about the
-	// subscription.
+	// billClassInterrupted: the run itself ended, because the server stopped,
+	// lost the billing job, or the request timed out. That says nothing about
+	// the subscription.
 	billClassInterrupted = "interrupted"
-	// billClassTransient: the connection or the transaction was taken away
+	// billClassTransient: the database connection or the transaction was lost
 	// (postgres.IsTransient). The subscription's data cannot cause that.
 	billClassTransient = "transient"
-	// billClassCounted: everything else, including every timeout while the
-	// run's ctx is alive. A timeout is the only way a subscription whose own
-	// query is too slow ever shows up, so it counts.
+	// billClassCounted: everything else, a timeout during a live run included.
+	// A timeout is the only sign of a subscription whose own query is too
+	// slow.
 	billClassCounted = "counted"
 )
 
-// classifyBillFailure returns the failure class of a failed billing attempt's
-// error. It reads only the run's ctx and typed driver errors, never message
-// text, and knows nothing about the subscription.
+// classifyBillFailure returns the class of a failed attempt's error. ctx must
+// be the run's, not the attempt's.
 //
-// It tests the run's ctx, not the error chain:
-//   - a cancel can arrive as a driver error with no context.Canceled in it;
-//   - an inner deadline (the tenant store's 5s query timeout) under a live run
-//     ctx is a timeout, and a timeout counts.
+// It looks at ctx and not at err to see that the run ended, because err can
+// mislead both ways. A canceled run may surface as a plain driver error. A
+// query's own time limit looks like an ended run, but is a timeout, which
+// counts.
 func classifyBillFailure(ctx context.Context, err error) string {
 	if ctx.Err() != nil {
 		return billClassInterrupted
@@ -60,16 +57,12 @@ func classifyBillFailure(ctx context.Context, err error) string {
 	return billClassCounted
 }
 
-// billRefusalError is a billing error that carries a sentence an operator can act
-// on: a cause that fails every attempt until it is fixed (a setting, a
-// subscription with no billing period), or errStillDue (no progress, which a
-// race can also cause once). The sentence is saved as the last error. Error()
-// and Unwrap() pass through to the wrapped error, so logs, tests and callers
-// that match on the cause see it.
+// billRefusalError is a billing error with a sentence for the operator, which
+// is saved as the failure: a cause they must fix, such as a setting, or
+// errStillDue. Its Error and Unwrap are those of the cause.
 //
-// It does not implement errs.SafeMessageError on purpose. The helpers that
-// return it are shared with request paths (a plan's end or move), and the
-// HTTP responder turns a SafeMessageError into a 502 provider error.
+// Do not make it an errs.SafeMessageError. Requests such as ending a plan can
+// return it too, and the API would answer 502, as for a provider's error.
 type billRefusalError struct {
 	msg string
 	err error
@@ -78,7 +71,7 @@ type billRefusalError struct {
 func (r *billRefusalError) Error() string { return r.err.Error() }
 func (r *billRefusalError) Unwrap() error { return r.err }
 
-// refuse tags err with the sentence to save if it fails a billing attempt.
+// refuse returns err with the sentence to save if it fails a billing attempt.
 func refuse(msg string, err error) error { return &billRefusalError{msg: msg, err: err} }
 
 const (
@@ -89,22 +82,21 @@ const (
 	refusalNoProgress = "Billing didn't finish, and the subscription is still due."
 )
 
-// errBillPanic is the cause recorded when a billing attempt panics. The panic
-// value and stack go to the log only.
+// errBillPanic is the failure saved when an attempt panics. The panic itself
+// goes to the log only.
 var errBillPanic = errors.New("billing attempt panicked")
 
-// maxBillingErrorRunes caps the saved error text.
+// maxBillingErrorRunes is the longest error text saved.
 const maxBillingErrorRunes = 500
 
-// billFailureText builds the error text saved on the subscription. It is an
-// allowlist: a curated sentence (a billRefusalError, or an error type that opted
-// into errs.SafeMessageError) is saved as written; everything else becomes a
-// generic line that names the subscription id, and the full chain stays in the
-// ERROR log under that id. This text is returned on every subscription read,
-// so raw error text (constraint names, provider internals) must not reach it.
+// billFailureText returns the text to save on the subscription, which every
+// read of it shows. So it holds no raw error, which could name constraints or
+// a provider's internals. An error written for people (billRefusalError,
+// errs.SafeMessageError) is saved as it is. Any other gives a general line
+// with the subscription's ID, which finds the full error in the log.
 //
-// The result is valid UTF-8 with no NUL byte and at most 500 runes, so the
-// write can never fail on its own payload.
+// The text is valid UTF-8, without NUL, and at most 500 characters, so saving
+// it cannot fail because of its content.
 func billFailureText(subscriptionID string, cause error) string {
 	var text string
 	var refusal *billRefusalError
@@ -124,42 +116,35 @@ func billFailureText(subscriptionID string, cause error) string {
 	return text
 }
 
-// billFailureOutcome is what recordBillFailure did, for the log line.
+// billFailureOutcome is what recordBillFailure did, for the log.
 type billFailureOutcome struct {
 	class    string
 	recorded bool
-	// notRecorded says why a counted failure was not saved:
-	// "no_due_instant", "moved_on" (the write matched no row: another writer
-	// finished the work) or "write_error". Empty when recorded, and for an
-	// uncounted class, which is its own reason.
+	// notRecorded says why a failure that counts was not saved:
+	// "no_due_instant", "moved_on" (another run finished the work) or
+	// "write_error".
 	notRecorded string
 }
 
-// billProgress is what billSubscription publishes to attemptSub while it
-// runs, so both survive an error return and a panic.
+// billProgress is how far billSubscription has come. attemptSub reads it even
+// after an error or a panic.
 type billProgress struct {
-	// seen is the row read at the top of billSubscription's latest loop pass:
-	// the row the failing step worked from. Until the first read it is the
-	// row attemptSub was given: a row from the run's page, or the row BillDueNow
-	// read.
+	// seen is the subscription as last read, which is what the failing step
+	// worked from. Until the first read it is the row attemptSub was given.
 	seen domain.Subscription
-	// invoiced is how many invoices the call has generated so far.
+	// invoiced is how many invoices it has written so far.
 	invoiced int
 }
 
-// recordBillFailure saves one failed billing attempt on the subscription row
-// the attempt worked from (seen), when the failure counts.
+// recordBillFailure saves a failed attempt on the subscription, if it counts.
+// seen is the row the attempt worked from.
 //
-// Nothing is written for an interrupted run, or for a transient database
-// error. Those subscriptions stay due and are attempted on the next run. An
-// operator's run (POST /v1/billing/run) is interrupted when its request times
-// out, so a subscription that waits on a lock until then has no record.
+// An interrupted run or a lost connection saves nothing: the subscription
+// stays due and the next run tries it. So does one that waits on a lock until
+// an operator's request times out.
 //
-// The failed billing transaction has already rolled back, so this is its own
-// transaction, a run.Record. If the write errors or matches no row, it is
-// logged and nothing else happens: no retry. The subscription keeps its
-// previous record and stays due, so the next run attempts it and
-// records then.
+// It writes in a transaction of its own, because the attempt's was rolled
+// back. If that fails too, it is only logged.
 func (e *Engine) recordBillFailure(ctx context.Context, seen domain.Subscription, cause error) billFailureOutcome {
 	out := billFailureOutcome{class: classifyBillFailure(ctx, cause)}
 	if out.class != billClassCounted {
@@ -183,7 +168,7 @@ func (e *Engine) recordBillFailure(ctx context.Context, seen domain.Subscription
 		slog.ErrorContext(ctx, "billing failure not recorded",
 			"subscription_id", seen.ID, "tenant_id", seen.TenantID, "error", err, "billing_error", cause)
 	case !recorded:
-		// Another writer finished this work.
+		// Another run finished the work.
 		out.notRecorded = "moved_on"
 		slog.DebugContext(ctx, "billing failure not recorded: the subscription moved on",
 			"subscription_id", seen.ID, "tenant_id", seen.TenantID)
@@ -193,13 +178,9 @@ func (e *Engine) recordBillFailure(ctx context.Context, seen domain.Subscription
 	return out
 }
 
-// reportBillFailure records a failed attempt and writes its "bill subscription
-// failed" ERROR line, the message the runbook greps for. Other lines may
-// accompany it (a panic's stack, a failed failure write).
-//
-// The line carries class, and recorded. When a counted failure was not saved,
-// not_recorded_reason says why, so class=counted recorded=false is never
-// ambiguous.
+// reportBillFailure saves a failed attempt and logs "bill subscription
+// failed", the text the runbook searches for. When a failure that counts was
+// not saved, the line says why (not_recorded_reason).
 func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription, invoicesBefore int, cause error, logArgs ...any) {
 	out := e.recordBillFailure(ctx, seen, cause)
 	args := []any{
@@ -213,35 +194,28 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 	slog.ErrorContext(ctx, "bill subscription failed", append(args, logArgs...)...)
 }
 
-// attemptSub bills sub's due periods and, when the attempt fails, saves the
-// failure against the row the failing step worked from. It is the one
-// caller of billSubscription: the scheduler run and POST /v1/billing/run
-// (drainDue), and BillDueNow, all come through it. Invoices written by other
-// paths, such as a cancel's final invoice, do not, and save no failure.
+// attemptSub bills sub's due periods and, if that fails, saves the failure on
+// the subscription. Everything that bills due periods goes through it: the
+// scheduled run, the operator's run and BillDueNow. The final invoice of a
+// cancel does not.
 //
-// billSubscription keeps billProgress current with the row it last read and
-// the invoices it has generated, and both survive an error return and a
-// panic. So a failure in the second of three overdue periods is recorded
-// against the second period's due instant.
+// If the second of three periods fails, the failure is saved for the second:
+// billProgress holds the row last read.
 //
-// A panic is recorded as a counted failure and then re-raised. The billing
-// run (drainDue) catches it, bills the rest of the due subscriptions, and
-// raises it again at the end, so the scheduler still reports it. The next run
-// tries the subscription again, and a bug that is still there panics again.
+// A panic is saved as a failure and raised again. drainDue catches it, so the
+// rest of the run goes on.
 //
-// Each period of the attempt has limit (billNextPeriod). It is classified on
-// ctx, the run's, so a period that used up its limit is a timeout and counts.
-//
-// grace is the invoice grace the caller's run honours (see billSubscription).
+// limit is for each period. One that runs out of it is a timeout and counts,
+// because the run itself is still alive. grace is the invoice grace
+// (billSubscription).
 func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace, limit time.Duration, logArgs ...any) (n int, err error) {
 	progress := billProgress{seen: sub}
 	defer func() {
 		if r := recover(); r != nil {
 			slog.ErrorContext(ctx, "bill subscription panicked",
 				append([]any{"subscription_id", sub.ID, "tenant_id", sub.TenantID, "panic", fmt.Sprint(r), "stack", string(debug.Stack())}, logArgs...)...)
-			// Report progress.invoiced as the invoice count: n is not
-			// assigned when billSubscription panics, and progress holds the
-			// invoices this call already committed.
+			// n is not set when billSubscription panics, so take the number of
+			// invoices from progress.
 			e.reportBillFailure(ctx, progress.seen, progress.invoiced, errBillPanic, logArgs...)
 			panic(r)
 		}
@@ -253,27 +227,21 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace,
 	return n, err
 }
 
-// BillDueNow bills one subscription's ended periods now, before a plan's end
-// or move (subscription.Service.closeEndedPeriods). It is the scheduler's own
-// attempt: the same billSubscription, period CAS and failure write. So a race
-// with the billing run still makes one invoice per period, and a failure is
-// saved for the operator to read.
+// BillDueNow bills one subscription's ended periods now, before its plan is
+// ended or moved. It is the same attempt the scheduled run makes, so the two
+// at once still write one invoice for each period, and a failure is saved. It
+// does not wait for the invoice grace, because an operator is acting now
+// (ADR-120).
 //
-// A clean attempt that leaves the subscription due is a failure here too
-// (errStillDue). The billing run notices that case when the subscription comes
-// back on a later page of the same run (drainDue); this has no later page, so
-// it reads the row again after its one attempt.
+// If the subscription is still due after an attempt without an error, that is
+// a failure too (errStillDue). So it reads the row again at the end.
 //
-// Every error is logged before it is returned: a failed attempt by
-// attemptSub, the two reads here.
-//
-// No invoice grace (ADR-120): the operator is acting on this subscription
-// now, so its ended period is closed now.
+// Every error is logged before it is returned.
 func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string) (int, error) {
 	logArgs := []any{"run", "plan_change"}
 	sub, err := e.subs.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		// No row was read, so there is nothing to record a failure against.
+		// No row was read, so there is nothing to save the failure on.
 		slog.ErrorContext(ctx, "bill subscription failed", append([]any{
 			"subscription_id", subscriptionID, "tenant_id", tenantID, "error", err, "recorded", false,
 		}, logArgs...)...)

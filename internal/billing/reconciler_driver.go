@@ -7,55 +7,38 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
-// Reconciler is one recovery sweep. Every tick it finds the rows whose work
-// after a commit (a tax commit, a reversal, a charge result)
-// is missing or failed, and does that work again; doing it twice is safe.
-// Reconcile returns (advanced, errs): advanced counts rows whose work was
-// done. A per-row error is collected and never stops the batch, and the same
-// row may come back next tick.
+// Reconciler is a job that finds rows whose work after a commit is missing or
+// failed, such as a tax commit, a tax reversal or the result of a charge, and
+// does it again. Doing it twice must be safe.
 //
-// The condition a sweep finds its rows by must survive the crash it recovers
-// from. Two shapes do, and a third does not:
+// Reconcile returns how many rows it finished, and an error for each that
+// failed. A failed row does not stop the others, and may come back on the next
+// run.
 //
-//  1. Structural: the missing work is itself the condition; nothing marks
-//     the row. tax_commit (has tax_calculation_id, no tax_transaction_id),
-//     tax_reversal (voided, tax_transaction_id set, tax_reversed_at IS
-//     NULL). Strongest: nothing had to be written for the row to be found.
+// How a job finds its rows must survive the crash it repairs. Two ways do:
 //
-//  2. Marker in the same transaction: a flag written in the same transaction
-//     as the work it records, so it cannot be missing while the work is
-//     owed. cn_tax_reversal's tax_reversal_pending is set by the statement
-//     that issues the credit note. Equally safe: no partial
-//     state can exist, so there is nothing for a backstop to catch.
+//   - The missing work is the condition itself. tax_commit finds invoices with
+//     a tax_calculation_id and no tax_transaction_id. tax_reversal finds
+//     voided invoices with a tax_transaction_id and no tax_reversed_at.
+//   - A mark is written in the same transaction as the change that needs the
+//     work. A credit note that owes a reversal is issued with
+//     tax_reversal_pending set. A charge saves its payment on the invoice, as
+//     unknown, before the step that moves money (ADR-137), and payment_unknown
+//     asks Stripe about each of those.
 //
-//  3. Marker written later: a separate write after the work's transaction
-//     committed, so it can fail on its own and leave the row unfound. Not
-//     enough alone: pair it with a structural condition. No sweep has this
-//     shape.
+// A mark written in a later transaction is not enough: a crash in between
+// leaves a row that nothing finds.
 //
-// A new sweep says which shape it is. If it is shape 3, the structural
-// condition is required.
-//
-// Known limits, on purpose:
-//   - tax_commit's condition ends when the Stripe Tax calculation expires (90
-//     days after it is made; nothing can commit it later).
-//   - tax_reversal and cn_tax_reversal have none: an owed reversal is
-//     listed at each next try until it is made.
-//   - payment_unknown also finds a charge whose result was lost, by a marker
-//     of shape 2: the charge saves its PaymentIntent on the invoice as an
-//     unknown outcome, in its own commit, before the confirm that moves money
-//     (ADR-137). That outlives a crash or a dead context, and the sweep reads
-//     every such PaymentIntent by id. The auto-charge retry's idempotency
-//     key cannot find a lost charge: another charge kind, a changed card or
-//     a pruned key goes around it (#976).
+// tax_commit stops trying when Stripe's tax calculation expires, 90 days after
+// it was made, because nothing can commit it then. The reversals are tried
+// until they are made.
 type Reconciler interface {
 	Name() string
 	Reconcile(ctx context.Context, batch int) (int, []error)
 }
 
-// reconcilerFunc wraps an existing RetryPendingX or Run method as a named
-// Reconciler. It adds a name and nothing else: the work and the query that
-// finds its rows stay in their own service or store, with their comments.
+// reconcilerFunc is a method of a service, with the name it runs under as a
+// Reconciler.
 type reconcilerFunc struct {
 	name string
 	fn   func(ctx context.Context, batch int) (int, []error)
@@ -66,16 +49,16 @@ func (r reconcilerFunc) Reconcile(ctx context.Context, batch int) (int, []error)
 	return r.fn(ctx, batch)
 }
 
-// reconcilers returns the wired (non-nil) recovery sweeps in the order a tick
-// runs them, and a test asserts it. payment_unknown runs first, so a charge
-// whose result was unknown and that in fact succeeded is marked paid before
-// the auto-charge retry considers charging again.
+// reconcilers returns the jobs that are set, in the order they run.
+// payment_unknown must be first. It marks an invoice paid when a charge with
+// an unknown result did succeed, before the auto-charge sweep could charge it
+// again.
 func (s *Scheduler) reconcilers() []Reconciler {
 	var rs []Reconciler
 	if s.paymentReconciler != nil {
-		// payment_unknown reads charge results from Stripe (succeeded, failed
-		// or still in flight); it does not redo local work that failed. It
-		// runs through this driver only for the shared log line and metric.
+		// payment_unknown does not do failed work again; it asks Stripe what
+		// became of a charge. It is a Reconciler to share the log line and the
+		// metric.
 		rs = append(rs, reconcilerFunc{"payment_unknown", s.paymentReconciler.Run})
 	}
 	if s.taxTransactions != nil {
@@ -90,15 +73,12 @@ func (s *Scheduler) reconcilers() []Reconciler {
 	return rs
 }
 
-// runReconcilers runs each sweep in order on the caller's ctx: the tick of
-// the replica that leads billing, set to one livemode (live or test).
-// Each sweep records its sweep metric every tick, logs one summary line when
-// it advanced a row or had errors, and logs each per-row error. A per-row
-// error never stops the batch or the next sweep.
+// runReconcilers runs each job in order, in ctx's mode. It counts every run,
+// logs a summary when a row was finished or failed, and logs each error. An
+// error does not stop the next job.
 //
-// A sweep that panics stops, and its metric is not recorded. The next sweep
-// still runs, and panics keeps the panic for the caller, which raises it
-// again after the rest of the tick has run.
+// A job that panics is not counted, and the next ones still run. The caller
+// raises the panic again at the end of the billing run.
 func runReconcilers(ctx context.Context, mode string, rs []Reconciler, batch int, panics *scheduler.Panics) {
 	for _, r := range rs {
 		if r == nil {
