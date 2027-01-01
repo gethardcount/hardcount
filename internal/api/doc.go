@@ -1,4 +1,3 @@
-// Package api provides the HTTP server and route wiring for Hardcount.
-// It creates domain stores, services, and handlers, then mounts them
-// on a chi router with auth and metrics middleware.
+// Package api is Hardcount's HTTP server: its routes and how the parts are put
+// together.
 package api

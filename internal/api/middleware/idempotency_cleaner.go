@@ -6,9 +6,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// IdempotencyCleaner deletes expired keys, in the shape of the scheduler's
-// cleaners (billing.IdempotencyCleaner), so the scheduler does not import
-// this package.
+// IdempotencyCleaner deletes the keys that have expired, as the scheduler's
+// other cleaners do.
 type IdempotencyCleaner struct {
 	db *postgres.DB
 }

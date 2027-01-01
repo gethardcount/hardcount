@@ -22,12 +22,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// compositePaymentSetupStore implements payment.PaymentSetupStore on the
-// canonical sources: customers.stripe_customer_id and payment_methods. A
-// read builds the CustomerPaymentSetup shape from the canonical state. A
-// write keeps only stripe_customer_id, the one part the new design owns, and
-// drops the rest. Card details reach paymentmethods.Service through the
-// webhook attach path.
+// compositePaymentSetupStore implements payment.PaymentSetupStore. It reads a
+// customer's card setup from customers and payment_methods. It writes only the
+// Stripe customer ID, because cards are saved by paymentmethods.Service.
 type compositePaymentSetupStore struct {
 	customers *customer.PostgresStore
 	pms       *paymentmethods.Service
@@ -49,8 +46,8 @@ func (a *compositePaymentSetupStore) GetPaymentSetup(ctx context.Context, tenant
 		UpdatedAt:        cust.UpdatedAt,
 		CreatedAt:        cust.CreatedAt,
 	}
-	// Find the default active payment method. List returns only active rows
-	// (detached_at IS NULL), with the is_default row first.
+	// List returns only payment methods that are still attached, the default
+	// one first.
 	for _, pm := range pms {
 		if pm.IsDefault {
 			ps.SetupStatus = domain.PaymentSetupReady
@@ -74,11 +71,9 @@ func (a *compositePaymentSetupStore) GetPaymentSetup(ctx context.Context, tenant
 	return ps, nil
 }
 
-// PaymentReadyCustomers answers GetPaymentSetup's readiness question for many
-// customers in two reads, instead of two per customer (#1142). Ready means an
-// active default payment method (GetPaymentSetup's PaymentSetupReady) and a
-// Stripe customer to charge. The invoice attention classifier asks for this
-// pair.
+// PaymentReadyCustomers reports for many customers whether they can be
+// charged: they have a Stripe customer and a default payment method. It needs
+// two reads in all, not two for each customer.
 func (a *compositePaymentSetupStore) PaymentReadyCustomers(ctx context.Context, tenantID string, customerIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(customerIDs))
 	if len(customerIDs) == 0 {
@@ -100,35 +95,24 @@ func (a *compositePaymentSetupStore) PaymentReadyCustomers(ctx context.Context, 
 	return out, nil
 }
 
-// UpsertPaymentSetupAudited runs the audit emission (ADR-090) on the
-// transaction of the mapping write, the only lasting change on this path.
+// UpsertPaymentSetupAudited saves the customer's Stripe ID and runs emit,
+// which writes the audit row, in the same transaction (ADR-090).
 func (a *compositePaymentSetupStore) UpsertPaymentSetupAudited(ctx context.Context, tenantID string, ps domain.CustomerPaymentSetup, emit func(tx *sql.Tx) error) (domain.CustomerPaymentSetup, error) {
-	// Only the stripe_customer_id mapping is written on this path. Card
-	// details, the default flag and setup_status live on payment_methods,
-	// which paymentmethods.Service writes from the webhook attach path. The
-	// other fields on ps are ignored. Each one either repeats
-	// payment_methods, or is left over from the state machine of the
-	// dropped summary table.
+	// Only the Stripe customer ID is saved here. The other fields of ps are
+	// ignored, because they are kept in payment_methods.
 	if ps.StripeCustomerID != "" && ps.CustomerID != "" {
 		if err := a.customers.SetStripeCustomerIDAudited(ctx, tenantID, ps.CustomerID, ps.StripeCustomerID, emit); err != nil {
 			return domain.CustomerPaymentSetup{}, err
 		}
 	}
-	// When no mapping write happened (an id is missing), the emission is
-	// dropped on purpose: there is no lasting change to attach evidence to.
-	// Return the composed view after the write, so callers see their write.
+	// Without an ID nothing was saved, and emit did not run. Read the setup
+	// again, so that the caller sees what was saved.
 	return a.GetPaymentSetup(ctx, tenantID, ps.CustomerID)
 }
 
-// paymentReadinessAdapter implements billing.PaymentReadiness. It combines
-// customer.PostgresStore, for the Stripe customer ID, with
-// paymentmethods.Service, for the canonical "is there a default active
-// payment method?" query. Each fact has one source:
-//   - customers.stripe_customer_id maps the customer to its Stripe customer
-//     (one to one, created when first needed).
-//   - payment_methods is the canonical store of a customer's payment
-//     methods. The default row (is_default=true, detached_at IS NULL) is
-//     the one to charge. List filters out detached rows in its query.
+// paymentReadinessAdapter implements billing.PaymentReadiness. The Stripe
+// customer ID comes from customers, and the card to charge is the default one
+// in payment_methods.
 type paymentReadinessAdapter struct {
 	customers *customer.PostgresStore
 	pms       *paymentmethods.Service
@@ -149,10 +133,8 @@ func (a *paymentReadinessAdapter) ResolveForCharge(ctx context.Context, tenantID
 	}
 	for _, pm := range pms {
 		if pm.IsDefault {
-			// Return the default card's Stripe PaymentMethod id, so the
-			// engine charges this card and not Stripe's own default.
-			// List filters out detached rows, so this one is never
-			// detached and can always be charged.
+			// Name the card to charge. Otherwise Stripe would choose its own
+			// default. List returns only cards that are still attached.
 			return cust.StripeCustomerID, pm.StripePaymentMethodID, nil
 		}
 	}
@@ -163,9 +145,9 @@ func (a *paymentReadinessAdapter) ResolveForCharge(ctx context.Context, tenantID
 	return cust.StripeCustomerID, "", nil
 }
 
-// unbilledUsageAdapter implements creditnote.UnbilledUsageReader over the
-// billing engine's live credit figure: the usage no invoice has billed yet,
-// per currency, which an unused credit refund counts as credit already used.
+// unbilledUsageAdapter implements creditnote.UnbilledUsageReader with the
+// billing engine: the usage that no invoice has billed yet, by currency. A
+// refund of unused credit counts it as used.
 type unbilledUsageAdapter struct{ engine *billing.Engine }
 
 func (a unbilledUsageAdapter) UnbilledUsage(ctx context.Context, tenantID, customerID string) (map[string]int64, error) {
@@ -180,8 +162,7 @@ func (a unbilledUsageAdapter) UnbilledUsage(ctx context.Context, tenantID, custo
 	return out, nil
 }
 
-// creditNoteListerAdapter implements invoice.CreditNoteLister over
-// creditnote.Service.
+// creditNoteListerAdapter implements invoice.CreditNoteLister.
 type creditNoteListerAdapter struct {
 	svc *creditnote.Service
 }
@@ -190,38 +171,27 @@ func (a *creditNoteListerAdapter) List(ctx context.Context, tenantID, invoiceID 
 	return a.svc.List(ctx, creditnote.ListFilter{
 		TenantID:  tenantID,
 		InvoiceID: invoiceID,
-		// Request the store's maximum. An unset Limit falls back to the
-		// store default (50) without saying so. The timeline handler
-		// reports `truncated` when the response comes back at the cap.
+		// Ask for the most that the store returns. Without a limit it would
+		// return only 50. The timeline says so when there are more.
 		Limit: invoice.CreditNoteLaneCap,
 	})
 }
 
-// ListIssued is every issued credit note on the invoice, unpaged, for the
-// invoice PDF (dashboard download, email and hosted page).
+// ListIssued returns every issued credit note of an invoice, for its PDF.
 func (a *creditNoteListerAdapter) ListIssued(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error) {
 	return a.svc.ListIssuedForInvoice(ctx, tenantID, invoiceID)
 }
 
-// invoiceAuditStampsAdapter implements invoice.AuditStampFetcher over
-// audit.Logger.Query. The timeline uses it for the wall-clock stamp it adds
-// to lifecycle rows when they are read (ADR-104), and for who did it on
-// lifecycle, credit-note and resolve rows (ADR-128). It is narrow on
-// purpose: one resource's entries, capped. An invoice's, a credit note's or
-// a payment-recovery run's audit trail is dozens of rows at most, and the
-// join reads only the transition actions.
+// invoiceAuditStampsAdapter implements invoice.AuditStampFetcher. An invoice's
+// timeline reads from the audit log when each step happened in real time
+// (ADR-104), and who did it (ADR-128).
 type invoiceAuditStampsAdapter struct {
 	logger *audit.Logger
 }
 
 func (a *invoiceAuditStampsAdapter) ListByResource(ctx context.Context, tenantID, resourceType, resourceID string) ([]domain.AuditEntry, error) {
-	// 100 is Query's hard cap: it clamps a larger limit, so asking for more
-	// would be a silent fallback. Rows come newest first. A resource with
-	// more than 100 audit rows would lose its oldest entries, which are the
-	// transition stamps the join wants. Such a row then shows bare rather
-	// than wrong. This is accepted: 100 audit rows on one invoice means
-	// about 90 operator sends or exports. If a real invoice ever gets there,
-	// revisit this with a query filtered by Action.
+	// Read the 100 newest rows. An invoice with more, which would take about
+	// 90 emails or exports, shows its oldest steps without this detail.
 	entries, _, err := a.logger.Query(ctx, tenantID, audit.QueryFilter{
 		ResourceType: resourceType,
 		ResourceID:   resourceID,
@@ -230,9 +200,9 @@ func (a *invoiceAuditStampsAdapter) ListByResource(ctx context.Context, tenantID
 	return entries, err
 }
 
-// invoiceSubscriptionLabelAdapter implements invoice.SubscriptionLabeler over
-// subscription.PostgresStore. It returns the name an invoice's activity rows
-// show on their link to its subscription (ADR-128 rule 8).
+// invoiceSubscriptionLabelAdapter implements invoice.SubscriptionLabeler. It
+// returns the name that an invoice's timeline shows for its subscription
+// (ADR-128).
 type invoiceSubscriptionLabelAdapter struct {
 	store *subscription.PostgresStore
 }
@@ -245,8 +215,7 @@ func (a *invoiceSubscriptionLabelAdapter) SubscriptionLabel(ctx context.Context,
 	return sub.DisplayName, nil
 }
 
-// customerEmailFetcherAdapter adapts customer.PostgresStore to
-// payment.CustomerEmailResolver.
+// customerEmailFetcherAdapter implements payment.CustomerEmailResolver.
 type customerEmailFetcherAdapter struct {
 	store *customer.PostgresStore
 }
@@ -258,35 +227,33 @@ func (a *customerEmailFetcherAdapter) GetCustomerEmail(ctx context.Context, tena
 	}
 	email := cust.Email
 	name := cust.DisplayName
-	// customers.email is the one canonical recipient. The billing profile's
-	// legal_name still wins for display, because the operator types the
-	// document's display name there. The send target is always cust.Email.
+	// The email always goes to the customer's own address. The name comes from
+	// the billing profile if it has a legal name.
 	if bp, err := a.store.GetBillingProfile(ctx, tenantID, customerID); err == nil {
 		if bp.LegalName != "" {
 			name = bp.LegalName
 		}
 	}
-	// AdditionalEmails come from the same row read, with no extra query.
-	// They are CC'd on the billing-state emails (receipt, payment failed),
-	// as the ADR-082 coverage matrix sets out.
+	// AdditionalEmails get a copy of receipts and payment-failed emails
+	// (ADR-082).
 	return email, name, cust.AdditionalEmails, nil
 }
 
-// subscriptionCheckerAdapter implements customer.SubscriptionChecker over the
-// subscription store, for the billing-profile currency guard (ADR-100).
+// subscriptionCheckerAdapter implements customer.SubscriptionChecker
+// (ADR-100).
 type subscriptionCheckerAdapter struct {
 	subs subscriptionReader
 }
 
-// subscriptionReader is the subscription read the currency guard needs, on
-// the guard's transaction. Satisfied by *subscription.PostgresStore.
+// subscriptionReader reads the currency of a customer's plan.
+// *subscription.PostgresStore implements it.
 type subscriptionReader interface {
 	CustomerPlanCurrencyTx(ctx context.Context, tx *sql.Tx, customerID string) (subscription.SubPlanCurrency, error)
 }
 
-// planEnderAdapter ends a customer's plan for the customer archive, over
-// subscription.Service, and gives the customer package its own error for a
-// plan that changed while its end was priced.
+// planEnderAdapter implements customer.PlanEnder. It turns the subscription
+// package's error for a plan that changed meanwhile into
+// customer.ErrPlanChanged.
 type planEnderAdapter struct{ subs *subscription.Service }
 
 func (a planEnderAdapter) PrepareEndPlan(ctx context.Context, tenantID, customerID string) (func(tx *sql.Tx) error, func(), error) {
@@ -304,18 +271,15 @@ func planChangedAsCustomer(err error) error {
 	return err
 }
 
-// PlanCurrency is the currency pin's own query (ADR-100 G3): the plan
-// currency of the customer's active subscription, read on the guard's
-// transaction.
+// PlanCurrency implements customer.SubscriptionChecker.
 func (a *subscriptionCheckerAdapter) PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (customer.SubscriptionCurrency, error) {
 	p, err := a.subs.CustomerPlanCurrencyTx(ctx, tx, customerID)
 	return customer.SubscriptionCurrency{PlanName: p.PlanName, Currency: p.Currency}, err
 }
 
-// customerTopupStarter adapts the invoice service to customer.TopupStarter:
-// it starts the customer's purchase and returns the address of the top-up's
-// payment page. StartCustomerTopup refuses when pageBaseURL is empty
-// (SetHostedPayConfigured), so the address is never a bare path.
+// customerTopupStarter implements customer.TopupStarter. StartCustomerTopup
+// refuses when pageBaseURL is empty (SetHostedPayConfigured), so the address
+// is never only a path.
 type customerTopupStarter struct {
 	invoices    *invoice.Service
 	pageBaseURL string
@@ -329,8 +293,8 @@ func (a customerTopupStarter) StartCustomerTopup(ctx context.Context, tenantID, 
 	return weblink.Build(a.pageBaseURL, nil, "invoice", inv.PublicToken)
 }
 
-// costDashboardPurchases adapts the invoice service to the cost link's
-// purchase block (usage.CostDashboardPurchases).
+// costDashboardPurchases implements usage.CostDashboardPurchases: what the
+// customer can buy from their cost page.
 type costDashboardPurchases struct{ invoices *invoice.Service }
 
 func (a costDashboardPurchases) PurchaseOffer(ctx context.Context, tenantID, customerID string) (*usage.CostDashboardPurchase, error) {
@@ -341,15 +305,11 @@ func (a costDashboardPurchases) PurchaseOffer(ctx context.Context, tenantID, cus
 	return &usage.CostDashboardPurchase{Currency: offer.Currency, MinAmountCents: offer.MinCents}, nil
 }
 
-// costDashboardCredits adapts the credit service to the narrow reader the
-// public cost-dashboard assembler uses (usage.CostDashboardCreditReader), so
-// the usage package does not import the credit domain.
+// costDashboardCredits implements usage.CostDashboardCreditReader.
 type costDashboardCredits struct{ svc *credit.Service }
 
-// CreditSummary returns, per currency (ADR-129), the customer's ledger
-// balance and what is left of their prepaid commit and promotional credit.
-// Both reads run on a tenant-scoped transaction in the mode already pinned on
-// ctx.
+// CreditSummary returns for each currency the customer's balance, and what is
+// left of the credit they paid for and of their promotional credit (ADR-129).
 func (a costDashboardCredits) CreditSummary(ctx context.Context, tenantID, customerID string) ([]usage.CostDashboardCredits, error) {
 	balances, err := a.svc.GetBalance(ctx, tenantID, customerID)
 	if err != nil {
@@ -375,10 +335,10 @@ func (a costDashboardCredits) CreditSummary(ctx context.Context, tenantID, custo
 	return out, nil
 }
 
-// usageOpenPeriods implements usage.OpenPeriodReader. Usage ingest reads
-// it, before the write, to answer an event with its billing_status (ADR-120,
-// ADR-130): the open period with its plan's prices. The rule itself lives in
-// usage (usage.OpenPeriodOf), and this type only reads.
+// usageOpenPeriods implements usage.OpenPeriodReader. Before usage is saved,
+// it reads the open period and the plan's prices. From them comes the
+// billing_status in the answer (ADR-120, ADR-130). The rule is in
+// usage.OpenPeriodOf.
 type usageOpenPeriods struct {
 	subs    usageLiveSubscriptions
 	pricing usagePriceReader
@@ -393,12 +353,11 @@ type usagePriceReader interface {
 	PricesFromPins(ctx context.Context, tenantID string, pins []pricing.PlanPin) (pricing.PinsRead, error)
 }
 
-// OpenPeriod reads the customer's active subscription, its window in the
-// current period (billing.WindowOf, the one the close uses), and its plan's
-// prices from the plan's pin of the period (billing.PinOf; ADR-130 §4, with
-// the from_now versions inside the window). The prices record whether the
-// pin had passed when read.
-// nil: no active subscription with a current period.
+// OpenPeriod returns the customer's current period (billing.WindowOf) and the
+// plan's prices for it, or nil without an active subscription. The prices are
+// those at the period's price date (billing.PinOf), with the later versions
+// that apply from their own date (ADR-130). They also say whether that date
+// has passed.
 func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID string) (*usage.OpenPeriod, error) {
 	sub, found, err := a.subs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
@@ -413,8 +372,8 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		return nil, fmt.Errorf("billing intervals of %s: %w", sub.ID, err)
 	}
 	if !ok {
-		// No billing interval: the close refuses to bill it, and no window
-		// holds an event.
+		// Without a billing interval the period is never billed, so no event
+		// is in it.
 		p, _ := usage.OpenPeriodOf(sub, start, start, usage.PriceSet{}, nil)
 		return &p, nil
 	}
@@ -425,16 +384,15 @@ func (a usageOpenPeriods) OpenPeriod(ctx context.Context, tenantID, customerID s
 		return nil, fmt.Errorf("prices of the plan: %w", err)
 	}
 	pp := read.Prices[0]
-	// A pin passed when it is before the read's clock, to the microsecond a
-	// timestamptz holds.
+	// Compare in microseconds, which is what the database keeps.
 	prices := usage.PriceSet{Ahead: !pin.At.Truncate(time.Microsecond).Before(read.ReadAt), ByMeter: matchesAt(pp, pin.At)}
 	for _, v := range pp.FromNow {
 		if n := len(prices.Changes); n == 0 || !prices.Changes[n-1].From.Equal(v.ValidFrom) {
 			prices.Changes = append(prices.Changes, usage.PricesFrom{From: v.ValidFrom, ByMeter: matchesAt(pp, v.ValidFrom)})
 		}
 	}
-	// The close began to bill the subscription where its coverage starts;
-	// an empty coverage never billed.
+	// Billing starts where the coverage does. An empty coverage was never
+	// billed.
 	var billedFrom *time.Time
 	if cov.End == nil || cov.End.After(cov.Start) {
 		billedFrom = &cov.Start
@@ -459,9 +417,8 @@ func matchesAt(pp domain.PricesFromPin, at time.Time) map[string][]map[string]st
 	return out
 }
 
-// customerCurrencyFactsAdapter is invoice.CustomerCurrencyFacts: the stored
-// facts a manual invoice's currency must agree with (ADR-100, ADR-129), as
-// plain strings so the invoice package imports neither domain.
+// customerCurrencyFactsAdapter implements invoice.CustomerCurrencyFacts: the
+// currencies that a manual invoice must agree with (ADR-100, ADR-129).
 type customerCurrencyFactsAdapter struct {
 	profiles interface {
 		GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
@@ -471,9 +428,8 @@ type customerCurrencyFactsAdapter struct {
 	}
 }
 
-// CustomerCurrencyFacts returns the billing profile's currency ("" when there
-// is no profile) and the currency of the customer's plan ("" when they have
-// none). A read error is returned.
+// CustomerCurrencyFacts returns the currency of the billing profile and that
+// of the customer's plan, each "" when there is none.
 func (a customerCurrencyFactsAdapter) CustomerCurrencyFacts(ctx context.Context, tenantID, customerID string) (string, string, error) {
 	profile := ""
 	bp, err := a.profiles.GetBillingProfile(ctx, tenantID, customerID)

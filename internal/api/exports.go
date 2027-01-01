@@ -22,76 +22,49 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// Data export: streaming CSV endpoints, so a tenant can take its data out.
-// Procurement reviews ask for this ("can I take my data?"). Each export is
-// scoped by RLS through the standard Bearer-key auth chain.
+// The CSV exports, with which a tenant can take its data out.
 //
-// Each endpoint runs its own query (StreamForExport on its store), not the
-// store's paged List method. An export's columns are its own contract.
+// An export is one query in one transaction, and its rows are sent as they are
+// read, so a large one does not fill the memory. The file then shows a single
+// moment. Read page by page, rows that are added meanwhile would shift the
+// others, and a usage event could be in the file twice.
 //
-// Streaming: one snapshot transaction per export, and one query. Rows go to
-// the csv.Writer as they are scanned, with a flush every exportFlushRows rows.
-// So the HTTP buffer never holds the full result, and operators can export
-// millions of rows without running out of memory.
+// Each store has its own query for it (StreamForExport), because the file's
+// columns must not change when a list's do.
 //
-// The single snapshot is what makes an export correct, not an optimization.
-// LIMIT/OFFSET pages over a newest-first order, each in its own transaction,
-// would duplicate and skip rows. A row inserted during such an export would
-// enter at the head and shift every later row down by one. Each
-// page-boundary row would then be written twice, and a delete would skip
-// one. The usage export has a
-// five-minute timeout because it streams many rows, and concurrent ingest is
-// certain in that window. A duplicated usage row in a finance CSV reads as
-// usage that did not happen. Under one MVCC snapshot, this cannot arise
-// (#475).
+// Three exports take from and to. Usage events require both, because there can
+// be very many. The audit log takes date_from and date_to, like its list, so
+// that the dashboard's filters fit both.
 //
-// Date filters: the three data exports accept ?from=<RFC3339>&to=<RFC3339>.
-// usage_events requires both, because the table has no bound: without a
-// range, an export would walk the entire history.
-//
-// The audit-log export is the exception. It takes ?date_from and ?date_to,
-// the params of the audit-log read route, so the dashboard's on-screen
-// filters and its Export select the same rows. Passing ?from or ?to there
-// is refused as an unknown field (422).
-//
-// Audit (ADR-090 §7): every export here emits an action=export audit row
-// before the first byte streams, and fails closed if it cannot. This is the
-// only read path in Hardcount that writes to audit_log. See auditExport for
-// why the order matters.
+// Every export writes an audit row before it sends anything (auditExport). No
+// other read does (ADR-090).
 
 const (
-	// exportTimeout is how long an export may run: the /v1/exports routes'
-	// request timeout (router.go). An export streams for as long as its
-	// query does, far past the 30 s the other routes get.
+	// exportTimeout is how long an export may run. Other routes get 30 s.
 	exportTimeout = 5 * time.Minute
 
-	// exportWriteGrace is how far an export's write deadline reaches past
-	// exportTimeout. An export that runs out of time writes the
-	// EXPORT_INCOMPLETE marker, and the grace lets that marker still reach
-	// the socket. It is the margin the server's WriteTimeout keeps over the
-	// 30 s request timeout (cmd/hardcount/main.go).
+	// exportWriteGrace is how much longer than exportTimeout the connection
+	// stays open for writing, so that an export that runs out of time can
+	// still write its EXPORT_INCOMPLETE line.
 	exportWriteGrace = 5 * time.Second
 
-	// exportFlushRows is how many rows an export writes between two sends to
-	// the client. It only trades memory against system calls.
+	// exportFlushRows is how many rows are sent at once.
 	exportFlushRows = 100
 
-	// usageExportMaxSpanDays is the longest date range one usage export
-	// takes, so that it can finish within exportTimeout. A longer one is
-	// split into several calls.
+	// usageExportMaxSpanDays is the longest range of one usage export, so that
+	// it can finish within exportTimeout.
 	usageExportMaxSpanDays = 366
 )
 
-// AuditLogger writes an audit row on its own transaction. An export and a
-// test email change no row, so there is no transaction for the audit row to
-// join. *audit.Logger implements it, and its Log still writes after the
-// client has gone.
+// AuditLogger writes an audit row in a transaction of its own, because an
+// export and a test email change nothing. It writes also when the client has
+// gone. *audit.Logger implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
-// auditStreamer reads the audit log itself, unbounded, for the audit-log CSV
-// export. *audit.Logger satisfies it.
+// auditStreamer reads the whole audit log, for its export. *audit.Logger
+// implements it.
 type auditStreamer interface {
 	Stream(ctx context.Context, tenantID string, filter audit.QueryFilter, fn func(domain.AuditEntry) error) error
 }
@@ -129,30 +102,21 @@ func (h *exportsHandler) Routes() chi.Router {
 	return r
 }
 
-// parseDateRange reads ?from and ?to from the request. It wraps
-// timefilter.ParseRange, so exports share the date-filter contract of the
-// audit-log and usage queries: RFC3339 or YYYY-MM-DD, both accepted
-// everywhere. A missing value is a zero time.Time.
-//
-// Each store's StreamForExport applies the range in SQL. Nothing filters rows
-// after loading them, so a filtered export does not walk every row in the
-// tenant.
+// parseDateRange reads from and to, as every other route does
+// (timefilter.ParseRange). A missing one is the zero time.
 func parseDateRange(r *http.Request) (from, to time.Time, err error) {
 	return timefilter.ParseRange(r, "from", "to")
 }
 
-// exportFilename returns the download name, with a timestamp so a re-export
-// does not overwrite an earlier file. It is built before the audit row, so
-// the row records the exact filename the operator received. That string is
-// how a file found later is traced back to the export that produced it.
+// exportFilename returns the name of the file, with the time in it. The audit
+// row holds the same name, so a file found later can be traced to its export.
 func exportFilename(stem string) string {
-	// The stamp must be in UTC, so it is unambiguous and does not vary with
-	// the operator's time zone.
+	// Use UTC, so that the name does not depend on a time zone.
 	return fmt.Sprintf("%s-%s.csv", stem, time.Now().UTC().Format("20060102-150405")) //tz:ok
 }
 
-// writeCSVHeaders sets the response headers for a CSV download and gives the
-// response the write deadline an export needs (extendExportWriteDeadline).
+// writeCSVHeaders sets the headers of a CSV download and gives it more time to
+// write (extendExportWriteDeadline).
 func writeCSVHeaders(w http.ResponseWriter, r *http.Request, filename string) *csv.Writer {
 	extendExportWriteDeadline(w, r)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -162,14 +126,10 @@ func writeCSVHeaders(w http.ResponseWriter, r *http.Request, filename string) *c
 	return csv.NewWriter(w)
 }
 
-// extendExportWriteDeadline moves this response's write deadline to
-// exportTimeout + exportWriteGrace from now. The server's WriteTimeout (35 s,
-// cmd/hardcount/main.go) bounds every response's writes. Without this call,
-// an export would be cut at 35 s, mid-file, although its route allows five
-// minutes. The call
-// reaches the connection through the middleware's writers, which all
-// Unwrap. A writer that cannot take a deadline is logged. Such an export
-// still works, but is cut at the server's WriteTimeout.
+// extendExportWriteDeadline lets this response write for exportTimeout +
+// exportWriteGrace. Without it, the server would cut the file after its 35 s
+// WriteTimeout. If the deadline cannot be set, that is logged, and a long
+// export is cut.
 func extendExportWriteDeadline(w http.ResponseWriter, r *http.Request) {
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(exportTimeout + exportWriteGrace)); err != nil {
 		slog.WarnContext(r.Context(), "csv export: could not extend the write deadline — an export longer than the server's WriteTimeout will be cut off",
@@ -177,37 +137,14 @@ func extendExportWriteDeadline(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// auditExport records a bulk data egress. It is the gate an export must pass
-// before it streams a single byte.
+// auditExport writes the audit row of an export. Call it before the first byte
+// is sent, and send nothing if it fails.
 //
-// The order is the point, and it is why this is not a defer:
+// In this order, the worst case is a row for an export that did not finish. In
+// the other order, a crash could leave a file full of customer data with no
+// row, and nobody could write it later.
 //
-//   - Emit, then stream: this can only over-record. An export that is audited
-//     and then fails mid-file leaves a row for a file the operator never fully
-//     got. A reader can reconcile that against the EXPORT_INCOMPLETE marker.
-//   - Stream, then emit: this under-records, and that cannot be undone. If
-//     the connection dies mid-stream, a 5-minute timeout fires or the
-//     process restarts, pages of customer PII have already left Hardcount
-//     and the completion row is never written. audit_log would say nothing
-//     happened, and an append-only compliance log gives no second chance to
-//     write it.
-//
-// So the row records the attempt: an operator asked Hardcount for the
-// tenant's customers, invoices, subscriptions, usage or audit log. That is
-// the fact a chain of custody needs. It fails closed: if the row cannot be
-// written, the handler returns 5xx and streams nothing. An export Hardcount
-// cannot record is an export it does not perform.
-//
-// The row is written on its own transaction. An export is a read, so there
-// is no business transaction to join (ADR-090's shared-fate LogInTx needs
-// one). audit.Logger.Log detaches from the caller's cancellation
-// (run.Record). So a client that hangs up the moment the export starts still
-// leaves the row behind.
-//
-// The row has no row count, on purpose. The count is unknown before the first
-// page is fetched, and a number Hardcount cannot know to be true is a lie in
-// a permanent record. resource_id is empty for the same reason: a bulk export
-// has no single subject.
+// The row has no number of rows, because that is not known yet.
 func (h *exportsHandler) auditExport(r *http.Request, tenantID, resourceType, filename string, filters map[string]any) error {
 	return h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionExport, resourceType, "", "",
 		map[string]any{
@@ -217,10 +154,8 @@ func (h *exportsHandler) auditExport(r *http.Request, tenantID, resourceType, fi
 		})
 }
 
-// exportScope describes what the export selected, for the audit row's
-// metadata. An empty date filter is recorded as "all". "The operator took the
-// entire table" is the fact worth having, and a missing key would read as a
-// missing detail, not as an unfiltered dump.
+// exportScope returns the export's filters for the audit row. Without a date
+// it says "all", because a missing key could look like a mistake.
 func exportScope(from, to time.Time) map[string]any {
 	if from.IsZero() && to.IsZero() {
 		return map[string]any{"date_range": "all"}
@@ -235,17 +170,10 @@ func exportScope(from, to time.Time) map[string]any {
 	return m
 }
 
-// csvSafe neutralizes spreadsheet (CSV) formula injection. Excel, Google
-// Sheets and LibreOffice read a cell as a formula when its first character is
-// one of = + - @ TAB CR. So a customer-controlled value like "=HYPERLINK(...)"
-// or "@SUM(...)" runs when the operator opens the export. A single quote in
-// front of such a value makes it show as text. Empty strings pass through.
-// It is applied to free-text columns that outsiders control (display names,
-// external IDs, emails, codes, idempotency keys).
-//
-// The CSV is what an operator hands an auditor, and a file that runs code
-// when opened is not evidence. The audit-log export makes this matter more,
-// because customer display names reach it through resource_label.
+// csvSafe makes a text safe to open in a spreadsheet. Excel, Google Sheets and
+// LibreOffice run a cell that starts with = + - @ TAB or CR as a formula. A
+// quote in front makes it text. Use it for every column that someone outside
+// can write, such as a name or an email.
 func csvSafe(s string) string {
 	if s == "" {
 		return s
@@ -257,11 +185,9 @@ func csvSafe(s string) string {
 	return s
 }
 
-// flushAndContinue flushes the csv buffer to the underlying response
-// so streaming clients see partial output. Without the flush, large
-// exports buffer until completion. So nothing between the handler and the
-// socket may buffer the response: a buffering wrapper would hold the whole
-// CSV in memory (ADR-090).
+// flushAndContinue sends what has been written so far. Nothing between here
+// and the connection may buffer the response, or the whole file would be held
+// in memory (ADR-090).
 func flushAndContinue(cw *csv.Writer, w http.ResponseWriter) error {
 	cw.Flush()
 	if err := cw.Error(); err != nil {
@@ -271,22 +197,11 @@ func flushAndContinue(cw *csv.Writer, w http.ResponseWriter) error {
 	return nil
 }
 
-// exportAbort makes a mid-stream failure visible in the file. By the time a
-// store error or a ctx timeout hits, the HTTP status is already 200, because
-// the headers went out with the first row. Without a marker, the stream would
-// just end. The cut-off CSV would look like a complete export, and feed
-// partial books into whatever the operator reconciles against.
-//
-// So exportAbort writes a trailing EXPORT_INCOMPLETE record, a signal a
-// machine can check, and logs an error on the server. The documented
-// contract: a row whose first cell is EXPORT_INCOMPLETE means discard the
-// file and retry. The marker is best-effort by design: if the client
-// connection itself died, the write fails silently, and that client is not
-// reading anyway.
-//
-// auditExport runs before the stream, so the audit row is already written.
-// An aborted export still leaves the true record: data was requested and
-// partly handed over.
+// exportAbort ends a file that could not be finished with a line that starts
+// with EXPORT_INCOMPLETE. The status was sent as 200 with the first row, so
+// without this line the file would look complete. Whoever reads such a file
+// must throw it away and export again. If the client has gone, the line is
+// lost too, but then nobody reads the file.
 func exportAbort(ctx context.Context, cw *csv.Writer, resource string, err error) {
 	slog.ErrorContext(ctx, "csv export aborted mid-stream — emitted EXPORT_INCOMPLETE marker",
 		"resource", resource, "error", err)
@@ -294,18 +209,15 @@ func exportAbort(ctx context.Context, cw *csv.Writer, resource string, err error
 	cw.Flush()
 }
 
-// exportAuditFailed answers a request whose audit row could not be written.
-// No CSV headers are set and no bytes are written yet, so this is a clean
-// 500, and the export does not happen. audit.Logger.Log has already logged
-// the cause and incremented hardcount_audit_write_errors_total.
+// exportAuditFailed answers 500 for an export whose audit row could not be
+// written. Nothing has been sent yet.
 func exportAuditFailed(w http.ResponseWriter, r *http.Request, resourceType string, err error) {
 	slog.ErrorContext(r.Context(), "export REFUSED — its audit row could not be written (fail-closed)",
 		"resource", resourceType, "error", err)
 	respond.InternalError(w, r)
 }
 
-// timePtrCSV formats a *time.Time as RFC3339 or empty string. Used
-// for nullable columns (canceled_at, paid_at, voided_at, etc).
+// timePtrCSV returns the time as text, or "" for nil.
 func timePtrCSV(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -313,7 +225,7 @@ func timePtrCSV(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// csvExport is one export: what the audit row says about it, and its rows.
+// csvExport is one export.
 type csvExport struct {
 	name         string         // the download's name, without the timestamp
 	resourceType string         // the audit row's resource type
@@ -323,10 +235,9 @@ type csvExport struct {
 	rows func(ctx context.Context, tenantID string, write func(cells ...string) error) error
 }
 
-// streamCSV answers with e as a CSV download. It writes the export's audit
-// row first (auditExport), and answers 500 with no file when it cannot. A
-// failure after the first byte ends the file with the EXPORT_INCOMPLETE
-// marker (exportAbort).
+// streamCSV answers with e as a CSV file. It writes the audit row first and
+// answers 500 without a file if that fails. If reading fails later, the file
+// ends with EXPORT_INCOMPLETE (exportAbort).
 func (h *exportsHandler) streamCSV(w http.ResponseWriter, r *http.Request, e csvExport) {
 	tenantID := auth.TenantID(r.Context())
 	if tenantID == "" {
@@ -408,26 +319,17 @@ func (h *exportsHandler) exportInvoices(w http.ResponseWriter, r *http.Request) 
 			"total_amount_cents", "amount_due_cents", "amount_paid_cents",
 			"credits_applied_cents",
 			"billing_period_start", "billing_period_end",
-			// uncollectible_at sits beside its sibling dates. A written-off
-			// invoice that is later recovered reaches status='paid'. Without
-			// this column, its row is byte-identical to one never written off.
-			// Recovering bad debt is a distinct accounting event, and the export
-			// is the only lasting place an accountant can find one.
+			// An accountant needs these columns for an invoice that was
+			// written off:
 			//
-			// tax_provider and tax_transaction_id are what the tenant needs to
-			// claim bad-debt tax relief itself (ADR-111). Hardcount does not
-			// reverse tax on a write-off, so the claim is the tenant's own, and it
-			// has conditions. In the UK, the debt must have stayed unpaid for 6
-			// months and be written off to a separate bad-debt account. In CA, NY
-			// and TX, it must be charged off for federal income tax purposes.
-			// Every other input those tests need is already here: status,
-			// tax_amount_cents, uncollectible_at, due_at, paid_at and
-			// amount_paid_cents.
-			//
-			// tax_reversed_at adds whether Hardcount already reversed the tax at
-			// the provider, as it did for invoices written off before ADR-111.
-			// That one fact decides whether the tenant's own claim would be a
-			// double claim.
+			//   - uncollectible_at. An invoice that is paid after all has the
+			//     status paid, and only this column shows that it was written
+			//     off before.
+			//   - tax_provider and tax_transaction_id. Hardcount does not give
+			//     back the tax of an invoice that is written off, so the
+			//     tenant may claim it (ADR-111).
+			//   - tax_reversed_at. Older versions did give it back. Then the
+			//     tenant must not claim it again.
 			"tax_provider", "tax_transaction_id", "tax_reversed_at",
 			"issued_at", "due_at", "paid_at", "voided_at", "uncollectible_at",
 			"created_at",
@@ -463,11 +365,9 @@ func (h *exportsHandler) exportInvoices(w http.ResponseWriter, r *http.Request) 
 
 // ---- Usage events ----
 
-// usageExportSpanTooLong reports whether from..to is longer than
-// usageExportMaxSpanDays days, allowing for clock changes. 366 days in the
-// account's time zone that hold two autumn clock changes and one spring one
-// last 366 × 24 hours plus one clock change: one hour in most zones, two in
-// Antarctica/Troll.
+// usageExportSpanTooLong reports whether the range is longer than
+// usageExportMaxSpanDays. It allows two hours more, because days on which the
+// clocks change are longer.
 func usageExportSpanTooLong(from, to time.Time) bool {
 	return to.Sub(from) > usageExportMaxSpanDays*24*time.Hour+2*time.Hour
 }
@@ -478,7 +378,7 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 		respond.FromError(w, r, err, "export")
 		return
 	}
-	// The range is required, because this table has no bound.
+	// Require a range, because there can be very many events.
 	if from.IsZero() || to.IsZero() {
 		respond.BadRequest(w, r, "usage-events export requires `from` and `to` query params (RFC3339)")
 		return
@@ -487,10 +387,9 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 		respond.BadRequest(w, r, fmt.Sprintf("date range exceeds %d days — split into multiple calls", usageExportMaxSpanDays))
 		return
 	}
-	// Optional filters, the same as GET /v1/usage-events, so the dashboard's
-	// Export CSV downloads exactly the rows the Usage page lists. A malformed
-	// dimensions pair is refused: dropping it would export unfiltered rows
-	// as if filtered.
+	// Take the filters of GET /v1/usage-events, so that the file has the rows
+	// that the page shows. Refuse a filter that cannot be read; without it,
+	// the file would have all rows.
 	q := r.URL.Query()
 	dims, err := usage.ParseDimensionsParam(q.Get("dimensions"))
 	if err != nil {
@@ -509,11 +408,8 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 	if q.Get("dimensions") != "" {
 		scope["dimensions"] = q.Get("dimensions")
 	}
-	// The provider_cost_* columns (ADR-079, in cents per ADR-130 §3) serve
-	// the margin join in an operator's own data warehouse. That is the
-	// checked peer workflow: Metronome exports events with cost metadata for
-	// this purpose. The in-app margin card covers the common case, and the
-	// CSV keeps finance reconciliation possible.
+	// The provider_cost_* columns let a tenant compute its margin in its own
+	// tools (ADR-079, ADR-130).
 	h.streamCSV(w, r, csvExport{
 		name: "usage-events", resourceType: "usage_event", scope: scope,
 		columns: []string{
@@ -550,28 +446,14 @@ func (h *exportsHandler) exportUsageEvents(w http.ResponseWriter, r *http.Reques
 
 // ---- Audit log ----
 
-// exportAuditLog streams the tenant's audit log as CSV: the compliance
-// evidence pack, built on the server.
+// exportAuditLog sends the audit log as CSV. It has no limit, because a file
+// that is cut short would look complete (audit.Logger.Stream).
 //
-// audit.Logger.Stream applies no cap, so the export is bounded only by its
-// filters. A cap would silently cut the evidence itself, and the operator
-// would get a file that looks complete, with nothing in it saying otherwise.
-//
-// The export audits itself. The row is written before the stream begins, so
-// it is always in the log. "Who took a copy of the audit log?" is the one
-// question a tamper-evidence system must always be able to answer about
-// itself.
-//
-// Whether the row is in the file is a different, weaker claim. An unfiltered
-// export contains its own row: the snapshot is taken after the write, newest
-// first, so the row is the first data row. But any filter that does not match
-// the row excludes it, as it would exclude any other row. That is correct,
-// not a gap, since the row is in the log either way. But in general the file
-// does not certify itself.
+// The export is in the audit log itself. Without a filter, its own row is the
+// first in the file.
 func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) {
-	// Use the param names and parsing of the audit-log read route
-	// (audit.Handler.list), so the dashboard's on-screen filters and its
-	// Export select the same rows.
+	// Read the dates as the audit log's list does, so that both select the
+	// same rows.
 	dateFrom, dateTo, err := timefilter.ParseRange(r, "date_from", "date_to")
 	if err != nil {
 		respond.FromError(w, r, err, "export")
@@ -614,26 +496,11 @@ func (h *exportsHandler) exportAuditLog(w http.ResponseWriter, r *http.Request) 
 						metaJSON = string(b)
 					}
 				}
-				// Run csvSafe on every column that is not an id Hardcount made or a
-				// closed vocabulary. resource_label carries customer display names
-				// and plan or subscription names. actor_name is a customer's display
-				// name on customer-actor rows. metadata is a free-form bag.
-				//
-				// request_id is neutralized too, on purpose. Hardcount makes it on
-				// the server today (ADR-090 §6). Before that, chi's middleware
-				// copied an inbound X-Request-Id as it came. audit_log is
-				// append-only, so a row written before that change still carries
-				// whatever string its caller chose, a live formula included. The
-				// column cannot be cleaned afterwards. It can only be shown safely.
-				//
-				// ip_address gets the same treatment, for the same reason. An
-				// exemption would rest on "TrustedClientIP only ever yields a
-				// net.ParseIP-validated value". That is an argument about what the
-				// code writes today, and the append-only rule defeats it: the log
-				// outlives its writers. csvSafe on a well-formed IP changes nothing
-				// (no address begins with = + - @). So an exemption would gain
-				// nothing, and lose the one guarantee that has to hold for a
-				// permanent record.
+				// Use csvSafe for every column that is not an ID made by
+				// Hardcount or one of a fixed set of words. That includes
+				// request_id, because in rows from older versions the client
+				// could choose it, and rows are never changed. It includes
+				// ip_address too, where it changes nothing today.
 				return write(
 					e.ID,
 					e.CreatedAt.UTC().Format(time.RFC3339),

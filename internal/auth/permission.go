@@ -62,9 +62,8 @@ func hasPermission(c Caller, perm Permission) bool {
 	case c.KeyType == KeyTypeSecret:
 		return true
 	case c.KeyType == KeyTypeIngest:
-		// A LiteLLM proxy or another gateway keeps an ingest key in its
-		// config, so a leaked copy must not refund, void, read customers or
-		// mint keys.
+		// A gateway such as LiteLLM keeps an ingest key in its configuration.
+		// A leaked one must not refund, void, read customers or create keys.
 		return perm == PermUsageIngest
 	default:
 		// No key type, or an unknown one: only a fault could build such a

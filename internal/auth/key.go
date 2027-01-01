@@ -55,8 +55,7 @@ func displayPrefix(raw string) (string, bool) {
 	return "", false
 }
 
-// mintKey returns a new raw key of kt in mode livemode, its display prefix,
-// and its hash.
+// mintKey returns a new key of type kt, its display prefix and its hash.
 func mintKey(kt KeyType, livemode bool) (raw, display, hash string) {
 	secret := make([]byte, secretBytes)
 	rand.Read(secret)

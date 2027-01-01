@@ -440,8 +440,8 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		RestoreCatchUp:      payment.NewCatchUp(stripeAdapter, stripeClients, tenantStripeSvc, customerStore, creditNoteStore),
 	}
 
-	// Each customer's purchases from their cost link, against a leaked link
-	// asking the tax provider without end.
+	// Limit each customer's purchases from their cost page, so that a leaked
+	// link cannot ask the tax provider without end.
 	customerH.SetPurchases(customerTopupStarter{invoices: invoiceSvc, pageBaseURL: settings.HostedInvoiceBaseURL}, ratelimit.New(customer.PurchasesPerHour, time.Hour))
 	costDashboardSvc.SetPurchases(costDashboardPurchases{invoices: invoiceSvc})
 	customerH.SetCreditPageBaseURL(settings.HostedInvoiceBaseURL)

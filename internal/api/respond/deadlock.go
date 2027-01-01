@@ -26,20 +26,16 @@ func ConcurrentChange() error {
 	return errs.InvalidState(concurrentChangeMessage).WithCode("concurrent_change")
 }
 
-// ConcurrentChangeAsConflict returns a 409 concurrent_change in place of err
-// when Postgres aborted the request's transaction to break a deadlock
-// (SQLSTATE 40P01), or ended a statement that waited longer than
-// lock_timeout for a lock another transaction held (SQLSTATE 55P03). Any
-// other error, nil included, comes back unchanged; a statement timeout
-// (57014) is not converted. The raw error goes to the log at WARN with the
-// route, on a line that names which of the two it was, because the answer
-// carries neither.
+// ConcurrentChangeAsConflict turns two Postgres errors into a 409
+// concurrent_change: a deadlock (SQLSTATE 40P01), and a wait for a lock that
+// took longer than lock_timeout (55P03). Any other error comes back as it is,
+// also a statement timeout (57014). The log says which of the two it was, and
+// on which route.
 //
-// Call it only in a handler, and only where everything the request committed
-// before the transaction that failed is safe to run twice (ADR-136 lists the
-// routes). Never call it in a service or a store: callers there read
-// errs.ErrInvalidState as a harmless outcome, such as a webhook already
-// handled, so a deadlock turned into one would be dropped instead of run
+// Call it only in a handler, and only where the request can safely run again
+// from the start (ADR-136 lists the routes). Never call it in a service or a
+// store. Their callers take errs.ErrInvalidState as harmless, such as a
+// webhook that was handled before, so the work would be dropped and not tried
 // again.
 func ConcurrentChangeAsConflict(r *http.Request, err error) error {
 	if postgres.IsLockTimeout(err) {

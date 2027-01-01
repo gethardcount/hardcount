@@ -9,27 +9,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/api/respond"
 )
 
-// SecurityHeaders adds standard security headers to every response. They are
-// defense in depth, which enterprise security audits expect. appEnv is
+// SecurityHeaders adds the usual security headers to every response. appEnv is
 // config.Config.Env.
 func SecurityHeaders(appEnv string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// HSTS: tell browsers to always use HTTPS (skip in local dev)
+			// Tell browsers to use only HTTPS, except in local development.
 			if appEnv != "local" {
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}
 
-			// Prevent MIME sniffing
+			// Stop browsers from guessing the content type.
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 
-			// Prevent clickjacking
+			// Do not let another site show this one in a frame.
 			w.Header().Set("X-Frame-Options", "DENY")
 
-			// Disable client-side caching for API responses (financial data)
+			// Do not let anyone store an answer, because it can hold financial
+			// data.
 			w.Header().Set("Cache-Control", "no-store")
 
-			// Referrer policy: do not leak URLs to third parties
+			// Do not tell other sites the full address of a page.
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 
 			next.ServeHTTP(w, r)
@@ -37,14 +37,11 @@ func SecurityHeaders(appEnv string) func(http.Handler) http.Handler {
 	}
 }
 
-// MetricsAuth protects the /metrics endpoint with a bearer token.
-// Without METRICS_TOKEN the endpoint is open outside production, for local
-// dev. In production it answers 401 to everyone: the scrape is operational
-// data and costs database queries, and an address allowlist in front of it
-// stops holding once a load balancer makes every caller a private address.
-// It refuses the scrape rather than the boot, so an install that does not
-// scrape metrics still starts. appEnv is
-// config.Config.Env, and token is METRICS_TOKEN (config.Server.MetricsToken).
+// MetricsAuth asks for the token METRICS_TOKEN on /metrics. Without one set,
+// /metrics is open in development and answers 401 in production: the metrics
+// say much about the business, and each read costs database queries. The
+// server still starts, because not everyone reads metrics. appEnv is
+// config.Config.Env.
 func MetricsAuth(appEnv, token string, next http.Handler) http.Handler {
 	prod := appEnv == "production"
 	if token == "" && prod {
@@ -57,8 +54,8 @@ func MetricsAuth(appEnv, token string, next http.Handler) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// No token configured. Decided before the compare below, because an
-		// empty bearer equals an empty token.
+		// Decide this before the comparison below, because an empty token
+		// equals an empty bearer.
 		if token == "" {
 			if prod {
 				unauthorized(w, r)
@@ -68,8 +65,8 @@ func MetricsAuth(appEnv, token string, next http.Handler) http.Handler {
 			return
 		}
 
-		// Check Authorization: Bearer <token>, in constant time so the
-		// response time does not depend on how much of the token matched.
+		// Compare in constant time, so that the time does not show how much of
+		// the token was right.
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 			unauthorized(w, r)

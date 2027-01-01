@@ -8,18 +8,16 @@ import (
 	"github.com/rs/xid"
 )
 
-// requestIDPrefix marks an id the server minted. audit_log is append-only,
-// and rows older than RequestID may hold an id a client chose.
+// requestIDPrefix marks an ID that the server made. In audit rows from older
+// versions, the client may have chosen it.
 const requestIDPrefix = "req_"
 
-// RequestID gives every request a new id, "req_" and an xid, and never takes
-// one from the client: the id is stamped on the request's audit rows and log
-// lines, so a client that chose it could forge or collide that evidence. A
-// client matches its request to them by the Hardcount-Request-Id header.
+// RequestID gives every request a new ID, "req_" and an xid. It never takes
+// one from the client, because the ID is on the audit rows and log lines, and
+// a client could fake it. The client finds its ID in the Hardcount-Request-Id
+// header, which every answer has.
 //
-// The id is stored under chi's RequestIDKey, so chimw.GetReqID returns it,
-// and it is the Hardcount-Request-Id response header, set before the handler
-// runs, so every answer carries it, even one with no body.
+// The ID is stored where chi keeps it, so chimw.GetReqID returns it.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := requestIDPrefix + xid.New().String()

@@ -8,29 +8,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
-// CSRFGuard refuses a write a browser sent from another site, before the
-// session cookie the browser attached on its own can act. CORS cannot do
-// this: it decides whether a page may read an answer, not whether the
-// request runs. A cross-site sign-in matters most, because sign-in sets the
-// session cookie.
+// CSRFGuard refuses a write that a browser sent from another site, because the
+// browser adds the session cookie by itself. CORS does not stop that: the
+// other site cannot read the answer, but the request still runs. Sign-in
+// matters most, because it sets the cookie.
 //
-// GET, HEAD, OPTIONS and TRACE pass. Any other method passes or answers 403
-// "cross-site request blocked", by the first rule that applies:
+// GET, HEAD, OPTIONS and TRACE pass. For any other method, the first of these
+// rules that fits decides:
 //
-//   - A Bearer Authorization header with no session cookie passes: a browser
-//     never attaches a key on its own. With a session cookie too, the rules
-//     below apply, or a junk Bearer header would let the cookie through.
-//   - Sec-Fetch-Site same-origin or none passes, and cross-site is refused.
-//     same-site passes only from a listed origin, so a sibling subdomain is
+//   - An API key without a session cookie passes, because a browser never adds
+//     a key by itself. With a cookie too, the next rules decide. Otherwise a
+//     made-up key would let the cookie through.
+//   - Sec-Fetch-Site: same-origin and none pass, and cross-site is refused.
+//     same-site passes only from a listed origin, so another subdomain is
 //     refused.
-//   - With no Sec-Fetch-Site, or a value it does not know, a listed Origin
-//     passes and any other Origin is refused. A request with neither header
-//     passes: every browser sends one of them on a cross-site write, and page
-//     script cannot remove them, so it did not come from a browser.
+//   - Without a known Sec-Fetch-Site, a listed Origin passes and any other is
+//     refused. With neither header the request passes: every browser sends one
+//     of them, so it did not come from a browser.
 //
-// allowedOrigins is CORS_ALLOWED_ORIGINS: each listed origin matches as in
-// CORS (originSet), and a bare "*" allows no origin here. Mount the guard on
-// every group that accepts the session cookie. ADR-093 has the threat model.
+// allowedOrigins is CORS_ALLOWED_ORIGINS. A "*" in it allows no origin here.
+// Use the guard on every group that takes the session cookie. ADR-093
+// describes the attacks.
 func CSRFGuard(allowedOrigins []string) func(http.Handler) http.Handler {
 	allow := newOriginSet(allowedOrigins)
 	return func(next http.Handler) http.Handler {
