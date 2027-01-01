@@ -148,9 +148,12 @@ func (s *PostgresStore) ProviderCostRatesTx(ctx context.Context, tx *sql.Tx) ([]
 
 // SaveListCostTx saves the rate a price list gives a cost, in USD, on the
 // caller's transaction, and records it as the rate the list last wrote. It
-// replaces the rate the account has. The caller has left out the costs a
-// person set. A rate a person saves or deletes between that read and this write
-// is lost, and the update's audit row then names the rate as it was read.
+// replaces the rate the account has, so the caller leaves out the costs a
+// person set.
+//
+// A rate that a person saves or deletes between the caller's read and this
+// write is lost, and the update's audit row then names the rate as it was
+// read.
 func (s *PostgresStore) SaveListCostTx(ctx context.Context, tx *sql.Tx, tenantID string, c domain.ProviderCostRate) (domain.ProviderCostRate, error) {
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO provider_cost_rates (tenant_id, provider, model, token_type, unit_cost_cents, currency, list_unit_cost_cents)
@@ -548,7 +551,8 @@ func parseUnitCostCents(raw json.RawMessage) (decimal.Decimal, error) {
 func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	var req ProviderCostRequest
-	// Refuse an unknown field, such as the old cost_per_token.
+	// Refuse an unknown field, so a rate sent under a wrong name is not
+	// ignored.
 	if !respond.DecodeStrict(w, r, &req) {
 		return
 	}

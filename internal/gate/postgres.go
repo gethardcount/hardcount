@@ -157,7 +157,8 @@ func (s *PostgresStore) Candidates(ctx context.Context, tenantID string, since, 
 // Warn records that the customer was warned (credit_low_warned_at) and runs
 // send in the same transaction, so the event is queued once even if the job
 // restarts or moves to another server. It does neither, and returns false,
-// when either fails:
+// unless both hold:
+//
 //   - The customer is not warned yet: otherwise one fall would be sent twice.
 //   - They have held credit in currency: otherwise a customer who never had
 //     any would be told it is low.

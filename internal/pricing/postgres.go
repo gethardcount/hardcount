@@ -280,9 +280,8 @@ func (s *PostgresStore) ListPlansPage(ctx context.Context, tenantID string, limi
 	return plans, total, rows.Err()
 }
 
-// UpdatePlan locks the plan and saves what guard returns for it (Store).
-// Without the lock, two updates at once could each read the old plan, and the
-// later one would undo the other's change.
+// UpdatePlan implements Store. Without the lock, two updates at once could
+// each read the same plan, and the later one would undo the other's change.
 func (s *PostgresStore) UpdatePlan(ctx context.Context, tenantID, id string, guard func(locked domain.Plan) (domain.Plan, error), emit func(tx *sql.Tx, updated domain.Plan, lostDefault *domain.Plan) error) (domain.Plan, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

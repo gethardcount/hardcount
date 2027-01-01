@@ -58,9 +58,9 @@ func (h *Handler) Routes() chi.Router {
 // Quantity is kept raw, so a bad value is a 422 that names the field, not a
 // 400 for the whole body.
 //
-// Properties is the old name of Dimensions. It is read only to refuse an
-// event that still uses it: stored without its labels, the event could be
-// billed at the wrong price. null and {} count as absent.
+// Properties is another name for Dimensions that some clients still send. It
+// is read only to refuse the event: stored without its labels, the event could
+// be billed at the wrong price. null and {} count as absent.
 type APIEvent struct {
 	ExternalCustomerID string           `json:"external_customer_id"`
 	EventName          string           `json:"event_name"`
@@ -72,7 +72,7 @@ type APIEvent struct {
 }
 
 // hasProperties reports whether raw holds anything but null or {}. A client
-// made from the old spec may send either for a field it does not use.
+// may send either for a field it does not use.
 func hasProperties(raw json.RawMessage) bool {
 	if len(raw) == 0 {
 		return false

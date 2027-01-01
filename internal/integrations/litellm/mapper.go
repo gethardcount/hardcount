@@ -253,7 +253,7 @@ var modelFamilies = []modelFamily{
 	{"gpt-5.2-pro", "gpt-5.2-pro"},
 	{"gpt-5.2", "gpt-5.2"},
 	{"chat-latest", "chat-latest"},
-	// o-series reasoning models (legacy; per-model page prices).
+	// The o-series models, each priced under its own name.
 	{"o1-mini", "o1-mini"},
 	{"o1-pro", "o1-pro"},
 	{"o1", "o1"},
@@ -277,7 +277,7 @@ var modelFamilies = []modelFamily{
 	{"gpt-4.1-mini", "gpt-4.1-mini"},
 	{"gpt-4.1-nano", "gpt-4.1-nano"},
 	{"gpt-4.1", "gpt-4.1"},
-	// Legacy OpenAI families.
+	// Older OpenAI models.
 	{"gpt-4o-mini", "gpt-4o-mini"},
 	{"gpt-4o", "gpt-4o"},
 	{"gpt-4-turbo", "gpt-4-turbo"},

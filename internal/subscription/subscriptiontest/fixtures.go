@@ -25,10 +25,9 @@ func Cancel(ctx context.Context, store *subscription.PostgresStore, tenantID, id
 	return CancelWithBill(ctx, store, tenantID, id, subscription.SnapshotOf(sub), clock.Now(ctx), nil)
 }
 
-// CancelWithBill runs the store's cancel (CancelTx) at `at` against
-// expected, with billFn, in a transaction of its own that holds the
-// customer-rules lock, as a plan's end runs it. It commits when the cancel
-// and billFn succeed.
+// CancelWithBill cancels a subscription (CancelTx) and runs billFn, in a
+// transaction that holds the customer-rules lock, as a plan's end does. It
+// commits when both succeed.
 func CancelWithBill(ctx context.Context, store *subscription.PostgresStore, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	sub, err := store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -52,13 +51,9 @@ func CancelWithBill(ctx context.Context, store *subscription.PostgresStore, tena
 	return canceled, nil
 }
 
-// SetBillingCycle re-stamps a newly created subscription's period
-// boundaries. It uses raw SQL on
-// the app pool, scoped by RLS to tenantID. It is test-only on purpose.
-// Production has no unguarded period writer: every closer (code that bills
-// or moves a subscription's billing period) proves a
-// subscription.PeriodSnapshot in its first statement (ADR-115). A fixture
-// that rewinds a subscription to "due" has no snapshot to prove.
+// SetBillingCycle sets a subscription's period with plain SQL, to make one
+// that is due. Only tests may: the server changes a period only with
+// ClosePeriodTx, which checks that the period did not move.
 func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, subscriptionID string, start, end time.Time) {
 	t.Helper()
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)

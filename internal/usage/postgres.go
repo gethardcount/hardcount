@@ -39,9 +39,8 @@ func (s *PostgresStore) Ingest(ctx context.Context, tenantID string, event domai
 	return event, nil
 }
 
-// IngestBatch writes the events in one transaction (Store). inserted holds
-// the indexes of the events it wrote, and deduped counts those already
-// stored, a key repeated inside the batch included.
+// IngestBatch implements Store. A key repeated inside the batch counts as
+// already stored too.
 func (s *PostgresStore) IngestBatch(ctx context.Context, tenantID string, events []domain.UsageEvent) (inserted []int, deduped int, err error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -367,10 +366,9 @@ func (s *PostgresStore) AggregateDailyBuckets(ctx context.Context, tenantID, cus
 	return out, rows.Err()
 }
 
-// AggregateClaims sums a customer's events of one meter, one quantity for
-// each claim (Store). Each event goes to the first claim that matches it, so
-// none is counted twice. Every caller must pass the claims in the same order,
-// domain.ClaimOrder: most labels first.
+// AggregateClaims implements Store. Each event goes to the first claim that
+// matches it, so none is counted twice. Every caller must pass the claims in
+// the same order, domain.ClaimOrder: most labels first.
 func (s *PostgresStore) AggregateClaims(
 	ctx context.Context,
 	tenantID, customerID, meterID string,
