@@ -8,9 +8,7 @@ import { toast } from 'sonner'
 import { ArrowLeft, ChevronDown, ChevronRight, Inbox, RefreshCw } from 'lucide-react'
 
 import { api, type EndpointDelivery } from '@/lib/api'
-// Webhook deliveries are infrastructure egress, so their timestamps are
-// genuinely wall-clock, same family as the audit log and the events live
-// tail (ADR-030 forensic layer).
+// The deliveries happen in real time, so use wallClockNow for their ages.
 import { timeAgo, timeUntil, wallClockNow } from '@/lib/effectiveNow'
 import { showApiError } from '@/lib/formErrors'
 import { pausedEndpointNotice, isAllEvents } from '@/lib/webhookNotices'
@@ -51,11 +49,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
-// One receiver's delivery history, opened from the endpoints table: is this
-// endpoint healthy, what fails, and can it be sent again? A resend here goes
-// to this endpoint only.
+// The deliveries to one endpoint: whether it works, what fails, and a button to
+// send one again, only to this endpoint.
 
-// One page of deliveries.
+// How many deliveries a page has
 const DELIVERIES_PAGE_SIZE = 50
 
 export default function WebhookEndpointDetailPage() {
@@ -65,18 +62,14 @@ export default function WebhookEndpointDetailPage() {
   const queryClient = useQueryClient()
   const [expanded, setExpanded] = useState<string | null>(null)
   const [replayingId, setReplayingId] = useState<string | null>(null)
-  // Re-entrancy guard: `disabled` + the replayingId check only take effect
-  // from the NEXT render, so two clicks dispatched in one tick both pass
-  // them (the rotate handler on the endpoints page documents this race
-  // double-firing for real). A ref updates synchronously and holds inside
-  // the tick. Firing twice matters: each fire is a real outbound webhook.
+  // Stops a second click. disabled and replayingId change only with the next
+  // render, and two quick clicks can both come before that. A ref changes at
+  // once. Each replay really sends a webhook.
   const replayInFlight = useRef(false)
 
-  // The endpoint and one page of its deliveries. An unknown id 404s on
-  // both instead of rendering an empty-but-healthy-looking history. The
-  // endpoint's key sits under the endpoints list's key, so every change that
-  // refreshes the list (Resume here; edit, pause or delete on the list page)
-  // refreshes this read too.
+  // The endpoint and a page of its deliveries. Both give a 404 for an unknown
+  // ID. The key starts like that of the list of endpoints, so a change there,
+  // or Resume here, loads this again.
   const endpointQuery = useQuery({
     queryKey: ['webhook-endpoints', id],
     queryFn: () => api.getWebhookEndpoint(id!),
@@ -87,14 +80,13 @@ export default function WebhookEndpointDetailPage() {
     queryKey: ['webhook-endpoint-deliveries', id, offset],
     queryFn: () => api.listWebhookEndpointDeliveries(id!, { limit: DELIVERIES_PAGE_SIZE, offset }),
     enabled: !!id,
-    // A pending row's ladder resolves on the retry worker's cadence;
-    // refetch keeps the page honest.
+    // A delivery that waits is tried again in the background, so look every few
+    // seconds.
     refetchInterval: 10_000,
   })
   const endpoint = endpointQuery.data
-  // A read that never loaded shows its error in place of the page. A failed
-  // refresh keeps what is shown, under a StaleNotice: the page polls every
-  // 10 seconds, so one failed poll used to replace all of it.
+  // Show the error only if nothing ever loaded. The page loads again every 10
+  // seconds. If one of these fails, keep what is shown, with a StaleNotice.
   const loadError = (!endpoint && endpointQuery.error) || (!data && deliveriesError) || null
   const refreshError = !loadError && (endpointQuery.error ?? deliveriesError)
   const retry = () => { void endpointQuery.refetch(); void refetch() }
@@ -102,10 +94,9 @@ export default function WebhookEndpointDetailPage() {
   const deliveries = data?.data ?? []
   const totalDeliveries = data?.total ?? 0
 
-  // Resume used to be reachable only from All endpoints → Edit → Active.
-  // PATCH with just `active` leaves URL, events and secret as they are. The
-  // confirm shows the URL, so a paused endpoint with a placeholder address
-  // is not resumed by mistake.
+  // Resume sends only `active`, so the address, the events and the secret stay.
+  // Ask first, and show the address, so that nobody resumes an endpoint that
+  // still has one for trying out.
   const [resuming, setResuming] = useState(false)
   const [confirmResume, setConfirmResume] = useState(false)
   const handleResume = async () => {
@@ -141,8 +132,8 @@ export default function WebhookEndpointDetailPage() {
 
   return (
     <>
-      {/* Same header + tab strip as /webhooks — this page is a drill-down
-          of the Endpoints tab, not a third surface. */}
+      {/* The header and the tabs of /webhooks, because this page belongs to its
+          Endpoints tab. */}
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Webhooks</h1>
         <p className="text-sm text-muted-foreground mt-1">Hardcount calls a URL in your app when something happens, such as an invoice paid or a payment failed, so your app can react.</p>
@@ -327,12 +318,10 @@ function DeliveryRows({
         <TableCell className="text-sm text-muted-foreground" title={d.created_at}>
           {timeAgo(d.created_at, wallClockNow())}
         </TableCell>
-        {/* stopPropagation on the CELL: a disabled Button carries
-            pointer-events-none, so clicks on it hit-test through to the
-            cell — without this, pressing a disabled Replay would toggle
-            the row expansion instead. The paused explanation lives in
-            the page header (a tooltip on a disabled button never shows,
-            for the same pointer-events reason). */}
+        {/* Stop the click at the cell. A disabled button does not take it, so
+            it would go to the row and open it. For the same reason a tooltip on
+            that button would never show, so the header says that the endpoint
+            is paused. */}
         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
           <Button
             variant="outline"

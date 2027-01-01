@@ -42,18 +42,16 @@ import { NextStep } from '@/components/NextStep'
 import { useOnboardingSteps } from '@/hooks/useOnboardingSteps'
 
 
-// Static option sets — single source of truth for both the dropdown
-// <SelectItem>s and the Base UI `items` prop that lets <SelectValue>
-// render the selected option's label (Base UI shows the raw value
-// otherwise).
+// The choices of the menus. SelectValue needs them too, as items, or it would
+// show the code and not the words.
 const PLAN_STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
   { value: 'archived', label: 'Archived' },
 ]
 
 const editPlanSchema = z.object({
-  // Trimmed first: the server keeps the old name when it gets a blank one,
-  // so "   " saved as "Plan updated" with nothing changed.
+  // Trim first. For an empty name the server keeps the old one, so a name of
+  // spaces would say "Plan updated" and change nothing.
   name: z.string().trim().min(1, 'Name is required'),
 })
 type EditPlanData = z.infer<typeof editPlanSchema>
@@ -63,9 +61,10 @@ export default function PlanDetailPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [showEdit, setShowEdit] = useState(false)
-  // Home's "Add price" opens this page with the dialog's meter and labels.
+  // "Add price" on Home opens this page with the meter and the labels filled
+  // in.
   const [search, setSearch] = useSearchParams()
-  // The setup list: once a plan has a usage price, a customer is next.
+  // In the setup list, a customer comes after the first price.
   const { stepLeft } = useOnboardingSteps()
 
   const { data: plan, isLoading, error: loadError, refetch } = useQuery({
@@ -82,17 +81,16 @@ export default function PlanDetailPage() {
 
   const { data: subsPage } = useQuery({
     queryKey: ['plan-subscriptions', id],
-    // The plan's active records, one per customer on it, filtered by the
-    // server: in one list with ended ones, newer ended ones would push an
-    // active one off the page. The server returns at most 100; `total` is
-    // the real count.
+    // The active subscriptions, one for each customer on the plan. The server
+    // must filter, because in a list with ended ones too, these could fill the
+    // page. It sends at most 100, and total is how many there are.
     queryFn: () => api.listSubscriptions(`plan_id=${encodeURIComponent(id!)}&status=active&limit=100`),
     enabled: !!id,
   })
   const subsData = subsPage?.data
 
-  // ids= of the subscribers actually shown — the old bare 50-row page
-  // rendered raw customer ids for anyone past the 50th (P11).
+  // Load only the customers that these subscriptions name. A list of all
+  // customers comes in pages, and those on later pages would show as an ID.
   const planSubCustomerIds = useMemo(
     () => Array.from(new Set((Array.isArray(subsData) ? subsData : []).map(s => s.customer_id).filter(Boolean))),
     [subsData],
@@ -125,8 +123,8 @@ export default function PlanDetailPage() {
     return <DetailSkeleton to="/pricing" parentLabel="Plans" />
   }
 
-  // A failed refresh after a load keeps the page (StaleNotice below);
-  // only a page that never loaded becomes the error screen.
+  // If a later load fails, keep the page and show StaleNotice. Show the error
+  // only if the page never loaded.
   if (loadError && !plan) {
     return <LoadError what="this plan" error={loadError} onRetry={() => refetch()} className="py-16" />
   }
@@ -160,9 +158,7 @@ export default function PlanDetailPage() {
         </div>
       </div>
 
-      {/* Key metrics. The plan's settings once each: the Properties card
-          below them repeated currency, status, code and ID, and
-          pushed the prices down (L-08). */}
+      {/* The settings of the plan, each shown once. */}
       <Card>
         <CardContent className="p-0">
           <div className="grid grid-cols-2 divide-border md:flex md:divide-x">
@@ -187,10 +183,11 @@ export default function PlanDetailPage() {
         <NextStep to="/customers" className="mt-3">add a customer</NextStep>
       )}
 
-      {/* The customers on the plan now, each by their active record. */}
+      {/* The customers who are on the plan now. */}
       <Card className="mt-6">
         <CardHeader>
-          {/* No count until the list arrives: "(0)" read as "none" (W-17). */}
+          {/* No number until the list has loaded, because "(0)" would mean that
+              there are none. */}
           <CardTitle className="text-sm">Customers on this plan{subsPage ? ` (${subsTotal})` : ''}</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -257,8 +254,9 @@ export default function PlanDetailPage() {
   )
 }
 
-// Whether new customers start on this plan, with the one write that moves
-// that role. Taking it from another plan names that plan first.
+// NewCustomersCard says whether new customers start on this plan, and can make
+// it so. If another plan has that role, it names that plan before it takes it
+// away.
 function NewCustomersCard({ plan }: { plan: PlanDetail }) {
   const queryClient = useQueryClient()
   const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans })
@@ -270,7 +268,7 @@ function NewCustomersCard({ plan }: { plan: PlanDetail }) {
     setSaving(true)
     try {
       await api.updatePlan(plan.id, { default_for_new_customers: on })
-      // Every plan page: the plan that lost the role has its own.
+      // Load every plan again, because the other plan has lost the role.
       queryClient.invalidateQueries({ queryKey: ['plan'] })
       queryClient.invalidateQueries({ queryKey: ['plans'] })
       toast.success(on ? `New customers now start on ${plan.name}` : 'New customers now start with no plan')
@@ -282,7 +280,7 @@ function NewCustomersCard({ plan }: { plan: PlanDetail }) {
     }
   }
 
-  // The card needs the plan list to name the plan that has the role.
+  // Wait for the list, to name the plan that has the role.
   if (!plans) return null
 
   let line: string
@@ -339,7 +337,7 @@ function EditPlanDialog({ plan, onClose, onSaved }: {
 
   const name = watch('name')
   const hasChanges = name !== plan.name || status !== plan.status
-  // The server refuses to archive the plan new customers start on.
+  // The server refuses to archive the plan that new customers start on.
   const archivingDefault = plan.default_for_new_customers && status === 'archived'
 
   const onSubmit = handleSubmit(async (data) => {

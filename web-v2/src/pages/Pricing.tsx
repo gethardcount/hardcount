@@ -39,9 +39,9 @@ import { EmptyState } from '@/components/EmptyState'
 import { ProviderCostsTab } from '@/components/ProviderCostsTab'
 import { PriceListsTab } from '@/components/PriceListsTab'
 
-// The Pricing tabs, in ?tab= (Plans has none). Setting prices, recording what
-// providers charge and making a plan from a price list are one step of setting up, so
-// they share this page.
+// The tabs, with their names in ?tab=. Plans is the first and has none. They
+// are one page, because prices, provider costs and price lists are one step
+// when setting up.
 const PRICING_TABS = ['plans', 'meters', 'provider-costs', 'price-lists'] as const
 type PricingTab = (typeof PRICING_TABS)[number]
 
@@ -50,7 +50,7 @@ export default function PricingPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tab: PricingTab = PRICING_TABS.find(t => t === searchParams.get('tab')) ?? 'plans'
   const setTab = (t: string) => setSearchParams(t === 'plans' ? {} : { tab: t })
-  // ?create=plan opens the Create plan dialog; closing it drops the query.
+  // ?create=plan opens the Create plan dialog. Closing it removes the query.
   const [createFor, setCreateFor] = useState<'plans' | 'meters' | null>(searchParams.get('create') === 'plan' ? 'plans' : null)
   const closeCreatePlan = () => {
     setCreateFor(null)
@@ -69,7 +69,8 @@ export default function PricingPage() {
   })
   const plans = plansData?.data ?? []
   const meters = metersData?.data ?? []
-  // A meter is billed by the plans that have a price for it (ADR-130).
+  // plansPricing counts the plans that have a price for the meter. Only these
+  // bill it (ADR-130).
   const plansPricing = (meterID: string): number =>
     plans.filter(p => (p.prices ?? []).some(pr => pr.meter_id === meterID)).length
 
@@ -114,12 +115,12 @@ export default function PricingPage() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="mt-6">
-        {/* Four tabs are about as wide as a phone: the strip scrolls
-            sideways instead of widening the page. */}
+        {/* On a phone the tabs are too wide, so they scroll sideways and the
+            page does not. */}
         <div className="-mx-4 max-w-[100vw] overflow-x-auto px-4 md:mx-0 md:px-0">
         <TabsList>
-          {/* Counts only once the lists have loaded: "(0)" over a load
-              error or a skeleton claims an empty list nobody has seen. */}
+          {/* No number until the lists have loaded, because "(0)" would mean
+              that there are none. */}
           <TabsTrigger value="plans">Plans{showCounts ? ` (${plans.length})` : ''}</TabsTrigger>
           <TabsTrigger value="meters">Meters{showCounts ? ` (${meters.length})` : ''}</TabsTrigger>
           <TabsTrigger value="provider-costs">Provider costs</TabsTrigger>
@@ -135,8 +136,8 @@ export default function PricingPage() {
                 what="pricing"
                 error={error}
                 onRetry={() => {
-                  // A failure may have come from any of the tab queries —
-                  // retrying only one leaves the button dead for the rest.
+                  // Any of these requests may have failed, so try them all
+                  // again.
                   for (const key of ['plans', 'meters']) {
                     queryClient.invalidateQueries({ queryKey: [key] })
                   }
@@ -277,7 +278,7 @@ export default function PricingPage() {
             setCreateFor(null)
             queryClient.invalidateQueries({ queryKey: ['meters'] })
             toast.success('Meter created')
-            // Land on the meter page; its prices are set on plans.
+            // Open the new meter. Its prices are set on plans.
             if (meterId) navigate(`/meters/${meterId}`)
           }}
         />
@@ -289,7 +290,7 @@ export default function PricingPage() {
             closeCreatePlan()
             queryClient.invalidateQueries({ queryKey: ['plans'] })
             toast.success('Plan created')
-            // Land on the plan page, where its usage prices are added.
+            // Open the new plan, to add its prices.
             navigate(`/plans/${planId}`)
           }}
         />
@@ -368,9 +369,9 @@ function CreatePlanDialog({ onClose, onCreated }: { onClose: () => void; onCreat
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<{ name?: string; code?: string }>({})
 
-  // A plan is created in the account's default currency, and its prices take
-  // it. Create waits for the settings, so the currency is never a guess. The
-  // dialog's description names the same value.
+  // A new plan has the account's default currency, and its prices take the
+  // plan's. Wait for the settings, so that it is never a guess. The dialog
+  // names it.
   const settings = useTenantSettings()
   const planCurrency = settings.isSuccess ? settings.data.default_currency : undefined
 

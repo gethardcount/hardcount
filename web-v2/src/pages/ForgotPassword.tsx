@@ -12,16 +12,13 @@ import { HardcountLogo } from '@/components/HardcountLogo'
 import { Callout } from '@/components/Callout'
 import { resetSentNotice } from '@/lib/emailOffNotices'
 
-// ForgotPasswordPage is the dashboard's password-reset request flow.
-// Always renders the same "if your email is on file, a reset link
-// has been sent" message regardless of whether the email matched a
-// user — defends against account enumeration via response timing or
-// content. ADR-011.
+// ForgotPasswordPage asks for an email address to send a reset link to. It
+// always says the same, whether or not there is such a user. Otherwise anyone
+// could find out who has an account (ADR-011).
 //
-// When email delivery is not configured on the server (SMTP unset or
-// DASHBOARD_BASE_URL unset), the response carries email_delivery:
-// 'not_configured' and the notice names the other way: a link made on the
-// server with hardcount password-link.
+// If the server cannot send email, the answer has email_delivery:
+// 'not_configured'. The page then names the other way: a link made on the
+// server with `hardcount password-link`.
 export default function ForgotPasswordPage() {
   usePageTitle('Reset password')
   const [email, setEmail] = useState('')

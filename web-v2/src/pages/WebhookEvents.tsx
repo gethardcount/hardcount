@@ -12,9 +12,7 @@ import {
   type WebhookDeliveryView,
 } from '@/lib/api'
 import type { WebhookEvent } from '@/lib/gen/schemas/webhookEvent'
-// Webhook deliveries are infrastructure egress, so their timestamps are
-// genuinely wall-clock (wallClockNow), same family as the audit log and email
-// outbox (ADR-030 forensic layer).
+// The deliveries happen in real time, so use wallClockNow for their ages.
 import { timeAgo, wallClockNow, timeUntil } from '@/lib/effectiveNow'
 import { showApiError } from '@/lib/formErrors'
 import { replayToast } from '@/lib/webhookNotices'
@@ -55,17 +53,17 @@ export default function WebhookEventsPage() {
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['webhook-events', offset],
     queryFn: () => api.listWebhookEvents({ limit: PAGE_SIZE, offset }),
-    // A pending event settles on the retry worker's cadence. A later page
-    // stays still: each new event moves its rows down by one.
+    // A delivery that waits is tried again in the background, so look every few
+    // seconds. Do so only on the first page. On a later one, each new event
+    // would move the rows down.
     refetchInterval: offset === 0 ? 10_000 : false,
-    // The page before stays on screen until the next one is there.
+    // Keep the page on the screen until the next one is there.
     placeholderData: keepPreviousData,
   })
   const events = useMemo(() => data?.data ?? [], [data])
   const total = data?.total ?? 0
-  // Resolve customer ids to display names for exactly the events on
-  // screen (ids=). The old limit=100 page meant any event from a
-  // customer past the 100th rendered a raw id forever (P11).
+  // Load only the customers that these events name. A list of all customers
+  // comes in pages, and those on later pages would show as an ID.
   const eventCustomerIds = useMemo(
     () => Array.from(new Set(events.map(e => e.customer_id).filter((id): id is string => !!id))),
     [events],
@@ -81,9 +79,10 @@ export default function WebhookEventsPage() {
     for (const c of customersData?.data ?? []) m[c.id] = c.display_name
     return m
   }, [customersData])
-  // With no active endpoint, a resend reaches no one, so Resend is left out.
-  // While the endpoints load, or after a failed load, it stays.
-  // Read again on return to the tab, as an endpoint may be added in another.
+  // Without an active endpoint nobody would get the event, so leave Resend out.
+  // While they load, or if they cannot be loaded, show it. Load them again when
+  // the user comes back to this tab, because they may have added one in
+  // another.
   const { data: endpoints } = useQuery({
     queryKey: ['webhook-endpoints'],
     queryFn: () => api.listWebhookEndpoints(),
@@ -91,30 +90,25 @@ export default function WebhookEventsPage() {
   })
   const canResend = !endpoints || endpoints.data.some(e => e.active)
   const [expanded, setExpanded] = useState<string | null>(null)
-  // Clone event id of the operator's most recent replay. The timeline
-  // highlights and scrolls to its deliveries — in a family of 30+ rows
-  // the just-created delivery lands at the BOTTOM of the chronological
-  // list, off-screen, so without this the auto-expand shows everything
-  // except the thing the operator just did.
+  // The event that the last resend made. The list marks its deliveries and
+  // scrolls to them, because they are at the end, and a long list would not
+  // show them.
   const [highlightEventId, setHighlightEventId] = useState<string | null>(null)
   const queryClient = useQueryClient()
 
-  // Single-flight: event replay fans out to EVERY matching endpoint and mints
-  // a fresh clone per call (no server dedup), so a double-click would send the
-  // payload twice to every subscriber under distinct ids they can't collapse.
+  // Must not run twice at the same time. Each call makes a new event and sends
+  // it to every endpoint that wants it. The receiver could not tell that two
+  // are the same, because they have different IDs.
   const handleReplay = useSingleFlight(async (id: string) => {
     try {
       const res = await api.replayWebhookEventV2(id)
-      // The server copies the event and queues it for every active endpoint
-      // in this mode that listens for its type; status says when none does.
+      // The server sends a copy to every active endpoint of this mode that
+      // wants this event. status says if there is none.
       const t = replayToast(res.status)
       toast[t.level](t.title, { description: t.description })
-      // Expand the replayed row AND refetch its timeline. A timeline
-      // that was already open holds a mounted query nothing else
-      // invalidates \u2014 pre-fix it silently kept showing the pre-replay
-      // family, so "watch the new attempt land" showed everything but.
-      // Prefix-invalidate: every family member's timeline shows the
-      // same stitched story, so all mounted copies must move together.
+      // Open the row and load its deliveries again, also if it was open
+      // already. All rows of copies of one event show the same deliveries, so
+      // load them all.
       setHighlightEventId(res.event_id)
       queryClient.invalidateQueries({ queryKey: ['webhook-deliveries'] })
       queryClient.invalidateQueries({ queryKey: ['webhook-events'] })
@@ -126,9 +120,8 @@ export default function WebhookEventsPage() {
 
   return (
     <>
-      {/* Same header + tab strip as /webhooks: Endpoints and Events are two
-          tabs of ONE surface. This page owns the Events tab; selecting
-          Endpoints navigates back. */}
+      {/* Endpoints and Events are two tabs of one page. This one is Events, and
+          the other tab goes to /webhooks. */}
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Webhooks</h1>
         <p className="text-sm text-muted-foreground mt-1">Hardcount calls a URL in your app when something happens, such as an invoice paid or a payment failed, so your app can react.</p>
@@ -222,10 +215,8 @@ export default function WebhookEventsPage() {
   )
 }
 
-// EventRows renders the summary row + (when expanded) the per-attempt
-// deliveries timeline. Split into its own component so each row can lazy-
-// fetch its deliveries only when expanded — a page of events shouldn't fire a
-// deliveries query for every row.
+// EventRows is the row of an event and, when it is open, its deliveries. It is
+// a component of its own so that only an open row loads them.
 function EventRows({
   event,
   expanded,
@@ -238,7 +229,7 @@ function EventRows({
   expanded: boolean
   highlightEventId: string | null
   onToggle: () => void
-  // Left out when there is no active endpoint to send to.
+  // Missing if there is no active endpoint to send to.
   onReplay?: () => void
   customerName: Record<string, string>
 }) {
@@ -302,22 +293,19 @@ function EventRows({
   )
 }
 
-// DeliveryTimeline fetches the per-attempt history for a given event and
-// renders a stripped-down timeline.
+// DeliveryTimeline shows the deliveries of an event.
 function DeliveryTimeline({ eventID, highlightEventId, canResend }: { eventID: string; highlightEventId: string | null; canResend: boolean }) {
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['webhook-deliveries', eventID],
     queryFn: () => api.listWebhookDeliveries(eventID),
-    // The family keeps moving while the row is open: replay attempts
-    // land async, and a pending delivery resolves on the retry worker's
-    // 30s cadence. A mounted (= expanded) timeline polls so those flips
-    // arrive without collapsing and re-expanding the row.
+    // A delivery is sent and tried again in the background, so look every few
+    // seconds while the row is open.
     refetchInterval: 5_000,
   })
 
   const deliveries = data?.deliveries ?? []
-  // First delivery born from the operator's latest replay — the ring
-  // marks all of them, the scroll goes to the first.
+  // The first delivery of the last resend. All of them are marked, and the page
+  // scrolls to this one.
   const firstHighlight = highlightEventId
     ? deliveries.findIndex(d => d.event_id === highlightEventId)
     : -1
@@ -346,18 +334,14 @@ function DeliveryTimeline({ eventID, highlightEventId, canResend }: { eventID: s
       </div>
     )
   }
-  // The timeline stitches the ORIGINAL event's deliveries together with
-  // every replay clone's — one shared story, oldest first. Say so in the
-  // header: a row whose own fan-out was 3 deliveries can legitimately
-  // show a 30-row timeline once operators have replayed it, and an
-  // unexplained count reads as a bug.
+  // The list also has the deliveries of every resend, oldest first. Say so in
+  // the header, or the number would look too high for one event.
   const replayCount = new Set(deliveries.filter(d => d.is_replay).map(d => d.event_id)).size
   return (
     <div className="px-6 py-4">
       <h3 className="text-xs font-semibold uppercase text-muted-foreground mb-3">
-        {/* "deliveries", not "attempts": each row is one delivery, whose own
-            retry ladder can span up to 6 HTTP attempts (attempt_count). The
-            old label under-counted reality by up to 6×. */}
+        {/* Say "deliveries" and not "attempts". A delivery that fails is tried
+            several times, and attempt_count says how often. */}
         Delivery Timeline ({deliveries.length} {deliveries.length === 1 ? 'delivery' : 'deliveries'}
         {replayCount > 0 && ` · original + ${replayCount} ${replayCount === 1 ? 'resend' : 'resends'}`})
       </h3>
@@ -388,12 +372,11 @@ function DeliveryRow({ delivery }: { delivery: WebhookDeliveryView }) {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            {/* attempt_no is a global sequence across endpoints + replay
-                clones — labeling it "Attempt #" implied per-endpoint
-                numbering. "Delivery #" matches what the number actually
-                counts. */}
+            {/* attempt_no counts the deliveries of the event and its resends,
+                to all endpoints. So write "Delivery #" and not "Attempt #",
+                which would look like the tries for one endpoint. */}
             <span className="font-medium text-sm">Delivery #{delivery.attempt_no}</span>
-            {/* Tried once it has a response code or an error. */}
+            {/* With a status code or an error, it has been tried. */}
             <SharedStatusBadge status={webhookStatus(delivery.status, delivery.status_code > 0 || !!delivery.error)} />
             {delivery.is_replay && (
               <Badge variant="secondary" className="text-xs">Resent</Badge>
@@ -402,10 +385,8 @@ function DeliveryRow({ delivery }: { delivery: WebhookDeliveryView }) {
               <Badge variant="outline" className="font-mono text-xs">HTTP {delivery.status_code}</Badge>
             )}
           </div>
-          {/* Operator-first attribution: name the receiver by URL (and
-              the operator's own description), not by an opaque id the
-              endpoints page never displays. The id stays available on
-              hover for support tickets / API cross-reference. */}
+          {/* Show the address of the receiver, which the operator knows. The ID
+              is in the tooltip, for support and the API. */}
           <div className="text-xs text-muted-foreground mt-1 break-all" title={delivery.endpoint_id}>
             <span className="font-mono">{delivery.endpoint_url || delivery.endpoint_id}</span>
             {delivery.endpoint_description && (

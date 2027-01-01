@@ -16,8 +16,8 @@ import { Label } from '@/components/ui/label'
 
 const apiBase = import.meta.env.VITE_API_URL || ''
 
-// LoadFailure carries the status of a failed read, so the page can pick its
-// own words rather than show the server's.
+// LoadFailure has the status of a failed request, so that the page can choose
+// its own words and not show the server's.
 class LoadFailure extends Error {
   status: number
   constructor(status: number) {
@@ -26,10 +26,10 @@ class LoadFailure extends Error {
   }
 }
 
-// HostedCreditPage is the customer's credit page, at their cost link: the
-// credit left in each currency and, when the account sells credit there, an
-// amount box and Buy credit, which starts a top-up and opens its payment
-// page.
+// HostedCreditPage is the customer's credit page, which they open with their
+// own link. It shows the credit left in each currency. If the seller allows it,
+// the customer can also enter an amount and buy credit. That makes a top-up and
+// opens its payment page.
 export default function HostedCreditPage() {
   useCustomerSurface()
   usePageTitle('Your credit')
@@ -42,7 +42,7 @@ export default function HostedCreditPage() {
       return (await res.json()) as GetPublicCostDashboard200
     },
     enabled: !!token,
-    // A dead link must not be asked again and again.
+    // Trying again does not help with a link that no longer works.
     retry: false,
   })
 
@@ -113,15 +113,15 @@ export default function HostedCreditPage() {
   )
 }
 
-// BuyCredit starts a purchase of the amount typed and sends the customer to
-// the top-up's payment page, where they see the total with any tax before
-// they pay. A refusal is shown in the server's own words.
+// BuyCredit makes a top-up for the amount and opens its payment page. There the
+// customer sees the total with tax before paying. If the server refuses, its
+// own words are shown.
 function BuyCredit({ token, offer }: { token: string; offer: CreditOffer }) {
   const [amount, setAmount] = useState(() => amountText(offer.min_amount_cents))
   const [error, setError] = useState<string | null>(null)
   const [state, setState] = useState<'idle' | 'starting' | 'leaving'>('idle')
-  // Back from the payment page, the browser may show this page as it was
-  // left, with the button still waiting: make it usable again.
+  // When the customer comes back from the payment page, the browser may show
+  // this page as it was, with the button still waiting. Make it usable again.
   useEffect(() => {
     const restored = (e: PageTransitionEvent) => { if (e.persisted) setState('idle') }
     window.addEventListener('pageshow', restored)

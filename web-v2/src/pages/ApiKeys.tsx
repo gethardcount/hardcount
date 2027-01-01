@@ -47,17 +47,17 @@ const HEAD = 'h-9 text-xs font-medium text-muted-foreground'
 // Tall enough to tap on a phone.
 const ROW = 'h-11'
 
-// expiringIn is how many days an active key has left when that is 7 or fewer,
-// and undefined otherwise. They are calendar days of the account's zone, so
-// the count agrees with the date in the Expires column.
+// expiringIn returns how many days an active key has left if it is 7 or fewer,
+// and otherwise undefined. It counts days in the account's zone, so the number
+// agrees with the date in the Expires column.
 function expiringIn(key: APIKey, timezone: string, now: EffectiveNow): number | undefined {
   if (key.status !== 'active' || !key.expires_at || Date.parse(key.expires_at) <= now) return undefined
   const days = calendarDaysUntil(key.expires_at, now, timezone)
   return days <= 7 ? days : undefined
 }
 
-// keyStatus is the status word a key shows. The server decides the status: a
-// key whose expiry has passed says Active until the list is fetched again.
+// keyStatus returns the status that a key shows. The server decides it, so a
+// key that has just expired says Active until the list is loaded again.
 function keyStatus(key: APIKey, timezone: string, now: EffectiveNow): StatusDisplay {
   if (key.status === 'revoked') return { label: 'Revoked', tone: 'neutral' }
   if (key.status === 'expired') return { label: 'Expired', tone: 'neutral' }
@@ -66,14 +66,15 @@ function keyStatus(key: APIKey, timezone: string, now: EffectiveNow): StatusDisp
   return { label: days === 0 ? 'Expires today' : `Expires in ${days} day${days === 1 ? '' : 's'}`, tone: 'warning' }
 }
 
-// lastUsed says how long ago within a week, and the date after that.
+// lastUsed says how long ago a key was used, and the date if that is over a
+// week.
 function lastUsed(key: APIKey, now: EffectiveNow): string {
   if (!key.last_used_at) return 'Never'
   return sinceMs(key.last_used_at, now) < 7 * 86_400_000 ? timeAgo(key.last_used_at, now) : formatDate(key.last_used_at)
 }
 
-// inactiveLabel names the keys behind the toggle: "1 expired key",
-// "3 revoked keys", or "2 inactive keys (1 expired, 1 revoked)".
+// inactiveLabel names the hidden keys: "1 expired key", "3 revoked keys" or "2
+// inactive keys (1 expired, 1 revoked)".
 function inactiveLabel(expired: number, revoked: number): string {
   const total = expired + revoked
   const keys = `key${total === 1 ? '' : 's'}`
@@ -84,14 +85,14 @@ function inactiveLabel(expired: number, revoked: number): string {
 
 const KNOWN_STATUSES: readonly string[] = Object.values(APIKeyStatus)
 
-// OutOfDateError is a list the page cannot show because the page and the
-// server are on different versions: a tab left open across an upgrade, or a
-// replica not yet upgraded. Loading the page again is what fixes it.
+// OutOfDateError means that the page and the server have different versions,
+// for example in a tab that was open during an upgrade. Reloading the page
+// fixes it.
 class OutOfDateError extends Error {}
 
-// listKeys refuses an answer with a status the page does not know: such a key
-// would fit none of the page's lists and vanish from it. The operator is told
-// to reload; the statuses go to the console.
+// listKeys reads the keys. If one has a status that the page does not know, it
+// throws OutOfDateError, because such a key would be in none of the lists and
+// nobody would miss it. The unknown statuses go to the console.
 async function listKeys(): Promise<APIKey[]> {
   const { data: keys } = await api.listApiKeys()
   const unknown = [...new Set(keys.map(k => k.status).filter(s => !KNOWN_STATUSES.includes(s)))]
@@ -102,15 +103,15 @@ async function listKeys(): Promise<APIKey[]> {
   return keys
 }
 
-// oldKeySentence says what a rotation did to the old key, from the server's
-// answer: revoked now, or working until its expiry. Anything else, nothing.
+// oldKeySentence says what happened to the old key after a rotation: revoked,
+// or works until it expires. For any other answer it says nothing.
 function oldKeySentence(old: APIKey, timezone: string): string {
   if (old.status === 'revoked') return 'The old key has stopped working.'
   if (old.status === 'active' && old.expires_at) return `The old key stops working at ${formatDateTime(old.expires_at, timezone)}.`
   return ''
 }
 
-// revokeSentence is what revoking a key does, the same in both dialogs.
+// revokeSentence says what revoking a key does. Both dialogs use it.
 function revokeSentence(key: APIKey): string {
   return `"${key.name}" (${key.key_prefix}…) is refused from the next request; a request already running finishes. This can't be undone.`
 }
@@ -118,14 +119,14 @@ function revokeSentence(key: APIKey): string {
 export default function ApiKeysPage() {
   usePageTitle('API keys')
   const tenantTZ = useTenantTimezone()
-  // The setup step's link opens Create API key on Usage only.
+  // The link in the setup list opens Create API key with the type Usage only.
   const [searchParams, setSearchParams] = useSearchParams()
   const linkKeyType = createKeyFromLink(searchParams)
-  // The open dialog's starting key type, or null while it is closed.
+  // The type that the open dialog starts with, or null while it is closed.
   const [createType, setCreateType] = useState<APIKeyKeyType | null>(null)
-  // Every arrival of the link opens the dialog on its type, also when the
-  // page is already open; the query then goes, so a reload or Back does not
-  // open it again.
+  // Open the dialog each time that the link is used, also when this page is
+  // already open. Then take the query out of the address, so that a reload or
+  // Back does not open it again.
   useEffect(() => {
     if (!linkKeyType) return
     setCreateType(linkKeyType)
@@ -136,21 +137,21 @@ export default function ApiKeysPage() {
   const [revoking, setRevoking] = useState(false)
   const [newKey, setNewKey] = useState<{ title: string; rawKey: string; keyType: APIKeyKeyType; note?: string } | null>(null)
   const [showInactive, setShowInactive] = useState(false)
-  // The setup list: once a usage-only key exists, prices are next.
+  // In the setup list, prices come after the gateway's key.
   const { stepLeft } = useOnboardingSteps()
 
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['api-keys'], queryFn: listKeys })
   const queryClient = useQueryClient()
-  // After a create, rotate or revoke. The setup list reads its own copy of
-  // the keys for its key step.
+  // After a key was created, rotated or revoked. The setup list has its own
+  // copy of the keys, for its key step.
   const reload = () => {
     void refetch()
     void queryClient.invalidateQueries({ queryKey: ['onboarding-api-keys'] })
   }
 
-  // When an active key's expiry passes, fetch the list once so the server's
-  // Expired replaces it: at that moment if it is within a day, or now for a
-  // key already past it.
+  // When an active key expires, load the list once, so that it shows Expired.
+  // Wait for the moment if it is within a day, and load at once if it has
+  // passed.
   const refetchedFor = useRef(new Set<string>())
   useEffect(() => {
     const due = (data ?? []).filter(k => k.status === 'active' && k.expires_at && !refetchedFor.current.has(k.id))
@@ -181,8 +182,8 @@ export default function ApiKeysPage() {
         showApiError(err, 'Failed to revoke key')
         return
       }
-      // Someone revoked it first, in another tab or session: the list was out
-      // of date, not the request.
+      // Someone else revoked it first, in another tab or session. The list was
+      // old, and the request was not wrong.
       toast.info('That key was already revoked.')
     } finally {
       setRevoking(false)
@@ -198,7 +199,7 @@ export default function ApiKeysPage() {
   const revokedKeys = keys.filter(k => k.status === 'revoked')
   const hasInactive = expiredKeys.length + revokedKeys.length > 0
   const pricesNext = activeKeys.some(isGatewayKey) && stepLeft('prices')
-  // A key's times are wall-clock.
+  // A key expires in real time.
   const now = wallClockNow()
 
   const keyRow = (k: APIKey) => {
@@ -209,9 +210,10 @@ export default function ApiKeysPage() {
       <TableRow key={k.id} className={cn(ROW, !active && 'text-muted-foreground')}>
         <TableCell className={cn('whitespace-normal text-sm font-medium [overflow-wrap:anywhere]', active ? 'text-foreground' : 'text-muted-foreground')}>
           {k.name}
-          {/* Below md the Type and Key columns are hidden, so both go here:
-              after a rotation two keys have one name, and only the start of
-              the key tells them apart. It wraps before the part that differs. */}
+          {/* On a narrow screen the Type and Key columns are hidden, so show
+              both here. After a rotation two keys have the same name, and only
+              the start of the key tells them apart. The line breaks before the
+              part that differs. */}
           <span className="block text-xs font-normal text-muted-foreground md:hidden">
             {type} · <code className="font-mono">{k.key_prefix.slice(0, cut)}<wbr />{k.key_prefix.slice(cut)}…</code>
           </span>
@@ -222,13 +224,14 @@ export default function ApiKeysPage() {
         </TableCell>
         <TableCell><StatusBadge status={keyStatus(k, tenantTZ, now)} /></TableCell>
         <TableCell className="hidden md:table-cell text-sm text-muted-foreground">
-          {/* A key in its last week shows the hour too: after a rotation it is when the old key stops. */}
+          {/* In its last week, show the hour too. After a rotation, that is
+              when the old key stops working. */}
           {!k.expires_at ? 'Never' : expiringIn(k, tenantTZ, now) === undefined ? formatDate(k.expires_at, tenantTZ) : formatDateTime(k.expires_at, tenantTZ)}
         </TableCell>
         <TableCell className="hidden md:table-cell text-sm text-muted-foreground">{lastUsed(k, now)}</TableCell>
         <TableCell className="text-right">
-          {/* Every active key can be revoked: a dashboard session is not tied
-              to a key (ADR-011). */}
+          {/* Every active key can be revoked. Being signed in does not depend
+              on a key (ADR-011). */}
           {active && (
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-10 md:size-8" aria-label={`Actions for ${k.name}`} />}>
@@ -322,7 +325,8 @@ export default function ApiKeysPage() {
                   )}
                 </TableBody>
                 {hasInactive && (
-                  // Its own top border: the body above drops the border of its last row.
+                  // Needs a top border of its own, because the last row above
+                  // has none.
                   <TableBody id="api-key-inactive-rows" hidden={!showInactive} className="border-t">
                     {[...expiredKeys, ...revokedKeys].map(keyRow)}
                   </TableBody>
@@ -350,7 +354,8 @@ export default function ApiKeysPage() {
 
       {createType && (
         <CreateKeyDialog
-          // A new starting type (the link while the dialog is open) starts it afresh.
+          // When the link is used while the dialog is open, start it again with
+          // that type.
           key={createType}
           initialKeyType={createType}
           onClose={() => setCreateType(null)}
@@ -376,8 +381,8 @@ export default function ApiKeysPage() {
         <ShowOnceSecretDialog title={newKey.title} label="New key" secret={newKey.rawKey} onDone={() => setNewKey(null)}>
           {newKey.note && <p className="text-sm text-muted-foreground">{newKey.note}</p>}
           <TryIt rawKey={newKey.rawKey} />
-          {/* Pricing opens in a new tab: leaving this page would lose a key
-              not copied yet, which this dialog exists to prevent. */}
+          {/* Open Pricing in a new tab. Leaving this page would lose a key that
+              is not copied yet. */}
           {newKey.keyType === 'ingest' && stepLeft('prices') && (
             <p className="text-sm text-muted-foreground">
               Next: set your prices, under{' '}
@@ -388,9 +393,8 @@ export default function ApiKeysPage() {
         </ShowOnceSecretDialog>
       )}
 
-      {/* A live key runs production integrations, and revoking it breaks them
-          at once, so it takes the typed word. A test key gets the plain
-          confirm. */}
+      {/* Revoking a live key stops a running system at once, so ask for the
+          typed word. For a test key a plain confirm is enough. */}
       {revokeTarget && (revokeTarget.livemode ? (
         <TypedConfirmDialog
           open
@@ -422,7 +426,7 @@ export default function ApiKeysPage() {
   )
 }
 
-// Where the API is and how to call it, before any key exists.
+// QuickStart says where the API is and how to call it, before there is a key.
 function QuickStart() {
   const guides = [
     { href: `${DOCS_BASE}/api-keys.md`, label: 'API keys' },
@@ -453,7 +457,8 @@ function QuickStart() {
   )
 }
 
-// The first call to make with a key: whoami names its account and mode.
+// TryIt shows the first call to make with a key. whoami returns its account and
+// mode.
 function TryIt({ rawKey }: { rawKey: string }) {
   const curl = `curl ${API_ORIGIN}/v1/whoami -H "Authorization: Bearer ${rawKey}"`
   return (

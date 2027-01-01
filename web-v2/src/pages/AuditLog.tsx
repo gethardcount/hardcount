@@ -42,21 +42,14 @@ import { FeedSkeleton } from '@/components/ui/TableSkeleton'
 import { Download, ChevronRight, History } from 'lucide-react'
 
 const PAGE_SIZE = 50
-// AUDIT_COUNT_CAP is where the server's count stops: a total above it means
-// "more than 10,000" (audit.CountCap).
+// The server counts up to this number (audit.CountCap). A higher total means
+// "more than 10,000".
 const AUDIT_COUNT_CAP = 10000
 
-// Hardcount ids are time-sortable, so two keys minted in the same window share a
-// long LEADING prefix and differ only at the end — `slice(0, 16)` throws away
-// exactly the entropy that tells them apart. Verified on real data: two
-// distinct keys both rendered as "Key hc_key_d9d763rm", and another pair as
-// "Key hc_key_d9ksum3m". This fires precisely in the forensic case (the key
-// was deleted, so the name join misses and the id is all that is left), which
-// is when telling two keys apart matters most.
-//
-// Keeping both ends is the documented remedy for identifier-shaped strings —
-// the question to ask is "which part of the string differentiates the item?",
-// and for a time-ordered id the answer is the tail.
+// middleTruncate shortens an ID in the middle. Our IDs start with the time, so
+// two keys made at about the same time begin with the same letters, and only
+// the end tells them apart. That matters most for a deleted key, where the ID
+// is all that is left.
 function middleTruncate(value: string, max: number): string {
   if (value.length <= max) return value
   const head = Math.ceil((max - 1) / 2)
@@ -64,11 +57,8 @@ function middleTruncate(value: string, max: number): string {
   return `${value.slice(0, head)}…${value.slice(-tail)}`
 }
 
-// The tooltip must carry BOTH strings, because they answer different questions
-// and the cell shows only one of them. Before this it carried actor_id alone —
-// so a clipped "owner@walkthrough.local" hovered to reveal a UUID, i.e. the one
-// recovery channel did not recover the text that was clipped. Measured: 37
-// clipped actor cells on a single audit page, none of them recoverable.
+// actorTooltip returns both the name and the ID. The cell shows only the name,
+// and may cut it, so the tooltip is the one place to read it in full.
 function actorTooltip(entry: AuditEntry): string {
   const name = formatActorName(entry)
   return name === entry.actor_id ? name : `${name} · ${entry.actor_id}`
@@ -77,31 +67,28 @@ function actorTooltip(entry: AuditEntry): string {
 function formatActorName(entry: AuditEntry): string {
   if (entry.actor_type === 'system') return 'System'
   if (entry.actor_type === 'api_key') {
-    // Prefer the key's human-readable name (resolved server-side via api_keys
-    // join). Falls back to a truncated key id for rows written before the
-    // name was set, or for keys that have since been deleted.
+    // The key's name, from the server. A deleted key has none, so show its ID,
+    // shortened.
     if (entry.actor_name) return entry.actor_name
     return entry.actor_id.startsWith('hc_') ? `Key ${middleTruncate(entry.actor_id, 20)}` : 'API key'
   }
   if (entry.actor_type === 'user') {
-    // Dashboard session operators (#225 actor identity). actor_name is the
-    // join-resolved email (users has no display_name column); fall back to a
-    // generic label so pre-join rows never render the raw enum "user".
+    // Someone who was signed in. actor_name is their email. Without it, do not
+    // show the raw value "user".
     return entry.actor_name || 'Operator'
   }
   if (entry.actor_type === 'customer') {
-    // Customer-portal-driven mutations (subscription cancel, profile edit,
-    // payment-method changes) ship actor_id = customer.id. Prefer the
-    // join-resolved actor_name; otherwise show "Customer" so operators
-    // can see at-a-glance that the action came from the customer side.
+    // The customer did it, on a page that needs no sign-in, such as the credit
+    // page. Without a name, still say that it was a customer and not the
+    // operator.
     if (entry.actor_name) return entry.actor_name
     return 'Customer'
   }
   return entry.actor_type
 }
 
-// fixAcronyms repairs title-casing of common initialisms ("Ip Address" →
-// "IP Address") after the generic word-capitalization pass.
+// fixAcronyms puts initials back in capitals, so that "Ip Address" becomes "IP
+// Address".
 function fixAcronyms(value: string): string {
   return value
     .replace(/\bIp\b/g, 'IP')
@@ -118,10 +105,9 @@ function prettyLabel(value: string): string {
     .replace(/\b\w/g, c => c.toUpperCase()))
 }
 
-// The backend bounds its COUNT at COUNT_CAP: audit_log can never be pruned, so an
-// exact total is an O(history) scan that grows forever, paid on every page-1 load
-// to print a number nobody acts on. At or above the cap it reports the cap, and we
-// say "10,000+" rather than stating a precise figure we know to be wrong.
+// formatTotal writes "10,000+" from the limit on. Nothing is ever deleted from
+// the audit log, so an exact count would take longer and longer, and nobody
+// needs it.
 const COUNT_CAP = 10000
 const formatTotal = (n: number) =>
   n >= COUNT_CAP ? `${COUNT_CAP.toLocaleString()}+` : n.toLocaleString()
@@ -135,13 +121,12 @@ function formatMetadata(meta: Record<string, unknown> | undefined): { label: str
     if (typeof val === 'number' && key.includes('cents')) {
       items.push({ label: label.replace(' Cents', ''), value: auditAmount(val, meta.currency) })
     } else if (typeof val === 'string' && key.includes('cents') && val !== '' && Number.isFinite(Number(val))) {
-      // Decimal per-unit rates serialize as strings (e.g. "0.0003" cents).
-      // toFixed(2) would collapse sub-cent rates to $0.00 — render at full
-      // precision instead.
+      // A price per unit is a string, such as "0.0003" cents. Show all its
+      // digits, because rounded to cents it would be $0.00.
       items.push({ label: label.replace(' Cents', ''), value: auditAmount(val, meta.currency) })
     } else if (val !== null && typeof val === 'object') {
-      // Structured values (e.g. the settings-change {field: {from, to}} map)
-      // — String(val) renders "[object Object]"; show the JSON instead.
+      // A value with parts, such as the old and new value of each setting. Show
+      // the JSON, because String(val) would give "[object Object]".
       items.push({ label, value: JSON.stringify(val) })
     } else if (val !== null && val !== undefined && val !== '') {
       items.push({ label, value: String(val) })
@@ -151,10 +136,8 @@ function formatMetadata(meta: Record<string, unknown> | undefined): { label: str
 }
 
 function groupByDate(entries: AuditEntry[], tz: string): { date: string; entries: AuditEntry[] }[] {
-  // Group by tenant-TZ date so the section headers match the
-  // dashboard's tenant-TZ display elsewhere. Around UTC-day
-  // boundaries the prior browser-local grouping disagreed with the
-  // entries' rendered timestamps. ADR-010.
+  // Group by day in the account's zone, which the times in the rows use too
+  // (ADR-010).
   const fmtDate = (iso: string) => formatInTimeZone(new Date(iso), tz, 'MMMM d, yyyy')
 
   const groups: { date: string; entries: AuditEntry[] }[] = []
@@ -180,15 +163,16 @@ function actionVariant(action: string): 'default' | 'secondary' | 'destructive' 
   return 'secondary'
 }
 
-// A link can filter on a value only an earlier release wrote. Its menu then
-// offers that value too, or it would read "All" while the filter is on.
+// withCurrent adds the filter's value to a menu that does not have it. A link
+// can filter by a value that only an older release wrote, and the menu would
+// otherwise say "All" while the filter is on.
 const withCurrent = (list: string[], current: string) =>
   !current || list.includes(current) ? list : [...list, current]
 
 export default function AuditLogPage() {
   usePageTitle('Audit log')
-  // The account's zone: the date filters send its day bounds, and the
-  // entries are grouped and timed in it.
+  // The account's zone. The date filters send the start and end of its days,
+  // and the rows are grouped and dated in it.
   const tz = useTenantTimezone()
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -209,19 +193,16 @@ export default function AuditLogPage() {
     date_to: dateTo,
   } = urlState
 
-  // Offset pagination — Previous/Next, like every list. The server's count
-  // stops at 10,001 (it never walks the whole append-only log), so past
-  // 10,000 rows "Next" follows full pages instead of the total. The page
-  // resets whenever a filter changes.
+  // Previous and Next. The server stops counting just above 10,000 rows, so
+  // beyond that Next depends on whether the page is full. A change of a filter
+  // goes back to the first page.
   const [page, setPage] = useState(1)
   const filterKey = [resourceType, action, actorFilter, resourceIdFilter, dateFrom, dateTo].join('|')
   useEffect(() => { setPage(1) }, [filterKey])
 
-  // Audit log entries query — keyed by every filter dimension so the
-  // cache is sharded per-filter-set. Changing any filter triggers a
-  // refetch automatically (RQ recognizes a new key). Tenant-TZ
-  // grounded date instants (ADR-010) so the same calendar day
-  // resolves identically across operator time zones.
+  // Each set of filters has a cache of its own, so changing one loads the rows
+  // again. Dates are days in the account's zone, so operators in different
+  // zones get the same rows (ADR-010).
   const qs = (() => {
     const params = new URLSearchParams()
     params.set('limit', String(PAGE_SIZE))
@@ -244,22 +225,17 @@ export default function AuditLogPage() {
   const error = entriesQuery.error instanceof Error ? entriesQuery.error.message : (entriesQuery.error ? 'Failed to load audit log' : null)
   const loadEntries = () => { void entriesQuery.refetch() }
 
-  // Below the count's cap the total decides; at the cap (more than 10,000
-  // rows) a full page means there may be another.
+  // While the count is exact, it decides. Beyond that, a full page means that
+  // there may be another.
   const hasNext = total > AUDIT_COUNT_CAP
     ? entries.length === PAGE_SIZE
     : page * PAGE_SIZE < total
   const groups = groupByDate(entries, tz)
 
-  // Export streams from the SERVER (GET /v1/exports/audit-log.csv), applying the
-  // filters currently on screen.
-  //
-  // It used to page this API in the browser and stop at 50,000 rows — a SILENT
-  // truncation of the compliance evidence itself: the operator got a file that
-  // looked complete and nothing in it said otherwise. The server-side export has
-  // no cap (audit.Logger.Stream), streams rather than materializing, and — being
-  // bulk egress of the audit log — writes its own `export` audit row before the
-  // first byte leaves (ADR-090 §7). Exporting the evidence is itself evidence.
+  // The server writes the file, with the filters that are set here and without
+  // a limit. It never leaves rows out without saying so. Before it sends
+  // anything, it writes a row in the audit log, because taking the log out is
+  // an action too (ADR-090).
   const handleExport = async () => {
     setExporting(true)
     try {
@@ -268,18 +244,16 @@ export default function AuditLogPage() {
       if (action) params.set('action', action)
       if (resourceIdFilter) params.set('resource_id', resourceIdFilter)
       if (actorFilter) params.set('actor_id', actorFilter)
-      // Wrap to tenant-TZ start/end-of-day instants, identical to the list query
-      // above — otherwise the export anchors bare YYYY-MM-DD at UTC and a
-      // non-UTC tenant's CSV silently drops (or adds) rows near day edges vs.
-      // what's on screen.
+      // Send the start and end of the days in the account's zone, as the list
+      // does. Bare dates would count in UTC, and the file would have other rows
+      // than the page.
       if (dateFrom) params.set('date_from', startOfDayInTZ(dateFrom, tz))
       if (dateTo) params.set('date_to', endOfDayInTZ(dateTo, tz))
 
       const qs = params.toString()
       await downloadServerCSV(`/v1/exports/audit-log.csv${qs ? `?${qs}` : ''}`, 'audit-log.csv')
     } catch (err) {
-      // The export fails CLOSED when its own audit row can't be written: no file,
-      // and the operator is told, rather than handed a partial one.
+      // If the server cannot write the audit row, it sends no file.
       toast.error(err instanceof Error ? err.message : 'Export failed')
     } finally {
       setExporting(false)

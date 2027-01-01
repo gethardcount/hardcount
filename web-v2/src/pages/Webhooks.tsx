@@ -69,7 +69,7 @@ export default function WebhooksPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
-  // An old bookmark of /webhooks?tab=events opens the events page.
+  // Old bookmarks have /webhooks?tab=events.
   useEffect(() => {
     if (searchParams.get('tab') === 'events') navigate('/webhooks/events', { replace: true })
   }, [searchParams, navigate])
@@ -104,13 +104,9 @@ function EndpointsTab() {
   const [deleteTarget, setDeleteTarget] = useState<WebhookEndpoint | null>(null)
   const [editTarget, setEditTarget] = useState<WebhookEndpoint | null>(null)
   const [rotatingId, setRotatingId] = useState<string | null>(null)
-  // Re-entrancy guard for rotate. `disabled={!!rotatingId}` already stops a
-  // human double-click, but only from the NEXT render — the `if (rotatingId)`
-  // check inside the handler reads the closure's stale value, so two clicks
-  // dispatched in one tick both passed it and rotated the secret twice. A ref
-  // updates synchronously, so it holds inside that same tick. Rotating twice
-  // matters: each rotation demotes the prior secret into the parallel-validity
-  // window, so a double fire can retire a secret subscribers are still using.
+  // Stops a second click. disabled changes only with the next render, and two
+  // quick clicks can both come before that. A ref changes at once. After two
+  // rotations, the secret that the receiver still uses would no longer work.
   const rotateInFlight = useRef(false)
   const queryClient = useQueryClient()
 
@@ -173,16 +169,14 @@ function EndpointsTab() {
               </TableHeader>
               <TableBody>
                 {endpoints.map(ep => {
-                  // Grace period is active when secondary_secret_expires_at
-                  // is populated AND still in the future. After it passes
-                  // the dispatcher drops back to single-secret signing
-                  // server-side \u2014 we just stop showing the banner.
+                  // After a rotation the old secret works until
+                  // secondary_secret_expires_at. Until then, say so.
                   const rotationActive =
                     !!ep.secondary_secret_expires_at &&
                     untilMs(ep.secondary_secret_expires_at, wallClockNow()) > 0
-                  // Row click opens the endpoint's delivery history:
-                  // which deliveries failed, and why.
-                  // Action buttons stopPropagation so they keep their jobs.
+                  // A click on the row opens the deliveries of the endpoint.
+                  // The buttons stop the click, so that they do only their own
+                  // work.
                   return (
                   <TableRow key={ep.id} className="cursor-pointer" onClick={() => navigate(`/webhooks/endpoints/${ep.id}`)}>
                     <TableCell className="font-mono text-sm max-w-xs" title={ep.url}>
@@ -207,12 +201,11 @@ function EndpointsTab() {
                       <StatusBadge status={genericStatus(ep.active ? 'active' : 'paused')} />
                     </TableCell>
                     <TableCell className="text-muted-foreground">{formatDate(ep.created_at)}</TableCell>
-                    {/* stopPropagation on the CELL, not the buttons: a disabled
-                        Button carries pointer-events-none, so clicks on it
-                        hit-test through to the cell — button-level handlers
-                        never see them, and without this the fall-through would
-                        bubble to the row's navigate and unmount a mid-flight
-                        rotation before its show-once secret dialog rendered. */}
+                    {/* Stop the click at the cell and not at the buttons. A
+                        disabled button does not take it, so it would go to the
+                        row and open the other page. During a rotation the new
+                        secret would then be lost, because it is shown only
+                        once. */}
                     <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
                         <Button variant="outline" size="sm" className="h-7 text-xs"
@@ -278,10 +271,9 @@ function EndpointsTab() {
         />
       )}
 
-      {/* Secret display dialog — shown after create or rotate. Rotation
-          response carries secondary_valid_until so we can tell the user
-          their previous secret keeps working for the grace window,
-          preventing a panic deploy. */}
+      {/* Shows a new secret. After a rotation, secondary_valid_until says how
+          long the old one still works, so that the operator knows there is time
+          to change it. */}
       {createdSecret && (
         <ShowOnceSecretDialog
           title={createdSecret.secondary_valid_until ? 'Signing secret rotated' : 'Signing secret'}
@@ -318,10 +310,10 @@ function EndpointsTab() {
 
 /* ─── Event Groups ─── */
 
-// Must match KnownWebhookEventTypes (internal/domain/webhook_outbound.go);
-// internal/domain/webhook_catalog_test.go fails when they differ. An event
-// listed here but never emitted is worse than omitting it — a subscriber gets
-// silence forever.
+// Keep these the same as KnownWebhookEventTypes
+// (internal/domain/webhook_outbound.go). webhook_catalog_test.go checks that.
+// An event that is never sent must not be here, because a receiver would wait
+// for it for ever.
 const EVENT_GROUPS: { label: string; events: { type: string; description: string }[] }[] = [
   {
     label: 'Payment method',
@@ -451,8 +443,8 @@ function EventPicker({ selected, setSelected }: {
 
 /* ─── Edit Endpoint Dialog ─── */
 
-// PATCH without secret rotation — the receiver keeps verifying with the
-// same signing secret while URL / events / active change.
+// Changes the address, the events and whether it is active. The secret stays,
+// so the receiver has nothing to change.
 function EndpointEditDialog({ endpoint, onClose, onSaved }: {
   endpoint: WebhookEndpoint
   onClose: () => void
@@ -488,8 +480,7 @@ function EndpointEditDialog({ endpoint, onClose, onSaved }: {
       })
       onSaved()
     } catch (err) {
-      // A refused URL shows under the URL field, like the create dialog,
-      // instead of as a toast with no subject.
+      // Show a refused address at its field, as the create dialog does.
       if (endpointSaveErrorTarget(err) === 'url') {
         setUrlError((err as Error).message)
       } else {

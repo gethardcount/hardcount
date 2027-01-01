@@ -59,20 +59,18 @@ export default function UsageEventsPage() {
   })
   const { customer: filterCustomer, meter: filterMeter, from: filterFrom, to: filterTo, dim: filterDim } = urlState
   const range = parseRange(urlState.range)
-  // Stable so the dimension box's 400ms wait is not restarted by unrelated
-  // re-renders (data arriving) while the operator types.
+  // Keep the same function between renders. Otherwise the 400ms wait of the
+  // label box would start again each time that data comes in.
   const commitDim = useCallback((v: string) => setUrlState({ dim: v, page: '1' }), [setUrlState])
 
-  // The window is memoised on the filters AND the tenant timezone, so a
-  // Settings save that changes the zone recomputes it.
-  // Convert picked civil dates to UTC instants of start/end of day in tenant
-  // TZ, never browser-local, so operators in different zones filtering
-  // "from May 5" get the same rows. ADR-010.
-  // Named activeWindow, not window — shadowing the DOM global in a React
-  // component is a debugging trap waiting to happen.
+  // The dates are days in the account's zone. So operators in different zones
+  // get the same events for "from May 5" (ADR-010). Listing the zone below
+  // works them out again when Settings changes it.
+  //
+  // Do not call it window, which is the browser's own.
   const tz = useTenantTimezone()
-  // The sparklines and the export end on today in the tenant zone when the
-  // window has no end date (fillDays). A "Last N days" window moves with it.
+  // Without an end date, the small charts and the file end today, in the
+  // account's zone. "Last N days" moves on with it.
   const today = useTenantToday()
   const bounds = useMemo(
     () => windowQueryBounds(range, { from: filterFrom, to: filterTo }, tz),
@@ -88,28 +86,21 @@ export default function UsageEventsPage() {
   const [error, setError] = useState<unknown>(null)
   const [exporting, setExporting] = useState(false)
 
-  // Fetch only the customers referenced by visible events (avoids the
-  // "Unknown" pagination bug — see Invoices.tsx for full rationale).
-  // Re-fetches when the visible event page changes.
+  // Load only the customers that these events name. A list of all customers
+  // comes in pages, and those on later pages would show as unknown.
   const customerIdsForEvents = useMemo(() => {
     const set = new Set<string>()
     events.forEach(ev => { if (ev.customer_id) set.add(ev.customer_id) })
     return Array.from(set)
   }, [events])
-  // Under ['customers'], so a customer edit refreshes the names.
+  // The key starts with 'customers', so a change to a customer loads the names
+  // again.
   const { data: customersData } = useQuery({
     queryKey: ['customers', 'by-ids', customerIdsForEvents],
     queryFn: () => api.listCustomers(customerIdsForEvents.length > 0 ? `ids=${customerIdsForEvents.join(',')}&limit=${customerIdsForEvents.length}` : ''),
     enabled: customerIdsForEvents.length > 0,
   })
 
-  // Full customer list for the FILTER dropdown. The per-page query above
-  // only knows customers present on the loaded page — pre-fix the dropdown
-  // was populated from it, so on first load (or after a narrowing filter)
-  // it offered no options at all. Same pattern as Subscriptions/Invoices.
-  // (P11) The filter dropdown is a server-searched CustomerCombobox now —
-  // the old bare 50-row list made events from customers past the 50th
-  // unfilterable.
 
   const { data: metersData } = useQuery({
     queryKey: ['meters-ref'],
@@ -131,9 +122,8 @@ export default function UsageEventsPage() {
     return mMap
   }, [meters])
 
-  // Filter qs shared between the paginated list fetch and the aggregate
-  // endpoint — building it once ensures the stat cards + breakdown can
-  // never disagree with the events table on what's "in scope".
+  // One filter for the list and the totals, so that the cards always count the
+  // events of the table.
   const filterQs = useMemo(() => {
     const parts: string[] = []
     if (filterCustomer) parts.push(`customer_id=${filterCustomer}`)
@@ -144,7 +134,7 @@ export default function UsageEventsPage() {
     return parts.join('&')
   }, [filterCustomer, filterMeter, fromInstant, toInstant, filterDim])
 
-  // Server-side paginated fetch
+  // One page from the server
   const loadEvents = useCallback(() => {
     setLoading(true)
     setError(null)
@@ -161,23 +151,19 @@ export default function UsageEventsPage() {
 
   useEffect(() => { loadEvents() }, [loadEvents])
 
-  // Server-side aggregate that powers the stat cards + "Usage by Meter"
-  // breakdown. Same filter scope as the events table but no limit/offset
-  // — page navigation must NOT shift the totals (issue #7). Decimal
-  // precision is preserved end-to-end via string-encoded NUMERIC(38,12).
-  // tz (the tenant timezone, above) buckets each meter's daily sparkline by
-  // the tenant's calendar day, the same days the date filters use.
+  // The totals for the cards and "Usage by Meter". They have the filter of the
+  // table but no page, so going to the next page does not change them.
+  // Quantities are text, which keeps every digit. tz gives the small charts the
+  // days of the account's zone.
   const { data: aggregate } = useQuery<UsageEventsAggregate>({
     queryKey: ['usage-events-aggregate', filterQs, tz],
     queryFn: () => api.aggregateUsageEvents([filterQs, `tz=${encodeURIComponent(tz)}`].filter(Boolean).join('&')),
   })
 
-  // Empty page under a time window: does the workspace have any event at
-  // all? Decides "No usage events yet" (set up a meter) against "No events
-  // match these filters". Sent only once the windowed list came back empty,
-  // with no filters, so a busy workspace never pays for it; the list's
-  // total makes this one request count the workspace's events, which on
-  // this path are all older than the window.
+  // If the page is empty, ask whether there ever was an event. It decides
+  // between "No usage events yet" and "No events match these filters". Ask only
+  // when the list is empty and has no filter but the time. Then the count is
+  // small.
   const filtersForEmpty = { customer: filterCustomer, meter: filterMeter, dim: filterDim }
   const checkAnyEver = !loading && !error && total === 0 && needsAnyEventCheck(range, filtersForEmpty)
   const { data: anyEver = null, isPending: anyEverPending } = useQuery({
@@ -189,24 +175,22 @@ export default function UsageEventsPage() {
   const emptyKind = usageEmptyKind(range, filtersForEmpty, anyEver)
   const noneYet = usageNoneYet(metersData ? meters.length : null)
 
-  // `quantity` is wire-encoded as a string (NUMERIC(38, 12)) for decimal
-  // precision; coerce to number for display math only. Authoritative
-  // money math stays server-side.
+  // The quantity is text, to keep every digit. Use a number only to show it.
+  // The server works out all money.
   const eventQuantity = (e: UsageEvent): number => {
     const n = Number(e.quantity)
     return Number.isNaN(n) ? 0 : n
   }
 
-  // Show the dimensions column + filter only when at least one event in the
-  // current page actually carries dimensions, OR when a dimension filter is
-  // set. Pre-multi-dim tenants stay visually clean.
+  // Show the column and the filter for labels only if an event on this page has
+  // some, or the filter is set. Who does not use labels never sees them.
   const hasDimensions = useMemo(
     () => events.some(e => e.dimensions && Object.keys(e.dimensions).length > 0) || !!filterDim,
     [events, filterDim],
   )
 
-  // One row per meter, in its own unit. Sorted by name: values in different units
-  // have no common order.
+  // A row for each meter, in its own unit. Sort by name, because different
+  // units cannot be compared.
   const meterRows = useMemo(() => {
     const rows = aggregate?.by_meter ?? []
     return rows
@@ -216,11 +200,10 @@ export default function UsageEventsPage() {
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  // Export streams from the server (GET /v1/exports/usage-events.csv) with
-  // the page's filters: every matching row, uncapped, with event ids,
-  // customer and meter ids and ISO 8601 timestamps. One file covers at most
-  // 365 days; when the window is longer (or All time) the file holds the
-  // last 365 days and a toast says where it starts.
+  // The server writes the file (GET /v1/exports/usage-events.csv) with the
+  // page's filters. It has every event, with IDs and exact times. A file covers
+  // at most 365 days. For a longer time it has the last 365, and a message says
+  // so.
   const handleExport = async () => {
     setExporting(true)
     try {
@@ -242,9 +225,9 @@ export default function UsageEventsPage() {
     }
   }
 
-  // Headline counts come from the server-side aggregate so they reflect
-  // ALL filtered rows, not the current page (issue #7). There is no
-  // cross-meter unit total: tokens, calls and GB don't add up.
+  // The numbers count all events that match, and not only this page. Never add
+  // up different meters, because tokens and calls and GB are not the same
+  // thing.
   const totalEvents = aggregate?.total_events ?? total
   const activeMeters = aggregate?.active_meters ?? 0
   const activeCustomers = aggregate?.active_customers ?? 0
@@ -268,10 +251,10 @@ export default function UsageEventsPage() {
       </div>
 
       {/* Filter bar */}
-      {/* Wraps: 'custom' adds two date pickers, and six controls overflow a
-          1440px viewport, clipping the dimension field. */}
-      {/* items-start: the dimension hint grows its own column only, so the
-          other filters stay put when it appears. */}
+      {/* Wraps, because 'custom' adds two dates, and all of it is too wide for
+          many screens. */}
+      {/* items-start keeps the other filters in place when the hint appears
+          under the labels. */}
       <div className="flex flex-wrap items-start gap-3 mt-6">
         <div className="w-52">
           <CustomerCombobox
@@ -301,9 +284,8 @@ export default function UsageEventsPage() {
             <option key={k} value={k}>{RANGES[k].label}</option>
           ))}
         </select>
-        {/* The pickers appear only for 'custom'. Showing them beside an active
-            preset would give two controls for one question and no way to tell
-            which is in force. */}
+        {/* Show the dates only for 'custom'. Beside another choice, it would
+            not be clear which of the two counts. */}
         {range === 'custom' && (
           <>
             <DatePicker
@@ -341,7 +323,8 @@ export default function UsageEventsPage() {
           </CardContent>
         </Card>
       ) : events.length === 0 && total > 0 ? (
-        // The address names a page past the end, such as an old bookmark.
+        // The address names a page after the last one, for example from an old
+        // bookmark.
         <Card className="mt-6">
           <CardContent className="px-6 py-8 text-center">
             <p className="text-sm text-muted-foreground mb-3">This page is out of range for the current filters</p>
@@ -376,9 +359,8 @@ export default function UsageEventsPage() {
         </Card>
       ) : (
         <>
-          {/* The cards are totals over the SELECTED window, not all history.
-              Saying so removes the "where did my events go?" reading when an
-              operator lands on the 30-day default. */}
+          {/* Say which time the cards are for. At first it is the last 30 days,
+              and someone could miss older events. */}
           <p className="text-xs text-muted-foreground mt-6">{scopeCaption}</p>
 
           <KpiStrip
@@ -424,8 +406,8 @@ export default function UsageEventsPage() {
                 <TableBody>
                   {events.map(ev => {
                     const v = eventQuantity(ev)
-                    // Formatted as text, not through a float, so every digit
-                    // the server stored is kept (only separators are added).
+                    // Shown from the text, so that every digit stays. Only
+                    // separators are added.
                     const display = formatQuantity(ev.quantity)
                     const dims = ev.dimensions && Object.keys(ev.dimensions).length > 0 ? ev.dimensions : null
                     return (
@@ -521,20 +503,20 @@ export default function UsageEventsPage() {
   )
 }
 
-// MeterSummaryRow is one meter on the Usage page: its name, its total in its
-// unit, and a daily sparkline over the selected window.
+// MeterSummaryRow is one meter: its name, its total in its own unit, and a
+// small chart by day.
 function MeterSummaryRow({ row, meter, from, to, today }: { row: UsageMeterTotal; meter?: Meter; from?: string; to?: string; today: string }) {
   const name = meter?.name ?? row.meter_id
   const unit = meter?.unit ?? ''
   const values = fillDays(row.daily ?? [], from || undefined, to || undefined, today)
   const W = 160
   const H = 32
-  // A single day has no shape to draw.
+  // A single day makes no line.
   const points = values.length > 1 ? sparklinePoints(values, W, H) : ''
   return (
     <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
       <div className="min-w-0 sm:w-56 sm:shrink-0">
-        {/* The full name wraps; a cut-off name could not be read anywhere. */}
+        {/* The full name wraps, because it is shown nowhere else. */}
         <div>
           {meter ? (
             <Link to={`/meters/${meter.id}`} className="min-w-0 break-words text-sm font-medium text-foreground hover:underline">{name}</Link>
@@ -565,15 +547,14 @@ function MeterSummaryRow({ row, meter, from, to, today }: { row: UsageMeterTotal
   )
 }
 
-// DimensionFilter keeps what the operator types locally and sends it to the
-// URL (and the server) only after typing pauses and the text is valid
-// key=value pairs. A half-typed "model" shows an inline hint instead of
-// replacing the page with a load error.
+// DimensionFilter takes labels like key=value. It sends them only after a pause
+// in the typing, and only if they are complete. For half a label, such as
+// "model", it shows a hint. The server would answer with an error.
 function DimensionFilter({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(value)
   const [error, setError] = useState('')
-  // Follow outside changes (Clear filters, back button): adjust during
-  // render when the committed value moves.
+  // The filter was changed elsewhere, by Clear filters or the Back button. Take
+  // the new value.
   const [seen, setSeen] = useState(value)
   if (seen !== value) {
     setSeen(value)

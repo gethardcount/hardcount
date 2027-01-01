@@ -4,8 +4,8 @@ import { Compass } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { usePageTitle } from '@/hooks/usePageTitle'
 
-// Any address no route matches: a mistyped or old link. Before this the
-// screen was blank, with no sidebar and no way back.
+// NotFoundPage is for every address that has no page, such as an old link. It
+// keeps the sidebar, so that the operator can go on from here.
 export default function NotFoundPage() {
   usePageTitle('Page not found')
   return (

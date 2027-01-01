@@ -78,17 +78,15 @@ import { DetailBreadcrumb } from '@/components/DetailBreadcrumb'
 import { DetailSkeleton } from '@/components/ui/DetailSkeleton'
 import { stripeKeyState } from '@/lib/stripeVerify'
 
-// taxTerms is the one wording for whether an invoice's prices include tax,
-// fixed when the invoice was created. It makes the amounts readable after the
-// account's setting is switched.
+// taxTerms says whether the prices include tax. That is fixed when the invoice
+// is made, so it stays right after the account's setting changes.
 function taxTerms(taxInclusive: boolean): string {
   return taxInclusive ? 'Prices include tax' : 'Prices exclude tax'
 }
 
-// showTaxTerms: on a draft, whose tax is not worked out yet, and on any invoice
-// whose summary shows a tax row (tax charged, reverse charge, or exempt): the
-// same conditions as those rows. An invoice that charges no tax, such as one
-// of an account on the default manual 0%, leaves it out.
+// showTaxTerms says whether to show that. Show it on a draft, whose tax is not
+// known yet, and on an invoice with a tax row: tax, reverse charge or exempt.
+// An invoice without tax does not need it.
 function showTaxTerms(inv: {
   status: string; tax_amount_cents: number; tax_reverse_charge?: boolean; tax_exempt_reason?: string
 }): boolean {
@@ -96,8 +94,8 @@ function showTaxTerms(inv: {
   return inv.status === 'draft' || showsTaxRow
 }
 
-// TaxReversedLine renders taxReversalText, shared by the pre-payment and
-// post-payment settlement blocks so the disclosure can't drift.
+// TaxReversedLine shows taxReversalText, for notes from before and after the
+// payment.
 function TaxReversedLine({ cn, currency, invoiceTaxed }: { cn: CreditNote; currency: string; invoiceTaxed: boolean }) {
   const text = taxReversalText(cn, currency, invoiceTaxed)
   if (!text) return null
@@ -112,7 +110,7 @@ function TaxReversedLine({ cn, currency, invoiceTaxed }: { cn: CreditNote; curre
   )
 }
 
-// What worked out the invoice's tax, for the footer.
+// The source of the invoice's tax, for the line at the bottom.
 const TAX_SOURCE_LABELS: Record<string, string> = {
   manual: 'Your tax rate',
   stripe_tax: 'Stripe Tax',
@@ -130,14 +128,14 @@ function formatLineType(raw: string): string {
 
 const emailSchema = z.object({
   email: z.string().min(1, 'Email is required').email('Invalid email address'),
-  // Comma-separated CC list (ADR-082). Cleared field = primary only;
-  // server validates each address and caps at 10.
+  // More addresses for copies, with commas (ADR-082). Empty means only the main
+  // one. The server checks each and allows at most 10.
   additional_emails: z.string(),
 })
 type EmailFormData = z.infer<typeof emailSchema>
 
-// Operator-readable names for the timeline's degraded-lane codes.
-// One entry per lane the server can name (degrade() in
+// Names for the parts of the activity that could not be loaded. There is one
+// for each part that the server can name (degrade in
 // internal/invoice/handler_timeline.go).
 const LANE_LABELS: Record<string, string> = {
   audit: 'action history',
@@ -160,9 +158,9 @@ export default function InvoiceDetailPage() {
   const [showRotatePublicTokenConfirm, setShowRotatePublicTokenConfirm] = useState(false)
   const [showEmailModal, setShowEmailModal] = useState(false)
   const [showRefundCredit, setShowRefundCredit] = useState(false)
-  // The refund's Idempotency-Keys. They live here, not in the dialog, so a
-  // try after a result unknown, from the dialog opened again, sends the same
-  // key.
+  // The Idempotency-Keys of the refund. Keep them here and not in the dialog.
+  // If the result of a try is unknown and the operator opens the dialog again,
+  // the next try must send the same key.
   const [refundCreditKeys] = useState(newRetryKeys)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
 
@@ -170,8 +168,8 @@ export default function InvoiceDetailPage() {
     return () => { if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl) }
   }, [pdfPreviewUrl])
 
-  // Escape closes the PDF preview overlay (it is a hand-rolled modal, not
-  // a base-ui Dialog, so it gets no focus/keyboard handling for free).
+  // Escape closes the PDF preview. It is not one of our Dialogs, which do that
+  // themselves.
   useEffect(() => {
     if (!pdfPreviewUrl) return
     const onKey = (e: KeyboardEvent) => {
@@ -181,17 +179,12 @@ export default function InvoiceDetailPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [pdfPreviewUrl])
 
-  // Generated react-query hook from api/openapi.yaml. The hook key is
-  // `getGetInvoiceQueryKey(id)` (also exported), but we keep the
-  // existing `['invoice', id]` shape for invalidations elsewhere in
-  // this file. Both work — react-query keys are content-addressed.
+  // Keep this key and not the generated one, because the other requests here
+  // use ['invoice', id] to load the invoice again.
   //
-  // refetchInterval polls based on transient invoice state — see
-  // pollIntervalForInvoice. Operator stays on this page after clicking
-  // Pay/Retry; webhook arrives → next tick refetches → UI flips
-  // "Confirming payment" → "Paid" without manual refresh. Returns false on
-  // terminal states so paid/voided invoices don't keep polling
-  // forever.
+  // While a payment is on its way, the page asks again every few seconds
+  // (pollIntervalForInvoice), so that "Confirming payment" turns to "Paid" by
+  // itself. Once the invoice is paid or voided, it stops.
   const { data: invoiceData, isLoading, error: loadError, refetch } = useGetInvoice(id!, {
     query: {
       queryKey: ['invoice', id],
@@ -200,15 +193,13 @@ export default function InvoiceDetailPage() {
   })
 
   const invoice = invoiceData?.invoice
-  // The link and payment actions' words: "payment link" on an unpaid top-up.
+  // The words for the actions. An unpaid top-up has a "payment link".
   const words = invoiceActionWords(invoice ?? {})
   const lineItems: LineItem[] = invoiceData?.line_items ?? []
 
-  // Lines sharing a meter mean the drill-down cannot be exact: the filter
-  // scopes to customer + meter + period, so when several prices rate
-  // the same meter (the multi-dimensional case — input vs output tokens) every
-  // one of those lines resolves to the same event set. Counting them lets the
-  // link say which it is instead of hedging on every invoice.
+  // How many lines use each meter. With more than one, such as input and output
+  // tokens, the link of each line opens the same events, and its text has to
+  // say so.
   const linesPerMeter = useMemo(() => {
     const n: Record<string, number> = {}
     for (const l of lineItems) {
@@ -217,14 +208,12 @@ export default function InvoiceDetailPage() {
     return n
   }, [lineItems])
 
-  // usageEventsHref deep-links a usage line to the events that produced it.
+  // usageEventsHref returns the link to the usage events behind a line, or
+  // null. Only a usage line has a meter. A fee has no events.
   //
-  // Only usage lines qualify: meter_id is stamped by the billing engine on
-  // those alone, and a base fee or tax line has no events behind it to show.
-  //
-  // Scope is meter + customer + period, not the labels of the line's price
-  // (its dimension_match). That makes the link exact for a meter with one
-  // price and a superset otherwise.
+  // The link filters by customer, meter and period, but not by the labels of
+  // the price. So it shows exactly this line's events if the meter has one
+  // price, and otherwise more.
   const usageEventsHref = (item: LineItem): string | null => {
     if (item.line_type !== 'usage' || !item.meter_id || !invoice) return null
     const startISO = item.billing_period_start || invoice.billing_period_start
@@ -252,74 +241,56 @@ export default function InvoiceDetailPage() {
     queryFn: () => api.getSubscription(invoice!.subscription_id),
     enabled: !!invoice?.subscription_id,
   })
-  // The plan the invoice billed, for its name. A record an earlier release
-  // left with no plan has none, and shows its own name unlinked.
+  // The plan that was billed, for its name. A subscription from an older
+  // release may have no plan. Then its own name is shown, without a link.
   const { data: billedPlan } = useQuery({
     queryKey: ['plan', subscription?.plan_id],
     queryFn: () => api.getPlan(subscription!.plan_id!),
     enabled: !!subscription?.plan_id,
   })
 
-  // The invoice's "now", for Due in N days, Past due and "since X ago". It is
-  // asked again on each render, so an invoice left open turns Past due when
-  // its due time passes. While it is not known (the invoice has not loaded),
-  // the badges show the stored status only.
+  // The current time, for Due in N days, Past due and "since X ago". It is new
+  // in each render, so an open page turns to Past due by itself. Until the
+  // invoice has loaded, the badges show only the stored status.
   const now = useNowResolver()(invoice)
 
   const { data: creditNotesData } = useQuery({
     queryKey: ['invoice-credit-notes', id],
     queryFn: async () => {
-      // Every note of the invoice, all pages.
+      // Every credit note of the invoice, from all pages.
       const cn = await api.listInvoiceCreditNotes(id!)
       return cn.data || []
     },
     enabled: !!id,
   })
   const allCreditNotes = creditNotesData ?? []
-  // Money summary: only notes that took effect (an earlier release's voided
-  // note did not).
+  // Only notes that took effect. An older release could void a note.
   const creditNotes = allCreditNotes.filter(n => n.status === 'issued')
 
-  // Timeline shares the invoice's polling cadence — both surfaces
-  // change in lock-step (webhook lands → invoice state flips +
-  // timeline gains a row). Polling the invoice without polling the
-  // timeline would surface "Paid" in the header while the activity
-  // log still shows the older state.
+  // Load the activity as often as the invoice. Otherwise the page could say
+  // "Paid" while the activity still shows the payment as open.
   const { data: timelineData } = useQuery({
     queryKey: ['invoice-timeline', id],
     queryFn: () => api.getPaymentTimeline(id!),
     enabled: !!id && !!invoice && showsActivity(invoice),
     refetchInterval: pollIntervalForInvoice(invoice as ApiInvoice | undefined),
   })
-  // ONE lane (ADR-104): every row is dated when its fact took effect.
+  // Each row has the date on which it took effect (ADR-104).
   const timeline = timelineData?.events ?? []
-  // Each row as the activity line standard words it (ADR-128), in the
-  // server's order.
+  // The rows in the words and the order of the server (ADR-128).
   const timelineLines = timeline.flatMap(e => (e.line ? [e.line] : []))
-  // Lane-degradation disclosure: the server names any side-source
-  // (credit notes, emails, payment events) whose fetch failed — without
-  // the banner, a timeline missing those rows is indistinguishable from
-  // an invoice that never had them.
+  // The parts that could not be loaded, such as credit notes or emails. Say so,
+  // or it would look as if there were none.
   const timelineDegraded = timelineData?.degraded ?? []
   const timelineTruncated = timelineData?.truncated ?? false
 
-  // Payment-method snapshot serves three purposes on this page:
-  //   1. The success-state card on paid invoices (brand •••• last4).
-  //   2. The Collect payment button's disabled state — when no PM is
-  //      ready, charging will fail, so the button gates on
-  //      paymentSetup.setup_status === 'ready'.
-  //   3. The Finalize confirmation on a draft you made, which says
-  //      whether the card on file is charged or the customer is emailed.
+  // The customer's cards. The page uses them in three places:
   //
-  // Fetched whenever the invoice exists so the button and the
-  // confirmation have data before render. v1 caveat on the success card: uses
-  // the customer's CURRENT default method, which may differ from what
-  // was actually charged (deferred — needs a schema migration to
-  // snapshot brand+last4 onto the invoice at payment time).
-  // Canonical PM check post-cleanup: list payment_methods for the
-  // customer and look for a default-flagged row. Replaces the legacy
-  // setup_status='ready' check that polled the dropped
-  // customer_payment_setups summary table.
+  // - A paid invoice shows the card. It is the default card of today, which may
+  //   not be the one that was charged, because the invoice does not store that.
+  // - Collect payment needs a default card.
+  // - The question before Finalize says whether a card is charged or an email
+  //   sent.
   const { data: paymentMethodsList } = useQuery({
     queryKey: ['customer-payment-methods', invoice?.customer_id],
     queryFn: () => api.listCustomerPaymentMethods(invoice!.customer_id),
@@ -328,22 +299,15 @@ export default function InvoiceDetailPage() {
   const defaultCard = (paymentMethodsList?.data ?? []).find(pm => pm.is_default)
   const hasPaymentMethod = !!defaultCard
 
-  // Operator-context (diagnosis/resolution) card. Shown
-  // only when the invoice is in an actionable mid-flight state — the
-  // operator can still influence outcome by attaching a PM, or charging.
-  // Hidden on:
-  //   - draft (no PaymentIntent exists; diagnosis is a category error)
-  //   - paid (resolved)
-  //   - voided (operator cancelled — no further collection context)
-  //   - uncollectible (written off as bad debt on v0.12.0 — Stripe parity
-  //     says further diagnosis/resolution framing contradicts the
-  //     terminal decision and confuses the page)
+  // Show Payment details only while the invoice waits for its payment. A draft
+  // has no payment yet, and for a paid, voided or written-off invoice nothing
+  // is left to do.
   const showOperatorContext = !!invoice && invoiceAwaitingPayment(invoice)
 
   const { data: settings, isSuccess: settingsLoaded } = useTenantSettings()
 
-  // Server config (SMTP): whether the Finalize confirmation on a draft may
-  // promise the no-card invoice email, and whether Email invoice is offered.
+  // Whether the server can send email. The question before Finalize and Email
+  // invoice depend on it.
   const { data: whoami } = useQuery({
     queryKey: ['whoami'],
     queryFn: () => authApi.whoami(),
@@ -351,22 +315,23 @@ export default function InvoiceDetailPage() {
     staleTime: Infinity,
   })
 
-  // Whether Stripe is connected in this mode, for the Finalize confirmation:
-  // without it no card is charged and none can be added online. Same query
-  // key as Settings, so connecting Stripe there refreshes it.
+  // Whether Stripe is connected in this mode. Without it, no card is charged,
+  // and the question before Finalize says so. Settings uses the same query key,
+  // so connecting it there updates this.
   const { user } = useAuth()
   const { data: stripeCreds } = useQuery({
     queryKey: ['stripe-credentials'],
     queryFn: () => api.listStripeCredentials(),
     enabled: invoice?.status === 'draft' && !!user,
   })
-  // A key Stripe refused charges nothing, so it isn't connected.
+  // Stripe refused this key, so nothing can be charged. Count it as not
+  // connected.
   const stripeConnected = stripeCreds && user ? stripeKeyState(stripeCreds.data, user.livemode) === 'connected' : undefined
 
-  // Refunds made in Stripe outside Hardcount (ADR-134), for the notice's
-  // Record / Attach / Dismiss buttons. Read only when the notice can carry
-  // one: its own reason, or a payment anomaly, whose notice names a flagged
-  // refund but keeps the anomaly's reason (withRefundedInStripe).
+  // Refunds that someone made in Stripe and not here (ADR-134). The notice
+  // offers Record, Attach and Dismiss for each. Load them only if the notice
+  // can be about them: for its own reason, or for a payment anomaly, which
+  // keeps its reason but names the refund too (withRefundedInStripe).
   const attentionReason = invoice?.attention?.reason
   const { data: stripeRefundsData } = useListInvoiceStripeRefunds(id!, undefined, {
     query: {
@@ -383,28 +348,22 @@ export default function InvoiceDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['invoice-credit-notes', id] })
     queryClient.invalidateQueries({ queryKey: ['invoice-timeline', id] })
     queryClient.invalidateQueries({ queryKey: ['invoices'] })
-    // Cross-page caches that surface this invoice. Dashboard recent
-    // invoices renders status/payment_status/amount for the most
-    // recent rows; CustomerDetail's overview returns recent_invoices
-    // for the same set. Without these, finalizing or voiding here left the
-    // dashboard and customer pages on stale state.
+    // Home and the customer's page show this invoice too.
     queryClient.invalidateQueries({ queryKey: ['dashboard-recent-invoices'] })
     queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] })
     if (invoice?.customer_id) {
       queryClient.invalidateQueries({ queryKey: ['customer-overview', invoice.customer_id] })
     }
-    // A void or a refund of unused credit from this page moves the
-    // customer's balance, so every balance-bearing family is refreshed too
-    // (2026-07-21 audit).
+    // Voiding and refunding unused credit change the customer's balance, so
+    // load every figure with money again.
     invalidateMoneySurfaces(queryClient, { customerId: invoice?.customer_id, invoiceId: id })
   }
 
   const finalizeMutation = useMutation({
     mutationFn: () => api.finalizeInvoice(id!),
     onSuccess: () => { invalidateAll(); setShowFinalizeConfirm(false); toast.success(`Invoice ${invoice?.invoice_number} finalized`) },
-    // Another request may have finalized or voided it, so the page is read
-    // again.
-    // The dialog stays open and shows why, so the reason can be read and acted on.
+    // Someone else may have finalized or voided it, so load the page again. The
+    // dialog stays open with the reason.
     onError: () => invalidateAll(),
   })
 
@@ -420,28 +379,29 @@ export default function InvoiceDetailPage() {
 
   const collectMutation = useMutation({
     mutationFn: () => api.collectPayment(id!),
-    // The returned invoice says what happened — paid outright (card or
-    // credit), still confirming, or an outcome recorded during the call.
+    // The answer says what happened: paid by card or from credit, still
+    // confirming, or a result that came in during the call.
     onSuccess: (updated) => { invalidateAll(); setShowCollectConfirm(false); showOutcome(collectOutcome(updated)) },
-    // A refusal means nothing was charged; "Couldn't charge" says that and
-    // no more. No answer, a bare 5xx, or Stripe never answering gets "result
-    // unknown" from errorToast, since the card may have been charged.
-    // The page reloads either way: a failed request can still leave a change,
-    // such as the credit applied before a settle that answered 409
-    // concurrent_change, so the amount due shown may be stale.
+    // If the server refused, nothing was charged, and "Couldn't charge" is
+    // right. Without a clear answer, errorToast says "result unknown", because
+    // the card may have been charged.
+    //
+    // Load the page again in both cases. A request that failed can still have
+    // changed something, such as the credit that is used before a 409
+    // (concurrent_change).
     onError: (err) => { invalidateAll(); setShowCollectConfirm(false); showApiError(err, "Couldn't charge") },
   })
 
-  // recordPaymentMutation accepts an operator-recorded out-of-band payment
-  // (cheque, wire, cash), on an unpaid invoice or one written off on
-  // v0.12.0 or earlier.
+  // Records money that came another way, such as a cheque or a bank transfer.
+  // It works for an unpaid invoice, and for one written off by v0.12.0 or
+  // older.
   const [showRecordPaymentDialog, setShowRecordPaymentDialog] = useState(false)
   const [recordPaymentNote, setRecordPaymentNote] = useState('')
 
-  // Sell credit lands here with the confirm for the way the customer pays
-  // already open (?next=, lib/sellCredit): that confirm is the one place
-  // money or an email moves. Read once, then dropped from the address. The
-  // email form needs the customer's address, so it waits for the customer.
+  // Sell credit sends the operator here with ?next=, which opens the question
+  // for the way that the customer pays (lib/sellCredit). Money and emails go
+  // out only from there. Read it once and take it out of the address. The email
+  // form waits for the customer, because it needs the address.
   const [searchParams, setSearchParams] = useSearchParams()
   const next = searchParams.get('next')
   useEffect(() => {
@@ -476,9 +436,9 @@ export default function InvoiceDetailPage() {
 
   const acting = finalizeMutation.isPending || voidMutation.isPending || collectMutation.isPending || rotatePublicTokenMutation.isPending
 
-  // Build the shareable hosted-invoice URL for clipboard copy. Uses the
-  // dashboard origin — deployments that serve the dashboard and the
-  // hosted page on separate domains should set VITE_HOSTED_INVOICE_BASE_URL.
+  // The link to the customer's page for this invoice. It starts with the
+  // address of this dashboard. If the customer's pages are on another one, set
+  // VITE_HOSTED_INVOICE_BASE_URL.
   const hostedInvoiceBase = import.meta.env.VITE_HOSTED_INVOICE_BASE_URL || window.location.origin
   const publicInvoiceURL = invoice?.public_token ? `${hostedInvoiceBase}/invoice/${invoice.public_token}` : ''
 
@@ -495,8 +455,8 @@ export default function InvoiceDetailPage() {
   const loading = isLoading
   const error = loadError instanceof Error ? loadError.message : loadError ? String(loadError) : null
 
-  // An unpaid top-up has no number until its payment issues it, and keeps
-  // none once withdrawn.
+  // A top-up gets its number when it is paid. Without a payment it never has
+  // one.
   const pageTitle = invoice ? invoiceLabel(invoice) : undefined
   usePageTitle(pageTitle)
 
@@ -504,8 +464,8 @@ export default function InvoiceDetailPage() {
     return <DetailSkeleton to="/invoices" parentLabel="Invoices" />
   }
 
-  // Not found is an answer, not a failure: no Retry (it would find nothing
-  // again) and not the server's raw "invoice could not be found".
+  // There is no such invoice. Offer no Retry, because it would not help, and do
+  // not show the server's message.
   if (error && classifyError(loadError) === 'notfound') {
     return (
       <div className="flex flex-col items-center px-6 py-16 text-center">
@@ -521,8 +481,8 @@ export default function InvoiceDetailPage() {
     )
   }
 
-  // A failed refresh after a load keeps the page (StaleNotice below);
-  // only a page that never loaded becomes the error screen.
+  // If a later load fails, keep the page and show StaleNotice. Show the error
+  // only if the page never loaded.
   if (error && !invoiceData) {
     return <LoadError what="this invoice" error={loadError} onRetry={() => refetch()} className="py-16" />
   }
@@ -535,35 +495,35 @@ export default function InvoiceDetailPage() {
   const noSeller = sellerMissing(invoice, settings, settingsLoaded)
   const dates = issueDates(invoice, (iso) => formatInvoiceDate(iso, invoice.billing_timezone))
   const notice = pickInvoiceNotice(invoice)
-  // Void and Record payment are the exits of a card charge Stripe has not
-  // answered; their confirms say that a payment Stripe takes after all is
-  // flagged to refund (UnclearChargeWarning).
+  // If Stripe has not said whether a charge worked, the operator can still void
+  // the invoice or record a payment. The questions before these say that a
+  // payment that comes in later is flagged for a refund (UnclearChargeWarning).
   const owedToCredit = awaitingCredit(invoice)
   const ownLegends = ownReasonLegends(lineItems.map(l => l.tax_reason), owedToCredit)
   const unclearCharge = hasUnclearCharge(invoice)
-  // Record payment also serves an invoice written off on v0.12.0 or earlier
-  // (ADR-110: money that already arrived is recorded). Never on a usage
-  // invoice still being collected: credit is the only thing that pays it, so
-  // the server refuses (money the customer sent goes on a top-up).
+  // Also for an invoice written off by v0.12.0 or older, because money that
+  // came in must be recorded (ADR-110). Never for a usage invoice that is still
+  // open. Only credit pays it, and the server refuses. Money for it goes on a
+  // top-up.
   const showRecordOffline = invoice.status === 'uncollectible' ||
     (!paidFromCredit(invoice) && (invoiceCanCollect(invoice) || (unclearCharge && invoice.status === 'finalized')))
-  // Hidden on a draft (not issued yet) and a voided invoice (cancelled), and
-  // while the payment is unresolved: the server refuses all three, because
-  // the email asks the customer to pay (and while the payment is unresolved
-  // the hosted page shows no Pay button). Offering it is discovery-by-failure.
-  // An unpaid top-up is the one draft that is sent: its email is its pay link.
+  // Do not offer the email on a draft, on a voided invoice or while a payment
+  // is on its way. It asks the customer to pay, so the server refuses. An
+  // unpaid top-up is the one draft that is sent, because its email is its
+  // payment link.
   const sendable = invoice.status !== 'draft' || openForPayment(invoice)
-  // An unpaid top-up's menu offers the payment link only when its notice does.
+  // For an unpaid top-up, the menu offers the payment link only if the notice
+  // does.
   const showEmailInvoice = sendable && invoice.status !== 'voided' && !invoicePaymentInFlight(invoice) && menuOffersLink(invoice, 'email_payment_link')
   const emailItem = emailActionState(whoami?.smtp_configured)
   const showCopyLink = !!invoice.public_token && sendable && menuOffersLink(invoice, 'copy_payment_link')
-  // An unpaid top-up is a draft its payment issues. Voiding it withdraws the
-  // offer (same request, its own words), and it has no PDF until it is paid.
+  // An unpaid top-up is a draft, which its payment issues. Voiding it withdraws
+  // the offer. It has no PDF until it is paid.
   const unpaidTopup = isUnpaidTopup(invoice)
-  // While its charge is being confirmed the server refuses every action on
-  // a top-up, Withdraw included.
+  // While its charge is on its way, the server refuses every action on a
+  // top-up, also Withdraw.
   const topupChargeInFlight = unpaidTopup && invoicePaymentInFlight(invoice)
-  // What a top-up sells: its credit and how long it lasts.
+  // What a top-up sells: the credit and how long it is valid.
   const credit = invoice.billing_reason === 'topup' ? topupCredit(lineItems) : null
 
   return (
@@ -581,10 +541,8 @@ export default function InvoiceDetailPage() {
             <span className="text-xs font-mono text-muted-foreground">{invoice.id}</span>
             <CopyButton text={invoice.id} />
           </div>
-          {/* Draft hint — orients operators on the next step. Drafts have
-              no PaymentIntent yet, so payment_status is misleading; the
-              page hides that pill (see status-badge block below) and
-              points at Finalize as the next action. */}
+          {/* Says what to do next with a draft. Its payment status means
+              nothing yet, so the badge for it is hidden. */}
           {invoice.status === 'draft' && (
             <p className="text-xs text-muted-foreground mt-1">
               {topupChargeInFlight
@@ -595,44 +553,35 @@ export default function InvoiceDetailPage() {
             </p>
           )}
         </div>
-        {/* Action surface — Stripe / Linear / Vercel dashboard pattern.
-            One primary CTA per state + an overflow menu ⋯ for everything
-            else. Replaces the prior 8-10 buttons flowing across the
-            header which crowded the page and obscured the next action. */}
+        {/* One button for the next step, and a menu for everything else. */}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm"
             onClick={() => navigate(`/audit-log?resource_type=invoice&resource_id=${invoice.id}`)}>
             <History size={14} className="mr-1.5" />
             Audit log
           </Button>
-          {/* Primary CTA — the state-specific "next step." Operators
-              should see one obvious green action. Other actions
-              (including secondary destructive ones like Void) live
-              behind the overflow menu. */}
-          {/* A top-up is issued by its payment: the server refuses Finalize. */}
+          {/* The next step. Void and the other actions are in the menu. */}
+          {/* Not for a top-up, which its payment issues. The server refuses
+              Finalize. */}
           {invoice.status === 'draft' && !unpaidTopup && (
             <Button size="sm" onClick={() => { finalizeMutation.reset(); setShowFinalizeConfirm(true) }} disabled={acting}>
               {finalizeMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Finalizing…</> : 'Finalize'}
             </Button>
           )}
 
-          {/* No card → no collect. A greyed-out primary next to the
-              banner's active primary was competing noise; the banner owns
-              the next step (2026-07-22 audit, P3-2 — Stripe hides the
-              collect action when it cannot run). */}
-          {/* Not on a card the bank refused for good: the server refuses that
-              charge (#966), and the notice offers Update payment method. */}
+          {/* Without a card, leave the button out. The notice already says what
+              to do. */}
+          {/* Also leave it out if the bank refused the card for good. The
+              server refuses to charge it, and the notice offers Update payment
+              method. */}
           {invoiceShowsCollect(invoice, hasPaymentMethod, invoice.attention?.reason) && invoice.attention?.code !== 'payment.card_refused' && (
             <Button size="sm" onClick={() => setShowCollectConfirm(true)} disabled={acting}>
               {collectMutation.isPending ? <><Loader2 size={14} className="animate-spin mr-1.5" />Collecting…</> : 'Collect payment'}
             </Button>
           )}
 
-          {/* Terminal states default to Download PDF as the visible
-              primary — the most common operator action when the
-              invoice is settled is "give me the receipt." Keeps the
-              header from collapsing to a single ⋯ trigger which
-              feels empty. */}
+          {/* For an invoice that is paid, voided or written off, the PDF is
+              what an operator most often wants. */}
           {(invoice.status === 'paid' || invoice.status === 'voided' || invoice.status === 'uncollectible') && hasDocument(invoice) && (
             <Button size="sm" onClick={() => downloadPDF(invoice.id, invoiceLabel(invoice))}>
               <Download size={14} className="mr-1.5" />
@@ -640,23 +589,11 @@ export default function InvoiceDetailPage() {
             </Button>
           )}
 
-          {/* Overflow menu — everything else. Ordered by frequency of
-              use within each group, with the destructive Void at the
-              bottom under a separator (Stripe / Linear / GitHub
-              convention for destructive actions in menus).
+          {/* Everything else, in this order: record a payment; email or share
+              the link; the PDF and the refund of unused credit; and last,
+              behind a line, Void.
 
-              Items are grouped by intent:
-                1. Recovery / state-change (Record payment) — operator
-                   drives the invoice toward a terminal state.
-                2. Customer-facing (Email, Copy Link, Rotate) —
-                   surfaces or sends to the customer.
-                3. Document (Preview PDF, Download PDF, Refund unused
-                   credit on a paid top-up) — reference + bookkeeping
-                   actions.
-                4. Destructive (Void) — last, separated.
-
-              The menu always renders (even on draft where most rows
-              are hidden) so the trigger position stays stable. */}
+              Always show the menu, so that its button stays in the same place. */}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={acting} aria-label="More invoice actions" />}>
               <MoreHorizontal size={16} />
@@ -693,14 +630,14 @@ export default function InvoiceDetailPage() {
               )}
               {(showEmailInvoice || showCopyLink) && <DropdownMenuSeparator />}
 
-              {/* A top-up has no document until it is paid. */}
+              {/* A top-up has no PDF until it is paid. */}
               {hasDocument(invoice) && (<>
               <DropdownMenuItem
                 onClick={async () => {
                   try {
                     const res = await fetch(`/v1/invoices/${invoice.id}/pdf`, { credentials: 'same-origin' })
-                    // Same guard as api.ts downloadPDF: without it the error
-                    // body renders in the preview frame as if it were the PDF.
+                    // Without this, the text of the error would be shown as if
+                    // it were the PDF.
                     if (!res.ok) throw new Error(`preview failed (${res.status})`)
                     const blob = await res.blob()
                     const url = URL.createObjectURL(blob)
@@ -719,7 +656,7 @@ export default function InvoiceDetailPage() {
                 Download PDF
               </DropdownMenuItem>
               </>)}
-              {/* A paid top-up refunds its unused credit. */}
+              {/* On a paid top-up, credit that is not used can be refunded. */}
               {canRefundUnusedCredit(invoice) && (
                 <DropdownMenuItem onClick={() => setShowRefundCredit(true)} disabled={acting}>
                   <RotateCcw size={14} className="mr-2" />
@@ -727,8 +664,8 @@ export default function InvoiceDetailPage() {
                 </DropdownMenuItem>
               )}
 
-              {/* An invoice whose charge is unclear (unknown) may be voided.
-                  A top-up waits for Stripe's answer. */}
+              {/* An invoice can be voided also while Stripe has not said
+                  whether its charge worked. A top-up has to wait for that. */}
               {invoice.status !== 'voided' && invoice.status !== 'paid' &&
                 !topupChargeInFlight && (
                 <>
@@ -748,10 +685,8 @@ export default function InvoiceDetailPage() {
         </div>
       </div>
 
-      {/* Summary strip (L-03): the invoice's state, what is owed and by when,
-          and whose it is, above the fold. The totals sat at the bottom of the
-          document, below every line. The document below stays as the PDF
-          reads. */}
+      {/* The most important facts at the top: the status, what is owed and by
+          when, and whose invoice it is. The document below looks like the PDF. */}
       <Card className="mb-6" data-testid="invoice-summary">
         <CardContent className="p-0">
           <div className="grid grid-cols-2 divide-border md:flex md:divide-x">
@@ -759,7 +694,7 @@ export default function InvoiceDetailPage() {
               <p className="text-sm text-muted-foreground">Status</p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <StatusBadge status={invoiceStatus(invoice, now)} />
-                {/* Bare date: the badge already says Paid or Void. */}
+                {/* Only the date, because the badge says Paid or Void. */}
                 {invoice.status === 'voided' && invoice.voided_at && (
                   <span className="text-xs text-muted-foreground">{formatInvoiceDate(invoice.voided_at, invoice.billing_timezone)}</span>
                 )}
@@ -772,7 +707,8 @@ export default function InvoiceDetailPage() {
               <p className="text-sm text-muted-foreground">{unpaidTopup ? 'Price' : 'Amount due'}</p>
               <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">{formatCents(invoiceDueCents(invoice), invoice.currency)}</p>
             </div>
-            {/* A top-up's total is its price; what it sells is the credit. */}
+            {/* The total of a top-up is its price. Show the credit that it
+                sells as well. */}
             {credit ? (
               <div className="min-w-0 px-6 py-4 md:flex-1">
                 <p className="text-sm text-muted-foreground">Credit</p>
@@ -792,7 +728,7 @@ export default function InvoiceDetailPage() {
             <div className="min-w-0 px-6 py-4 md:flex-1">
               <p className="text-sm text-muted-foreground">Due</p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                {/* The document's own wording (issueDates), so a draft reads
+                {/* The words of the document (issueDates), so that a draft says
                     "Net 30 from finalizing" in both places. */}
                 <p className="text-sm font-medium text-foreground">{dates.dueHint ?? dates.due}</p>
                 {invoice.due_at && invoice.status === 'finalized' && (
@@ -810,15 +746,14 @@ export default function InvoiceDetailPage() {
         </CardContent>
       </Card>
 
-      {/* At most one notice above the invoice: the most urgent of the
-          server's attention notice and the written-off notice
-          (pickInvoiceNotice says why attention wins). Supporting facts sit
-          in "Payment details" below the invoice. */}
+      {/* At most one notice: from the server, or that the invoice was written
+          off (pickInvoiceNotice says which goes first). More facts are in
+          "Payment details" below. */}
       {notice === 'written_off' && (() => {
         const subLine = writtenOffPlanLine(subscription)
-        // Shown on an invoice you made: a card serves your new invoices only
-        // (ADR-113: a written-off invoice is never charged), so this line sets
-        // up their collection. Usage invoices are never charged to a card.
+        // For an invoice that you made. The card is only for your new invoices,
+        // because a written-off invoice is never charged (ADR-113). Usage
+        // invoices are never charged to a card at all.
         const showCardLine = invoiceDueCents(invoice) > 0 && !hasPaymentMethod && !paidFromCredit(invoice)
         return (
           <Callout
@@ -836,8 +771,8 @@ export default function InvoiceDetailPage() {
               </>
             }
           >
-            {/* The main action sits with the main sentence; the subscription
-                and card lines below are secondary. */}
+            {/* The main button is beside the main sentence. The lines about the
+                plan and the card are less important. */}
             <div className="space-y-2">
               <p className="text-foreground">
                 Recorded as bad debt, so Hardcount won&apos;t collect it; if the customer pays later, record the payment.
@@ -872,23 +807,22 @@ export default function InvoiceDetailPage() {
         )
       })()}
 
-      {/* Unified attention notice — typed reason + prescribed actions,
-          computed server-side (ADR-009). */}
+      {/* The notice from the server, with its reason and its buttons (ADR-009). */}
       {notice === 'attention' && (
         <InvoiceAttention
           invoice={invoice as unknown as ApiInvoice}
           onChargeNow={() => setShowCollectConfirm(true)}
-          // email_payment_link opens the email dialog to send the hosted-invoice
-          // "pay" link, where the operator confirms the recipient.
+          // Opens the email dialog, where the operator checks the address and
+          // sends the payment link.
           onEmailPaymentLink={() => setShowEmailModal(true)}
           emailPaymentLinkOff={emailItem.note}
-          // An unpaid top-up's notice offers the menu's own copy-link and
-          // record-payment actions; a payment the customer must confirm
-          // offers copy-link when the server can't send email.
+          // For the notice on an unpaid top-up, the same actions as in the
+          // menu. For a payment that the customer must confirm, the notice
+          // offers the link if the server cannot send email.
           onCopyPaymentLink={copyPublicLink}
           onRecordPayment={() => setShowRecordPaymentDialog(true)}
-          // Record as credit note / Attach / Dismiss for each refund made in
-          // Stripe that Hardcount flagged.
+          // Record as credit note, Attach and Dismiss, for each refund that was
+          // made in Stripe.
           extraActions={flaggedRefunds.length > 0 ? (
             <StripeRefundActions
               invoice={invoice}
@@ -910,9 +844,9 @@ export default function InvoiceDetailPage() {
         'relative overflow-hidden',
         invoice.status === 'voided' && 'border-destructive/30'
       )}>
-        {/* Same mark the PDF carries: a draft is a preview, not an invoice
-            anyone owes on. Smaller on a phone so the whole word fits. An
-            unpaid top-up is finished, waiting for money: no mark. */}
+        {/* A draft has the same mark as in the PDF, because nobody owes it yet.
+            It is smaller on a phone, so that the word fits. An unpaid top-up
+            has none, because it only waits for the money. */}
         {invoice.status === 'draft' && !unpaidTopup && (
           <span aria-hidden data-testid="draft-watermark" className="pointer-events-none absolute inset-0 flex items-center justify-center select-none text-[4.5rem] sm:text-[7rem] font-bold tracking-widest text-foreground/[0.04] -rotate-12">
             DRAFT
@@ -922,8 +856,7 @@ export default function InvoiceDetailPage() {
           {/* Document Header */}
           <div className="flex items-start justify-between">
             <div>
-              {/* The tenant's company name, or nothing: never a placeholder
-                  seller (the PDF used to print "Velox", this page "VELOX"). */}
+              {/* The seller's name, or nothing. Never put in a name of our own. */}
               {seller.name && (
                 <p className="text-2xl font-bold tracking-tight text-foreground">{seller.name}</p>
               )}
@@ -932,15 +865,15 @@ export default function InvoiceDetailPage() {
               ))}
             </div>
             <div className="text-right">
-              {/* An unpaid top-up is not an invoice until its payment issues it. */}
+              {/* A top-up is an invoice only when it is paid. */}
               <p className="text-sm font-medium uppercase tracking-widest text-muted-foreground">{unpaidTopup ? 'Top-up' : 'Invoice'}</p>
               <p className="text-xl font-semibold text-foreground mt-0.5">{invoiceLabel(invoice)}</p>
             </div>
           </div>
 
-          {/* The status, and the date it was paid or voided, are in the summary
-              strip above; the document carries only the seller-details nudge.
-              Settings no longer change an issued invoice, so it has no nudge. */}
+          {/* The status and the date of payment are above. Here is only the
+              reminder to enter the seller's details. An issued invoice has
+              none, because settings no longer change it. */}
           {noSeller && !invoice.supplier_snapshot && (
             <div className="flex items-center gap-2 mt-5">
               <Link
@@ -983,10 +916,10 @@ export default function InvoiceDetailPage() {
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Bill to</p>
-              {/* An issued invoice shows the buyer it was issued to (ADR-109);
-                  a draft or a pre-copy invoice shows the current customer.
-                  Both print the display name, so finalizing does not change
-                  the name shown here. */}
+              {/* An issued invoice shows the buyer as it was issued (ADR-109).
+                  A draft, and an old invoice without that copy, shows the
+                  customer as they are now. Both use the display name, so
+                  finalizing does not change it. */}
               {invoice.bill_to_snapshot ? (
                 <>
                   <Link to={`/customers/${invoice.customer_id}`} className="text-sm font-medium text-primary hover:underline">
@@ -1030,25 +963,17 @@ export default function InvoiceDetailPage() {
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Due</p>
               <div className="flex items-center gap-2">
                 <p className="text-sm text-foreground">{dates.due}</p>
-                {/* Due-date countdown only applies while the invoice
-                    is open (finalized). status='paid' or 'voided'
-                    are terminal — countdown becomes meaningless. The
-                    pre-fix gate checked payment_status !== 'paid'
-                    but payment_status uses 'succeeded' for paid
-                    invoices ('paid' is never the value), so the
-                    badge leaked onto paid rows. */}
+                {/* Show how long is left only on a finalized invoice. A paid or
+                    voided one is no longer due. */}
                 {invoice.due_at && invoice.status === 'finalized' && (
                   <DueBadge dueAt={invoice.due_at} warningDays={3} now={now} />
                 )}
               </div>
               {dates.dueHint && <p className="text-xs text-muted-foreground mt-0.5">{dates.dueHint}</p>}
             </div>
-            {/* A billing period is a subscription-cycle concept. A manual
-                one-off invoice has no cycle, so the backend defaults
-                start==end (now→now) to satisfy the NOT NULL columns — which
-                renders as a confusing same-day "Jan 14 – Jan 14". Industry
-                (Stripe/Chargebee/Lago) omit an invoice-level period for
-                one-off charges; show it only when there's a real span. */}
+            {/* Only an invoice for a billing period shows one. One made by hand
+                often has none. Its start and end are then equal, and would look
+                like a period of one day. */}
             {invoice.billing_period_display && (
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Period</p>
@@ -1059,15 +984,11 @@ export default function InvoiceDetailPage() {
             )}
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Terms</p>
-              {/* Render the terms THIS invoice was issued with (its own
-                  net_payment_term_days \u2014 the value that produced due_at),
-                  not the current tenant default. The tenant setting only
-                  seeds new invoices; an already-issued invoice keeps the
-                  term it was created with, and Due = Issued + that term.
-                  Reading the live setting here made Terms disagree with
-                  the Due date whenever the default had since changed. */}
+              {/* The terms of this invoice, from which its due date comes. Do
+                  not use the account's terms. They are for new invoices, and
+                  may have changed since. */}
               <p className="text-sm text-foreground">
-                {/* A top-up has no terms: it is issued when it is paid. */}
+                {/* A top-up has no terms, because it is issued when it is paid. */}
                 {invoice.net_payment_term_days == null || invoice.billing_reason === 'topup'
                   ? '\u2014'
                   : invoice.net_payment_term_days === 0
@@ -1085,8 +1006,8 @@ export default function InvoiceDetailPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="sm:w-[50%]">Item</TableHead>
-                  {/* On a phone, quantity and unit price go under the item
-                      so Amount stays on screen (plan 1.14, L-04). */}
+                  {/* On a phone, quantity and price are below the item, so that
+                      the amount stays on the screen. */}
                   <TableHead className="text-right hidden sm:table-cell">Qty</TableHead>
                   <TableHead className="text-right hidden sm:table-cell">Unit price</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
@@ -1094,16 +1015,15 @@ export default function InvoiceDetailPage() {
               </TableHeader>
               <TableBody>
                 {lineItems.map(item => {
-                  // Surface the Stripe-canonical tax reason as a small badge
-                  // when it's non-trivial (issue #4). standard_rated and
-                  // empty reasons would just be noise — the Tax column
-                  // already conveys the default-path case.
+                  // Why the line has the tax it has, as a small badge. For
+                  // normal tax there is none, because the Tax column is enough.
                   const reasonLabel = taxReasonLabel(item.tax_reason, owedToCredit)
                   const qty = formatLineQuantity(item.quantity)
                   const rate = invoiceLineRate(item, invoice.currency, formatRate(item.unit_amount_decimal, invoice.currency))
                   return (
                     <TableRow key={item.id} className={cn(invoice.status === 'voided' && 'opacity-50')}>
-                      {/* A long description wraps rather than push Amount off a phone. */}
+                      {/* A long description wraps, so that the amount stays on
+                          the screen. */}
                       <TableCell className="whitespace-normal">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm text-foreground">{item.description}</span>
@@ -1120,7 +1040,8 @@ export default function InvoiceDetailPage() {
                           <div className="text-xs text-muted-foreground mt-0.5">{formatCents(credit.creditCents, invoice.currency)} of prepaid credit</div>
                         )}
                         <div className="sm:hidden text-xs text-muted-foreground font-mono tabular-nums mt-0.5">{qty} × {rate}</div>
-                        {/* The line's own period, when it is not the invoice's. */}
+                        {/* The period of this line, if it is not that of the
+                            invoice. */}
                         {item.billing_period_start && item.billing_period_end && (
                           item.billing_period_start !== invoice.billing_period_start ||
                           item.billing_period_end !== invoice.billing_period_end
@@ -1129,15 +1050,11 @@ export default function InvoiceDetailPage() {
                             Covers {formatCivilPeriod(item.billing_period_start, item.billing_period_end, invoice.billing_timezone)}
                           </div>
                         )}
-                        {/* Dispute drill-down: the first question about any
-                            usage line is "which events add up to this?", and
-                            reconstructing the filter by hand (customer, meter,
-                            exact period) is the step people get wrong. The
-                            period end is stamped HALF-OPEN while the usage
-                            filter's end day is INCLUSIVE, so the bound is
-                            converted rather than passed through — otherwise
-                            the drill-down shows a day of events this invoice
-                            never billed. */}
+                        {/* The link to the events behind a usage line. The
+                            period of the line ends where the next one starts.
+                            The filter's last day counts, so the link names the
+                            day before. Otherwise it would show a day that this
+                            invoice did not bill. */}
                         {usageEventsHref(item) && (
                           <Link
                             to={usageEventsHref(item)!}
@@ -1162,7 +1079,7 @@ export default function InvoiceDetailPage() {
             </Table>
           </div>
 
-          {/* Summary section */}
+          {/* Totals */}
           <div className="flex justify-end mt-4">
             <div className="w-72 space-y-2">
               {/* Subtotal */}
@@ -1179,7 +1096,7 @@ export default function InvoiceDetailPage() {
                 </div>
               )}
 
-              {/* Tax — three states: standard (amount), reverse charge (legend row), exempt (legend row) */}
+              {/* Tax: an amount, or a row that says reverse charge or exempt */}
               {invoice.tax_amount_cents > 0 && (
                 <>
                   <div className={cn('flex justify-between text-sm', invoice.status === 'voided' && 'text-muted-foreground')}>
@@ -1229,7 +1146,7 @@ export default function InvoiceDetailPage() {
                 </div>
               )}
 
-              {/* Settlement waterfall */}
+              {/* What was paid, credited and refunded, down to what is due */}
               {invoice.status === 'voided' ? (
                 <>
                   <Separator />
@@ -1239,8 +1156,9 @@ export default function InvoiceDetailPage() {
                   </div>
                 </>
               ) : (() => {
-                // Post-payment CNs route the refund somewhere: PM, credit balance, or out-of-band.
-                // Pre-payment CNs (unpaid invoice flow) just reduce amount_due and have all three zero.
+                // A note from after the payment gives something back: to the
+                // card, as credit or another way. A note from before it only
+                // lowers what is due, and these three are 0.
                 const isPostPaymentCN = (cn: CreditNote) =>
                   cn.refund_amount_cents > 0 || cn.credit_amount_cents > 0 || (cn.out_of_band_amount_cents ?? 0) > 0
                 const prePaymentCNs = invoice.status === 'paid'
@@ -1285,8 +1203,8 @@ export default function InvoiceDetailPage() {
                       <span className="font-mono tabular-nums">{formatCents(invoiceDueCents(invoice), invoice.currency)}</span>
                     </div>
 
-                    {/* Post-payment adjustments: notes that settled a part, and
-                        notes whose card refund has a button, with it. */}
+                    {/* Notes from after the payment that are done, and those
+                        whose card refund still has a button. */}
                     {(() => {
                       const completedCNs = adjustmentNotes(postPaymentCNs, now)
                       return completedCNs.length > 0 ? (
@@ -1304,10 +1222,10 @@ export default function InvoiceDetailPage() {
                                 <div className="text-[11px] mt-0.5 leading-snug">
                                   {channelDescription(cn, now)}
                                 </div>
-                                {/* A refund made in Stripe that this note records
-                                    (ADR-134): Hardcount sent no refund for it. A
-                                    recorded refund is always of this invoice's own
-                                    payment, so the link opens that payment. */}
+                                {/* This note records a refund that someone made in
+                                    Stripe (ADR-134). Hardcount sent none. The refund
+                                    is always of this invoice's payment, so the link
+                                    opens that. */}
                                 {cn.recorded_from_stripe && (
                                   <div className="text-[11px] mt-1 leading-snug space-y-0.5">
                                     <RecordedFromStripeTag note={cn} />
@@ -1333,7 +1251,7 @@ export default function InvoiceDetailPage() {
             </div>
           </div>
 
-          {/* Memo: the note printed on the PDF and the payment page. */}
+          {/* Memo: also in the PDF and on the payment page. */}
           {invoice.memo && (
             <div className="mt-6 pt-4 border-t border-dashed border-border">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Memo</p>
@@ -1341,7 +1259,7 @@ export default function InvoiceDetailPage() {
             </div>
           )}
 
-          {/* Tax treatment legend — shown when invoice carries a non-standard tax disposition */}
+          {/* Explains a tax that is not the normal one */}
           {(invoice.tax_reverse_charge || invoice.tax_exempt_reason || ownLegends.length > 0) && (
             <div className="mt-6 pt-4 border-t border-dashed border-border space-y-1.5 text-xs text-muted-foreground">
               {invoice.tax_reverse_charge && (
@@ -1354,8 +1272,7 @@ export default function InvoiceDetailPage() {
             </div>
           )}
 
-          {/* Footer: tax and currency. The ID is under the page title, with
-              its copy button; a second copy here was one more thing to read. */}
+          {/* Tax and currency. The ID is at the top, with its copy button. */}
           <div className="mt-8 pt-4 border-t border-dashed border-border flex items-center justify-end">
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {invoice.tax_provider && invoice.tax_provider !== 'none' && (
@@ -1367,27 +1284,17 @@ export default function InvoiceDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Payment details — the supporting facts (the tax state, the Stripe
-          payment id), collapsed BELOW the invoice so nothing stacks above
-          it. Facts the notice
-          already states are left out. Hidden on terminal states. */}
+      {/* More facts: the tax and Stripe's ID of the payment. They are closed at
+          first and below the invoice, and leave out what the notice says.
+          Nothing is shown once the invoice is paid, voided or written off. */}
       {showOperatorContext && (
         <OperatorContextCard invoice={invoice} />
       )}
 
-      {/* Terminal-state banners (Paid, Voided) intentionally not
-          rendered. The header status pill + the activity timeline
-          (with ADR-020's "Invoice paid · via Visa •••• 4242"
-          coalesced row) carry the same information. Stripe / Lago /
-          Recurly all follow this pattern: banners are reserved for
-          attention-required states (a declined card);
-          terminal states trust the header. ADR-020 / 2026-05-05
-          cleanup. */}
+      {/* A paid or voided invoice has no notice. The badge and the activity say
+          it, and notices are for what needs someone to act. */}
 
-      {/* Activity Timeline — chronology of lifecycle + payment events.
-          Replaces the older "Payment Activity" framing now that
-          lifecycle anchors (created, finalized, scheduled) sit
-          alongside Stripe events. */}
+      {/* What happened to the invoice and its payments, in order of time */}
       {(timeline.length > 0 || timelineDegraded.length > 0) && showsActivity(invoice) && (
         <Card className={cn('mt-6', invoice.status === 'voided' && 'opacity-60')}>
           <CardHeader className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -1411,10 +1318,8 @@ export default function InvoiceDetailPage() {
         </Card>
       )}
 
-      {/* Finalize Confirm (#1109) — a plain Confirm/Cancel: finalizing is
-          the normal next step for a draft, but it can't be undone and it
-          starts collection at once, so the operator sees what will happen
-          to this customer first. */}
+      {/* Ask before finalizing. It cannot be undone and starts the collection
+          at once, so say what will happen for this customer. */}
       <AlertDialog open={showFinalizeConfirm} onOpenChange={(open) => { if (!open && !finalizeMutation.isPending) setShowFinalizeConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1441,10 +1346,10 @@ export default function InvoiceDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Collect Confirm — Collect payment and the notice's Charge now both
-          charge the customer's card at once, so they ask first and name the
-          amount and the card. Credit pays only a usage invoice (ADR-088), and
-          Collect is never offered on one, so the whole amount due is charged. */}
+      {/* Ask before charging, for Collect payment and for Charge now in the
+          notice. Name the amount and the card. It is always the whole amount
+          due. Credit pays only usage invoices, and these are never charged here
+          (ADR-088). */}
       <AlertDialog open={showCollectConfirm} onOpenChange={(open) => { if (!open && !collectMutation.isPending) setShowCollectConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1471,8 +1376,8 @@ export default function InvoiceDetailPage() {
                   : `Charge ${formatCents(invoiceDueCents(invoice), invoice.currency)}`}
               </AlertDialogAction>
             )}
-            {/* With no card, an invoice you make is paid another way: the
-                dialog opens Record a payment, where Apply credit used to be. */}
+            {/* Without a card, an invoice that you made is paid another way, so
+                offer Record a payment. */}
             {!defaultCard && !unpaidTopup && (
               <AlertDialogAction onClick={() => { setShowCollectConfirm(false); setShowRecordPaymentDialog(true) }}>
                 {words.recordPayment}
@@ -1482,9 +1387,8 @@ export default function InvoiceDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Withdraw Confirm — a plain Confirm/Cancel: an unpaid top-up was
-          never issued and nothing is owed on it, so the typed confirmation
-          that guards voiding an issued invoice does not apply. */}
+      {/* Ask before withdrawing. Nothing is owed on an unpaid top-up, so no
+          typed word is needed, as there is for voiding an invoice. */}
       <AlertDialog open={showVoidConfirm && unpaidTopup} onOpenChange={(open) => { if (!open && !voidMutation.isPending) setShowVoidConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1502,8 +1406,8 @@ export default function InvoiceDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Void Confirm — short: what voiding does, and on an unclear charge
-          what becomes of a payment Stripe takes after all. */}
+      {/* Say what voiding does. If Stripe has not said whether a charge worked,
+          also say what happens to a payment that comes in later. */}
       <TypedConfirmDialog
         open={showVoidConfirm && !unpaidTopup}
         onOpenChange={setShowVoidConfirm}
@@ -1517,12 +1421,9 @@ export default function InvoiceDetailPage() {
         <UnclearChargeWarning invoice={invoice} />
       </TypedConfirmDialog>
 
-      {/* Rotate public-token Confirm — defensive affordance for when the
-          public URL has been shared where it shouldn't be (wider email
-          thread, ticketing-system paste, archive leak). Not destructive to
-          the invoice, and the fix for a stale link is to send the new one,
-          so a plain confirm: typed words are for actions that move money or
-          can't be put right. */}
+      {/* Ask before replacing the link, for example because it was sent to the
+          wrong people. The old one stops working. That can be put right by
+          sending the new one, so no typed word is needed. */}
       <AlertDialog open={showRotatePublicTokenConfirm} onOpenChange={(open) => { if (!open && !rotatePublicTokenMutation.isPending) setShowRotatePublicTokenConfirm(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1540,10 +1441,8 @@ export default function InvoiceDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Record payment Dialog — Stripe-parity operator path for
-          out-of-band collection. Amount is implicit (full amount_due);
-          the optional note captures the operator's recording method
-          (cheque #, wire reference, etc) for the audit trail. */}
+      {/* Record money that came another way. It is always the whole amount due.
+          The note is for the audit log, for example a cheque number. */}
       {showRecordPaymentDialog && (
         <Dialog open onOpenChange={(open) => { if (!open) { setShowRecordPaymentDialog(false); setRecordPaymentNote('') } }}>
           <DialogContent className="sm:max-w-md">
@@ -1609,11 +1508,9 @@ export default function InvoiceDetailPage() {
       {/* PDF Preview */}
       {pdfPreviewUrl && (
         <div role="dialog" aria-modal="true" aria-label="Invoice PDF preview" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(null) }}>
-          {/* flex column, and the iframe below takes flex-1 min-h-0 rather
-              than h-full. h-full resolves against the SHELL (85vh), not the
-              space left under the header, so the frame ran exactly one header
-              past the bottom and overflow-hidden ate that strip — which on a
-              PDF viewer is where the page controls sit. */}
+          {/* The header and the PDF share the height, so give the PDF flex-1
+              and min-h-0. With h-full it would be too tall by the height of the
+              header, and the buttons at its bottom would be cut off. */}
           <div className="relative w-full max-w-4xl h-[85vh] bg-background rounded-2xl shadow-2xl overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-6 py-3 border-b border-border">
               <h2 className="text-sm font-semibold text-foreground">Invoice Preview -- {invoiceLabel(invoice)}</h2>
@@ -1629,14 +1526,11 @@ export default function InvoiceDetailPage() {
   )
 }
 
-// OperatorContextCard is the collapsed "Payment details" section below the
-// invoice, with the Stripe payment id. The
-// notice above the invoice says what is wrong and what to do; this section
-// holds the supporting facts and never repeats the notice, nor the Stripe
-// decline its Provider response already shows.
+// OperatorContextCard is "Payment details" below the invoice, with Stripe's ID
+// of the payment. The notice says what is wrong and what to do, and nothing of
+// that is repeated here.
 function OperatorContextCard({ invoice }: { invoice: Invoice }) {
-  // Nothing to show → no section. A freshly finalized invoice awaiting its
-  // first charge has no attempt.
+  // Before the first charge there is nothing to show.
   if (!invoice.stripe_payment_intent_id) return null
 
   return (
@@ -1671,8 +1565,9 @@ function EmailInvoiceDialog({ invoiceId, title, defaultEmail, defaultCc, onClose
 
   const onSubmit = handleSubmit(async (data) => {
     try {
-      // Always send the explicit list the operator sees in the field —
-      // an emptied field means "primary only" (ADR-082 tri-state).
+      // Always send the list as it is in the field. If it is empty, only the
+      // main address gets the email. Without the list, the server would use the
+      // saved ones (ADR-082).
       const cc = data.additional_emails.split(',').map(s => s.trim()).filter(Boolean)
       await api.sendInvoiceEmail(invoiceId, data.email, cc)
       onSent()
