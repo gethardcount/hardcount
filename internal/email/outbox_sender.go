@@ -235,7 +235,7 @@ func (s *OutboxSender) SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tena
 }
 
 // SendPaymentSetupLink queues the email that asks a customer to add a payment
-// method. operatorNote, when set, comes first in the text.
+// method. operatorNote, when set, replaces the standard text.
 func (s *OutboxSender) SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error {
 	// Refuse now, while the operator sees the error. Without the link, the
 	// customer would get an email that promises one.

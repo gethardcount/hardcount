@@ -209,9 +209,10 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		if ctx.Err() != nil {
 			break
 		}
-		// Start a row although there may not be time for all of it, because
-		// its result is recorded in any case (claimBatch's caller in
-		// internal/email/outbox.go does the same).
+		// Do not start a row when little time is left. The limit is below
+		// outboxPerRowBudget, so that a caller with a short ctx still gets
+		// something done. ProcessBatch in internal/email/outbox.go does the
+		// same.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < outboxMinRowStartBudget {
 			slog.WarnContext(ctx, "webhook outbox: batch budget exhausted — leaving remaining rows leased",
 				"remaining", len(batch)-attempted)

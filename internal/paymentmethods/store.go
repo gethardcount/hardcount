@@ -327,16 +327,16 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 		    card_exp_month   = EXCLUDED.card_exp_month,
 		    card_exp_year    = EXCLUDED.card_exp_year,
 		    card_fingerprint = COALESCE(EXCLUDED.card_fingerprint, payment_methods.card_fingerprint),
-		    -- This card stays as it was, unless it is to become the default.
-		    -- The old default was cleared above, so the customer would have
-		    -- none.
+		    -- Keep the card's default flag, or set it when this card is to
+		    -- become the default. The old default was cleared above, so
+		    -- otherwise the customer would have none.
 		    is_default       = payment_methods.is_default OR $11,
 		    updated_at       = now()
-		-- Update the saved card only if both are true. Otherwise no row comes
-		-- back, and nothing is saved.
+		-- Update the saved card only if both are true:
 		-- - It is not removed. A removed card never becomes active again.
 		-- - It is this customer's. Only this customer's cards are locked
 		--   here, so another's must not be changed.
+		-- Otherwise no row comes back, and nothing is saved.
 		WHERE payment_methods.detached_at IS NULL
 		  AND payment_methods.customer_id = EXCLUDED.customer_id
 		RETURNING `+pmSelectCols,

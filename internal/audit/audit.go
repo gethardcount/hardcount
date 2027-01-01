@@ -345,10 +345,13 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 // them:
 //
 //   - actor_name: the name of an API key or a customer, or a user's email.
-//   - resource_label, for a row about a user: their email.
+//   - resource_label, for a row about a user: their email. Rows from older
+//     versions can be about an emailed invitation, and then the address comes
+//     from member_invitations. Nothing writes such rows any more.
 //
 // A row in audit_log can never be deleted. An email in it would stay after the
-// person is erased. Read from the users table, it disappears with the user.
+// person is erased. Read from the other table, it disappears when the person
+// is deleted there.
 // Rows from older versions may still hold a label, and then that is shown.
 const auditListSelect = `SELECT al.id, al.tenant_id, al.actor_type, al.actor_id,
 		COALESCE(NULLIF(k.name, ''), c.display_name, u.email::text, '') AS actor_name,
@@ -422,8 +425,8 @@ func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter
 }
 
 // CountCap is the highest total that the audit page counts to. Rows are never
-// deleted, so an exact count would get slower for ever. From here on the
-// dashboard shows "10,000+".
+// deleted, so an exact count would get slower for ever. From this number on,
+// the dashboard shows "10,000+".
 const CountCap = 10000
 
 type QueryFilter struct {

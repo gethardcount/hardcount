@@ -196,8 +196,8 @@ func serve() {
 		//
 		// WriteTimeout must be longer than the 30s limit of a request, so that
 		// the 504 still goes out. A refund has its own limit of 5 minutes, and
-		// takes about 90s when Stripe is slow. Its answer can then be lost. A
-		// client that sent an Idempotency-Key gets it by sending the request
+		// can take about 90s when Stripe is slow. Its answer can then be lost.
+		// A client that sent an Idempotency-Key gets it by sending the request
 		// again.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

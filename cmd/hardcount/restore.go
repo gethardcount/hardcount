@@ -37,15 +37,14 @@ import (
 // catch-up. The operator must first repeat what was done by hand after the
 // backup, such as marking an invoice as paid.
 //
-// The marker holds the anchor: the last time the database shows signs of use.
-// It is read before the pause, which clears some of those. A database that is
-// marked already keeps its marker, because it may come from a restore that was
-// never finished.
+// The marker holds the anchor: the last time the restored data shows Hardcount
+// running. It is read before the pause, which clears the heartbeats of the
+// paused jobs. A database that is marked already keeps its marker, because it
+// may come from a restore that was never finished.
 //
 // They also pause dunning, a job that only releases before migration 00278
-// have. Going
-// back to such a release uses this release's scripts/restore.sh. On a newer
-// database this changes nothing.
+// have. Going back to such a release uses this release's scripts/restore.sh.
+// On a newer database this changes nothing.
 //
 // `hardcount restore begin` runs them in one transaction, with $1 naming who
 // set the marker. scripts/restore.sh runs the same in the restore's

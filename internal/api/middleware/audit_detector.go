@@ -41,7 +41,7 @@ func AuditCoverage(exempt func(*http.Request) bool) func(http.Handler) http.Hand
 			if !isMutating(r.Method) {
 				return
 			}
-			// Only a change that succeeded needs a row, whatever the 2xx.
+			// Only a request that succeeded, with any 2xx, needs a row.
 			status := request.Of(r.Context()).Status()
 			if status < 200 || status >= 300 {
 				return

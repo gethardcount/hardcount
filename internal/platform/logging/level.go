@@ -14,8 +14,8 @@ import (
 // ERROR too, because a slow request is the server's fault. ctx must come from
 // the request.
 //
-// A write with an Idempotency-Key goes on when its client has gone
-// (middleware.Idempotency).
+// A write with an Idempotency-Key goes on when its client has gone. Its ctx is
+// then not cancelled, so its errors stay ERROR (middleware.Idempotency).
 //
 // Use it only where the harm ends with the request, such as a failed read.
 // Where something is lost or half done, such as an audit row, always log
