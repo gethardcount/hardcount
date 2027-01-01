@@ -42,7 +42,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, result)
+	respond.JSON(w, http.StatusCreated, result)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +55,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "api key")
 		return
 	}
-	respond.List(w, r, keys, total)
+	respond.List(w, keys, total)
 }
 
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +67,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "api key")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, key)
+	respond.JSON(w, http.StatusOK, key)
 }
 
 func (h *Handler) rotate(w http.ResponseWriter, r *http.Request) {
@@ -81,5 +81,5 @@ func (h *Handler) rotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, result)
+	respond.JSON(w, http.StatusOK, result)
 }

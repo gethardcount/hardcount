@@ -1,7 +1,6 @@
 package creditnote
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -61,7 +60,7 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cn, items, orig, bt, company := c.build()
 				render := func() []byte {
-					out, err := RenderPDF(context.Background(), cn, items, orig, bt, company)
+					out, err := RenderPDF(cn, items, orig, bt, company)
 					if err != nil {
 						t.Fatalf("render: %v", err)
 					}

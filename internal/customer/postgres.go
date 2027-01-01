@@ -1001,8 +1001,8 @@ var customerSort = listorder.New(
 
 // customerOrderBy returns the ORDER BY clause for the customer list, with an
 // id tie-break in the same direction.
-func customerOrderBy(sort, dir string) (string, error) {
-	return customerSort.OrderBy(sort, dir, "id")
+func customerOrderBy(sortBy, dir string) (string, error) {
+	return customerSort.OrderBy(sortBy, dir, "id")
 }
 
 func buildCustomerWhere(f ListFilter) (string, []any) {

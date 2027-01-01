@@ -264,7 +264,7 @@ func (r *refundBook) ApplyRefundWebhook(context.Context, string, string, domain.
 type catchUpCards struct{}
 
 func (catchUpCards) FetchCardDetails(_ context.Context, stripeCustomerID string) (payment.CardDetails, error) {
-	return payment.CardDetails{PaymentMethodID: "pm_of_" + stripeCustomerID, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
+	return payment.CardDetails{StripePaymentMethodID: "pm_of_" + stripeCustomerID, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
 }
 
 func (catchUpCards) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {

@@ -1,6 +1,7 @@
 package email
 
 import (
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -32,15 +33,8 @@ func init() {
 	}
 }
 
-func modeLabel(live bool) string {
-	if live {
-		return "live"
-	}
-	return "test"
-}
-
 // recordOutboxDeadLettered counts one email moved to 'failed'. Call it
 // only when the mark applied.
-func recordOutboxDeadLettered(cause string, live bool) {
-	emailOutboxDeadLettered.WithLabelValues(cause, modeLabel(live)).Inc()
+func recordOutboxDeadLettered(cause string, livemode bool) {
+	emailOutboxDeadLettered.WithLabelValues(cause, domain.ModeName(livemode)).Inc()
 }

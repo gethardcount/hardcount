@@ -106,7 +106,7 @@ func (stubSessionStore) SetLivemodeWith(context.Context, string, bool, func(*sql
 	return session.Session{}, false, errors.New("stubSessionStore: the mode switch is tested on the real store")
 }
 
-// recordingAuditTx satisfies AuditTxWriter and records each row it is asked
+// recordingAuditTx satisfies AuditTxLogger and records each row it is asked
 // to write.
 type recordingAuditTx struct {
 	rows []audit.Entry

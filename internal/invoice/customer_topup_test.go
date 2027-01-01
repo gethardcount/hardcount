@@ -48,7 +48,7 @@ func (c *countingTaxer) TaxTopup(_ context.Context, _, _, _ string, line domain.
 
 func newPurchaseService(ts domain.TenantSettings, stripe stripeIs, pageAddress bool, taxer *countingTaxer) *Service {
 	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer().withSettings(settingsWith(ts))))
-	svc.SetStripeChecker(stripe)
+	svc.SetStripeReadiness(stripe)
 	svc.SetHostedPayConfigured(pageAddress)
 	svc.SetTopupTaxer(taxer)
 	return svc
@@ -96,7 +96,7 @@ func TestStartCustomerTopup_RefusedKey(t *testing.T) {
 	smallest := int64(500)
 	taxer := &countingTaxer{}
 	svc := newPurchaseService(domain.TenantSettings{DefaultCurrency: "USD", CustomerTopupMinCents: &smallest}, true, true, taxer)
-	svc.SetStripeChecker(&countingStripe{state: domain.StripeKeyRefused})
+	svc.SetStripeReadiness(&countingStripe{state: domain.StripeKeyRefused})
 	_, err := svc.StartCustomerTopup(ctx, "t1", "cus_1", 2000)
 	if errs.Code(err) != errs.CodeOnlinePaymentUnavailable || !strings.Contains(err.Error(), "isn't taking test payments") {
 		t.Errorf("err = %v (code %q), want %s saying the seller isn't taking test payments", err, errs.Code(err), errs.CodeOnlinePaymentUnavailable)
@@ -188,7 +188,7 @@ func TestCustomerTopupOfferFor(t *testing.T) {
 
 	t.Run("a failed read of the Stripe connection", func(t *testing.T) {
 		svc := newPurchaseService(on, true, true, &countingTaxer{})
-		svc.SetStripeChecker(stripeUnread{})
+		svc.SetStripeReadiness(stripeUnread{})
 		if got, err := svc.CustomerTopupOfferFor(ctx, "t1", "cus_1"); err == nil {
 			t.Errorf("offer %+v with no error; want the read's error", got)
 		}

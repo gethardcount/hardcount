@@ -123,7 +123,7 @@ func (it removalIT) liveSessions(t *testing.T) int {
 	return n
 }
 
-func (it removalIT) service(store user.Store, auditor user.AuditTxWriter) *user.Service {
+func (it removalIT) service(store user.Store, auditor user.AuditTxLogger) *user.Service {
 	return user.NewService(store, clock.Real(), it.sessSvc, auditor)
 }
 

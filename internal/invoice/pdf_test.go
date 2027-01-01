@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +65,7 @@ func TestRenderPDF(t *testing.T) {
 		},
 	}
 
-	pdfBytes, err := RenderPDF(context.Background(), inv, lineItems, BillToInfo{Name: "Acme Corp"}, nil)
+	pdfBytes, err := RenderPDF(inv, lineItems, BillToInfo{Name: "Acme Corp"}, nil)
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
@@ -102,7 +101,7 @@ func TestRenderPDF_BaseFeePrintsItsQuantity(t *testing.T) {
 		PaymentStatus: domain.PaymentPending, Currency: "USD",
 		SubtotalCents: 4000, TotalAmountCents: 4000, AmountDueCents: 4000,
 	}
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -188,7 +187,7 @@ func TestRenderPDF_ThreeChannelCN_WithTaxReversal(t *testing.T) {
 		RefundStatus:         string(domain.RefundSucceeded),
 	}
 
-	pdfBytes, err := RenderPDF(context.Background(), inv, lineItems, BillToInfo{Name: "Acme Corp"}, []CreditNoteInfo{cn})
+	pdfBytes, err := RenderPDF(inv, lineItems, BillToInfo{Name: "Acme Corp"}, []CreditNoteInfo{cn})
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
@@ -240,7 +239,7 @@ func TestRenderPDF_OutOfBandOnlyCN_IsPostPayment(t *testing.T) {
 		// RefundAmountCents + CreditAmountCents both 0 — the case
 		// the old filter mishandled.
 	}
-	pdfBytes, err := RenderPDF(context.Background(), inv, lineItems, BillToInfo{Name: "Acme"}, []CreditNoteInfo{cn})
+	pdfBytes, err := RenderPDF(inv, lineItems, BillToInfo{Name: "Acme"}, []CreditNoteInfo{cn})
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
@@ -288,7 +287,7 @@ func TestRenderPDF_IndiaSupplierGSTIN(t *testing.T) {
 		TaxID:     "27AAEPM1234C1Z5",
 		TaxIDType: SupplierTaxIDTypeFromCountry("IN"),
 	}
-	out, err := RenderPDF(context.Background(), minimalReverseChargeInvoice(), nil, BillToInfo{Name: "Acme Corp"}, nil, company)
+	out, err := RenderPDF(minimalReverseChargeInvoice(), nil, BillToInfo{Name: "Acme Corp"}, nil, company)
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
@@ -318,11 +317,11 @@ func TestRenderPDF_NoTaxID_NoGSTINLine(t *testing.T) {
 
 	billTo := BillToInfo{Name: "Acme India Ltd", Country: "IN"}
 
-	outNo, err := RenderPDF(context.Background(), inv, nil, billTo, nil, base)
+	outNo, err := RenderPDF(inv, nil, billTo, nil, base)
 	if err != nil {
 		t.Fatalf("render pdf no tax id: %v", err)
 	}
-	outYes, err := RenderPDF(context.Background(), inv, nil, billTo, nil, withGSTIN)
+	outYes, err := RenderPDF(inv, nil, billTo, nil, withGSTIN)
 	if err != nil {
 		t.Fatalf("render pdf with tax id: %v", err)
 	}
@@ -453,7 +452,7 @@ func TestRenderPDF_AwaitingCredit(t *testing.T) {
 	items := []domain.InvoiceLineItem{{LineType: domain.LineTypeUsage, Description: "Tokens", Quantity: 1,
 		AmountCents: 600, TotalAmountCents: 600, Currency: "INR", TaxabilityReason: domain.TaxReasonPaidFromCredit}}
 	text := func(inv domain.Invoice) string {
-		out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme"}, nil, CompanyInfo{Name: "Seller"})
+		out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme"}, nil, CompanyInfo{Name: "Seller"})
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
@@ -535,11 +534,11 @@ func TestRenderPDF_ExemptionLegend_PDFRenders(t *testing.T) {
 		{LineType: domain.LineTypeBaseFee, Description: "Plan", Quantity: 1, AmountCents: 1000, TotalAmountCents: 1000, Currency: "USD", TaxabilityReason: "customer_exempt"},
 	}
 
-	outPlain, err := RenderPDF(context.Background(), inv, plain, billTo, nil, company)
+	outPlain, err := RenderPDF(inv, plain, billTo, nil, company)
 	if err != nil {
 		t.Fatalf("render plain pdf: %v", err)
 	}
-	outExempt, err := RenderPDF(context.Background(), inv, exempt, billTo, nil, company)
+	outExempt, err := RenderPDF(inv, exempt, billTo, nil, company)
 	if err != nil {
 		t.Fatalf("render exempt pdf: %v", err)
 	}

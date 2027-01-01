@@ -72,7 +72,7 @@ func TestAttachAttention_RefusedKey(t *testing.T) {
 	ctx := postgres.WithLivemode(context.Background(), false)
 	svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 	svc.SetCustomerReader(&spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}})
-	svc.SetStripeChecker(&countingStripe{state: domain.StripeKeyRefused})
+	svc.SetStripeReadiness(&countingStripe{state: domain.StripeKeyRefused})
 
 	inv := svc.attachAttention(ctx, finalizedUnpaidNoPM())
 	if inv.Attention == nil || !strings.HasPrefix(inv.Attention.Message, "Stripe refused this mode's API key") {
@@ -95,7 +95,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 
 		inv := svc.attachAttention(ctx, finalizedUnpaidNoPM())
 		if inv.Attention == nil || inv.Attention.Reason != domain.AttentionReasonNoPaymentMethod {
@@ -113,7 +113,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: ""}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 
 		inv := svc.attachAttention(ctx, finalizedUnpaidNoPM())
 		if inv.Attention == nil {
@@ -130,7 +130,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}, err: errors.New("db blip")}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 
 		inv := svc.attachAttention(ctx, finalizedUnpaidNoPM())
 		if spy.calls != 1 {
@@ -145,7 +145,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 		svc.SetInvoiceEmailConfigured(false)
 
 		att := svc.attachAttention(ctx, finalizedUnpaidNoPM()).Attention
@@ -165,7 +165,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 
 		inv := finalizedUnpaidNoPM()
 		inv.Status = domain.InvoicePaid // terminal: never reaches no_payment_method
@@ -179,7 +179,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 
 		inv := finalizedUnpaidNoPM()
 		inv.PaymentStatus = domain.PaymentUnknown // in-flight, not the no-PM branch
@@ -193,7 +193,7 @@ func TestAttachAttention_NoPaymentMethod_EmailVariant(t *testing.T) {
 		spy := &spyCustomerReader{cust: domain.Customer{Email: "ops@acme.test"}}
 		svc := testparts.Fill(NewService(newMemStore(), nil, newMemNumberer()))
 		svc.SetCustomerReader(spy)
-		svc.SetStripeChecker(&countingStripe{})
+		svc.SetStripeReadiness(&countingStripe{})
 		svc.SetPaymentMethodReader(readyPMReader{}) // customer has a ready PM
 
 		_ = svc.attachAttention(ctx, finalizedUnpaidNoPM())

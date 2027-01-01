@@ -13,7 +13,7 @@ import (
 // needs to stay signed in.
 func (s *Server) handleWhoami(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		respond.FromError(w, req, err, "whoami")
 		return
@@ -21,7 +21,7 @@ func (s *Server) handleWhoami(w http.ResponseWriter, req *http.Request) {
 	c := auth.CallerOf(ctx)
 	out := map[string]any{
 		"tenant_id": c.TenantID,
-		"livemode":  live,
+		"livemode":  livemode,
 		// smtp_configured lets any page show one global "email is
 		// off" notice instead of repeating it on every record.
 		"smtp_configured": s.EmailSender.IsConfigured(),
@@ -39,5 +39,5 @@ func (s *Server) handleWhoami(w http.ResponseWriter, req *http.Request) {
 		out["key_id"] = c.KeyID
 		out["key_type"] = string(c.KeyType)
 	}
-	respond.JSON(w, req, http.StatusOK, out)
+	respond.JSON(w, http.StatusOK, out)
 }

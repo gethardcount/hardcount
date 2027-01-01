@@ -74,14 +74,14 @@ type TopupGrantReader interface {
 	TopupGrant(ctx context.Context, tenantID, invoiceID string) (amountCents int64, expiresAt *time.Time, found bool, err error)
 }
 
-// CustomerGetter resolves the bill-to block for the hosted invoice.
-type CustomerGetter interface {
+// CustomerReader resolves the bill-to block for the hosted invoice.
+type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
 
-// SettingsGetter reads the tenant's public-facing branding.
-type SettingsGetter interface {
+// SettingsReader reads the tenant's public-facing branding.
+type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
@@ -127,8 +127,8 @@ const PayUnavailableTopupTooOld = domain.TopupTooOldCode
 
 type Handler struct {
 	invoices    InvoiceResolver
-	customers   CustomerGetter
-	settings    SettingsGetter
+	customers   CustomerReader
+	settings    SettingsReader
 	creditNotes CreditNoteLister
 	topupGrants TopupGrantReader
 	stripe      CheckoutSessionCreator
@@ -145,8 +145,8 @@ type Handler struct {
 
 type Deps struct {
 	Invoices    InvoiceResolver
-	Customers   CustomerGetter
-	Settings    SettingsGetter
+	Customers   CustomerReader
+	Settings    SettingsReader
 	CreditNotes CreditNoteLister
 	// TopupGrants reads the grant a paid top-up funded, whose expiry the
 	// page states. Required. Satisfied by credit.PostgresStore.
@@ -506,7 +506,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 	payable := payEnabled(inv)
 	expired := payable && inv.TopupTooOld(clock.Now(r.Context()))
 	owed := payable && !expired
-	live, err := postgres.Livemode(r.Context())
+	livemode, err := postgres.Livemode(r.Context())
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: view", "error", err)
 		respond.InternalError(w, r)
@@ -528,7 +528,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fromCredit := inv.AwaitingCredit()
-	respond.JSON(w, r, http.StatusOK, HostedInvoicePayload{
+	respond.JSON(w, http.StatusOK, HostedInvoicePayload{
 		Invoice:              toViewInvoice(inv),
 		LineItems:            toViewLineItems(items),
 		BillTo:               billTo,
@@ -538,7 +538,7 @@ func (h *Handler) viewInvoice(w http.ResponseWriter, r *http.Request) {
 		Topup:                toViewTopup(inv, items, grant, time.Now()), // wall clock: whether the credit has expired yet, for display
 		PayUnavailableReason: payUnavailableReason(owed, online, fromCredit, expired),
 		// resolveInvoice pinned the row's livemode onto the request ctx.
-		Livemode: live,
+		Livemode: livemode,
 	})
 }
 
@@ -619,7 +619,7 @@ func (h *Handler) createCheckoutSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, CheckoutResponse{URL: sessionURL})
+	respond.JSON(w, http.StatusOK, CheckoutResponse{URL: sessionURL})
 }
 
 // CheckoutResponse is POST /v1/public/invoices/{token}/checkout: the Stripe
@@ -657,7 +657,7 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	pdfBytes, err := invoice.RenderPDF(r.Context(), inv, items, bt, cnInfos, ci)
+	pdfBytes, err := invoice.RenderPDF(inv, items, bt, cnInfos, ci)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "hostedinvoice: pdf render",
 			"invoice_id", inv.ID, "error", err)
@@ -722,11 +722,11 @@ func (h *Handler) onlinePaymentReady(ctx context.Context, inv domain.Invoice) (b
 		})
 		return false, nil
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
-	state, err := h.stripeReady.KeyStateFor(ctx, inv.TenantID, live)
+	state, err := h.stripeReady.KeyStateFor(ctx, inv.TenantID, livemode)
 	return state == domain.StripeKeyConnected, err
 }
 

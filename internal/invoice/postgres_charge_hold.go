@@ -410,7 +410,7 @@ func (s *PostgresStore) ClaimManualCollect(ctx context.Context, tenantID, id str
 // usage invoice until credit covers it, an operator's until there is a card.
 // Enough of them would fill the first page for good, and hide newer ones.
 func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +435,7 @@ func (s *PostgresStore) ListAutoChargePending(ctx context.Context, after walk.Ke
 		  AND (i.created_at, i.id) > ($3, $4)
 		ORDER BY i.created_at ASC, i.id ASC
 		LIMIT $2
-	`, live, limit, after.At, after.ID)
+	`, livemode, limit, after.At, after.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -23,7 +23,7 @@ import (
 )
 
 // landThenFailEmitter writes the REAL audit row on the caller's tx and then
-// errors. Satisfies pricing.AuditEmitter. Landing the row before failing is
+// errors. Satisfies pricing.AuditTxLogger. Landing the row before failing is
 // what makes the rollback assertion meaningful: it proves the audit INSERT is
 // rolled back WITH the business write, not merely that nothing was attempted.
 type landThenFailEmitter struct {

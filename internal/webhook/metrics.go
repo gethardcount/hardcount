@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -36,13 +37,6 @@ func init() {
 	}
 }
 
-func modeLabel(live bool) string {
-	if live {
-		return "live"
-	}
-	return "test"
-}
-
 // recordWebhookDelivery counts a delivery's final outcome: "succeeded" (a 2xx
 // whose mark applied) or "failed" (its last retry failed, or it was given up
 // while still pending).
@@ -52,6 +46,6 @@ func recordWebhookDelivery(status string) {
 
 // recordOutboxDeadLettered counts one webhook outbox row moved to
 // 'failed' after its last attempt. Call it only when the mark applied.
-func recordOutboxDeadLettered(live bool) {
-	webhookOutboxDeadLettered.WithLabelValues(deadLetterMaxAttempts, modeLabel(live)).Inc()
+func recordOutboxDeadLettered(livemode bool) {
+	webhookOutboxDeadLettered.WithLabelValues(deadLetterMaxAttempts, domain.ModeName(livemode)).Inc()
 }

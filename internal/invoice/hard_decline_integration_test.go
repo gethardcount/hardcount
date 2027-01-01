@@ -71,7 +71,7 @@ func (r *hardDeclineStoreRig) decline(invID, pi, code, pm string) {
 	}
 	seq := cur.ChargeAttemptSeq
 	if _, res, err := r.store.MarkPaymentFailed(r.ctx, r.tenantID, invID, domain.PaymentFailureReport{
-		PaymentIntentID: pi, Message: "Your card was declined.", DeclineCode: code, PaymentMethodID: pm, ChargedAtSeq: &seq,
+		PaymentIntentID: pi, Message: "Your card was declined.", DeclineCode: code, StripePaymentMethodID: pm, ChargedAtSeq: &seq,
 	}, nil); err != nil || !res.Recorded {
 		r.t.Fatalf("report %s: recorded=%v err=%v", pi, res.Recorded, err)
 	}

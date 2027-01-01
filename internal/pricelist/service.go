@@ -41,9 +41,9 @@ type PricingWriter interface {
 	WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error)
 }
 
-// AuditEmitter writes an audit row in the transaction of the change it
+// AuditTxLogger writes an audit row in the transaction of the change it
 // records, so both commit or neither does.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -55,7 +55,7 @@ type Service struct {
 	registry    *Registry
 	pricing     PricingWriter
 	costs       CostWriter
-	auditLogger AuditEmitter
+	auditLogger AuditTxLogger
 }
 
 // NewService needs a registry that Load returned.
@@ -76,7 +76,7 @@ func NewService(
 }
 
 // SetAuditLogger sets the audit log.
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
+func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // Lists returns every price list, by key.
 func (s *Service) Lists() []domain.PriceList { return s.registry.List() }

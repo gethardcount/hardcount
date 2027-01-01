@@ -1504,7 +1504,7 @@ func balanceFilterSQL(f domain.CreditBalanceFilter) string {
 // fixed, or a cancel's final invoice whose collect failed, still
 // pays with the credit that was live when its usage ended.
 func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditLedgerEntry, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1533,7 +1533,7 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 		  AND g.livemode = $1
 		  AND g.consumed_cents < g.amount_cents
 		  AND NOT `+domain.CreditDrawOwedSQL("g")+`
-	`, live)
+	`, livemode)
 	if err != nil {
 		return nil, err
 	}

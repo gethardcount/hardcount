@@ -785,7 +785,7 @@ func TestRetryLadder_AllBackoffsReachable(t *testing.T) {
 	// slot (1m, 5m, 30m, 2h, 24h) and keep the delivery pending.
 	for i := 0; i < maxRetries; i++ {
 		before := time.Now()
-		svc.scheduleRetryOrFail(context.Background(), "t1", read(), "HTTP 500")
+		svc.scheduleRetryOrFail(context.Background(), read(), "HTTP 500")
 		got := read()
 		if got.AttemptCount != i+1 {
 			t.Fatalf("after failure %d: attempt_count=%d, want %d", i+1, got.AttemptCount, i+1)
@@ -812,7 +812,7 @@ func TestRetryLadder_AllBackoffsReachable(t *testing.T) {
 	}
 
 	// One more failure exhausts the ladder → permanent fail, no further retry.
-	svc.scheduleRetryOrFail(context.Background(), "t1", read(), "HTTP 500")
+	svc.scheduleRetryOrFail(context.Background(), read(), "HTTP 500")
 	final := read()
 	if final.Status != domain.DeliveryFailed {
 		t.Errorf("after %d attempts: status=%q, want failed", maxRetries+1, final.Status)

@@ -22,17 +22,17 @@ import (
 // mints a Stripe Checkout setup URL the operator hands to the customer —
 // card data goes browser → Stripe, never the operator dashboard.
 type Handler struct {
-	svc            *Service
-	customerLookup CustomerLookup
-	emailer        SetupLinkEmailer
-	auditLogger    AuditWriter
+	svc         *Service
+	customers   CustomerReader
+	emailer     SetupLinkEmailer
+	auditLogger AuditLogger
 	// emailConfigured: whether this server can send email (SMTP_HOST set).
 	emailConfigured bool
 }
 
-// CustomerLookup reads the customer: that it exists, and its email and name
+// CustomerReader reads the customer: that it exists, and its email and name
 // for the setup-link email. *customer.PostgresStore is the real one.
-type CustomerLookup interface {
+type CustomerReader interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
@@ -43,13 +43,13 @@ type SetupLinkEmailer interface {
 	SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error
 }
 
-// AuditWriter is declared in service.go — operator handler reuses
+// AuditLogger is declared in service.go — operator handler reuses
 // the same narrow interface.
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// SetCustomerLookup wires the read of a customer's email and name.
-func (h *Handler) SetCustomerLookup(c CustomerLookup) { h.customerLookup = c }
+// SetCustomerReader wires the read of a customer's email and name.
+func (h *Handler) SetCustomerReader(c CustomerReader) { h.customers = c }
 
 // SetEmailer wires the queue that send-setup-email puts its email on.
 func (h *Handler) SetEmailer(e SetupLinkEmailer) { h.emailer = e }
@@ -61,7 +61,7 @@ func (h *Handler) SetEmailer(e SetupLinkEmailer) { h.emailer = e }
 func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = configured }
 
 // SetAuditLogger wires audit on operator-initiated actions.
-func (h *Handler) SetAuditLogger(a AuditWriter) { h.auditLogger = a }
+func (h *Handler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
 // OperatorRoutes mounts the operator-side PM surface under
 // /v1/customers/{customer_id}/payment-methods. Industry parity: Chargebee, Lago, Orb
@@ -125,7 +125,7 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 	// file" (200 []) instead of "no such customer" (the walked 200-empty-
 	// shell class; post-billing closeout, open item 2). Reuses the same
 	// lookup the setup-email path already 404s through.
-	if _, err := h.customerLookup.Get(r.Context(), tenantID, customerID); err != nil {
+	if _, err := h.customers.Get(r.Context(), tenantID, customerID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "customer")
 			return
@@ -147,7 +147,7 @@ func (h *Handler) operatorList(w http.ResponseWriter, r *http.Request) {
 	for _, pm := range pms {
 		out = append(out, toResp(pm))
 	}
-	respond.List(w, r, respond.Window(out, page), len(out))
+	respond.List(w, respond.Window(out, page), len(out))
 }
 
 func (h *Handler) operatorSetDefault(w http.ResponseWriter, r *http.Request) {
@@ -159,17 +159,17 @@ func (h *Handler) operatorSetDefault(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "missing tenant or customer id")
 		return
 	}
-	pmID := chi.URLParam(r, "pmID")
-	if pmID == "" {
+	paymentMethodID := chi.URLParam(r, "pmID")
+	if paymentMethodID == "" {
 		respond.BadRequest(w, r, "missing payment method id")
 		return
 	}
-	pm, err := h.svc.SetDefault(r.Context(), tenantID, customerID, pmID)
+	pm, err := h.svc.SetDefault(r.Context(), tenantID, customerID, paymentMethodID)
 	if err != nil {
 		respond.FromError(w, r, err, "payment_method")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, toResp(pm))
+	respond.JSON(w, http.StatusOK, toResp(pm))
 }
 
 func (h *Handler) operatorDetach(w http.ResponseWriter, r *http.Request) {
@@ -181,12 +181,12 @@ func (h *Handler) operatorDetach(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "missing tenant or customer id")
 		return
 	}
-	pmID := chi.URLParam(r, "pmID")
-	if pmID == "" {
+	paymentMethodID := chi.URLParam(r, "pmID")
+	if paymentMethodID == "" {
 		respond.BadRequest(w, r, "missing payment method id")
 		return
 	}
-	pm, err := h.svc.Detach(r.Context(), tenantID, customerID, pmID)
+	pm, err := h.svc.Detach(r.Context(), tenantID, customerID, paymentMethodID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "payment_method")
@@ -195,7 +195,7 @@ func (h *Handler) operatorDetach(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, toResp(pm))
+	respond.JSON(w, http.StatusOK, toResp(pm))
 }
 
 // SendSetupEmailRequest is the operator-initiated send-email payload.
@@ -241,7 +241,7 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	customer, err := h.customerLookup.Get(r.Context(), tenantID, customerID)
+	customer, err := h.customers.Get(r.Context(), tenantID, customerID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			respond.NotFound(w, r, "customer")
@@ -296,7 +296,7 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		"session_id": sessionID,
 	})
 
-	respond.JSON(w, r, http.StatusAccepted, SendSetupEmailResponse{
+	respond.JSON(w, http.StatusAccepted, SendSetupEmailResponse{
 		To:      email,
 		Subject: "Add a payment method",
 	})
@@ -323,5 +323,5 @@ func (h *Handler) operatorCreateSetupSession(w http.ResponseWriter, r *http.Requ
 		respond.FromError(w, r, err, "payment_method")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, SetupSessionResponse{URL: url, SessionID: sessionID})
+	respond.JSON(w, http.StatusCreated, SetupSessionResponse{URL: url, SessionID: sessionID})
 }

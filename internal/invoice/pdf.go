@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -208,7 +207,7 @@ func buyerTaxID(inv domain.Invoice, billTo BillToInfo) string {
 	return strings.TrimSpace(billTo.TaxID)
 }
 
-func RenderPDF(ctx context.Context, inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo BillToInfo, creditNotes []CreditNoteInfo, company ...CompanyInfo) ([]byte, error) {
+func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo BillToInfo, creditNotes []CreditNoteInfo, company ...CompanyInfo) ([]byte, error) {
 	// The currency symbol is resolved per render, never kept in package
 	// state, so concurrent renders in different currencies cannot mix
 	// symbols.

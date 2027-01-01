@@ -58,7 +58,7 @@ type Engine struct {
 	clock          clock.Clock
 	stripeReady    StripeReadiness
 	invoiceEmailer InvoiceEmailer
-	auditLogger    AuditWriter
+	auditLogger    AuditLogger
 	// invoiceGrace is INVOICE_GRACE_PERIOD (ADR-120): how long after a period
 	// ends the billing runs wait before they close it. See SetInvoiceGrace.
 	invoiceGrace time.Duration
@@ -69,12 +69,12 @@ type Engine struct {
 	coverageReader CoverageReader
 }
 
-// AuditWriter is the narrow audit surface the engine needs. Defined
+// AuditLogger is the narrow audit surface the engine needs. Defined
 // here (not imported from internal/audit) so billing doesn't gain a
 // reverse import of the audit package — production wires
 // *audit.Logger via SetAuditLogger in wire.go. Required: the server
 // does not start without it (wired.Must).
-type AuditWriter interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx writes the row on the caller's transaction (ADR-090 shared fate):
 	// the row and the business mutation commit or roll back together. tenant_id
@@ -87,16 +87,11 @@ type AuditWriter interface {
 
 // SetAuditLogger sets the audit logger. The engine writes an audit row for
 // each invoice it finalizes, so the Activity feed and the audit log show the
-// invoice, not only webhooks and slog. Required (see AuditWriter).
-func (e *Engine) SetAuditLogger(a AuditWriter) {
+// invoice, not only webhooks and slog. POST /v1/billing/run writes its "run
+// triggered" row through the same logger. Required (see AuditLogger).
+func (e *Engine) SetAuditLogger(a AuditLogger) {
 	e.auditLogger = a
 }
-
-// auditWriter returns the engine's audit logger to the billing HTTP handler
-// (same package). POST /v1/billing/run writes its "run triggered" audit row
-// through the same logger as the run's finalize rows. So billing's audit
-// logger is wired in one place, engine.SetAuditLogger.
-func (e *Engine) auditWriter() AuditWriter { return e.auditLogger }
 
 // finalizeAuditEntry builds the finalize audit row for an invoice the engine
 // created already finalized (a period close or a cancel's final invoice).
@@ -976,7 +971,7 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 // whether the period moved, so billNextPeriod reads the subscription again
 // to see.
 func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bool, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -1061,7 +1056,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		}
 		// The period closed with no invoice; any unpriced usage in it is
 		// now billed nowhere, so it counts here, after the commit.
-		unpriced.record(live)
+		unpriced.record(livemode)
 		slog.Info("cycle close skipped — no billable lines",
 			"subscription_id", sub.ID,
 			"period_start", periodStart,
@@ -1112,7 +1107,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// wrote the invoice's finalize audit row (emitFinalizeAuditTx, ADR-090)
 	// and queued its invoice.finalized event (the invoice store), so a crash
 	// from here on loses neither.
-	unpriced.record(live)
+	unpriced.record(livemode)
 
 	// Collect the invoice now (collectOne): apply credits, mark it
 	// paid if nothing is owed, else email the customer once and leave it
@@ -1174,7 +1169,7 @@ func (e *Engine) CollectFinalInvoice(ctx context.Context, sub domain.Subscriptio
 // (unpricedUsage.record), which a cancel that rolls back and runs again must
 // not count twice (ADR-119).
 func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (subscription.BillWriter, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1190,7 +1185,7 @@ func (e *Engine) PriceCancelBill(ctx context.Context, sub domain.Subscription, a
 		if err != nil {
 			return domain.Invoice{}, nil, fmt.Errorf("final-on-cancel invoice: %w", err)
 		}
-		return inv, func() { unpriced.record(live) }, nil
+		return inv, func() { unpriced.record(livemode) }, nil
 	}, nil
 }
 
@@ -1346,7 +1341,7 @@ func (e *Engine) CollectQueuedInvoices(ctx context.Context, pageSize int) (int, 
 
 // collectQueuedInvoices is CollectQueuedInvoices with each invoice limited to limit.
 func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, limit time.Duration) (int, []error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
 	}
@@ -1362,10 +1357,10 @@ func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, limit 
 		return pending, nil
 	}
 	listed, charged := 0, 0
-	var errs []error
+	var rowErrs []error
 	for inv, err := range walk.Walk(ctx, "ListAutoChargePending", list, autoChargePendingKey, pageSize) {
 		if err != nil {
-			errs = append(errs, fmt.Errorf("auto-charge sweep: %w", err))
+			rowErrs = append(rowErrs, fmt.Errorf("auto-charge sweep: %w", err))
 			break
 		}
 		listed++
@@ -1382,14 +1377,14 @@ func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, limit 
 		case errors.Is(rerr, domain.ErrLeftForNextRun): // a later run does it
 			slog.WarnContext(ctx, "auto-charge: left for the next run", "invoice_id", inv.ID, "error", rerr)
 		default:
-			errs = append(errs, rerr)
+			rowErrs = append(rowErrs, rerr)
 		}
 	}
 	if listed > 0 {
-		slog.Info("auto-charge sweep", "livemode", live, "listed", listed,
-			"charged", charged, "errors", len(errs), "duration_ms", time.Since(start).Milliseconds())
+		slog.Info("auto-charge sweep", "livemode", livemode, "listed", listed,
+			"charged", charged, "errors", len(rowErrs), "duration_ms", time.Since(start).Milliseconds())
 	}
-	return charged, errs
+	return charged, rowErrs
 }
 
 // autoChargePendingKey is an invoice's place in the auto-charge queue, which
@@ -1403,11 +1398,11 @@ func autoChargePendingKey(inv domain.Invoice) walk.Key {
 // CollectInvoice, always put a mode on ctx; a ctx with none is an error,
 // never a guess.
 func (e *Engine) stripeConnected(ctx context.Context, tenantID string) (bool, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
-	return e.stripeReady.HasFor(ctx, tenantID, live)
+	return e.stripeReady.HasFor(ctx, tenantID, livemode)
 }
 
 // emailInvoiceOnce emails the customer an owed invoice (PDF and hosted page
@@ -1578,7 +1573,7 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 //     the next run (domain.ErrLeftForNextRun);
 //   - otherwise: chargeCard charges the card.
 func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func()) (bool, error) {
-	stripeCusID, stripePMID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
+	stripeCustomerID, stripePaymentMethodID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
 	if err != nil {
 		// A failed read (a database error, or a missing
 		// HARDCOUNT_ENCRYPTION_KEY that fails every customer decrypt) is not
@@ -1597,7 +1592,7 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 		release()
 		return false, fmt.Errorf("read the Stripe connection for invoice %s: %w", inv.ID, rerr)
 	}
-	if stripePMID == "" || stripeCusID == "" || !connected {
+	if stripePaymentMethodID == "" || stripeCustomerID == "" || !connected {
 		// No card, or no Stripe to charge one with: email the customer the
 		// invoice once. That includes a card saved before Stripe was
 		// disconnected: charging it fails as "Stripe not configured", and the
@@ -1617,7 +1612,7 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 		release()
 		return false, e.notCollectedFor(ctx, inv, "too little time was left to charge it and save the result", errRunEnding)
 	}
-	return e.chargeCard(ctx, inv, hold, stripeCusID, stripePMID)
+	return e.chargeCard(ctx, inv, hold, stripeCustomerID, stripePaymentMethodID)
 }
 
 // chargeCard charges inv to the customer's saved card (ChargeInvoice) and
@@ -1636,9 +1631,9 @@ func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold do
 //     on the PaymentIntent;
 //   - charged: true when the invoice came back paid, false while Stripe has
 //     not finished the charge.
-func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCusID, stripePMID string) (bool, error) {
+func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (bool, error) {
 	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
-	charged, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCusID, stripePMID)
+	charged, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCustomerID, stripePaymentMethodID)
 	cancel()
 	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
 	if err != nil {

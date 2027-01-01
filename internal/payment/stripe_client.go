@@ -94,7 +94,7 @@ func (e *PaymentError) OperatorSafeMessage() string {
 		return customerMustConfirmMessage
 	}
 	if e.DeclineCode != "" {
-		why := declineCodeToOperatorMessage(string(e.DeclineCode))
+		why := declineCodeToOperatorMessage(e.DeclineCode)
 		if strings.HasPrefix(why, "The card was declined") {
 			return why
 		}
@@ -544,7 +544,7 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 	if err != nil {
 		return PaymentIntentResult{}, err
 	}
-	if params.PaymentMethodID == "" {
+	if params.StripePaymentMethodID == "" {
 		return PaymentIntentResult{}, &PaymentError{Message: "customer has no payment method on file"}
 	}
 	metadata := make(map[string]string, len(params.Metadata))
@@ -555,10 +555,10 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 		Amount:             stripe.Int64(params.AmountCents),
 		Currency:           stripe.String(params.Currency),
 		Customer:           stripe.String(params.CustomerID),
-		PaymentMethod:      stripe.String(params.PaymentMethodID),
+		PaymentMethod:      stripe.String(params.StripePaymentMethodID),
 		PaymentMethodTypes: stripe.StringSlice([]string{"card"}),
 		Params: stripe.Params{
-			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.PaymentMethodID)),
+			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.StripePaymentMethodID)),
 		},
 		Metadata:    metadata,
 		Description: stripe.String(params.Description),
@@ -589,11 +589,11 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 		return PaymentIntentResult{}, err
 	}
 	pi, err := sc.V1PaymentIntents.Confirm(ctx, paymentIntentID, &stripe.PaymentIntentConfirmParams{
-		PaymentMethod:         stripe.String(params.PaymentMethodID),
+		PaymentMethod:         stripe.String(params.StripePaymentMethodID),
 		OffSession:            stripe.Bool(true),
 		ErrorOnRequiresAction: stripe.Bool(true),
 		Params: stripe.Params{
-			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.PaymentMethodID) + "_confirm"),
+			IdempotencyKey: stripe.String(SentIdempotencyKey(params.IdempotencyKey, params.StripePaymentMethodID) + "_confirm"),
 		},
 	})
 	if err != nil {
@@ -671,11 +671,11 @@ func (c *LiveStripeClient) FetchCardDetails(ctx context.Context, stripeCustomerI
 	// card Hardcount charges). Stripe's default now follows Hardcount's, set by the
 	// payment-methods service whenever Hardcount's default changes (ADR-053).
 	return CardDetails{
-		PaymentMethodID: latest.ID,
-		Brand:           string(latest.Card.Brand),
-		Last4:           latest.Card.Last4,
-		ExpMonth:        int(latest.Card.ExpMonth),
-		ExpYear:         int(latest.Card.ExpYear),
+		StripePaymentMethodID: latest.ID,
+		Brand:                 string(latest.Card.Brand),
+		Last4:                 latest.Card.Last4,
+		ExpMonth:              int(latest.Card.ExpMonth),
+		ExpYear:               int(latest.Card.ExpYear),
 	}, nil
 }
 
@@ -712,11 +712,11 @@ func (c *LiveStripeClient) FetchCardForPaymentIntent(ctx context.Context, paymen
 		brand = string(pi.PaymentMethod.Card.Brand)
 	}
 	return CardDetails{
-		PaymentMethodID: pi.PaymentMethod.ID,
-		Brand:           brand,
-		Last4:           pi.PaymentMethod.Card.Last4,
-		ExpMonth:        int(pi.PaymentMethod.Card.ExpMonth),
-		ExpYear:         int(pi.PaymentMethod.Card.ExpYear),
+		StripePaymentMethodID: pi.PaymentMethod.ID,
+		Brand:                 brand,
+		Last4:                 pi.PaymentMethod.Card.Last4,
+		ExpMonth:              int(pi.PaymentMethod.Card.ExpMonth),
+		ExpYear:               int(pi.PaymentMethod.Card.ExpYear),
 	}, nil
 }
 
@@ -770,7 +770,7 @@ func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 		res.DeclineCode = declineCodeOf(string(lpe.Type), string(lpe.Code), string(lpe.DeclineCode))
 		res.CardMessage = cardErrorMessage(string(lpe.Type), lpe.Msg)
 		if lpe.PaymentMethod != nil {
-			res.PaymentMethodID = lpe.PaymentMethod.ID
+			res.StripePaymentMethodID = lpe.PaymentMethod.ID
 		}
 	}
 	return res

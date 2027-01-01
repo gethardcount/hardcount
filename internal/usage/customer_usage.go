@@ -13,9 +13,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// CustomerLookup reads a customer. It returns errs.ErrNotFound for another
+// CustomerReader reads a customer. It returns errs.ErrNotFound for another
 // tenant's customer too.
-type CustomerLookup interface {
+type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
@@ -50,7 +50,7 @@ type UsageRater interface {
 // usage and what it costs over a period.
 type CustomerUsageService struct {
 	usage         *Service
-	customers     CustomerLookup
+	customers     CustomerReader
 	subscriptions SubscriptionLister
 	pricing       PricingReader
 	rater         UsageRater
@@ -59,7 +59,7 @@ type CustomerUsageService struct {
 // NewCustomerUsageService needs every argument. Call SetRater before serving.
 func NewCustomerUsageService(
 	usageSvc *Service,
-	customers CustomerLookup,
+	customers CustomerReader,
 	subscriptions SubscriptionLister,
 	pricing PricingReader,
 ) *CustomerUsageService {

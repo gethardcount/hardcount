@@ -15,7 +15,7 @@ import (
 // exactly one handler action so we don't grow a god-store.
 type Store interface {
 	List(ctx context.Context, tenantID, customerID string) ([]PaymentMethod, error)
-	Get(ctx context.Context, tenantID, pmID string) (PaymentMethod, error)
+	Get(ctx context.Context, tenantID, paymentMethodID string) (PaymentMethod, error)
 
 	// Upsert writes a payment_methods row keyed by stripe_payment_method_id.
 	// Webhooks can fire more than once for the same setup intent (Stripe
@@ -39,7 +39,7 @@ type Store interface {
 	// detached or not owned by customerID, and with ErrInvalidState if it
 	// is a method Hardcount can't charge. Safe to call concurrently: it
 	// waits for any other change to the customer's default.
-	SetDefault(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error)
+	SetDefault(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error)
 
 	// DetachAndRebalance detaches pmID and, in the SAME transaction,
 	// promotes the newest remaining active chargeable PM to default when the
@@ -52,7 +52,7 @@ type Store interface {
 	// default). Safe to
 	// call concurrently: it waits for any other change to the customer's
 	// default, so two removals at once still leave one default.
-	DetachAndRebalance(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, *PaymentMethod, error)
+	DetachAndRebalance(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, *PaymentMethod, error)
 
 	// CustomersWithDefault reports, in one read, which of customerIDs have
 	// an active (not detached) default payment method — the same row List
@@ -157,7 +157,7 @@ func (s *PostgresStore) CustomersWithDefault(ctx context.Context, tenantID strin
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (PaymentMethod, error) {
+func (s *PostgresStore) Get(ctx context.Context, tenantID, paymentMethodID string) (PaymentMethod, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return PaymentMethod{}, err
@@ -167,7 +167,7 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, pmID string) (Payment
 	var pm PaymentMethod
 	if err := scanPM(tx.QueryRowContext(ctx, `
 		SELECT `+pmSelectCols+` FROM payment_methods
-		WHERE tenant_id = $1 AND id = $2`, tenantID, pmID), &pm); err != nil {
+		WHERE tenant_id = $1 AND id = $2`, tenantID, paymentMethodID), &pm); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, errs.ErrNotFound
 		}
@@ -462,7 +462,7 @@ func changedForTheAPI(before, after PaymentMethod) bool {
 
 // SetDefault clears the customer's default and sets pmID as the default in
 // one transaction, under the customer's card lock (lockCustomerCards).
-func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error) {
+func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return PaymentMethod{}, err
@@ -479,7 +479,7 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 	if err := scanPM(tx.QueryRowContext(ctx, `
 		SELECT `+pmSelectCols+` FROM payment_methods
 		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3 AND detached_at IS NULL`,
-		tenantID, customerID, pmID), &target); err != nil {
+		tenantID, customerID, paymentMethodID), &target); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, errs.ErrNotFound
 		}
@@ -496,7 +496,7 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 		UPDATE payment_methods SET is_default = false, updated_at = now()
 		WHERE tenant_id = $1 AND customer_id = $2
 		  AND is_default = true AND detached_at IS NULL
-		  AND id <> $3`, tenantID, customerID, pmID); err != nil {
+		  AND id <> $3`, tenantID, customerID, paymentMethodID); err != nil {
 		return PaymentMethod{}, fmt.Errorf("clear existing default: %w", err)
 	}
 
@@ -506,7 +506,7 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3
 		  AND detached_at IS NULL
 		RETURNING `+pmSelectCols,
-		tenantID, customerID, pmID), &out); err != nil {
+		tenantID, customerID, paymentMethodID), &out); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, errs.ErrNotFound
 		}
@@ -521,7 +521,7 @@ func (s *PostgresStore) SetDefault(ctx context.Context, tenantID, customerID, pm
 // PM has exactly one default" holds across the whole operation — no
 // committed window with active cards but no default. See the Store
 // interface for the contract.
-func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, *PaymentMethod, error) {
+func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, *PaymentMethod, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
 		return PaymentMethod{}, nil, err
@@ -542,7 +542,7 @@ func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, custom
 	if err := tx.QueryRowContext(ctx, `
 		SELECT is_default FROM payment_methods
 		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3`,
-		tenantID, customerID, pmID).Scan(&wasDefault); err != nil {
+		tenantID, customerID, paymentMethodID).Scan(&wasDefault); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PaymentMethod{}, nil, errs.ErrNotFound
 		}
@@ -557,7 +557,7 @@ func (s *PostgresStore) DetachAndRebalance(ctx context.Context, tenantID, custom
 		    updated_at  = now()
 		WHERE tenant_id = $1 AND customer_id = $2 AND id = $3
 		RETURNING `+pmSelectCols,
-		tenantID, customerID, pmID), &detached); err != nil {
+		tenantID, customerID, paymentMethodID), &detached); err != nil {
 		return PaymentMethod{}, nil, fmt.Errorf("detach: %w", err)
 	}
 

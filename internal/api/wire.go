@@ -362,7 +362,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	invoiceSvc.SetInvoiceTaxer(engine)
 	invoiceSvc.SetTopupTaxer(engine)
 	invoiceSvc.SetPaymentMethodReader(paymentSetupStore)
-	invoiceSvc.SetStripeChecker(stripeClients)
+	invoiceSvc.SetStripeReadiness(stripeClients)
 	creditNoteSvc.SetTaxReverser(engine)
 
 	billingH := billing.NewHandler(engine)
@@ -372,7 +372,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 	analyticsH := analytics.NewHandler(db)
 
 	paymentMethodsH := paymentmethods.NewHandler(paymentMethodsSvc)
-	paymentMethodsH.SetCustomerLookup(customerStore)
+	paymentMethodsH.SetCustomerReader(customerStore)
 	paymentMethodsH.SetEmailer(outboxSender)
 	paymentMethodsH.SetEmailConfigured(emailSender.IsConfigured())
 	paymentMethodsH.SetAuditLogger(auditLogger)
@@ -418,7 +418,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 			}
 			return u.Email, nil
 		},
-		audit: auditLogger,
+		auditLogger: auditLogger,
 	}
 
 	s := &Server{
@@ -473,7 +473,7 @@ func wire(db *postgres.DB, clk clock.Clock, opts ...ServerOption) *Server {
 		HashPassword: user.HashPassword,
 		CreateUserTx: userStore.CreateInTx,
 		CreateKeyTx:  authSvc.CreateKeyTx,
-		Audit:        auditLogger,
+		AuditLogger:  auditLogger,
 	})
 	s.settingsH = settingsH
 	s.priceListH = priceListH

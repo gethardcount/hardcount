@@ -21,7 +21,7 @@ import (
 
 // JSON writes data as the body with status. Every answer of this package goes
 // through it, so each carries the same headers and encoding.
-func JSON(w http.ResponseWriter, r *http.Request, status int, data any) {
+func JSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Hardcount-Version", version.Version)
 	w.WriteHeader(status)
@@ -36,11 +36,11 @@ func JSON(w http.ResponseWriter, r *http.Request, status int, data any) {
 // List writes one page of a list: {"data": [...], "total": n}. total counts
 // every row that matches the request's filters, not only this page. A nil
 // slice is written as [], never null. Read the page with ParsePage.
-func List(w http.ResponseWriter, r *http.Request, data any, total int) {
+func List(w http.ResponseWriter, data any, total int) {
 	if v := reflect.ValueOf(data); data == nil || (v.Kind() == reflect.Slice && v.IsNil()) {
 		data = []any{}
 	}
-	JSON(w, r, http.StatusOK, map[string]any{
+	JSON(w, http.StatusOK, map[string]any{
 		"data":  data,
 		"total": total,
 	})
@@ -54,7 +54,7 @@ func Error(w http.ResponseWriter, r *http.Request, status int, code, message str
 
 // writeError writes the error envelope; field, when set, is its param.
 func writeError(w http.ResponseWriter, r *http.Request, status int, code, field, message string) {
-	JSON(w, r, status, ErrorBody{Error: errorDetail(r, status, code, field, message)})
+	JSON(w, status, ErrorBody{Error: errorDetail(r, status, code, field, message)})
 }
 
 // ErrorWith writes the error envelope with extra top-level fields beside
@@ -64,7 +64,7 @@ func ErrorWith(w http.ResponseWriter, r *http.Request, status int, code, message
 	body := make(map[string]any, len(extra)+1)
 	maps.Copy(body, extra)
 	body["error"] = errorDetail(r, status, code, "", message)
-	JSON(w, r, status, body)
+	JSON(w, status, body)
 }
 
 // BadRequest writes a 400 with code invalid_request and the message.

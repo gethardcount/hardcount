@@ -1,3 +1,5 @@
+// Package audit writes the audit log, the record of who changed what, and
+// serves it to the API and the dashboard.
 package audit
 
 import (
@@ -295,8 +297,8 @@ func (l *Logger) LogInTx(ctx context.Context, tx *sql.Tx, e Entry) error {
 // email_outbox, invoice_charge_attempts) and to the contexts in
 // TestResolveActorKinds_MatchEveryActorCheck.
 func ResolveActor(ctx context.Context) (actorType, actorID string) {
-	if custID := auth.CustomerActorID(ctx); custID != "" {
-		return "customer", custID
+	if customerID := auth.CustomerActorID(ctx); customerID != "" {
+		return "customer", customerID
 	}
 	if kind, id := auth.CallerOf(ctx).Actor(); kind != "" {
 		return kind, id
@@ -362,7 +364,7 @@ func buildListWhere(tenantID string, livemode bool, filter QueryFilter) (whereCl
 
 // Query reads audit entries for a tenant.
 func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter) ([]domain.AuditEntry, int, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -379,7 +381,7 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 		limit = 50
 	}
 
-	whereClause, args, idx := buildListWhere(tenantID, live, filter)
+	whereClause, args, idx := buildListWhere(tenantID, livemode, filter)
 
 	// The count is BOUNDED. An unbounded COUNT(*) has to visit every matching
 	// row, and audit_log is append-only — 0150 revoked DELETE from the runtime
@@ -509,7 +511,7 @@ func scanAuditEntry(rows *sql.Rows) (domain.AuditEntry, error) {
 // memory. An error from fn aborts the walk and surfaces to the caller, which is
 // how a mid-stream failure reaches exportAbort's EXPORT_INCOMPLETE marker.
 func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter, fn func(domain.AuditEntry) error) error {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return err
 	}
@@ -522,7 +524,7 @@ func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter
 	// Zero the paging fields: see the doc above. An export is the whole selection.
 	filter.Limit, filter.Offset = 0, 0
 
-	whereClause, args, _ := buildListWhere(tenantID, live, filter)
+	whereClause, args, _ := buildListWhere(tenantID, livemode, filter)
 
 	rows, err := tx.QueryContext(ctx, auditListSelect+whereClause+auditListOrder, args...)
 	if err != nil {

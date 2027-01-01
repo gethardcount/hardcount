@@ -47,7 +47,7 @@ type emailStatusSender interface {
 	SMTPHost() string
 	FromAddress() string
 	TLSMode() string
-	SendTestEmail(ctx context.Context, tenantID, to string) error
+	SendTestEmail(ctx context.Context, to string) error
 }
 
 type emailSettingsHandler struct {
@@ -55,14 +55,9 @@ type emailSettingsHandler struct {
 	links  []emailLinkEnv
 	// userEmail resolves the signed-in member's email. The test email goes
 	// only there, so this endpoint cannot be used to mail anyone else.
-	userEmail func(ctx context.Context, userID string) (string, error)
-	audit     emailSettingsAudit
-	timeout   time.Duration
-}
-
-// emailSettingsAudit is the audit call the handler makes (*audit.Logger).
-type emailSettingsAudit interface {
-	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
+	userEmail   func(ctx context.Context, userID string) (string, error)
+	auditLogger AuditLogger
+	timeout     time.Duration
 }
 
 // emailLinkEnvs reports which link settings are set: the same values the
@@ -84,7 +79,7 @@ func (h *emailSettingsHandler) Routes() chi.Router {
 }
 
 func (h *emailSettingsHandler) status(w http.ResponseWriter, r *http.Request) {
-	respond.JSON(w, r, http.StatusOK, emailSettingsStatus{
+	respond.JSON(w, http.StatusOK, emailSettingsStatus{
 		SMTPConfigured: h.sender.IsConfigured(),
 		SMTPHost:       h.sender.SMTPHost(),
 		FromAddress:    h.sender.FromAddress(),
@@ -125,7 +120,7 @@ func (h *emailSettingsHandler) sendTest(w http.ResponseWriter, r *http.Request) 
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := h.sender.SendTestEmail(sendCtx, tenantID, to); err != nil {
+	if err := h.sender.SendTestEmail(sendCtx, to); err != nil {
 		if errors.Is(err, email.ErrSMTPNotConfigured) {
 			respond.ConflictCoded(w, r, "", errs.CodeEmailNotConfigured,
 				"This server can't send email: SMTP_HOST is not set.")
@@ -141,7 +136,7 @@ func (h *emailSettingsHandler) sendTest(w http.ResponseWriter, r *http.Request) 
 	// The recipient is the actor's own address, already on the row as the
 	// actor, so it is not repeated in metadata. audit is never nil:
 	// the server does not start without it (wired.Must).
-	_ = h.audit.Log(ctx, tenantID, domain.AuditActionSend, "setting", "smtp", "SMTP test send",
+	_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSend, "setting", "smtp", "SMTP test send",
 		map[string]any{"action": "test_email_sent"})
-	respond.JSON(w, r, http.StatusOK, map[string]string{"sent_to": to})
+	respond.JSON(w, http.StatusOK, map[string]string{"sent_to": to})
 }

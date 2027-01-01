@@ -28,7 +28,7 @@ func TestServer_DoesNotStartWithAPartMissing(t *testing.T) {
 		"billing.Engine.taxProviders",
 		"customer.Handler.purchases",
 		"customer.Handler.purchaseLimit",
-		"paymentmethods.Handler.customerLookup",
+		"paymentmethods.Handler.customers",
 		"paymentmethods.Handler.emailer",
 	} {
 		t.Run(part, func(t *testing.T) {

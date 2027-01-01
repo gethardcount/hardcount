@@ -1,7 +1,6 @@
 package creditnote
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -35,7 +34,7 @@ func TestRenderPDF_LongDescriptionWraps(t *testing.T) {
 	items[0].Description = longDesc
 	items[1].Description = "ref " + strings.Repeat("0123456789", 18)
 	// items[2] keeps "Credit line 03", short enough for one line.
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -72,7 +71,7 @@ func TestRenderPDF_PageBreaks_WrappedRows(t *testing.T) {
 			for i := range items {
 				items[i].Description = fmt.Sprintf("Row %02d: %s, %s", i+1, longDesc, "cache reads included")
 			}
-			out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -111,7 +110,7 @@ func TestRenderPDF_PageBreaks_TallFirstRow(t *testing.T) {
 		t.Run(fmt.Sprintf("words=%d", n), func(t *testing.T) {
 			cn, items := longCreditNote(2, domain.CreditNoteIssued)
 			items[0].Description = words(n)
-			out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -138,7 +137,7 @@ func TestRenderPDF_DescriptionTallerThanPage(t *testing.T) {
 	t.Parallel()
 	cn, items := longCreditNote(3, domain.CreditNoteIssued)
 	items[1].Description = words(900)
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -205,7 +204,7 @@ func TestRenderPDF_TotalsDoNotOverlap(t *testing.T) {
 			cn.RefundAmountCents = cn.TotalCents
 			orig := longOrig
 			orig.TaxName = tc.taxName
-			out, err := RenderPDF(context.Background(), cn, items, orig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(cn, items, orig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}

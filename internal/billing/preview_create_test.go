@@ -13,7 +13,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// stubCustomers is a CustomerLookup that returns a canned customer for
+// stubCustomers is a CustomerReader that returns a canned customer for
 // known IDs and ErrNotFound otherwise. Tests assert RLS-by-construction
 // by setting unknown IDs.
 type stubCustomers struct {

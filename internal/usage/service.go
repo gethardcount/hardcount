@@ -1,3 +1,5 @@
+// Package usage stores usage events, adds them up, and answers what a customer
+// used and what it cost.
 package usage
 
 import (

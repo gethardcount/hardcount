@@ -159,7 +159,7 @@ func (h *Handler) collectPayment(w http.ResponseWriter, r *http.Request) {
 		"payment_status": string(charged.PaymentStatus),
 	})
 
-	respond.JSON(w, r, http.StatusOK, charged)
+	respond.JSON(w, http.StatusOK, charged)
 }
 
 // collectRefusal returns the 409 that says why Collect refuses inv. It is nil
@@ -306,7 +306,7 @@ func (h *Handler) collectFromCredit(w http.ResponseWriter, r *http.Request, tena
 			"this invoice is paid from the customer's prepaid credit, and no card is charged for it. Their credit does not cover it yet: the rest is taken from their next credit purchase")
 	default:
 		h.auditNoChargeCollect(r.Context(), tenantID, settled, paidWith)
-		respond.JSON(w, r, http.StatusOK, settled)
+		respond.JSON(w, http.StatusOK, settled)
 	}
 }
 
@@ -325,11 +325,11 @@ func (h *Handler) auditNoChargeCollect(ctx context.Context, tenantID string, set
 // stripeKeyStored reports whether a Stripe key is stored for ctx's mode, as the
 // collect sweep reads it: a key Stripe refused still counts.
 func (h *Handler) stripeKeyStored(ctx context.Context, tenantID string) (bool, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
-	key, err := h.svc.stripeChecker.KeyStateFor(ctx, tenantID, live)
+	key, err := h.svc.stripeReadiness.KeyStateFor(ctx, tenantID, livemode)
 	return key != domain.StripeKeyNone, err
 }
 

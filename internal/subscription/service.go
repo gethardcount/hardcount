@@ -90,17 +90,17 @@ type Service struct {
 	plans     PlanReader
 	biller    Biller
 	dueBiller DueBiller
-	// audit writes the audit rows of a plan's start, move and end. The store
+	// auditLogger writes the audit rows of a plan's start, move and end. The store
 	// queues their events, in the same transactions
 	// (PostgresStore.SetOutboxEnqueuer).
-	audit AuditLogger
+	auditLogger AuditTxLogger
 }
 
-// AuditLogger is the narrow audit-write interface the service uses to
+// AuditTxLogger is the narrow audit-write interface the service uses to
 // record state-changing operations that are reachable from more than one
 // caller, so every caller's change gets its row.
 // Matches *audit.Logger so SetAuditLogger(auditLogger) wires it.
-type AuditLogger interface {
+type AuditTxLogger interface {
 	// LogInTx writes the audit row on the caller's transaction (ADR-090).
 	// A plan's end calls it on the transaction of CancelTx, so the status
 	// change to canceled, the final invoice and the audit row commit or roll
@@ -110,8 +110,8 @@ type AuditLogger interface {
 
 // SetAuditLogger wires the audit logger. Its rows are written on the
 // transactions of a plan's start, move and end.
-func (s *Service) SetAuditLogger(l AuditLogger) {
-	s.audit = l
+func (s *Service) SetAuditLogger(l AuditTxLogger) {
+	s.auditLogger = l
 }
 
 func NewService(store Store, clk clock.Clock) *Service {

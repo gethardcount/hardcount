@@ -74,7 +74,7 @@ func (o *pevOutbox) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType
 type pevCards struct{ savedPM string }
 
 func (c *pevCards) FetchCardDetails(context.Context, string) (payment.CardDetails, error) {
-	return payment.CardDetails{PaymentMethodID: c.savedPM, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
+	return payment.CardDetails{StripePaymentMethodID: c.savedPM, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2030}, nil
 }
 
 func (c *pevCards) FetchCardForPaymentIntent(context.Context, string) (payment.CardDetails, error) {

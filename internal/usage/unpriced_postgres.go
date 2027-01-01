@@ -116,7 +116,7 @@ func (s *PostgresStore) UnpricedLines(ctx context.Context, tenantID string, r Un
 // UnpricedReportsDue implements UnpricedReportStore. It reads every account,
 // so it runs outside row-level security and names the mode itself.
 func (s *PostgresStore) UnpricedReportsDue(ctx context.Context, now time.Time) (time.Time, []UnpricedReportDue, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return time.Time{}, nil, err
 	}
@@ -143,7 +143,7 @@ func (s *PostgresStore) UnpricedReportsDue(ctx context.Context, now time.Time) (
 			LEFT JOIN usage_unpriced_reports r ON r.tenant_id = t.id AND r.livemode = $1
 		) due
 		WHERE first_at IS NOT NULL
-		ORDER BY id`, live, to)
+		ORDER BY id`, livemode, to)
 	if err != nil {
 		return time.Time{}, nil, fmt.Errorf("unpriced reports due: %w", err)
 	}

@@ -49,7 +49,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 			JoinedAt: m.JoinedAt.Format(time.RFC3339),
 		})
 	}
-	respond.JSON(w, r, http.StatusOK, map[string]any{"members": mv})
+	respond.JSON(w, http.StatusOK, map[string]any{"members": mv})
 }
 
 func (h *Handler) removeMember(w http.ResponseWriter, r *http.Request) {

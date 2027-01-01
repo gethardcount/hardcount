@@ -121,7 +121,7 @@ func TestInvoiceList_AttentionCostIsPerPage_RealStore(t *testing.T) {
 	})
 	svc.SetCustomerReader(custStore)
 	svc.SetPaymentPageReader(invStore)
-	svc.SetStripeChecker(stripeConnectedForTest{connected: true})
+	svc.SetStripeReadiness(stripeConnectedForTest{connected: true})
 
 	list := func() ([]domain.Invoice, int64) {
 		t.Helper()

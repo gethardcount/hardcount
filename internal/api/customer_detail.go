@@ -111,7 +111,7 @@ func (h *customerDetailHandler) overview(w http.ResponseWriter, r *http.Request)
 		outstanding.ByCurrency = []invoice.CurrencyAmount{}
 	}
 
-	respond.JSON(w, r, http.StatusOK, map[string]any{
+	respond.JSON(w, http.StatusOK, map[string]any{
 		"customer_id":          customerID,
 		"active_subscriptions": subs,
 		"recent_invoices":      invoices,

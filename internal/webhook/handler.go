@@ -16,14 +16,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// AuditWriter is the narrow audit surface webhook handler uses.
-type AuditWriter interface {
+// AuditLogger is the narrow audit surface webhook handler uses.
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
 type Handler struct {
 	svc         *Service
-	auditLogger AuditWriter
+	auditLogger AuditLogger
 }
 
 func NewHandler(svc *Service) *Handler {
@@ -34,7 +34,7 @@ func NewHandler(svc *Service) *Handler {
 // event replays. Endpoint URL changes + secret rotations are
 // integration-security events; manual replays change downstream
 // state and need forensic trail.
-func (h *Handler) SetAuditLogger(a AuditWriter) {
+func (h *Handler) SetAuditLogger(a AuditLogger) {
 	h.auditLogger = a
 }
 
@@ -72,7 +72,7 @@ func (h *Handler) getEndpoint(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "get webhook endpoint", "error", err)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, ep)
+	respond.JSON(w, http.StatusOK, ep)
 }
 
 func (h *Handler) createEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +94,7 @@ func (h *Handler) createEndpoint(w http.ResponseWriter, r *http.Request) {
 		"events": result.Endpoint.Events,
 	})
 
-	respond.JSON(w, r, http.StatusCreated, result)
+	respond.JSON(w, http.StatusCreated, result)
 }
 
 func (h *Handler) listEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (h *Handler) listEndpoints(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "list webhook endpoints", "error", err)
 		return
 	}
-	respond.List(w, r, respond.Window(endpoints, page), len(endpoints))
+	respond.List(w, respond.Window(endpoints, page), len(endpoints))
 }
 
 func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +134,7 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionDelete, "webhook_endpoint", id, "", nil)
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "deleted"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 // updateEndpoint is the Stripe-shaped PATCH: url / description / events /
@@ -162,7 +162,7 @@ func (h *Handler) updateEndpoint(w http.ResponseWriter, r *http.Request) {
 		"url": ep.URL, "active": ep.Active, "events": ep.Events,
 	})
 
-	respond.JSON(w, r, http.StatusOK, ep)
+	respond.JSON(w, http.StatusOK, ep)
 }
 
 func (h *Handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +186,7 @@ func (h *Handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
 	// Record rotation without the secret value (security-critical).
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "webhook_endpoint", id, "", nil)
 
-	respond.JSON(w, r, http.StatusOK, result)
+	respond.JSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +220,7 @@ func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
 			DeliveryStatus: cmp.Or(statuses[e.ID], "no_endpoints"),
 		}
 	}
-	respond.List(w, r, rows, total)
+	respond.List(w, rows, total)
 }
 
 // EventRow is an event in the list, with its customer (empty for an event
@@ -257,7 +257,7 @@ func (h *Handler) replayEventV2(w http.ResponseWriter, r *http.Request) {
 		"action":    "replayed",
 		"replay_of": res.ReplayOf,
 	})
-	respond.JSON(w, r, http.StatusOK, res)
+	respond.JSON(w, http.StatusOK, res)
 }
 
 // EndpointDeliveryView is the endpoint drill-down row: one receiver's
@@ -325,7 +325,7 @@ func (h *Handler) listEndpointDeliveries(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
-	respond.List(w, r, out, total)
+	respond.List(w, out, total)
 }
 
 // replayDelivery serves POST /endpoints/{id}/deliveries/{deliveryID}/replay
@@ -354,7 +354,7 @@ func (h *Handler) replayDelivery(w http.ResponseWriter, r *http.Request) {
 		"replay_of":       res.ReplayOf,
 	})
 
-	respond.JSON(w, r, http.StatusOK, res)
+	respond.JSON(w, http.StatusOK, res)
 }
 
 // DeliveryView is one delivery in an event's timeline: its number, status,
@@ -451,7 +451,7 @@ func (h *Handler) listDeliveriesEnriched(w http.ResponseWriter, r *http.Request)
 		out = append(out, view)
 	}
 
-	respond.JSON(w, r, http.StatusOK, DeliveriesResponse{
+	respond.JSON(w, http.StatusOK, DeliveriesResponse{
 		RootEventID: rootID,
 		Deliveries:  out,
 	})

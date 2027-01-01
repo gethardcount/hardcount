@@ -29,7 +29,7 @@ func (f *fakeEngineAudit) record(_ context.Context, e audit.Entry, inTx bool) {
 	f.inTx = append(f.inTx, inTx)
 }
 
-// Log satisfies AuditWriter. The engine's finalize path no longer uses it (it
+// Log satisfies AuditLogger. The engine's finalize path no longer uses it (it
 // emits in-tx via LogInTx); routing it to the same recorder means an accidental
 // regression back to a post-commit Log still shows up in these assertions —
 // flagged by inTx=false.

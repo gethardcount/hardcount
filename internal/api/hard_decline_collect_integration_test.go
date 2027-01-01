@@ -40,7 +40,7 @@ type scriptedCharge struct {
 }
 
 func (s *scriptedCharges) CreateUnconfirmedPaymentIntent(_ context.Context, p payment.PaymentIntentParams) (payment.PaymentIntentResult, error) {
-	s.charged = append(s.charged, p.PaymentMethodID)
+	s.charged = append(s.charged, p.StripePaymentMethodID)
 	s.amounts = append(s.amounts, p.AmountCents)
 	if len(s.charged) > len(s.answers) {
 		return payment.PaymentIntentResult{}, errors.New("scriptedCharges: unexpected charge")
@@ -175,7 +175,7 @@ func (r *hardDeclineRig) setupIntentSucceeded(evtID, stripeCustomerID, pm string
 // payment that saved pm on the Stripe customer (setup_future_usage, ADR-021).
 func (r *hardDeclineRig) hostedPayCompleted(evtID, custID, stripeCustomerID, pm string) {
 	r.t.Helper()
-	r.cards.card = payment.CardDetails{PaymentMethodID: pm, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
+	r.cards.card = payment.CardDetails{StripePaymentMethodID: pm, Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
 	r.pmStripe.last4, r.pmStripe.fingerprint = "4242", "fp_"+pm
 	body, _ := json.Marshal(map[string]any{"id": evtID, "type": "checkout.session.completed", "data": map[string]any{"object": map[string]any{
 		"id": "cs_" + evtID, "mode": "payment", "customer": stripeCustomerID,

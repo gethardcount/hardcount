@@ -20,7 +20,7 @@ type CostDashboardAssembler struct {
 	usageService  *CustomerUsageService
 	subscriptions SubscriptionLister
 	credits       CostDashboardCreditReader
-	live          CostDashboardLiveBalance
+	live          LiveBalanceReader
 	purchases     CostDashboardPurchases
 }
 
@@ -35,16 +35,16 @@ type CostDashboardPurchases interface {
 // the invoice service is built later.
 func (a *CostDashboardAssembler) SetPurchases(p CostDashboardPurchases) { a.purchases = p }
 
-// CostDashboardLiveBalance computes the customer's live credit. It is the
+// LiveBalanceReader computes the customer's live credit. It is the
 // function behind GET /v1/credits/balance/{id}/live, so the page and the API
 // show the same numbers.
-type CostDashboardLiveBalance interface {
+type LiveBalanceReader interface {
 	LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error)
 }
 
 // SetLiveBalanceReader sets the reader of the live credit. It is a setter
 // because the billing engine is built later.
-func (a *CostDashboardAssembler) SetLiveBalanceReader(r CostDashboardLiveBalance) { a.live = r }
+func (a *CostDashboardAssembler) SetLiveBalanceReader(r LiveBalanceReader) { a.live = r }
 
 // CostDashboardCreditReader reads a customer's credit, one entry for each
 // currency they hold it in. An adapter in internal/api implements it, so this

@@ -30,7 +30,7 @@ func TestFetchCardDetails_ReadsOnlyAndSendsNoCustomerUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchCardDetails: %v", err)
 	}
-	if got.PaymentMethodID != "pm_new" || got.Last4 != "4242" {
+	if got.StripePaymentMethodID != "pm_new" || got.Last4 != "4242" {
 		t.Fatalf("card = %+v, want the newest, pm_new ····4242", got)
 	}
 	for _, req := range stub.requests {

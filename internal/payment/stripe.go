@@ -23,11 +23,11 @@ import (
 
 // CardDetails holds card info fetched from Stripe for display.
 type CardDetails struct {
-	PaymentMethodID string
-	Brand           string
-	Last4           string
-	ExpMonth        int
-	ExpYear         int
+	StripePaymentMethodID string
+	Brand                 string
+	Last4                 string
+	ExpMonth              int
+	ExpYear               int
 }
 
 // CardFetcher fetches card details from Stripe.
@@ -98,7 +98,7 @@ type Stripe struct {
 	anomalies          PaymentAnomalyRecorder     // writes the anomaly marker (ADR-068) and queues its webhook event
 	checkoutSessions   *CheckoutSessionStore      // claim-ledger truth-sync + settle-time expire (ADR-068)
 	sessionClients     *StripeClients             // raw mode-keyed clients for session expire calls
-	audit              AuditEmitter               // ADR-090 in-tx emission for the checkout-completed PM flip
+	auditLogger        AuditTxLogger              // ADR-090 in-tx emission for the checkout-completed PM flip
 	keyHealth          StripeKeyHealth            // marks a refused key on the Settings → Payments card
 }
 
@@ -119,8 +119,8 @@ type StripeKeyHealth interface {
 // unit tests, a refused key shows only in the metric and the log.
 func (s *Stripe) SetKeyHealth(k StripeKeyHealth) { s.keyHealth = k }
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090).
-type AuditEmitter interface {
+// AuditTxLogger is the narrow in-tx audit seam (ADR-090).
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -128,7 +128,7 @@ type AuditEmitter interface {
 // checkout.session.completed payment-setup flip — previously that webhook's
 // only durable mutation left no audit trail (and payment-mode+save-card had
 // no sibling record at all).
-func (s *Stripe) SetAuditLogger(a AuditEmitter) { s.audit = a }
+func (s *Stripe) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // PaymentAnomalyRecorder persists the durable payment-anomaly marker the
 // dashboard attention classifier reads (ADR-068), and queues the anomaly's
@@ -182,14 +182,14 @@ type PaymentIntentParams struct {
 	AmountCents int64
 	Currency    string
 	CustomerID  string // Stripe customer ID
-	// PaymentMethodID is the Stripe PaymentMethod to charge, resolved by
+	// StripePaymentMethodID is the Stripe PaymentMethod to charge, resolved by
 	// the caller from Hardcount's payment_methods table (the single source of
 	// truth for the customer's default card). Required: the client charges
 	// this exact PM and never asks Stripe to pick one. Empty → loud failure.
-	PaymentMethodID string
-	Description     string
-	IdempotencyKey  string
-	Metadata        map[string]string
+	StripePaymentMethodID string
+	Description           string
+	IdempotencyKey        string
+	Metadata              map[string]string
 }
 
 type PaymentIntentResult struct {
@@ -213,8 +213,8 @@ type PaymentIntentResult struct {
 	// populated by GetPaymentIntent. The reconciler passes them on when it records a
 	// failure, as the webhook does, so a hard decline it is the first to
 	// learn of still stops Collect from charging that card (#966).
-	DeclineCode     string
-	PaymentMethodID string
+	DeclineCode           string
+	StripePaymentMethodID string
 	// CardMessage is last_payment_error's message when it is a card error
 	// (cardErrorMessage), for the customer's payment-failed email.
 	CardMessage string
@@ -249,7 +249,7 @@ type InvoiceUpdater interface {
 	// capturedCents is the amount Stripe captured (0 = unknown): when it
 	// differs from the amount due, the same transaction records the anomaly
 	// and queues payment.amount_mismatch (ADR-068).
-	MarkPaidByCard(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error)
+	MarkPaidByCard(ctx context.Context, tenantID, id string, paymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error)
 	// MarkPaymentFailed records one report that a
 	// PaymentIntent failed. It moves the invoice only for the attempt the
 	// invoice is waiting on, and reports whether this was the first notice
@@ -261,7 +261,7 @@ type InvoiceUpdater interface {
 	// the timeline. Called by SettleSucceeded after
 	// MarkPaidByCard commits. ADR-020.
 	SetPaymentCard(ctx context.Context, tenantID, id, brand, last4 string) error
-	GetByStripePaymentIntentID(ctx context.Context, tenantID, stripePaymentIntentID string) (domain.Invoice, error)
+	GetByStripePaymentIntentID(ctx context.Context, tenantID, paymentIntentID string) (domain.Invoice, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	// ListLineItems reads an unpaid top-up's line for its receipt.
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
@@ -472,8 +472,8 @@ func ChargeIdempotencyKey(invoiceID string, chargeAttemptSeq int64, purpose stri
 // charge key plus the card, so charging a different card is a new request.
 // Logs name this value, not the bare charge key: it is the one Stripe's
 // dashboard finds the request by.
-func SentIdempotencyKey(chargeKey, paymentMethodID string) string {
-	return chargeKey + "_" + paymentMethodID
+func SentIdempotencyKey(chargeKey, stripePaymentMethodID string) string {
+	return chargeKey + "_" + stripePaymentMethodID
 }
 
 // chargeAttempt is one charge of one invoice, as chargeInvoice checked it.
@@ -484,12 +484,12 @@ type chargeAttempt struct {
 	trigger  domain.ChargeAttemptTrigger
 	purpose  string // the PaymentIntent's hardcount_purpose metadata
 	params   PaymentIntentParams
-	live     bool
+	livemode bool
 }
 
 // sentKey is the Idempotency-Key as Stripe receives it, for the log lines.
 func (a chargeAttempt) sentKey() string {
-	return SentIdempotencyKey(a.params.IdempotencyKey, a.params.PaymentMethodID)
+	return SentIdempotencyKey(a.params.IdempotencyKey, a.params.StripePaymentMethodID)
 }
 
 // chargeRefusal says why inv cannot be charged to the card, or nil. why is
@@ -531,13 +531,13 @@ func chargeRequest(tenantID string, inv domain.Invoice, stripeCustomerID, stripe
 		metadata["hardcount_purpose"] = purpose
 	}
 	return PaymentIntentParams{
-		AmountCents:     inv.AmountDueCents,
-		Currency:        inv.Currency,
-		CustomerID:      stripeCustomerID,
-		PaymentMethodID: stripePaymentMethodID,
-		Description:     description,
-		IdempotencyKey:  ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, purpose),
-		Metadata:        metadata,
+		AmountCents:           inv.AmountDueCents,
+		Currency:              inv.Currency,
+		CustomerID:            stripeCustomerID,
+		StripePaymentMethodID: stripePaymentMethodID,
+		Description:           description,
+		IdempotencyKey:        ChargeIdempotencyKey(inv.ID, inv.ChargeAttemptSeq, purpose),
+		Metadata:              metadata,
 	}, purpose
 }
 
@@ -560,7 +560,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, why)
 		return domain.Invoice{}, err
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "no mode")
 		return domain.Invoice{}, err
@@ -569,7 +569,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	// carries the mode but no tenant.
 	ctx = hardcountauth.WithTenantID(ctx, tenantID)
 	params, purpose := chargeRequest(tenantID, inv, stripeCustomerID, stripePaymentMethodID)
-	a := chargeAttempt{tenantID: tenantID, inv: inv, hold: hold, trigger: trigger, purpose: purpose, params: params, live: live}
+	a := chargeAttempt{tenantID: tenantID, inv: inv, hold: hold, trigger: trigger, purpose: purpose, params: params, livemode: livemode}
 
 	// The re-check right before sending (ADR-127): the hold is still this
 	// charger's own with at least ChargeSendMargin left, and the counter its
@@ -625,7 +625,7 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	if err != nil {
 		return domain.Invoice{}, s.afterConfirmError(ctx, a, stamped, err)
 	}
-	s.clearRejectedKey(ctx, tenantID, live)
+	s.clearRejectedKey(ctx, tenantID, livemode)
 	slog.Info("payment intent confirmed",
 		"invoice_id", inv.ID,
 		"payment_intent_id", result.ID,
@@ -674,7 +674,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err er
 	var ke *StripeKeyError
 	if errors.As(err, &ke) {
 		s.releaseUnsentHold(ctx, a.tenantID, inv.ID, a.hold, "stripe key unusable")
-		s.reportUnusableKey(ctx, a.tenantID, a.live, inv.ID, ke)
+		s.reportUnusableKey(ctx, a.tenantID, a.livemode, inv.ID, ke)
 		return err
 	}
 	var bm *BelowMinimumError
@@ -758,7 +758,7 @@ func (s *Stripe) createRefused(ctx context.Context, a chargeAttempt, pe *Payment
 //     The hold stays until it ends, and the unknown sweep then reads the
 //     PaymentIntent by id.
 func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped domain.Invoice, err error) error {
-	pi := stamped.StripePaymentIntentID
+	paymentIntentID := stamped.StripePaymentIntentID
 	var pe *PaymentError
 	if errors.As(err, &pe) && !pe.Unknown {
 		// ConfirmPaymentIntent names the PaymentIntent only on a card error:
@@ -766,11 +766,11 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 		if pe.PaymentIntentID != "" {
 			s.settleOwnDecline(ctx, a, stamped, pe)
 		} else {
-			recordChargeAttempt(ctx, s.invoices, a, pi, domain.ChargeAttemptFailed, pe.Message, pe.DeclineCode)
+			recordChargeAttempt(ctx, s.invoices, a, paymentIntentID, domain.ChargeAttemptFailed, pe.Message, pe.DeclineCode)
 			s.stampFailedWithoutPayment(ctx, a, stamped, pe.Message)
-			if cerr := s.client.CancelPaymentIntent(ctx, pi); cerr != nil {
+			if cerr := s.client.CancelPaymentIntent(ctx, paymentIntentID); cerr != nil {
 				slog.WarnContext(ctx, "could not cancel the PaymentIntent of a confirm Stripe refused; it stays unconfirmed at Stripe and takes no money",
-					"invoice_id", stamped.ID, "stripe_payment_intent_id", pi, "error", cerr)
+					"invoice_id", stamped.ID, "stripe_payment_intent_id", paymentIntentID, "error", cerr)
 			}
 		}
 		recordPaymentCharge("failed")
@@ -779,14 +779,14 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 
 	var ke *StripeKeyError
 	if errors.As(err, &ke) {
-		s.reportUnusableKey(ctx, a.tenantID, a.live, stamped.ID, ke)
+		s.reportUnusableKey(ctx, a.tenantID, a.livemode, stamped.ID, ke)
 	}
-	unknown := &PaymentError{Message: err.Error(), Unknown: true, PaymentIntentID: pi}
+	unknown := &PaymentError{Message: err.Error(), Unknown: true, PaymentIntentID: paymentIntentID}
 	if pe != nil {
 		unknown.Message = pe.Message
 	}
 	slog.Warn("payment intent outcome unknown — the unknown sweep reads it once the charge hold ends",
-		"invoice_id", stamped.ID, "stripe_payment_intent_id", pi, "idempotency_key", a.sentKey(), "error", unknown.Message)
+		"invoice_id", stamped.ID, "stripe_payment_intent_id", paymentIntentID, "idempotency_key", a.sentKey(), "error", unknown.Message)
 	// The timeline's note of what Stripe said, best-effort and detached from
 	// a caller whose deadline passed; the invoice itself needs no write.
 	noteCtx := ctx
@@ -795,7 +795,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 		noteCtx, cancelNote = run.Record(ctx)
 		defer cancelNote()
 	}
-	recordChargeAttempt(noteCtx, s.invoices, a, pi, domain.ChargeAttemptUnknown, unknown.Message, "")
+	recordChargeAttempt(noteCtx, s.invoices, a, paymentIntentID, domain.ChargeAttemptUnknown, unknown.Message, "")
 	recordPaymentCharge("failed")
 	if ke != nil {
 		// Still the key error, but one that says the invoice is no longer as
@@ -931,13 +931,13 @@ func (s *Stripe) settleOwnDecline(ctx context.Context, a chargeAttempt, inv doma
 	var res domain.PaymentFailureResult
 	err := retryWrite(ctx, func(int) (err error) {
 		current, res, err = s.settleFailed(ctx, a.tenantID, inv, PaymentFailure{
-			PaymentIntentID: inv.StripePaymentIntentID,
-			Message:         pe.Message,
-			Purpose:         a.purpose,
-			ChargedAtSeq:    &inv.ChargeAttemptSeq,
-			DeclineCode:     pe.DeclineCode,
-			PaymentMethodID: a.params.PaymentMethodID,
-			CardMessage:     pe.CardMessage,
+			PaymentIntentID:       inv.StripePaymentIntentID,
+			Message:               pe.Message,
+			Purpose:               a.purpose,
+			ChargedAtSeq:          &inv.ChargeAttemptSeq,
+			DeclineCode:           pe.DeclineCode,
+			StripePaymentMethodID: a.params.StripePaymentMethodID,
+			CardMessage:           pe.CardMessage,
 		}, SourceChargeResponse)
 		return err
 	})
@@ -994,27 +994,27 @@ func retryWrite(ctx context.Context, write func(try int) error) error {
 	return fmt.Errorf("failed after %d tries: %w", len(delays), err)
 }
 
-// recordChargeAttempt writes the attempt's outcome on its row (ADR-102). piID
-// is "" when Stripe refused the create: a.inv may still name an earlier
+// recordChargeAttempt writes the attempt's outcome on its row (ADR-102).
+// paymentIntentID is "" when Stripe refused the create: a.inv may still name an earlier
 // attempt's PaymentIntent, whose row must not change. The row is dated at
 // ctx's instant: when the attempt began. Best-effort: the timeline shows
 // payments only from attempt rows (ADR-103), so a lost write leaves this
 // outcome off it. It changes no money.
-func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeAttempt, piID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) {
+func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeAttempt, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) {
 	row := domain.InvoiceChargeAttempt{
 		InvoiceID:             a.inv.ID,
-		StripePaymentIntentID: piID,
+		StripePaymentIntentID: paymentIntentID,
 		Trigger:               a.trigger,
 		Outcome:               outcome,
 		ProviderReason:        reason,
 		DeclineCode:           declineCode,
-		StripePaymentMethodID: a.params.PaymentMethodID,
+		StripePaymentMethodID: a.params.StripePaymentMethodID,
 		AmountCents:           a.params.AmountCents,
 		OccurredAt:            time.Now().UTC(),
 	}
 	if err := invoices.RecordChargeAttempt(ctx, a.tenantID, row); err != nil {
 		slog.Warn("record charge attempt failed — the invoice timeline will not show this outcome",
-			"invoice_id", a.inv.ID, "payment_intent_id", piID, "error", err)
+			"invoice_id", a.inv.ID, "payment_intent_id", paymentIntentID, "error", err)
 	}
 }
 
@@ -1171,7 +1171,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	}
 
 	customerID := parsed.Data.Object.Metadata["hardcount_customer_id"]
-	pmID := parsed.Data.Object.PaymentMethod
+	stripePaymentMethodID := parsed.Data.Object.PaymentMethod
 	// A SetupIntent Hardcount created (its Checkout setup sessions stamp
 	// hardcount_customer_id in setup_intent_data.metadata: the operator's Add
 	// payment method link, and the card-update link before it was removed)
@@ -1194,7 +1194,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		}
 	}
 
-	if pmID == "" {
+	if stripePaymentMethodID == "" {
 		// No payment method on the SetupIntent — nothing to attach. Ack.
 		slog.Warn("setup_intent.succeeded with no payment_method — skipping",
 			"stripe_event_id", event.StripeEventID)
@@ -1207,21 +1207,21 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		// names its customer in the metadata. The not-found error makes
 		// HandleWebhook acknowledge the event.
 		return fmt.Errorf("setup_intent.succeeded: no Hardcount customer holds stripe customer %q (pm %s): %w",
-			parsed.Data.Object.Customer, pmID, errs.ErrNotFound)
+			parsed.Data.Object.Customer, stripePaymentMethodID, errs.ErrNotFound)
 	}
 	ctx = s.bindEvent(ctx)
 
 	// payment_method.attached is queued in the attach's transaction, with the
 	// card as it commits, when the attach changed the card (ADR-040, ADR-131).
-	pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, pmID, fromHardcountSetup,
-		domain.EventPaymentMethodAttached, map[string]any{"stripe_payment_method_id": pmID})
+	pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, stripePaymentMethodID, fromHardcountSetup,
+		domain.EventPaymentMethodAttached, map[string]any{"stripe_payment_method_id": stripePaymentMethodID})
 	if errors.Is(err, domain.ErrCardOfAnotherCustomer) {
 		// The SetupIntent names this customer for a card another customer
 		// owns, which only a SetupIntent made outside Hardcount can do.
 		// Nothing was written, and a redelivery would be refused the same
 		// way, so the event is acknowledged.
 		slog.WarnContext(ctx, "setup_intent.succeeded: the card is saved under another customer, not attached — acking event",
-			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", pmID, "error", err)
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", stripePaymentMethodID, "error", err)
 		return nil
 	}
 	if err != nil {
@@ -1232,14 +1232,14 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		// The operator removed this card before the event arrived. It stays
 		// removed, so nothing was attached and no event names it.
 		slog.InfoContext(ctx, "setup_intent.succeeded for a removed card: left removed, no payment_method.attached",
-			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", pmID)
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", stripePaymentMethodID)
 		return nil
 	}
 
 	slog.Info("payment method attached via setup_intent",
 		"stripe_event_id", event.StripeEventID,
 		"customer_id", customerID,
-		"stripe_pm_id", pmID,
+		"stripe_pm_id", stripePaymentMethodID,
 	)
 	return nil
 }
@@ -1327,14 +1327,14 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	}
 	young := rf.Created == 0 || time.Now().Unix()-rf.Created < int64(refundWebhookRaceWindow.Seconds())
 	ownCN := rf.Metadata["hardcount_cn_id"]
-	pi := stripeObjectID(rf.PaymentIntent)
+	paymentIntentID := stripeObjectID(rf.PaymentIntent)
 
-	if ownCN == "" && pi != "" {
+	if ownCN == "" && paymentIntentID != "" {
 		snap := domain.StripeRefundSnapshot{
 			StripeEventID:         event.StripeEventID,
 			EventAt:               event.OccurredAt,
 			StripeRefundID:        rf.ID,
-			StripePaymentIntentID: pi,
+			StripePaymentIntentID: paymentIntentID,
 			StripeChargeID:        stripeObjectID(rf.Charge),
 			AmountCents:           rf.Amount,
 			Currency:              rf.Currency,
@@ -1392,33 +1392,33 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 // that tenant's payment on a Stripe account the two share: both are
 // acknowledged. When Stripe cannot be asked, the delivery fails too. Logged at
 // Warn either way.
-func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, pi, status string) error {
+func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, paymentIntentID, status string) error {
 	if s.client == nil {
 		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — Stripe will send it again",
-			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi, "status", status)
-		return fmt.Errorf("%s: refund %s: payment %s: no Stripe client to ask whose payment it is (retry)", event.EventType, refundID, pi)
+			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", paymentIntentID, "status", status)
+		return fmt.Errorf("%s: refund %s: payment %s: no Stripe client to ask whose payment it is (retry)", event.EventType, refundID, paymentIntentID)
 	}
-	got, err := s.client.GetPaymentIntent(ctx, pi)
+	got, err := s.client.GetPaymentIntent(ctx, paymentIntentID)
 	if err != nil {
 		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and reading the payment from Stripe failed — Stripe will send it again",
-			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi, "error", err)
-		return fmt.Errorf("%s: refund %s: read payment %s: %w", event.EventType, refundID, pi, err)
+			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", paymentIntentID, "error", err)
+		return fmt.Errorf("%s: refund %s: read payment %s: %w", event.EventType, refundID, paymentIntentID, err)
 	}
 	if got.TenantID != "" && got.TenantID != tenantID {
 		slog.WarnContext(ctx, "refund webhook names another tenant's Hardcount payment on a shared Stripe account — acknowledged",
-			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi,
+			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", paymentIntentID,
 			"payment_tenant_id", got.TenantID, "status", status)
 		return nil
 	}
 	if got.InvoiceID != "" {
 		slog.WarnContext(ctx, "refund webhook names a Hardcount payment no invoice holds yet — Stripe will send it again; if it keeps failing, find invoice hardcount_invoice_id and its payment",
-			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi,
+			"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", paymentIntentID,
 			"hardcount_invoice_id", got.InvoiceID, "status", status)
 		return fmt.Errorf("%s: refund %s: payment %s carries hardcount_invoice_id %s but no invoice holds it yet (retry)",
-			event.EventType, refundID, pi, got.InvoiceID)
+			event.EventType, refundID, paymentIntentID, got.InvoiceID)
 	}
 	slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds — acknowledged",
-		"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", pi, "status", status)
+		"stripe_event_id", event.StripeEventID, "stripe_refund_id", refundID, "stripe_payment_intent_id", paymentIntentID, "status", status)
 	return nil
 }
 
@@ -1516,8 +1516,8 @@ func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domai
 	if dp.Currency == "" || dp.Amount < 0 {
 		return fmt.Errorf("%s: dispute %s has no currency or a negative amount", event.EventType, dp.ID)
 	}
-	pi := stripeObjectID(dp.PaymentIntent)
-	if pi == "" {
+	paymentIntentID := stripeObjectID(dp.PaymentIntent)
+	if paymentIntentID == "" {
 		// Hardcount charges only through PaymentIntents (ADR-001), so a dispute
 		// on a charge without one is not on a Hardcount payment.
 		return fmt.Errorf("%s: dispute %s names no payment intent: %w", event.EventType, dp.ID, errs.ErrNotFound)
@@ -1527,7 +1527,7 @@ func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domai
 		EventAt:               event.OccurredAt,
 		StripeDisputeID:       dp.ID,
 		StripeChargeID:        stripeObjectID(dp.Charge),
-		StripePaymentIntentID: pi,
+		StripePaymentIntentID: paymentIntentID,
 		Status:                status,
 		Reason:                dp.Reason,
 		AmountCents:           dp.Amount,
@@ -1551,11 +1551,11 @@ func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domai
 		// Hardcount's, with its audit row.
 		// Wall clock against Stripe's clock: the dispute's age is real time.
 		if dp.Created == 0 || time.Now().Unix()-dp.Created < int64(disputeWebhookRaceWindow.Seconds()) {
-			return fmt.Errorf("%s: dispute %s: no invoice holds payment %s yet (recent dispute — retry)", event.EventType, dp.ID, pi)
+			return fmt.Errorf("%s: dispute %s: no invoice holds payment %s yet (recent dispute — retry)", event.EventType, dp.ID, paymentIntentID)
 		}
 		slog.WarnContext(ctx, "dispute webhook names a payment no Hardcount invoice holds — acknowledged; if it is a Hardcount charge, find the invoice by this payment intent",
 			"stripe_event_id", event.StripeEventID, "stripe_dispute_id", dp.ID,
-			"stripe_payment_intent_id", pi, "status", dp.Status)
+			"stripe_payment_intent_id", paymentIntentID, "status", dp.Status)
 		return fmt.Errorf("%s: dispute %s: %w", event.EventType, dp.ID, err)
 	}
 	if err != nil {
@@ -1642,18 +1642,18 @@ func (s *Stripe) handlePaymentFailed(ctx context.Context, tenantID string, event
 	}
 	d := declineFromEventPayload(event.Payload)
 	return s.SettleFailed(ctx, tenantID, inv, PaymentFailure{
-		PaymentIntentID: event.PaymentIntentID,
-		Message:         event.FailureMessage,
-		Purpose:         md["hardcount_purpose"],
-		DeclineCode:     d.code,
-		PaymentMethodID: d.paymentMethodID,
-		CardMessage:     d.cardMessage,
+		PaymentIntentID:       event.PaymentIntentID,
+		Message:               event.FailureMessage,
+		Purpose:               md["hardcount_purpose"],
+		DeclineCode:           d.code,
+		StripePaymentMethodID: d.stripePaymentMethodID,
+		CardMessage:           d.cardMessage,
 	}, SourceWebhook)
 }
 
 // eventDecline is what declineFromEventPayload reads.
 type eventDecline struct {
-	code, paymentMethodID, cardMessage string
+	code, stripePaymentMethodID, cardMessage string
 }
 
 // declineFromEventPayload reads the bank's decline code, the declined card
@@ -1691,9 +1691,9 @@ func declineFromEventPayload(payload map[string]any) eventDecline {
 	}
 	lpe := parsed.Data.Object.LastPaymentError
 	return eventDecline{
-		code:            declineCodeOf(lpe.Type, lpe.Code, lpe.DeclineCode),
-		paymentMethodID: stripeObjectID(lpe.PaymentMethod),
-		cardMessage:     cardErrorMessage(lpe.Type, lpe.Message),
+		code:                  declineCodeOf(lpe.Type, lpe.Code, lpe.DeclineCode),
+		stripePaymentMethodID: stripeObjectID(lpe.PaymentMethod),
+		cardMessage:           cardErrorMessage(lpe.Type, lpe.Message),
 	}
 }
 
@@ -1845,7 +1845,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	}
 
 	if cur, err := s.paymentSetups.GetPaymentSetup(ctx, tenantID, customerID); err == nil &&
-		cur.SetupStatus == domain.PaymentSetupReady && cur.StripePaymentMethodID == card.PaymentMethodID {
+		cur.SetupStatus == domain.PaymentSetupReady && cur.StripePaymentMethodID == card.StripePaymentMethodID {
 		return nil // already recorded (the webhook and the hosted sweep can both report a session)
 	}
 
@@ -1870,8 +1870,8 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	// event arrived stays removed and sends nothing: the API does not list it.
 	var recorded *domain.PaymentMethodView
 	cardRemoved := false
-	if s.pmAttacher != nil && card.PaymentMethodID != "" {
-		pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, card.PaymentMethodID, false,
+	if s.pmAttacher != nil && card.StripePaymentMethodID != "" {
+		pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, card.StripePaymentMethodID, false,
 			domain.EventPaymentMethodUpdated, map[string]any{"stripe_customer_id": stripeCustomerID})
 		if err != nil {
 			return fmt.Errorf("record the checkout's card: %w", err)
@@ -1892,7 +1892,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		CardLast4:                   card.Last4,
 		CardExpMonth:                card.ExpMonth,
 		CardExpYear:                 card.ExpYear,
-		StripePaymentMethodID:       card.PaymentMethodID,
+		StripePaymentMethodID:       card.StripePaymentMethodID,
 	}
 
 	// Attribute a completion on the hosted invoice page to the CUSTOMER
@@ -1903,9 +1903,9 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		auditCtx = hardcountauth.WithCustomerActor(ctx, customerID)
 	}
 	var emit func(tx *sql.Tx) error
-	if s.audit != nil {
+	if s.auditLogger != nil {
 		emit = func(tx *sql.Tx) error {
-			return s.audit.LogInTx(auditCtx, tx, audit.Entry{
+			return s.auditLogger.LogInTx(auditCtx, tx, audit.Entry{
 				Action:       domain.AuditActionUpdate,
 				ResourceType: "customer",
 				ResourceID:   customerID,
@@ -1959,7 +1959,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	// queued no payment_method.updated, so say so, loudly.
 	if cardRemoved {
 		slog.InfoContext(ctx, "payment_method.updated not sent: the checkout's card was removed and stays removed",
-			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "stripe_pm_id", card.PaymentMethodID)
+			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "stripe_pm_id", card.StripePaymentMethodID)
 		return nil
 	}
 	if recorded == nil {

@@ -23,7 +23,7 @@ func SetDraining() { draining.Store(true) }
 // handleHealth answers liveness. It never reads the database: a probe that
 // did would restart every replica when Postgres is down.
 func handleHealth(w http.ResponseWriter, r *http.Request) {
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // readyLimit bounds the reads of one /health/ready.
@@ -44,7 +44,7 @@ func handleReady(db *postgres.DB) http.HandlerFunc {
 
 		if draining.Load() {
 			checks["api"] = "draining"
-			respond.JSON(w, r, http.StatusServiceUnavailable, map[string]any{
+			respond.JSON(w, http.StatusServiceUnavailable, map[string]any{
 				"status": "draining",
 				"checks": checks,
 			})
@@ -62,7 +62,7 @@ func handleReady(db *postgres.DB) http.HandlerFunc {
 			checks["database"] = "ok"
 		}
 
-		respond.JSON(w, r, status, map[string]any{
+		respond.JSON(w, status, map[string]any{
 			"status": overallStatus,
 			"checks": checks,
 		})

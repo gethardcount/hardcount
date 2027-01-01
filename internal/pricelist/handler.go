@@ -53,7 +53,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lists := h.svc.Lists()
-	respond.List(w, r, respond.Window(lists, page), len(lists))
+	respond.List(w, respond.Window(lists, page), len(lists))
 }
 
 // CreatePlanRequest is the body of POST /v1/price-lists/{key}/plans.
@@ -94,7 +94,7 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "price list")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, plan)
+	respond.JSON(w, http.StatusCreated, plan)
 }
 
 // UpdatePricesRequest is the body of POST
@@ -126,7 +126,7 @@ func (h *Handler) previewUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, preview)
+	respond.JSON(w, http.StatusOK, preview)
 }
 
 // ApplyUpdatePricesRequest is the body of POST /v1/plans/{id}/update-prices:
@@ -166,7 +166,7 @@ func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, applied)
+	respond.JSON(w, http.StatusOK, applied)
 }
 
 // readMarkup reads markup_percent exactly, from a JSON number or a string. It

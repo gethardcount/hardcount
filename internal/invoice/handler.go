@@ -145,7 +145,7 @@ type TopupGrantReader interface {
 type Handler struct {
 	svc            *Service
 	customers      CustomerGetter
-	settings       TenantSettingsReader
+	settings       SettingsReader
 	creditNotes    CreditNoteLister
 	pdfCreditNotes IssuedCreditNoteLister
 	charger        PaymentCharger
@@ -189,7 +189,7 @@ type HandlerDeps struct {
 	TopupGrants TopupGrantReader
 }
 
-func NewHandler(svc *Service, customers CustomerGetter, settings TenantSettingsReader, deps HandlerDeps) *Handler {
+func NewHandler(svc *Service, customers CustomerGetter, settings SettingsReader, deps HandlerDeps) *Handler {
 	return &Handler{
 		svc:            svc,
 		customers:      customers,
@@ -283,7 +283,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, inv)
+	respond.JSON(w, http.StatusCreated, inv)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +366,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		invoices = []domain.Invoice{}
 	}
 
-	respond.List(w, r, invoices, total)
+	respond.List(w, invoices, total)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -401,7 +401,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 			resp["credit_grant"] = CreditGrant{CreditCents: cents, ExpiresAt: expires}
 		}
 	}
-	respond.JSON(w, r, http.StatusOK, resp)
+	respond.JSON(w, http.StatusOK, resp)
 }
 
 // CreditGrant is the credit a paid top-up granted, as GET
@@ -450,7 +450,7 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 			"invoice_id", inv.ID, "error", err)
 	}
 
-	respond.JSON(w, r, http.StatusOK, inv)
+	respond.JSON(w, http.StatusOK, inv)
 }
 
 func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +469,7 @@ func (h *Handler) void(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "invoice")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, inv)
+	respond.JSON(w, http.StatusOK, inv)
 }
 
 // RecordPaymentInput is the POST /v1/invoices/{id}/record-payment body.
@@ -504,7 +504,7 @@ func (h *Handler) recordOfflinePayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, inv)
+	respond.JSON(w, http.StatusOK, inv)
 }
 
 // rotatePublicToken mints a fresh hosted-invoice-URL token for an invoice,
@@ -552,7 +552,7 @@ func (h *Handler) rotatePublicToken(w http.ResponseWriter, r *http.Request) {
 		"previous_token_was_unset": previousToken == "",
 	})
 
-	respond.JSON(w, r, http.StatusOK, inv)
+	respond.JSON(w, http.StatusOK, inv)
 }
 
 // SendEmailInput is the POST /v1/invoices/{id}/send body.
@@ -607,7 +607,7 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "sent"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 
 // resolveSendCC resolves the CC list for an operator-initiated document
@@ -659,7 +659,7 @@ func (h *Handler) listStripeRefunds(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	respond.List(w, r, respond.Window(refunds, page), len(refunds))
+	respond.List(w, respond.Window(refunds, page), len(refunds))
 }
 
 // DismissStripeRefundRequest is the body of
@@ -688,7 +688,7 @@ func (h *Handler) dismissStripeRefund(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "stripe_refund")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, row)
+	respond.JSON(w, http.StatusOK, row)
 }
 
 // listDisputes returns the card disputes Stripe reported against the
@@ -713,7 +713,7 @@ func (h *Handler) listDisputes(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	respond.List(w, r, respond.Window(disputes, page), len(disputes))
+	respond.List(w, respond.Window(disputes, page), len(disputes))
 }
 
 func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
@@ -741,7 +741,7 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	pdfBytes, err := RenderPDF(r.Context(), inv, items, bt, cnInfos, ci)
+	pdfBytes, err := RenderPDF(inv, items, bt, cnInfos, ci)
 	if err != nil {
 		respond.InternalError(w, r)
 		return

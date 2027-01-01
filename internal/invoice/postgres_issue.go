@@ -208,9 +208,6 @@ func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
 }
 
-// nominalRateArg returns the driver value for the nullable
-// nominal_unit_amount_decimal column: the decimal (via its Valuer) when set,
-// else nil → SQL NULL. See domain.InvoiceLineItem.NominalUnitAmountDecimal.
 // matchArg is a line's dimension_match as a column value: NULL for a line
 // that names no labels.
 func matchArg(m map[string]string) any {
@@ -224,6 +221,9 @@ func matchArg(m map[string]string) any {
 	return raw
 }
 
+// nominalRateArg returns the driver value for the nullable
+// nominal_unit_amount_decimal column: the decimal (via its Valuer) when set,
+// else nil → SQL NULL. See domain.InvoiceLineItem.NominalUnitAmountDecimal.
 func nominalRateArg(p *decimal.Decimal) any {
 	if p == nil {
 		return nil

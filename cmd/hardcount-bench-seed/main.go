@@ -100,17 +100,17 @@ func main() {
 	// BENCH_LIVEMODE selects the mode the benchmark ingests in, and the
 	// default is live, as in production. The bench database is throwaway, so
 	// live mode here touches no money.
-	live := benchLivemode()
+	livemode := benchLivemode()
 	// The key-minting path reads WithLivemode (auth opens a TxTenant). It
 	// does not reach the fixture INSERTs: see the note in bootstrapFixtures.
-	ctx := postgres.WithLivemode(context.Background(), live) //nolint:forbidigo // ctx-root: a command
+	ctx := postgres.WithLivemode(context.Background(), livemode) //nolint:forbidigo // ctx-root: a command
 
 	n := benchCustomerCount()
-	bootstrapFixtures(ctx, db, n, live)
+	bootstrapFixtures(ctx, db, n, livemode)
 
 	out := map[string]string{
-		"api_key":                     mintBenchAPIKey(ctx, db, live),
-		"livemode":                    strconv.FormatBool(live),
+		"api_key":                     mintBenchAPIKey(ctx, db, livemode),
+		"livemode":                    strconv.FormatBool(livemode),
 		"event_name":                  benchMeterKey,
 		"customer_count":              strconv.Itoa(n),
 		"customer_id_prefix":          benchCustomerIDPrefix,
@@ -130,7 +130,7 @@ func main() {
 // exist. It is idempotent. It uses TxBypass because this is a CLI tool with
 // full database access. The runtime path sets tenant_id per request with
 // TxTenant, as usual.
-func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live bool) {
+func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, livemode bool) {
 	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		log.Fatalf("begin bootstrap: %v", err)
@@ -150,7 +150,7 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 	// UPDATE paths below set livemode from their own parameter, so a reused
 	// database can hide a wrong app.livemode that a fresh database shows.
 	mode := "off"
-	if live {
+	if livemode {
 		mode = "on"
 	}
 	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.livemode', $1, true)`, mode); err != nil {
@@ -175,7 +175,7 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 		       $5
 		FROM generate_series(0, $4 - 1) g
 		ON CONFLICT (id) DO UPDATE SET livemode = $5
-	`, benchCustomerIDPrefix, benchTenant, benchCustomerExternalPrefix, customers, live); err != nil {
+	`, benchCustomerIDPrefix, benchTenant, benchCustomerExternalPrefix, customers, livemode); err != nil {
 		log.Fatalf("upsert customers: %v", err)
 	}
 
@@ -183,7 +183,7 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 		INSERT INTO meters (id, tenant_id, name, event_name, unit, livemode)
 		VALUES ($1, $2, 'Bench Tokens', $3, 'tokens', $4)
 		ON CONFLICT (id) DO UPDATE SET livemode = $4
-	`, benchMeter, benchTenant, benchMeterKey, live); err != nil {
+	`, benchMeter, benchTenant, benchMeterKey, livemode); err != nil {
 		log.Fatalf("upsert meter: %v", err)
 	}
 
@@ -197,11 +197,11 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 // of inserting a row by hand. The salt-and-hash format belongs to auth, and a
 // hand-rolled copy here would stop matching without a word on the day that
 // format changes.
-func mintBenchAPIKey(ctx context.Context, db *postgres.DB, live bool) string {
+func mintBenchAPIKey(ctx context.Context, db *postgres.DB, livemode bool) string {
 	svc := auth.NewService(db, audit.NewLogger(db))
 	// Mint the key in the same mode as the fixtures. Otherwise it
 	// authenticates into the other partition and sees no bench data.
-	res, err := svc.CreateKey(postgres.WithLivemode(ctx, live), benchTenant, auth.CreateKeyInput{
+	res, err := svc.CreateKey(postgres.WithLivemode(ctx, livemode), benchTenant, auth.CreateKeyInput{
 		Name: "hardcount-bench", KeyType: auth.KeyTypeSecret,
 	})
 	if err != nil {

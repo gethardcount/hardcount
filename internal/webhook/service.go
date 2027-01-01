@@ -738,7 +738,7 @@ func (s *Service) guardAttempt(ctx context.Context, d domain.WebhookDelivery, at
 				)
 			}
 		}()
-		s.scheduleRetryOrFail(ctx, d.TenantID, d, deliveryPanicMessage)
+		s.scheduleRetryOrFail(ctx, d, deliveryPanicMessage)
 	}()
 	attempt()
 }
@@ -762,7 +762,7 @@ func (s *Service) markDelivery(ctx context.Context, d domain.WebhookDelivery, ex
 
 // scheduleRetryOrFail increments the attempt count and either schedules a retry
 // with exponential backoff or marks the delivery as permanently failed.
-func (s *Service) scheduleRetryOrFail(ctx context.Context, tenantID string, d domain.WebhookDelivery, errMsg string) {
+func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDelivery, errMsg string) {
 	d.AttemptCount++
 	d.ErrorMessage = errs.Clip(errMsg, 500)
 
@@ -1267,7 +1267,7 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 
 	req, err := http.NewRequestWithContext(ctx, "POST", ep.URL, bytes.NewReader(bodyBytes))
 	if err != nil {
-		s.scheduleRetryOrFail(ctx, d.TenantID, d, err.Error())
+		s.scheduleRetryOrFail(ctx, d, err.Error())
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -1293,7 +1293,7 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 			// err wraps it in the URL and the address.
 			errMsg = deliveryPanicMessage
 		}
-		s.scheduleRetryOrFail(ctx, d.TenantID, d, errMsg)
+		s.scheduleRetryOrFail(ctx, d, errMsg)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -1333,7 +1333,7 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 			"http_status", resp.StatusCode,
 		)
 	} else {
-		s.scheduleRetryOrFail(ctx, d.TenantID, d, fmt.Sprintf("HTTP %d", resp.StatusCode))
+		s.scheduleRetryOrFail(ctx, d, fmt.Sprintf("HTTP %d", resp.StatusCode))
 	}
 }
 

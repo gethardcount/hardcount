@@ -107,8 +107,8 @@ const endOfDayNanos = 999_999_000
 // caller, ParseRange, wraps it in an errs.Invalid that carries the
 // parameter name and a format hint, so the 422 response says which field
 // to fix.
-var errInvalidFormat = invalidFormatErr{}
+var errInvalidFormat = invalidFormatError{}
 
-type invalidFormatErr struct{}
+type invalidFormatError struct{}
 
-func (invalidFormatErr) Error() string { return "invalid date format" }
+func (invalidFormatError) Error() string { return "invalid date format" }

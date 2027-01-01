@@ -33,7 +33,7 @@ func TestCreate_NetPaymentTermResolution(t *testing.T) {
 	cases := []struct {
 		name     string
 		input    *int
-		settings TenantSettingsReader
+		settings SettingsReader
 		want     int
 	}{
 		{"explicit Due-on-receipt (0) is honored, not coerced to 30", intPtr(0), fakeSettingsReader{netTerms: 14}, 0},

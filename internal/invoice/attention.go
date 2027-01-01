@@ -659,12 +659,12 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 // the PaymentIntent ids go in Detail, where support and the Stripe search
 // need them, and the action opens the payment in Stripe.
 func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
-	pi := inv.PaymentAnomalyPaymentIntentID
+	paymentIntentID := inv.PaymentAnomalyPaymentIntentID
 	var msg, detail string
 	switch inv.PaymentAnomalyKind {
 	case domain.EventPaymentDuplicateCharge:
 		msg = "A second payment succeeded after this invoice was already paid, so refund the extra charge in Stripe."
-		detail = "Extra payment: " + pi + "."
+		detail = "Extra payment: " + paymentIntentID + "."
 		if inv.StripePaymentIntentID != "" {
 			detail += " Original payment: " + inv.StripePaymentIntentID + "."
 		} else if inv.PaidOutOfBand {
@@ -678,16 +678,16 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 		// whose entire job is comparing two amounts.
 		msg = fmt.Sprintf("Stripe captured %s but this invoice recorded %s as paid, so reconcile the difference.",
 			domain.FormatMoneyMinor(inv.PaymentAnomalyCapturedCents, inv.Currency), domain.FormatMoneyMinor(inv.AmountPaidCents, inv.Currency))
-		detail = "Payment: " + pi + "."
+		detail = "Payment: " + paymentIntentID + "."
 	case domain.EventPaymentReceivedOnVoidedInvoice:
 		msg = "A payment succeeded on this voided invoice, so the customer paid money they don't owe; refund it in Stripe."
-		detail = "Payment: " + pi + "."
+		detail = "Payment: " + paymentIntentID + "."
 	case domain.EventPaymentCurrencyMismatch:
 		msg = "A payment was charged in a different currency than this invoice, so review it in Stripe and refund or correct it."
-		detail = "Payment: " + pi + ". The amounts were not converted."
+		detail = "Payment: " + paymentIntentID + ". The amounts were not converted."
 	default:
 		msg = "Hardcount found a payment on this invoice that doesn't match its records, so review it in Stripe."
-		detail = "Kind: " + inv.PaymentAnomalyKind + ". Payment: " + pi + "."
+		detail = "Kind: " + inv.PaymentAnomalyKind + ". Payment: " + paymentIntentID + "."
 	}
 	att := &domain.Attention{
 		Reason:   domain.AttentionReasonPaymentAnomaly,
@@ -698,7 +698,7 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 	}
 	// The refund or correction is made in Stripe, so the action opens the
 	// payment there. Without an id there is nothing to open.
-	if pi != "" {
+	if paymentIntentID != "" {
 		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionReconcilePayment, Label: "Open in Stripe"}}
 	}
 	return att

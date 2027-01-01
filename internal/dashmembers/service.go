@@ -16,21 +16,21 @@ type SessionEnder interface {
 	EndForMemberTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error
 }
 
-// AuditTxWriter writes an audit row on the caller's transaction.
+// AuditTxLogger writes an audit row on the caller's transaction.
 // *audit.Logger satisfies it.
-type AuditTxWriter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
 type Service struct {
-	store    *PostgresStore
-	sessions SessionEnder
-	audit    AuditTxWriter
+	store       *PostgresStore
+	sessions    SessionEnder
+	auditLogger AuditTxLogger
 }
 
 // NewService returns a Service.
-func NewService(store *PostgresStore, sessions SessionEnder, auditor AuditTxWriter) *Service {
-	return &Service{store: store, sessions: sessions, audit: auditor}
+func NewService(store *PostgresStore, sessions SessionEnder, auditLogger AuditTxLogger) *Service {
+	return &Service{store: store, sessions: sessions, auditLogger: auditLogger}
 }
 
 // List returns the tenant's members.
@@ -56,7 +56,7 @@ func (s *Service) RemoveMember(ctx context.Context, tenantID, actorUserID, targe
 		// The actor, the client address and the request id are already on
 		// ctx (the session middleware and the root middlewares put them
 		// there).
-		if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+		if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:       "member.removed",
 			ResourceType: "user",
 			ResourceID:   targetUserID,

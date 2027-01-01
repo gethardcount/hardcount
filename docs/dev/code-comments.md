@@ -2,63 +2,70 @@
 
 How to write a comment in Go, TypeScript, shell scripts, Makefiles, Dockerfiles and CI YAML.
 
-A comment has two readers. A newcomer understands it on first read, without opening another file. A maintainer finds the rules and traps a change could break.
+**A newcomer understands a comment on the first read, with only the code below it in view.** A newcomer knows the language, SQL, Postgres and Stripe, and has never opened this repository. A maintainer still finds every rule and trap that a change could break. When the two pull apart, keep the rule and say it in words the newcomer knows.
 
-**The newcomer is the test.** A newcomer knows the language, SQL, Postgres and Stripe, and has never opened this repository. They do not know its internal names, its decision records (ADRs, `docs/adr/`) or its history. When a comment cannot serve both readers as written, keep the maintainer's rule and say it in words the newcomer knows.
-
-The [writing rules](writing-style.md#the-rules) apply too, above all: no history, no capitals for emphasis. Only review checks this page, with [the check](#the-check) below. Older comments do not all follow it.
+The [writing rules](writing-style.md#the-rules) apply too. Only review checks this page, with [the check](#the-check).
 
 ## The rules
 
-1. **Open with what the code does, then say why.** The first words say what the lines below do or decide, in plain words: "Refuse a key Postgres can't store". Then the reason: the rule the code keeps or the trap it avoids. Leave out what the line already says (`i++ // add one`).
-2. **Write it to be read once.** Short sentences, one idea each. Several cases are a list, one line per case, in the order the code handles them. Name the thing itself, such as the function, the number or the type, not a phrase the reader has to decode ("the reserve", "counted the same way"). A word only this codebase uses ("the sweep") gets a few plain words the first time a comment uses it: "the sweep, the job that clears ended holds".
-3. **A long comment means the code needs work.** If a fallback, a workaround or a second path takes many lines to explain, remove the second path or fix the cause, and most of the comment goes too.
-4. **Keep it short, as a senior engineer would write it.** Say what the code does and why in the fewest lines that still say it, and do not narrate how the code runs. Most comments are one to three lines, wrapped at about 80 columns. A doc comment over about 15 lines, or a comment inside a function over about 8, needs a reason. Design discussion, rejected options and plans go in a decision record (an ADR, `docs/adr/`). Short never drops a rule or a trap the maintainer needs. When a comment cannot be both short and complete, keep the rule and [say it in fewer words](writing-style.md#shorter-with-nothing-lost).
-5. **A guard with several checks says what each one stops.** A guard is a database write that happens only if several conditions hold, such as an `UPDATE` with conditions in its `WHERE`. A function that refuses an action unless several conditions hold is one too. Give each check one line, in the order the code tests them: the check, then what would go wrong without it. Then name the checks that prevent the harm the guard exists for. If you cannot say what a check stops, it may not be needed: raise it in review. This list is a reason for a longer comment (rule 4).
-6. **A doc comment tells the caller what they must know:** what the function returns or does, its preconditions, its errors, whether it uses the caller's transaction and whether concurrent calls are safe. Every exported name and package has one, in [Go Doc Comments](https://go.dev/doc/comment) form.
-7. **In TypeScript,** an exported function, hook or component gets a `/** */` comment ([TSDoc](https://tsdoc.org)) when its name and types do not say enough.
-8. **State rules, not counts or call sites.** "Every service guard calls this" stays true. "The seven call sites" is wrong once an eighth is added.
-9. **A wrong comment is a bug.** Change the comment with the code: update or delete it in the same commit.
-10. **Leave tool markers as they are:** `//go:` directives, `eslint-disable`, `@ts-expect-error`, `# shellcheck` and `//nolint`.
+1. **Try the code first.** A better name or a smaller step often makes the comment unnecessary. If a workaround or a second path takes many lines to explain, remove it or fix its cause.
+2. **Open with what the code below does or decides, then say why:** the rule it keeps or the trap it avoids. Leave out what the line already says (`i++ // add one`).
+3. **One idea per sentence, in plain words.** Name the thing itself, such as the function, the number or the column, not a nickname for it ("the reserve", "the card leg"). Several cases are a list, one line per case, in the order the code handles them.
+4. **Keep it short, as a senior engineer would write it.** Most comments are one to three lines. A doc comment over about 15 lines, or a comment inside a function over about 8, needs a reason, such as a list of cases. Short never drops a rule or a trap.
+5. **Describe today.** Leave out history, dates, PR and issue numbers, and the options you rejected. A design's reasons are in its decision record (an ADR, `docs/adr/`). Name it at the end, as in "(ADR-137)", when a reader may want it. The comment makes sense without it.
+6. **Explain a rule once, where the code keeps it.** Other places name that function. An interface's method says what a caller must know. The method that implements it adds only what its own code needs, such as why a query takes a lock.
+7. **A guard says what each of its checks stops.** A guard is a write with several conditions in its `WHERE`, or a function that refuses unless several conditions hold. Give each check one line, in the order the code tests them: what would go wrong without it. If you cannot say, the check may not be needed: raise it in review.
+8. **A doc comment tells the caller what the name and types do not:** what must be true before the call, its errors, whether it runs in the caller's transaction, and whether concurrent calls are safe. Every package has one, and so does an exported name with something to tell. In Go it starts with the name ([Go Doc Comments](https://go.dev/doc/comment)). In TypeScript it is a `/** */` comment ([TSDoc](https://tsdoc.org)).
+9. **State rules, not counts or places.** "Every writer calls this" stays true. "The seven writers call this" is wrong once there is an eighth.
+10. **A wrong comment is a bug.** Change or delete the comment in the commit that changes the code.
+11. **Leave tool markers as they are:** `//go:` directives, `eslint-disable`, `@ts-expect-error`, `# shellcheck` and `//nolint`.
 
-To reword or fix existing comments, see [Changing existing text](writing-style.md#changing-existing-text).
+To reword existing comments, see [Changing existing text](writing-style.md#changing-existing-text).
 
 ## The check
 
-Before a comment merges, its author reads it once with only the comment and the code below it in view, and the rest of the file hidden. The reviewer does the same.
+The author, and then the reviewer, reads the comment once with only the code below it in view. Both already know the file's own words, so they miss the ones a newcomer lacks. That is why a comment over three lines also gets a reader who has not opened the file: a colleague, or an AI session given only the comment and its code.
 
-That read catches most problems and misses one kind. The author and a reviewer who knows the code already know the file's words, so they do not see which ones a newcomer lacks. So a comment over three lines also gets a reader who has not opened the file. That is a colleague from another part of the code, or an AI session started for this read and given only the comment and its code.
-
-Rewrite the comment if any of these readers:
+Rewrite the comment if any of them:
 
 - read a sentence twice;
 - had to open another file, or scroll, to know what a word refers to;
-- met a word the file made up ("the owner", "the reservation") where the thing itself could be named ("the request holding the key");
+- met a word the file made up where the thing itself could be named;
 - could not say, after the first line, what the code below does;
 - found a line that could go without losing a rule or a trap.
 
-A comment that is correct and still fails this check is not done.
-
 ## Examples
 
-History and capitals where the reason belongs (adapted from `cmd/hardcount/main.go`):
+**Several ideas in a sentence, and made-up words** (from `internal/credit/service.go`):
 
 ```go
 // Before
-// Every service below is constructed unconditionally by api.NewServer —
-// a nil can only mean a broken refactor. Wire unconditionally: the
-// scheduler's own tick-time nil-guards are a seam for TEST
-// configurations, and hiding a wiring bug behind them would skip a
-// money-path worker silently, forever. (Seven dead nil-guards here did
-// exactly that in theory until the 2026-08-11 module audit.)
+// GrantCommitForInvoiceTx appends the commit grant on the CALLER's tx, in the
+// funding invoice's currency (ADR-129), expiring at expiresAt (nil: never).
+// A top-up's payment runs it inside the settle transaction, so the grant
+// commits or rolls back with the payment (ADR-078 D2).
+//
+// It checks nothing: every input comes from the funding invoice and its
+// commit line, which buildLineItem and the line's CHECK validated when the
+// invoice was created, and expiresAt lies after the payment. A payment that
+// arrives must always be recorded with its grant, so nothing here refuses one.
+// The store still refuses an empty currency, and the fund-once partial unique
+// index (migration 0136) aborts the tx on a second grant for one invoice —
+// never caught here: the tx is poisoned, and the whole payment rolls back. Flat
+// args so the invoice store's consumer-side CommitFunder interface is
+// satisfied directly (zero cross-domain imports).
 
 // After
-// api.NewServer always builds these services, so wire them without nil
-// checks. A nil check here would hide a wiring bug by turning off a
-// money-path worker without a word.
+// GrantCommitForInvoiceTx adds the credit a paid top-up bought, in the
+// transaction that records the payment, so neither is saved without the
+// other. The credit never expires when expiresAt is nil.
+//
+// It does not check its inputs: they were checked when the invoice was made,
+// and a payment that arrived must be recorded. A second grant for the same
+// invoice breaks a unique index, which rolls the payment back.
 ```
 
-Correct, but too dense to read once (from `internal/api/middleware/idempotency.go`):
+**Cases packed into one sentence** (from `internal/api/middleware/idempotency.go`):
 
 ```go
 // Before
@@ -74,32 +81,9 @@ Correct, but too dense to read once (from `internal/api/middleware/idempotency.g
 //   - not valid UTF-8 (Go accepts raw bytes in a header; Postgres text doesn't).
 ```
 
-The second version opens with what the code does, gives each case its own line, and names the number and the function.
-
-As short as the rule allows (same file):
+**A guard that says what each check stops** (from `internal/platform/leader/manager.go`, where one copy of the server takes the lease on a background job for one run of it, a tick):
 
 ```go
-// Before
-// An orphaned reservation never gets an answer, so a retry with the key
-// would never learn what its owner did.
-
-// After
-// Tell the client the outcome is unknown when the row has been pending
-// past idempotencyOrphanAfter: the first request, which holds the key,
-// died or could not store its answer. The client checks whether the
-// change happened, and retries with a new key only if it did not.
-```
-
-The second version opens with what the code does, names the constant, and says "the first request, which holds the key" where the first said "owner". It is two lines longer because it keeps the rule a maintainer needs: the client retries only if the change did not happen. A two-line draft of this comment said the request "died and will never answer" and "retry with a new key". It was shorter, and it was not true of the code.
-
-A guard that does not say what each check stops (the opening lines of a comment in `internal/platform/leader/manager.go`). The statement below it lets one replica take the lease on a role, which is a background loop such as billing that one process at a time may run. A tick is one run of that loop. The statement's `WHERE` has four conditions:
-
-```go
-// Before
-// sqlAcquire runs once per poll. One row back means this process leads
-// the tick, and no row means the role is not due, held, or paused.
-
-// After
 // sqlAcquire runs once per poll and takes the role's lease for one tick.
 // One row back means this process leads the tick. It takes the lease
 // only if all four hold:
@@ -110,8 +94,4 @@ A guard that does not say what each check stops (the opening lines of a comment 
 //     a tick would start at every poll;
 //   - not_before has passed: otherwise a tick whose heartbeat timed out,
 //     or that panicked, would run again at once.
-// Only the second keeps two replicas from leading at once. The other
-// three decide when a tick may start.
 ```
-
-The second version gives each condition a line that says what would go wrong without it, and names the one that keeps two replicas from leading at once.

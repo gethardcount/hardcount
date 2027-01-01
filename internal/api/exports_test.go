@@ -32,7 +32,7 @@ func TestUsageExportSpanTooLong_AllowsTheDaylightSavingHour(t *testing.T) {
 // EXPORT_INCOMPLETE record: its status is already 200, so the file is the
 // only place a cut can show.
 func TestExport_AFailedReadEndsTheFileWithTheMarker(t *testing.T) {
-	h := &exportsHandler{audit: okExportAuditor{}}
+	h := &exportsHandler{auditLogger: okExportAuditor{}}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/v1/exports/customers.csv", nil)
 	h.streamCSV(rec, req.WithContext(auth.WithTenantID(req.Context(), "t1")), csvExport{

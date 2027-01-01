@@ -1,3 +1,5 @@
+// Package tenant creates an account with its first user and keys, and stores
+// each account's settings.
 package tenant
 
 import (
@@ -133,7 +135,7 @@ func (h *BootstrapHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, BootstrapResponse{
+	respond.JSON(w, http.StatusCreated, BootstrapResponse{
 		Tenant:            result.Tenant,
 		OwnerEmail:        result.OwnerUser.Email,
 		OwnerPassword:     result.OwnerPassword,

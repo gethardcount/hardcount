@@ -189,5 +189,5 @@ func (u *Unpriced) ServeList(w http.ResponseWriter, r *http.Request) {
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "list unpriced usage", "error", err)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, list)
+	respond.JSON(w, http.StatusOK, list)
 }

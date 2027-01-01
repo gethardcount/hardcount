@@ -167,7 +167,7 @@ func (m *ManualProvider) calculateInclusive(req Request, lines []ResultLine, amo
 
 	// Inclusive math: gross = net × (1 + rate). With rate in ppm
 	// scaled to 1_000_000-base, denom = 1_000_000 + ratePPM.
-	denom := int64(1_000_000 + m.ratePPM)
+	denom := 1_000_000 + m.ratePPM
 	taxableNet, ok := money.MulDivRoundHalfToEven(subtotal, 1_000_000, denom)
 	if !ok {
 		return nil, errTaxOverflow

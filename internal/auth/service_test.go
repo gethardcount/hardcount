@@ -82,7 +82,7 @@ func TestStatusAt_RevokedElseExpiredFromExpiresAtElseActive(t *testing.T) {
 	}
 }
 
-// noAudit is an AuditWriter for a test that changes no key.
+// noAudit is an AuditTxLogger for a test that changes no key.
 type noAudit struct{}
 
 func (noAudit) LogInTxFields(context.Context, *sql.Tx, string, string, string, string, map[string]any) error {

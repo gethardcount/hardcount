@@ -87,7 +87,7 @@ func TestWireFormat_EverySendPath(t *testing.T) {
 			return s.SendPasswordReset(ctx, "", "ap@acme.test", "Jürgen", "https://app.example.com/reset?t=abc")
 		}, []string{"Jürgen", "https://app.example.com/reset?t=abc", "— Hardcount"}},
 		{"test-email", func() error {
-			return s.SendTestEmail(ctx, "", "ap@acme.test")
+			return s.SendTestEmail(ctx, "ap@acme.test")
 		}, []string{"This is a test email from Hardcount.", "— Hardcount"}},
 	}
 

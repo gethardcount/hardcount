@@ -26,7 +26,7 @@ func (h *commitHarness) startCustomerTopup(t *testing.T, ctx context.Context, ag
 	t.Helper()
 	bypassExec(t, h.db, `INSERT INTO tenant_settings (tenant_id, customer_topup_min_cents) VALUES ($1, 500)
 		ON CONFLICT (tenant_id) DO UPDATE SET customer_topup_min_cents = 500`, h.tenantID)
-	h.invSvc.SetStripeChecker(stripeConnected{})
+	h.invSvc.SetStripeReadiness(stripeConnected{})
 	inv, err := h.invSvc.StartCustomerTopup(ctx, h.tenantID, h.custID, 2000)
 	if err != nil {
 		t.Fatalf("start customer top-up: %v", err)

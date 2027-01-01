@@ -124,6 +124,8 @@ func escape(s string) string { return html.EscapeString(s) }
 // tuple. The caller renders through renderLayout then ships via the
 // multipart pipeline alongside the plaintext fallback.
 
+// renderInvoiceHTML builds the email that sends an invoice.
+//
 // zeroDue is the plumbed fact `amount_due_cents == 0` (paid or fully
 // credit-covered at send time). The copy adapts: the old rendering titled
 // a settled invoice "Invoice X — USD 0.00" with a "View & pay" CTA —

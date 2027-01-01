@@ -166,7 +166,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = tx.Commit()
-	respond.JSON(w, r, http.StatusOK, resp)
+	respond.JSON(w, http.StatusOK, resp)
 }
 
 // outstandingByCurrency sums amount_due over the open invoices (the

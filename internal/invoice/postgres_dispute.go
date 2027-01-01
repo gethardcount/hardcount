@@ -246,16 +246,16 @@ func (s *PostgresStore) recordLossTx(ctx context.Context, tx *sql.Tx, tenantID s
 	if unread != nil {
 		return d, fmt.Errorf("the usage not invoiced yet was not read: %w", unread)
 	}
-	noteID, err := s.disputeLoss.RevokeForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
-	if err != nil || noteID == "" {
+	creditNoteID, err := s.disputeLoss.RevokeForLostDisputeTx(ctx, tx, tenantID, inv, d, unbilledCents)
+	if err != nil || creditNoteID == "" {
 		return d, err
 	}
 	// credit_note_id IS NULL: a second note fails here instead of replacing the first one's link.
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE invoice_disputes SET credit_note_id = $2, updated_at = now()
 		WHERE id = $1 AND credit_note_id IS NULL
-		RETURNING `+disputeCols, d.ID, noteID).Scan(scanDisputeDest(&d)...); err != nil {
-		return domain.InvoiceDispute{}, fmt.Errorf("name the credit note %s: %w", noteID, err)
+		RETURNING `+disputeCols, d.ID, creditNoteID).Scan(scanDisputeDest(&d)...); err != nil {
+		return domain.InvoiceDispute{}, fmt.Errorf("name the credit note %s: %w", creditNoteID, err)
 	}
 	return d, nil
 }

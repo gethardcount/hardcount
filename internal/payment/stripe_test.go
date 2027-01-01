@@ -409,7 +409,7 @@ func (m *mockInvoiceUpdater) MarkPaymentFailed(_ context.Context, _, id string, 
 	for i := range m.chargeAttempts {
 		if row := &m.chargeAttempts[i]; row.StripePaymentIntentID == piID && row.Outcome != domain.ChargeAttemptSucceeded {
 			row.Outcome, row.ProviderReason = domain.ChargeAttemptFailed, report.Message
-			row.DeclineCode, row.StripePaymentMethodID = report.DeclineCode, report.PaymentMethodID
+			row.DeclineCode, row.StripePaymentMethodID = report.DeclineCode, report.StripePaymentMethodID
 		}
 	}
 	// The same rule the store applies under its row lock (domain-owned, so
@@ -524,8 +524,8 @@ func TestChargeInvoice_Success(t *testing.T) {
 	// The exact PM resolved upstream must be threaded into the PaymentIntent —
 	// Hardcount names the card, Stripe does not pick. (Single-source-of-truth PM
 	// selection: the card gated on is the card charged.)
-	if client.lastParams.PaymentMethodID != "pm_test" {
-		t.Errorf("payment method: got %q, want pm_test", client.lastParams.PaymentMethodID)
+	if client.lastParams.StripePaymentMethodID != "pm_test" {
+		t.Errorf("payment method: got %q, want pm_test", client.lastParams.StripePaymentMethodID)
 	}
 	if client.lastParams.Currency != "USD" {
 		t.Errorf("currency: got %q, want USD", client.lastParams.Currency)
@@ -1243,7 +1243,7 @@ func TestHandleWebhook_CheckoutCompleted_NeverAsksForTheDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewStripe(nil, nil, newMockWebhookStore(), nopSetups{})
-			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{PaymentMethodID: "pm_saved", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
+			s.SetCardFetcher(fixedCardFetcher{card: CardDetails{StripePaymentMethodID: "pm_saved", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}})
 			attacher := &recordingAttacher{}
 			s.SetPaymentMethodAttacher(attacher)
 

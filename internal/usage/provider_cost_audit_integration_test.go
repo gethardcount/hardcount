@@ -20,7 +20,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// failingProviderCostEmitter satisfies usage.AuditEmitter and always errors —
+// failingProviderCostEmitter satisfies usage.AuditTxLogger and always errors —
 // the fault injection for the shared-fate direction: if the audit row cannot
 // be written, the rate mutation must not commit.
 type failingProviderCostEmitter struct{}
@@ -62,7 +62,7 @@ func newProviderCostAuditFixture(t *testing.T) *providerCostAuditFixture {
 // so callers can assert the request is ACCOUNTED FOR — the property the
 // root-mounted AuditCoverage detector reads (an unaccounted-for mutating 2xx is
 // an uncovered mutation).
-func (f *providerCostAuditFixture) serve(t *testing.T, emitter usage.AuditEmitter, method, target, body string) (*httptest.ResponseRecorder, context.Context) {
+func (f *providerCostAuditFixture) serve(t *testing.T, emitter usage.AuditTxLogger, method, target, body string) (*httptest.ResponseRecorder, context.Context) {
 	t.Helper()
 	margin := usage.NewMarginAssembler(f.store, usage.NewCustomerUsageService(usage.NewService(f.store), nil, nil, nil))
 	h := testparts.Fill(usage.NewProviderCostHandler(f.store, margin))

@@ -30,7 +30,7 @@ func (unusedEmailer) SendPaymentSetupLink(context.Context, string, string, strin
 // "invalid_state", which no other endpoint uses and no client can expect.
 func TestSendSetupEmail_MissingEmail(t *testing.T) {
 	h := NewHandler(nil)
-	h.SetCustomerLookup(noEmailLookup{})
+	h.SetCustomerReader(noEmailLookup{})
 	h.SetEmailer(unusedEmailer{})
 	h.SetEmailConfigured(true)
 
@@ -72,7 +72,7 @@ func (emailLookup) Get(context.Context, string, string) (domain.Customer, error)
 // CreateSetupSession would panic).
 func TestSendSetupEmail_RefusesWhenEmailNotConfigured(t *testing.T) {
 	h := NewHandler(nil)
-	h.SetCustomerLookup(emailLookup{})
+	h.SetCustomerReader(emailLookup{})
 	h.SetEmailer(unusedEmailer{})
 
 	r := chi.NewRouter()

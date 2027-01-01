@@ -60,7 +60,7 @@ func classifyBillFailure(ctx context.Context, err error) string {
 	return billClassCounted
 }
 
-// billRefusal is a billing error that carries a sentence an operator can act
+// billRefusalError is a billing error that carries a sentence an operator can act
 // on: a cause that fails every attempt until it is fixed (a setting, a
 // subscription with no billing period), or errStillDue (no progress, which a
 // race can also cause once). The sentence is saved as the last error. Error()
@@ -70,16 +70,16 @@ func classifyBillFailure(ctx context.Context, err error) string {
 // It does not implement errs.SafeMessageError on purpose. The helpers that
 // return it are shared with request paths (a plan's end or move), and the
 // HTTP responder turns a SafeMessageError into a 502 provider error.
-type billRefusal struct {
+type billRefusalError struct {
 	msg string
 	err error
 }
 
-func (r *billRefusal) Error() string { return r.err.Error() }
-func (r *billRefusal) Unwrap() error { return r.err }
+func (r *billRefusalError) Error() string { return r.err.Error() }
+func (r *billRefusalError) Unwrap() error { return r.err }
 
 // refuse tags err with the sentence to save if it fails a billing attempt.
-func refuse(msg string, err error) error { return &billRefusal{msg: msg, err: err} }
+func refuse(msg string, err error) error { return &billRefusalError{msg: msg, err: err} }
 
 const (
 	refusalNoPeriod   = "This subscription has no billing period, so it cannot be billed."
@@ -97,7 +97,7 @@ var errBillPanic = errors.New("billing attempt panicked")
 const maxBillingErrorRunes = 500
 
 // billFailureText builds the error text saved on the subscription. It is an
-// allowlist: a curated sentence (a billRefusal, or an error type that opted
+// allowlist: a curated sentence (a billRefusalError, or an error type that opted
 // into errs.SafeMessageError) is saved as written; everything else becomes a
 // generic line that names the subscription id, and the full chain stays in the
 // ERROR log under that id. This text is returned on every subscription read,
@@ -105,9 +105,9 @@ const maxBillingErrorRunes = 500
 //
 // The result is valid UTF-8 with no NUL byte and at most 500 runes, so the
 // write can never fail on its own payload.
-func billFailureText(subID string, cause error) string {
+func billFailureText(subscriptionID string, cause error) string {
 	var text string
-	var refusal *billRefusal
+	var refusal *billRefusalError
 	var safe errs.SafeMessageError
 	switch {
 	case errors.As(cause, &refusal):
@@ -115,7 +115,7 @@ func billFailureText(subID string, cause error) string {
 	case errors.As(cause, &safe):
 		text = safe.OperatorSafeMessage()
 	default:
-		text = "An internal error occurred. Reference: " + subID
+		text = "An internal error occurred. Reference: " + subscriptionID
 	}
 	text = strings.ReplaceAll(strings.ToValidUTF8(text, ""), "\x00", "")
 	if utf8.RuneCountInString(text) > maxBillingErrorRunes {

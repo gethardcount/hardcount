@@ -74,7 +74,7 @@ func (h *Handler) stampPeriodDisplay(ctx context.Context, sub *domain.Subscripti
 // here so the display can't be forgotten on a new path.
 func (h *Handler) respondSub(w http.ResponseWriter, r *http.Request, status int, sub domain.Subscription) {
 	h.stampPeriodDisplay(r.Context(), &sub)
-	respond.JSON(w, r, status, sub)
+	respond.JSON(w, status, sub)
 }
 
 func (h *Handler) Routes() chi.Router {
@@ -134,7 +134,7 @@ func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, chan
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, change)
+	respond.JSON(w, http.StatusOK, change)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +195,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		h.stampPeriodDisplay(r.Context(), &subs[i])
 	}
 
-	respond.List(w, r, subs, total)
+	respond.List(w, subs, total)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {

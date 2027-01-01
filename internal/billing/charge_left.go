@@ -14,12 +14,12 @@ import (
 // invoice did not collect it.
 var errChargeClaimRefused = errors.New("another run was collecting the invoice")
 
-// notCollected is the error for an invoice this run left for a later run to
+// notCollectedError is the error for an invoice this run left for a later run to
 // collect: a card charge not made, or, for a usage invoice, credit not
 // applied. It unwraps to domain.ErrLeftForNextRun and to the cause that
 // stopped the run. Its operator message, in the run's log, says what
 // happened and what to do.
-type notCollected struct {
+type notCollectedError struct {
 	invoice    string // as the operator knows it: its number, else its id
 	why        string // what stopped the collect, in plain words
 	creditOnly bool   // a usage invoice: credit alone pays it, and no card is charged
@@ -30,7 +30,7 @@ type notCollected struct {
 	cause error
 }
 
-func (e *notCollected) OperatorSafeMessage() string {
+func (e *notCollectedError) OperatorSafeMessage() string {
 	switch {
 	case e.creditOnly:
 		return fmt.Sprintf("Invoice %s was not paid: %s. A later run tries again.", e.invoice, e.why)
@@ -45,11 +45,11 @@ func (e *notCollected) OperatorSafeMessage() string {
 	}
 }
 
-func (e *notCollected) Error() string {
+func (e *notCollectedError) Error() string {
 	return e.OperatorSafeMessage() + " (" + e.cause.Error() + ")"
 }
 
-func (e *notCollected) Unwrap() []error { return []error{domain.ErrLeftForNextRun, e.cause} }
+func (e *notCollectedError) Unwrap() []error { return []error{domain.ErrLeftForNextRun, e.cause} }
 
 // notCollectedFor is what a run that did not collect inv returns, the same at
 // every exit that sends no charge: the refused claim, credits that could not
@@ -61,9 +61,9 @@ func (e *notCollected) Unwrap() []error { return []error{domain.ErrLeftForNextRu
 // release it.
 //   - Nothing to charge, or the customer paying on the hosted page: nil.
 //     Nothing is this job's to do.
-//   - An earlier charge attempt has not finished: a notCollected, held.
+//   - An earlier charge attempt has not finished: a notCollectedError, held.
 //   - Claimable after all (the other attempt let go in between, or this run
-//     let go): a notCollected.
+//     let go): a notCollectedError.
 //
 // A failed read is returned as a failed read, wrapping cause too.
 func (e *Engine) notCollectedFor(ctx context.Context, inv domain.Invoice, why string, cause error) error {
@@ -82,7 +82,7 @@ func (e *Engine) notCollectedFor(ctx context.Context, inv domain.Invoice, why st
 	switch state {
 	case domain.ChargeClaimable, domain.ChargeHeldByAttempt:
 		var ke *payment.StripeKeyError
-		return &notCollected{invoice: number, why: why, creditOnly: inv.PaidFromCreditOnly(),
+		return &notCollectedError{invoice: number, why: why, creditOnly: inv.PaidFromCreditOnly(),
 			keyRefused: errors.As(cause, &ke), held: state == domain.ChargeHeldByAttempt, cause: cause}
 	default:
 		if !errors.Is(cause, errChargeClaimRefused) {

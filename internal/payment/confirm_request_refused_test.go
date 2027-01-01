@@ -42,7 +42,7 @@ func TestConfirmPaymentIntent_RequestRefusal_NamesNoPaymentIntent(t *testing.T) 
 			ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 			c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-			_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+			_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 			var pe *PaymentError
 			if !errors.As(err, &pe) || pe.Unknown {
 				t.Fatalf("err = %#v, want a definite refusal", err)
@@ -62,7 +62,7 @@ func TestConfirmPaymentIntent_CardError_NamesThePaymentIntent(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-	_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 	var pe *PaymentError
 	if !errors.As(err, &pe) || pe.Unknown || pe.PaymentIntentID != "pi_x" {
 		t.Fatalf("err = %#v, want a definite decline that names pi_x", err)

@@ -9,7 +9,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
-// dispSettings is a TenantSettingsReader that reports a fixed (live) tenant TZ.
+// dispSettings is a SettingsReader that reports a fixed (live) tenant TZ.
 type dispSettings struct{ tz string }
 
 func (d dispSettings) Get(_ context.Context, _ string) (domain.TenantSettings, error) {

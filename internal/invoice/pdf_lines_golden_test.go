@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gethardcount/hardcount/internal/domain"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -50,7 +48,7 @@ func TestRenderPDF_LinesRenderUnchanged(t *testing.T) {
 		BillingPeriodStart: start, BillingPeriodEnd: issued,
 	}
 	render := func() string {
-		out, err := RenderPDF(clock.WithEffectiveNow(context.Background(), issued), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+		out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}

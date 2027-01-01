@@ -130,7 +130,7 @@ func (f *fakeStripe) ConfirmPaymentIntent(ctx context.Context, id string, p Paym
 		f.mu.Unlock()
 		return PaymentIntentResult{}, &PaymentError{Message: "You cannot confirm this PaymentIntent because it has a status of canceled.", PaymentIntentID: id, Unknown: true}
 	}
-	pi.card = p.PaymentMethodID
+	pi.card = p.StripePaymentMethodID
 	switch mode.kind {
 	case fakeCrashBeforeSend:
 		f.mu.Unlock()

@@ -62,7 +62,7 @@ func TestJSON_HeadersAndUnescapedHTMLCharacters(t *testing.T) {
 func TestList_NilIsEmptyArray(t *testing.T) {
 	rec := httptest.NewRecorder()
 	var none []string
-	List(rec, httptest.NewRequest(http.MethodGet, "/", nil), none, 0)
+	List(rec, none, 0)
 	if got := rec.Body.String(); got != "{\"data\":[],\"total\":0}\n" {
 		t.Errorf("body = %q, want data [] and total 0", got)
 	}

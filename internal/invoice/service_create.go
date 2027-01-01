@@ -310,7 +310,7 @@ func (s *Service) createTopup(ctx context.Context, tenantID string, input Create
 // Do not rename the action, the resource or the metadata keys: the dashboard's
 // audit log reads them.
 func (s *Service) logCreated(ctx context.Context, tx *sql.Tx, created domain.Invoice, lineItemCount int) error {
-	return s.audit.LogInTx(ctx, tx, audit.Entry{
+	return s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCreate,
 		ResourceType:  "invoice",
 		ResourceID:    created.ID,

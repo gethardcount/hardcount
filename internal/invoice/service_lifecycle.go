@@ -75,7 +75,7 @@ func (s *Service) Finalize(ctx context.Context, tenantID, id string) (domain.Inv
 // (ADR-090), so an invoice is never finalized without it: its error leaves the
 // draft as it was. The actor comes from ctx.
 func (s *Service) logFinalized(ctx context.Context, tx *sql.Tx, finalized domain.Invoice) error {
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionFinalize,
 		ResourceType:  "invoice",
 		ResourceID:    finalized.ID,
@@ -243,7 +243,7 @@ func (s *Service) voidEffectsTx(ctx context.Context, tx *sql.Tx, tenantID string
 	if reversed.ExpiredOnReturnCents > 0 {
 		meta["expired_on_return_cents"] = reversed.ExpiredOnReturnCents
 	}
-	if auditErr := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if auditErr := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionVoid,
 		ResourceType:  "invoice",
 		ResourceID:    inv.ID,
@@ -405,7 +405,7 @@ func (s *Service) logPaymentRecorded(ctx context.Context, tx *sql.Tx, paid domai
 			meta["note_truncated"] = true
 		}
 	}
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionUpdate,
 		ResourceType:  "invoice",
 		ResourceID:    paid.ID,

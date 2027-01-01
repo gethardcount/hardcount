@@ -97,7 +97,7 @@ func TestPaymentIntentCalls_A409IsNeverADefiniteFailure(t *testing.T) {
 				stub := withCannedStripe(t, http.StatusConflict, tc.body)
 				c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-				err := call(c, auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+				err := call(c, auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 				var pe *PaymentError
 				if !errors.As(err, &pe) || !pe.Unknown {
 					t.Fatalf("err = %#v, want an unclear outcome (Unknown): a 409 can follow an earlier request under the same key that Stripe is still running", err)
@@ -123,7 +123,7 @@ func TestCreatePaymentIntent_A400RejectionStaysDefinite(t *testing.T) {
 	withCannedStripe(t, http.StatusBadRequest, stripe400MissingParam)
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-	_, err := c.CreateUnconfirmedPaymentIntent(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.CreateUnconfirmedPaymentIntent(auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1"), PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 	var pe *PaymentError
 	if !errors.As(err, &pe) || pe.Unknown {
 		t.Fatalf("err = %#v, want a definite failure", err)

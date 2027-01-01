@@ -42,7 +42,7 @@ func TestCreditNotePDF_ReverseChargeInItsInvoicesWords(t *testing.T) {
 			if err != nil {
 				t.Fatalf("assemble: %v", err)
 			}
-			out, err := RenderPDF(context.Background(), cn, items, orig, bt, ci)
+			out, err := RenderPDF(cn, items, orig, bt, ci)
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}

@@ -77,7 +77,7 @@ func (e *Engine) CollectInvoice(ctx context.Context, tenantID, invoiceID string,
 // cleared the flag), and an unclear answer, or a payment whose settle failed,
 // left it 'unknown', which the sweep never takes.
 func collectFailureNext(err error) string {
-	var notMade *notCollected
+	var notMade *notCollectedError
 	var pe *payment.PaymentError
 	var unsaved *payment.ChargedNotSavedError
 	switch {

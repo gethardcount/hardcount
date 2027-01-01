@@ -214,7 +214,7 @@ func TestConfirmPaymentIntent_UnexpectedState_ReturnsRealState(t *testing.T) {
 				"GET /v1/payment_intents/pi_x":          func(*http.Request) (int, string) { return http.StatusOK, tc.got },
 			})
 			c, ctx := readClient()
-			res, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 5000, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+			res, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 5000, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 			if tc.wantStatus != "" {
 				if err != nil || res.Status != tc.wantStatus || res.ID != "pi_x" {
 					t.Fatalf("res %+v err %v, want %s on pi_x (never a decline)", res, err, tc.wantStatus)

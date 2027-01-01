@@ -26,34 +26,34 @@ import (
 // to a key (create, revoke, rotate) and its audit row commit in one
 // transaction, or neither does.
 type Service struct {
-	db       *postgres.DB
-	store    store
-	audit    AuditWriter
-	lastUsed lastUsedDebounce
+	db          *postgres.DB
+	store       store
+	auditLogger AuditTxLogger
+	lastUsed    lastUsedDebounce
 }
 
-// AuditWriter writes an audit row on the caller's transaction, so the change
+// AuditTxLogger writes an audit row on the caller's transaction, so the change
 // and its row commit or roll back together. *audit.Logger implements it;
 // auth cannot import audit, which imports auth.
-type AuditWriter interface {
+type AuditTxLogger interface {
 	LogInTxFields(ctx context.Context, tx *sql.Tx, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
 // NewService returns a Service on db that writes each key change's audit row
-// with audit. It panics on a nil audit: a key change with no audit row would
+// with auditLogger. It panics on a nil one: a key change with no audit row would
 // be invisible on the operator's Audit Log page.
-func NewService(db *postgres.DB, audit AuditWriter) *Service {
-	if audit == nil {
+func NewService(db *postgres.DB, auditLogger AuditTxLogger) *Service {
+	if auditLogger == nil {
 		panic("auth.NewService: audit writer is required")
 	}
-	return &Service{db: db, store: store{db: db}, audit: audit}
+	return &Service{db: db, store: store{db: db}, auditLogger: auditLogger}
 }
 
 // auditKeyChange writes the audit row of a change to key on tx, labelled with
 // the key's id and name. metadata must never hold the key, its hash or its
 // salt.
 func (s *Service) auditKeyChange(ctx context.Context, tx *sql.Tx, action string, key domain.APIKey, metadata map[string]any) error {
-	return s.audit.LogInTxFields(ctx, tx, action, "api_key", key.ID, key.Name, metadata)
+	return s.auditLogger.LogInTxFields(ctx, tx, action, "api_key", key.ID, key.Name, metadata)
 }
 
 // statusAt is the one rule for a key's status at now: revoked once revoked;
@@ -115,11 +115,11 @@ func (s *Service) CreateKeyTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 	if err != nil {
 		return CreateKeyResult{}, err
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return CreateKeyResult{}, err
 	}
-	result, err := s.mintAndInsert(ctx, tx, tenantID, k, live)
+	result, err := s.mintAndInsert(ctx, tx, tenantID, k, livemode)
 	if err != nil {
 		return CreateKeyResult{}, err
 	}

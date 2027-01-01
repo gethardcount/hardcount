@@ -219,7 +219,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.S
 	if err != nil {
 		return nil, 0, err
 	}
-	query := `SELECT ` + qualifiedSubCols("s") + ` FROM subscriptions s` + where +
+	query := `SELECT ` + qualifiedSubCols() + ` FROM subscriptions s` + where +
 		` ORDER BY ` + orderBy +
 		` LIMIT $` + fmt.Sprintf("%d", len(args)+1) + ` OFFSET $` + fmt.Sprintf("%d", len(args)+2)
 	args = append(args, limit, filter.Offset)
@@ -259,7 +259,7 @@ func (s *PostgresStore) ActiveByCustomer(ctx context.Context, tenantID, customer
 // ActiveByCustomerTx is ActiveByCustomer on the caller's transaction.
 func (s *PostgresStore) ActiveByCustomerTx(ctx context.Context, tx *sql.Tx, customerID string) (sub domain.Subscription, found bool, err error) {
 	err = scanSubRow(tx.QueryRowContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
+		SELECT `+qualifiedSubCols()+` FROM subscriptions s
 		WHERE s.customer_id = $1 AND s.status = 'active'
 	`, customerID), &sub)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -377,7 +377,7 @@ func (s *PostgresStore) WithTenantTx(ctx context.Context, tenantID string, fn fu
 //
 // A subscription whose last attempt failed is due like any other.
 func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, exclude []string, limit int) ([]domain.Subscription, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +393,7 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 	// first read, of the subscription itself, because a live transaction sees
 	// only live rows.
 	return queryDue(ctx, tx, dueBy, exclude, limit,
-		"AND s.livemode = $4", live)
+		"AND s.livemode = $4", livemode)
 }
 
 // queryDue is the query of both due scans: the active subscriptions tx can
@@ -422,7 +422,7 @@ func queryDue(ctx context.Context, tx *sql.Tx, dueBy time.Time, exclude []string
 	}
 	due := domain.SubscriptionDueInstantSQL("s")
 	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+` FROM subscriptions s
+		SELECT `+qualifiedSubCols()+` FROM subscriptions s
 		WHERE s.status = 'active'
 		  AND `+due+` <= $1
 		  AND NOT (s.id = ANY(COALESCE($3::text[], '{}')))
@@ -585,10 +585,10 @@ func lockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID s
 // Helpers
 // ---------------------------------------------------------------------------
 
-// qualifiedSubCols prefixes every column in subCols with the given table
-// alias, for a query that names subscriptions by an alias or joins it to a
-// table with overlapping column names.
-func qualifiedSubCols(alias string) string {
+// qualifiedSubCols prefixes every column in subCols with "s.", for a query
+// that reads subscriptions AS s, often joined to a table with the same column
+// names.
+func qualifiedSubCols() string {
 	var b strings.Builder
 	for i, col := range splitTopLevelCommas(subCols) {
 		if i > 0 {
@@ -600,8 +600,7 @@ func qualifiedSubCols(alias string) string {
 			inner := col[len("COALESCE("):closing]
 			parts := strings.SplitN(inner, ",", 2)
 			b.WriteString("COALESCE(")
-			b.WriteString(alias)
-			b.WriteByte('.')
+			b.WriteString("s.")
 			b.WriteString(strings.TrimSpace(parts[0]))
 			if len(parts) == 2 {
 				b.WriteString(",")
@@ -610,8 +609,7 @@ func qualifiedSubCols(alias string) string {
 			b.WriteString(col[closing:])
 			continue
 		}
-		b.WriteString(alias)
-		b.WriteByte('.')
+		b.WriteString("s.")
 		b.WriteString(col)
 	}
 	return b.String()

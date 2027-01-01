@@ -85,7 +85,7 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 	// engine. The row records what the run did, the invoice count, which is
 	// known only after it returns. A successful Log marks the
 	// request as audited for the AuditCoverage detector.
-	if aw := h.engine.auditWriter(); aw != nil {
+	if aw := h.engine.auditLogger; aw != nil {
 		if err := aw.Log(r.Context(), tenantID, domain.AuditActionRun, "billing", "", "", map[string]any{
 			"action":           "cycle_run_triggered",
 			"invoices_created": generated,
@@ -109,7 +109,7 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 	if len(errStrings) > 0 {
 		status = http.StatusPartialContent
 	}
-	respond.JSON(w, r, status, map[string]any{
+	respond.JSON(w, status, map[string]any{
 		"invoices_generated": generated,
 		"errors":             errStrings,
 	})

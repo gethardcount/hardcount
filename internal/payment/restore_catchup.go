@@ -252,11 +252,11 @@ type listed struct {
 	refunds  map[string]*ListedRefund
 }
 
-// errWrongModeKey stops an account whose key lists events of the other
+// wrongModeKeyError stops an account whose key lists events of the other
 // mode: a test key given for live mode, or the reverse.
-type errWrongModeKey struct{ eventID string }
+type wrongModeKeyError struct{ eventID string }
 
-func (e errWrongModeKey) Error() string {
+func (e wrongModeKeyError) Error() string {
 	return fmt.Sprintf("Stripe listed event %s of the other mode: the key is not a key of this mode", e.eventID)
 }
 
@@ -286,7 +286,7 @@ func (c *CatchUp) catchUpAccount(ctx context.Context, acct tenantstripe.Account,
 	l := listed{payments: map[string]*LostPayment{}, refunds: map[string]*ListedRefund{}}
 	for _, ev := range events {
 		err := c.applyEvent(ctx, acct, ev, run.Acknowledged, l, &res)
-		var wrongMode errWrongModeKey
+		var wrongMode wrongModeKeyError
 		if errors.As(err, &wrongMode) {
 			res.KeyRefused = wrongMode.Error()
 			break
@@ -468,7 +468,7 @@ func (c *CatchUp) applyEvent(ctx context.Context, acct tenantstripe.Account, ev 
 		res.Skipped++
 		return nil
 	case errors.Is(err, errEventModeMismatch):
-		return errWrongModeKey{eventID: ev.ID}
+		return wrongModeKeyError{eventID: ev.ID}
 	case err != nil:
 		return fmt.Errorf("event %s: %w", ev.ID, err)
 	}
@@ -614,10 +614,10 @@ func (c *CatchUp) lostPayment(ctx context.Context, tenantID string, event domain
 	}, nil
 }
 
-// paymentOf returns the listed payment pi, or else a listed payment of the
+// paymentOf returns the listed payment paymentIntentID, or else a listed payment of the
 // customer, to hold a card event of a customer the restore lost.
-func (l listed) paymentOf(pi, customerID string) *LostPayment {
-	if p := l.payments[pi]; p != nil {
+func (l listed) paymentOf(paymentIntentID, customerID string) *LostPayment {
+	if p := l.payments[paymentIntentID]; p != nil {
 		return p
 	}
 	var ids []string
@@ -666,16 +666,16 @@ func (c *CatchUp) listedRefund(ctx context.Context, tenantID string, obj eventOb
 		r.Status = obj.Status
 		return r, nil
 	}
-	pi := stripeObjectID(obj.PaymentIntent)
-	if obj.ID == "" || pi == "" {
+	paymentIntentID := stripeObjectID(obj.PaymentIntent)
+	if obj.ID == "" || paymentIntentID == "" {
 		return nil, nil
 	}
-	inv, err := c.stripe.invoices.GetByStripePaymentIntentID(ctx, tenantID, pi)
+	inv, err := c.stripe.invoices.GetByStripePaymentIntentID(ctx, tenantID, paymentIntentID)
 	if errors.Is(err, errs.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find the invoice of %s: %w", pi, err)
+		return nil, fmt.Errorf("find the invoice of %s: %w", paymentIntentID, err)
 	}
 	recorded, err := c.refunds.StripeRefundRecorded(ctx, tenantID, obj.ID)
 	if err != nil {
@@ -695,7 +695,7 @@ func (c *CatchUp) listedRefund(ctx context.Context, tenantID string, obj eventOb
 	}
 	r := &ListedRefund{
 		RefundID:        obj.ID,
-		PaymentIntentID: pi,
+		PaymentIntentID: paymentIntentID,
 		InvoiceID:       inv.ID,
 		CreditNoteID:    obj.Metadata["hardcount_cn_id"],
 		Reason:          reason,

@@ -26,12 +26,11 @@ type ListFilter struct {
 
 const keyCols = `id, key_prefix, key_type, livemode, name, tenant_id, created_at, expires_at, revoked_at, last_used_at`
 
-// scanKey scans keyCols, then extra, and sets Status as of now (statusAt).
-func scanKey(row interface{ Scan(...any) error }, extra ...any) (domain.APIKey, error) {
+// scanKey scans keyCols and sets Status as of now (statusAt).
+func scanKey(row interface{ Scan(...any) error }) (domain.APIKey, error) {
 	var k domain.APIKey
-	dest := append([]any{&k.ID, &k.KeyPrefix, &k.KeyType, &k.Livemode, &k.Name, &k.TenantID,
-		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt}, extra...)
-	if err := row.Scan(dest...); err != nil {
+	if err := row.Scan(&k.ID, &k.KeyPrefix, &k.KeyType, &k.Livemode, &k.Name, &k.TenantID,
+		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt); err != nil {
 		return domain.APIKey{}, err
 	}
 	k.Status = statusAt(k, time.Now().UTC())

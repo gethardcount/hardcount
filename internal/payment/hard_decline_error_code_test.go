@@ -72,8 +72,8 @@ func TestChargeDecline_IncorrectNumberAsErrorCode_IsAHardDecline(t *testing.T) {
 	if len(invoices.failureReports) != 1 {
 		t.Fatalf("failure reports = %d, want 1", len(invoices.failureReports))
 	}
-	if rep := invoices.failureReports[0]; rep.DeclineCode != "incorrect_number" || rep.PaymentMethodID != "pm_on_file" {
-		t.Errorf("report decline %q card %q, want incorrect_number on pm_on_file", rep.DeclineCode, rep.PaymentMethodID)
+	if rep := invoices.failureReports[0]; rep.DeclineCode != "incorrect_number" || rep.StripePaymentMethodID != "pm_on_file" {
+		t.Errorf("report decline %q card %q, want incorrect_number on pm_on_file", rep.DeclineCode, rep.StripePaymentMethodID)
 	}
 	var attempt *domain.InvoiceChargeAttempt
 	for i := range invoices.chargeAttempts {
@@ -157,8 +157,8 @@ func TestWebhookPaymentFailed_IncorrectNumberAsErrorCode(t *testing.T) {
 			if len(invoices.failureReports) != 1 {
 				t.Fatalf("failure reports = %d, want 1", len(invoices.failureReports))
 			}
-			if rep := invoices.failureReports[0]; rep.DeclineCode != tc.wantCode || rep.PaymentMethodID != "pm_badnum" {
-				t.Errorf("report decline %q card %q, want %q on pm_badnum", rep.DeclineCode, rep.PaymentMethodID, tc.wantCode)
+			if rep := invoices.failureReports[0]; rep.DeclineCode != tc.wantCode || rep.StripePaymentMethodID != "pm_badnum" {
+				t.Errorf("report decline %q card %q, want %q on pm_badnum", rep.DeclineCode, rep.StripePaymentMethodID, tc.wantCode)
 			}
 		})
 	}
@@ -180,7 +180,7 @@ func TestPaymentIntentResult_IncorrectNumberAsErrorCode(t *testing.T) {
 }`), &pi); err != nil {
 		t.Fatalf("decode PaymentIntent: %v", err)
 	}
-	if res := paymentIntentResult(&pi); res.DeclineCode != "incorrect_number" || res.PaymentMethodID != "pm_badnum" {
-		t.Errorf("result decline %q card %q, want incorrect_number pm_badnum", res.DeclineCode, res.PaymentMethodID)
+	if res := paymentIntentResult(&pi); res.DeclineCode != "incorrect_number" || res.StripePaymentMethodID != "pm_badnum" {
+		t.Errorf("result decline %q card %q, want incorrect_number pm_badnum", res.DeclineCode, res.StripePaymentMethodID)
 	}
 }

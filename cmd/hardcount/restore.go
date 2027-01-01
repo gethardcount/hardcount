@@ -17,6 +17,7 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/api"
 	"github.com/gethardcount/hardcount/internal/config"
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/payment"
 	"github.com/gethardcount/hardcount/internal/platform/migrate"
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
@@ -536,13 +537,6 @@ func restoreCatchUp(args []string) int {
 	return catchUpDone
 }
 
-func modeName(live bool) string {
-	if live {
-		return "live"
-	}
-	return "test"
-}
-
 func ackState(acknowledged bool) string {
 	if acknowledged {
 		return "acknowledged"
@@ -559,7 +553,7 @@ func printCatchUpReport(w *strings.Builder, r payment.CatchUpReport, acks ackFla
 		fmt.Fprintln(w, "No account has Stripe keys, so there was nothing to read.")
 	}
 	for _, a := range r.Accounts {
-		name := a.Account.TenantID + " " + modeName(a.Account.Livemode)
+		name := a.Account.TenantID + " " + domain.ModeName(a.Account.Livemode)
 		var types []string
 		for typ, n := range a.ByType {
 			types = append(types, fmt.Sprintf("%s %d", typ, n))

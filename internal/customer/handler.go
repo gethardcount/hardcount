@@ -18,15 +18,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
-// AuditWriter writes an audit row after a change committed. *audit.Logger
+// AuditLogger writes an audit row after a change committed. *audit.Logger
 // satisfies it.
-type AuditWriter interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
 type Handler struct {
 	svc         *Service
-	auditLogger AuditWriter
+	auditLogger AuditLogger
 	costSvc     CostDashboardService
 	sentEmails  SentEmailsLister
 	// purchases and purchaseLimit serve the customer's own purchase of
@@ -75,7 +75,7 @@ func NewHandler(svc *Service) *Handler {
 
 // SetAuditLogger sets what records a customer or billing profile update and a
 // new cost link. The row of a new link never holds its token.
-func (h *Handler) SetAuditLogger(l AuditWriter) {
+func (h *Handler) SetAuditLogger(l AuditLogger) {
 	h.auditLogger = l
 }
 
@@ -138,7 +138,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, customer)
+	respond.JSON(w, http.StatusCreated, customer)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +208,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		customers = []domain.Customer{}
 	}
 
-	respond.List(w, r, customers, total)
+	respond.List(w, customers, total)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -226,7 +226,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, customer)
+	respond.JSON(w, http.StatusOK, customer)
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +277,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customer.ID, customer.DisplayName, meta)
 
-	respond.JSON(w, r, http.StatusOK, customer)
+	respond.JSON(w, http.StatusOK, customer)
 }
 
 func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
@@ -317,7 +317,7 @@ func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
 		"country":    profile.Country,
 	})
 
-	respond.JSON(w, r, http.StatusOK, profile)
+	respond.JSON(w, http.StatusOK, profile)
 }
 
 func (h *Handler) getBillingProfile(w http.ResponseWriter, r *http.Request) {
@@ -335,7 +335,7 @@ func (h *Handler) getBillingProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, profile)
+	respond.JSON(w, http.StatusOK, profile)
 }
 
 // rotateCostDashboardToken mints a fresh public cost-dashboard token
@@ -383,7 +383,7 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{
+	respond.JSON(w, http.StatusOK, map[string]string{
 		"token":      token,
 		"public_url": publicURL,
 		"page_url":   pageURL,
@@ -446,7 +446,7 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, view)
 	}
-	respond.List(w, r, respond.Window(out, page), len(out))
+	respond.List(w, respond.Window(out, page), len(out))
 }
 
 // sentEmailLine is a Sent emails row's activity line (ADR-128): the email
@@ -512,7 +512,7 @@ func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "cost_dashboard")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, proj)
+	respond.JSON(w, http.StatusOK, proj)
 }
 
 // costDashboardToken reads the token in the path. A value that cannot be a

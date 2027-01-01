@@ -99,7 +99,7 @@ func TestCheckoutCompleted_RecordsTheCard_RealStore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create customer: %v", err)
 		}
-		fetcher.card = payment.CardDetails{PaymentMethodID: "pm_hosted_4242", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
+		fetcher.card = payment.CardDetails{StripePaymentMethodID: "pm_hosted_4242", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
 		pmStripe.last4, pmStripe.fingerprint = "4242", "fp_4242"
 		webhook(t, c.ID, "cus_stripe_new", "evt_new")
 		if def, n := defaultCard(t, c.ID); def != "pm_hosted_4242" || n != 1 {
@@ -116,7 +116,7 @@ func TestCheckoutCompleted_RecordsTheCard_RealStore(t *testing.T) {
 		if _, err := pmSvc.AttachFromSetupIntent(ctx, tenantID, c.ID, "pm_old_0341", false); err != nil {
 			t.Fatalf("seed old card: %v", err)
 		}
-		fetcher.card = payment.CardDetails{PaymentMethodID: "pm_hosted_4242b", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
+		fetcher.card = payment.CardDetails{StripePaymentMethodID: "pm_hosted_4242b", Brand: "visa", Last4: "4242", ExpMonth: 12, ExpYear: 2034}
 		pmStripe.last4, pmStripe.fingerprint = "4242", "fp_4242b"
 		webhook(t, c.ID, "cus_stripe_old", "evt_old")
 		if def, n := defaultCard(t, c.ID); def != "pm_old_0341" || n != 2 {

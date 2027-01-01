@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -60,7 +59,7 @@ func TestRenderPDF_WholeFileUnchanged(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				inv, items, bt, cns, company := c.build()
 				render := func() []byte {
-					out, err := RenderPDF(context.Background(), inv, items, bt, cns, company)
+					out, err := RenderPDF(inv, items, bt, cns, company)
 					if err != nil {
 						t.Fatalf("render: %v", err)
 					}

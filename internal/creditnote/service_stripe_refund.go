@@ -322,7 +322,7 @@ func (s *Service) decideAndRecord(ctx context.Context, tx *sql.Tx, tenantID stri
 		domain.InvoiceWebhookData(inv, map[string]any{"refund": rec})); err != nil {
 		return domain.StripeRefundRecordResult{}, domain.CreditNote{}, fmt.Errorf("enqueue %s: %w", domain.EventPaymentRefundedInStripe, err)
 	}
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionUpdate,
 		ResourceType:  "invoice",
 		ResourceID:    inv.ID,
@@ -630,7 +630,7 @@ func (s *Service) DismissStripeRefund(ctx context.Context, tenantID, invoiceID, 
 	if row, err = s.store.DismissStripeRefundTx(ctx, tx, row.ID, note, clock.Now(ctx)); err != nil {
 		return domain.InvoiceStripeRefund{}, err
 	}
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:       domain.AuditActionUpdate,
 		ResourceType: "invoice",
 		ResourceID:   invoiceID,

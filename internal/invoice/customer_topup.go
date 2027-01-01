@@ -110,23 +110,20 @@ func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domai
 	if ts.CustomerTopupMinCents == nil {
 		return ts, errs.InvalidState("This account doesn't sell credit from this link.").WithCode(CustomerTopupOffCode)
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return ts, err
 	}
-	key, err := s.stripeChecker.KeyStateFor(ctx, tenantID, live)
+	key, err := s.stripeReadiness.KeyStateFor(ctx, tenantID, livemode)
 	if err != nil {
 		return ts, fmt.Errorf("read the Stripe connection: %w", err)
 	}
-	kind := "test"
-	if live {
-		kind = "live"
-	}
+	mode := domain.ModeName(livemode)
 	switch key {
 	case domain.StripeKeyRefused:
-		return ts, errs.InvalidState(fmt.Sprintf("The seller's Stripe account isn't taking %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
+		return ts, errs.InvalidState(fmt.Sprintf("The seller's Stripe account isn't taking %s payments, so credit can't be bought online.", mode)).WithCode(errs.CodeOnlinePaymentUnavailable)
 	case domain.StripeKeyNone:
-		return ts, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", kind)).WithCode(errs.CodeOnlinePaymentUnavailable)
+		return ts, errs.InvalidState(fmt.Sprintf("The seller hasn't connected Stripe for %s payments, so credit can't be bought online.", mode)).WithCode(errs.CodeOnlinePaymentUnavailable)
 	}
 	if s.hostedPayOff {
 		return ts, errs.InvalidState("The seller's server has no payment page address (HOSTED_INVOICE_BASE_URL), so credit can't be bought online.").WithCode(errs.CodeOnlinePaymentUnavailable)

@@ -79,11 +79,11 @@ func (c *Fake) Advance(d time.Duration) {
 	c.current = c.current.Add(d)
 }
 
-// instantKey is the ctx key for the bound instant; a zero time means none.
-// Its type is unexported, so other packages bind it only through this
-// package.
+// instantKeyType is unexported, so other packages bind an instant only
+// through this package.
 type instantKeyType struct{}
 
+// instantKey is the ctx key for the bound instant; a zero time means none.
 var instantKey = instantKeyType{}
 
 // WithEffectiveNow binds a real instant. Every Clock.Now(ctx) below reads

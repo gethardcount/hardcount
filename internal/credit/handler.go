@@ -64,7 +64,7 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
 
 	recordCreditOperation("grant")
 
-	respond.JSON(w, r, http.StatusCreated, entry)
+	respond.JSON(w, http.StatusCreated, entry)
 }
 
 func (h *Handler) adjust(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +83,7 @@ func (h *Handler) adjust(w http.ResponseWriter, r *http.Request) {
 
 	recordCreditOperation("adjustment")
 
-	respond.JSON(w, r, http.StatusCreated, entry)
+	respond.JSON(w, http.StatusCreated, entry)
 }
 
 func (h *Handler) listBalances(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +103,7 @@ func (h *Handler) listBalances(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "list credit balances", "error", err)
 		return
 	}
-	respond.List(w, r, balances, total)
+	respond.List(w, balances, total)
 }
 
 func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +125,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// One balance per currency the customer holds credit in (ADR-129).
-	respond.JSON(w, r, http.StatusOK, map[string]any{"data": balances})
+	respond.JSON(w, http.StatusOK, map[string]any{"data": balances})
 }
 
 // getLiveBalance answers "how much credit does this customer have left right
@@ -147,7 +147,7 @@ func (h *Handler) getLiveBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, live)
+	respond.JSON(w, http.StatusOK, live)
 }
 
 // listGrants is the commit/promo burndown: per-grant granted/drawn/
@@ -164,7 +164,7 @@ func (h *Handler) listGrants(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "customer")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, resp)
+	respond.JSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) {
@@ -215,5 +215,5 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.List(w, r, entries, total)
+	respond.List(w, entries, total)
 }

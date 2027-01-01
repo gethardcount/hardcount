@@ -54,7 +54,7 @@ func newLoginIT(t *testing.T) loginIT {
 
 // handler is the dashboard auth handler on store, the real sessions and
 // auditor. throttle may be nil.
-func (it loginIT) handler(store Store, auditor AuditTxWriter, throttle *LoginThrottle) http.Handler {
+func (it loginIT) handler(store Store, auditor AuditTxLogger, throttle *LoginThrottle) http.Handler {
 	svc := NewService(store, clock.Real(), it.sessSvc, auditor)
 	h := NewHandler(svc, session.CookieConfig{}, stubEmailSender{}, "", false)
 	if throttle != nil {

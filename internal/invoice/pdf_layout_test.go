@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,7 +33,7 @@ func TestRenderPDF_LongDescriptionWraps(t *testing.T) {
 	items[0].Description = longDesc
 	items[1].Description = "ref " + strings.Repeat("0123456789", 18)
 	// items[2] keeps "Usage line 03", short enough for one line.
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -77,7 +76,7 @@ func TestRenderPDF_PageBreaks_WrappedRows(t *testing.T) {
 	for n := 1; n <= 40; n++ {
 		t.Run(fmt.Sprintf("rows=%d", n), func(t *testing.T) {
 			inv, items := wrappedInvoice(n)
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -115,7 +114,7 @@ func TestRenderPDF_PageBreaks_TallFirstRow(t *testing.T) {
 		t.Run(fmt.Sprintf("words=%d", n), func(t *testing.T) {
 			inv, items := longInvoice(2, domain.InvoiceFinalized)
 			items[0].Description = words(n)
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -141,7 +140,7 @@ func TestRenderPDF_PageBreaks_TallFirstRow(t *testing.T) {
 func TestRenderPDF_DescriptionTallerThanPage(t *testing.T) {
 	inv, items := longInvoice(3, domain.InvoiceFinalized)
 	items[1].Description = words(900)
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -223,7 +222,7 @@ func TestRenderPDF_TotalsDoNotOverlap(t *testing.T) {
 				{Number: "CN-0001", Reason: "Duplicate line", Amount: 1000 * s},
 				{Number: "CN-0002", Reason: "Outage credit", Amount: 2000 * s, CreditAmountCents: 2000 * s},
 			}
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -249,7 +248,7 @@ func TestRenderPDF_MemoAndExemptReasonWrap(t *testing.T) {
 			inv, items := longInvoice(3, domain.InvoiceFinalized)
 			inv.Memo = memo + c.sep + memo
 			inv.TaxExemptReason = reason + c.sep + reason
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -289,7 +288,7 @@ func TestRenderPDF_MemoAndExemptReasonTallerThanPage(t *testing.T) {
 	inv, items := longInvoice(3, domain.InvoiceFinalized)
 	inv.Memo = strings.Join(memo, "\n")
 	inv.TaxExemptReason = strings.Join(reason, "\n")
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

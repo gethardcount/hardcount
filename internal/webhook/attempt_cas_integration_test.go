@@ -124,8 +124,8 @@ func TestScheduleRetryOrFail_StaleAttempterIsDropped(t *testing.T) {
 	store.deliveries = append(store.deliveries, d)
 
 	// Both attempters hold the same pre-attempt snapshot (count 0).
-	svc.scheduleRetryOrFail(ctx, d.TenantID, d, "HTTP 500 (attempter A)")
-	svc.scheduleRetryOrFail(ctx, d.TenantID, d, "HTTP 500 (attempter B)")
+	svc.scheduleRetryOrFail(ctx, d, "HTTP 500 (attempter A)")
+	svc.scheduleRetryOrFail(ctx, d, "HTTP 500 (attempter B)")
 
 	var got domain.WebhookDelivery
 	for _, x := range store.deliveries {

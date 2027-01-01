@@ -26,7 +26,7 @@ func TestCustomerEmail_NoInventedSellerName(t *testing.T) {
 	pdf := []byte("%PDF-1.4 fake\n")
 	for _, c := range []struct {
 		name     string
-		settings SettingsGetter
+		settings SettingsReader
 		wantFrom string
 	}{
 		{"company name unset", fixedSettings{ts: domain.TenantSettings{}}, ""},

@@ -33,7 +33,7 @@ import (
 func BuildPDFContext(
 	ctx context.Context,
 	customers CustomerGetter,
-	settings TenantSettingsReader,
+	settings SettingsReader,
 	creditNotes IssuedCreditNoteLister,
 	tenantID string,
 	inv domain.Invoice,
