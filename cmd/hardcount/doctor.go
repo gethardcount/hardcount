@@ -17,18 +17,14 @@ import (
 // doctorLimit bounds one run of the doctor: its reads of every table.
 const doctorLimit = 5 * time.Minute
 
-// runDoctor sweeps the database for money-invariant violations: states that
-// no legal writer can produce. It only reads. It exits 1 if it finds a
-// violation, and 2 if a check failed to run or there was nothing to read.
+// runDoctor looks in the database for money that does not add up
+// (internal/doctor). It only reads. It exits 1 if it finds something, and 2 if
+// a check failed or there was nothing to read.
 //
-// DATABASE_URL can be any user that can read Hardcount's tables, such as
-// the owner. The doctor turns row-level security off in its own read-only
-// transactions, so it reads every tenant's rows. When tenants exist but it
-// reads no customers and no invoices, it exits 2 instead of reporting a
-// clean result.
-//
-// See internal/doctor for the invariant catalog and the exactness rule, and
-// docs/dev/records/product-stability-plan.md for why the doctor exists.
+// DATABASE_URL can be any user that can read the tables. The doctor turns
+// row-level security off for its own transactions. If there are tenants but it
+// sees no customers and no invoices, it exits 2, because it cannot say that
+// all is well.
 func runDoctor() {
 	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if dsn == "" {

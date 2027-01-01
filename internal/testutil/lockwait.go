@@ -13,24 +13,20 @@ import (
 // goroutine reaches the lock.
 const lockWaitTimeout = 15 * time.Second
 
-// WaitForLockWaiter returns once a backend in the test database is waiting on
-// a lock while it runs a statement whose text contains queryLike (ILIKE, so
-// case does not matter). A race test calls it after starting the goroutine
-// that must queue behind a lock the test holds, and before the test lets that
+// WaitForLockWaiter returns once a connection to the test database waits for a
+// lock in a statement that contains queryLike, in any case. Use it in a test
+// of two writers: start the one that must wait, call this, and then let the
 // lock go.
 //
-// Use it instead of a fixed sleep. On a slow runner, a sleep can end before
-// the goroutine reaches the lock. The two sides then run one after the
-// other, and the test passes without the interleaving it says it proves.
+// Do not sleep instead. On a slow machine the sleep can end too early. The two
+// then run one after the other, and the test passes without testing anything.
 //
-// admin must be able to see other sessions' queries, so pass AdminPool(t).
-// Postgres keeps only the first track_activity_query_size bytes (1 KiB by
-// default) of a statement in pg_stat_activity. For a long statement, match
-// text near its start.
+// admin must see the queries of other sessions, so pass AdminPool(t). Postgres
+// keeps only the start of a long statement (1 KiB by default), so match text
+// near its start.
 //
-// If no such backend appears within 15 seconds, the test fails with "0 of 1
-// backends blocked". That usually means the code under test no longer takes
-// the lock the test is about, or takes a different one first.
+// After 15 seconds the test fails with "0 of 1 backends blocked". Usually the
+// code no longer takes the lock, or it takes another one first.
 func WaitForLockWaiter(t *testing.T, ctx context.Context, admin *sql.DB, queryLike string) {
 	t.Helper()
 	WaitForLockWaiters(t, ctx, admin, queryLike, 1)

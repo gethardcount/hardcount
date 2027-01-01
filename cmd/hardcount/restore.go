@@ -31,24 +31,25 @@ import (
 // catch-up` applies Stripe's events since the backup and then removes it
 // (ADR-135).
 
-// The statements that mark a database as restored. They create the marker
-// table when the backup predates it (migration 00223), write the marker
-// with its anchor, and pause billing, the job that charges cards. It stays
-// paused after the catch-up, until the operator has redone the changes made
-// after the backup, such as an invoice marked paid outside Stripe. They also
-// pause dunning, which retries failed payments, in a backup from before
-// migration 00278: going back to such a release restores its backup with
-// this release's scripts/restore.sh. On a database at this release no lease
-// has that role, and the statement changes nothing. The anchor is read
-// before the pauses, which clear the leases' heartbeats. A database
-// that is already marked keeps its marker and anchor: it may be a backup of
-// a restore that never caught up.
+// The statements that mark a database as restored. They create the marker's
+// table if the backup is older than it (migration 00223), write the marker,
+// and pause billing, which charges cards. Billing stays paused after the
+// catch-up. The operator must first repeat what was done by hand after the
+// backup, such as marking an invoice as paid.
 //
-// `hardcount restore begin` runs them in one transaction, with $1 naming
-// what marked the database. scripts/restore.sh runs the same statements in
-// the restore's own transaction, with 'restore.sh' in place of $1, so a
-// restore that rolls back leaves no marker and no pause.
-// TestRestoreScriptMarksLikeBegin checks that the two texts agree.
+// The marker holds the anchor: the last time the database shows signs of use.
+// It is read before the pause, which clears some of those. A database that is
+// marked already keeps its marker, because it may come from a restore that was
+// never finished.
+//
+// They also pause dunning, a job of releases before migration 00278. Going
+// back to such a release uses this release's scripts/restore.sh. On a newer
+// database this changes nothing.
+//
+// `hardcount restore begin` runs them in one transaction, with $1 naming who
+// set the marker. scripts/restore.sh runs the same in the restore's
+// transaction, so that a failed restore leaves no marker.
+// TestRestoreScriptMarksLikeBegin compares the two.
 const (
 	restoreTableSQL = `CREATE TABLE IF NOT EXISTS public.restore_catchup (
     id boolean PRIMARY KEY DEFAULT true CHECK (id),

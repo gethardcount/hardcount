@@ -416,7 +416,7 @@ type Invoice struct {
 	// changes.
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
 	// CustomerStarted is true for a top-up that the customer started from
-	// their cost link. It never changes. One that is left unpaid is withdrawn
+	// their cost page. It never changes. One that is left unpaid is withdrawn
 	// (CustomerTopupAbandonAfter).
 	CustomerStarted bool `json:"customer_started"`
 }

@@ -28,8 +28,8 @@ type TenantSettings struct {
 	// one as it was. Nil: bought credit never expires.
 	TopupCreditValidDays *int `json:"topup_credit_valid_days,omitempty"`
 	// CustomerTopupMinCents is the smallest purchase of credit a customer can
-	// start from their cost link, in minor units of the customer's currency.
-	// Nil: customers cannot buy from the link.
+	// start from their cost page, in minor units of the customer's currency.
+	// Nil: customers cannot buy from the page.
 	CustomerTopupMinCents *int64  `json:"customer_topup_min_cents,omitempty"`
 	TaxRate               float64 `json:"tax_rate"` // Percent rate (4-decimal precision via NUMERIC(7,4)). 7.25 = 7.25%. ADR-042/043.
 	TaxName               string  `json:"tax_name,omitempty"`
