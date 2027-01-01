@@ -194,7 +194,7 @@ func responseWrites(fd *ast.FuncDecl, chiMW string) []responseWrite {
 				out = append(out, responseWrite{n.Pos(), "http." + sel.Sel.Name, true})
 			case sel.Sel.Name == "WriteHeader" && len(n.Args) == 1 && !isSuccessStatus(n.Args[0]):
 				out = append(out, responseWrite{n.Pos(), "WriteHeader with a status that is not a 1xx-3xx constant", false})
-			case pkg != nil && pkg.Name == "respond" && sel.Sel.Name == "JSON" && len(n.Args) >= 3 && !isSuccessStatus(n.Args[2]):
+			case pkg != nil && pkg.Name == "respond" && sel.Sel.Name == "JSON" && len(n.Args) >= 2 && !isSuccessStatus(n.Args[1]):
 				out = append(out, responseWrite{n.Pos(), "respond.JSON with a status that is not a 1xx-3xx constant (use respond.Error)", false})
 			case pkg != nil && pkg.Name == "json" && sel.Sel.Name == "NewEncoder" && len(n.Args) == 1 && isWriter(n.Args[0]):
 				out = append(out, responseWrite{n.Pos(), "json.NewEncoder on the ResponseWriter", false})
