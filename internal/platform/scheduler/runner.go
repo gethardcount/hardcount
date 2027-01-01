@@ -46,7 +46,7 @@ type WorkFunc func(ctx context.Context)
 // level once per poll, with no rate limiter.
 func Run(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) {
 	if gate == nil {
-		slog.Error("scheduler: no leader gate wired — refusing to run an ungated singleton loop", "role", role)
+		slog.ErrorContext(ctx, "scheduler: no leader gate wired — refusing to run an ungated singleton loop", "role", role)
 		return
 	}
 	poll := interval
@@ -64,13 +64,13 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 	for {
 		select {
 		case <-ctx.Done():
-			slog.Info("scheduler stopped", "worker", role)
+			slog.InfoContext(ctx, "scheduler stopped", "worker", role)
 			return
 		case <-ticker.C:
 			start := time.Now()
 			led, err := leadOneTick(ctx, role, interval, gate, workFn)
 			if err != nil {
-				slog.Error("scheduler: leader gate error", "worker", role, "error", err)
+				slog.ErrorContext(ctx, "scheduler: leader gate error", "worker", role, "error", err)
 				continue
 			}
 			if led {
@@ -95,7 +95,7 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 func leadOneTick(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) (led bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("scheduler panic recovered",
+			slog.ErrorContext(ctx, "scheduler panic recovered",
 				"worker", role,
 				"panic", r,
 				"stack", string(debug.Stack()),

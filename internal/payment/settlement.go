@@ -104,8 +104,8 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 			return s.escalatePaymentAnomaly(ctx, tenantID, fresh, domain.EventPaymentDuplicateCharge, paymentIntentID, capturedCents, nil,
 				"second successful charge on an already-paid invoice")
 		}
-		slog.Info("payment already settled; skipping duplicate success settlement",
-			"invoice_id", inv.ID, "payment_intent_id", paymentIntentID, "source", source)
+		slog.InfoContext(ctx, "payment already settled; skipping duplicate success settlement",
+			"invoice_id", inv.ID, "stripe_payment_intent_id", paymentIntentID, "source", source)
 		return nil
 	}
 
@@ -116,9 +116,9 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 			"captured amount differs from the amount booked at settle")
 	}
 
-	slog.Info("payment succeeded",
+	slog.InfoContext(ctx, "payment succeeded",
 		"invoice_id", inv.ID,
-		"payment_intent_id", paymentIntentID,
+		"stripe_payment_intent_id", paymentIntentID,
 		"source", source,
 	)
 
@@ -137,11 +137,11 @@ func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domai
 	if s.cardFetcher != nil && paymentIntentID != "" {
 		card, cardErr := s.cardFetcher.FetchCardForPaymentIntent(ctx, paymentIntentID)
 		if cardErr != nil {
-			slog.Warn("payment succeeded: card resolve failed (timeline sub-line will be empty)",
-				"invoice_id", inv.ID, "payment_intent_id", paymentIntentID, "error", cardErr)
+			slog.WarnContext(ctx, "payment succeeded: card resolve failed (timeline sub-line will be empty)",
+				"invoice_id", inv.ID, "stripe_payment_intent_id", paymentIntentID, "error", cardErr)
 		} else if card.Brand != "" || card.Last4 != "" {
 			if err := s.invoices.SetPaymentCard(ctx, tenantID, inv.ID, card.Brand, card.Last4); err != nil {
-				slog.Warn("payment succeeded: persist card details failed",
+				slog.WarnContext(ctx, "payment succeeded: persist card details failed",
 					"invoice_id", inv.ID, "error", err)
 			}
 		}
@@ -236,11 +236,11 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 	// re-checks this under its row lock; this early return only saves the
 	// recipient lookup.
 	if inv.Status == domain.InvoicePaid || inv.PaymentStatus == domain.PaymentSucceeded {
-		slog.Info("ignoring out-of-order payment failure for already-settled invoice",
+		slog.InfoContext(ctx, "ignoring out-of-order payment failure for already-settled invoice",
 			"invoice_id", inv.ID,
 			"invoice_status", inv.Status,
 			"payment_status", inv.PaymentStatus,
-			"payment_intent_id", f.PaymentIntentID,
+			"stripe_payment_intent_id", f.PaymentIntentID,
 			"source", source,
 		)
 		return inv, domain.PaymentFailureResult{}, nil
@@ -278,9 +278,9 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 		return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("update payment status: %w", err)
 	}
 	if !res.Recorded {
-		slog.Info("payment failure recorded on its attempt only — it is not the attempt this invoice is waiting on (an older attempt, a hosted-page attempt, or another outcome was recorded first)",
+		slog.InfoContext(ctx, "payment failure recorded on its attempt only — it is not the attempt this invoice is waiting on (an older attempt, a hosted-page attempt, or another outcome was recorded first)",
 			"invoice_id", inv.ID,
-			"payment_intent_id", f.PaymentIntentID,
+			"stripe_payment_intent_id", f.PaymentIntentID,
 			"invoice_payment_intent_id", fresh.StripePaymentIntentID,
 			"invoice_payment_status", fresh.PaymentStatus,
 			"source", source,
@@ -288,15 +288,15 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 		return fresh, res, nil
 	}
 	if res.FirstNotice {
-		slog.Info("payment failed",
+		slog.InfoContext(ctx, "payment failed",
 			"invoice_id", inv.ID,
-			"payment_intent_id", f.PaymentIntentID,
+			"stripe_payment_intent_id", f.PaymentIntentID,
 			"failure_message", f.Message,
 			"source", source,
 		)
 	} else {
-		slog.Info("payment failure already recorded for this payment intent; notification skipped",
-			"invoice_id", inv.ID, "payment_intent_id", f.PaymentIntentID, "source", source)
+		slog.InfoContext(ctx, "payment failure already recorded for this payment intent; notification skipped",
+			"invoice_id", inv.ID, "stripe_payment_intent_id", f.PaymentIntentID, "source", source)
 	}
 	return fresh, res, nil
 }
@@ -356,7 +356,7 @@ func (s *Stripe) escalatePaymentAnomaly(ctx context.Context, tenantID string, in
 	}
 	if !recorded {
 		slog.InfoContext(ctx, "payment anomaly already recorded for this charge; its event is not sent again",
-			"event", eventType, "invoice_id", inv.ID, "incoming_payment_intent_id", incomingPI)
+			"event_type", eventType, "invoice_id", inv.ID, "incoming_payment_intent_id", incomingPI)
 	}
 	return nil
 }
@@ -365,7 +365,7 @@ func (s *Stripe) escalatePaymentAnomaly(ctx context.Context, tenantID string, in
 // detected.
 func logPaymentAnomaly(ctx context.Context, tenantID string, inv domain.Invoice, eventType, incomingPI string, capturedCents int64, msg string) {
 	slog.ErrorContext(ctx, "payment anomaly: "+msg,
-		"event", eventType,
+		"event_type", eventType,
 		"invoice_id", inv.ID,
 		"tenant_id", tenantID,
 		"recorded_payment_intent_id", inv.StripePaymentIntentID,
@@ -413,7 +413,7 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 			// Nothing was sent. Same cause and level as the session leg's
 			// "credentials unreadable" line.
 			slog.WarnContext(ctx, "stop collection: payment intent cancel skipped, Stripe credentials unreadable (it stays open at Stripe)",
-				"invoice_id", inv.ID, "payment_intent_id", inv.StripePaymentIntentID, "error", err)
+				"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID, "error", err)
 			return
 		}
 		// Anything other than unreadable credentials. Stripe refused (a
@@ -422,7 +422,7 @@ func (s *Stripe) StopCollection(ctx context.Context, tenantID string, inv domain
 		// revoked key), or Stripe is not connected. CancelPaymentIntent
 		// keeps only Stripe's message, so the error field says which.
 		slog.InfoContext(ctx, "stop collection: payment intent cancel returned an error (it may stay open at Stripe)",
-			"invoice_id", inv.ID, "payment_intent_id", inv.StripePaymentIntentID, "error", err)
+			"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID, "error", err)
 		return
 	}
 	slog.InfoContext(ctx, "stop collection: payment intent canceled", "invoice_id", inv.ID)
@@ -454,7 +454,7 @@ func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, in
 		sc, err := s.sessionClients.Resolve(ctx, tenantID, c.Livemode)
 		if err != nil {
 			slog.WarnContext(ctx, "settle: best-effort session expire skipped, Stripe credentials unreadable (ExpiresAt backstop applies)",
-				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID, "error", err)
+				"invoice_id", inv.ID, "claim_id", c.ID, "stripe_session_id", c.StripeSessionID, "error", err)
 			continue
 		}
 		if sc == nil {
@@ -465,12 +465,12 @@ func (s *Stripe) ExpireCheckoutSessions(ctx context.Context, tenantID string, in
 			// The usual case when the payment being settled came from this
 			// page: nothing to expire, and its webhook records the session.
 			slog.DebugContext(ctx, "settle: checkout session already completed",
-				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID)
+				"invoice_id", inv.ID, "claim_id", c.ID, "stripe_session_id", c.StripeSessionID)
 			continue
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "settle: best-effort session expire failed (ExpiresAt backstop applies)",
-				"invoice_id", inv.ID, "claim_id", c.ID, "session_id", c.StripeSessionID, "error", err)
+				"invoice_id", inv.ID, "claim_id", c.ID, "stripe_session_id", c.StripeSessionID, "error", err)
 			continue
 		}
 		if err := s.checkoutSessions.MarkExpired(ctx, tenantID, c.ID); err != nil {
@@ -492,7 +492,7 @@ func (s *Stripe) buildReceiptHook(ctx context.Context, tenantID string, inv doma
 	}
 	email, name, cc, err := s.customerEmail.GetCustomerEmail(ctx, tenantID, inv.CustomerID)
 	if err != nil || email == "" {
-		slog.Warn("skip payment receipt email — cannot resolve customer email",
+		slog.WarnContext(ctx, "skip payment receipt email — cannot resolve customer email",
 			"invoice_id", inv.ID, "customer_id", inv.CustomerID, "error", err)
 		return nil
 	}
@@ -524,12 +524,12 @@ func (s *Stripe) buildPaymentFailedHook(ctx context.Context, tenantID string, in
 		return nil
 	}
 	if s.customerEmail == nil {
-		slog.Error("payment failed email — customer email resolver not wired", "invoice_id", inv.ID)
+		slog.ErrorContext(ctx, "payment failed email — customer email resolver not wired", "invoice_id", inv.ID)
 		return nil
 	}
 	email, name, cc, err := s.customerEmail.GetCustomerEmail(ctx, tenantID, inv.CustomerID)
 	if err != nil || email == "" {
-		slog.Warn("skip payment failed email — cannot resolve customer email",
+		slog.WarnContext(ctx, "skip payment failed email — cannot resolve customer email",
 			"invoice_id", inv.ID, "customer_id", inv.CustomerID, "error", err)
 		return nil
 	}

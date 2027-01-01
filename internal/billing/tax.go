@@ -91,7 +91,7 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 		saveCtx, cancel := run.Record(ctx)
 		defer cancel()
 		if err := e.invoices.SetTaxTransaction(saveCtx, tenantID, invoiceID, committed.TransactionID, committed.Lines); err != nil {
-			slog.Warn("tax: commit succeeded but persisting tax_transaction_id failed",
+			slog.WarnContext(ctx, "tax: commit succeeded but persisting tax_transaction_id failed",
 				"error", err, "tenant_id", tenantID, "invoice_id", invoiceID,
 				"tax_transaction_id", committed.TransactionID)
 		}

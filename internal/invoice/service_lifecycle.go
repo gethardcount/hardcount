@@ -112,7 +112,7 @@ func (s *Service) logFinalized(ctx context.Context, tx *sql.Tx, finalized domain
 func (s *Service) afterFinalize(ctx context.Context, tenantID string, finalized domain.Invoice) domain.Invoice {
 	if finalized.TaxCalculationID != "" && finalized.TaxTransactionID == "" {
 		if err := s.taxCommitter.CommitTax(ctx, tenantID, finalized.ID, finalized.TaxCalculationID); err != nil {
-			slog.Warn("invoice: tax commit failed at finalize",
+			slog.WarnContext(ctx, "invoice: tax commit failed at finalize",
 				"error", err, "tenant_id", tenantID, "invoice_id", finalized.ID,
 				"tax_provider", finalized.TaxProvider, "calculation_id", finalized.TaxCalculationID)
 		}

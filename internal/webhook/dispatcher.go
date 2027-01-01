@@ -65,7 +65,7 @@ func (d *Dispatcher) Config() DispatcherConfig { return d.cfg }
 // launched as a goroutine from cmd/hardcount during boot, alongside the existing
 // webhook retry worker.
 func (d *Dispatcher) Start(ctx context.Context) {
-	slog.Info("webhook outbox dispatcher started",
+	slog.InfoContext(ctx, "webhook outbox dispatcher started",
 		"interval", d.cfg.Interval.String(),
 		"batch_size", d.cfg.BatchSize,
 	)
@@ -81,11 +81,11 @@ func (d *Dispatcher) tick(ctx context.Context) {
 
 	n, err := d.outbox.ProcessBatch(batchCtx, d.cfg.BatchSize, d.handle)
 	if err != nil {
-		slog.Error("webhook outbox dispatcher: batch error", "error", err)
+		slog.ErrorContext(ctx, "webhook outbox dispatcher: batch error", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Debug("webhook outbox dispatcher: batch processed", "count", n)
+		slog.DebugContext(ctx, "webhook outbox dispatcher: batch processed", "count", n)
 	}
 }
 

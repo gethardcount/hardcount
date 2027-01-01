@@ -208,7 +208,7 @@ func upReport(ctx context.Context, dsn string, fsys fs.FS) (UpSummary, error) {
 		results = partial.Applied
 	}
 	for _, r := range results {
-		slog.Info("migration applied",
+		slog.InfoContext(ctx, "migration applied",
 			"migration", sourceName(r.Source),
 			"version", r.Source.Version,
 			"duration_ms", r.Duration.Milliseconds(),
@@ -230,10 +230,10 @@ func upReport(ctx context.Context, dsn string, fsys fs.FS) (UpSummary, error) {
 		if err != nil {
 			return UpSummary{}, fmt.Errorf("read the applied version: %w", err)
 		}
-		slog.Info("migrations up to date", "version", version)
+		slog.InfoContext(ctx, "migrations up to date", "version", version)
 		return UpSummary{Version: version}, nil
 	}
-	slog.Info("migrations applied",
+	slog.InfoContext(ctx, "migrations applied",
 		"version", results[len(results)-1].Source.Version,
 		"applied", len(results),
 		"duration_ms", time.Since(start).Milliseconds(),

@@ -129,7 +129,7 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 		// PERMANENTLY LOST — nothing retries it. The tenant goes to the error log,
 		// which is queryable and expires; the metric stays bounded.
 		auditWriteErrors.WithLabelValues(OutcomeRowLost).Inc()
-		slog.Error("audit: failed to begin transaction",
+		slog.ErrorContext(ctx, "audit: failed to begin transaction",
 			"tenant_id", tenantID, "action", action,
 			"resource_type", resourceType, "resource_id", resourceID,
 			"error", err)
@@ -170,7 +170,7 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 		nullIfEmpty(ipAddress), nullIfEmpty(requestID), time.Now().UTC())
 	if err != nil {
 		auditWriteErrors.WithLabelValues(OutcomeRowLost).Inc()
-		slog.Error("audit: failed to insert entry",
+		slog.ErrorContext(ctx, "audit: failed to insert entry",
 			"tenant_id", tenantID, "action", action,
 			"resource_type", resourceType, "resource_id", resourceID,
 			"error", err)
@@ -179,7 +179,7 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 
 	if err := tx.Commit(); err != nil {
 		auditWriteErrors.WithLabelValues(OutcomeRowLost).Inc()
-		slog.Error("audit: failed to commit entry",
+		slog.ErrorContext(ctx, "audit: failed to commit entry",
 			"tenant_id", tenantID, "action", action,
 			"resource_type", resourceType, "resource_id", resourceID,
 			"error", err)

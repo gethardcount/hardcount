@@ -172,7 +172,7 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 func (p *StripeTaxProvider) handleFailure(ctx context.Context, livemode bool, reason string, failErr error) (*Result, error) {
 	slog.WarnContext(ctx, "stripe tax failed, refusing the request",
 		"reason", reason, "error", failErr,
-		"livemode", livemode,
+		"mode", domain.ModeName(livemode),
 	)
 	stripeTaxOutcomes.WithLabelValues("refused", reason).Inc()
 	return nil, failErr

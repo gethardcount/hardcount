@@ -230,7 +230,7 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		// Floor, not the full budget: marks are detached so outcomes
 		// are never lost; see the email outbox's gate rationale.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < outboxMinRowStartBudget {
-			slog.Warn("webhook outbox: batch budget exhausted — leaving remaining rows leased",
+			slog.WarnContext(ctx, "webhook outbox: batch budget exhausted — leaving remaining rows leased",
 				"remaining", len(batch)-attempted)
 			break
 		}
@@ -282,7 +282,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 
 	mtx, err := s.db.BeginTx(markCtx, postgres.TxBypass, "")
 	if err != nil {
-		slog.Error("webhook outbox: begin mark tx", "outbox_id", row.ID, "error", err)
+		slog.ErrorContext(ctx, "webhook outbox: begin mark tx", "outbox_id", row.ID, "error", err)
 		return
 	}
 	defer postgres.Rollback(mtx)
@@ -295,7 +295,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			WHERE id = $1 AND status = 'pending'
 		`, row.ID)
 		if err := mtx.Commit(); err != nil {
-			slog.Error("webhook outbox: commit backstop mark", "outbox_id", row.ID, "error", err)
+			slog.ErrorContext(ctx, "webhook outbox: commit backstop mark", "outbox_id", row.ID, "error", err)
 		}
 		return
 	}
@@ -308,7 +308,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			WHERE id = $1 AND status = 'pending' AND attempts = $3
 		`, row.ID, errMsg, row.Attempts)
 		if err != nil {
-			slog.Error("webhook outbox: DLQ mark failed", "outbox_id", row.ID, "error", err)
+			slog.ErrorContext(ctx, "webhook outbox: DLQ mark failed", "outbox_id", row.ID, "error", err)
 			return
 		}
 		// Counted and logged only when this mark moved the row. Zero rows:
@@ -319,11 +319,11 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			return
 		}
 		if err := mtx.Commit(); err != nil {
-			slog.Error("webhook outbox: commit DLQ mark", "outbox_id", row.ID, "error", err)
+			slog.ErrorContext(ctx, "webhook outbox: commit DLQ mark", "outbox_id", row.ID, "error", err)
 			return
 		}
 		recordOutboxDeadLettered(row.Livemode)
-		slog.Error("webhook outbox: row moved to DLQ after max attempts",
+		slog.ErrorContext(ctx, "webhook outbox: row moved to DLQ after max attempts",
 			"outbox_id", row.ID,
 			"tenant_id", row.TenantID,
 			"event_type", row.EventType,
@@ -340,7 +340,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 		WHERE id = $1 AND status = 'pending' AND attempts = $4
 	`, row.ID, nextAt, errMsg, row.Attempts)
 	if err != nil {
-		slog.Error("webhook outbox: retry mark failed", "outbox_id", row.ID, "error", err)
+		slog.ErrorContext(ctx, "webhook outbox: retry mark failed", "outbox_id", row.ID, "error", err)
 		return
 	}
 	n, err := res.RowsAffected()
@@ -354,7 +354,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 		return
 	}
 	if err := mtx.Commit(); err != nil {
-		slog.Error("webhook outbox: commit retry mark", "outbox_id", row.ID, "error", err)
+		slog.ErrorContext(ctx, "webhook outbox: commit retry mark", "outbox_id", row.ID, "error", err)
 	}
 }
 

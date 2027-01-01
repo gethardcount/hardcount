@@ -180,12 +180,12 @@ func (e *Engine) recordBillFailure(ctx context.Context, seen domain.Subscription
 	switch {
 	case err != nil:
 		out.notRecorded = "write_error"
-		slog.Error("billing failure not recorded",
+		slog.ErrorContext(ctx, "billing failure not recorded",
 			"subscription_id", seen.ID, "tenant_id", seen.TenantID, "error", err, "billing_error", cause)
 	case !recorded:
 		// Another writer finished this work.
 		out.notRecorded = "moved_on"
-		slog.Debug("billing failure not recorded: the subscription moved on",
+		slog.DebugContext(ctx, "billing failure not recorded: the subscription moved on",
 			"subscription_id", seen.ID, "tenant_id", seen.TenantID)
 	default:
 		out.recorded = true
@@ -210,7 +210,7 @@ func (e *Engine) reportBillFailure(ctx context.Context, seen domain.Subscription
 	if out.notRecorded != "" {
 		args = append(args, "not_recorded_reason", out.notRecorded)
 	}
-	slog.Error("bill subscription failed", append(args, logArgs...)...)
+	slog.ErrorContext(ctx, "bill subscription failed", append(args, logArgs...)...)
 }
 
 // attemptSub bills sub's due periods and, when the attempt fails, saves the
@@ -237,7 +237,7 @@ func (e *Engine) attemptSub(ctx context.Context, sub domain.Subscription, grace,
 	progress := billProgress{seen: sub}
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("bill subscription panicked",
+			slog.ErrorContext(ctx, "bill subscription panicked",
 				append([]any{"subscription_id", sub.ID, "tenant_id", sub.TenantID, "panic", fmt.Sprint(r), "stack", string(debug.Stack())}, logArgs...)...)
 			// Report progress.invoiced as the invoice count: n is not
 			// assigned when billSubscription panics, and progress holds the
@@ -274,7 +274,7 @@ func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string
 	sub, err := e.subs.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
 		// No row was read, so there is nothing to record a failure against.
-		slog.Error("bill subscription failed", append([]any{
+		slog.ErrorContext(ctx, "bill subscription failed", append([]any{
 			"subscription_id", subscriptionID, "tenant_id", tenantID, "error", err, "recorded", false,
 		}, logArgs...)...)
 		return 0, fmt.Errorf("read subscription %s: %w", subscriptionID, err)
@@ -285,7 +285,7 @@ func (e *Engine) BillDueNow(ctx context.Context, tenantID, subscriptionID string
 	}
 	fresh, err := e.subs.Get(ctx, tenantID, subscriptionID)
 	if err != nil {
-		slog.Error("bill subscription: re-read after a clean attempt failed", append([]any{
+		slog.ErrorContext(ctx, "bill subscription: re-read after a clean attempt failed", append([]any{
 			"subscription_id", subscriptionID, "tenant_id", tenantID, "error", err,
 		}, logArgs...)...)
 		return n, fmt.Errorf("re-read subscription %s: %w", subscriptionID, err)

@@ -108,10 +108,10 @@ func runReconcilers(ctx context.Context, mode string, rs []Reconciler, batch int
 			defer panics.Guard("step", r.Name(), "mode", mode)
 			n, errs := r.Reconcile(ctx, batch)
 			if n > 0 || len(errs) > 0 {
-				slog.Info("reconciler swept", "reconciler", r.Name(), "mode", mode, "advanced", n, "errors", len(errs))
+				slog.InfoContext(ctx, "reconciler swept", "reconciler", r.Name(), "mode", mode, "advanced", n, "errors", len(errs))
 			}
 			for _, e := range errs {
-				slog.Error("reconciler error", "reconciler", r.Name(), "mode", mode, "error", e)
+				slog.ErrorContext(ctx, "reconciler error", "reconciler", r.Name(), "mode", mode, "error", e)
 			}
 			recordReconcilerSweep(r.Name(), mode, n, len(errs))
 		}()

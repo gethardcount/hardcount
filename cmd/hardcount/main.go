@@ -541,12 +541,12 @@ func checkRLSCapability(ctx context.Context, pool *sql.DB) (role string, canBypa
 func warnIfNoIdleTxTimeout(ctx context.Context, logger *slog.Logger, pool *sql.DB, role string) {
 	var timeout string
 	if err := pool.QueryRowContext(ctx, `SELECT current_setting('idle_in_transaction_session_timeout')`).Scan(&timeout); err != nil {
-		logger.Warn("could not read the app database role's idle_in_transaction_session_timeout, so start-up did not check it — see docs/ops/postgres-requirements.md#timeouts-on-the-limited-user.",
+		logger.WarnContext(ctx, "could not read the app database role's idle_in_transaction_session_timeout, so start-up did not check it — see docs/ops/postgres-requirements.md#timeouts-on-the-limited-user.",
 			"role", role, "error", err)
 		return
 	}
 	if timeout == "0" {
-		logger.Warn("the app database role has no idle-transaction timeout (idle_in_transaction_session_timeout is 0), so a Hardcount process that freezes inside a transaction keeps its locks until its session ends. Set it as the admin role, then restart Hardcount — see docs/ops/postgres-requirements.md#timeouts-on-the-limited-user.",
+		logger.WarnContext(ctx, "the app database role has no idle-transaction timeout (idle_in_transaction_session_timeout is 0), so a Hardcount process that freezes inside a transaction keeps its locks until its session ends. Set it as the admin role, then restart Hardcount — see docs/ops/postgres-requirements.md#timeouts-on-the-limited-user.",
 			"role", role, "statement", "ALTER ROLE "+role+" SET idle_in_transaction_session_timeout = '30s'")
 	}
 }
@@ -568,11 +568,11 @@ func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sq
 
 	appURL, fallbackWarn, err := resolveAppURL(cfg.Env, cfg.DB.URL, cfg.DB.AppURL)
 	if err != nil {
-		slog.Error("refusing to start: "+err.Error(), "env", cfg.Env)
+		slog.ErrorContext(ctx, "refusing to start: "+err.Error(), "env", cfg.Env)
 		os.Exit(1)
 	}
 	if fallbackWarn != "" {
-		slog.Warn(fallbackWarn)
+		slog.WarnContext(ctx, fallbackWarn)
 		return adminPool, noop
 	}
 
@@ -585,24 +585,24 @@ func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sq
 		// quietly. Only the URL derived in local development falls back with
 		// a warning, for when the role has not been created.
 		if cfg.DB.AppURL != "" || cfg.Env != "local" {
-			slog.Error("refusing to start: could not open the app database connection, so RLS would not be enforced and tenants would not be isolated. Check APP_DATABASE_URL and that the role exists with LOGIN — see docs/ops/postgres-requirements.md#the-two-database-users.", "error", err, "env", cfg.Env)
+			slog.ErrorContext(ctx, "refusing to start: could not open the app database connection, so RLS would not be enforced and tenants would not be isolated. Check APP_DATABASE_URL and that the role exists with LOGIN — see docs/ops/postgres-requirements.md#the-two-database-users.", "error", err, "env", cfg.Env)
 			os.Exit(1)
 		}
-		slog.Warn("could not open app database connection, falling back to admin", "error", err)
+		slog.WarnContext(ctx, "could not open app database connection, falling back to admin", "error", err)
 		return adminPool, noop
 	}
 
 	role, canBypass, err := checkRLSCapability(ctx, appPool)
 	if err != nil {
-		slog.Error("refusing to start: could not verify the app role's RLS posture", "error", err, "env", cfg.Env)
+		slog.ErrorContext(ctx, "refusing to start: could not verify the app role's RLS posture", "error", err, "env", cfg.Env)
 		os.Exit(1)
 	}
 	if canBypass {
 		if cfg.Env != "local" {
-			slog.Error("refusing to start: the APP_DATABASE_URL role can BYPASS row-level security (superuser or BYPASSRLS) — tenants would not be isolated. Point APP_DATABASE_URL at a least-privilege role like hardcount_app, not the admin role — see docs/ops/postgres-requirements.md#the-two-database-users.", "role", role, "env", cfg.Env)
+			slog.ErrorContext(ctx, "refusing to start: the APP_DATABASE_URL role can BYPASS row-level security (superuser or BYPASSRLS) — tenants would not be isolated. Point APP_DATABASE_URL at a least-privilege role like hardcount_app, not the admin role — see docs/ops/postgres-requirements.md#the-two-database-users.", "role", role, "env", cfg.Env)
 			os.Exit(1)
 		}
-		slog.Warn("app database role can bypass RLS — acceptable in local dev only", "role", role)
+		slog.WarnContext(ctx, "app database role can bypass RLS — acceptable in local dev only", "role", role)
 	}
 
 	// The role must also be able to read and write the tables the app uses.
@@ -611,16 +611,16 @@ func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sq
 	// refuses to start in every environment, and the log names the missing
 	// grants.
 	if _, missing, err := missingAppGrants(ctx, appPool); err != nil {
-		slog.Error("refusing to start: could not read the app role's table privileges", "role", role, "error", err)
+		slog.ErrorContext(ctx, "refusing to start: could not read the app role's table privileges", "role", role, "error", err)
 		os.Exit(1)
 	} else if len(missing) > 0 {
-		slog.Error("refusing to start: the app database role is missing grants the app needs. Run these as the admin role, then set the default privileges for new tables — see docs/ops/postgres-requirements.md#the-two-database-users.",
+		slog.ErrorContext(ctx, "refusing to start: the app database role is missing grants the app needs. Run these as the admin role, then set the default privileges for new tables — see docs/ops/postgres-requirements.md#the-two-database-users.",
 			"role", role, "grants", strings.Join(missing, "; "))
 		os.Exit(1)
 	}
 
 	warnIfNoIdleTxTimeout(ctx, slog.Default(), appPool, role)
 
-	slog.Info("using app database connection (RLS enforced)", "role", role)
+	slog.InfoContext(ctx, "using app database connection (RLS enforced)", "role", role)
 	return appPool, func() { _ = appPool.Close() }
 }

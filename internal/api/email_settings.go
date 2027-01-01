@@ -110,7 +110,7 @@ func (h *emailSettingsHandler) sendTest(w http.ResponseWriter, r *http.Request) 
 	}
 	to, err := h.userEmail(ctx, userID)
 	if err != nil || strings.TrimSpace(to) == "" {
-		slog.Error("test email: resolve member email", "error", err)
+		slog.ErrorContext(ctx, "test email: resolve member email", "error", err)
 		respond.InternalError(w, r)
 		return
 	}

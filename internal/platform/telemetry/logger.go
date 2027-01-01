@@ -30,19 +30,29 @@ func NewContextHandler(h slog.Handler) *ContextHandler {
 	return &ContextHandler{Handler: h}
 }
 
-// Handle implements slog.Handler. It reads request_id (chi middleware) and
-// tenant_id (auth middleware) from ctx and adds them as attrs on the record
-// before delegating to the wrapped handler.
+// Handle adds request_id (set by the chi middleware) and tenant_id (set by the
+// auth middleware) from ctx to the record, then passes it on. A tenant_id the
+// call gave itself stays, and ctx's is not added: the ctx of a job that
+// covers every tenant has none, so its calls name one.
 func (h *ContextHandler) Handle(ctx context.Context, r slog.Record) error {
 	if ctx != nil {
 		if reqID := chimw.GetReqID(ctx); reqID != "" {
 			r.AddAttrs(slog.String("request_id", reqID))
 		}
-		if tenantID := auth.TenantID(ctx); tenantID != "" {
+		if tenantID := auth.TenantID(ctx); tenantID != "" && !hasAttr(r, "tenant_id") {
 			r.AddAttrs(slog.String("tenant_id", tenantID))
 		}
 	}
 	return h.Handler.Handle(ctx, r)
+}
+
+func hasAttr(r slog.Record, key string) bool {
+	found := false
+	r.Attrs(func(a slog.Attr) bool {
+		found = a.Key == key
+		return !found
+	})
+	return found
 }
 
 // WithAttrs returns a new ContextHandler whose wrapped handler has the given

@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	chimw "github.com/go-chi/chi/v5/middleware"
-
 	"github.com/gethardcount/hardcount/internal/audit"
 	hardcountauth "github.com/gethardcount/hardcount/internal/auth"
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -626,11 +624,10 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		return domain.Invoice{}, s.afterConfirmError(ctx, a, stamped, err)
 	}
 	s.clearRejectedKey(ctx, tenantID, livemode)
-	slog.Info("payment intent confirmed",
+	slog.InfoContext(ctx, "payment intent confirmed",
 		"invoice_id", inv.ID,
-		"payment_intent_id", result.ID,
+		"stripe_payment_intent_id", result.ID,
 		"amount_cents", inv.AmountDueCents,
-		"request_id", chimw.GetReqID(ctx),
 	)
 	recordPaymentCharge("succeeded")
 	if result.Status != "succeeded" {
@@ -785,7 +782,7 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 	if pe != nil {
 		unknown.Message = pe.Message
 	}
-	slog.Warn("payment intent outcome unknown — the unknown sweep reads it once the charge hold ends",
+	slog.WarnContext(ctx, "payment intent outcome unknown — the unknown sweep reads it once the charge hold ends",
 		"invoice_id", stamped.ID, "stripe_payment_intent_id", paymentIntentID, "idempotency_key", a.sentKey(), "error", unknown.Message)
 	// The timeline's note of what Stripe said, best-effort and detached from
 	// a caller whose deadline passed; the invoice itself needs no write.
@@ -828,7 +825,7 @@ func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID stri
 func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemode bool, invoiceID string, ke *StripeKeyError) {
 	recordStripeKeyUnusable(ke.Reason)
 	slog.ErrorContext(ctx, "charge not sent: Stripe refused this tenant's API key, or none is connected for this mode. Charges for this tenant and mode are paused (not failed) until the key is fixed under Settings → Payments",
-		"tenant_id", tenantID, "livemode", livemode, "invoice_id", invoiceID,
+		"tenant_id", tenantID, "mode", domain.ModeName(livemode), "invoice_id", invoiceID,
 		"reason", ke.Reason, "stripe_message", ke.Message)
 	if ke.Reason != StripeKeyRejected || s.keyHealth == nil {
 		return
@@ -841,7 +838,7 @@ func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemod
 	}
 	if err := s.keyHealth.MarkKeyRejected(markCtx, tenantID, livemode, msg); err != nil {
 		slog.WarnContext(ctx, "could not show the refused Stripe key in Settings; the next charge tries again",
-			"tenant_id", tenantID, "livemode", livemode, "error", err)
+			"tenant_id", tenantID, "mode", domain.ModeName(livemode), "error", err)
 	}
 }
 
@@ -861,7 +858,7 @@ func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode
 	defer cancel()
 	if err := s.keyHealth.ClearKeyRejected(clearCtx, tenantID, livemode); err != nil {
 		slog.WarnContext(ctx, "could not clear the refused Stripe key notice in Settings; the next charge that goes through tries again",
-			"tenant_id", tenantID, "livemode", livemode, "error", err)
+			"tenant_id", tenantID, "mode", domain.ModeName(livemode), "error", err)
 	}
 }
 
@@ -872,7 +869,7 @@ func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode
 func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemptPI, sentKey string) {
 	if attemptPI != "" && current.StripePaymentIntentID == attemptPI {
 		slog.InfoContext(ctx, "charge outcome already recorded by its webhook; stamp skipped",
-			"invoice_id", current.ID, "payment_intent_id", attemptPI,
+			"invoice_id", current.ID, "stripe_payment_intent_id", attemptPI,
 			"recorded_payment_status", current.PaymentStatus)
 		return
 	}
@@ -913,7 +910,7 @@ func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, a chargeAttempt,
 	switch {
 	case err != nil:
 		// Nothing was charged, but the failure is not on the invoice.
-		slog.Error("CRITICAL: could not persist a failed charge on the invoice",
+		slog.ErrorContext(ctx, "CRITICAL: could not persist a failed charge on the invoice",
 			"invoice_id", inv.ID, "idempotency_key", a.sentKey(), "error", err)
 	case !applied:
 		logRefusedChargeOutcome(ctx, fresh, "", a.sentKey())
@@ -943,7 +940,7 @@ func (s *Stripe) settleOwnDecline(ctx context.Context, a chargeAttempt, inv doma
 	})
 	switch {
 	case err != nil:
-		slog.Error("could not record a declined charge — its webhook or the unknown sweep records it",
+		slog.ErrorContext(ctx, "could not record a declined charge — its webhook or the unknown sweep records it",
 			"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID, "error", err)
 	case !res.Recorded:
 		logRefusedChargeOutcome(ctx, current, inv.StripePaymentIntentID, a.sentKey())
@@ -1013,8 +1010,8 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeA
 		OccurredAt:            time.Now().UTC(),
 	}
 	if err := invoices.RecordChargeAttempt(ctx, a.tenantID, row); err != nil {
-		slog.Warn("record charge attempt failed — the invoice timeline will not show this outcome",
-			"invoice_id", a.inv.ID, "payment_intent_id", paymentIntentID, "error", err)
+		slog.WarnContext(ctx, "record charge attempt failed — the invoice timeline will not show this outcome",
+			"invoice_id", a.inv.ID, "stripe_payment_intent_id", paymentIntentID, "error", err)
 	}
 }
 
@@ -1054,7 +1051,7 @@ func (s *Stripe) HandleWebhook(ctx context.Context, tenantID string, event domai
 		return fmt.Errorf("webhook dedup pre-check: %w", err)
 	}
 	if seen {
-		slog.Info("duplicate webhook event, skipping", "stripe_event_id", event.StripeEventID)
+		slog.InfoContext(ctx, "duplicate webhook event, skipping", "stripe_event_id", event.StripeEventID)
 		return nil
 	}
 
@@ -1066,7 +1063,7 @@ func (s *Stripe) HandleWebhook(ctx context.Context, tenantID string, event domai
 		}
 		// Permanent: record the audit row (and claim the dedup slot) so the
 		// event shows up in history with its outcome, then ack.
-		slog.Warn("webhook permanently unprocessable — acking without retry",
+		slog.WarnContext(ctx, "webhook permanently unprocessable — acking without retry",
 			"stripe_event_id", event.StripeEventID,
 			"event_type", event.EventType,
 			"error", procErr)
@@ -1098,7 +1095,7 @@ func (s *Stripe) processEvent(ctx context.Context, tenantID string, event domain
 		// We don't persist anything for setup_failed — Stripe Elements
 		// already surfaced the error to the customer browser. Just log
 		// so operators can tell this happened from event history.
-		slog.Info("setup_intent.setup_failed",
+		slog.InfoContext(ctx, "setup_intent.setup_failed",
 			"stripe_event_id", event.StripeEventID,
 			"failure_message", event.FailureMessage)
 		return nil
@@ -1112,7 +1109,7 @@ func (s *Stripe) processEvent(ctx context.Context, tenantID string, event domain
 		// created.
 		return s.handleDispute(ctx, tenantID, event)
 	default:
-		slog.Debug("unhandled webhook event type", "type", event.EventType)
+		slog.DebugContext(ctx, "unhandled webhook event type", "event_type", event.EventType)
 		return nil
 	}
 }
@@ -1148,7 +1145,7 @@ func recordAbsent(err error) bool {
 // of the event don't need to know about setup-intent-specific fields.
 func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.pmAttacher == nil {
-		slog.Debug("setup_intent.succeeded: no PaymentMethodAttacher wired, skipping")
+		slog.DebugContext(ctx, "setup_intent.succeeded: no PaymentMethodAttacher wired, skipping")
 		return nil
 	}
 
@@ -1196,7 +1193,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 
 	if stripePaymentMethodID == "" {
 		// No payment method on the SetupIntent — nothing to attach. Ack.
-		slog.Warn("setup_intent.succeeded with no payment_method — skipping",
+		slog.WarnContext(ctx, "setup_intent.succeeded with no payment_method — skipping",
 			"stripe_event_id", event.StripeEventID)
 		return nil
 	}
@@ -1221,7 +1218,7 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		// Nothing was written, and a redelivery would be refused the same
 		// way, so the event is acknowledged.
 		slog.WarnContext(ctx, "setup_intent.succeeded: the card is saved under another customer, not attached — acking event",
-			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", stripePaymentMethodID, "error", err)
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_payment_method_id", stripePaymentMethodID, "error", err)
 		return nil
 	}
 	if err != nil {
@@ -1232,14 +1229,14 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 		// The operator removed this card before the event arrived. It stays
 		// removed, so nothing was attached and no event names it.
 		slog.InfoContext(ctx, "setup_intent.succeeded for a removed card: left removed, no payment_method.attached",
-			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_pm_id", stripePaymentMethodID)
+			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_payment_method_id", stripePaymentMethodID)
 		return nil
 	}
 
-	slog.Info("payment method attached via setup_intent",
+	slog.InfoContext(ctx, "payment method attached via setup_intent",
 		"stripe_event_id", event.StripeEventID,
 		"customer_id", customerID,
-		"stripe_pm_id", stripePaymentMethodID,
+		"stripe_payment_method_id", stripePaymentMethodID,
 	)
 	return nil
 }
@@ -1359,7 +1356,7 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 		// acknowledged, whatever its age.
 		if ownCN == "" {
 			slog.InfoContext(ctx, "refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
-				"refund_id", rf.ID, "stripe_status", rf.Status, "type", event.EventType)
+				"stripe_refund_id", rf.ID, "stripe_status", rf.Status, "event_type", event.EventType)
 			return nil
 		}
 		// Hardcount's own refund, whose id the note has not saved yet. A young
@@ -1370,14 +1367,14 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 			return fmt.Errorf("refund %s: no matching credit note yet (recent — retry)", rf.ID)
 		}
 		slog.WarnContext(ctx, "refund webhook for a Hardcount refund whose credit note never saved its id — acknowledged; Retry refund on the credit note adopts it",
-			"refund_id", rf.ID, "credit_note_id", ownCN, "stripe_status", rf.Status, "type", event.EventType)
+			"stripe_refund_id", rf.ID, "credit_note_id", ownCN, "stripe_status", rf.Status, "event_type", event.EventType)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%s: apply refund status: %w", event.EventType, err)
 	}
 	slog.InfoContext(ctx, "refund status reconciled from webhook",
-		"refund_id", rf.ID, "stripe_status", rf.Status, "hardcount_status", status, "type", event.EventType)
+		"stripe_refund_id", rf.ID, "stripe_status", rf.Status, "hardcount_status", status, "event_type", event.EventType)
 	return nil
 }
 
@@ -1773,12 +1770,12 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 	// session's URL (fail-safe but dead) until the TTL. Best-effort.
 	if sessionID != "" && s.checkoutSessions != nil {
 		if err := s.checkoutSessions.MarkCompleted(ctx, sessionID); err != nil {
-			slog.WarnContext(ctx, "checkout claim truth-sync failed", "session_id", sessionID, "error", err)
+			slog.WarnContext(ctx, "checkout claim truth-sync failed", "stripe_session_id", sessionID, "error", err)
 		}
 	}
 
 	if customerID == "" {
-		slog.Debug("checkout.session.completed missing hardcount_customer_id, skipping")
+		slog.DebugContext(ctx, "checkout.session.completed missing hardcount_customer_id, skipping")
 		return nil
 	}
 	ctx = s.bindEvent(ctx)
@@ -1810,7 +1807,7 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 // card, so a card both report sends one event, the default or not.
 func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, stripeCustomerID, purpose string) error {
 	if s.paymentSetups == nil {
-		slog.Warn("payment setup store not configured, cannot update payment status")
+		slog.WarnContext(ctx, "payment setup store not configured, cannot update payment status")
 		return nil
 	}
 
@@ -1819,7 +1816,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	// payment method with no card behind it. FetchCardDetails reads that
 	// card; ErrNoSavedCard leaves the setup row as it was.
 	if s.cardFetcher == nil || stripeCustomerID == "" {
-		slog.Info("checkout.session.completed: no cardFetcher or stripe customer — skipping setup update",
+		slog.InfoContext(ctx, "checkout.session.completed: no cardFetcher or stripe customer — skipping setup update",
 			"customer_id", customerID)
 		return nil
 	}
@@ -1837,7 +1834,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		// not to save. The PI on this checkout session still
 		// succeeded (payment_intent.succeeded handles invoice
 		// state); we just don't update the customer's PM record.
-		slog.Info("checkout.session.completed: no saved PM (one-off payment) — leaving customer setup unchanged",
+		slog.InfoContext(ctx, "checkout.session.completed: no saved PM (one-off payment) — leaving customer setup unchanged",
 			"customer_id", customerID,
 			"stripe_customer_id", stripeCustomerID,
 			"reason", err.Error())
@@ -1947,7 +1944,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		return fmt.Errorf("update payment setup: %w", err)
 	}
 
-	slog.Info("payment method setup completed",
+	slog.InfoContext(ctx, "payment method setup completed",
 		"customer_id", customerID,
 		"stripe_customer_id", stripeCustomerID,
 		"card_brand", setup.CardBrand,
@@ -1959,7 +1956,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	// queued no payment_method.updated, so say so, loudly.
 	if cardRemoved {
 		slog.InfoContext(ctx, "payment_method.updated not sent: the checkout's card was removed and stays removed",
-			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "stripe_pm_id", card.StripePaymentMethodID)
+			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "stripe_payment_method_id", card.StripePaymentMethodID)
 		return nil
 	}
 	if recorded == nil {
