@@ -135,8 +135,9 @@ type CreditNote struct {
 	RefundUnknownKey string `json:"-"`
 	// RefundAttemptSeq is part of Retry refund's idempotency key
 	// (hardcount_cn_<id>_r<seq>). It moves when Stripe's answer to a request
-	// is saved, and when the refund is marked as returned another way. A write
-	// that read an older value is skipped. It is never sent to API callers.
+	// is saved, and when the operator marks the refund as paid back another
+	// way than by card. A write that read an older value is skipped. It is
+	// never sent to API callers.
 	RefundAttemptSeq int64 `json:"-"`
 	// BillToSnapshot and SupplierSnapshot are the buyer and the seller as they
 	// were when the note was issued (ADR-109). They are nil on a note voided

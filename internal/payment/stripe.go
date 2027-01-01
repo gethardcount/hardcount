@@ -892,7 +892,8 @@ func retryWrite(ctx context.Context, write func(try int) error) error {
 	return fmt.Errorf("failed after %d tries: %w", len(delays), err)
 }
 
-// recordChargeAttempt saves an attempt's outcome (ADR-102), dated when the
+// recordChargeAttempt saves an attempt's outcome (ADR-102). OccurredAt is when
+// the row is written; the store also saves ctx's time, which is when the
 // attempt began. paymentIntentID is "" when Stripe refused the create. Do not
 // use a.inv's: that may be an earlier attempt's. An error is only logged: the
 // timeline then lacks this outcome, and no money is affected.

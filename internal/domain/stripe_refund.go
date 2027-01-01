@@ -138,7 +138,8 @@ const (
 // Hardcount first sees it, to be recorded as a credit note (ADR-134). An older
 // one is flagged, because the operator may have recorded it by hand already,
 // and a second note would count it twice. That can happen after an upgrade, or
-// when its first events were lost. Both times are Stripe's.
+// when its first events were lost. The age is from the refund's creation to
+// its first event's, both by Stripe's clock.
 const stripeRefundLateAfter = 24 * time.Hour
 
 // InvoiceStripeRefund is a refund that someone made in Stripe of one of the

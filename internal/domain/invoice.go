@@ -182,8 +182,8 @@ func (i Invoice) HasPaymentToReturn() bool {
 // Stripe refuses to refund it. When the amount is 0, which means not known,
 // any refund counts as all of it.
 //
-// The invoice's notice, the list's payment_to_refund filter and Home all use
-// this.
+// The invoice's notice, the list's payment_to_refund filter and the
+// dashboard's Home page all use this.
 func PaymentToRefundSQL(alias string) string {
 	return "(" + alias + ".payment_anomaly_kind IN ('" + EventPaymentDuplicateCharge + "', '" + EventPaymentReceivedOnVoidedInvoice + "')" + `
 		AND COALESCE((SELECT sum(r.amount_cents) FROM invoice_stripe_refunds r
@@ -379,8 +379,9 @@ type Invoice struct {
 	AutoChargePending bool   `json:"auto_charge_pending,omitempty"`
 	// InvoiceEmailedAt is when the billing run emailed the invoice because no
 	// card could pay it. It is set once the email is queued, so the next run
-	// sends no other. An operator's "Email invoice" does not set it. Finalize
-	// returns it, so "Save & send" does not send the same email again.
+	// sends no other. An operator's "Email invoice" does not set it. The
+	// answer to a finalize request has it, so the dashboard's "Save & send"
+	// knows not to send the same email again.
 	InvoiceEmailedAt *time.Time `json:"invoice_emailed_at,omitempty"`
 	// ChargeAttemptSeq is the charge counter, which is part of the Stripe
 	// idempotency key (payment.ChargeIdempotencyKey). charge_hold.go says what

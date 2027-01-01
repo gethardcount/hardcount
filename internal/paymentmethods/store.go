@@ -164,9 +164,9 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, paymentMethodID strin
 //
 // Default. Only a card that can be charged is made the default. makeDefault
 // does so even when the card was saved before. Without it, a working default
-// stays, and the new card is added beside it. One the bank refused for good
-// (domain.IsHardDecline) is replaced, or the card the customer saved to fix
-// that would never be charged (ADR-126).
+// stays, and the new card is added beside it. A default the bank refused for
+// good (domain.IsHardDecline) does not stay: the new card takes its place.
+// Otherwise the customer's new card would never be charged (ADR-126).
 //
 // Removed. A late webhook can name a card the operator has removed since.
 // Stripe never lets that card be used again, so the row stays as it is.

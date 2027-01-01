@@ -171,14 +171,14 @@ func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain
 	return domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), nil
 }
 
-// ReadRefund reads what an operator's link of a refund made in Stripe to a
-// credit note needs (ADR-134): its payment, amount, currency and status, and
-// whether Hardcount made it.
+// ReadRefund reads a refund at Stripe: its payment, amount, currency and
+// status, and whether Hardcount made it. An operator can record a refund made
+// in Stripe as a credit note, and this checks the refund first (ADR-134).
 //
-// It refuses a status it does not know, because the link would save it. With
-// no Stripe keys for the mode it returns errs.StripeNotConnected(), a 409 that
-// says what to do. ErrStripeNotConfigured would be a 502 that says to retry,
-// which cannot help.
+// It refuses a status it does not know, because the credit note would save it.
+// With no Stripe keys for the mode it returns errs.StripeNotConnected(), a 409
+// that says what to do. ErrStripeNotConfigured would be a 502 that says to
+// retry, which cannot help.
 func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {

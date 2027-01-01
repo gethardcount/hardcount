@@ -204,7 +204,8 @@ var (
 //   - errEventOtherTenant: hardcount_tenant_id names another tenant, which is
 //     returned as metaTenant. The Stripe account sends to the wrong endpoint;
 //   - errEventNotHardcount: no hardcount_tenant_id, on a type that needs one
-//     (endpointAuthoritativeEvent). It is the tenant's own.
+//     (endpointAuthoritativeEvent). The event is about something the tenant
+//     made in Stripe themselves, and callers skip it.
 //
 // StripeEventID is set even with an error, for the log.
 func parseStripeEvent(body []byte, tenantID string, livemode bool) (event domain.StripeWebhookEvent, metaTenant string, err error) {

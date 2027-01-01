@@ -42,7 +42,8 @@ type UsageEvent struct {
 	// BillingStatus is why no invoice will bill this event, as found when it
 	// arrived: after_close, no_price, not_on_plan or outside_subscription
 	// (usage/open_period.go). It is saved with the event, so the same event
-	// sent again gets the same answer. Empty promises nothing.
+	// sent again gets the same answer. Empty means no such reason was found
+	// then, not that the event will be billed.
 	BillingStatus string `json:"billing_status,omitempty"`
 	// PlanID is set only on a no_price or not_on_plan row: the plan whose
 	// time holds the row, the one a price would have to be added to. Home's
