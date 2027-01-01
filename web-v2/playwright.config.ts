@@ -7,8 +7,8 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  // One retry in CI, so a test that passes on retry is reported as flaky
-  // instead of hiding. None locally: a flaky test should be seen and fixed.
+  // Try once more in CI, and report a test that then passes as flaky. Locally a
+  // flaky test fails, so that it is seen.
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {

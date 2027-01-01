@@ -36,9 +36,9 @@ class ErrorBoundary extends Component<
 }
 
 function ErrorFallback({ message }: { message?: string }) {
-  // The raw error ("Cannot read properties of undefined") means nothing
-  // to an operator, so it sits in Details for support. A failed page
-  // download after an upgrade lands here too, and a reload fixes it.
+  // The raw error means nothing to an operator, so it goes into Details, for
+  // support. After an upgrade an old page can fail to load its code. That ends
+  // here too, and a reload fixes it.
   const raw = message
   return (
     <div className="min-h-screen flex items-center justify-center p-8 bg-background">
@@ -72,8 +72,8 @@ function ErrorFallback({ message }: { message?: string }) {
   )
 }
 
-// The router catches a page's render error before ErrorBoundary can, so
-// its error element shows the same screen.
+// The router catches an error before ErrorBoundary does, so show the same
+// screen here.
 function RouteError() {
   const error = useRouteError()
   return <ErrorFallback message={error instanceof Error ? error.message : undefined} />
@@ -97,18 +97,15 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
     )
   }
   if (!user) {
-    // Remember where they were going so login can return them there (a
-    // shared invoice link should open the invoice, not the home page).
+    // Save the address, so that the sign-in goes back to it.
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   }
   return <>{children}</>
 }
 
-// Mirror of ProtectedRoute for pages that only make sense when logged out
-// (login, forgot-password). A signed-in user landing on /login is sent to the
-// dashboard instead of being shown a sign-in form for an account they're
-// already in. The reset-password page does not use it: its link may be for a
-// different account than the one signed in.
+// The reverse of ProtectedRoute, for the sign-in and forgot-password pages. A
+// user who is signed in goes to the dashboard. The reset-password page does not
+// use it, because its link can be for another account.
 function PublicOnlyRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const location = useLocation()
@@ -125,9 +122,8 @@ function PublicOnlyRoute({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-// Lazy load pages. Layout too: the public pages (sign-in, the hosted invoice)
-// don't use it, and it would add about 55 kB gzipped to the code every page
-// loads first.
+// Load each page's code only when it is opened. Layout too: the public pages do
+// not need it, and it is about 55 kB.
 const Layout = lazy(() => import('@/components/Layout').then(m => ({ default: m.Layout })))
 const LoginPage = lazy(() => import('@/pages/Login'))
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPassword'))
@@ -154,9 +150,9 @@ const PlanDetailPage = lazy(() => import('@/pages/PlanDetail'))
 const MeterDetailPage = lazy(() => import('@/pages/MeterDetail'))
 const NotFoundPage = lazy(() => import('@/pages/NotFound'))
 
-// Every page renders inside RouteShell: one Suspense for the lazy public
-// pages and for Layout. A signed-in page loads inside Layout's own Suspense,
-// so the sidebar stays on screen while the page's code downloads.
+// Every page is inside RouteShell, which shows a spinner while a public page or
+// Layout loads. Layout has a spinner of its own for its pages, so that the
+// sidebar stays.
 function RouteShell() {
   return (
     <Suspense
@@ -171,16 +167,15 @@ function RouteShell() {
   )
 }
 
-// A data router, so a page can ask before the operator leaves it with
-// unsaved changes (useBlocker; components/UnsavedChangesGuard).
+// Use a data router, because only that lets a page ask before the operator
+// leaves it with unsaved changes (useBlocker, UnsavedChangesGuard).
 const router = createBrowserRouter(createRoutesFromElements(
   <Route element={<RouteShell />} errorElement={<RouteError />}>
     <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />
     <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage /></PublicOnlyRoute>} />
     <Route path="/reset-password" element={<ResetPasswordPage />} />
-    {/* Every signed-in page. ProtectedRoute sends a signed-out visitor to
-        sign in first, and Layout draws the sidebar around the page. Both
-        stay mounted while the operator moves between these pages. */}
+    {/* Every page that needs a sign-in. ProtectedRoute asks for it, and Layout
+        draws the sidebar. Both stay while the operator goes from page to page. */}
     <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
       <Route path="/" element={<DashboardPage />} />
       <Route path="/customers" element={<CustomersPage />} />
@@ -199,19 +194,14 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="/invoices/:id" element={<InvoiceDetailPage />} />
       <Route path="/plans/:id" element={<PlanDetailPage />} />
       <Route path="/meters/:id" element={<MeterDetailPage />} />
-      {/* Any other address: a mistyped or old link. Signed-out
-          visitors sign in first, then see this page. */}
+      {/* Any other address, such as an old link. It needs a sign-in too. */}
       <Route path="*" element={<NotFoundPage />} />
     </Route>
-    {/* Stripe Checkout setup-session return URL.
-        Public, unauthenticated — customers arrive here via
-        the email link → Stripe Checkout → here, with no
-        sign-in. Renders success/cancel copy based on
-        ?status=success|cancel query. */}
+    {/* Where Stripe sends a customer after they added a card, or canceled that.
+        It needs no sign-in, and ?status= says which. */}
     <Route path="/payment-method-added" element={<PaymentMethodAddedPage />} />
     <Route path="/invoice/:token" element={<HostedInvoicePage />} />
-    {/* The customer's credit page, at their cost link. Public: the token
-        is the credential. */}
+    {/* The customer's credit page. The token in the address is all it needs. */}
     <Route path="/credit/:token" element={<HostedCreditPage />} />
   </Route>,
 ))
@@ -224,19 +214,13 @@ const App = () => (
         <RouterProvider router={router} />
       </TooltipProvider>
       </ModeAwareQueryProvider>
-      {/* Outside ModeAwareQueryProvider on purpose. That provider is
-          keyed on livemode to force a remount when the mode flips; a
-          Toaster inside it is unmounted in the same commit that the
-          mode-toggle handler fires its "Switched to live mode" toast,
-          so the toast never renders. A remounted Toaster starts empty
-          because its list is local component state seeded to [] and
-          filled only by the subscription it registers on mount — it
-          never reads sonner's module-level store back, so toasts
-          published to the outgoing instance are simply lost.
-          The bottom offset clears what is pinned to the bottom edge: the
-          Settings Discard/Save bar (about 57px tall) and the onboarding
-          pill (bottom 20px, about 34px tall), so a toast never covers the
-          button the operator needs next. */}
+      {/* Outside ModeAwareQueryProvider, which builds its content anew when the
+          mode changes. Inside it, the Toaster would be replaced at the moment
+          when "Switched to live mode" should show, and a new one does not know
+          the old toasts.
+
+          The offset keeps a toast above the Save bar of Settings, about 57px
+          high. */}
       <Toaster
         position="bottom-right"
         richColors
@@ -248,10 +232,9 @@ const App = () => (
   </ErrorBoundary>
 )
 
-// A focused number box steps its value on the mouse wheel, so scrolling a
-// dialog past a typed quantity changed it, and the form saved the new one.
-// Blurring the box first lets the page scroll and leaves the value as typed.
-// Amount boxes are text boxes; this covers the whole-number boxes.
+// The mouse wheel changes the number in a box that has the focus. So scrolling
+// a dialog could change a quantity without anyone noticing. Take the focus away
+// first, and the page scrolls instead.
 document.addEventListener('wheel', (e) => {
   const t = e.target
   if (t instanceof HTMLInputElement && t.type === 'number' && t === document.activeElement) t.blur()

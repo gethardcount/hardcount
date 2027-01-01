@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import { api, type Customer, type CustomerUsage } from '@/lib/api'
 import { lastInvoicedPeriod } from '@/lib/usageWindow'
 
-// Shared queries for the customer page's Activity and Margin cards (ADR-121).
+// Queries that the Activity and Margin cards share (ADR-121).
 
-// fetchCustomerUsageOrNull reads GET /v1/customers/{id}/usage. 422
-// customer_has_no_plan is the documented "no current cycle" state and
-// 404 a missing customer; both come back as null so a card renders its empty
-// state instead of an error. Network and auth errors still throw.
+// fetchCustomerUsageOrNull reads GET /v1/customers/{id}/usage. It returns null
+// for a customer without a plan (422 customer_has_no_plan) and for one that
+// does not exist (404), so that the card is empty and shows no error. Other
+// errors are thrown.
 export async function fetchCustomerUsageOrNull(
   customerId: string,
   params?: { from?: string; to?: string },
@@ -25,11 +25,9 @@ export async function fetchCustomerUsageOrNull(
   }
 }
 
-// useCurrentCycleUsage is the customer's current-cycle usage: the server's
-// default window, the cycle of the subscription whose cycle started last.
-// Activity's Cycle tab and Margin's "Current period" call it, and both share
-// one request. The request sends no time: the server picks the cycle from
-// its own now.
+// useCurrentCycleUsage returns the usage of the customer's current billing
+// period. The server chooses the period, so the request has no dates. The
+// Activity card and the Margin card share it.
 export function useCurrentCycleUsage(customer: Customer, enabled = true) {
   return useQuery({
     queryKey: ['customer-usage', customer.id, 'cycle'],
@@ -38,10 +36,9 @@ export function useCurrentCycleUsage(customer: Customer, enabled = true) {
   })
 }
 
-// useLastInvoicedPeriod is the billing period of the customer's most recent
-// subscription invoice (see lastInvoicedPeriod), or null when there is none.
-// It reads the 20 invoices with the latest period start, which is enough to
-// find the latest period end.
+// useLastInvoicedPeriod returns the period of the customer's newest
+// subscription invoice (lastInvoicedPeriod), or null. It reads 20 invoices,
+// which is enough to find the one that ends last.
 export function useLastInvoicedPeriod(customerId: string, enabled = true) {
   return useQuery({
     queryKey: ['customer-last-invoiced-period', customerId],
@@ -54,8 +51,8 @@ export function useLastInvoicedPeriod(customerId: string, enabled = true) {
   })
 }
 
-// useLatestUsageAt is the timestamp of the customer's newest usage event, or
-// null when it has none. The usage-events list is ordered newest first.
+// useLatestUsageAt returns the time of the customer's newest usage event, or
+// null. The list has the newest first.
 export function useLatestUsageAt(customerId: string, enabled = true) {
   return useQuery({
     queryKey: ['customer-latest-usage', customerId],

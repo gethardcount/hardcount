@@ -4,17 +4,11 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
-// Relative-time gate (ADR-086 Phase 4): raw `Date.now()` / argless `new Date()`
-// is wall-clock now — on a clock-pinned (test-clock-simulated) entity that's a
-// lie. All age/countdown/window UI must anchor on an EffectiveNow from
-// useNowFor/useNowResolver (src/hooks/useNow.ts) or wallClockNow(), which the
-// type system already makes non-optional at the helper boundary. This rule is
-// the second, independent gate against hand-rolled wall-clock relative-time,
-// and since 2026-07-19 it is a real CI gate: the frontend job runs
-// `npm run lint`, and this rule is error-level so a violation fails CI.
-// Genuine calendar / date-picker / infra uses opt out with a one-line
-// eslint-disable + reason, or live in the date-infra modules exempted
-// below.
+// Every age and countdown takes its time from useNowFor, useNowResolver or
+// wallClockNow, and not from Date.now() or new Date(). The first two give no
+// time until the record has loaded, so that a page cannot show an age too early
+// (src/lib/effectiveNow.ts). Where a bare date is right, such as in a date
+// picker, turn the rule off for that line and say why.
 const noWallClockNow = [
   'error',
   {
@@ -29,39 +23,24 @@ const noWallClockNow = [
   },
 ]
 
-// Scroll-affordance gate (2026-08-03). macOS overlay scrollbars are invisible
-// until the user is already scrolling, so a capped pane whose content exceeds
-// the cap renders IDENTICALLY to one whose content ended there. Nothing looks
-// broken; the hidden rows are simply never discovered. The sidebar hid five
-// entries including Settings at a laptop window height, and an operator reading
-// a screenshot concluded those pages did not exist.
-//
-// The fix is <ScrollPane> (components/ui/scroll-pane.tsx), which fades whichever
-// edge has content beyond it. This rule stops the next hand-rolled pane from
-// silently reintroducing the defect — the failure is invisible to whoever
-// writes it, which is exactly the kind that needs a machine to catch.
-//
-// Menu-shaped surfaces are exempted below: scrolling a dropdown is a universally
-// understood affordance, they carry keyboard navigation that reveals the rest,
-// and they are vendored primitives where divergence costs more than it buys.
+// Use ScrollPane (components/ui/scroll-pane.tsx) for content that scrolls.
+// macOS hides scrollbars, so a plain scrolling pane looks as if its content
+// ended at the edge, and nobody notices that. ScrollPane shows a shadow there.
+// Menus and dialogs are left out below.
 const noRawScrollPane = {
   selector: "JSXAttribute[name.name='className'] Literal[value=/overflow-(y-)?(auto|scroll)/]",
   message:
     'A hand-rolled scroll pane gives no sign there is more content (macOS hides scrollbars until you scroll). Use <ScrollPane> from @/components/ui/scroll-pane, which fades the edge that has more. If this genuinely is a menu/vendored primitive, add `// eslint-disable-next-line no-restricted-syntax -- <reason>`.',
 }
 
-// Invoice money gate (2026-10-22). An invoice's `payment_status` and
-// `amount_due_cents` mean different things by status: a void keeps its
-// amount_due and its last payment_status, a settle zeroes amount_due, and a
-// write-off is no longer collected. Read raw, a voided invoice showed
-// "pending" and "$29.00 due" on six screens while its own page said $0.00
-// (product sweep 2026-10-21, A7 / E1 / E2 / E3), because each screen decided
-// for itself and most forgot the terminal states. The helpers in src/lib
-// (invoiceTerminal, statusLabels, status) are the only readers; screens call
-// them. Fixtures and src/lib are exempt below.
-// Every way of reading the field: `inv.field`, `inv['field']`, and
-// destructuring (`const { field } = inv`, or in a parameter). An object
-// literal that sends the field is not a read and passes.
+// Read an invoice's payment_status and amount_due_cents only through the
+// helpers in src/lib (invoiceTerminal, statusLabels, status). Their meaning
+// depends on the status: a voided invoice keeps its amount due and its last
+// payment status. Shown as they are, it would look as if the customer still
+// owed the money.
+//
+// The selectors find inv.field, inv['field'] and destructuring. Sending the
+// field in an object is allowed.
 const rawInvoiceMoneyMessage =
   'Read an invoice\'s payment_status or amount_due_cents through a helper in src/lib (invoiceTerminal: invoiceDueCents, invoiceRowAmount, invoiceCanCollect…; statusLabels: invoiceStatus, invoicePaymentChip). Raw, a voided or written-off invoice reads as owed.'
 const noRawInvoiceMoneyRead = [
@@ -88,21 +67,13 @@ export default defineConfig([
     },
   },
   {
-    // Menu-shaped surfaces and the dialog shell. A dropdown/select/command
-    // palette that scrolls is a universally understood affordance, they carry
-    // keyboard navigation that reveals the rest, and they are vendored
-    // primitives where divergence costs more than it buys. DialogContent scrolls
-    // as one box including its own close button, so masking it would fade that
-    // button — giving dialogs a proper scrolling BODY is a redesign of every
-    // dialog in the app, deliberately not bundled into this fix.
+    // Menus and dialogs may scroll without ScrollPane. People expect a menu to
+    // scroll, and the keyboard reaches the rest. A dialog scrolls as a whole,
+    // with its close button, and the shadow would cover that.
     //
-    // Layout.tsx is NOT here. It was, and that is how the app's largest pane —
-    // <main>, where every page's content lives — kept a hand-rolled
-    // `overflow-auto` while the rule was on. Nothing flagged it, because the
-    // file had been waived wholesale for its menu-shaped parts. A blanket
-    // file-level waiver is only as good as its narrowest member; anything in
-    // Layout that genuinely needs one takes a line-level disable with a reason,
-    // the same as every other caller.
+    // Never add Layout.tsx here. It holds every page, so a plain scrolling pane
+    // in it would go unnoticed. Turn the rule off for a single line instead,
+    // with the reason.
     files: [
       'src/components/ui/dropdown-menu.tsx',
       'src/components/ui/select.tsx',
@@ -116,23 +87,22 @@ export default defineConfig([
     },
   },
   {
-    // src/lib holds the invoice helpers: reading the raw fields is their job.
+    // src/lib has the helpers, which must read these fields.
     files: ['src/lib/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': [...noWallClockNow, noRawScrollPane],
     },
   },
   {
-    // Wall-clock IS the domain here: the date/timezone utility module and the
-    // calendar picker component. Tests seed fixtures freely.
+    // These build on the plain date functions, and tests may use any.
     files: ['src/lib/dates.ts', 'src/components/ui/date-picker.tsx', '**/*.test.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': 'off',
     },
   },
   {
-    // Playwright end-to-end tests run in Node, not in the app: they seed with
-    // real dates, and Playwright's `use` fixture argument is not a React hook.
+    // The end-to-end tests run in Node. They use real dates, and Playwright's
+    // use argument is not a React hook.
     files: ['e2e/**/*.ts', 'playwright.config.ts'],
     languageOptions: { globals: globals.node },
     rules: {

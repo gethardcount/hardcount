@@ -1,26 +1,18 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-// Backs a bag of string-typed fields (filter, sort, page, search) with URL
-// query params so list views are shareable, bookmarkable, and restored on
-// refresh. Missing params fall back to the provided defaults; values that
-// equal the default are stripped from the URL, keeping canonical state clean.
-// Unrelated params (e.g. ?ref=email) are preserved.
+// useUrlState keeps the filters, sorting, page and search of a list in the
+// address, so that a link or a reload shows the same list. A value that is the
+// default is left out, and other parameters stay.
 //
-// Setter replaces the current history entry by default so rapid typing in a
-// search box or fast filter-click sequences don't pollute the back stack —
-// the back button then returns to the previous page, which matches how users
-// actually think about "back" on filtered lists.
+// A change does not add an entry to the browser's history. Otherwise Back would
+// go through every letter of a search and not to the page before.
 export function useUrlState<T extends Record<string, string>>(
   defaults: T,
 ): [T, (partial: Partial<T>) => void] {
-  // Freeze defaults at first render (useState initializer — never set
-  // again) so an inline-object literal at the call site doesn't
-  // destabilise downstream memoisation. A ref held the same value until
-  // the 2026-07-19 hooks cleanup: reading ref.current during render is
-  // barred (React may render speculatively), and state read during
-  // render is the sanctioned equivalent with identical capture-once
-  // semantics.
+  // Keep the defaults of the first render. The caller often passes a new object
+  // each time, which would break every memo that depends on it. Use state,
+  // because React does not allow reading a ref during a render.
   const [frozenDefaults] = useState(defaults)
   const [searchParams, setSearchParams] = useSearchParams()
 

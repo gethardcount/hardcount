@@ -1,9 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
-// Below Tailwind's `sm` breakpoint (640px). Lists that stack each row on a
-// phone render either the stacked row or the table columns, never both: a
-// copy hidden with CSS still sits in the page, so a test or a find-in-page
-// matched every status and amount twice.
+// Narrower than Tailwind's sm (640px). A list then draws each row as a small
+// block and otherwise as columns, never both. A copy hidden with CSS is still
+// in the page, and a search in the browser would find everything twice.
 const PHONE = '(max-width: 639.98px)'
 
 function subscribe(onChange: () => void): () => void {

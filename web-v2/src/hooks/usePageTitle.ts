@@ -1,9 +1,8 @@
 import { useEffect } from 'react'
 
-// usePageTitle sets the browser-tab title for the current page —
-// "Invoices · Hardcount", "INV-2026-0042 · Hardcount" — so multi-tab operator
-// workflows are navigable (every tab previously read the Vite default).
-// Pass the entity label once loaded; undefined falls back to the app name.
+// usePageTitle sets the title of the browser tab, such as "Invoices ·
+// Hardcount", so that several open tabs can be told apart. While the name is
+// not loaded, pass undefined, and the title is only the app's name.
 export function usePageTitle(title?: string) {
   useEffect(() => {
     document.title = title ? `${title} · Hardcount` : 'Hardcount'

@@ -4,14 +4,8 @@ import { ApiError } from '@/lib/api'
 import { confirmSessionKept } from '@/lib/sessionKept'
 import { createSessionEndWatcher, installSessionEndWatcher } from '@/lib/sessionEnd'
 
-// AuthContext exposes the resolved session context to the rest of the
-// dashboard. Per ADR-011, the dashboard signs in via email + password;
-// the resulting session is user-bound (UserContext.user_id is the
-// canonical identifier). Email is rendered in the user dropdown.
-//
-// SDK callers using Authorization: Bearer never reach this context —
-// they don't render React. The user_id field is therefore always
-// present on a populated UserContext.
+// UserContext is who is signed in to the dashboard, with email and password
+// (ADR-011). API keys are not used here.
 export interface UserContext {
   user_id: string
   tenant_id: string
@@ -22,11 +16,12 @@ export interface UserContext {
 interface AuthState {
   user: UserContext | null
   loading: boolean
-  // The error of a session check that failed with anything but a 401. The
-  // operator may still be signed in, so a page offers Retry, not sign-in.
+  // Why the session could not be checked, if the reason is not a 401. The
+  // operator may still be signed in, so the page offers Retry and not the
+  // sign-in.
   checkError: unknown
-  // True after a session ended while the dashboard was open (not after a
-  // deliberate sign-out). The sign-in page says so; cleared on sign-in.
+  // True after a session ended by itself, not by signing out. The sign-in page
+  // says so. Signing in clears it.
   sessionEnded: boolean
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
@@ -37,10 +32,8 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null)
 
 function toUserContext(s: SessionInfo): UserContext | null {
-  // Cookie path returns user_id + email; Bearer path doesn't. The
-  // dashboard only ever rides the cookie path, so a missing user_id
-  // means whoami resolved to a Bearer key (e.g. someone hand-rolled
-  // an Authorization header) — treat as not-signed-in.
+  // Without a user_id, the answer is for an API key and not for a session, so
+  // nobody is signed in.
   if (!s.user_id) return null
   return {
     user_id: s.user_id,
@@ -50,12 +43,10 @@ function toUserContext(s: SessionInfo): UserContext | null {
   }
 }
 
-// Customer-facing pages reached from links — hosted invoice, the credit
-// page at the cost link, and the return page after adding a card. Their visitors are end customers
-// with no operator session, so the whoami bootstrap below is a
-// guaranteed 401 in their console, and nothing on these routes renders
-// operator state. The /login-family routes are NOT listed: their
-// PublicOnlyRoute redirect depends on the probe.
+// Pages that customers open from a link: an invoice, the credit page, and the
+// page after adding a card. Customers have no session, so a check would only
+// give a 401. The sign-in pages are not among them, because they send a
+// signed-in user to the dashboard.
 function isCustomerTokenRoute(pathname: string): boolean {
   return (
     pathname.startsWith('/invoice/') ||
@@ -66,18 +57,16 @@ function isCustomerTokenRoute(pathname: string): boolean {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserContext | null>(null)
-  // On customer-token routes the probe never runs (see the effect), so
-  // auth is "loaded" from the first render: user null, loading false.
-  // window.location, not useLocation — this provider sits above the
-  // router; the check is per page load, which is what the probe is too.
+  // No check on a customer's page, so loading is false from the start. Use
+  // window.location, because this provider is outside the router.
   const skipProbe = isCustomerTokenRoute(window.location.pathname)
   const [loading, setLoading] = useState(!skipProbe)
   const [checkError, setCheckError] = useState<unknown>(null)
   const [sessionEnded, setSessionEnded] = useState(false)
 
-  // The api client reports every 401; the watcher confirms with whoami and,
-  // when the session really is gone, clears the user. ProtectedRoute then
-  // sends the operator to sign-in, remembering the page for after.
+  // The API client reports every 401. The watcher then asks whoami, and if the
+  // session is gone, it clears the user. ProtectedRoute goes to the sign-in,
+  // and back to this page after it.
   const userRef = useRef<UserContext | null>(null)
   useEffect(() => {
     userRef.current = user
@@ -95,8 +84,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => installSessionEndWatcher(null)
   }, [])
 
-  // loading is true during the check, so Retry shows the spinner and cannot
-  // be pressed twice.
+  // loading is true during the check, so Retry shows a spinner and cannot be
+  // pressed twice.
   const refresh = useCallback(async () => {
     setLoading(true)
     try {
@@ -106,8 +95,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(next)
       setCheckError(null)
     } catch (err) {
-      // Only a 401 means there is no session: ProtectedRoute then sends the
-      // operator to sign in. After any other failure it offers Retry.
+      // Only a 401 means that there is no session, and ProtectedRoute then goes
+      // to the sign-in. After any other error it offers Retry.
       setUser(null)
       setCheckError(err instanceof ApiError && err.status === 401 ? null : err)
     } finally {
@@ -115,8 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Ask the server who owns the cookie, once, on mount. loading starts true,
-  // so the one state set before the request changes nothing.
+  // Check once at the start whose session the cookie is. loading is true
+  // already, so this changes nothing before the answer.
   useEffect(() => {
     if (skipProbe) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the session check; see above
@@ -125,9 +114,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authApi.login(email, password)
-    // Throws SessionNotKeptError when the browser dropped the cookie the
-    // login just set (a Secure cookie over plain HTTP); the sign-in page
-    // explains it instead of bouncing back to itself.
+    // Throws SessionNotKeptError if the browser did not keep the new cookie,
+    // for example a Secure cookie over plain HTTP. The sign-in page then
+    // explains it. Otherwise it would just open again.
     await confirmSessionKept(authApi.whoami, err => err instanceof ApiError && err.status === 401)
     setSessionEnded(false)
     setCheckError(null)
@@ -137,63 +126,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: res.email,
       livemode: res.livemode,
     })
-    // Cache-clear is automatic: ModeAwareQueryProvider keys its
-    // QueryClient instances on user identity, so any prior-session
-    // cache is gc'd as soon as setUser fires.
+    // ModeAwareQueryProvider makes a new cache for each user, so the data of
+    // the user before is gone.
   }, [])
 
   const logout = useCallback(async () => {
-    // A failed sign-out throws and keeps the user: the server still holds
-    // the session, so the screen must not say it is gone.
+    // If signing out fails, this throws and the user stays. The session still
+    // works, so do not show that it is gone.
     await authApi.logout()
     setUser(null)
   }, [])
 
   const setMode = useCallback(async (livemode: boolean) => {
-    // Flipping user.livemode below remounts the entire app subtree
-    // (ModeAwareQueryProvider is keyed on it), and that render saturates
-    // the main thread the moment it starts. The sidebar's mode switch
-    // begins its 200ms thumb glide on click (Layout.tsx ModeToggle,
-    // duration-200 — change these together); a local sub-20ms round
-    // trip lets the remount land mid-glide, freezing the thumb and then
-    // snapping it. Hold the flip until the glide can complete. Real
-    // network latency usually covers this anyway — the floor only pads
-    // fast responses, never delays failure, and steps aside when the
-    // user prefers reduced motion (the thumb doesn't animate then).
+    // Wait until the thumb of the mode switch has arrived, which takes 200ms
+    // (Layout, ModeToggle). Changing the mode builds the page anew, and the
+    // thumb would stop halfway. Change the two times together. A slow answer
+    // already takes longer, and a failed one does not wait. Without animations
+    // there is nothing to wait for.
     const glideDone = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ? Promise.resolve()
       : new Promise(resolve => setTimeout(resolve, 240))
     await authApi.setMode(livemode)
     await glideDone
     setUser(prev => (prev ? { ...prev, livemode } : prev))
-    // Notify other tabs sharing this session cookie. Without this,
-    // Tab B keeps its amber "TEST" pill while the server-side
-    // session is now live — next refetch in Tab B returns live
-    // data under a TEST label. BroadcastChannel is supported in
-    // every browser we care about; storage events are the fallback
-    // path (localStorage write below also fires a `storage` event
-    // in other tabs, picked up by the listener in useEffect).
+    // Tell the other tabs, which use the same session. Otherwise they would
+    // still say "Test" and show live data. BroadcastChannel does it, and for a
+    // browser without it, the localStorage write below.
     try {
       const ch = new BroadcastChannel('hardcount-mode')
       ch.postMessage({ livemode })
       ch.close()
     } catch {
-      // BroadcastChannel unavailable — storage event handles it.
+      // Without BroadcastChannel, the write below tells them.
     }
     try {
       // eslint-disable-next-line no-restricted-syntax -- cross-tab sync timestamp; genuinely wall-clock
       localStorage.setItem('hardcount:mode-sync', JSON.stringify({ livemode, ts: Date.now() }))
     } catch {
-      // Private-mode Safari throws on localStorage write — accept
-      // single-tab behavior in that case.
+      // Some private windows refuse to write. The other tabs then do not hear
+      // of it.
     }
   }, [])
 
-  // Listen for mode flips from other tabs. Either path lands here:
-  // BroadcastChannel for evergreen browsers, storage event for the
-  // localStorage-write fallback. We update the React state but
-  // don't re-call POST /v1/auth/mode — the server-side flip
-  // already happened in the originating tab.
+  // Another tab changed the mode. Only show it here, because the server already
+  // has it.
   useEffect(() => {
     const apply = (livemode: boolean) => {
       setUser(prev => {
@@ -210,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch {
-      // Fall through to storage-event path.
+      // Without BroadcastChannel, listen for the localStorage write.
     }
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== 'hardcount:mode-sync' || !ev.newValue) return
@@ -218,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { livemode } = JSON.parse(ev.newValue) as { livemode: boolean }
         if (typeof livemode === 'boolean') apply(livemode)
       } catch {
-        // Ignore malformed payloads.
+        // Ignore a value that cannot be read.
       }
     }
     window.addEventListener('storage', onStorage)

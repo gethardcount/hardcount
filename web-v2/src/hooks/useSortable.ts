@@ -2,10 +2,10 @@ import { useMemo } from 'react'
 
 export type SortDir = 'asc' | 'desc'
 
-// Controlled client-side sort. State (sortKey, sortDir) lives outside so
-// callers can back it with URL params via useUrlState. onChange handles the
-// "flip direction on same key, reset to desc on new key" convention; callers
-// only need to pass it to column headers.
+// useSortable sorts a list in the browser. The caller keeps the sort key and
+// direction, for example in the address (useUrlState). onSort turns the
+// direction around for the same column, and starts a new column with the
+// highest first.
 export function useSortable<T>(
   data: T[],
   sortKey: string,

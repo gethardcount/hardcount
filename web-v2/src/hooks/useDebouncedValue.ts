@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
 
-// useDebouncedValue returns `value` after it has been stable for
-// `delayMs`. Backs server-side list search: the input stays
-// keystroke-responsive (URL state updates immediately) while the
-// network query keys off the debounced value, so the API sees one
-// request per pause instead of one per keypress.
+// useDebouncedValue returns value once it has not changed for delayMs. A search
+// box uses it to send one request for each pause in the typing, and not one for
+// each key.
 export function useDebouncedValue<T>(value: T, delayMs = 300): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
