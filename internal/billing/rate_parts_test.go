@@ -85,17 +85,6 @@ func claimOf(prices []domain.PlanPrice, labels map[string]string) domain.PlanPri
 	return domain.PlanPrice{}
 }
 
-// fixedPrices is a PriceSource that answers one PricesFromPin for every plan.
-type fixedPrices struct{ pp domain.PricesFromPin }
-
-func (f fixedPrices) Meter(_ context.Context, _, meterID string) (domain.Meter, error) {
-	return domain.Meter{ID: meterID, EventName: meterID, Unit: "unit"}, nil
-}
-
-func (f fixedPrices) PlanPrices(context.Context, string, string, Pin) (domain.PricesFromPin, error) {
-	return f.pp, nil
-}
-
 // partsPrice is a price of meter with match and a rate in cents, at version
 // vid. created orders prices of equal specificity.
 func partsPrice(id, vid, meter string, match map[string]string, rate string, created int) domain.PlanPrice {
@@ -121,10 +110,10 @@ func fromNow(p domain.PlanPrice, vid string, at time.Time, rate string) domain.P
 func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([]ratedBucket, *eventReads) {
 	t.Helper()
 	reads := &eventReads{events: events}
-	r := rater{prices: fixedPrices{pp: pp}, usage: reads, pin: Pin{At: partsDay(1, 0)}, tenantID: "t"}
+	r := rater{prices: pp, usage: reads, tenantID: "t"}
 	month := usageInterval{start: partsDay(1, 0), end: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)}
 	buckets, err := r.rateUsageWindows(context.Background(), []meterWindow{
-		{planID: "p", meterID: "m", iv: month}, {planID: "p", meterID: "m2", iv: month},
+		{planID: "p", meter: domain.Meter{ID: "m"}, iv: month}, {planID: "p", meter: domain.Meter{ID: "m2"}, iv: month},
 	})
 	if err != nil {
 		t.Fatalf("rate: %v", err)
@@ -137,9 +126,9 @@ func rateOneMonth(t *testing.T, pp domain.PricesFromPin, events []partsEvent) ([
 func bucketText(b ratedBucket) string {
 	span := fmt.Sprintf("[%s, %s)", b.w.iv.start.Format("2T15"), b.w.iv.end.Format("2T15"))
 	if !b.priced {
-		return fmt.Sprintf("%s left out %s %s %s", b.w.meterID, b.agg.PriceID, b.agg.Quantity, span)
+		return fmt.Sprintf("%s left out %s %s %s", b.w.meter.ID, b.agg.PriceID, b.agg.Quantity, span)
 	}
-	return fmt.Sprintf("%s %s@%s x%s = %d %s", b.w.meterID, b.price.ID, b.price.UnitAmountCents, b.agg.Quantity, b.amount, span)
+	return fmt.Sprintf("%s %s@%s x%s = %d %s", b.w.meter.ID, b.price.ID, b.price.UnitAmountCents, b.agg.Quantity, b.amount, span)
 }
 
 // TestRateParts_BillsEachVersionItsOwnUsage: a from_now version splits its
@@ -409,7 +398,7 @@ func TestRateParts_EachPriceBillsItsNet(t *testing.T) {
 		leftOut := map[string]decimal.Decimal{}
 		lines := map[string]bool{}
 		for _, b := range buckets {
-			if b.w.meterID != "m" {
+			if b.w.meter.ID != "m" {
 				continue
 			}
 			if !b.priced {

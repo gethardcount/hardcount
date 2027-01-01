@@ -796,15 +796,11 @@ func (e *Engine) buildLineItems(ctx context.Context, sub domain.Subscription, fr
 	if err != nil {
 		return nil, 0, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
-	if err != nil {
-		return nil, 0, err
-	}
 	suffix, logPrefix := "", "cycle"
 	if cancel {
 		suffix, logPrefix = planEndedSuffix, "cancel"
 	}
-	return e.rateCloseUsage(ctx, sub, rd, meters, currency, suffix, logPrefix, unpriced)
+	return e.rateCloseUsage(ctx, sub, rd, currency, suffix, logPrefix, unpriced)
 }
 
 // billOnePeriod closes sub's current period: it writes its invoice, unless

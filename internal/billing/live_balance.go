@@ -219,24 +219,11 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	meters, err := e.readMeters(ctx, sub.TenantID, rd.meters)
+	buckets, err := e.rateUsage(ctx, sub, rd, windowEstimate)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	r := rater{
-		prices: closeMeters{PriceSource: rd.src, meters: meters},
-		usage:  e.usage, customerID: sub.CustomerID,
-		site: rateSite{estimate: func(w meterWindow, err error) error {
-			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
-		}},
-		pin:      rd.pin,
-		tenantID: sub.TenantID,
-	}
-	buckets, err := r.rateUsageWindows(ctx, rd.windows)
-	if err != nil {
-		return currentPeriod{}, err
-	}
-	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.meters}, nil
+	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.meterIDs}, nil
 }
 
 // subscriptionPlan reads sub's plan. An old subscription can have none, which
