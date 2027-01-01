@@ -24,12 +24,9 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db, enc: crypto.NewNoop()}
 }
 
-// SetEncryptor configures AES-256-GCM encryption for webhook signing secrets
-// at rest. When set (non-noop), Create/UpdateEndpointSecret encrypt the raw
-// whsec_ secret before INSERT; Get/ListEndpoints decrypt it after SELECT so
-// the Dispatch path can sign with the plaintext key. Without this, the raw
-// signing key is stored in plaintext — a DB dump yields webhook-forging
-// capability against every tenant's receivers.
+// SetEncryptor sets the key that encrypts the signing secrets. Without one
+// they are stored as plain text, and whoever reads the database could sign
+// events to every tenant's endpoints.
 func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	if enc == nil {
 		enc = crypto.NewNoop()
@@ -37,11 +34,9 @@ func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// lastFour returns the last 4 characters of the raw signing secret (e.g.
-// "whsec_abc...xyz9" → "xyz9") for display in the UI. We compute it on
-// write and persist alongside the ciphertext because the ciphertext is
-// non-deterministic — we can't recompute last4 from storage without
-// decrypting first.
+// lastFour returns the last 4 characters of a signing secret, for the
+// dashboard. They are stored beside the encrypted secret, so showing them
+// needs no decryption.
 func lastFour(secret string) string {
 	if len(secret) <= 4 {
 		return secret
@@ -78,8 +73,8 @@ func (s *PostgresStore) createEndpointTx(ctx context.Context, tx *sql.Tx, tenant
 	}
 	secretLast4 := lastFour(plaintextSecret)
 
-	// New endpoints start in single-secret mode — secondary_* stay NULL
-	// until the first RotateEndpointSecret call populates them.
+	// A new endpoint has one secret. The secondary_* columns stay NULL until
+	// the first rotation.
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO webhook_endpoints (id, tenant_id, url, description, secret_encrypted, secret_last4, events, active, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
@@ -137,13 +132,8 @@ func (s *PostgresStore) GetEndpoint(ctx context.Context, tenantID, id string) (d
 	return ep, nil
 }
 
-// UpdateEndpoint mutates url / description / events / active WITHOUT
-// touching the signing secret (Stripe's update shape: subscribers change
-// the target or the event set without a receiver redeploy — pre-2026-07-05
-// the only mutation path was delete+recreate, which minted a new secret,
-// and recipe-created endpoints were permanently dead: Active:false with a
-// placeholder URL and no way to fix either). The caller (service) has
-// already validated URL + event names.
+// UpdateEndpoint implements Store. The caller has checked the URL and the
+// event names.
 func (s *PostgresStore) UpdateEndpoint(ctx context.Context, tenantID string, ep domain.WebhookEndpoint) (domain.WebhookEndpoint, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -192,14 +182,8 @@ func (s *PostgresStore) ListEndpoints(ctx context.Context, tenantID string) ([]d
 	}
 	defer postgres.Rollback(tx)
 
-	// No active filter: both dispatch paths skip inactive endpoints in
-	// their own match loops (ep.Active), and hiding inactive rows here made
-	// them UNREACHABLE from the dashboard — a deactivated endpoint (or a
-	// recipe-created one, born inactive with a placeholder URL) vanished
-	// from the Endpoints page with no way to edit, activate, or delete it,
-	// while the FE's "paused" badge sat as dead code. Found walking FLOW W0
-	// (2026-08-03): the recipe flow tells the operator to bring the
-	// endpoint live, and the list refused to show it.
+	// Return inactive endpoints too, so that the dashboard can show, change
+	// and delete them. Whoever sends an event skips them.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, tenant_id, livemode, url, COALESCE(description,''), secret_encrypted, secret_last4,
 			secondary_secret_encrypted, secondary_secret_last4, secondary_secret_expires_at,
@@ -248,9 +232,8 @@ func (s *PostgresStore) DeleteEndpoint(ctx context.Context, tenantID, id string)
 	}
 	defer postgres.Rollback(tx)
 
-	// Delete is an intent distinct from pause (migration 0168): it stamps
-	// deleted_at, which removes the row from every list and Get. Pause is
-	// active=false with deleted_at NULL — visible as "paused", reversible.
+	// A deleted endpoint is in no list any more. A paused one is only active =
+	// false: it is still shown, and can be resumed.
 	result, err := tx.ExecContext(ctx, `UPDATE webhook_endpoints SET active = false, deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, id)
 	if err != nil {
 		return err
@@ -269,12 +252,9 @@ func (s *PostgresStore) RotateEndpointSecret(ctx context.Context, tenantID, id, 
 	}
 	defer postgres.Rollback(tx)
 
-	// FOR UPDATE so two concurrent rotates can't both read the same
-	// current secret and both try to stash it as secondary — one would
-	// see the other's new primary. Single-row lock, no contention at
-	// real-world rotation frequency. A deleted endpoint is not found, as in
-	// GetEndpoint. The row lock keeps a delete out until this commits, so
-	// the UPDATE below needs no deleted_at check.
+	// Lock the row, so that two rotations at once cannot both keep the same
+	// old secret and lose the one between them. The lock also keeps a delete
+	// out until the commit, so the UPDATE below need not check deleted_at.
 	var currentEncrypted, currentLast4 string
 	err = tx.QueryRowContext(ctx, `
 		SELECT secret_encrypted, secret_last4
@@ -335,8 +315,7 @@ func (s *PostgresStore) RotateEndpointSecret(ctx context.Context, tenantID, id, 
 	if secondaryLast4Scan.Valid {
 		ep.SecondarySecretLast4 = secondaryLast4Scan.String
 	}
-	// Preserve expiresAt on the returned struct even when Scan gave us
-	// nil (immediate post-commit visibility quirk on some drivers).
+	// Return the expiry that was written.
 	if ep.SecondarySecretExpiresAt == nil && expiresAt != nil {
 		ep.SecondarySecretExpiresAt = expiresAt
 	}
@@ -361,10 +340,8 @@ func (s *PostgresStore) CreateEvent(ctx context.Context, tenantID string, event 
 	event.TenantID = tenantID
 	event.CreatedAt = now
 
-	// The 0021 trigger sets livemode from app.livemode — read it back so
-	// callers (dispatcher) can pass the same mode through when delivering.
-	// replay_of_event_id is NULL for fresh events; CreateReplayEvent below
-	// is the only path that populates it.
+	// The database sets livemode from the transaction's mode, so read it back.
+	// replay_of_event_id is NULL here; only CreateReplayEvent sets it.
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO webhook_events (id, tenant_id, event_type, payload, created_at, replay_of_event_id)
 		VALUES ($1,$2,$3,$4,$5,$6)
@@ -379,25 +356,18 @@ func (s *PostgresStore) CreateEvent(ctx context.Context, tenantID string, event 
 	return event, nil
 }
 
-// CreateEventWithDeliveries creates the event AND all its delivery rows
-// in ONE transaction (P5) — the old shape
-// committed the event, then each fan-out goroutine inserted its own
-// delivery row: a crash in between minted an event no delivery row
-// referenced, so no endpoint ever received it and nothing retried.
-// Delivery rows are BORN LEASED (next_retry_at = now()+birthLease): the
-// in-process goroutine owns the first attempt inside the lease, and the
-// retry worker is the crash backstop that picks the row up at lease
-// expiry — never a NULL next_retry_at double-POST race.
+// CreateEventWithDeliveries implements Store. Were the event saved alone, a
+// crash before its deliveries would leave an event that nobody gets.
 //
-// outboxRowID, when non-empty, is the webhook_outbox row the event comes
-// from. The row is marked dispatched in the same tx (handler-owns-mark). A
-// mark in a tx of its own could be lost to a crash after the event commits,
-// and the row would then be dispatched again as a second event with a new
-// id, which receivers cannot dedupe.
+// Each delivery starts with a lease (next_retry_at = now + birthLease). The
+// process that saved it makes the first attempt during the lease. If it
+// crashes, the retry worker takes the delivery when the lease ends. The two
+// never send it at once.
 //
-// The mark applies only to a row still pending. If it matches no row, the
-// call returns ErrOutboxRowNotPending and writes nothing: another claim of
-// the row has already written its event, or the row was given up on.
+// The outbox row is marked in the same transaction for a similar reason. If a
+// crash came between the two, the row would be dispatched again as a second
+// event, with a new ID, and endpoints could not tell that it is the same. A
+// row that is not pending was dispatched by another claim, or given up.
 func (s *PostgresStore) CreateEventWithDeliveries(ctx context.Context, tenantID string, event domain.WebhookEvent, endpointIDs []string, birthLease time.Duration, outboxRowID string) (domain.WebhookEvent, []domain.WebhookDelivery, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -446,10 +416,9 @@ func (s *PostgresStore) CreateEventWithDeliveries(ctx context.Context, tenantID 
 	}
 
 	if outboxRowID != "" {
-		// One outbox row makes one event. The UPDATE locks the row, so of
-		// two transactions marking the same row, the second waits for the
-		// first to commit and then finds the row dispatched. Returning on
-		// zero rows rolls back this event and its delivery rows.
+		// One outbox row must make one event. The UPDATE locks the row, so a
+		// second transaction waits for the first and then finds the row
+		// dispatched. Returning here rolls back this event and its deliveries.
 		res, err := tx.ExecContext(ctx, `
 			UPDATE webhook_outbox
 			SET status = 'dispatched', dispatched_at = now(), last_error = NULL
@@ -473,10 +442,9 @@ func (s *PostgresStore) CreateEventWithDeliveries(ctx context.Context, tenantID 
 	return event, deliveries, nil
 }
 
-// CreateDeliveriesForEvent batch-creates born-leased delivery rows for
-// an event that already exists (Replay: the clone event commits in
-// CreateReplayEvent first). One tx — a replay whose fan-out partially
-// failed would otherwise deliver to a subset with no record of the rest.
+// CreateDeliveriesForEvent implements Store. It saves all of them in one
+// transaction. Otherwise some endpoints could get the replay with no record
+// that others did not.
 func (s *PostgresStore) CreateDeliveriesForEvent(ctx context.Context, tenantID, eventID string, endpointIDs []string, birthLease time.Duration) ([]domain.WebhookDelivery, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -513,9 +481,8 @@ func (s *PostgresStore) CreateDeliveriesForEvent(ctx context.Context, tenantID, 
 	return out, nil
 }
 
-// CreateReplayEvent clones an existing event row into a new event whose
-// replay_of_event_id points at the original. The clone reuses the
-// original's event_type and payload as they are, as Stripe's "Resend" does.
+// CreateReplayEvent implements Store. The copy has the original's type and
+// payload.
 func (s *PostgresStore) CreateReplayEvent(ctx context.Context, tenantID, originalEventID string) (domain.WebhookEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -523,17 +490,15 @@ func (s *PostgresStore) CreateReplayEvent(ctx context.Context, tenantID, origina
 	}
 	defer postgres.Rollback(tx)
 
-	// Resolve the original. Tenant scoping comes via RLS; the row will be
-	// invisible if it belongs to another tenant.
+	// Row-level security hides another tenant's event.
 	var (
 		eventType     string
 		payloadJSON   []byte
 		origReplay    sql.NullString
 		rootCreatedAt time.Time
 	)
-	// root.created_at is NULL exactly when the original has no
-	// replay_of_event_id (the FK holds it otherwise), and then the
-	// original is the root: the same rule as rootID below.
+	// Without a replay_of_event_id the event is itself the original, and
+	// root.created_at is NULL. rootID below follows the same rule.
 	err = tx.QueryRowContext(ctx, `
 		SELECT o.event_type, o.payload, o.replay_of_event_id, COALESCE(root.created_at, o.created_at)
 		FROM webhook_events o
@@ -547,9 +512,8 @@ func (s *PostgresStore) CreateReplayEvent(ctx context.Context, tenantID, origina
 		return domain.WebhookEvent{}, err
 	}
 
-	// Single-pivot rule: replays-of-replays still point at the *root*
-	// original event, never at an intermediate clone. Keeps the
-	// list-deliveries query a flat WHERE id = $1 OR replay_of = $1.
+	// A replay of a replay names the original too, never the replay between.
+	// The deliveries of all of them are then found with one condition.
 	rootID := originalEventID
 	if origReplay.Valid && origReplay.String != "" {
 		rootID = origReplay.String
@@ -581,7 +545,7 @@ func (s *PostgresStore) CreateReplayEvent(ctx context.Context, tenantID, origina
 	return clone, nil
 }
 
-// GetEvent returns a single event by id (tenant-scoped via RLS).
+// GetEvent returns one event of the tenant.
 func (s *PostgresStore) GetEvent(ctx context.Context, tenantID, id string) (domain.WebhookEvent, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -614,10 +578,7 @@ func (s *PostgresStore) GetEvent(ctx context.Context, tenantID, id string) (doma
 	return e, nil
 }
 
-// EventDeliveryStatuses rolls each event's deliveries up to one status.
-// Precedence: any pending → "pending" (work in flight), else any failed →
-// "failed" (something needs attention — a partial success must not read as
-// done), else "delivered".
+// EventDeliveryStatuses implements Store.
 func (s *PostgresStore) EventDeliveryStatuses(ctx context.Context, tenantID string, eventIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(eventIDs))
 	if len(eventIDs) == 0 {
@@ -629,10 +590,9 @@ func (s *PostgresStore) EventDeliveryStatuses(ctx context.Context, tenantID stri
 	}
 	defer postgres.Rollback(tx)
 
-	// string_to_array instead of a driver array type: ids are hc_whevt_…
-	// (no commas by construction), and the repo's database/sql driver has
-	// no native []string binding. The tenant is named for the index: the
-	// policy's OR keeps it from being an index condition.
+	// The IDs go in as one string, because the driver does not take a
+	// []string. IDs have no commas. Name the tenant too, or Postgres does not
+	// use the index: the OR in the security policy prevents it.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT webhook_event_id,
 			CASE
@@ -667,7 +627,7 @@ func (s *PostgresStore) ListEvents(ctx context.Context, tenantID string, limit, 
 	}
 	defer postgres.Rollback(tx)
 
-	// Default 50, clamp to 100 — no-silent-fallbacks principle.
+	// 50 rows unless the caller says otherwise, and 100 at most.
 	if limit <= 0 {
 		limit = 50
 	} else if limit > 100 {
@@ -741,12 +701,9 @@ func (s *PostgresStore) UpdateDelivery(ctx context.Context, tenantID string, d d
 	}
 	defer postgres.Rollback(tx)
 
-	// CAS on status='pending' (P5): marks record the outcome of an
-	// attempt that STARTED while the row was pending. Without the guard,
-	// a slow worker whose lease expired could flip a row a sibling had
-	// already resolved back to pending — a third POST of a delivered
-	// webhook. A zero-row match means the mark is stale: dropped and
-	// surfaced, never applied.
+	// Write only when the delivery is still as the attempt found it. After its
+	// lease has run out, another worker may have finished the delivery. A late
+	// result would then make it pending again, and it would be sent once more.
 	res, err := tx.ExecContext(ctx, `
 		UPDATE webhook_deliveries SET status=$1, http_status_code=$2,
 			response_body=$3, error_message=$4, attempt_count=$5, completed_at=$6,
@@ -767,28 +724,25 @@ func (s *PostgresStore) UpdateDelivery(ctx context.Context, tenantID string, d d
 	return d, nil
 }
 
-// ErrStaleDeliveryMark is returned when a delivery mark matched no
-// pending row — the row was resolved by another worker after this
-// worker's lease expired. The stale writer drops its result.
+// ErrStaleDeliveryMark means that an attempt's result was not recorded,
+// because another worker has finished the delivery or counted an attempt
+// since. The caller drops its result.
 var ErrStaleDeliveryMark = errors.New("webhook: stale delivery mark (row no longer pending)")
 
-// ErrOutboxRowNotPending is returned by CreateEventWithDeliveries when the
-// webhook_outbox row it was asked to mark dispatched is not pending: another
-// claim of the row already wrote its event, or the row was given up on. The
-// event and its delivery rows are rolled back, so the row has no second
-// event.
+// ErrOutboxRowNotPending means that CreateEventWithDeliveries wrote nothing,
+// because its outbox row is not pending: another claim has saved the row's
+// event, or the row was given up.
 var ErrOutboxRowNotPending = errors.New("webhook outbox: the dispatched mark matched no pending row; no event written")
 
-// ListPendingDeliveries atomically CLAIMS up to `limit` due deliveries and
-// returns them. It is not a pure read: each returned row is leased by pushing
-// next_retry_at one claim-lease into the future, and rows already locked by a
-// concurrent worker are skipped (FOR UPDATE SKIP LOCKED). This makes the retry
-// worker safe to run on multiple replicas — two workers never claim the same
-// delivery, so a webhook isn't delivered twice per due-tick. The lease also
-// provides crash recovery: if the claiming worker dies before overwriting the
-// row's status, the lease (retryClaimLease — sized to the claim batch, P5) expires and another worker
-// re-claims it. The window must exceed the per-attempt HTTP timeout (10s) by a
-// wide margin so an in-flight delivery is never re-claimed underneath itself.
+// ListPendingDeliveries claims up to limit deliveries that are due, and
+// returns them. It moves their next_retry_at past the end of a lease
+// (retryClaimLease), so no other worker takes them while this one sends them.
+// If this one crashes, they are claimed again when the lease ends. The lease
+// must be longer than sending the whole batch can take, or a delivery could be
+// sent twice.
+//
+// SKIP LOCKED keeps two workers that claim at once from taking the same
+// delivery.
 
 func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
@@ -850,18 +804,12 @@ func (s *PostgresStore) ListDeliveries(ctx context.Context, tenantID, eventID st
 	}
 	defer postgres.Rollback(tx)
 
-	// Replay-tree walk: an operator clicking the dashboard's Replay
-	// button on event A produces clone B (replay_of=A), which gets its
-	// own deliveries. The dashboard expects ALL deliveries — original +
-	// every replay clone — stitched into one timeline. We pull both
-	// arms in a single query so the unified ORDER BY created_at ASC is
-	// applied across the whole tree without an in-memory merge.
-	// The endpoint join is deliberately UNFILTERED (no deleted_at /
-	// active check): deliveries are history, and the timeline must keep
-	// naming the receiver a row was sent to even after the operator
-	// deletes that endpoint. LEFT JOIN so a delivery row is never
-	// dropped by attribution — worst case the URL comes back empty and
-	// the caller falls back to the raw id.
+	// Read the deliveries of the original and of every replay in one query, in
+	// one order of time.
+	//
+	// Join the endpoint also when it was deleted or paused, because the
+	// history must still name it. With the LEFT JOIN a delivery is shown even
+	// without its endpoint.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT d.id, d.tenant_id, d.livemode, d.webhook_endpoint_id, d.webhook_event_id, d.status,
 			COALESCE(d.http_status_code, 0), COALESCE(d.response_body,''), COALESCE(d.error_message,''),
@@ -917,15 +865,8 @@ func (s *PostgresStore) GetDelivery(ctx context.Context, tenantID, id string) (d
 	return d, nil
 }
 
-// ListDeliveriesByEndpoint is the endpoint drill-down: one receiver's
-// delivery history, newest first. The events join hydrates each row with
-// the business fact it carried (event_type) and its replay pivot — this
-// surface lists deliveries ACROSS events, so a row must be readable
-// without a second fetch. INNER JOIN is safe here: a delivery row is
-// created in the same tx as its event (or referencing an event that
-// already committed, on the replay path), so the FK target always exists.
-// ListDeliveriesByEndpoint returns one page of one endpoint's deliveries,
-// newest first, and how many it has.
+// ListDeliveriesByEndpoint implements Store. A delivery always has its event,
+// so the inner join drops none.
 func (s *PostgresStore) ListDeliveriesByEndpoint(ctx context.Context, tenantID, endpointID string, limit, offset int) ([]domain.WebhookDelivery, int, error) {
 	if limit <= 0 {
 		limit = 50

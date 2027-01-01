@@ -10,26 +10,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
-// DispatcherConfig controls the outbox dispatcher loop.
+// DispatcherConfig sets how the Dispatcher runs.
 type DispatcherConfig struct {
-	// Interval is the poll cadence between ProcessBatch calls. Default 2s if zero.
+	// Interval is the wait between two batches, 2 s if zero.
 	Interval time.Duration
-	// BatchSize bounds how many rows are claimed per tick. Default 25 if zero.
+	// BatchSize is the most rows claimed at once, 25 if zero.
 	BatchSize int
-	// BatchTimeout bounds how long a single batch may run. Defaults to
-	// BatchSize × the per-row budget if zero. No row locks are held across
-	// the batch — the claim transaction commits immediately and the claim
-	// LEASE owns exclusion (ADR-072); the timeout bounds the tick so leased
-	// rows become re-claimable on schedule.
+	// BatchTimeout limits one batch, BatchSize times outboxPerRowBudget if
+	// zero. It must be shorter than the claim lease,
+	// outboxClaimLease(BatchSize). Otherwise another claim could take a row
+	// while this batch still works on it (ADR-072).
 	BatchTimeout time.Duration
 }
 
-// Dispatcher drains the webhook_outbox by handing each pending row to
-// Service.dispatchFromOutbox. It is the bridge between the durable outbox
-// (what producers enqueue) and the per-endpoint delivery pipeline
-// (webhook_events + webhook_deliveries). A row is marked 'dispatched' in the
-// transaction that saves its event and delivery rows. Per-endpoint HTTP retry
-// is then owned by Service.StartRetryWorker, independent of the outbox.
+// Dispatcher turns the rows of webhook_outbox into webhook events and
+// deliveries (Service.dispatchFromOutbox). Each row is marked dispatched in
+// the transaction that saves its event and deliveries. Sending a failed
+// delivery again is then the work of Service.StartRetryWorker.
 type Dispatcher struct {
 	outbox *OutboxStore
 	svc    *Service
@@ -37,9 +34,9 @@ type Dispatcher struct {
 	gate   leader.Gate
 }
 
-// NewDispatcher constructs the outbox drainer. gate is the leader gate
-// (ADR-114) — a required constructor parameter so a dispatcher cannot be
-// wired ungated; tests pass leader.AlwaysLead{}.
+// NewDispatcher returns a dispatcher. gate lets it run only on the leader
+// (ADR-114). It is a required argument, so that it cannot be forgotten; tests
+// pass leader.AlwaysLead{}.
 func NewDispatcher(outbox *OutboxStore, svc *Service, cfg DispatcherConfig, gate leader.Gate) *Dispatcher {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 2 * time.Second
@@ -48,22 +45,18 @@ func NewDispatcher(outbox *OutboxStore, svc *Service, cfg DispatcherConfig, gate
 		cfg.BatchSize = 25
 	}
 	if cfg.BatchTimeout <= 0 {
-		// Invariant chain (ADR-072): BatchSize×outboxPerRowBudget ≤
-		// BatchTimeout < outboxClaimLease(BatchSize). The old 30s
-		// default violated it (25×10s=250s > 30s): under a degraded DB
-		// the budget gate tripped and the unattempted remainder burned
-		// a DLQ slot with zero attempts while staying leased.
+		// Enough time for every row of the batch. With less, the batch would
+		// end before its last rows, and each of them would have lost a try
+		// without one.
 		cfg.BatchTimeout = time.Duration(cfg.BatchSize) * outboxPerRowBudget
 	}
 	return &Dispatcher{outbox: outbox, svc: svc, cfg: cfg, gate: gate}
 }
 
-// Config exposes the resolved configuration for the invariant test.
+// Config returns the configuration with its defaults filled in.
 func (d *Dispatcher) Config() DispatcherConfig { return d.cfg }
 
-// Start runs the dispatcher loop until ctx is cancelled. Intended to be
-// launched as a goroutine from cmd/hardcount during boot, alongside the existing
-// webhook retry worker.
+// Start runs the dispatcher until ctx ends.
 func (d *Dispatcher) Start(ctx context.Context) {
 	slog.InfoContext(ctx, "webhook outbox dispatcher started",
 		"interval", d.cfg.Interval.String(),
@@ -72,9 +65,8 @@ func (d *Dispatcher) Start(ctx context.Context) {
 	scheduler.Run(ctx, leader.RoleWebhookOutbox, d.cfg.Interval, d.gate, d.tick)
 }
 
-// tick drains one batch. Errors are logged and swallowed — the next tick will
-// retry. The per-tick timeout bounds a tick so leased rows are re-claimable
-// on schedule (no row locks are held across a batch post-ADR-072).
+// tick works through one batch. An error is logged, and the next tick tries
+// again.
 func (d *Dispatcher) tick(ctx context.Context) {
 	batchCtx, cancel := context.WithTimeout(ctx, d.cfg.BatchTimeout)
 	defer cancel()
@@ -89,19 +81,12 @@ func (d *Dispatcher) tick(ctx context.Context) {
 	}
 }
 
-// handle is the per-row handler. Returning nil marks the row 'dispatched';
-// returning an error schedules a retry (or DLQ after MaxOutboxAttempts).
+// handle dispatches one row. An error means that the row is tried again, until
+// MaxOutboxAttempts.
 //
-// Propagates the outbox row's livemode into ctx so the downstream Dispatch
-// lands the webhook_event/deliveries in the same partition and matches only
-// same-mode endpoints. Without this, a test-mode producer would cross over
-// to live endpoints (or vice versa) because the background dispatcher has
-// no intrinsic mode.
+// It sets the row's mode on ctx, because the dispatcher has none of its own.
+// The event then gets the row's mode and goes only to endpoints of that mode.
 func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 	ctx = postgres.WithLivemode(ctx, row.Livemode)
-	// handler-owns-mark (P5): the outbox row's dispatched-mark commits
-	// inside the same tx as the event + delivery rows, so a crash
-	// between the two can no longer mint a duplicate event with a fresh
-	// id. ProcessBatch's own success mark becomes a CAS no-op backstop.
 	return d.svc.dispatchFromOutbox(ctx, row.ID, row.TenantID, row.EventType, row.Payload)
 }

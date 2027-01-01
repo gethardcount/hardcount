@@ -15,10 +15,9 @@ var (
 		[]string{"status"},
 	)
 
-	// The outbox dead-letter counter counts a row once, when the mark that
-	// moved it to 'failed' applied. Every series starts at 0 (init below):
-	// a series born at 1 has no earlier sample, so increase() would miss the
-	// first dead letter.
+	// The outbox dead-letter counter counts a row once, when it is marked
+	// 'failed'. Every series starts at 0 (init below). One that started at 1
+	// would hide its first dead letter from increase().
 	webhookOutboxDeadLettered = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_webhook_outbox_dead_lettered_total",
@@ -37,9 +36,9 @@ func init() {
 	}
 }
 
-// recordWebhookDelivery counts a delivery's final outcome: "succeeded" (a 2xx
-// whose mark applied) or "failed" (its last retry failed, or it was given up
-// while still pending).
+// recordWebhookDelivery counts how a delivery ended: "succeeded", when a 2xx
+// answer was recorded, or "failed", when its last retry failed or it was given
+// up.
 func recordWebhookDelivery(status string) {
 	webhookDeliveries.WithLabelValues(status).Inc()
 }
