@@ -20,46 +20,36 @@ const (
 	InvoiceFinalized InvoiceStatus = "finalized"
 	InvoicePaid      InvoiceStatus = "paid"
 	InvoiceVoided    InvoiceStatus = "voided"
-	// InvoiceUncollectible marks an invoice that no further collection is
-	// attempted on, while it stays in financial reporting. These are
-	// Stripe's standard semantics. It differs from Voided, which annuls the
-	// invoice. Nothing sets it now: invoices written off on v0.12.0 or earlier
-	// keep it, and can still be voided or paid.
+	// InvoiceUncollectible is an invoice the operator has given up on. It
+	// still counts in the reports, unlike a voided one. Nothing sets it now.
+	// Invoices written off on v0.12.0 or earlier have it, and can still be
+	// voided or paid.
 	InvoiceUncollectible InvoiceStatus = "uncollectible"
 )
 
-// InvoiceBillingReason classifies the trigger that produced an invoice. It
-// mirrors Stripe's invoice.billing_reason. The invoices table stores it as
-// nullable, and older rows are NULL.
+// InvoiceBillingReason says what made an invoice. It is empty on some older
+// rows, which count as an operator's (OperatorComposed).
 //
-// SubscriptionCycle is the invoice the cycle scan emits at the end of a
-// natural period. SubscriptionCreate is the day-1 invoice earlier releases
-// issued; nothing issues one now. Manual is a standalone invoice an operator
-// creates. Topup is a draft that sells prepaid credit: its one line is a
-// commit line, and it is issued when it is paid.
+// SubscriptionCycle bills a period that ended. Manual is one an operator
+// wrote. Topup is a draft that sells credit, and is issued when it is paid.
 type InvoiceBillingReason string
 
 const (
 	BillingReasonSubscriptionCycle InvoiceBillingReason = "subscription_cycle"
-	// BillingReasonSubscriptionCreate is the day-1 invoice earlier releases
-	// issued for a plan's base fee billed in advance. Nothing issues one now;
-	// the stored ones keep it.
+	// BillingReasonSubscriptionCreate is a plan's base fee billed in advance.
+	// Only older releases made one.
 	BillingReasonSubscriptionCreate InvoiceBillingReason = "subscription_create"
-	// BillingReasonSubscriptionCancel is the final invoice of a plan that
-	// ends or moves mid-period. It covers the usage from
-	// current_period_start to canceled_at.
-	// It is distinct from subscription_cycle, so reporting and the dashboard
-	// can label it as a true-up at cancel, not a normal cycle close.
+	// BillingReasonSubscriptionCancel is the last invoice of a plan that ended
+	// or changed in mid-period. It bills the usage from the period's start to
+	// canceled_at.
 	BillingReasonSubscriptionCancel InvoiceBillingReason = "subscription_cancel"
-	// BillingReasonSubscriptionUpdate is the invoice an earlier release cut
-	// when a subscription's items changed in the middle of a period. Nothing
-	// writes it now; the invoices that carry it keep it, and it still keeps
-	// them out of the period's one-invoice slot.
+	// BillingReasonSubscriptionUpdate is an invoice for a change in
+	// mid-period. Only older releases made one. It is not the period's own
+	// invoice, of which there can be one.
 	BillingReasonSubscriptionUpdate InvoiceBillingReason = "subscription_update"
 	BillingReasonManual             InvoiceBillingReason = "manual"
-	// BillingReasonThreshold is the invoice an earlier release issued in the
-	// middle of a period when a subscription's spend threshold was crossed.
-	// Nothing writes it now; the invoices that carry it keep it.
+	// BillingReasonThreshold is an invoice made in mid-period when a
+	// subscription reached its spending limit. Only older releases made one.
 	BillingReasonThreshold InvoiceBillingReason = "threshold"
 	BillingReasonTopup     InvoiceBillingReason = "topup"
 )
@@ -71,71 +61,57 @@ const (
 	PaymentPending   InvoicePaymentStatus = "pending"
 	PaymentSucceeded InvoicePaymentStatus = "succeeded"
 	PaymentFailed    InvoicePaymentStatus = "failed"
-	// PaymentUnknown marks an invoice whose charge was sent to Stripe and has
-	// no result yet: Stripe is still working on it, or its answer was lost (a
-	// 5xx, a timeout, a crash). Every charge writes it before the confirm. The
-	// webhook settles it, or the reconciler does by asking Stripe after a
-	// cool-off window.
+	// PaymentUnknown: a charge was sent and its result is not known. Stripe is
+	// still working on it, or its answer was lost. Every charge sets this
+	// before its confirm. The webhook records the result, or the reconciler
+	// asks Stripe a little later.
 	PaymentUnknown InvoicePaymentStatus = "unknown"
 )
 
-// IsInFlight reports whether a charge attempt is still settling: its result is
-// not known, so neither is the captured amount. This is the one definition of
-// "in flight".
+// IsInFlight reports whether the result of a charge is not known yet. Whoever
+// changes such an invoice must refuse or wait: a credit or a second charge
+// could leave money that was taken unaccounted for. PaymentBlocksAction lists
+// the exceptions.
 //
-// A path that changes an invoice refuses or waits while this is true: crediting
-// or re-charging an invoice with an open payment strands captured money, or
-// reverses tax on a sale that may still complete. Void and offline payment are
-// the exception, once the charge's hold has ended, but not on an unpaid top-up
-// (PaymentBlocksAction).
-//
-// Code outside this file asks Invoice.PaymentInFlight instead, which answers
-// for the whole invoice row. A test in internal/arch enforces that.
+// Code outside this file calls Invoice.PaymentInFlight instead; a test in
+// internal/arch checks that.
 func (s InvoicePaymentStatus) IsInFlight() bool {
 	return s == PaymentUnknown
 }
 
-// PaymentInFlight reports whether a payment may be open on this invoice: one
-// that may still take money, so its outcome is not known yet. Every action
-// that must refuse or wait while that is true asks here. These are void,
-// offline payment, Collect, invoice emails and the hosted Pay
-// button.
+// PaymentInFlight reports whether a payment of this invoice may still take
+// money, because its result is not known. Every action that must wait for that
+// asks here.
 //
-// The answer is the payment status alone (IsInFlight). It does not read the
-// charge hold, which a charge writes on the invoice before its PaymentIntent
-// is there. PaymentBlocksActionHeld adds the hold for void and offline
-// payment.
+// It does not look at the charge hold, which a charge takes before its payment
+// exists. PaymentBlocksActionHeld does, for a void and an offline payment.
 func (i Invoice) PaymentInFlight() bool {
 	return i.PaymentStatus.IsInFlight()
 }
 
-// OperatorComposed reports whether an operator made the invoice (POST
-// /v1/invoices), not billing for a subscription. BillingReasonManual is the
-// stamp Create writes; an empty reason is a draft written before the stamp
-// existed, and counts as an operator's too. An operator's draft
-// computes its tax at finalize, and its lines keep the amounts entered.
+// OperatorComposed reports whether an operator wrote the invoice (POST
+// /v1/invoices). An empty reason counts as well: it is an older one. The tax
+// of an operator's draft is worked out at finalize, and its lines keep the
+// amounts that were entered.
 func (i Invoice) OperatorComposed() bool {
 	return i.BillingReason == "" || i.BillingReason == BillingReasonManual
 }
 
-// PaidFromCreditOnly reports whether the invoice is a usage invoice: it bills
-// a subscription's usage. It is the one kind credit pays (ADR-088's
-// 2026-12-09 amendment), and credit is the only thing that pays one still
-// being collected: no card is charged and no payment is recorded for it,
-// because the tax was charged when the credit was bought (ADR-078's
-// 2026-12-09 amendment). What credit does not cover is taken from the
-// customer's next credit purchase, so it stays queued until credit settles it
-// or it is voided. An operator's invoice and a top-up are paid in money,
-// never from credit. Every place that applies credit, charges a card, records
-// a payment or offers to asks this.
+// PaidFromCreditOnly reports whether this is a usage invoice. Only credit pays
+// one, and credit pays nothing else (ADR-088). No card is charged for it and
+// no payment is recorded, because the tax was paid when the credit was bought
+// (ADR-078). What the credit does not cover waits for the customer's next
+// purchase of credit, or for a void.
+//
+// Everything that applies credit, charges a card or records a payment asks
+// this.
 func (i Invoice) PaidFromCreditOnly() bool {
 	return !i.OperatorComposed() && i.BillingReason != BillingReasonTopup
 }
 
-// AwaitingCredit reports whether credit does not cover a usage invoice yet: it
-// is open with an amount due, which the customer's next credit purchase pays
-// first. The hosted page, the PDF and the dashboard then say so, in place of
-// "paid from prepaid credit" or a due date.
+// AwaitingCredit reports whether a usage invoice has an amount that credit
+// does not cover yet. The customer's next purchase of credit pays it first.
+// The payment page, the PDF and the dashboard say so, and show no due date.
 func (i Invoice) AwaitingCredit() bool {
 	return i.PaidFromCreditOnly() && i.OpenForPayment() && i.AmountDueCents > 0
 }
@@ -151,15 +127,14 @@ func PaidFromCreditOnlySQL(i string) string {
 // the invoice's attention reason.
 const PaidFromCreditCode = "paid_from_credit"
 
-// InvoiceAlreadyPaidCode is the refusal of a payment or a settle on an
-// invoice that is already paid: Collect payment's 409 code, which the
-// collector reads as "another writer paid it first".
+// InvoiceAlreadyPaidCode is the error code when an invoice is paid already.
+// Collect payment answers it with a 409, and the billing run takes it to mean
+// that something else paid the invoice first.
 const InvoiceAlreadyPaidCode = "invoice_already_paid"
 
-// ErrCreditNotApplied marks a collect from credit that failed in the credit
-// apply, before the settle. The collector leaves that invoice for its next
-// run, as a failed apply wrote nothing; a failure after it is an error the
-// run counts.
+// ErrCreditNotApplied means the customer's credit could not be applied and
+// nothing was saved. The billing run leaves the invoice for the next one. Any
+// later failure counts as an error of the run.
 var ErrCreditNotApplied = errors.New("the customer's credit could not be applied")
 
 // UnpaidTopup reports whether the invoice is a top-up not yet paid: a draft
@@ -169,13 +144,11 @@ func (i Invoice) UnpaidTopup() bool {
 	return i.Status == InvoiceDraft && i.BillingReason == BillingReasonTopup
 }
 
-// VoidedBeforeIssue reports whether a voided invoice was voided as a draft:
-// it has no BillToSnapshot, which only issuing writes. Its IssuedAt and DueAt,
-// if it has them, are a draft's: an operator's draft gets both when it is
-// made, a top-up none. The PDF prints "Never issued" in place of both, and
-// Activity shows no "finalized" row.
-// An invoice issued before migration 0177 and voided later has no
-// BillToSnapshot either, and reads the same.
+// VoidedBeforeIssue reports whether the invoice was voided as a draft: it has
+// no BillToSnapshot, which only issuing writes. Do not look at IssuedAt: an
+// operator's draft has one. The PDF then says "Never issued". An invoice
+// issued before migration 0177 and voided later has no BillToSnapshot either,
+// and looks the same.
 func (i Invoice) VoidedBeforeIssue() bool {
 	return i.Status == InvoiceVoided && i.BillToSnapshot == nil
 }
@@ -200,17 +173,17 @@ func (i Invoice) HasPaymentToReturn() bool {
 	return i.PaymentAnomalyKind == EventPaymentDuplicateCharge || i.PaymentAnomalyKind == EventPaymentReceivedOnVoidedInvoice
 }
 
-// PaymentToRefundSQL is the invoices, under alias, with a payment the operator
-// still has to refund in Stripe: HasPaymentToReturn, and the refunds of that
-// payment that succeeded add up to less than it took. A refund that fails
-// later stops counting, so the invoice comes back.
+// PaymentToRefundSQL is true for an invoice aliased alias with a payment that
+// the operator still has to refund in Stripe: HasPaymentToReturn, and its
+// refunds that succeeded add up to less than it took. If a refund fails later,
+// the invoice is back.
 //
-// A payment the customer's bank took back in a lost dispute is out: Stripe
-// refuses a refund of it. An amount of 0 is one the caller did not know; any
-// refund of it counts as all of it.
+// A payment the bank took back in a lost dispute does not count, because
+// Stripe refuses to refund it. When the amount is 0, which means not known,
+// any refund counts as all of it.
 //
-// The invoice's notice, the invoice list's payment_to_refund filter and Home
-// all read this one rule.
+// The invoice's notice, the list's payment_to_refund filter and the
+// dashboard's Home page all use this.
 func PaymentToRefundSQL(alias string) string {
 	return "(" + alias + ".payment_anomaly_kind IN ('" + EventPaymentDuplicateCharge + "', '" + EventPaymentReceivedOnVoidedInvoice + "')" + `
 		AND COALESCE((SELECT sum(r.amount_cents) FROM invoice_stripe_refunds r
@@ -254,15 +227,9 @@ func TopupPayableSQL(alias, param string) string {
 		alias, param, int64(TopupPayWindow/time.Second))
 }
 
-// HasCardPayment reports whether this invoice's settled money is refundable to
-// a card: a Stripe PaymentIntent backs it. False for a never-charged invoice,
-// one paid by credits or with nothing due, and one paid out of band
-// (PaidOutOfBand).
-//
-// It is the one answer to "can money go back the way it came?". A bare
-// emptiness check gives the same answer, because the PaymentIntent column
-// holds only Stripe's IDs, and an offline payment leaves it empty (migration
-// 00203 refuses anything else).
+// HasCardPayment reports whether the invoice was paid through Stripe, so money
+// can go back to a card. It is false when it was paid by credit or outside
+// Stripe, or owed nothing.
 func (i Invoice) HasCardPayment() bool {
 	return i.StripePaymentIntentID != ""
 }
@@ -281,20 +248,18 @@ func (i Invoice) PaidAndSucceeded() bool {
 	return i.Status == InvoicePaid && i.PaymentStatus == PaymentSucceeded
 }
 
-// CardRefundsSQL is the one definition of what has gone, or may still go,
-// back to the card that paid an invoice, as two columns for the invoice row
-// aliased inv:
+// CardRefundsSQL returns what has gone back to the card that paid an invoice,
+// or still may, as two columns for the invoice aliased inv:
 //
-//   - notes_cents: the card refunds of its credit notes not voided, failed
-//     ones too, since a retry may send them; a note that holds a refund made
-//     in Stripe counts it here, once;
-//   - stripe_cents: the refunds made in Stripe of the invoice's payment that
-//     no note holds and that moved or may move money (succeeded, pending,
-//     requires_action), whatever the operator decided about them.
+//   - notes_cents: the card refunds of its credit notes, except voided ones.
+//     Failed ones count, because they may be tried again. A refund made in
+//     Stripe that a note has counts here, once;
+//   - stripe_cents: the refunds made in Stripe that no note has, and that
+//     moved money or may. What the operator decided about them does not
+//     matter.
 //
-// except is a placeholder for a refund made in Stripe to leave out (the one a
-// caller is recording), or NULL. The doctor check reads both columns, and a
-// credit note's cap (creditnote's amountLeftToReturn) reads stripe_cents.
+// except is a placeholder for one Stripe refund to leave out, which the caller
+// is recording, or NULL.
 func CardRefundsSQL(inv, except string) string {
 	return `(SELECT COALESCE(SUM(cn.refund_amount_cents), 0) FROM credit_notes cn
 		WHERE cn.tenant_id = ` + inv + `.tenant_id AND cn.invoice_id = ` + inv + `.id AND cn.status IN ('draft', 'issued')) AS notes_cents,
@@ -306,12 +271,9 @@ func CardRefundsSQL(inv, except string) string {
 		  AND NOT EXISTS (SELECT 1 FROM credit_notes h WHERE h.tenant_id = sr.tenant_id AND h.stripe_refund_id = sr.stripe_refund_id)) AS stripe_cents`
 }
 
-// Provider PaymentIntent statuses, verbatim from Stripe: the status a read of
-// a PaymentIntent returns (payment.PaymentIntentResult.Status), and the value
-// stored in Invoice.ProviderPaymentStatus. The payment reconciler decides
-// from this status whether a charge was paid, failed or is still open, and
-// ConfirmPaymentIntent reads it when Stripe refuses a confirm for the
-// PaymentIntent's state.
+// Stripe's statuses of a payment, as Stripe sends them. The reconciler decides
+// by them whether a charge was paid, failed or is still open.
+// Invoice.ProviderPaymentStatus stores one.
 const (
 	ProviderPIRequiresPaymentMethod = "requires_payment_method"
 	ProviderPIRequiresConfirmation  = "requires_confirmation"
@@ -335,20 +297,14 @@ type Invoice struct {
 	Currency       string               `json:"currency"`
 	SubtotalCents  int64                `json:"subtotal_cents"`
 	DiscountCents  int64                `json:"discount_cents"`
-	// TaxFacts is the tax-calculation bundle. It is embedded
-	// untagged, so its JSON keys sit flat on the invoice, byte for byte as
-	// the flat fields it replaced (TestInvoiceTaxFactsWireCompat pins this).
-	// tax_facts.go says why this is one shared type and not hand-copied
-	// mirrors.
+	// TaxFacts is what the tax calculation produced. Embed it without a tag,
+	// so its fields stay top-level in the JSON
+	// (TestInvoiceTaxFactsWireCompat).
 	TaxFacts
-	// TaxTransactionID is the committed upstream transaction reference
-	// (Stripe Tax: tx_xxx), captured at finalize. It is the provider's
-	// durable record of the tax decision, and the handle the provider needs
-	// for a later reversal when a credit note is issued against this
-	// invoice. It is empty for providers without durable state (none,
-	// manual), and for invoices whose finalize has not committed tax yet. It
-	// belongs to the invoice's lifecycle, so it is not part of TaxFacts on
-	// purpose: Commit writes it, and the calculation does not produce it.
+	// TaxTransactionID is the provider's ID of the tax as it was reported at
+	// finalize (Stripe: tx_…). A credit note's reversal needs it. It is empty
+	// until the tax is reported, and for a provider that records nothing
+	// (none, manual).
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
 	// TaxInclusive is whether the invoice's prices include tax. A subscription
 	// invoice records the setting its lines were priced under; a manual
@@ -357,44 +313,31 @@ type Invoice struct {
 	// API, and in the invoice and payment webhooks.
 	TaxInclusive bool `json:"tax_inclusive"`
 
-	// The PaymentAnomaly* fields are the durable marker of an anomaly on the
-	// settle path (ADR-068). Kind is the per-cause event name
-	// (payment.duplicate_charge, payment.amount_mismatch or
-	// payment.received_on_voided_invoice). The PaymentIntent ID is the
-	// offending PaymentIntent, and captured is the amount Stripe took. There
-	// is one slot, and the last anomaly wins. It drives the Critical
-	// attention banner, even on terminal invoices.
+	// The PaymentAnomaly* fields say that money came in that does not fit
+	// (ADR-068): the event's name, the payment, and what Stripe took. There is
+	// room for one, and the last one wins. The dashboard shows a critical
+	// notice for it, on a paid or void invoice too.
 	PaymentAnomalyKind            string `json:"payment_anomaly_kind,omitempty"`
 	PaymentAnomalyPaymentIntentID string `json:"payment_anomaly_payment_intent_id,omitempty"`
 	PaymentAnomalyCapturedCents   int64  `json:"payment_anomaly_captured_cents,omitempty"`
-	// TaxNextRetryAt is the next attempt of a tax commit or tax reversal that
-	// failed in its sweep (invoice.DeferTaxWork), on an invoice past draft:
-	// an eighth of the time since the invoice's last write, at least 1 hour
-	// and at most 12 hours. It is cleared when the tax transaction is
-	// recorded or the reversal is stamped. A draft has none.
+	// TaxNextRetryAt is when to try again to report or reverse this invoice's
+	// tax, after that failed (invoice.DeferTaxWork). The wait is an eighth of
+	// the time since the invoice last changed, from 1 to 12 hours. It is
+	// cleared once that is done. A draft has none.
 	TaxNextRetryAt *time.Time `json:"tax_next_retry_at,omitempty"`
-	// TaxReversedAt records when the upstream tax transaction was reversed
-	// on void (or on a write-off before ADR-111), or when there was nothing
-	// left to reverse. NULL on a voided stripe_tax invoice that
-	// still carries a TaxTransactionID means the reversal is not confirmed
-	// yet. RetryPendingTaxReversal keys on this to re-drive a failed
-	// reversal, as the #267 commit reconciler does for commits (migration
-	// 0122).
+	// TaxReversedAt is when the reported tax was reversed after a void, or
+	// found to have nothing left to reverse. Nil on a voided invoice with a
+	// TaxTransactionID means that it still has to be: RetryPendingTaxReversal
+	// looks for those.
 	TaxReversedAt *time.Time `json:"tax_reversed_at,omitempty"`
-	// PaymentCardBrand and PaymentCardLast4 record the card that settled
-	// this invoice. They are filled at payment_intent.succeeded, by looking
-	// up the PaymentIntent's payment_method in the payment_methods table.
-	// They are empty when the payment method is unknown to us (one-off
-	// Checkout cards). The activity timeline shows them as a sub-line on the
-	// "Invoice paid" row (migration 0077, ADR-020).
+	// PaymentCardBrand and PaymentCardLast4 are the card that paid, as Stripe
+	// gives it. The timeline shows them (ADR-020). They are empty when the
+	// invoice was not paid by card, or the card could not be read.
 	PaymentCardBrand string `json:"payment_card_brand,omitempty"`
 	PaymentCardLast4 string `json:"payment_card_last4,omitempty"`
-	// Attention is the one "needs operator attention" field, computed on
-	// read by classifyInvoiceAttention in internal/invoice. It is never stored. It is always
-	// derived from the durable fields above (payment_status,
-	// last_payment_error) plus due_at. It is nil when the
-	// invoice is healthy (terminal, or no failure mode active).
-	// docs/adr/009-invoice-attention.md has the wire-shape contract.
+	// Attention is what the invoice needs from the operator, and nil when it
+	// needs nothing. classifyInvoiceAttention in package invoice works it out
+	// on each read; it is never stored (ADR-009).
 	Attention           *Attention `json:"attention,omitempty"`
 	TotalAmountCents    int64      `json:"total_amount_cents"`
 	AmountDueCents      int64      `json:"amount_due_cents"`
@@ -402,106 +345,79 @@ type Invoice struct {
 	CreditsAppliedCents int64      `json:"credits_applied_cents"`
 	BillingPeriodStart  time.Time  `json:"billing_period_start"`
 	BillingPeriodEnd    time.Time  `json:"billing_period_end"`
-	// BillingTimezone is the IANA timezone the invoice's dates are shown in,
-	// normally the one whose midnights bound its period. It is copied from the
-	// subscription's snapshot (ADR-077) when the invoice is created, and it
-	// never changes after that. BillingPeriodDisplay is computed in this zone,
-	// not the live tenant timezone, so its days stay the same even after a
-	// tenant changes its timezone. Manual invoices stamp the org zone at
-	// creation too. It is empty only on older rows: engine rows written before
-	// migration 0134, and manual rows written before manual invoices stamped
-	// it. The read path then falls back to the live tenant timezone.
+	// BillingTimezone is the timezone in which the invoice's dates are shown.
+	// It is copied when the invoice is made (ADR-077) and never changes, so
+	// the dates stay the same when the tenant changes theirs. Some older rows
+	// have none, and use the tenant's.
 	BillingTimezone string `json:"billing_timezone,omitempty"`
-	// BillToSnapshot and SupplierSnapshot are the buyer and seller details
-	// this invoice was issued with (ADR-109), written in the transaction that
-	// took it out of draft. Nil on drafts, which render live, and on invoices
-	// issued before migration 0177, which keep rendering live because nothing
-	// records what they showed.
+	// BillToSnapshot and SupplierSnapshot are the buyer and the seller as they
+	// were when the invoice was issued (ADR-109). They are nil on a draft and
+	// on an invoice from before migration 0177, and those show today's
+	// details.
 	BillToSnapshot   *DocumentBillTo   `json:"bill_to_snapshot,omitempty"`
 	SupplierSnapshot *DocumentSupplier `json:"supplier_snapshot,omitempty"`
-	// BillingPeriodDisplay is the period as people read it, ending on the
-	// inclusive last covered day ("Jun 1, 2028 – Jun 30, 2028"). It shows
-	// dates only, in the tenant timezone, which is the industry-standard
-	// period display (ADR-058). It is computed on read and never stored. The
-	// raw half-open BillingPeriodStart and BillingPeriodEnd above stay as
-	// they are (the SDK contract). It is empty for one-off and no-period
-	// invoices, so callers leave out the period row. Every surface that shows
-	// the period (PDF, dashboard, list) shows this one value as is, so the Go
-	// and TS code cannot drift apart. The hosted invoice page shows no
-	// period, but its linked PDF does.
+	// BillingPeriodDisplay is the period for people, with its last day
+	// included: "Jun 1, 2028 – Jun 30, 2028" (ADR-058). It is worked out on
+	// each read, and empty when there is no period. Show this text as it is,
+	// so that the PDF and the dashboard agree. BillingPeriodStart and
+	// BillingPeriodEnd keep the exact times, and the end is not included in
+	// those.
 	BillingPeriodDisplay string     `json:"billing_period_display,omitempty"`
 	IssuedAt             *time.Time `json:"issued_at,omitempty"`
 	DueAt                *time.Time `json:"due_at,omitempty"`
 	PaidAt               *time.Time `json:"paid_at,omitempty"`
 	VoidedAt             *time.Time `json:"voided_at,omitempty"`
 	UncollectibleAt      *time.Time `json:"uncollectible_at,omitempty"`
-	// StripePaymentIntentID is the Stripe PaymentIntent behind the invoice's
-	// latest charge, and only that: empty when no charge was sent, and for an
-	// invoice paid out of band.
+	// StripePaymentIntentID is the Stripe payment of the latest charge. It is
+	// empty when none was sent, and when the invoice was paid outside Stripe.
 	StripePaymentIntentID string `json:"stripe_payment_intent_id,omitempty"`
-	// PaidOutOfBand is set when the operator recorded the payment as made
-	// outside Hardcount (RecordOfflinePayment: a bank transfer, a cheque,
-	// cash). It is Stripe's paid_out_of_band. Such an invoice has no
-	// PaymentIntent (a CHECK enforces both), so there is no card to refund.
+	// PaidOutOfBand is true when the operator recorded a payment made outside
+	// Hardcount, such as a bank transfer (RecordOfflinePayment). There is then
+	// no Stripe payment, which a CHECK makes sure of, and no card to refund.
 	PaidOutOfBand     bool   `json:"paid_out_of_band"`
 	LastPaymentError  string `json:"last_payment_error,omitempty"`
 	AutoChargePending bool   `json:"auto_charge_pending,omitempty"`
-	// InvoiceEmailedAt is the send-once marker for the invoice email that the
-	// auto-charge collector sends when no card can pay the invoice. It is
-	// stamped after the email is queued, and checked so the next visit sends
-	// nothing more. An operator's "Email invoice" does not stamp it. The
-	// finalize response carries it, so "Save & send" can skip its own send
-	// when the collector already emailed the invoice.
+	// InvoiceEmailedAt is when the billing run emailed the invoice because no
+	// card could pay it. It is set once the email is queued, so the next run
+	// sends no other. An operator's "Email invoice" does not set it. The
+	// answer to a finalize request has it, so the dashboard's "Save & send"
+	// knows not to send the same email again.
 	InvoiceEmailedAt *time.Time `json:"invoice_emailed_at,omitempty"`
-	// ChargeAttemptSeq seeds the Stripe charge idempotency key
-	// (payment.ChargeIdempotencyKey). charge_hold.go says what moves it. It
-	// is never serialized: it is part of how a charge is sent, not invoice
-	// data an operator reads.
+	// ChargeAttemptSeq is the charge counter, which is part of the Stripe
+	// idempotency key (payment.ChargeIdempotencyKey). charge_hold.go says what
+	// moves it. The API does not show it.
 	ChargeAttemptSeq int64 `json:"-"`
 
-	// ProviderPaymentStatus is Stripe's verbatim PaymentIntent status at the
-	// last reconciler poll, and ProviderSyncedAt is when we looked (migration
-	// 0167). They are observations. PaymentStatus stays the authoritative
-	// money state. These fields never override it, and nothing derives money
-	// from them.
+	// ProviderPaymentStatus is Stripe's status of the payment when the
+	// reconciler last asked, and ProviderSyncedAt when that was. They show the
+	// operator what a payment waits for, and let the reconciler take the least
+	// recently checked first. PaymentStatus alone says whether the invoice is
+	// paid: never decide about money by these.
 	//
-	// Without them, a payment waiting on the customer looks the same as one
-	// settling normally. Recording them lets the sweep rotate instead of
-	// sticking on a frozen row. It lets the banner say "waiting on the
-	// customer since <date>" instead of promising resolution. And it lets
-	// the gate offer a cancel when the provider itself, not a guess here,
-	// says no money moved.
-	//
-	// Empty or zero means never polled: every row from before 0167, and
-	// every invoice whose payment has not been in flight long enough for a
-	// sweep. Treat unknown-because-unpolled as "no information", never as
-	// "not stuck".
+	// Empty means Stripe was never asked. It does not mean that the payment is
+	// going well.
 	ProviderPaymentStatus string     `json:"provider_payment_status,omitempty"`
 	ProviderSyncedAt      *time.Time `json:"provider_synced_at,omitempty"`
 
-	// PublicToken is the credential in the hosted invoice URL, like Stripe's
-	// hosted_invoice_url. An invoice gets it when it is finalized. An unpaid
-	// top-up gets it when it is created, since its hosted page is how the
-	// customer pays it. Other drafts have an empty token. The
-	// rotate-public-token endpoint replaces it if the URL ever leaks. It is
-	// left out of the JSON when empty, so list responses stay clean on older
-	// invoices that were never given one.
+	// PublicToken is the secret in the address of the invoice's payment page.
+	// An invoice gets it at finalize, and a top-up when it is made, because
+	// the customer pays it there. Other drafts have none. The
+	// rotate-public-token call replaces one that has leaked.
 	PublicToken        string `json:"public_token,omitempty"`
 	NetPaymentTermDays int    `json:"net_payment_term_days"`
 	Memo               string `json:"memo,omitempty"`
-	// Footer is the tenant's invoice footer as it was when this invoice was
-	// issued, copied by the issue stamp (ADR-109). Empty on a draft, and on
-	// an invoice issued with no footer set or before footers were copied.
+	// Footer is the tenant's footer text as it was when the invoice was issued
+	// (ADR-109). It is empty on a draft, and when there was none.
 	Footer    string    `json:"footer,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// BillingReason classifies the trigger that produced this invoice. It is
-	// stamped at creation and never changed.
+	// BillingReason says what made this invoice. It is set then and never
+	// changes.
 	BillingReason InvoiceBillingReason `json:"billing_reason,omitempty"`
-	// CustomerStarted is true for a top-up the customer started from their
-	// cost link. Stamped at creation and never changed. The scheduler
-	// withdraws one left unpaid (CustomerTopupAbandonAfter).
+	// CustomerStarted is true for a top-up that the customer started from
+	// their cost link. It never changes. One that is left unpaid is withdrawn
+	// (CustomerTopupAbandonAfter).
 	CustomerStarted bool `json:"customer_started"`
 }
 
@@ -511,9 +427,9 @@ type Invoice struct {
 // (invoice.Service.WithdrawAbandonedTopups).
 const CustomerTopupAbandonAfter = 2 * time.Hour
 
-// InvoiceLineItemType is what a line bills: usage, an add-on, or a base fee.
-// The engine writes no base-fee line now: earlier releases' invoices carry
-// them, and an operator may add one to a one-off invoice.
+// InvoiceLineItemType is what a line bills: usage, an add-on or a base fee.
+// Billing writes no base fee now. Older invoices have them, and an operator
+// may add one by hand.
 type InvoiceLineItemType string
 
 const (
@@ -545,40 +461,31 @@ type InvoiceLineItem struct {
 	TenantID  string              `json:"tenant_id,omitempty"`
 	LineType  InvoiceLineItemType `json:"line_type"`
 	MeterID   string              `json:"meter_id,omitempty"`
-	// MeterUnit is the meter's unit ("tokens", "seconds", …), stamped on
-	// usage lines at write time. Invoice renderers use it to apply the
-	// pricing display-scale convention (token rates are quoted per 1M, see
-	// MeterUnitDisplayScale). A join would re-label old documents when a
-	// meter is edited, so the unit is stamped. It is empty on non-usage
-	// lines, and on lines written before migration 0173's backfill ran.
+	// MeterUnit is the meter's unit ("tokens", "seconds"), copied to a usage
+	// line when it is written, so that editing the meter does not change old
+	// invoices. MeterUnitDisplayScale uses it to show a token rate for 1M
+	// tokens. It is empty on other lines and on some older ones.
 	MeterUnit   string `json:"meter_unit,omitempty"`
 	Description string `json:"description"`
-	// Quantity and QuantityDecimal are the two stored quantity columns. The
-	// integer is the decimal truncated. QuantityDecimal is the exact
-	// (possibly fractional) usage quantity. It is zero on lines that store
-	// none (base-fee, proration and manual lines), which then use Quantity.
-	// Neither is on the wire: MarshalJSON sends the one exact value,
-	// ExactQuantity, as `quantity` (#1374).
+	// Quantity and QuantityDecimal are the line's quantity as stored: in whole
+	// units, and exactly. QuantityDecimal is zero on a line that has only
+	// whole units. Use ExactQuantity, which the API sends as `quantity`.
 	Quantity        int64           `json:"-"`
 	QuantityDecimal decimal.Decimal `json:"-"`
-	// UnitAmountCents is the stored whole-cent unit price. It is not on the
-	// wire, because a sub-cent rate collapses to 0 in it. The line sends
-	// DisplayUnitAmountDecimal as `unit_amount_decimal` instead (#1374).
+	// UnitAmountCents is the price of a unit in whole cents. A rate below a
+	// cent is 0 here, so the API sends DisplayUnitAmountDecimal instead, as
+	// `unit_amount_decimal`.
 	UnitAmountCents int64   `json:"-"`
 	AmountCents     int64   `json:"amount_cents"`
 	TaxRate         float64 `json:"tax_rate"` // Percent rate (4-decimal precision). ADR-042/043.
 	TaxAmountCents  int64   `json:"tax_amount_cents"`
 	TaxJurisdiction string  `json:"tax_jurisdiction,omitempty"`
 	TaxCode         string  `json:"tax_code,omitempty"`
-	// TaxabilityReason carries Stripe's structured reason (for example
-	// "standard_rated", "reverse_charge", "not_collecting",
-	// "customer_exempt", "product_exempt", "zero_rated"), or one of
-	// Hardcount's own: TaxReasonPaidFromCredit on a usage line, and, on a
-	// top-up line stored before tax moved to the top-up,
-	// TaxReasonPrepaidCreditPurchase. The dashboard shows a badge for
-	// non-trivial values, and the PDF adds a legend when a line is
-	// customer-exempt, product-exempt, paid from credit or an untaxed credit
-	// purchase. Otherwise it is empty for non-Stripe providers.
+	// TaxabilityReason is why the line is taxed as it is: Stripe's word, such
+	// as "standard_rated" or "customer_exempt", or one of ours
+	// (TaxReasonPaidFromCredit, TaxReasonPrepaidCreditPurchase). The dashboard
+	// shows it, and the PDF explains a line without tax. It is empty for the
+	// other tax providers.
 	TaxabilityReason string `json:"tax_reason,omitempty"`
 	TotalAmountCents int64  `json:"total_amount_cents"`
 	Currency         string `json:"currency"`
@@ -586,50 +493,41 @@ type InvoiceLineItem struct {
 	// the events that price takes (ADR-130 §16). Empty on other lines.
 	PriceID        string            `json:"price_id,omitempty"`
 	DimensionMatch map[string]string `json:"dimension_match,omitempty"`
-	// NominalUnitAmountDecimal is the configured per-unit rate that was
-	// billed (decimal cents) on per_unit usage lines. It is the clean
-	// rate-card figure (0.0003 = $0.000003/token). effectiveUnitAmountDecimal
-	// (amount÷quantity) differs by the cent rounding of the line total: 6,000
-	// tokens billed 2¢ give an effective 0.00033¢ and a nominal 0.0003¢.
+	// NominalUnitAmountDecimal is the rate the line was billed at, in cents,
+	// as set on the price: 0.0003 for a token. Dividing the amount by the
+	// quantity gives another figure, because the amount is rounded to a cent.
 	//
-	// It is stamped at build from the price version the line was rated at,
-	// not derived on read. An edit keeps the price ID, so re-reading the
-	// price gives its latest rate, not the rate billed (ADR-054).
+	// It is saved when the line is built. Do not read it from the price later:
+	// an edit keeps the price's ID, so that would give the newest rate
+	// (ADR-054).
 	//
-	// It is nil on every line with no single configured rate, and those
-	// lines fall back to the effective rate:
-	//   - base_fee and proration lines, where the effective rate is the true
-	//     figure;
-	//   - graduated and package usage billed before migration 00277, which
-	//     is blended, with no single rate;
-	//   - add_on, discount and tax lines, whose whole-cent unit already
-	//     equals the nominal rate.
+	// It is nil on a line without one set rate, and the divided figure is then
+	// shown:
+	//   - a base fee or a part of one;
+	//   - usage on graduated or package prices, from before migration 00277;
+	//   - an add-on, a discount or tax, whose whole-cent price is exact
+	//     already.
 	//
-	// It is internal (json:"-"). The wire's unit_amount_decimal already
-	// carries the display value through DisplayUnitAmountDecimal, so sending
-	// this too would duplicate it on per_unit lines.
+	// The API sends it only as part of unit_amount_decimal
+	// (DisplayUnitAmountDecimal).
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 	BillingPeriodStart       *time.Time       `json:"billing_period_start,omitempty"`
 	BillingPeriodEnd         *time.Time       `json:"billing_period_end,omitempty"`
 	CreatedAt                time.Time        `json:"created_at"`
 
-	// CommitGrantedCents marks this line as a prepaid-commit purchase
-	// (ADR-078). When the top-up is paid, the customer is granted a
-	// credit block of this many cents (grant_kind='commit'). It may differ
-	// from AmountCents, because a discounted commit sells $10k of credits
-	// for $9k. It is valid only on an add_on line of a top-up invoice, alone
-	// on it. buildLineItem and the store enforce that, and a CHECK
-	// constraint backs the line rule up. Nil means not a commit line.
+	// CommitGrantedCents is the credit this line sells (ADR-078), and nil on
+	// any other line. Paying the top-up grants it. It can differ from
+	// AmountCents, as when $10k of credit is sold for $9k. Only the one line
+	// of a top-up may have it; the code and a CHECK make sure of that.
 	CommitGrantedCents *int64 `json:"commit_granted_cents,omitempty"`
-	// CreditValidDays is how many days the credit a commit line buys stays
-	// usable after the payment, copied from the tenant's
-	// topup_credit_valid_days when the top-up is created. Nil: it never
-	// expires. A number of days, not an instant, so a late payment still
-	// gets the whole period.
+	// CreditValidDays is for how many days after the payment the bought credit
+	// can be used, copied from the tenant's setting when the top-up is made.
+	// Nil means it never expires. It is a number of days and not a date, so a
+	// late payment still gets all of them.
 	CreditValidDays *int `json:"credit_valid_days,omitempty"`
 }
 
-// IsCommitLine reports whether this line funds a prepaid-commit grant.
+// IsCommitLine reports whether this line sells credit.
 func (li InvoiceLineItem) IsCommitLine() bool {
 	return li.CommitGrantedCents != nil && *li.CommitGrantedCents > 0
 }
@@ -694,21 +592,18 @@ func CreditExpiryLine(expiresAt *time.Time, now time.Time, loc *time.Location) s
 	}
 }
 
-// TaxReasonPrepaidCreditPurchase is the tax_reason on a top-up line stored
-// while buying credit was untaxed and the usage it paid for was taxed
-// (ADR-078's 2026-10-19 amendment). Nothing writes it now; those lines keep
-// it, so their documents still explain the missing tax.
+// TaxReasonPrepaidCreditPurchase is the tax_reason of a top-up line from when
+// buying credit was not taxed and the usage was (ADR-078). Nothing writes it
+// now. Older invoices have it, to explain the missing tax.
 const TaxReasonPrepaidCreditPurchase = "prepaid_credit_purchase"
 
-// TaxReasonPaidFromCredit is the tax_reason on a usage line: it carries no
-// tax because the credit that pays it was taxed when it was bought (ADR-078's
-// 2026-12-09 amendment). The PDF prints a legend that says so.
+// TaxReasonPaidFromCredit is the tax_reason of a usage line. It has no tax,
+// because the credit that pays it was taxed when it was bought (ADR-078). The
+// PDF says so.
 const TaxReasonPaidFromCredit = "paid_from_prepaid_credit"
 
-// TopupTax is a top-up's line priced by the tax provider before the top-up
-// is stored: the line with its tax, the top-up's subtotal and tax facts, and
-// the tax_calculations row the answer was written to, which the top-up's
-// create links to it.
+// TopupTax is a top-up's line with its tax, worked out before the top-up is
+// saved. Saving the top-up links it to its tax_calculations row.
 type TopupTax struct {
 	Line          InvoiceLineItem
 	SubtotalCents int64
@@ -716,18 +611,8 @@ type TopupTax struct {
 	CalculationRecordID string
 }
 
-// effectiveUnitAmountDecimal is the per-unit price in decimal cents, derived
-// from the line's amount and quantity (amount_cents / quantity). It is the
-// full-precision unit price that reconciles with the rounded line amount
-// (quantity × unit ≈ amount). Unlike the whole-cent UnitAmountCents, it
-// does not collapse a sub-cent rate to 0: 1000 units billed $3.00 give
-// 0.3¢/unit = $0.003, not $0.00. It is derived on read from the stored
-// values and never stored itself, so it cannot drift from the amount. It is
-// the effective rate on purpose, because that stays well defined for
-// blended, tiered and multi-dimensional lines with no single nominal rate.
-// Precision is capped at 12 decimal places, like Stripe's
-// unit_amount_decimal. It returns 0 when the quantity is 0, where a
-// per-unit price means nothing.
+// effectiveUnitAmountDecimal is the line's amount divided by its quantity
+// (EffectiveUnitAmountDecimalFor).
 func (li InvoiceLineItem) effectiveUnitAmountDecimal() decimal.Decimal {
 	return EffectiveUnitAmountDecimalFor(li.AmountCents, li.ExactQuantity())
 }
@@ -742,15 +627,10 @@ func (li InvoiceLineItem) ExactQuantity() decimal.Decimal {
 	return decimal.NewFromInt(li.Quantity)
 }
 
-// EffectiveUnitAmountDecimalFor is the per-unit price in decimal cents,
-// derived from an amount and a quantity (amount ÷ quantity). It is capped at
-// 12 decimal places, like Stripe's unit_amount_decimal. It is the
-// full-precision rate that reconciles with the rounded line amount, and it
-// never collapses a sub-cent rate to 0. It is well defined for a line with
-// no stamped rate: one built before the stamp, or priced graduated or
-// package before migration 00277. It returns 0 when quantity ≤ 0. The
-// invoice line and the usage Activity panel use it, so the effective rate is
-// computed the same way on both.
+// EffectiveUnitAmountDecimalFor returns the price of a unit in cents, as
+// amount divided by quantity, to 12 decimal places. 1000 units for $3.00 give
+// 0.3. It works for a line without one set rate too. It returns 0 when
+// quantity is 0 or less.
 func EffectiveUnitAmountDecimalFor(amountCents int64, quantity decimal.Decimal) decimal.Decimal {
 	if quantity.LessThanOrEqual(decimal.Zero) {
 		return decimal.Zero
@@ -758,14 +638,9 @@ func EffectiveUnitAmountDecimalFor(amountCents int64, quantity decimal.Decimal) 
 	return decimal.NewFromInt(amountCents).DivRound(quantity, 12)
 }
 
-// DisplayUnitAmountDecimal is the per-unit price to show on invoices (decimal
-// cents): the stamped nominal configured rate when present (per_unit usage
-// lines), else the effective amount÷quantity rate. The dashboard wire form,
-// the hosted DTO and the PDF all show this one value. So the rate is the
-// same on every surface, and clean for sub-cent per_unit rates: $0.000003,
-// not the effective $0.00000333333333 that the line's cent rounding gives
-// (ADR-054). The field NominalUnitAmountDecimal says why the nominal rate is
-// stamped, not derived on read.
+// DisplayUnitAmountDecimal is the price of a unit to show, in cents: the rate
+// the line was billed at, or else its amount divided by its quantity. The API,
+// the payment page and the PDF all show this one (ADR-054).
 func (li InvoiceLineItem) DisplayUnitAmountDecimal() decimal.Decimal {
 	if li.NominalUnitAmountDecimal != nil {
 		return *li.NominalUnitAmountDecimal
@@ -773,13 +648,8 @@ func (li InvoiceLineItem) DisplayUnitAmountDecimal() decimal.Decimal {
 	return li.effectiveUnitAmountDecimal()
 }
 
-// MarshalJSON gives the line one quantity and one unit price on the wire
-// (#1374). `quantity` is ExactQuantity as a decimal string.
-// `unit_amount_decimal` is the full-precision per-unit price in decimal
-// cents from DisplayUnitAmountDecimal: the nominal configured rate on
-// per_unit usage lines, else the effective amount÷quantity rate. So a
-// sub-cent rate never collapses to "$0.00" (ADR-054). Both are computed on
-// the fly.
+// MarshalJSON sends ExactQuantity as `quantity` and DisplayUnitAmountDecimal
+// as `unit_amount_decimal`.
 func (li InvoiceLineItem) MarshalJSON() ([]byte, error) {
 	type alias InvoiceLineItem
 	return json.Marshal(struct {

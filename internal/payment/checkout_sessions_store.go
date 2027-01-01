@@ -54,16 +54,14 @@ type CheckoutClaim struct {
 	CreatedAt       time.Time
 }
 
-// ErrInvoiceNotPayable is returned by ClaimOpenAudited when the payable re-check
-// inside the claim transaction fails: the invoice was paid or voided after
-// the caller read it. The re-check's share lock waits for a payment's row
-// lock, so either the claim is refused here, or it commits first and the
-// payment closes the claim. Handlers answer it as a 409.
+// ErrInvoiceNotPayable means the invoice was paid or voided after the caller
+// read it. ClaimOpenAudited checks that again under a lock that waits for a
+// payment being saved. So either the claim is refused here, or it commits
+// first and the payment closes it. The API answers 409.
 var ErrInvoiceNotPayable = errs.InvalidState("invoice is not in a payable state").WithCode("not_payable")
 
-// ErrTopupExpired is returned by ClaimOpenAudited for an unpaid top-up past its pay
-// window (domain.Invoice.TopupTooOld). Its message is for the customer on the
-// hosted page.
+// ErrTopupExpired refuses a page for an unpaid top-up that is too old
+// (domain.Invoice.TopupTooOld). Its message is for the customer.
 var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be paid").WithCode(domain.TopupTooOldCode)
 
 // ErrChargeInFlight refuses a new payment page while a payment may already be
@@ -72,8 +70,9 @@ var ErrTopupExpired = errs.InvalidState("this offer has expired, so it can't be 
 // yet.
 var ErrChargeInFlight = errs.InvalidState("a payment for this invoice is already in progress").WithCode("payment_in_progress")
 
-// CheckoutSessionStore persists checkout-session claims. All methods are
-// tenant-scoped via TxTenant (RLS-fenced).
+// CheckoutSessionStore keeps the claims in checkout_sessions. Its methods run
+// as the tenant they are given, except those that say they read across
+// tenants.
 type CheckoutSessionStore struct {
 	db *postgres.DB
 }
@@ -82,19 +81,18 @@ func NewCheckoutSessionStore(db *postgres.DB) *CheckoutSessionStore {
 	return &CheckoutSessionStore{db: db}
 }
 
-// ClaimOpenAudited inserts the open claim for an invoice, re-verifying
-// payability in the same transaction. It returns (claim, true) when this call
-// created the claim, and (existing, false) when an open claim already exists:
-// a unique index allows one per invoice, so of two Pay presses at once the
-// second gets the first one's claim. The claim asks for the amount the locked
-// invoice row says is due.
+// ClaimOpenAudited creates the invoice's open claim, for the amount the
+// invoice has due now. It returns true when this call created it, and false
+// with the existing one when there is one already. A unique index allows one
+// for each invoice, so of two Pay presses at once the second gets the first
+// one's claim.
 //
-// A claim here is a checkout_sessions row. What a charge writes on the invoice
-// is called its charge hold (domain/charge_hold.go), and a live one refuses
-// the page.
+// It is refused while a charge holds the invoice: a claim here is a row of
+// checkout_sessions, and not the charge hold on the invoice
+// (domain/charge_hold.go).
 //
-// emit writes the audit row in the claim's transaction (ADR-090). It runs only
-// for the winner: the loser changes nothing. nil writes no audit row.
+// emit writes the audit row in the same transaction (ADR-090), and only when
+// the claim is new. nil writes none.
 func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, invoiceID, currency string, livemode bool, emit func(tx *sql.Tx, claim CheckoutClaim) error) (CheckoutClaim, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -167,8 +165,8 @@ func (s *CheckoutSessionStore) ClaimOpenAudited(ctx context.Context, tenantID, i
 		Currency:    currency,
 		Status:      "open",
 	}
-	// created_at comes back because it anchors the Stripe-side expiry: every
-	// re-drive of this claim must send identical params (see mintForClaim).
+	// Return created_at, because the session's expiry counts from it: sending
+	// the create again must send the same values (mintForClaim).
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO checkout_sessions (id, tenant_id, invoice_id, livemode, amount_cents, currency, status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'open')
@@ -244,11 +242,13 @@ func scanOpenClaim(ctx context.Context, tx *sql.Tx, invoiceID string) (CheckoutC
 	return c, nil
 }
 
-// FillSession records the Stripe session on the claim, if none is recorded
-// yet. When one is, it is the same session, as both creates sent the claim's
-// idempotency key. It returns the claim's status after the write: a claim
-// superseded while its create was in flight still records the session (so
-// the sweeps can find it), but the caller must not hand its URL out.
+// FillSession saves the Stripe session on the claim, unless one is saved
+// already. That one is then the same, because both creates sent the claim's
+// idempotency key.
+//
+// It returns the claim's status after the write. A claim superseded meanwhile
+// still saves its session, for the sweeps to find, but its URL must not be
+// given out.
 func (s *CheckoutSessionStore) FillSession(ctx context.Context, tenantID, claimID, stripeSessionID, url string, expiresAt time.Time) (string, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -269,10 +269,9 @@ func (s *CheckoutSessionStore) FillSession(ctx context.Context, tenantID, claimI
 	return status, tx.Commit()
 }
 
-// Supersede flips an open claim to superseded with a compare-and-set, and
-// reports whether this call flipped it. The Pay path supersedes a stale
-// claim (expired, or pending too long to re-drive) and then claims fresh; the
-// one-open-claim index lets one new claim win.
+// Supersede marks an open claim as superseded, and reports whether this call
+// did it. The Pay button calls it for a claim that is too old to use, and then
+// makes a new one.
 func (s *CheckoutSessionStore) Supersede(ctx context.Context, tenantID, claimID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -493,8 +492,8 @@ func (s *CheckoutSessionStore) ListHostedToReconcile(ctx context.Context, checke
 	return out, rows.Err()
 }
 
-// TouchReconcile moves a session the sweep could not resolve to the back of
-// its queue.
+// TouchReconcile moves a session to the back of the sweep's queue, when its
+// result is not known yet.
 func (s *CheckoutSessionStore) TouchReconcile(ctx context.Context, tenantID, claimID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -508,10 +507,10 @@ func (s *CheckoutSessionStore) TouchReconcile(ctx context.Context, tenantID, cla
 	return tx.Commit()
 }
 
-// MarkSessionCompleted records the hosted sweep's finding that a session was
-// paid. Keyed on the claim id and unconditional on the prior status, unlike
-// the webhook's MarkCompleted: the sweep also resolves 'invoice_settled' rows,
-// and a row it leaves unchanged would be swept again every tick.
+// MarkSessionCompleted records that the customer paid on the page, as
+// sweepHostedSessions found. It does so whatever the claim's status is, unlike
+// MarkCompleted: the sweep also reads 'invoice_settled' claims, and would read
+// one it did not change again on every run.
 func (s *CheckoutSessionStore) MarkSessionCompleted(ctx context.Context, tenantID, claimID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

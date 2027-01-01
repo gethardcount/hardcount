@@ -17,36 +17,28 @@ type PaymentBlock struct {
 	Blocked bool `json:"blocked"`
 	// Code is machine-readable, for API consumers and the dashboard.
 	Code string `json:"code,omitempty"`
-	// Message is for the operator, and it must always answer both halves:
-	// why the action is refused, and what to do instead. A refusal that names
-	// no alternative leaves the operator stuck with an invoice and no next
-	// step.
+	// Message tells the operator why the action is refused and what to do
+	// instead. Always say both.
 	Message string `json:"message,omitempty"`
 }
 
-// PaymentBlocksAction reports whether the invoice's payment state blocks an
-// operator action, and what to tell the operator. It is the one statement of
-// this rule: change it here, not at the call sites. The dashboard has one
-// copy of the in-flight test, paymentIsUnresolved in
-// web-v2/src/lib/status.ts.
+// PaymentBlocksAction reports whether the invoice's payment stops an
+// operator's action, and what to tell them. Change the rule here, and in the
+// dashboard's copy of the first test (paymentIsUnresolved in
+// web-v2/src/lib/status.ts).
 //
-// There are three cases:
-//   - No payment in flight: nothing is blocked here. The caller's own status
-//     rules (paid, voided, draft) still apply. They stay out of this function
-//     on purpose, because they differ per action.
-//   - In flight on an unpaid top-up: every action is refused until Stripe
-//     answers.
-//   - In flight on any other invoice: the charge is resolving on the
-//     PaymentIntent the invoice names, so every action but void and offline
-//     payment is refused and the operator is told to wait.
+//   - No payment has an unknown result: nothing is stopped here. The caller's
+//     own rules about paid, void or draft still apply.
+//   - One has, on an unpaid top-up: every action is.
+//   - One has, on any other invoice: every action but a void and an offline
+//     payment is.
 func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 	if !inv.PaymentInFlight() {
 		return PaymentBlock{}
 	}
 
-	// An unpaid top-up is a draft whose only exit is its payment: while its
-	// charge is in flight there is nothing an operator can do but wait for
-	// Stripe.
+	// An unpaid top-up is a draft that only its payment ends, so there is
+	// nothing to do but wait for Stripe.
 	if inv.UnpaidTopup() {
 		return PaymentBlock{
 			Blocked: true,
@@ -55,13 +47,11 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 		}
 	}
 
-	// Any other invoice can be voided or paid offline: the exits for a customer
-	// who paid another way, and for a charge Stripe cannot be asked about (the
-	// key revoked, the PaymentIntent gone from the account). Neither moves
-	// money. A payment Stripe took after all is flagged for a refund, as
-	// payment.received_on_voided_invoice or payment.duplicate_charge, and does
-	// not settle the invoice. While a charge request may still reach Stripe,
-	// PaymentBlocksActionHeld refuses both by its live-hold rule.
+	// Any other invoice can be voided or recorded as paid. The customer may
+	// have paid another way, or Stripe can no longer be asked. Neither moves
+	// money. If Stripe took the payment after all, it is reported to the
+	// operator to refund. While a charge may still be on its way to Stripe,
+	// PaymentBlocksActionHeld refuses both.
 	if action == ActionVoid || action == ActionRecordOfflinePayment {
 		return PaymentBlock{}
 	}
@@ -73,24 +63,17 @@ func PaymentBlocksAction(inv Invoice, action InvoiceAction) PaymentBlock {
 	}
 }
 
-// PaymentBlocksActionHeld is PaymentBlocksAction plus the charge hold, for
-// the two actions that settle what is owed: void and offline payment
-// (ADR-127). A charge sets the hold on the invoice while it works
-// (charge_hold.go). hold is read in the same transaction as inv with the
-// invoice row locked (ChargeHoldStateTx). On any other copy it answers a question
-// about the past. The card settlement path must never call this, because the
-// charge that holds the hold must be able to record its own success.
+// PaymentBlocksActionHeld is PaymentBlocksAction with the charge hold as well,
+// for a void and an offline payment (ADR-127). A live hold stops every action.
+// An ended one stops none, because its charge takes no more money.
 //
-// The hold counts as in flight because a charge claim writes only the hold.
-// payment_status stays 'pending' or 'failed' until the charge has created its
-// PaymentIntent and put it on the invoice as 'unknown' (ADR-137), so until
-// then PaymentBlocksAction alone sees nothing. A void or an offline payment
-// that landed in that gap would make the charge's stamp fail, and nothing
-// would be confirmed; refusing them here spares the charge.
+// The hold is needed because a charge takes it first and only later marks the
+// invoice unknown (ADR-137). In between PaymentBlocksAction sees nothing. A
+// void then would do no harm, but would make the charge fail.
 //
-// A live hold refuses every action, whatever the payment status. An ended
-// hold refuses nothing: its attempt confirms nothing more (ADR-127,
-// amendment 2026-12-15).
+// Read hold in the transaction that read inv, with the invoice locked
+// (ChargeHoldStateTx). Never call this when recording a card payment: the
+// charge that has the hold must be able to record its own success.
 func PaymentBlocksActionHeld(inv Invoice, action InvoiceAction, hold ChargeHoldState) PaymentBlock {
 	if b := PaymentBlocksAction(inv, action); b.Blocked {
 		return b

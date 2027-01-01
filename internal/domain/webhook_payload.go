@@ -33,12 +33,10 @@ const (
 	WebhookResourceUnpricedUsage = "unpriced_usage"
 )
 
-// webhookFamilyResource maps an event family (the event type before its
-// first dot) to the resource every event of the family carries. payment.*
-// carries the invoice the payment was for: Hardcount has no payment object.
-// Nothing sends a customer.* event since migration 00275, nor a dunning.*
-// event since 00278; the families stay so the events list still names the
-// resource of one stored before.
+// webhookFamilyResource maps an event's family, the part before the first dot,
+// to the resource its events have. payment.* has the invoice that was paid,
+// because Hardcount has no payment object. Nothing sends customer.* or
+// dunning.* events now; they are here for the stored ones.
 var webhookFamilyResource = map[string]string{
 	"invoice":        WebhookResourceInvoice,
 	"payment":        WebhookResourceInvoice,

@@ -36,83 +36,66 @@ type CreditLedgerEntry struct {
 	ExpiresAt    *time.Time     `json:"expires_at,omitempty"`
 	Metadata     map[string]any `json:"metadata,omitempty"`
 	CreatedAt    time.Time      `json:"created_at"`
-	// ConsumedCents is how much of a positive block's amount is retired. It
-	// counts what usage and clawback entries drained from the block, first
-	// in, first out (FIFO), plus the part written off by expiry (Orb's
-	// credit-block model). It means something only on positive blocks
-	// (grants, positive adjustments, reversals), and it is 0 on usage and
-	// expiry rows. A block's remaining amount is amount_cents -
-	// consumed_cents. When consumed_cents == amount_cents, the block is used
-	// up or expired, and the queries for draining and for the expiry sweep
-	// leave it out. Expiry sets consumed_cents to amount_cents in the same
-	// transaction as its -remaining ledger entry (ExpireGrantAtomic,
-	// ADR-071). So a backdated apply can never drain a retired grant again.
+	// ConsumedCents is how much of a grant has been used, taken back or
+	// written off as expired. amount_cents less this is what is left. It
+	// means something only on rows that add credit, and is 0 on the others.
 	//
-	// A return row (a void handing back drawn credit, ADR-132; a credit note
-	// wrote them too before cut 8, 2026-12-07) is written with consumed_cents set to the part it restored to
-	// the blocks the invoice drew from. That part is spendable on those
-	// blocks, not on the return row. Its metadata names them
+	// An expired grant's is set to its full amount, in the transaction that
+	// writes the expiry (ADR-071). So an invoice dated earlier can never use
+	// it again.
+	//
+	// On a row that returns a void's credit (ADR-132), it is the part that
+	// went back to the grants it came from. That part is spent from those
+	// grants and not from this row. The row's metadata names them
 	// (restored_blocks).
 	ConsumedCents int64 `json:"consumed_cents,omitempty"`
 
-	// SourceCreditNoteID is the credit note whose issue wrote this grant,
-	// before credit notes stopped adding to the balance. The partial unique
-	// index idx_credit_ledger_credit_note_dedup allows one grant per (tenant,
-	// credit note).
+	// SourceCreditNoteID is the credit note that gave this credit. Only older
+	// releases wrote it. A unique index allows one grant for each credit note.
 	SourceCreditNoteID string `json:"source_credit_note_id,omitempty"`
 
-	// SourceInvoiceReversalID deduplicates the credit reversals of an invoice
-	// void. credit.ReverseForInvoiceTx (invoice void) stamps the voided
-	// invoice's id here. The partial unique index
-	// idx_credit_ledger_reversal_dedup allows one reversal grant per (tenant,
-	// invoice). A second reversal of the same invoice hits the index, the
-	// store returns ErrAlreadyExists, and ReverseForInvoiceTx returns that
-	// error. The conflict aborts the caller's transaction, so the void fails
-	// instead of crediting twice.
+	// SourceInvoiceReversalID is the voided invoice whose credit this row
+	// gives back. A unique index allows one for each invoice. A second void of
+	// the same invoice fails on it with ErrAlreadyExists
+	// (credit.ReverseForInvoiceTx), and the customer is not credited twice.
 	SourceInvoiceReversalID string `json:"source_invoice_reversal_id,omitempty"`
 
-	// GrantKind classifies a grant's cost basis (ADR-078). 'commit' is a
-	// purchased prepaid commit, funded by a real invoice. 'promotional' is
-	// credit explicitly marked free (marketing credit), and it drains before
-	// every paid-class block (zero cost basis first). Empty or NULL is a
-	// legacy or unclassified grant (credit-note grants, goodwill). Those are
-	// liabilities that came from money, so they drain in the paid class with
-	// commits. Only drain order and reporting read this tag. Balance math
-	// ignores the kind.
+	// GrantKind says what the credit cost the customer (ADR-078): 'commit' was
+	// bought with a top-up, and 'promotional' was free. Free credit is used
+	// first. Empty means neither was said, as for goodwill, and is used
+	// together with bought credit. Only the order of use and the reports read
+	// it; the balance does not.
 	GrantKind GrantKind `json:"grant_kind,omitempty"`
 
-	// SourceInvoiceID links a commit grant to the invoice that funds it
-	// (ADR-078). It differs from InvoiceID, which usage and reversal entries
-	// stamp, with many rows per invoice. The partial unique index
-	// idx_credit_ledger_commit_fund_dedup allows one commit grant per (tenant,
-	// funding invoice). The index is a backstop behind the finalize
-	// compare-and-swap (CAS). A violation inside the finalize coordinator's
-	// transaction means an invariant broke, so it aborts loudly. It is never
-	// caught inside that transaction, because the error poisons the
-	// transaction: PostgreSQL refuses every later statement in it.
+	// SourceInvoiceID is the top-up that paid for this grant (ADR-078).
+	// InvoiceID is another thing: the invoice that used the credit, which many
+	// rows can share.
+	//
+	// A unique index allows one grant for each top-up. Paying the top-up
+	// checks that first, so an error from the index means a bug. Do not catch
+	// it: after an error Postgres refuses everything else in the transaction.
 	SourceInvoiceID string `json:"source_invoice_id,omitempty"`
 }
 
-// GrantKind is the cost-basis class of a credit grant (ADR-078).
+// GrantKind says what a grant cost the customer (ADR-078).
 type GrantKind string
 
 const (
-	// GrantKindCommit marks a purchased prepaid commit, funded by a real
-	// invoice (source_invoice_id set). It drains in the paid class.
+	// GrantKindCommit is credit bought with a top-up, whose ID is in
+	// source_invoice_id.
 	GrantKindCommit GrantKind = "commit"
-	// GrantKindPromotional marks credit explicitly made free (marketing
-	// spend). It drains before every paid-class block.
+	// GrantKindPromotional is free credit. It is used before all other.
 	GrantKindPromotional GrantKind = "promotional"
 )
 
-// CreditReturn is what a void's hand-back of an invoice's drawn credit did
-// (ADR-132). The credit goes back to the blocks the invoice drew it from, with
-// their expiry and kind.
+// CreditReturn says what a void gave back of the credit its invoice had used
+// (ADR-132). It goes back to the grants it came from, with their expiry and
+// kind.
 type CreditReturn struct {
-	// ReturnedCents is the amount handed back.
+	// ReturnedCents is the amount given back.
 	ReturnedCents int64
 	// ExpiredOnReturnCents is the part of it that expired at once, because its
-	// block was already past its expiry.
+	// grant had expired already.
 	ExpiredOnReturnCents int64
 }
 
@@ -127,38 +110,39 @@ type CreditBalance struct {
 	TotalGranted int64  `json:"total_granted"`
 	TotalUsed    int64  `json:"total_used"`
 	TotalExpired int64  `json:"total_expired"`
-	// TotalRevoked is commit credit revoked when the invoice that funded
-	// it was refunded by a credit note. TotalDeducted is credit an
-	// operator deducted (a negative adjustment). With TotalUsed (applied to
-	// invoices) and TotalExpired, they account for every cent granted:
-	// TotalGranted = TotalUsed + TotalExpired + TotalRevoked + TotalDeducted
-	// + BalanceCents.
+	// TotalRevoked is bought credit taken back by a credit note on its top-up,
+	// and TotalDeducted is credit an operator took off by hand. Together with
+	// the others they account for every cent granted: TotalGranted = TotalUsed
+	// + TotalExpired + TotalRevoked + TotalDeducted + BalanceCents.
 	TotalRevoked  int64 `json:"total_revoked"`
 	TotalDeducted int64 `json:"total_deducted"`
 }
 
-// CreditLiveBalance is a customer's credit position right now (#1019), with
-// one entry per currency (ADR-129). billing.Engine.LiveCreditBalance computes
-// it on read, and nothing is stored.
+// CreditLiveBalance is a customer's credit at this moment, with one entry for
+// each currency (ADR-129). billing.Engine.LiveCreditBalance works it out on
+// each read; it is not stored.
 type CreditLiveBalance struct {
 	CustomerID string               `json:"customer_id"`
 	Balances   []CreditLiveCurrency `json:"balances"`
 	ComputedAt time.Time            `json:"computed_at"`
 }
 
-// CreditLiveCurrency is the live position in one currency. BalanceCents is
-// the credit that can be spent: the settled ledger balance, without any grant
-// past its expiry that the sweep has not written off yet.
-// WaitingForCreditCents is what the customer's usage invoices still have to
-// draw from it. UnbilledUsageCents is the usage of the current period or
-// periods that no invoice has billed yet and that will be invoiced in this
-// currency. What is left is the balance less the other two: above zero it is
-// EstimatedRemainingCents; below zero PastZeroCents is how far below. The
-// other is 0. So
+// CreditLiveCurrency is the customer's credit at this moment in one currency:
 //
-//	EstimatedRemainingCents - PastZeroCents = BalanceCents - WaitingForCreditCents - UnbilledUsageCents
+//   - BalanceCents is the credit that can be used now, without grants that
+//     have expired and are not written off yet.
+//   - WaitingForCreditCents is what their usage invoices are still to take
+//     from it.
+//   - UnbilledUsageCents is the usage that no invoice has billed yet.
 //
-// The parts are returned beside the result, so the arithmetic on a page adds up.
+// The balance less the other two is what is left: EstimatedRemainingCents when
+// it is above zero, and PastZeroCents, as a positive number, when it is below.
+// The other one is 0. So
+//
+//	EstimatedRemainingCents - PastZeroCents =
+//	    BalanceCents - WaitingForCreditCents - UnbilledUsageCents
+//
+// All parts are returned, so the sum on a page adds up.
 type CreditLiveCurrency struct {
 	Currency                string `json:"currency"`
 	BalanceCents            int64  `json:"balance_cents"`
@@ -168,10 +152,10 @@ type CreditLiveCurrency struct {
 	PastZeroCents           int64  `json:"past_zero_cents"`
 }
 
-// SpendableCredit is a customer's credit in one currency and the draws still
-// to come on it. BalanceCents is what a draw could use now: the ledger, less
-// any grant past its expiry that the sweep has not written off yet.
-// WaitingForCreditCents is what their usage invoices still have to draw.
+// SpendableCredit is a customer's credit in one currency. BalanceCents is what
+// can be used now, without grants that have expired and are not written off
+// yet. WaitingForCreditCents is what their usage invoices are still to take
+// from it.
 type SpendableCredit struct {
 	BalanceCents          int64
 	WaitingForCreditCents int64

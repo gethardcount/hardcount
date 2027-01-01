@@ -215,8 +215,7 @@ func (a *CostDashboardAssembler) GetByToken(ctx context.Context, token string) (
 	}
 
 	// Read in the customer's own mode, live or test. The public route sets
-	// none, and reads would default to live and find nothing for a test
-	// customer.
+	// none, and without one every read fails (postgres.ErrLivemodeUnset).
 	ctx = postgres.WithLivemode(ctx, cust.Livemode)
 	// The usage and the live credit below sum the same events. The memo makes
 	// that one read.

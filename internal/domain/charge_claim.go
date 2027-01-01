@@ -1,14 +1,13 @@
 package domain
 
-// ChargeClaimState is whether automatic collection's claim of an invoice
-// would take its charge hold now, and if not, why not. It is the claim's own
-// rule (invoice.PostgresStore.ClaimAutoCollect), read rather than taken
-// (ChargeClaimStateOf), so a run that did not charge an invoice can say what
-// is left of it.
+// ChargeClaimState says whether automatic collection could take an invoice's
+// charge hold now, and if not, why. It is the rule of
+// invoice.PostgresStore.ClaimAutoCollect, read without taking the hold
+// (ChargeClaimStateOf). A run that did not charge an invoice reports it.
 type ChargeClaimState int
 
 const (
-	// ChargeClaimable: a claim would be taken now.
+	// ChargeClaimable: the hold could be taken now.
 	ChargeClaimable ChargeClaimState = iota
 	// ChargeNothingToCharge: the invoice is not finalized, not pending, or
 	// not in the auto-charge queue (paid, voided, declined, or gone).

@@ -2,15 +2,8 @@ package domain
 
 import "time"
 
-// AttentionSeverity is the urgency of an Attention surface. Operators
-// sort/filter on this and the dashboard renders one colour per level.
-//
-// Priority (descending): Critical > Warning > Info.
-//
-// Severity is implicit elsewhere in the industry (Stripe/Recurly convey
-// it via lifecycle state); shipping it explicit is a small "industry-
-// grade plus" that drives chip colour and queue ordering without
-// breaking precedent.
+// AttentionSeverity says how urgent a notice is: Critical, then Warning, then
+// Info. The dashboard has a color for each.
 type AttentionSeverity string
 
 const (
@@ -19,45 +12,30 @@ const (
 	AttentionSeverityCritical AttentionSeverity = "critical"
 )
 
-// AttentionReason is the closed code naming why an invoice needs operator
-// attention. It is part of the public API (the AttentionReason enum in
-// api/openapi.yaml): a code is never given another meaning, and a retired
-// code stays reserved. The dashboard switches on it. The open code,
-// Attention.Code, names the exact cause (for example
-// payment.card_declined).
+// AttentionReason says why an invoice needs the operator. It is part of the
+// public API and the dashboard decides by it, so never give a code another
+// meaning. Attention.Code has the exact cause, such as payment.card_declined.
 //
-// ADR-009 reserves three codes that are never sent: finalization_failed,
-// payment_action_required and payment_method_required. commit_exposure is
-// retired: only a top-up's payment grants prepaid credit, so no unpaid
-// invoice has any. tax_calculation_failed and tax_location_required are
-// retired: a finalize whose tax cannot be worked out answers with the reason
-// and saves nothing on the draft. Do not use them for another meaning.
+// These codes are not sent, and must not be used again: finalization_failed,
+// payment_action_required, payment_method_required, commit_exposure,
+// tax_calculation_failed and tax_location_required (ADR-009).
 type AttentionReason string
 
 const (
-	// AttentionReasonPaymentFailed: Stripe (or another payment provider)
-	// declined the charge. Underlying decline_code in Attention.Code,
-	// human message in Attention.Message.
+	// AttentionReasonPaymentFailed: the charge was declined. Attention.Code
+	// has the cause.
 	AttentionReasonPaymentFailed AttentionReason = "payment_failed"
 
-	// AttentionReasonPaymentUnconfirmed: charge attempt returned an
-	// ambiguous error (5xx, timeout) — the reconciler resolves it once
-	// Stripe reports a terminal outcome (in-flight PIs are skipped).
-	// Hardcount-specific (no direct industry parity); shipped because the
-	// PaymentIntent + reconciler architecture creates this state and
-	// operators benefit from a quiet "the system has it" signal rather
-	// than silence.
+	// AttentionReasonPaymentUnconfirmed: a charge was sent and its result is
+	// not known yet. The reconciler asks Stripe, so the operator has nothing
+	// to do.
 	AttentionReasonPaymentUnconfirmed AttentionReason = "payment_unconfirmed"
 
-	// AttentionReasonPaymentAnomaly: the settle path detected money that
-	// does not reconcile — a second different PaymentIntent succeeded on an
-	// already-paid invoice (double charge), the captured amount differs
-	// from the booked amount, or a payment landed on a voided invoice
-	// (ADR-068). Critical, and deliberately surfaced EVEN ON TERMINAL
-	// invoices: with auto-refund deferred the operator is the refund
-	// mechanism, and the anomaly usually fires on an invoice that is
-	// already paid. Attention.Code carries the anomaly kind; Message names
-	// both PaymentIntents and the captured amount.
+	// AttentionReasonPaymentAnomaly: money came in that does not fit
+	// (ADR-068). The customer paid twice, paid another amount, or paid a void
+	// invoice. It is critical and is shown on paid and void invoices too,
+	// because nothing is refunded unless the operator does it. Attention.Code
+	// has the kind.
 	AttentionReasonPaymentAnomaly AttentionReason = "payment_anomaly"
 
 	// AttentionReasonPaymentProcessing: a payment may be in progress, though
@@ -66,11 +44,9 @@ const (
 	// the operator has nothing to do.
 	AttentionReasonPaymentProcessing AttentionReason = "payment_processing"
 
-	// AttentionReasonPaymentScheduled: invoice is finalized and unpaid
-	// with auto_charge_pending=true (every unpaid invoice is queued by its
-	// finalize write, ADR-116), with a card on file. With a usable Stripe key
-	// the next billing run charges it, and Charge now collects it at once.
-	// Its code names a missing or refused key, which charges nothing now.
+	// AttentionReasonPaymentScheduled: the invoice is unpaid and there is a
+	// card. The next billing run charges it, and Charge now does so at once.
+	// Without a working Stripe key neither does, and the code says so.
 	AttentionReasonPaymentScheduled AttentionReason = "payment_scheduled"
 
 	// AttentionReasonTopupAwaitingPayment: a top-up nobody has paid yet,
@@ -81,21 +57,14 @@ const (
 	// without Stripe or without the hosted page, and no email without SMTP.
 	AttentionReasonTopupAwaitingPayment AttentionReason = "topup_awaiting_payment"
 
-	// AttentionReasonNoPaymentMethod: invoice is finalized and unpaid,
-	// and the customer has no PaymentSetup ready. The invoice stays queued
-	// (auto_charge_pending): the sweep re-resolves the payment setup every
-	// tick and collects the moment a card attaches. Automation cannot add
-	// the card, so the operator (or the customer, through a setup link from
-	// the customer page) is the one who unblocks it.
-	// Mirrors Stripe's `customer.invoice.requires_payment_method` flow.
+	// AttentionReasonNoPaymentMethod: the invoice is unpaid and the customer
+	// has no card. It stays in the queue, and is charged as soon as a card is
+	// added. Only the operator or the customer can add one.
 	AttentionReasonNoPaymentMethod AttentionReason = "no_payment_method"
 
-	// AttentionReasonDisputeLost: the customer disputed a payment on this
-	// invoice with their bank and the dispute closed as lost, so the bank
-	// took the money back (#979). Hardcount leaves the invoice paid and moves no
-	// money; the operator records the loss in their own books, since no credit
-	// note records it. Critical, and surfaced on paid invoices, which is where
-	// every dispute lands. Lago parity.
+	// AttentionReasonDisputeLost: the customer disputed a payment with their
+	// bank and won, so the bank took the money back. The invoice stays paid.
+	// It is shown on paid invoices, where disputes are.
 	AttentionReasonDisputeLost AttentionReason = "dispute_lost"
 
 	// AttentionReasonDisputeOpen: the customer's bank holds a chargeback on a
@@ -104,62 +73,43 @@ const (
 	// dispute closes, and a loss raises dispute_lost.
 	AttentionReasonDisputeOpen AttentionReason = "dispute_open"
 
-	// AttentionReasonRefundedInStripe: a refund of this invoice's payment was
-	// made in Stripe outside Hardcount, and Hardcount did not record it as a
-	// credit note (ADR-134): the invoice was not paid yet, the currency
-	// differs, it bought prepaid credit, Hardcount first saw the refund more
-	// than a day late, or the refund is more than the invoice has left to
-	// refund or credit. The invoice, its PDF and the hosted page still say
-	// nothing was refunded until the operator records it with a credit note
-	// linked to the refund, or dismisses it as handled outside Hardcount.
-	// Warning, and surfaced on paid invoices, which is where refunds land. A
-	// refund Hardcount did record raises nothing: the books are right.
+	// AttentionReasonRefundedInStripe: someone refunded this invoice's payment
+	// in Stripe, and Hardcount did not record it as a credit note (ADR-134).
+	// StripeRefundReviewReason says why not. Until the operator records the
+	// refund or dismisses it, the invoice does not show that anything was
+	// refunded. A refund that was recorded raises no notice.
 	AttentionReasonRefundedInStripe AttentionReason = "refunded_in_stripe"
 
-	// AttentionReasonPaidFromCredit: a usage invoice (PaidFromCreditOnly)
-	// that credit does not cover yet. No card is charged for it. It stays
-	// queued: each billing run applies the customer's credit, so their next
-	// credit purchase settles it. The operator can void it; money the
-	// customer sent is recorded on a top-up, whose credit then pays it.
+	// AttentionReasonPaidFromCredit: a usage invoice that the customer's
+	// credit does not cover yet (PaidFromCreditOnly). No card is charged for
+	// it. Each billing run applies their credit, so their next purchase of
+	// credit pays it. The operator can void it. Money the customer sent is
+	// recorded on a top-up, whose credit then pays this.
 	AttentionReasonPaidFromCredit AttentionReason = PaidFromCreditCode
 )
 
-// AttentionAction names the operator's recommended next step. Closed
-// enum because every code maps to a concrete server endpoint or a
-// concrete frontend route, and audit logs key off the code. Mirrors
-// the Stripe / Recurly / Chargebee verb cluster (Retry / Edit / Mark
-// Paid / Void).
+// AttentionAction is a next step for the operator. Each one has an API call or
+// a dashboard page behind it.
 type AttentionAction string
 
 const (
 	AttentionActionRetryPayment AttentionAction = "retry_payment"
-	// AttentionActionReconcilePayment opens the payment in the provider's
-	// dashboard, where the refund or correction is made. Offered on payment
-	// anomalies (ADR-068): the operator is the refund mechanism there.
+	// AttentionActionReconcilePayment opens the payment in Stripe's dashboard,
+	// to refund or correct it there. It is offered when money came in that
+	// does not fit (ADR-068).
 	AttentionActionReconcilePayment AttentionAction = "reconcile_payment"
-	// AttentionActionChargeNow triggers an immediate auto-charge (calls
-	// the existing collect-payment endpoint). Operators use this to
-	// short-circuit the scheduler when they want to bill now.
+	// AttentionActionChargeNow charges the invoice at once (Collect payment).
 	AttentionActionChargeNow AttentionAction = "charge_now"
 	// AttentionActionEmailPaymentLink emails the customer the invoice's payment
 	// link (POST /v1/invoices/{id}/send). Offered on an unpaid top-up, and when
 	// the bank asks the customer to confirm a payment.
 	AttentionActionEmailPaymentLink AttentionAction = "email_payment_link"
-	// AttentionActionAddPaymentMethod deep-links the dashboard to the
-	// customer's billing surface to attach a PM. Surfaced when an
-	// invoice is awaiting payment AND the customer has no PaymentSetup
-	// ready — the only state where adding a PM unblocks collection.
+	// AttentionActionAddPaymentMethod opens the customer's page, to add a card
+	// when there is none.
 	AttentionActionAddPaymentMethod AttentionAction = "add_payment_method"
-	// AttentionActionUpdatePaymentMethod opens a Stripe-hosted setup
-	// flow (Checkout in setup mode) so the customer can replace the
-	// card that just declined. Distinct from AddPaymentMethod (which
-	// deep-links the dashboard for the no-PM case): there's already a
-	// PM on file but it's broken — the verb is "replace this card",
-	// not "set up your first card". Surfaced on payment.declined.
-	// Operator clicking it opens the send-setup-link dialog
-	// (email the customer / copy the link) backed by the operator
-	// setup-session endpoint — the customer completes the Stripe-
-	// hosted setup themselves; nothing opens in the operator's tab.
+	// AttentionActionUpdatePaymentMethod opens the dialog that sends the
+	// customer a link to replace a declined card. The customer enters the new
+	// card themselves, on Stripe's page.
 	AttentionActionUpdatePaymentMethod AttentionAction = "update_payment_method"
 	// AttentionActionConnectStripe opens Settings → Payments, to connect Stripe
 	// or update a key Stripe refused. Offered on an invoice queued for the
@@ -178,10 +128,8 @@ const (
 	AttentionActionRecordPayment AttentionAction = "record_payment"
 )
 
-// AttentionActionItem is one entry in Attention.Actions. Frontend
-// renders one button per item; first item is the primary CTA, the
-// rest are secondary. Label is a default rendering — UIs are free to
-// substitute localized copy.
+// AttentionActionItem is one button of a notice. The first one is the main
+// one. Label is the text to show, and a caller may use its own.
 type AttentionActionItem struct {
 	Code  AttentionAction `json:"code"`
 	Label string          `json:"label,omitempty"`
@@ -190,72 +138,41 @@ type AttentionActionItem struct {
 	TargetID string `json:"target_id,omitempty"`
 }
 
-// Attention is the unified "this invoice needs operator attention"
-// surface. Computed on read by classifyInvoiceAttention in internal/invoice; never
-// persisted. Durable fields (payment_status, last_payment_error) are the
-// source of truth.
-//
-// Wire shape mirrors Stripe's last_finalization_error /
-// last_payment_error envelope (`code`, `message`, `param`)
-// for parity with what design partners already integrate against, plus
-// three Hardcount additions:
-//
-//   - reason   — closed enum the dashboard switches on
-//   - severity — closed three-value enum for sort/filter
-//   - actions  — prescribed verbs so third-party UIs and audit logs
-//     have a machine-readable affordance for "what to do next"
-//
-// On the wire, the field is omitted entirely when the invoice is
-// healthy (matches Stripe's `last_finalization_error: null` ergonomic
-// — clients render `if (invoice.attention)` without nested checks).
+// Attention says what an invoice needs from the operator.
+// classifyInvoiceAttention in package invoice works it out on each read from
+// the invoice's own fields; it is not stored. An invoice that needs nothing
+// has none, and the API then leaves the field out.
 type Attention struct {
 	Severity AttentionSeverity `json:"severity"`
 	Reason   AttentionReason   `json:"reason"`
-	// Message is what the operator reads first: one plain sentence of 25
-	// words or fewer saying what happens and what to do. Facts that must show
-	// up front follow as more lines after "\n", one sentence each, up to
-	// two lines in all, such as the setup-link email on a no-payment-method
-	// or recovery-ended notice. How the engine works and longer instructions
-	// go in Detail.
+	// Message is what the operator reads first: one plain sentence of 25 words
+	// or fewer, with what happens and what to do. Up to two more lines may
+	// follow after "\n", for facts that must be seen at once. Everything
+	// longer goes in Detail.
 	Message string                `json:"message"`
 	Actions []AttentionActionItem `json:"actions,omitempty"`
 
-	// Code is the open, dotted, provider-specific code for programmatic
-	// clients. New codes ship without a major-version bump. Example:
-	// payment.declined.
-	// Stripe parity (their `code` field is also open).
+	// Code is the exact cause for programs, such as payment.declined. New ones
+	// may be added at any time.
 	Code string `json:"code,omitempty"`
 
-	// Detail is Hardcount's own explanation behind Message — always operator-
-	// safe and always our framing: why the state holds, what Hardcount does on
-	// its own, and ids support may ask for. The dashboard shows it in the
-	// notice's collapsed Details, so nothing the operator must act on lives
-	// only here. NOT a place for upstream provider payloads — those go in
-	// ProviderResponse so the UI can label them honestly. May be empty when
-	// Message + actions cover everything.
+	// Detail is the longer explanation: why this is so, what Hardcount does by
+	// itself, and IDs that support may ask for. The dashboard shows it folded,
+	// so never put something the operator must act on only here. What a
+	// provider said goes in ProviderResponse. It may be empty.
 	Detail string `json:"detail,omitempty"`
 
-	// ProviderResponse is the raw upstream payload from a third-party
-	// service (a Stripe PaymentIntent's last_payment_error, for one).
-	// Populated ONLY when we actually made an HTTP call and received a
-	// response.
-	//
-	// The UI labels this as "Provider response" in a collapsible
-	// section, so the operator knows the bytes literally came from
-	// the upstream service, not from Hardcount. Stripe's own API
-	// distinguishes error.message (their classification) from
-	// error.payment_intent.last_payment_error (the upstream
-	// provider's response); this field mirrors that contract.
+	// ProviderResponse is what another service said, such as Stripe's error
+	// for a payment. Set it only from a real answer: the dashboard shows it as
+	// "Provider response", so the operator knows that these are not
+	// Hardcount's words.
 	ProviderResponse string `json:"provider_response,omitempty"`
 
-	// Since is when the attention condition started — operators triage
-	// by age. updated_at as a proxy
-	// for payment_failed/unconfirmed (we don't track a precise
-	// failed_at timestamp).
+	// Since is when this began, as near as is known. For a failed or unknown
+	// payment it is the invoice's updated_at.
 	Since *time.Time `json:"since,omitempty"`
 
-	// DueBy is the invoice's payment deadline (mirrors invoice.due_at), so
-	// the banner can say "Due by Jun 16" without claiming the engine will
-	// act on that date. Empty when the invoice has no due_at set.
+	// DueBy is when the invoice is due, for "Due by Jun 16". Hardcount does
+	// nothing on that date. Nil when the invoice has none.
 	DueBy *time.Time `json:"due_by,omitempty"`
 }

@@ -13,9 +13,10 @@ import (
 	"github.com/stripe/stripe-go/v82"
 )
 
-// NewStripeClient is the one place production code makes a Stripe client
-// (forbidigo checks it). Every error of its calls is a stripeCallError,
-// which is safe to log, save and return. A request times out after 30 seconds.
+// NewStripeClient returns a Stripe client. All other code must make its
+// clients here; the linter checks that. The errors of its calls are
+// stripeCallErrors, which are safe to log, save and return. A request times
+// out after 30 seconds.
 func NewStripeClient(secretKey string) *stripe.Client {
 	return newStripeClient(secretKey, stripeHTTPClient)
 }
@@ -23,8 +24,8 @@ func NewStripeClient(secretKey string) *stripe.Client {
 func newStripeClient(secretKey string, hc *http.Client) *stripe.Client {
 	b := stripe.NewBackendsWithConfig(&stripe.BackendConfig{
 		HTTPClient: hc,
-		// Turns off stripe-go's own logger. It writes each refusal, except a
-		// 402, to stderr as the whole error, customer data included.
+		// Turn off the library's own log. It writes whole errors to stderr,
+		// customer data included.
 		LeveledLogger: &stripe.LeveledLogger{Level: stripe.LevelNull},
 	})
 	return stripe.NewClient(secretKey, stripe.WithBackends(&stripe.Backends{

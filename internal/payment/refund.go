@@ -12,28 +12,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// RefundError is a refund create that returned no refund. Unknown is the
-// split classifyStripeError makes for charges (#965):
+// RefundError is a refund request that returned no refund. Unknown says
+// whether there may be one all the same:
 //
-//   - true: Stripe's answer was lost or unclear (a timeout, a network error,
-//     a Stripe 5xx, a key already in use, a rate limit). Stripe may have made
-//     the refund. Stripe calls a 5xx result indeterminate
-//     (https://docs.stripe.com/error-low-level#server-errors).
-//   - false: Stripe refused (card_error, invalid_request_error, a 401 or
-//     403), so no refund was made.
+//   - true: the answer was lost or unclear, as after a timeout, a 5xx or a
+//     rate limit. Stripe calls the result of a 5xx indeterminate
+//     (https://docs.stripe.com/error-low-level#server-errors);
+//   - false: Stripe refused, so there is no refund.
 //
-// NotRun narrows false: Stripe ran nothing for this request. It refused the
-// API key before running it (a 401 invalid key, a 403 key without refund
-// permission), or Hardcount sent nothing (Stripe not configured for the mode).
-// Stripe saves no result for such a request: "Errors that occur before
-// execution begins, such as invalid parameters, an invalid API key or rate
-// limiting, don't cache a result"
-// (https://docs.stripe.com/error-low-level#content-errors). So when Retry
-// refund resends an unclear request, a NotRun error says nothing about that
-// earlier request.
+// NotRun is true when Stripe did not run this request at all: it refused the
+// API key, or nothing was sent. Retry refund sends an unclear request again.
+// If that one was not run, it says nothing about the first, whose refund may
+// still exist.
 //
-// The credit-note service reads both through OutcomeUnknown and
-// RequestNotRun, because it may not import this package.
+// The credit-note service reads both through OutcomeUnknown and RequestNotRun,
+// because it may not import this package.
 type RefundError struct {
 	Message string
 	Unknown bool
@@ -48,8 +41,8 @@ func (e *RefundError) OutcomeUnknown() bool { return e.Unknown }
 // RequestNotRun reports whether Stripe ran nothing for this request.
 func (e *RefundError) RequestNotRun() bool { return e.NotRun }
 
-// OperatorSafeMessage implements errs.SafeMessageError (ADR-026): a
-// curated sentence, never Stripe's raw text.
+// OperatorSafeMessage implements errs.SafeMessageError (ADR-026). It is never
+// Stripe's own text.
 func (e *RefundError) OperatorSafeMessage() string {
 	if e.Unknown {
 		return "Stripe didn't confirm whether the refund went through. Don't refund this payment in Stripe. Retry the refund later: Hardcount looks for the refund in Stripe first, then resends the same request. After an error on Stripe's side, Stripe gives that request the same answer for at least 24 hours."
@@ -57,8 +50,8 @@ func (e *RefundError) OperatorSafeMessage() string {
 	return "Stripe didn't make the refund, so the customer was not refunded. Check the payment in Stripe and retry the refund; if the card can't take it and no dispute is open, pay the customer back another way and mark the refund as returned another way."
 }
 
-// OperatorErrorCode shares the charge path's code for "no clear answer", so
-// an API caller and the dashboard treat both the same way.
+// OperatorErrorCode returns the code a charge with no clear answer has too, so
+// callers can treat both the same.
 func (e *RefundError) OperatorErrorCode() string {
 	if e.Unknown {
 		return "payment_outcome_unknown"
@@ -66,32 +59,21 @@ func (e *RefundError) OperatorErrorCode() string {
 	return ""
 }
 
-// classifyRefundError sorts a refund create error with classifyStripeError,
-// plus three rules read from the HTTP status:
+// classifyRefundError sorts the error of a refund request as
+// classifyStripeError does, except for three HTTP statuses:
 //
-//   - 409 is unclear, whatever its type. Stripe answers 409 while another
-//     request with the same idempotency key is still running, and Retry
-//     refund resends an unclear request under its own key, so a 409 is the
-//     answer "the first request may still make the refund". Its type is
-//     invalid_request_error, which classifyStripeError reads as a refusal;
-//     recording "failed" would free the next retry to use a new key and
-//     refund twice. Stripe: "If a 409 indicates that another request with
-//     the same key is still executing, wait and retry with that key"
-//     (https://docs.stripe.com/error-low-level#content-errors). #1264 adds
-//     the same rule to classifyStripeError for charges.
-//   - 429 is unclear. Stripe refuses it before running the request, but the
-//     error is only the last attempt's: stripe-go resends a request lost on
-//     the wire, under the same key, and stops at a 429 (stripe-go v82
-//     shouldRetry and Error.canRetry; Hardcount keeps its default of 2
-//     retries). So a 429 can follow an attempt that ran, and Hardcount cannot
-//     tell. Retry refund then resends under the same key, which is safe
+//   - 409 is unclear. Stripe sends it while another request with the same
+//     idempotency key is running, and that one may still make the refund.
+//     Taken for a refusal, the next retry would use a new key and refund
+//     twice. Stripe says to retry with the same key
+//     (https://docs.stripe.com/error-low-level#content-errors).
+//   - 429 is unclear. Stripe refuses such a request before it runs. But the
+//     Stripe library sends a lost request again by itself, so an earlier try
+//     may have run. Retry refund sends the same key again, which is safe
 //     either way.
-//   - 401 and 403 are refusals of the API key, made before the request runs
-//     ("No valid API key provided"; "The API key doesn't have permissions to
-//     perform the request", https://docs.stripe.com/api/errors), so Stripe
-//     saves no result: NotRun. Every attempt of one call carries the same
-//     key, so any earlier attempt that reached Stripe was refused the same
-//     way, and nothing ran.
+//   - 401 and 403 refuse the API key before anything runs: NotRun. Every try
+//     of one call has the same key, so none of them ran
+//     (https://docs.stripe.com/api/errors).
 func classifyRefundError(err error) *RefundError {
 	var se *stripe.Error
 	if errors.As(err, &se) {
@@ -108,14 +90,13 @@ func classifyRefundError(err error) *RefundError {
 	return &RefundError{Message: "stripe refund: " + pe.Message, Unknown: pe.Unknown}
 }
 
-// StripeRefunder processes refunds via the Stripe API.
-// Mode-aware: selects live/test client per ctx livemode.
+// StripeRefunder makes and reads refunds at Stripe, in the mode on ctx.
 type StripeRefunder struct {
 	clients *StripeClients
 }
 
-// NewStripeRefunder never returns nil. With nil clients, every call finds no
-// Stripe keys, as for an account that has none.
+// NewStripeRefunder returns a StripeRefunder. With nil clients, every call
+// finds no Stripe keys, as for an account that has none.
 func NewStripeRefunder(clients *StripeClients) *StripeRefunder {
 	return &StripeRefunder{clients: clients}
 }
@@ -134,26 +115,17 @@ func (r *StripeRefunder) StripeConnected(ctx context.Context) error {
 	return nil
 }
 
-// CreateRefund asks Stripe to refund amountCents of a PaymentIntent. It
-// returns the refund id and Stripe's status at creation, as a Hardcount
-// refund_status. A card refund on a healthy balance returns `succeeded` at
-// once; an ACH or balance-constrained refund returns `pending`, and a refund
-// webhook brings its end. So the caller records what Stripe said, not a
-// blanket success.
+// CreateRefund asks Stripe to refund amountCents of a payment, and returns the
+// refund's ID and its status now. A card refund is usually succeeded at once.
+// Others are pending, and a webhook brings the end.
 //
-// idempotencyKey makes a resend with the same parameters return the same
-// refund instead of a second one. Every caller passes one: issuing a credit
-// note sends `hardcount_cn_<credit_note_id>`, and Retry refund resends an
-// earlier key or builds a new one (creditnote.Service.RetryRefund). An empty
-// key sends none.
+// With the same idempotencyKey, asking again returns the same refund. Every
+// caller must give one. Stripe may forget a key after 24 hours, so
+// creditNoteID is saved on the refund too, and FindRefundForCreditNote finds
+// it by that.
 //
-// Stripe may forget a key after 24 hours, so a key alone cannot match a
-// late retry to an earlier refund. creditNoteID is stamped on the refund as
-// metadata hardcount_cn_id, so FindRefundForCreditNote can find it again and
-// a retry adopts it instead of making a second one.
-//
-// Every error is a *RefundError, which says whether Stripe may have made the
-// refund anyway.
+// Every error is a *RefundError, which says whether there may be a refund all
+// the same.
 func (r *StripeRefunder) CreateRefund(ctx context.Context, paymentIntentID string, amountCents int64, idempotencyKey, creditNoteID string) (string, domain.RefundStatus, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
@@ -182,10 +154,8 @@ func (r *StripeRefunder) CreateRefund(ctx context.Context, paymentIntentID strin
 	return ref.ID, domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), nil
 }
 
-// GetRefund reads a refund's CURRENT provider state. This is a plain read —
-// unlike an idempotency-key replay of the create call, it can never return a
-// stale saved response, which is what makes it safe to consult before a
-// retry.
+// GetRefund reads a refund's state at Stripe now. Use it before a retry:
+// sending the create again with the same key only repeats the old answer.
 func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain.RefundStatus, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
@@ -201,16 +171,14 @@ func (r *StripeRefunder) GetRefund(ctx context.Context, refundID string) (domain
 	return domain.StripeRefundStatus(ref.Status).CreditNoteRefundStatus(), nil
 }
 
-// ReadRefund reads one refund's current state at Stripe: its PaymentIntent,
-// amount, currency, status and hardcount_cn_id metadata. The credit-note
-// service reads it before an operator links a refund made in Stripe to a
-// credit note (ADR-134), so a link can only name a refund that exists, on
-// the invoice's payment, that Hardcount did not make. A status Stripe adds
-// later is refused: the link would store a status Hardcount cannot read.
-// With no Stripe keys for ctx's mode it returns errs.StripeNotConnected(), so
-// the API answers 409 with a sentence the operator can act on.
-// ErrStripeNotConfigured is a *PaymentError, which the API would answer 502
-// "Please retry", and that cannot help.
+// ReadRefund reads a refund at Stripe: its payment, amount, currency and
+// status, and whether Hardcount made it. An operator can record a refund made
+// in Stripe as a credit note, and this checks the refund first (ADR-134).
+//
+// It refuses a status it does not know, because the credit note would save it.
+// With no Stripe keys for the mode it returns errs.StripeNotConnected(), a 409
+// that says what to do. ErrStripeNotConfigured would be a 502 that says to
+// retry, which cannot help.
 func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domain.StripeRefundFacts, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {
@@ -244,16 +212,13 @@ func (r *StripeRefunder) ReadRefund(ctx context.Context, refundID string) (domai
 	return facts, nil
 }
 
-// FindRefundForCreditNote searches the PaymentIntent's refunds for a
-// succeeded or pending refund made for this credit note (metadata
-// hardcount_cn_id), and returns ("", "", nil) when there is none. It finds a
-// refund whose create answer was lost after Stripe made it: from the note's
-// first request (the note holds no refund id) or from a later Retry refund
-// (the note still holds the failed one).
+// FindRefundForCreditNote looks among a payment's refunds for one made for
+// this credit note (hardcount_cn_id) that succeeded or is pending, and returns
+// "" when there is none. It finds a refund that Stripe made and whose answer
+// was lost.
 //
-// It skips failed refunds: Retry refund takes a refund found here as the
-// note's, and a failed one would stop every later retry before it sends a
-// new request. The audit trail keeps every failed refund's id and reason.
+// It skips failed refunds. Retry refund takes what is found here as the note's
+// refund, so a failed one would stop it from ever sending a new request.
 func (r *StripeRefunder) FindRefundForCreditNote(ctx context.Context, paymentIntentID, creditNoteID string) (string, domain.RefundStatus, error) {
 	sc, err := r.clients.ResolveCtx(ctx)
 	if err != nil {

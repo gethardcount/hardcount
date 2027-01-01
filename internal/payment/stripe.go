@@ -1,3 +1,11 @@
+// Package payment charges invoices through Stripe and records what Stripe says
+// of each payment. It makes the charge and the customer's payment page, takes
+// Stripe's webhooks, and asks Stripe about a payment whose result is not known
+// (Reconciler). It also makes refunds.
+//
+// A charge saves Stripe's payment ID on the invoice before money can move
+// (chargeInvoice), so Hardcount can always ask what became of it. Every
+// result, whoever reports it, is recorded by SettleSucceeded or SettleFailed.
 package payment
 
 import (
@@ -28,56 +36,46 @@ type CardDetails struct {
 	ExpYear               int
 }
 
-// CardFetcher fetches card details from Stripe.
+// CardFetcher reads cards from Stripe. *LiveStripeClient implements it.
 //
-// FetchCardDetails returns the NEWEST card saved on the Stripe customer
-// (by created time), not Stripe's or Hardcount's default. RecordCheckoutCard
-// uses it to find the card a finished Checkout session just saved; it
-// reads only and never changes Stripe's default.
+// FetchCardDetails returns the newest card of the Stripe customer, which need
+// not be the default. RecordCheckoutCard finds the card a payment page has
+// just saved with it.
 //
-// FetchCardForPaymentIntent returns the card actually charged on a
-// specific PaymentIntent. Used by the payment-succeeded webhook
-// handler to stamp the invoice's `payment_card_brand` /
-// `payment_card_last4` columns (ADR-020). Works for one-off
-// Checkout cards too — the customer doesn't have to save the PM
-// for the timeline to show what was charged.
+// FetchCardForPaymentIntent returns the card a payment was made with, also one
+// the customer did not save. The invoice's timeline shows it (ADR-020).
 type CardFetcher interface {
 	FetchCardDetails(ctx context.Context, stripeCustomerID string) (CardDetails, error)
 	FetchCardForPaymentIntent(ctx context.Context, paymentIntentID string) (CardDetails, error)
 }
 
-// EmailReceipt sends payment receipt emails. ctx carries livemode so
-// the enqueue/brand lookup runs against the right tenant_settings row.
+// EmailReceipt queues the receipt of a payment. ctx must carry the mode, by
+// which the tenant's brand is found.
 type EmailReceipt interface {
-	// SendPaymentReceiptTx enqueues on the settle transaction so the receipt
-	// commits with the paid-flip (ADR-040 amendment).
-	// credit is set for a top-up: the receipt says what credit was added.
+	// SendPaymentReceiptTx queues the receipt in the transaction that marks
+	// the invoice paid (ADR-040). credit is set for a top-up, and the receipt
+	// then says what credit was added.
 	SendPaymentReceiptTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error
 }
 
-// CustomerEmailResolver resolves customer contact info for email notifications.
+// CustomerEmailResolver finds a customer's name and email addresses.
 type CustomerEmailResolver interface {
 	GetCustomerEmail(ctx context.Context, tenantID, customerID string) (email, displayName string, additionalEmails []string, err error)
 }
 
-// EmailPaymentFailed sends "your charge was declined" emails. Hits
-// after a Stripe charge attempt actually went through and was
-// declined — distinct from EmailPaymentSetup which fires when there's
-// no PM on file at finalize (no charge was ever attempted).
+// EmailPaymentFailed queues the email that tells a customer their payment was
+// declined.
 type EmailPaymentFailed interface {
-	// SendPaymentFailedTx enqueues on the settle transaction (ADR-040
-	// amendment). ask selects the copy (domain.DeclineAskOf the decline
-	// code): DeclineAskConfirm is the "confirm your payment" email, sent when
-	// the bank wants the customer to confirm the payment.
+	// SendPaymentFailedTx queues the email in the transaction that records the
+	// failure (ADR-040). ask chooses the text: DeclineAskConfirm is the
+	// "confirm your payment" email, for a bank that wants the customer to
+	// confirm.
 	SendPaymentFailedTx(ctx context.Context, tx *sql.Tx, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error
 }
 
-// Stripe is the payment adapter. The server sets every field (wired.Must);
-// unit tests leave some unset. It creates PaymentIntents for finalized invoices
-// and processes webhook events to update invoice payment status.
-//
-// This is NOT an abstract "payment provider" interface. Hardcount is Stripe-native.
-// If we ever support another provider, we'll refactor — not speculate now.
+// Stripe charges invoices and handles Stripe's webhooks. The server sets every
+// field (wired.Must); unit tests leave some out. Hardcount works with Stripe
+// only, so there is no interface for other payment providers.
 type Stripe struct {
 	client             StripeClient
 	invoices           InvoiceUpdater
@@ -100,75 +98,65 @@ type Stripe struct {
 	keyHealth          StripeKeyHealth            // marks a refused key on the Settings → Payments card
 }
 
-// errStampFailed: the PaymentIntent could not be put on the invoice, so the
-// charge stopped before its confirm.
+// errStampFailed means the payment's ID could not be saved on the invoice, so
+// the charge stopped before its confirm.
 var errStampFailed = errors.New("could not put the PaymentIntent on the invoice")
 
-// StripeKeyHealth records that Stripe refused a tenant's key for one mode, so
-// Settings → Payments shows it, and clears that notice once a charge goes
-// through with the key. Implemented by *tenantstripe.Service; wired via
-// SetKeyHealth in wire.go.
+// StripeKeyHealth saves that Stripe refused a tenant's key for a mode, which
+// Settings → Payments shows, and clears that once a charge goes through.
+// *tenantstripe.Service implements it.
 type StripeKeyHealth interface {
 	MarkKeyRejected(ctx context.Context, tenantID string, livemode bool, stripeMessage string) error
 	ClearKeyRejected(ctx context.Context, tenantID string, livemode bool) error
 }
 
-// SetKeyHealth wires the Settings mark for a refused key. With none, as in
-// unit tests, a refused key shows only in the metric and the log.
+// SetKeyHealth sets where a refused key is saved. Without it a refused key
+// shows only in the metric and the log.
 func (s *Stripe) SetKeyHealth(k StripeKeyHealth) { s.keyHealth = k }
 
-// AuditTxLogger is the narrow in-tx audit seam (ADR-090).
+// AuditTxLogger writes an audit row in the caller's transaction (ADR-090).
 type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SetAuditLogger wires in-tx audit emission for the
-// checkout.session.completed payment-setup flip — previously that webhook's
-// only durable mutation left no audit trail (and payment-mode+save-card had
-// no sibling record at all).
+// SetAuditLogger sets what writes the audit row when a payment page saves a
+// card.
 func (s *Stripe) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
-// PaymentAnomalyRecorder persists the durable payment-anomaly marker the
-// dashboard attention classifier reads (ADR-068), and queues the anomaly's
-// webhook event (kind) with data in the same transaction, once per kind and
-// charge: it returns false, having written nothing, when the marker already
-// names this kind and PaymentIntent. Implemented by *invoice.PostgresStore;
-// wired via SetAnomalyRecorder in wire.go.
+// PaymentAnomalyRecorder saves a payment that does not fit (ADR-068): the mark
+// the dashboard shows, and the webhook event kind with data, in one
+// transaction. It does so once for each kind and payment, and returns false
+// when it was there already. *invoice.PostgresStore implements it.
 type PaymentAnomalyRecorder interface {
 	RecordPaymentAnomaly(ctx context.Context, tenantID, invoiceID, kind, paymentIntentID string, capturedCents int64, data map[string]any) (bool, error)
 }
 
-// SetAnomalyRecorder wires the store that writes each payment anomaly's
-// marker and queues its webhook event. Without it, every anomaly fails its
-// webhook (escalatePaymentAnomaly).
+// SetAnomalyRecorder sets where such payments are saved. Without it their
+// webhooks fail (escalatePaymentAnomaly).
 func (s *Stripe) SetAnomalyRecorder(r PaymentAnomalyRecorder) {
 	s.anomalies = r
 }
 
-// SetCheckoutSessionStore wires the claim ledger for webhook truth-sync and
-// the settle-time best-effort Stripe expire (ADR-068). clients resolves the
-// mode-keyed raw Stripe client for the expire calls (the narrow
-// StripeClient interface deliberately has no session surface).
+// SetCheckoutSessionStore sets what is needed to close payment pages
+// (ADR-068): cs keeps them, and clients calls Stripe.
 func (s *Stripe) SetCheckoutSessionStore(cs *CheckoutSessionStore, clients *StripeClients) {
 	s.checkoutSessions = cs
 	s.sessionClients = clients
 }
 
-// SetClock wires the server's clock. An event the restore catch-up applies
-// binds its instant from it (bindEvent), and a settle reads the result's time
-// from it (clock.AtArrival). The router passes the clock the server bills by; the
-// default is the machine's.
+// SetClock sets the clock that dates a payment's result (clock.AtArrival) and
+// the events of a restore catch-up (bindEvent). The router passes the one the
+// server bills by. Without it the machine's is used.
 func (s *Stripe) SetClock(c clock.Clock) {
 	s.clock = c
 }
 
-// StripeClient is the interface for Stripe API calls.
-// In production this wraps stripe-go; in tests it's a mock.
+// StripeClient makes the calls to Stripe. *LiveStripeClient implements it.
 //
-// A charge is two calls (chargeInvoice): CreateUnconfirmedPaymentIntent, which
-// moves no money, then ConfirmPaymentIntent on the id Hardcount saved in
-// between. So Hardcount knows every PaymentIntent it could have charged, and
-// finds out what one did by reading it by id: it never searches Stripe.
+// A charge is two calls: CreateUnconfirmedPaymentIntent, which moves no money,
+// and ConfirmPaymentIntent, once the ID is saved. So Hardcount knows every
+// payment it may have charged and reads it by its ID. It never has to search
+// Stripe.
 type StripeClient interface {
 	CreateUnconfirmedPaymentIntent(ctx context.Context, params PaymentIntentParams) (PaymentIntentResult, error)
 	ConfirmPaymentIntent(ctx context.Context, paymentIntentID string, params PaymentIntentParams) (PaymentIntentResult, error)
@@ -180,10 +168,9 @@ type PaymentIntentParams struct {
 	AmountCents int64
 	Currency    string
 	CustomerID  string // Stripe customer ID
-	// StripePaymentMethodID is the Stripe PaymentMethod to charge, resolved by
-	// the caller from Hardcount's payment_methods table (the single source of
-	// truth for the customer's default card). Required: the client charges
-	// this exact PM and never asks Stripe to pick one. Empty → loud failure.
+	// StripePaymentMethodID is the card to charge: the customer's default in
+	// Hardcount's payment_methods table. It is required. Stripe is never asked
+	// to choose one.
 	StripePaymentMethodID string
 	Description           string
 	IdempotencyKey        string
@@ -193,120 +180,94 @@ type PaymentIntentParams struct {
 type PaymentIntentResult struct {
 	ID     string
 	Status string
-	// Purpose is the hardcount_purpose PI metadata (e.g. "topup",
-	// "hosted_invoice_pay"). Populated by GetPaymentIntent so the reconciler
-	// routes a recovered failure as the webhook does: a hosted Checkout
-	// attempt never moves the invoice (ADR-049 Phase 2). Empty for the create
-	// response / when unset.
+	// Purpose is the payment's hardcount_purpose, such as "topup" or
+	// "hosted_invoice_pay". GetPaymentIntent fills it. The reconciler needs
+	// it, because a decline on a payment page never changes the invoice
+	// (ADR-049).
 	Purpose string
-	// AmountReceivedCents is the amount Stripe actually captured. Populated
-	// by GetPaymentIntent so the reconciler's SettleSucceeded carries the
-	// real captured figure — it passed a literal 0 pre-2026-07-06, which
-	// structurally disabled the ADR-068 payment.amount_mismatch alarm on
-	// the webhook-drop backstop path (the settle skips the truth-check
-	// when capturedCents == 0).
+	// AmountReceivedCents is what Stripe took. GetPaymentIntent fills it.
+	// SettleSucceeded compares it with the amount due; 0 would skip that.
 	AmountReceivedCents int64
-	// DeclineCode and PaymentMethodID are the PaymentIntent's
-	// last_payment_error decline code (declineCodeOf) and payment_method.id,
-	// populated by GetPaymentIntent. The reconciler passes them on when it records a
-	// failure, as the webhook does, so a hard decline it is the first to
-	// learn of still stops Collect from charging that card (#966).
+	// DeclineCode and StripePaymentMethodID are the code and the card of the
+	// last decline. GetPaymentIntent fills them. They stop Collect from
+	// charging a card that the bank refused for good, also when the reconciler
+	// is the first to learn of it.
 	DeclineCode           string
 	StripePaymentMethodID string
-	// CardMessage is last_payment_error's message when it is a card error
-	// (cardErrorMessage), for the customer's payment-failed email.
+	// CardMessage is Stripe's message for a card error (cardErrorMessage), for
+	// the customer's email.
 	CardMessage string
-	// InvoiceID is the hardcount_invoice_id metadata every Hardcount PaymentIntent
-	// carries (the off-session charge and the hosted page alike). Populated
-	// by the read paths.
+	// InvoiceID is the payment's hardcount_invoice_id, which every payment
+	// Hardcount makes has. Only a read fills it.
 	InvoiceID string
-	// TenantID is the hardcount_tenant_id metadata, which every Hardcount
-	// PaymentIntent carries beside InvoiceID. Populated by the read paths.
-	// A refund of another tenant's payment on a shared Stripe account is
-	// told apart by it (unmatchedRefund).
+	// TenantID is the payment's hardcount_tenant_id. Only a read fills it. It
+	// tells apart the payments of two tenants that share a Stripe account
+	// (unmatchedRefund).
 	TenantID string
-	// Charged is set when the PaymentIntent has a charge (latest_charge): some
-	// confirm reached the card network, whatever its result. A canceled
-	// PaymentIntent without one never asked a bank for money, so ending it
-	// is not a failed payment and tells the customer nothing.
+	// Charged is true when a confirm has reached the card network, whatever
+	// came of it. A canceled payment without that never asked a bank for
+	// money, so it is no failed payment, and the customer is told nothing.
 	Charged bool
 }
 
-// InvoiceUpdater updates invoice payment status.
+// InvoiceUpdater saves on the invoice what its charges do.
+// *invoice.PostgresStore implements it.
 type InvoiceUpdater interface {
-	// StampChargeRefused records that Stripe refused a charge outright, with no
-	// PaymentIntent to follow: the invoice is failed with Stripe's reason. It
-	// applies only while the counter is the one the attempt read.
+	// StampChargeRefused marks the invoice failed, with Stripe's reason, when
+	// Stripe refused the charge and there is no payment. It does so only while
+	// the charge counter is still attemptSeq.
 	StampChargeRefused(ctx context.Context, tenantID, id string, attemptSeq int64, reason string) (domain.Invoice, bool, error)
-	// MarkPaidByCard marks the invoice paid by a card and
-	// enqueues payment.succeeded in the same tx as the paid-flip, so that event
-	// (the only one bearing the Stripe payment_intent_id) is crash-safe.
-	// transitioned is true only when this call moved the invoice into paid:
-	// SettleSucceeded gates its post-paid side-effects on it, so a concurrent
-	// redelivery of the same charge doesn't fire the receipt email twice.
-	// capturedCents is the amount Stripe captured (0 = unknown): when it
-	// differs from the amount due, the same transaction records the anomaly
-	// and queues payment.amount_mismatch (ADR-068).
+	// MarkPaidByCard marks the invoice paid and queues payment.succeeded, in
+	// one transaction. The bool is true only when this call did it, so the
+	// same payment reported twice has its effects once.
+	//
+	// capturedCents is what Stripe took, or 0 when not known. If it differs
+	// from the amount due, payment.amount_mismatch is recorded in the same
+	// transaction (ADR-068).
 	MarkPaidByCard(ctx context.Context, tenantID, id string, paymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error)
-	// MarkPaymentFailed records one report that a
-	// PaymentIntent failed. It moves the invoice only for the attempt the
-	// invoice is waiting on, and reports whether this was the first notice
-	// for that PaymentIntent, so the charge response, a webhook redelivery
-	// and the reconciler notify once between them.
+	// MarkPaymentFailed records a report that a payment failed. It changes the
+	// invoice only when that is the attempt the invoice waits on. It also says
+	// whether this was the first report of it, so the customer is told once.
 	MarkPaymentFailed(ctx context.Context, tenantID, id string, report domain.PaymentFailureReport, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, domain.PaymentFailureResult, error)
-	// SetPaymentCard stamps the card brand + last4 used to settle
-	// an invoice. Optional — empty values render no sub-line in
-	// the timeline. Called by SettleSucceeded after
-	// MarkPaidByCard commits. ADR-020.
+	// SetPaymentCard saves the brand and last four digits of the card that
+	// paid. The timeline shows them, and leaves them out when they are empty
+	// (ADR-020).
 	SetPaymentCard(ctx context.Context, tenantID, id, brand, last4 string) error
 	GetByStripePaymentIntentID(ctx context.Context, tenantID, paymentIntentID string) (domain.Invoice, error)
 	Get(ctx context.Context, tenantID, id string) (domain.Invoice, error)
 	// ListLineItems reads an unpaid top-up's line for its receipt.
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
-	// StampPendingConfirm puts the charge's PaymentIntent on the invoice as
-	// an unknown outcome and records the attempt, only while hold is still
-	// the charger's; the charge confirms only if it applied (ADR-137).
+	// StampPendingConfirm saves the payment's ID on the invoice, marks it
+	// unknown and records the attempt. It does so only while hold is still the
+	// charge's own. Without it the charge must not confirm (ADR-137).
 	StampPendingConfirm(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, attemptSeq int64) (domain.Invoice, bool, error)
-	// RecordChargeAttempt writes/upserts one charge-attempt fact
-	// (ADR-102): inserted at PI-create time by the charge chokepoint,
-	// outcome-resolved by the settle paths keyed on the PI. Best-effort
-	// at every call site — the timeline's precedence chain falls back
-	// to the webhook row when the attempt row is absent, so a lost
-	// write degrades display, never money.
+	// RecordChargeAttempt saves one attempt to charge, or its outcome
+	// (ADR-102). Callers only log an error: the timeline then lacks the
+	// attempt, and no money is affected.
 	RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error
-	// ReleaseChargeHold frees the charge hold the caller's claim took,
-	// comparing its token (ADR-127). The chokepoint calls it when the charge
-	// can have taken no money and no outcome is recorded: its re-check
-	// refused, the credentials could not be read, or the create got a 429 or
-	// a refused key. domain/charge_hold.go lists every write that clears a
-	// hold, and why an unclear confirm clears none.
+	// ReleaseChargeHold gives the charge hold back, if it is still the
+	// caller's (ADR-127). It is for a charge that took no money and has no
+	// outcome to record. domain/charge_hold.go lists every write that clears a
+	// hold, and says why an unclear confirm clears none.
 	ReleaseChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold) error
-	// EndUnstampedAttempt ends an attempt that put no PaymentIntent on the
-	// invoice. While the hold is the caller's and the counter is the one it
-	// read, one compare-and-set clears the hold and moves the counter, so the
-	// next charge sends a fresh key; otherwise it changes nothing (ADR-137).
-	// A hold it does not clear ends on its own.
+	// EndUnstampedAttempt ends an attempt that saved no payment on the
+	// invoice. In one write it clears the hold and moves the charge counter,
+	// so the next charge sends a new key. It changes nothing when the hold or
+	// the counter is no longer the caller's; the hold then ends by itself
+	// (ADR-137).
 	EndUnstampedAttempt(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) error
-	// ConfirmChargeHold is the re-check right before a charge is sent: the
-	// caller's hold is still its own with domain.ChargeSendMargin left, and
-	// the charge counter is unchanged (ADR-127, ADR-137).
+	// ConfirmChargeHold reports whether a charge may be sent now: its hold is
+	// still its own with domain.ChargeSendMargin left, and the charge counter
+	// has not moved (ADR-127, ADR-137).
 	ConfirmChargeHold(ctx context.Context, tenantID, id string, hold domain.ChargeHold, attemptSeq int64) (bool, error)
 }
 
-// WebhookStore persists and queries Stripe webhook events.
-//
-// Dedup is split across two calls so the dedup marker can be written
-// AFTER the business side-effect commits, not before. WasProcessed is
-// the read-only pre-check; IngestEvent is the write that both records
-// the audit row and claims the dedup slot (ON CONFLICT DO NOTHING).
-// HandleWebhook calls IngestEvent only once processing has succeeded
-// (or failed permanently) — a transient processing failure persists no
-// row, so Stripe's redelivery re-runs the handler instead of being
-// short-circuited as a duplicate.
+// WebhookStore keeps the Stripe events that were handled. Call IngestEvent
+// only after an event's work is done: an event that is saved is never handled
+// again. *PostgresWebhookStore implements it.
 type WebhookStore interface {
-	// WasProcessed reports whether an event with this stripe_event_id has
-	// already been ingested for the tenant+livemode. Read-only; used as the
-	// idempotency pre-check before running side-effects.
+	// WasProcessed reports whether this tenant's event was handled before, in
+	// the mode on ctx.
 	WasProcessed(ctx context.Context, tenantID, stripeEventID string) (bool, error)
 	IngestEvent(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) (domain.StripeWebhookEvent, bool, error)
 }
@@ -315,20 +276,19 @@ func NewStripe(client StripeClient, invoices InvoiceUpdater, webhooks WebhookSto
 	return &Stripe{client: client, invoices: invoices, webhooks: webhooks, paymentSetups: paymentSetups, clock: clock.Real()}
 }
 
-// SetCardFetcher configures card detail fetching from Stripe.
+// SetCardFetcher sets what reads cards from Stripe.
 func (s *Stripe) SetCardFetcher(cf CardFetcher) {
 	s.cardFetcher = cf
 }
 
-// SetEmailReceipt configures payment receipt email sending.
+// SetEmailReceipt sets what queues receipts, and what finds their address.
 func (s *Stripe) SetEmailReceipt(receipt EmailReceipt, customerEmail CustomerEmailResolver) {
 	s.emailReceipt = receipt
 	s.customerEmail = customerEmail
 }
 
-// SetEmailPaymentFailed configures the post-decline email sender. It
-// points the customer at the hosted invoice URL where they can update PM
-// and retry. The customer-email resolver is shared with the receipt path.
+// SetEmailPaymentFailed sets what queues the payment-failed email, and what
+// finds its address.
 func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail CustomerEmailResolver) {
 	s.emailPaymentFailed = sender
 	if s.customerEmail == nil {
@@ -336,128 +296,108 @@ func (s *Stripe) SetEmailPaymentFailed(sender EmailPaymentFailed, customerEmail 
 	}
 }
 
-// PaymentMethodAttacher persists a PM row after a Stripe setup_intent
-// succeeds. paymentmethods.Service is the real one. With none, as in unit
-// tests, the event is logged and acknowledged and no row is written;
-// wired.Must stops the server from starting that way.
+// PaymentMethodAttacher saves a card that Stripe saved.
+// *paymentmethods.Service implements it. Without it, as in unit tests, the
+// event is logged and no card is saved.
 //
-// makeDefault makes the card the customer's default, the card Hardcount charges
-// next: set for a card saved through a Hardcount setup flow (ADR-021). Without
-// it the store's rule decides (the first card, or one replacing a default
-// the bank refused for good, becomes the default; any other is added beside).
+// makeDefault makes the card the one Hardcount charges next. It is set for a
+// card the customer saved through Hardcount (ADR-021). Otherwise the store
+// decides: a first card becomes the default, and so does one that replaces a
+// default the bank refused for good.
 //
-// The method name is AttachForWebhook (not AttachFromSetupIntent) so
-// paymentmethods.Service can keep its richer AttachFromSetupIntent
-// method — returning (PaymentMethod, error) — for tests and direct
-// callers, while this package imports nothing from paymentmethods. It
-// returns the card as the API shows it, or nil when the card was already
-// removed and stays removed (a late event).
+// It returns nil when the card was removed before this event came; it stays
+// removed.
 //
-// eventType is the payment_method.* event the attach reports, with extra
-// beside the card. The attacher queues it in the attach's transaction, and
-// only when the attach changed the card, so a redelivery sends nothing a
-// second time; a removed card sends nothing.
+// eventType is the webhook event to queue, with extra beside the card. That
+// happens in the same transaction, and only when the card changed, so the same
+// event sent twice tells integrators once.
 type PaymentMethodAttacher interface {
 	AttachForWebhook(ctx context.Context, tenantID, customerID, stripePaymentMethodID string, makeDefault bool, eventType string, extra map[string]any) (*domain.PaymentMethodView, error)
 }
 
-// SetPaymentMethodAttacher configures the handler that processes
-// setup_intent.succeeded events.
+// SetPaymentMethodAttacher sets what saves cards.
 func (s *Stripe) SetPaymentMethodAttacher(a PaymentMethodAttacher) {
 	s.pmAttacher = a
 }
 
-// CustomerByStripeIDResolver finds the Hardcount customer that holds a Stripe
-// customer ID. setup_intent.succeeded uses it for a SetupIntent Hardcount did
-// not create, which has no hardcount_customer_id.
+// CustomerByStripeIDResolver finds the customer with a Stripe customer ID. It
+// is for a card that was saved outside Hardcount, whose event does not name
+// our customer.
 type CustomerByStripeIDResolver interface {
 	GetByStripeCustomerID(ctx context.Context, tenantID, stripeCustomerID string) (domain.Customer, error)
 }
 
-// SetCustomerResolver wires the Stripe-customer → hardcount-customer resolver
-// used as the setup_intent.succeeded fallback.
+// SetCustomerResolver sets what finds a customer by their Stripe ID.
 func (s *Stripe) SetCustomerResolver(r CustomerByStripeIDResolver) {
 	s.customerResolver = r
 }
 
-// RefundStatusUpdater applies an async refund-webhook status (already mapped to a
-// Hardcount refund_status) to the credit note carrying stripeRefundID, monotonically.
-// Returns errs.ErrNotFound when no credit note matches (foreign/dashboard refund,
-// or the row hasn't committed yet).
-// payment imports nothing from creditnote; creditnote.Service satisfies this.
+// RefundStatusUpdater saves a refund's new status on the credit note that has
+// the refund's ID. Events come in any order, and an older one never undoes a
+// newer. It returns errs.ErrNotFound when no note has that refund.
+// *creditnote.Service implements it.
 type RefundStatusUpdater interface {
-	// failureReason is Stripe's failure_reason enum (empty unless failed) —
-	// persisted with the transition so refund-failure forensics survive
-	// beyond process logs.
+	// failureReason is Stripe's reason for a failed refund, and empty
+	// otherwise.
 	ApplyRefundWebhook(ctx context.Context, tenantID, stripeRefundID string, status domain.RefundStatus, failureReason string) error
 }
 
-// SetRefundStatusUpdater wires the async refund-status reconciler used by the
-// refund.* / charge.refund.updated webhook handlers.
+// SetRefundStatusUpdater sets what saves the status of Hardcount's own
+// refunds.
 func (s *Stripe) SetRefundStatusUpdater(u RefundStatusUpdater) {
 	s.refundUpdater = u
 }
 
-// DisputeRecorder records a card dispute snapshot against the invoice whose
-// payment was disputed (#979), queuing payment.dispute_opened / .closed in
-// the same transaction. Returns errs.ErrNotFound when no Hardcount invoice holds
-// the disputed PaymentIntent (a charge the tenant made outside Hardcount).
-// payment imports nothing from invoice; *invoice.PostgresStore satisfies it.
+// DisputeRecorder saves a card dispute on the invoice whose payment it is
+// about, and queues payment.dispute_opened or payment.dispute_closed in the
+// same transaction. It returns errs.ErrNotFound when no invoice has that
+// payment. *invoice.PostgresStore implements it.
 type DisputeRecorder interface {
 	RecordStripeDispute(ctx context.Context, tenantID string, snap domain.DisputeSnapshot) (domain.DisputeRecordResult, error)
 }
 
-// SetDisputeRecorder wires the charge.dispute.* handler's store.
+// SetDisputeRecorder sets what saves disputes.
 func (s *Stripe) SetDisputeRecorder(r DisputeRecorder) {
 	s.disputes = r
 }
 
-// ExternalRefundRecorder records a refund made in Stripe outside Hardcount
-// on a Hardcount payment (ADR-134): as an issued credit note whose refund is
-// already done, or flagged for the operator, with payment.refunded_in_stripe
-// queued in the same transaction. It also moves the refund status of a
-// credit note that already holds the refund id. Returns errs.ErrNotFound when
-// no Hardcount invoice holds the refund's PaymentIntent (a charge the tenant
-// made outside Hardcount); any other error is transient. payment imports
-// nothing from creditnote; creditnote.Service satisfies it.
+// ExternalRefundRecorder saves a refund that someone made in Stripe on one of
+// our payments (ADR-134): as a credit note, or flagged for the operator. It
+// queues payment.refunded_in_stripe in the same transaction. If a credit note
+// has the refund already, it updates that note's status.
+//
+// It returns errs.ErrNotFound when no invoice has the payment; any other error
+// can be tried again. *creditnote.Service implements it.
 type ExternalRefundRecorder interface {
 	RecordStripeRefund(ctx context.Context, tenantID string, snap domain.StripeRefundSnapshot) (domain.StripeRefundRecordResult, error)
 }
 
-// SetExternalRefundRecorder wires the recorder for refunds that carry no
-// hardcount_cn_id.
+// SetExternalRefundRecorder sets what saves refunds made in Stripe.
 func (s *Stripe) SetExternalRefundRecorder(r ExternalRefundRecorder) {
 	s.externalRefunds = r
 }
 
-// ChargeInvoice creates a Stripe PaymentIntent for a finalized invoice.
-// The invoice must have a customer with a Stripe customer ID already set up.
-// hold is the charge hold the caller's claim returned (ADR-127): the charge
-// re-checks it right before sending and sends nothing when it no longer
-// holds.
+// ChargeInvoice charges a finalized invoice to the card. hold is the charge
+// hold the caller took (ADR-127). It is checked again just before sending, and
+// nothing is sent when it is no longer the caller's.
 func (s *Stripe) ChargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error) {
 	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, domain.ChargeTriggerAutoCharge)
 }
 
-// ChargeInvoiceNow is the charge someone asked for: "Charge now" in the
-// dashboard, or POST /v1/invoices/{id}/collect. It charges exactly as
-// ChargeInvoice does: the same PaymentIntent metadata and the same
-// idempotency key, so Stripe sees no difference. Only the attempt row's
-// trigger differs (charge_now, ADR-128 PR 6): it answers "why was this
-// charged?", and the row's actor says who asked.
+// ChargeInvoiceNow is ChargeInvoice for a charge someone asked for, by "Charge
+// now" or POST /v1/invoices/{id}/collect. Only the attempt's trigger differs,
+// which answers why the customer was charged (ADR-128).
 func (s *Stripe) ChargeInvoiceNow(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string) (domain.Invoice, error) {
 	return s.chargeInvoice(ctx, tenantID, inv, hold, stripeCustomerID, stripePaymentMethodID, domain.ChargeTriggerChargeNow)
 }
 
-// ChargeIdempotencyKey builds an invoice charge's Stripe idempotency key from
-// the charge counter, so a charge is a new one for Stripe exactly when the
-// counter has moved (domain/charge_hold.go says what moves it and why). It is
-// the one place that builds the key; tests call it too, so a changed format
-// cannot pass them unseen.
+// ChargeIdempotencyKey returns the Stripe idempotency key of an invoice's
+// charge. It has the charge counter in it, so a charge is a new one for Stripe
+// exactly when the counter has moved (domain/charge_hold.go). Build the key
+// nowhere else.
 //
-// The purpose suffix keeps charges with different PI metadata distinct even
-// at the same seq: Stripe answers "same key, different parameters" with a
-// 409.
+// The purpose is in it too. Stripe refuses the same key with other values, and
+// the purpose is one of them.
 func ChargeIdempotencyKey(invoiceID string, chargeAttemptSeq int64, purpose string) string {
 	key := fmt.Sprintf("hardcount_inv_%s_%d", invoiceID, chargeAttemptSeq)
 	if purpose != "" {
@@ -466,15 +406,14 @@ func ChargeIdempotencyKey(invoiceID string, chargeAttemptSeq int64, purpose stri
 	return key
 }
 
-// SentIdempotencyKey is the Idempotency-Key a charge sends to Stripe: the
-// charge key plus the card, so charging a different card is a new request.
-// Logs name this value, not the bare charge key: it is the one Stripe's
-// dashboard finds the request by.
+// SentIdempotencyKey returns the key as Stripe gets it: the charge's key and
+// the card, so a charge of another card is a new request. Use this one in
+// logs, because Stripe's dashboard finds the request by it.
 func SentIdempotencyKey(chargeKey, stripePaymentMethodID string) string {
 	return chargeKey + "_" + stripePaymentMethodID
 }
 
-// chargeAttempt is one charge of one invoice, as chargeInvoice checked it.
+// chargeAttempt is one charge of one invoice.
 type chargeAttempt struct {
 	tenantID string
 	inv      domain.Invoice    // as the caller read it: its amount and its counter
@@ -485,33 +424,31 @@ type chargeAttempt struct {
 	livemode bool
 }
 
-// sentKey is the Idempotency-Key as Stripe receives it, for the log lines.
+// sentKey returns the key as Stripe gets it, for the log.
 func (a chargeAttempt) sentKey() string {
 	return SentIdempotencyKey(a.params.IdempotencyKey, a.params.StripePaymentMethodID)
 }
 
-// chargeRefusal says why inv cannot be charged to the card, or nil. why is
-// the hold release's log reason.
+// chargeRefusal returns an error when inv cannot be charged to the card. why
+// is the same for the log.
 func chargeRefusal(inv domain.Invoice, stripePaymentMethodID string) (why string, err error) {
 	switch {
 	case !inv.OpenForPayment():
-		// The claim checked this too. A void that landed after the hold ended
-		// (a charger stalled past five minutes) is caught here.
+		// The hold was taken on an open invoice, but it may have ended since
+		// and the invoice been voided.
 		return "invoice not open", errs.InvalidState(fmt.Sprintf("can only charge a finalized invoice, current status: %s", inv.Status)).WithCode("not_payable")
 	case inv.AmountDueCents <= 0:
 		return "no amount due", fmt.Errorf("invoice has no amount due")
 	case stripePaymentMethodID == "":
-		// The caller names the card. Stripe is never left to pick one.
+		// The caller must name the card. Stripe never chooses one.
 		return "no payment method", fmt.Errorf("stripe payment method ID is required")
 	}
 	return "", nil
 }
 
-// chargeRequest builds the PaymentIntent request and its purpose.
-//
-// The metadata holds nothing that differs between two sends of one attempt,
-// such as a request id: Stripe answers a repeated key with other parameters
-// with an error.
+// chargeRequest returns the Stripe request for a charge, and its purpose. Put
+// nothing in the metadata that could differ when the same attempt is sent
+// twice, such as a request ID: Stripe refuses the same key with other values.
 func chargeRequest(tenantID string, inv domain.Invoice, stripeCustomerID, stripePaymentMethodID string) (params PaymentIntentParams, purpose string) {
 	description := fmt.Sprintf("Invoice %s", inv.InvoiceNumber)
 	if inv.UnpaidTopup() {
@@ -539,19 +476,19 @@ func chargeRequest(tenantID string, inv domain.Invoice, stripeCustomerID, stripe
 	}, purpose
 }
 
-// chargeInvoice is the one charge path. The invoice names the PaymentIntent
-// before any money can move (ADR-137):
+// chargeInvoice charges an invoice. Every charge goes through it. The
+// payment's ID is saved on the invoice before any money can move (ADR-137):
 //
-//  1. check the invoice, and that the hold is still this charger's;
-//  2. create the PaymentIntent unconfirmed (no money moves);
-//  3. stamp it on the invoice as an unknown outcome and record the attempt;
-//  4. confirm it (money moves);
-//  5. settle, when Stripe answers that it succeeded.
+//  1. check the invoice, and that the hold is still this charge's own;
+//  2. create the payment without confirming it: no money moves;
+//  3. save it on the invoice as unknown, and record the attempt;
+//  4. confirm it: money moves;
+//  5. record the result, if Stripe says it succeeded.
 //
 // A charge that stops before step 4 took nothing (beforeConfirmError). After
-// step 3 the invoice says "unknown on this PaymentIntent", which holds
-// whatever the confirm did, and the unknown sweep (Reconciler,
-// reconciler.go) can read the PaymentIntent by id (afterConfirmError).
+// step 3 the invoice says its payment is unknown, which is true whatever the
+// confirm does, and the Reconciler can read the payment by its ID
+// (afterConfirmError).
 func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.Invoice, hold domain.ChargeHold, stripeCustomerID, stripePaymentMethodID string, trigger domain.ChargeAttemptTrigger) (domain.Invoice, error) {
 	// Check.
 	if why, err := chargeRefusal(inv, stripePaymentMethodID); err != nil {
@@ -563,18 +500,16 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "no mode")
 		return domain.Invoice{}, err
 	}
-	// StripeClients picks the tenant's key from ctx. A background caller's ctx
-	// carries the mode but no tenant.
+	// Put the tenant on ctx. Its Stripe key is found by it, and a background
+	// job's ctx has none.
 	ctx = hardcountauth.WithTenantID(ctx, tenantID)
 	params, purpose := chargeRequest(tenantID, inv, stripeCustomerID, stripePaymentMethodID)
 	a := chargeAttempt{tenantID: tenantID, inv: inv, hold: hold, trigger: trigger, purpose: purpose, params: params, livemode: livemode}
 
-	// The re-check right before sending (ADR-127): the hold is still this
-	// charger's own with at least ChargeSendMargin left, and the counter its
-	// key was built from is unchanged. A charger that stalled past its hold
-	// may find another owner took the ended hold and is charging. One whose
-	// invoice a webhook settled meanwhile finds the hold cleared or the
-	// counter moved. Either way it sends nothing, and so does a failed read.
+	// Check once more just before sending (ADR-127). If this charge was slow,
+	// its hold may have ended, and another charge may be running. Or a webhook
+	// may have recorded a payment. Then send nothing, and the same when the
+	// check fails.
 	ok, err := s.invoices.ConfirmChargeHold(ctx, tenantID, inv.ID, hold, inv.ChargeAttemptSeq)
 	if err != nil || !ok {
 		s.releaseUnsentHold(ctx, tenantID, inv.ID, hold, "re-check refused")
@@ -585,13 +520,9 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		}
 		return domain.Invoice{}, &notSentError{cause: "the charge hold was gone, or the invoice had changed"}
 	}
-	// The calls to Stripe, resends included, end within ChargeSendBudget,
-	// which is at most the margin the re-check required. So no request for
-	// this attempt starts after its hold ends, and the unknown sweep, which
-	// waits for the hold to end, never reads a PaymentIntent whose confirm has
-	// yet to be sent. The callers' own deadlines are shorter and still win:
-	// auto-charge 30 s, and Collect payment 30 s (the /v1 routes' request
-	// timeout, router.go).
+	// Stop all calls to Stripe, repeats included, before the hold can end. The
+	// Reconciler waits for the hold to end, so it never reads a payment whose
+	// confirm is still to be sent. The callers' own limits are shorter.
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 
@@ -631,17 +562,14 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	)
 	recordPaymentCharge("succeeded")
 	if result.Status != "succeeded" {
-		// Stripe took the charge and has not finished it. Nothing is written:
-		// the invoice already says unknown on this PaymentIntent, and its
-		// webhook or the reconciler records the result. The hold stays until
-		// it ends, and the invoice stays queued, so a charge that ends with no
-		// payment is made again.
+		// Stripe has not finished. The invoice says unknown already, and the
+		// webhook or the reconciler records the result. The invoice stays in
+		// the queue, so it is charged again if this takes no money.
 		return stamped, nil
 	}
 
-	// Settle now, without waiting for the webhook. If this write fails the
-	// invoice stays unknown on the PaymentIntent, and its webhook or the
-	// unknown sweep settles it.
+	// Record the payment now, without waiting for the webhook. If that fails
+	// the invoice stays unknown, and the webhook or the reconciler records it.
 	if err := s.SettleSucceeded(ctx, tenantID, stamped, result.ID, inv.AmountDueCents, SourceChargeResponse); err != nil {
 		return domain.Invoice{}, &ChargedNotSavedError{PaymentIntentID: result.ID, Cause: err}
 	}
@@ -655,19 +583,19 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 	return settled, nil
 }
 
-// beforeConfirmError ends a charge that stopped before its confirm. No money
-// moved, and the invoice is as the claim left it. err is the create's own
-// error, or one that matches errStampFailed.
+// beforeConfirmError ends a charge that stopped before its confirm, so no
+// money moved. err is the create's error, or matches errStampFailed.
 //
-//   - Stripe refused the key, or none is connected: the charge is paused.
+//   - Stripe refused the key, or there is none: charges pause until it is
+//     fixed.
 //   - Stripe refused the create: the charge failed.
 //   - Anything else is unclear, and the charge can be made again. The error
 //     returned matches domain.ErrChargeNotConfirmed, which Collect answers
-//     503.
+//     with a 503.
 func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err error) error {
 	inv := a.inv
-	// A person must fix the key. The error goes back as it is, so Collect can
-	// say what to fix; errors.Is still finds ErrPaymentTransient.
+	// Someone must fix the key. Return the error itself, so Collect can say
+	// what to fix.
 	var ke *StripeKeyError
 	if errors.As(err, &ke) {
 		s.releaseUnsentHold(ctx, a.tenantID, inv.ID, a.hold, "stripe key unusable")
@@ -676,7 +604,7 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err er
 	}
 	var bm *BelowMinimumError
 	if errors.As(err, &bm) {
-		// Returned as it is, so Collect answers 409 amount_below_minimum.
+		// Return it as it is: Collect answers 409 amount_below_minimum.
 		s.createRefused(ctx, a, &PaymentError{Message: bm.Message})
 		return bm
 	}
@@ -691,47 +619,41 @@ func (s *Stripe) beforeConfirmError(ctx context.Context, a chargeAttempt, err er
 		err = fmt.Errorf("create: %w", err)
 	}
 	err = fmt.Errorf("charge stopped before its confirm: nothing charged: %w", err)
-	// Unreadable credentials or a 429 release the hold and keep the counter
-	// (charge_attempt_seq, which the idempotency key is built from), so the
-	// next charge sends the same key. A 429 can answer a create that stripe-go
-	// resent while Stripe was still running the first send. The same key then
-	// hands the next charge that PaymentIntent, not a second one.
+	// Give the hold back and keep the charge counter, so the next charge sends
+	// the same key. After a 429 an earlier try may have gone through: the same
+	// key then returns that payment and not a second one.
 	if errors.Is(err, ErrPaymentTransient) {
 		s.releaseUnsentHold(ctx, a.tenantID, inv.ID, a.hold, "nothing confirmed")
 		slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 		return &notConfirmedError{err: err} // its text names the cause
 	}
-	// Any other error ends the attempt: an unclear answer to the create (a
-	// 5xx, a 409, a timeout, a network error), or a stamp that did not apply.
-	// EndUnstampedAttempt clears the hold and moves the counter in one write,
-	// so the next charge sends a new idempotency key. Under the old key,
-	// Stripe could answer with the 500 it saved for it. Nothing confirms a
-	// PaymentIntent this create made: a charge confirms only the PaymentIntent
-	// it created and stamped. So it takes no money.
+	// The create's answer was unclear, or the payment could not be saved on
+	// the invoice. End the attempt and move the charge counter, so the next
+	// charge sends a new key. With the old one Stripe could repeat the error
+	// it has saved. A payment this create made takes no money, because nothing
+	// will confirm it.
 	//
-	// If EndUnstampedAttempt does not apply, the hold stays until it ends, at
-	// most 5 minutes after the claim. The claim that then takes the ended hold
-	// moves the counter itself, so the next charge still sends a new key.
+	// If that fails, the hold ends by itself within 5 minutes, and the charge
+	// that then takes it moves the counter.
 	if eerr := s.invoices.EndUnstampedAttempt(ctx, a.tenantID, inv.ID, a.hold, inv.ChargeAttemptSeq); eerr != nil {
 		slog.WarnContext(ctx, "could not end a charge attempt that confirmed nothing — the next charge takes the invoice once its hold ends, within 5 minutes",
 			"invoice_id", inv.ID, "error", eerr)
 	}
 	if stampFailed {
-		// The stamp is required before any confirm: one failing on every
-		// attempt would leave the invoice uncharged, so it is a warning.
+		// Warn: if this happens on every attempt, the invoice is never
+		// charged.
 		slog.WarnContext(ctx, "charge stopped before its confirm: the PaymentIntent could not be put on the invoice; nothing was charged",
 			"invoice_id", inv.ID, "error", err)
 	} else {
 		slog.InfoContext(ctx, "charge stopped before its confirm; nothing was charged", "invoice_id", inv.ID, "error", err)
 	}
-	// Its text says what stopped the charge. It matches ErrPaymentTransient
-	// and domain.ErrChargeNotConfirmed only, not what err matched, so no
-	// caller reads it as a decline.
+	// Keep the error's text but not what it matches, so no caller takes it for
+	// a decline.
 	return &notConfirmedError{err: errors.New(err.Error())}
 }
 
-// createRefused records a create Stripe refused (an invalid request, or an
-// amount below its minimum charge): a failure with no PaymentIntent.
+// createRefused records a create that Stripe refused, because the request was
+// invalid or the amount too small. There is no payment.
 func (s *Stripe) createRefused(ctx context.Context, a chargeAttempt, pe *PaymentError) {
 	recordChargeAttempt(ctx, s.invoices, a, "", domain.ChargeAttemptFailed, pe.Message, pe.DeclineCode)
 	s.stampFailedWithoutPayment(ctx, a, a.inv, pe.Message)
@@ -739,27 +661,22 @@ func (s *Stripe) createRefused(ctx context.Context, a chargeAttempt, pe *Payment
 }
 
 // afterConfirmError ends a charge whose confirm did not succeed. stamped is
-// the invoice as StampPendingConfirm left it: unknown on the charge's
-// PaymentIntent.
+// the invoice as it is now: unknown, with this payment.
 //
-//   - A decline: Stripe answered, so it is reported through settleFailed, as
-//     its webhook and the reconciler report it. That records the outcome on
-//     the invoice and its attempt row, frees the hold and notifies once
-//     between them.
-//   - Stripe refused the confirm request itself (an invalid request, not a
-//     bank's answer): a failure nothing else will report. The invoice is
-//     stamped failed with no PaymentIntent, as for a refused create, which
-//     frees the hold, and the unconfirmed PaymentIntent is canceled.
-//   - Anything else (a timeout, a 500, a 409, a 429, a refused key, a caller
-//     cancelled): no answer about the payment. The invoice already says so.
-//     The hold stays until it ends, and the unknown sweep then reads the
-//     PaymentIntent by id.
+//   - A bank declined: record it as the webhook would (settleFailed). That
+//     gives the hold back and tells the customer once.
+//   - Stripe refused the request itself: nothing else will report this, so
+//     mark the invoice failed with no payment, and cancel the one that was
+//     made.
+//   - Anything else, such as a timeout, a 429 or a refused key: nobody knows.
+//     The invoice says so already. The hold stays until it ends, and then the
+//     Reconciler reads the payment.
 func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped domain.Invoice, err error) error {
 	paymentIntentID := stamped.StripePaymentIntentID
 	var pe *PaymentError
 	if errors.As(err, &pe) && !pe.Unknown {
-		// ConfirmPaymentIntent names the PaymentIntent only on a card error:
-		// set, the bank declined; empty, Stripe refused the request itself.
+		// ConfirmPaymentIntent names the payment only when a bank declined.
+		// When it is empty, Stripe refused the request.
 		if pe.PaymentIntentID != "" {
 			s.settleOwnDecline(ctx, a, stamped, pe)
 		} else {
@@ -784,8 +701,8 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 	}
 	slog.WarnContext(ctx, "payment intent outcome unknown — the unknown sweep reads it once the charge hold ends",
 		"invoice_id", stamped.ID, "stripe_payment_intent_id", paymentIntentID, "idempotency_key", a.sentKey(), "error", unknown.Message)
-	// The timeline's note of what Stripe said, best-effort and detached from
-	// a caller whose deadline passed; the invoice itself needs no write.
+	// Note for the timeline what Stripe said, also when the caller's time has
+	// run out.
 	noteCtx := ctx
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		var cancelNote context.CancelFunc
@@ -795,20 +712,17 @@ func (s *Stripe) afterConfirmError(ctx context.Context, a chargeAttempt, stamped
 	recordChargeAttempt(noteCtx, s.invoices, a, paymentIntentID, domain.ChargeAttemptUnknown, unknown.Message, "")
 	recordPaymentCharge("failed")
 	if ke != nil {
-		// Still the key error, but one that says the invoice is no longer as
-		// it was: it is unknown on the PaymentIntent, and collecting again is
-		// refused until the payment has been read.
+		// Say that the key was refused at the confirm: the invoice is unknown
+		// now, and cannot be collected again until the payment has been read.
 		return &StripeKeyError{Reason: ke.Reason, Message: ke.Message, AtConfirm: true}
 	}
 	return fmt.Errorf("payment state unknown: %w", unknown)
 }
 
-// releaseUnsentHold frees the hold of a charge that cannot have taken any
-// money, so the next charge need not wait for it to end. It keeps
-// charge_attempt_seq, so that charge sends the same key. The store runs the
-// release even after the caller's context has ended. If the release fails,
-// the claim that takes the ended hold moves the seq, and that charge sends
-// a new key.
+// releaseUnsentHold gives back the hold of a charge that took no money, so the
+// next charge need not wait for it to end. It keeps the charge counter, so
+// that charge sends the same key. It works after the caller's ctx has ended.
+// If it fails, the hold ends by itself, and the next charge sends a new key.
 func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID string, hold domain.ChargeHold, why string) {
 	if err := s.invoices.ReleaseChargeHold(ctx, tenantID, invoiceID, hold); err != nil {
 		slog.WarnContext(ctx, "release charge hold of a charge that took no money failed — the invoice waits until its hold ends, within 5 minutes",
@@ -817,11 +731,9 @@ func (s *Stripe) releaseUnsentHold(ctx context.Context, tenantID, invoiceID stri
 }
 
 // reportUnusableKey tells the operator that charges for this tenant and mode
-// are paused until the Stripe key is fixed: a metric, an ERROR line, and, for
-// a key Stripe refused, the Settings → Payments notice (the same row a failed
-// Connect check writes; reconnecting, or a charge that goes through, clears
-// it). A key that is not connected has no row to mark. A lost mark is written
-// again by the next charge.
+// wait for a working Stripe key. It counts a metric and logs an error. For a
+// key that Stripe refused it also saves the notice that Settings → Payments
+// shows. If that fails, the next charge tries again.
 func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemode bool, invoiceID string, ke *StripeKeyError) {
 	recordStripeKeyUnusable(ke.Reason)
 	slog.ErrorContext(ctx, "charge not sent: Stripe refused this tenant's API key, or none is connected for this mode. Charges for this tenant and mode are paused (not failed) until the key is fixed under Settings → Payments",
@@ -842,14 +754,10 @@ func (s *Stripe) reportUnusableKey(ctx context.Context, tenantID string, livemod
 	}
 }
 
-// clearRejectedKey removes the Settings → Payments refused-key notice after
-// Stripe created a PaymentIntent with the stored key, which proves the key
-// works. Without it the notice outlived the fix when the key itself did not
-// change (a restricted key granted the permission in Stripe), or when a
-// charge still running on a rolled key got its 401 after the new key was
-// connected. Only a "rejected" mark is cleared; a row without one matches
-// nothing. A failed clear is logged; the next charge that goes through
-// clears it.
+// clearRejectedKey removes the notice of a refused key after a charge has
+// worked with it. Without this the notice would stay when the key was given
+// the permission at Stripe, because nothing changed here. If it fails, the
+// next charge tries again.
 func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode bool) {
 	if s.keyHealth == nil {
 		return
@@ -862,10 +770,9 @@ func (s *Stripe) clearRejectedKey(ctx context.Context, tenantID string, livemode
 	}
 }
 
-// logRefusedChargeOutcome names a failed charge whose write was refused
-// because another outcome was recorded while it was in flight (P13). If the
-// row now records this attempt's own PaymentIntent, its webhook simply got
-// there first. attemptPI is empty when Stripe refused the charge outright.
+// logRefusedChargeOutcome logs a failed charge that was not saved, because
+// something else was recorded while it ran. Often that is this charge's own
+// webhook. attemptPI is empty when there was no payment.
 func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemptPI, sentKey string) {
 	if attemptPI != "" && current.StripePaymentIntentID == attemptPI {
 		slog.InfoContext(ctx, "charge outcome already recorded by its webhook; stamp skipped",
@@ -884,32 +791,28 @@ func logRefusedChargeOutcome(ctx context.Context, current domain.Invoice, attemp
 	)
 }
 
-// piPurposeTopup tags a saved-card charge of an unpaid top-up. Its decline
-// sends the customer no payment-failed email, because the email is sent only
-// for a finalized invoice: no bill is owed, and the operator sees the decline
-// on the draft.
+// piPurposeTopup is the purpose of a card charge for an unpaid top-up. When it
+// is declined the customer gets no email, because they owe nothing; the
+// operator sees the decline on the draft.
 const piPurposeTopup = "topup"
 
-// PurposeHostedInvoicePay tags a PaymentIntent created by the hosted invoice
-// page's Stripe Checkout session. Hardcount never waits on such an attempt — the
-// customer drives it while Hardcount's own charges carry on — so its failure is
-// recorded on its attempt row and never moves the invoice (SettleFailed).
+// PurposeHostedInvoicePay is the purpose of a payment made on the customer's
+// payment page. Hardcount never waits for one, so its decline is saved on its
+// attempt and does not change the invoice (SettleFailed).
 const PurposeHostedInvoicePay = "hosted_invoice_pay"
 
-// stampFailedWithoutPayment records a definite failure that no PaymentIntent
-// reports: Stripe refused the create, or refused the confirm request itself.
-// There is nothing for a webhook to match and nothing to tell the customer,
-// so the invoice is stamped failed with no PaymentIntent, which also frees
-// the charge hold. inv holds the counter the stamp compares. The stamp runs
-// on a context of its own: the caller's deadline can end as Stripe answers,
-// and the refusal is known.
+// stampFailedWithoutPayment marks the invoice failed when Stripe refused the
+// request and there is no payment. No webhook will report that, and the
+// customer is told nothing. It gives the hold back. inv has the charge counter
+// to compare. It goes on after the caller's time has run out, because the
+// refusal is known.
 func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, a chargeAttempt, inv domain.Invoice, message string) {
 	ctx, cancel := run.Record(clock.AtArrival(ctx, s.clock)) // Stripe's refusal is a result: see SettleFailed
 	defer cancel()
 	fresh, applied, err := stampRefusedWithRetry(ctx, s.invoices, a.tenantID, inv, message)
 	switch {
 	case err != nil:
-		// Nothing was charged, but the failure is not on the invoice.
+		// Nothing was charged, but the invoice does not show the failure.
 		slog.ErrorContext(ctx, "CRITICAL: could not persist a failed charge on the invoice",
 			"invoice_id", inv.ID, "idempotency_key", a.sentKey(), "error", err)
 	case !applied:
@@ -917,12 +820,10 @@ func (s *Stripe) stampFailedWithoutPayment(ctx context.Context, a chargeAttempt,
 	}
 }
 
-// settleOwnDecline reports the charge's own decline through settleFailed,
-// which writes it on the invoice and its attempt row together. If every try
-// fails, both stay as the stamp left them until the webhook or the unknown
-// sweep reports the decline. A try repeated after a lost commit reply is
-// safe: the invoice then holds this PaymentIntent as failed, and the store
-// notifies once for each PaymentIntent.
+// settleOwnDecline records this charge's decline through settleFailed, and
+// tries again if that fails. If every try fails, the webhook or the reconciler
+// records it. Trying again after a save whose answer was lost is safe: the
+// customer is told once for each payment.
 func (s *Stripe) settleOwnDecline(ctx context.Context, a chargeAttempt, inv domain.Invoice, pe *PaymentError) {
 	var current domain.Invoice
 	var res domain.PaymentFailureResult
@@ -947,16 +848,17 @@ func (s *Stripe) settleOwnDecline(ctx context.Context, a chargeAttempt, inv doma
 	}
 }
 
-// stampRefusedWithRetry records a definite failure with no PaymentIntent.
+// stampRefusedWithRetry saves that Stripe refused a charge, and tries again if
+// that fails.
 //
-// The stamp is guarded by the attempt's charge_attempt_seq: applied is false,
-// with a nil error, when another outcome was recorded during the call, and
-// the returned row is the invoice as it now stands. A try repeated after a
-// lost commit reply is refused by the first try's own seq bump. A row that
-// holds exactly this outcome at seq+1 is that first try, and counts as
-// applied. One case fools the check: the row already held this outcome, and a
-// claim that took this attempt's ended hold moved the seq. Only the log line
-// differs.
+// It saves only while the charge counter is the one the attempt read. applied
+// is false, with no error, when something else was recorded meanwhile, and
+// current is the invoice as it is now.
+//
+// A first try may have been saved and its answer lost. The second then finds
+// the counter moved by one and this same outcome, and counts it as applied. In
+// one rare case that is wrong, when another charge took the ended hold, and
+// then only the log line differs.
 func stampRefusedWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantID string, inv domain.Invoice, message string) (current domain.Invoice, applied bool, err error) {
 	err = retryWrite(ctx, func(try int) (err error) {
 		current, applied, err = invoices.StampChargeRefused(ctx, tenantID, inv.ID, inv.ChargeAttemptSeq, message)
@@ -969,10 +871,9 @@ func stampRefusedWithRetry(ctx context.Context, invoices InvoiceUpdater, tenantI
 	return current, applied, err
 }
 
-// retryWrite runs write, which records what Stripe answered, up to three
-// times: at once, after 100 ms and after another 500 ms. A short database
-// failure must not lose the answer. The first try runs even when ctx has
-// ended, since write may detach from it. try counts from 0.
+// retryWrite calls write up to three times, over 600 ms, so that a short
+// database failure does not lose what Stripe answered. It calls it once even
+// when ctx has ended, because write may not depend on it. try counts from 0.
 func retryWrite(ctx context.Context, write func(try int) error) error {
 	delays := []time.Duration{0, 100 * time.Millisecond, 500 * time.Millisecond}
 	var err error
@@ -991,12 +892,11 @@ func retryWrite(ctx context.Context, write func(try int) error) error {
 	return fmt.Errorf("failed after %d tries: %w", len(delays), err)
 }
 
-// recordChargeAttempt writes the attempt's outcome on its row (ADR-102).
-// paymentIntentID is "" when Stripe refused the create: a.inv may still name an earlier
-// attempt's PaymentIntent, whose row must not change. The row is dated at
-// ctx's instant: when the attempt began. Best-effort: the timeline shows
-// payments only from attempt rows (ADR-103), so a lost write leaves this
-// outcome off it. It changes no money.
+// recordChargeAttempt saves an attempt's outcome (ADR-102). OccurredAt is when
+// the row is written; the store also saves ctx's time, which is when the
+// attempt began. paymentIntentID is "" when Stripe refused the create. Do not
+// use a.inv's: that may be an earlier attempt's. An error is only logged: the
+// timeline then lacks this outcome, and no money is affected.
 func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeAttempt, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason, declineCode string) {
 	row := domain.InvoiceChargeAttempt{
 		InvoiceID:             a.inv.ID,
@@ -1015,36 +915,19 @@ func recordChargeAttempt(ctx context.Context, invoices InvoiceUpdater, a chargeA
 	}
 }
 
-// HandleWebhook processes a Stripe webhook event and updates the
-// corresponding invoice.
+// HandleWebhook handles one Stripe event, and then saves it as handled. That
+// order matters. An event saved first, whose work then failed, would be
+// skipped when Stripe sends it again, and lost.
 //
-// Dedup ordering (the fix): the dedup marker is written AFTER the
-// business side-effect commits, not before. The pre-2026-06 flow
-// committed the dedup row first (IngestEvent's own tx) and then ran the
-// handler — so a transient handler failure left a committed dedup row,
-// the HTTP layer ack'd 200, and Stripe's redelivery short-circuited as
-// a duplicate. The event was silently and permanently dropped.
+//   - When the work fails and could succeed later, it returns the error and
+//     saves nothing. The handler answers 5xx, and Stripe sends the event
+//     again.
+//   - When it can never succeed, because what the event names is not here
+//     (errs.ErrNotFound), it saves the event and returns nil. Sending it again
+//     would change nothing.
 //
-// Now:
-//  1. WasProcessed is a read-only idempotency pre-check.
-//  2. processEvent runs the side-effect (SettleSucceeded, the
-//     failed-payment email, and the rest).
-//  3. On a TRANSIENT failure we persist NO row and return the error —
-//     the HTTP handler turns that into a 5xx so Stripe redelivers and
-//     the handler re-runs. "dedup row exists" now strictly implies
-//     "side-effect committed."
-//  4. On success OR a PERMANENT failure (the event references an entity
-//     that isn't in our DB and never will be — errs.ErrNotFound) we
-//     IngestEvent to persist the audit row + claim the dedup slot, then
-//     ack. Acking a permanent failure is deliberate: redelivering it
-//     forever achieves nothing.
-//
-// Business side-effects on these paths are idempotent (SettleSucceeded is a
-// no-op on an already-paid invoice; the failure notice is sent once per
-// PaymentIntent),
-// so a redelivery that races a slow first delivery and double-processes
-// converges to the same state — the ON CONFLICT DO NOTHING in
-// IngestEvent collapses the duplicate audit row.
+// So an event can be handled twice, and everything it does must be safe to
+// repeat.
 func (s *Stripe) HandleWebhook(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	seen, err := s.webhooks.WasProcessed(ctx, tenantID, event.StripeEventID)
 	if err != nil {
@@ -1057,30 +940,27 @@ func (s *Stripe) HandleWebhook(ctx context.Context, tenantID string, event domai
 
 	if procErr := s.processEvent(ctx, tenantID, event); procErr != nil {
 		if isTransientWebhookError(procErr) {
-			// No dedup row written — return the error so the HTTP layer
-			// responds 5xx and Stripe redelivers the event.
+			// Save nothing, so the event is handled when Stripe sends it
+			// again.
 			return procErr
 		}
-		// Permanent: record the audit row (and claim the dedup slot) so the
-		// event shows up in history with its outcome, then ack.
+		// It can never succeed. Save it below, so the history shows it and
+		// Stripe stops sending it.
 		slog.WarnContext(ctx, "webhook permanently unprocessable — acking without retry",
 			"stripe_event_id", event.StripeEventID,
 			"event_type", event.EventType,
 			"error", procErr)
 	}
 
-	// Side-effect committed (or permanently un-processable) — claim the
-	// dedup slot + persist the audit row.
+	// Save the event as handled.
 	if _, _, err := s.webhooks.IngestEvent(ctx, tenantID, event); err != nil {
 		return fmt.Errorf("ingest webhook event: %w", err)
 	}
 	return nil
 }
 
-// processEvent runs the side-effect for one webhook event. Returns nil on
-// success (including no-op event types). A non-nil error is classified by
-// HandleWebhook as transient (redeliver) or permanent (ack) via
-// isTransientWebhookError.
+// processEvent does the work of one event, and nothing for a type it does not
+// know.
 func (s *Stripe) processEvent(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	switch event.EventType {
 	case "payment_intent.succeeded":
@@ -1092,21 +972,16 @@ func (s *Stripe) processEvent(ctx context.Context, tenantID string, event domain
 	case "setup_intent.succeeded":
 		return s.handleSetupIntentSucceeded(ctx, tenantID, event)
 	case "setup_intent.setup_failed":
-		// We don't persist anything for setup_failed — Stripe Elements
-		// already surfaced the error to the customer browser. Just log
-		// so operators can tell this happened from event history.
+		// Only log it. Stripe's page has shown the customer the error.
 		slog.InfoContext(ctx, "setup_intent.setup_failed",
 			"stripe_event_id", event.StripeEventID,
 			"failure_message", event.FailureMessage)
 		return nil
 	case "refund.created", "charge.refund.updated", "refund.updated", "refund.failed":
-		// One status-driven handler for all four: each carries a Refund object;
-		// the source event is irrelevant once we read Refund.status.
+		// All four carry the whole refund, and only its status matters.
 		return s.handleRefundUpdated(ctx, tenantID, event)
 	case "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed":
-		// One status-driven handler for all three, like refunds: each event
-		// carries the whole Dispute object as it stood when the event was
-		// created.
+		// All three carry the whole dispute as it was when the event was made.
 		return s.handleDispute(ctx, tenantID, event)
 	default:
 		slog.DebugContext(ctx, "unhandled webhook event type", "event_type", event.EventType)
@@ -1114,35 +989,27 @@ func (s *Stripe) processEvent(ctx context.Context, tenantID string, event domain
 	}
 }
 
-// bindEvent binds one read of the server's clock for an event that carries
-// no instant, so every action the event runs reads one instant. A webhook
-// delivery keeps its request's instant; the restore catch-up
-// (CatchUp) works through many events and binds none, so each binds here.
+// bindEvent gives ctx one time for all that the event does, if it has none. A
+// webhook has its request's. The restore catch-up handles many events and sets
+// none.
 func (s *Stripe) bindEvent(ctx context.Context) context.Context {
 	return clock.EnsureEffectiveNow(ctx, s.clock)
 }
 
-// isTransientWebhookError reports whether a webhook processing error is
-// worth a Stripe redelivery. A missing target entity (recordAbsent)
-// is permanent — the event references an invoice/customer that isn't in
-// our DB, and redelivering won't conjure it — so we ack it. Everything
-// else (DB write failure, contention, a downstream timeout) is treated
-// as transient: return it, respond 5xx, let Stripe redeliver.
+// isTransientWebhookError reports whether it helps if Stripe sends the event
+// again. It does not when what the event names is not here. It may for any
+// other error.
 func isTransientWebhookError(err error) bool {
 	return !recordAbsent(err)
 }
 
-// recordAbsent reports whether err says the record an event names is not
-// there: a not-found.
+// recordAbsent reports whether err means that what an event names is not here.
 func recordAbsent(err error) bool {
 	return errors.Is(err, errs.ErrNotFound)
 }
 
-// handleSetupIntentSucceeded re-parses the raw payload to pull out the
-// hardcount_customer_id + payment_method fields, then delegates to the
-// PaymentMethodAttacher. Re-parsing (instead of adding fields to
-// StripeWebhookEvent) keeps the event struct narrow — other consumers
-// of the event don't need to know about setup-intent-specific fields.
+// handleSetupIntentSucceeded saves the card a customer has saved at Stripe. It
+// reads the event's body again for the fields that only this event has.
 func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.pmAttacher == nil {
 		slog.DebugContext(ctx, "setup_intent.succeeded: no PaymentMethodAttacher wired, skipping")
@@ -1169,18 +1036,15 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 
 	customerID := parsed.Data.Object.Metadata["hardcount_customer_id"]
 	stripePaymentMethodID := parsed.Data.Object.PaymentMethod
-	// A SetupIntent Hardcount created (its Checkout setup sessions stamp
-	// hardcount_customer_id in setup_intent_data.metadata: the operator's Add
-	// payment method link, and the card-update link before it was removed)
-	// saved a card to be charged: it becomes the default (ADR-021). Read
-	// before the resolver fallback below, which also lets in SetupIntents
-	// Hardcount did not create; their card is added beside.
+	// The event names our customer, so the card was saved through Hardcount to
+	// be charged: make it the default (ADR-021). Decide this before the lookup
+	// below, which also finds the customer of a card saved outside Hardcount.
+	// That one is only added.
 	fromHardcountSetup := customerID != ""
 
-	// With no hardcount_customer_id, Hardcount did not create the SetupIntent.
-	// Its card is still saved when a Hardcount customer holds its Stripe
-	// customer. A failed read of that customer fails the delivery, so Stripe
-	// sends the event again.
+	// The card was saved outside Hardcount. Save it all the same if one of our
+	// customers has this Stripe customer. If that cannot be read return an
+	// error, so Stripe sends the event again.
 	if customerID == "" {
 		if stripeCustomerID := parsed.Data.Object.Customer; stripeCustomerID != "" {
 			resolved, rerr := s.customerResolver.GetByStripeCustomerID(ctx, tenantID, stripeCustomerID)
@@ -1192,31 +1056,28 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	}
 
 	if stripePaymentMethodID == "" {
-		// No payment method on the SetupIntent — nothing to attach. Ack.
+		// There is no card to save.
 		slog.WarnContext(ctx, "setup_intent.succeeded with no payment_method — skipping",
 			"stripe_event_id", event.StripeEventID)
 		return nil
 	}
 	if customerID == "" {
-		// No Hardcount customer holds this card's Stripe customer, or it has
-		// none. The card was saved outside Hardcount, such as for another
-		// product on the same Stripe account: a card saved through Hardcount
-		// names its customer in the metadata. The not-found error makes
-		// HandleWebhook acknowledge the event.
+		// None of our customers has this Stripe customer. The card is for
+		// something else the tenant sells on the same Stripe account. The
+		// not-found error makes HandleWebhook accept the event.
 		return fmt.Errorf("setup_intent.succeeded: no Hardcount customer holds stripe customer %q (pm %s): %w",
 			parsed.Data.Object.Customer, stripePaymentMethodID, errs.ErrNotFound)
 	}
 	ctx = s.bindEvent(ctx)
 
-	// payment_method.attached is queued in the attach's transaction, with the
-	// card as it commits, when the attach changed the card (ADR-040, ADR-131).
+	// This also queues payment_method.attached, if the card changed (ADR-040,
+	// ADR-131).
 	pm, err := s.pmAttacher.AttachForWebhook(ctx, tenantID, customerID, stripePaymentMethodID, fromHardcountSetup,
 		domain.EventPaymentMethodAttached, map[string]any{"stripe_payment_method_id": stripePaymentMethodID})
 	if errors.Is(err, domain.ErrCardOfAnotherCustomer) {
-		// The SetupIntent names this customer for a card another customer
-		// owns, which only a SetupIntent made outside Hardcount can do.
-		// Nothing was written, and a redelivery would be refused the same
-		// way, so the event is acknowledged.
+		// The card is another customer's. Only something made outside
+		// Hardcount can say otherwise. Nothing was saved, and trying again
+		// would not change that, so accept the event.
 		slog.WarnContext(ctx, "setup_intent.succeeded: the card is saved under another customer, not attached — acking event",
 			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_payment_method_id", stripePaymentMethodID, "error", err)
 		return nil
@@ -1226,8 +1087,8 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	}
 
 	if pm == nil {
-		// The operator removed this card before the event arrived. It stays
-		// removed, so nothing was attached and no event names it.
+		// The operator removed this card before the event came. It stays
+		// removed, and no event is sent.
 		slog.InfoContext(ctx, "setup_intent.succeeded for a removed card: left removed, no payment_method.attached",
 			"stripe_event_id", event.StripeEventID, "customer_id", customerID, "stripe_payment_method_id", stripePaymentMethodID)
 		return nil
@@ -1241,52 +1102,34 @@ func (s *Stripe) handleSetupIntentSucceeded(ctx context.Context, tenantID string
 	return nil
 }
 
-// refundWebhookRaceWindow bounds redelivery for a refund webhook that arrives
-// before its credit note's stripe_refund_id row commits, or before the invoice
-// it refunds is marked paid (domain.StripeRefundSnapshot.Young). The
-// create→persist is synchronous (the first refund leg, RetryRefund) and beats
-// the async webhook, so this is rare; the window just has to comfortably
-// exceed Stripe's first redelivery backoff while keeping a genuinely-foreign
-// refund from looping for days.
+// refundWebhookRaceWindow is how old a refund may be for Stripe to be asked to
+// send its event again. The event can come before the credit note has saved
+// the refund's ID, or before the invoice is marked paid
+// (domain.StripeRefundSnapshot.Young). It is longer than Stripe's first wait
+// before sending again, and short enough that a refund that is not ours does
+// not come back for days.
 const refundWebhookRaceWindow = 15 * time.Minute
 
-// disputeWebhookRaceWindow bounds redelivery for a dispute webhook that
-// arrives before Hardcount has recorded the payment it disputes (handleDispute).
-// Same reasoning and value as refundWebhookRaceWindow: longer than Stripe's
-// first redelivery backoff, short enough that a dispute on a payment made
-// outside Hardcount does not loop for days.
+// disputeWebhookRaceWindow is the same for a dispute whose payment is not
+// recorded yet (handleDispute).
 const disputeWebhookRaceWindow = refundWebhookRaceWindow
 
-// handleRefundUpdated reconciles a refund from its webhook: refund.created,
-// refund.updated, refund.failed and charge.refund.updated each carry the
-// whole Refund object (https://docs.stripe.com/api/refunds/object), so the
-// event type does not matter once Refund.status is read. Re-parses the raw
-// payload (data.object is a Refund, NOT the PI-shaped struct HandleWebhook
-// pre-parses).
+// handleRefundUpdated saves what a refund's event says. What it does depends
+// on whose refund it is (ADR-134):
 //
-// Which refund it is decides the path (ADR-134):
+//   - With hardcount_cn_id, Hardcount made it: its credit note gets the new
+//     status. If no note has its ID yet, a young refund's event is refused, so
+//     Stripe sends it again. An old one is accepted, and Retry refund finds
+//     the refund later. It is never recorded as made in Stripe.
+//   - Without that, but with a payment: ExternalRefundRecorder records it.
+//     When no invoice has the payment, unmatchedRefund asks Stripe whose it
+//     is.
+//   - With neither: it is not of a Hardcount payment, because Hardcount
+//     charges only through PaymentIntents (ADR-001). A note that has its ID
+//     gets the status; otherwise the event is accepted.
 //
-//   - metadata hardcount_cn_id is set: Hardcount made it (every refund since
-//     the ADR-063 amendment, 2026-08-04, carries it). Its status moves on the
-//     credit note holding its id, monotonically. No note holds it yet (the
-//     refund call runs after the note's issue commits, so its webhook can
-//     arrive first): a young refund asks Stripe to deliver it again, an old
-//     one is acknowledged, and Retry refund adopts the refund by its
-//     metadata. It is never recorded as a refund made outside Hardcount;
-//   - no metadata, with a PaymentIntent: ExternalRefundRecorder records it.
-//     That also moves the status of a note that already holds the id (a
-//     Hardcount refund from before the metadata, or one this recorded). When
-//     no invoice holds the PaymentIntent, Stripe is asked whose payment it
-//     is, whatever the refund's age (unmatchedRefund);
-//   - no metadata and no PaymentIntent: the status moves on a note that holds
-//     the refund's id. When none does, it is acknowledged, whatever its age:
-//     Hardcount charges only through PaymentIntents (ADR-001), so such a
-//     refund is not of a Hardcount payment.
-//
-// Wall clock against Stripe's clock decides young (refundWebhookRaceWindow):
-// the refund's age is real time. An unknown age counts as young. Without the
-// two refund setters the delivery fails, so Stripe sends it again; the
-// server does not start in that state (wired.Must).
+// Whether a refund is young is decided by the real clock, because Stripe dates
+// it by that. One without a date counts as young.
 func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.refundUpdater == nil || s.externalRefunds == nil {
 		return fmt.Errorf("%s: refund webhooks are not wired (SetRefundStatusUpdater, SetExternalRefundRecorder)", event.EventType)
@@ -1307,9 +1150,8 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 				Charge        json.RawMessage `json:"charge"`
 				PaymentIntent json.RawMessage `json:"payment_intent"`
 				Reason        *string         `json:"reason"`
-				// FailureReason is Stripe's reason a refund failed
-				// (lost_or_stolen_card, expired_or_canceled_card, …),
-				// kept in the audit row.
+				// FailureReason is Stripe's reason for a failed refund, such
+				// as lost_or_stolen_card. The audit row keeps it.
 				FailureReason string            `json:"failure_reason"`
 				Metadata      map[string]string `json:"metadata"`
 			} `json:"object"`
@@ -1351,18 +1193,16 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	status := domain.StripeRefundStatus(rf.Status).CreditNoteRefundStatus()
 	err := s.refundUpdater.ApplyRefundWebhook(ctx, tenantID, rf.ID, status, rf.FailureReason)
 	if recordAbsent(err) {
-		// No credit note carries this refund id. With no hardcount_cn_id it is
-		// a refund with no PaymentIntent, so not of a Hardcount payment:
-		// acknowledged, whatever its age.
+		// No note has this refund, and it has no payment either, so it is not
+		// ours. Accept the event.
 		if ownCN == "" {
 			slog.InfoContext(ctx, "refund webhook acknowledged, no matching credit note (not a refund of a Hardcount payment)",
 				"stripe_refund_id", rf.ID, "stripe_status", rf.Status, "event_type", event.EventType)
 			return nil
 		}
-		// Hardcount's own refund, whose id the note has not saved yet. A young
-		// one is redelivered so the id can land. An old one is acknowledged,
-		// because Retry refund adopts it by its metadata. An unknown age
-		// (Created==0, a malformed or partial payload) counts as young.
+		// This is our own refund, and its note has not saved the ID yet.
+		// Refuse the event of a young one, so it comes again. Accept an old
+		// one: Retry refund finds the refund by its metadata.
 		if young {
 			return fmt.Errorf("refund %s: no matching credit note yet (recent — retry)", rf.ID)
 		}
@@ -1378,17 +1218,14 @@ func (s *Stripe) handleRefundUpdated(ctx context.Context, tenantID string, event
 	return nil
 }
 
-// unmatchedRefund decides what a refund whose PaymentIntent no invoice holds
-// does, by asking Stripe whose payment it is. A payment Hardcount made for
-// this tenant carries hardcount_invoice_id on its PaymentIntent, and its
-// record can still be on its way (a hosted-page payment whose settle has not
-// landed): the delivery fails, so Stripe sends it again for up to three days,
-// instead of the refund being dropped for good. A PaymentIntent with no
-// Hardcount metadata is a charge the tenant made outside Hardcount on the same
-// Stripe account, and one whose hardcount_tenant_id names another tenant is
-// that tenant's payment on a Stripe account the two share: both are
-// acknowledged. When Stripe cannot be asked, the delivery fails too. Logged at
-// Warn either way.
+// unmatchedRefund handles a refund whose payment no invoice has, by asking
+// Stripe whose payment it is:
+//
+//   - ours: it is not recorded yet, so return an error, and Stripe sends the
+//     event again for up to three days;
+//   - another tenant's on a shared Stripe account, or one the tenant made
+//     outside Hardcount: accept the event;
+//   - Stripe cannot say: return an error.
 func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, refundID, paymentIntentID, status string) error {
 	if s.client == nil {
 		slog.WarnContext(ctx, "refund webhook names a payment no Hardcount invoice holds, and Stripe cannot be asked whose it is — Stripe will send it again",
@@ -1419,12 +1256,10 @@ func (s *Stripe) unmatchedRefund(ctx context.Context, tenantID string, event dom
 	return nil
 }
 
-// recordExternalRefund hands a refund with no hardcount_cn_id to the
-// ExternalRefundRecorder (ADR-134). A status Hardcount does not know (Stripe
-// added one) fails the delivery so Stripe sends it again, which shows on
-// Stripe's webhook page, instead of the refund being dropped; the domain and
-// the column's CHECK are extended together. The recorder refuses a refund
-// with no amount or no currency, which fails the delivery too.
+// recordExternalRefund records a refund that someone made in Stripe (ADR-134).
+// If Hardcount does not know the refund's status, or it has no amount or
+// currency, it returns an error. The operator then sees the failed delivery in
+// Stripe, and the refund is not lost.
 func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, event domain.StripeWebhookEvent, snap domain.StripeRefundSnapshot) error {
 	refundID, status := snap.StripeRefundID, string(snap.Status)
 	if !snap.Status.Valid() {
@@ -1448,29 +1283,18 @@ func (s *Stripe) recordExternalRefund(ctx context.Context, tenantID string, even
 	return nil
 }
 
-// handleDispute records a charge.dispute.* event against the Hardcount invoice
-// whose payment was disputed (#979). It records and reports; it never changes
-// the invoice's payment status and never moves money. Re-parses the raw
-// payload: data.object is a Dispute (https://docs.stripe.com/api/disputes/object),
-// whose own metadata is empty, so the event arrives without hardcount_tenant_id
-// and the handler admits it on the endpoint's tenant (endpointAuthoritativeEvent).
+// handleDispute saves a dispute on the invoice whose payment it is about. It
+// never changes the invoice's payment status and never moves money.
 //
-// Outcomes:
-//   - recorded, or already recorded (a redelivery, or an older event arriving
-//     after a newer one): nil, and HandleWebhook writes the dedup row;
-//   - no Hardcount invoice holds the disputed PaymentIntent, and the dispute is
-//     older than disputeWebhookRaceWindow: an ErrNotFound error, which
-//     HandleWebhook acknowledges with its audit row. The tenant can charge
-//     cards outside Hardcount on the same Stripe account;
-//   - the same, but the dispute is younger (Hardcount may not have recorded its
-//     own payment yet): an error, so Stripe redelivers it;
-//   - a status Hardcount does not know (Stripe added one) or a body it cannot
-//     read: an error, so the delivery fails and Stripe redelivers it, which
-//     shows on Stripe's webhook page, instead of the dispute being dropped;
-//   - a store error: an error, so Stripe redelivers.
+// It returns nil when the dispute is saved, or was already. The errors:
 //
-// Without a dispute recorder the delivery fails, so Stripe sends it again;
-// the server does not start in that state (wired.Must).
+//   - no invoice has the payment, and the dispute is old: ErrNotFound, so the
+//     event is accepted. The tenant can take cards outside Hardcount too;
+//   - the same, but the dispute is young: an error that makes Stripe send it
+//     again, because our payment may not be recorded yet;
+//   - a status it does not know, or a body it cannot read: an error too. The
+//     operator then sees the failed delivery in Stripe, and the dispute is not
+//     lost.
 func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
 	if s.disputes == nil {
 		return fmt.Errorf("%s: dispute webhooks are not wired (SetDisputeRecorder)", event.EventType)
@@ -1515,8 +1339,8 @@ func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domai
 	}
 	paymentIntentID := stripeObjectID(dp.PaymentIntent)
 	if paymentIntentID == "" {
-		// Hardcount charges only through PaymentIntents (ADR-001), so a dispute
-		// on a charge without one is not on a Hardcount payment.
+		// Hardcount charges only through PaymentIntents (ADR-001), so this
+		// dispute is not about one of our payments.
 		return fmt.Errorf("%s: dispute %s names no payment intent: %w", event.EventType, dp.ID, errs.ErrNotFound)
 	}
 	snap := domain.DisputeSnapshot{
@@ -1538,15 +1362,11 @@ func (s *Stripe) handleDispute(ctx context.Context, tenantID string, event domai
 
 	res, err := s.disputes.RecordStripeDispute(ctx, tenantID, snap)
 	if recordAbsent(err) {
-		// No invoice holds the payment yet. It can be a Hardcount payment whose
-		// record has not committed: a hosted-page payment before its settle,
-		// an off-session charge before its attempt row (written after Stripe
-		// answers). Stripe's test dispute cards open the dispute right after
-		// the charge. So a dispute younger than the race window, or of unknown
-		// age, fails the delivery and Stripe sends it again, as a young refund
-		// does (handleRefundUpdated); an older one is acknowledged as not
-		// Hardcount's, with its audit row.
-		// Wall clock against Stripe's clock: the dispute's age is real time.
+		// No invoice has the payment. It may be ours and not recorded yet:
+		// Stripe's test cards open a dispute right after the charge. So refuse
+		// the event of a young dispute, or of one without a date, and Stripe
+		// sends it again. An old one is not ours. Use the real clock, because
+		// Stripe dates the dispute by it.
 		if dp.Created == 0 || time.Now().Unix()-dp.Created < int64(disputeWebhookRaceWindow.Seconds()) {
 			return fmt.Errorf("%s: dispute %s: no invoice holds payment %s yet (recent dispute — retry)", event.EventType, dp.ID, paymentIntentID)
 		}
@@ -1579,27 +1399,18 @@ func (s *Stripe) handlePaymentSucceeded(ctx context.Context, tenantID string, ev
 	}
 	ctx = s.bindEvent(ctx)
 
-	// Webhook is one of the discover-then-settle entry points (ADR-049): it
-	// resolves the invoice, then hands the terminal outcome to the shared
-	// settlement primitive so the side-effects (mark paid, card stamp,
-	// payment.succeeded event, receipt email) are identical to every other
-	// settler.
+	// Record the payment as the charge and the reconciler do (ADR-049).
 	var captured int64
 	if event.AmountCents != nil {
 		captured = *event.AmountCents
 	}
-	// Currency truth-check (ADR-100): the webhook is the ONE settle entry
-	// point carrying Stripe's independently-reported charge currency, so
-	// compare it against the invoice header here — case-folded (Stripe
-	// reports lowercase). Hardcount creates the PaymentIntent FROM the header,
-	// so a mismatch means the charge was made under a different currency
-	// than the invoice now claims — report-only tripwire via the standard
-	// anomaly channel; the settle itself proceeds (the money already moved,
-	// absorbing silently is the one wrong option).
-	// The event names the charge's currency in upper case, as Hardcount writes
-	// every currency; the invoice beside it carries its own.
-	// A failed anomaly write fails the webhook, before the settle, so Stripe
-	// delivers it again and the redelivery records both.
+	// Compare the payment's currency with the invoice's (ADR-100). Hardcount
+	// charges in the invoice's, so a difference means something is wrong.
+	// Report it and go on, because the money has moved. Do this before
+	// recording the payment: if the report fails, Stripe sends the event again
+	// and both are recorded then.
+	//
+	// Stripe writes the currency in lower case, and Hardcount in upper case.
 	if event.Currency != "" && !strings.EqualFold(event.Currency, inv.Currency) {
 		chargeCurrency := strings.ToUpper(event.Currency)
 		if err := s.escalatePaymentAnomaly(ctx, tenantID, inv, domain.EventPaymentCurrencyMismatch, event.PaymentIntentID, captured,
@@ -1616,7 +1427,7 @@ func (s *Stripe) handlePaymentFailed(ctx context.Context, tenantID string, event
 		return fmt.Errorf("payment_intent.payment_failed event missing payment_intent_id")
 	}
 
-	// Try to find invoice by PI ID first, fall back to invoice ID from metadata
+	// Find the invoice by its payment, or else by the ID in the metadata.
 	inv, err := s.invoices.GetByStripePaymentIntentID(ctx, tenantID, event.PaymentIntentID)
 	if err != nil && event.InvoiceID != "" {
 		inv, err = s.invoices.Get(ctx, tenantID, event.InvoiceID)
@@ -1626,13 +1437,10 @@ func (s *Stripe) handlePaymentFailed(ctx context.Context, tenantID string, event
 	}
 	ctx = s.bindEvent(ctx)
 
-	// Discover-then-settle (ADR-049): hand the report to the shared primitive,
-	// which decides whether it moves the invoice (only for the attempt the
-	// invoice is waiting on) and fires payment.failed and the customer email
-	// once per PaymentIntent. The purpose marks a hosted Checkout attempt,
-	// which never moves the invoice. An undecodable body is not "no purpose":
-	// guessing could fail the invoice on a hosted attempt. Fail so Stripe
-	// redelivers.
+	// SettleFailed decides whether this changes the invoice (ADR-049). It
+	// needs the purpose, because a decline on a payment page never does. If
+	// the body cannot be read return an error: a guess could mark the invoice
+	// failed.
 	md, err := piMetadata(event.Payload)
 	if err != nil {
 		return fmt.Errorf("decode payment_intent.payment_failed metadata: %w", err)
@@ -1648,23 +1456,15 @@ func (s *Stripe) handlePaymentFailed(ctx context.Context, tenantID string, event
 	}, SourceWebhook)
 }
 
-// eventDecline is what declineFromEventPayload reads.
+// eventDecline is what a payment_intent.payment_failed event says of the
+// decline.
 type eventDecline struct {
 	code, stripePaymentMethodID, cardMessage string
 }
 
-// declineFromEventPayload reads the bank's decline code, the declined card
-// and the customer-safe message from data.object.last_payment_error of a
-// payment_intent.payment_failed body (decline_code, payment_method.id,
-// message — Stripe's PaymentIntent object; the code and type too, for a
-// hard decline Stripe sends as the error code, see declineCodeOf, and for
-// the message, which only a card error's is, see cardErrorMessage). The
-// code and card matter only to a later Collect and the attention notice
-// (#966), the message only to the customer's email, so anything unreadable
-// yields empty values rather than an error: a decline the webhook could not
-// label reads as an ordinary one, and the settlement itself must not wait on
-// it. payment_method is an object in the PaymentIntent API; a bare
-// id string is accepted too.
+// declineFromEventPayload reads the decline's code, the card and the message
+// for the customer from the event. Each is empty when it cannot be read. The
+// decline then counts as an ordinary one, and is still recorded.
 func declineFromEventPayload(payload map[string]any) eventDecline {
 	rawStr, ok := payload["raw"].(string)
 	if !ok {
@@ -1694,9 +1494,8 @@ func declineFromEventPayload(payload map[string]any) eventDecline {
 	}
 }
 
-// stripeObjectID returns the id of a Stripe field that is either an expanded
-// object ({"id": "pm_…", …}) or a bare id string, and "" for null or anything
-// else.
+// stripeObjectID returns the ID in a Stripe field that is either an object or
+// only an ID, and "" when it has none.
 func stripeObjectID(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
@@ -1714,10 +1513,8 @@ func stripeObjectID(raw json.RawMessage) string {
 	return ""
 }
 
-// piMetadata parses data.object.metadata out of the event body in
-// payload["raw"] (the JSON body of the Stripe event; the parse stays narrow
-// so unrelated schema drift doesn't break it). No body or no metadata is
-// (nil, nil); a body that does not decode is an error.
+// piMetadata returns the metadata of the event's object. It is nil when there
+// is none, and an error when the body cannot be read.
 func piMetadata(payload map[string]any) (map[string]string, error) {
 	rawStr, ok := payload["raw"].(string)
 	if !ok {
@@ -1737,7 +1534,7 @@ func piMetadata(payload map[string]any) (map[string]string, error) {
 }
 
 func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, event domain.StripeWebhookEvent) error {
-	// Extract hardcount_customer_id from metadata (set during checkout session creation)
+	// Find our customer in the metadata.
 	customerID := ""
 	sessionID := ""
 	hardcountPurpose := ""
@@ -1752,9 +1549,8 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 			} `json:"data"`
 		}
 		if err := json.Unmarshal([]byte(payload.(string)), &raw); err != nil {
-			// A verified Stripe payload that does not decode is not "no
-			// customer": acking it would drop the card and the claim's
-			// completion for good. Fail so Stripe redelivers.
+			// Return an error, so Stripe sends the event again. Accepting it
+			// would lose the card.
 			return fmt.Errorf("decode checkout.session.completed: %w", err)
 		}
 		customerID = raw.Data.Object.Metadata["hardcount_customer_id"]
@@ -1764,10 +1560,8 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 			event.CustomerExternalID = raw.Data.Object.Customer
 		}
 	}
-	// Truth-sync the claim ledger (ADR-068): the session finished at Stripe.
-	// Without this, a dropped payment_intent.succeeded past Stripe's retry
-	// horizon leaves the row 'open' and the reuse path serves a completed
-	// session's URL (fail-safe but dead) until the TTL. Best-effort.
+	// Record that this page is finished (ADR-068), so it is not given out
+	// again. An error is only logged: the page expires soon.
 	if sessionID != "" && s.checkoutSessions != nil {
 		if err := s.checkoutSessions.MarkCompleted(ctx, sessionID); err != nil {
 			slog.WarnContext(ctx, "checkout claim truth-sync failed", "stripe_session_id", sessionID, "error", err)
@@ -1782,10 +1576,9 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 
 	err := s.RecordCheckoutCard(ctx, tenantID, customerID, event.CustomerExternalID, hardcountPurpose)
 	if errors.Is(err, domain.ErrCardOfAnotherCustomer) {
-		// The session names this customer, but its Stripe customer's card is
-		// another customer's: a session made outside Hardcount. Nothing was
-		// written, and a redelivery would be refused the same way, so the
-		// event is acknowledged.
+		// The card is another customer's, so this page was made outside
+		// Hardcount. Nothing was saved, and trying again would not change
+		// that, so accept the event.
 		slog.WarnContext(ctx, "checkout.session.completed: the card is saved under another customer, not recorded — acking event",
 			"stripe_event_id", event.StripeEventID, "customer_id", customerID,
 			"stripe_customer_id", event.CustomerExternalID, "error", err)
@@ -1794,27 +1587,20 @@ func (s *Stripe) handleCheckoutCompleted(ctx context.Context, tenantID string, e
 	return err
 }
 
-// RecordCheckoutCard records the card a finished Checkout session saved to the
-// customer's Stripe customer (setup_future_usage, ADR-021) as the customer's
-// payment method. Two callers: the checkout.session.completed webhook, and
-// the reconciler's hosted sweep (reconciler_hosted.go) for a paid session
-// whose webhooks were lost. Without the sweep's call, Hardcount recorded the payment but showed "no payment
-// method" and asked the customer, on the next invoice, for a card they had
-// just given. A default card already on file with the same
-// Stripe payment method is left alone, so a webhook and the sweep both
-// reporting one session write one audit row. payment_method.updated is
-// queued in the attach's transaction, and only when the attach changed the
-// card, so a card both report sends one event, the default or not.
+// RecordCheckoutCard saves the card that a customer saved on a payment page
+// (ADR-021). The webhook calls it, and the reconciler for a page whose webhook
+// was lost.
+//
+// When both report the same card, it is saved once, with one audit row and one
+// payment_method.updated.
 func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, stripeCustomerID, purpose string) error {
 	if s.paymentSetups == nil {
 		slog.WarnContext(ctx, "payment setup store not configured, cannot update payment status")
 		return nil
 	}
 
-	// The customer's setup becomes 'ready' only when Stripe has a card
-	// attached to its customer, so the dashboard never shows an active
-	// payment method with no card behind it. FetchCardDetails reads that
-	// card; ErrNoSavedCard leaves the setup row as it was.
+	// Mark the customer as ready to be charged only when Stripe has a card for
+	// them.
 	if s.cardFetcher == nil || stripeCustomerID == "" {
 		slog.InfoContext(ctx, "checkout.session.completed: no cardFetcher or stripe customer — skipping setup update",
 			"customer_id", customerID)
@@ -1822,18 +1608,13 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 	}
 	card, err := s.cardFetcher.FetchCardDetails(ctx, stripeCustomerID)
 	if err != nil && !errors.Is(err, ErrNoSavedCard) {
-		// A failed lookup (Stripe 5xx, rate limit, unreadable credentials)
-		// is not "no card saved": returning nil acked the webhook and let the
-		// hosted sweep mark the session done, so the card the customer just
-		// saved was never recorded. Fail; the webhook redelivers and the
-		// sweep retries.
+		// Return the error. It does not mean there is no card, and accepting
+		// the event would lose the one the customer saved.
 		return fmt.Errorf("look up the card saved by checkout: %w", err)
 	}
 	if err != nil {
-		// No PM attached to the Stripe customer — the customer chose
-		// not to save. The PI on this checkout session still
-		// succeeded (payment_intent.succeeded handles invoice
-		// state); we just don't update the customer's PM record.
+		// The customer paid without saving the card. The payment itself is
+		// recorded by payment_intent.succeeded.
 		slog.InfoContext(ctx, "checkout.session.completed: no saved PM (one-off payment) — leaving customer setup unchanged",
 			"customer_id", customerID,
 			"stripe_customer_id", stripeCustomerID,
@@ -1846,25 +1627,18 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		return nil // already recorded (the webhook and the hosted sweep can both report a session)
 	}
 
-	// Record the card itself as a payment method. Since migration 0097 the
-	// setup upsert below writes only the customer↔Stripe mapping, and cards
-	// live in payment_methods, written by the attach path — which only
-	// setup_intent.succeeded called. A hosted payment confirms a
-	// PaymentIntent (setup_future_usage, ADR-021), so no SetupIntent event
-	// ever came, and the card the customer paid with was never recorded:
-	// Hardcount kept charging its old card, or none (found 2026-10-11: Stripe
-	// held two saved 4242 cards for a customer whose Hardcount record had only
-	// the declining 0341). The attach follows the store's default rule
-	// (makeDefault false): the customer's first card becomes the default, a
-	// card replacing a default the bank refused for good does too, and any
-	// other is added beside the working default. The card here is a guess,
-	// the newest on the Stripe customer, so it never takes the default by
-	// itself: for a setup-mode session, setup_intent.succeeded carries the
-	// exact card and is the one writer that makes it the default.
+	// Save the card. No setup_intent.succeeded event comes for a card saved
+	// while paying, so this is the only place that does.
 	//
-	// payment_method.updated rides the attach's transaction, with the card as
-	// it commits (ADR-040, ADR-131). A card the operator removed before this
-	// event arrived stays removed and sends nothing: the API does not list it.
+	// Do not make it the default. It is the newest card of the Stripe
+	// customer, which is a guess at the one they used. The store makes it the
+	// default when it is the first, or replaces one the bank refused for good.
+	// For a page that only saves a card, setup_intent.succeeded names the
+	// exact card and makes it the default.
+	//
+	// This also queues payment_method.updated, if the card changed (ADR-040,
+	// ADR-131). A card the operator removed meanwhile stays removed, with no
+	// event.
 	var recorded *domain.PaymentMethodView
 	cardRemoved := false
 	if s.pmAttacher != nil && card.StripePaymentMethodID != "" {
@@ -1892,9 +1666,8 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		StripePaymentMethodID:       card.StripePaymentMethodID,
 	}
 
-	// Attribute a completion on the hosted invoice page to the CUSTOMER
-	// actor; an operator-driven or purposeless session stays
-	// system-attributed.
+	// Name the customer in the audit row when they did this on their payment
+	// page.
 	auditCtx := ctx
 	if purpose == PurposeHostedInvoicePay {
 		auditCtx = hardcountauth.WithCustomerActor(ctx, customerID)
@@ -1917,25 +1690,19 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		}
 	}
 	if _, err := s.paymentSetups.UpsertPaymentSetupAudited(ctx, tenantID, setup, emit); err != nil {
-		// The customer isn't there to map: an unknown id, or on the other
-		// livemode plane than this webhook. There is nothing to record and
-		// nothing a retry would fix, so ACK the event: returning an error here
-		// would loop Stripe's redelivery for days against a customer
-		// Hardcount does not have.
+		// We have no such customer in this mode. Trying again would not change
+		// that, so accept the event.
 		if errors.Is(err, errs.ErrNotFound) {
 			slog.WarnContext(ctx, "checkout.session.completed: customer not found for payment-setup mapping — acking event",
 				"customer_id", customerID, "stripe_customer_id", stripeCustomerID)
 			return nil
 		}
-		// The customer is already linked to a different Stripe customer, and
-		// that link is never replaced (customer.SetStripeCustomerID says why).
-		// A retry cannot change it, so ACK, loudly. The card above is recorded
-		// all the same, and the store's rule can make it the default (the
-		// customer's first card, or one replacing a refused default). It is on
-		// the other Stripe customer, so a charge of it would fail at Stripe.
-		// Every session Hardcount makes today is on the stored Stripe customer
-		// (EnsureStripeCustomer), so only a session made another way reaches
-		// this.
+		// The customer has another Stripe customer, and that is never replaced
+		// (customer.SetStripeCustomerID). Trying again would not change that,
+		// so log an error and accept the event. The card was saved above all
+		// the same, and could not be charged if it became the default. Every
+		// page Hardcount makes uses the saved Stripe customer, so only one
+		// made elsewhere gets here.
 		if errors.Is(err, errs.ErrInvalidState) {
 			slog.ErrorContext(ctx, "checkout.session.completed: the customer is already linked to a different Stripe customer; this session's Stripe customer was not recorded — acking event",
 				"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "error", err)
@@ -1951,9 +1718,7 @@ func (s *Stripe) RecordCheckoutCard(ctx context.Context, tenantID, customerID, s
 		"card_last4", setup.CardLast4,
 	)
 
-	// Every production wiring records the card: the attacher is always wired,
-	// and Stripe names the card it lists. Without a recorded card the attach
-	// queued no payment_method.updated, so say so, loudly.
+	// No card was saved, so payment_method.updated was not queued: log it.
 	if cardRemoved {
 		slog.InfoContext(ctx, "payment_method.updated not sent: the checkout's card was removed and stays removed",
 			"customer_id", customerID, "stripe_customer_id", stripeCustomerID, "stripe_payment_method_id", card.StripePaymentMethodID)

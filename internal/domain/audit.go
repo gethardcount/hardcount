@@ -30,40 +30,28 @@ const (
 	AuditActionVoid     = "void"
 	AuditActionRevoke   = "revoke"
 	AuditActionGrant    = "grant"
-	// AuditActionCollect covers an operator charging a finalized invoice's
-	// saved card by hand (POST /invoices/{id}/collect). AuditActionSend
-	// covers an operator sending an invoice email (POST /invoices/{id}/send).
-	// Each writes an explicit audit row that names the money action it
-	// performed. There is no catch-all audit middleware (ADR-090), so these
-	// rows are the only record of either action.
+	// AuditActionCollect is an operator charging an invoice's saved card (POST
+	// /v1/invoices/{id}/collect), and AuditActionSend an operator emailing an
+	// invoice (POST /v1/invoices/{id}/send). These rows are the only record of
+	// either (ADR-090).
 	AuditActionCollect = "collect"
 	AuditActionSend    = "send"
-	// AuditActionRotate covers rotating a credential or token (API keys,
-	// webhook secrets, hosted-invoice public tokens). It has its own action
-	// so audit queries can show who rotated what, and when, apart from
-	// ordinary updates.
+	// AuditActionRotate is a new value for an API key, a webhook secret or an
+	// invoice's public link. It is not an update, so a query can show who
+	// rotated what.
 	AuditActionRotate = "rotate"
-	// AuditActionRun covers an operator starting a billing cycle
-	// (POST /v1/billing/run). It has its own action because the per-invoice
-	// finalize rows of a run are identical whether the scheduler or an
-	// operator started the cycle. Only this row answers "who started it".
-	// Its string is the one older rows for this route already carry, because
-	// ADR-090 freezes the audit vocabulary.
+	// AuditActionRun is an operator starting a billing run (POST
+	// /v1/billing/run). The rows of its invoices look the same whoever started
+	// it, so only this one says who did. Do not change the word: stored rows
+	// have it (ADR-090).
 	AuditActionRun = "run"
-	// AuditActionExport covers bulk data egress: the /v1/exports/*.csv
-	// streams that hand an operator a whole table in one request. They cover
-	// customers and their PII, every invoice, a year of usage events, and the
-	// audit log itself.
+	// AuditActionExport is an operator downloading a whole table as CSV
+	// (/v1/exports/*.csv): customers, invoices, usage events or the audit log
+	// itself. It is the one action that records a read, because a log that
+	// does not show who copied it cannot be trusted.
 	//
-	// It is the first action in this vocabulary that records a read. Every
-	// other value marks a state change. A tamper-evidence system that cannot
-	// show who copied the evidence has a hole in its chain of custody, and
-	// Stripe and AWS CloudTrail both log data-export and read events. The
-	// row is written before the first byte streams, and it fails closed
-	// (exportsHandler.auditExport, ADR-090 §7).
-	//
-	// resource_type is the exported resource (customer, invoice, usage_event
-	// or audit_log; subscription on rows of releases that had that export).
-	// resource_id is empty, because a bulk export has no single subject.
+	// The row is written before the first byte is sent, and without it nothing
+	// is sent (exportsHandler.auditExport, ADR-090). resource_type is the
+	// table, and resource_id is empty.
 	AuditActionExport = "export"
 )

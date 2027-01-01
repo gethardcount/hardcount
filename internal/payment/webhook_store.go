@@ -11,7 +11,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// PostgresWebhookStore persists Stripe webhook events for audit trail.
+// PostgresWebhookStore keeps the Stripe events Hardcount has received, in
+// stripe_webhook_events.
 type PostgresWebhookStore struct {
 	db *postgres.DB
 }
@@ -20,17 +21,10 @@ func NewPostgresWebhookStore(db *postgres.DB) *PostgresWebhookStore {
 	return &PostgresWebhookStore{db: db}
 }
 
-// WasProcessed reports whether an event with this stripe_event_id has
-// already been ingested for the tenant+livemode. Read-only idempotency
-// pre-check used by HandleWebhook before running side-effects; the dedup
-// row itself is written by IngestEvent only after processing succeeds, so
-// "row present" implies "side-effect committed."
-//
-// The (tenant_id, livemode, stripe_event_id) tuple matches IngestEvent's
-// ON CONFLICT target, so this check sees exactly the rows that would block
-// an insert. A concurrent redelivery that passes this read and races into
-// IngestEvent is still de-duplicated by the ON CONFLICT DO NOTHING there;
-// double-processing is safe because the side-effects are idempotent.
+// WasProcessed implements WebhookStore. It looks by the same columns as
+// IngestEvent's ON CONFLICT, so it finds just the rows that would stop an
+// insert. Two deliveries at once can both pass here. That is safe, because
+// handling an event twice changes nothing more.
 func (s *PostgresWebhookStore) WasProcessed(ctx context.Context, tenantID, stripeEventID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -103,8 +97,7 @@ func (s *PostgresWebhookStore) IngestEvent(ctx context.Context, tenantID string,
 	).Scan(&event.ID)
 
 	if err != nil {
-		// ON CONFLICT DO NOTHING → Scan gets ErrNoRows → duplicate.
-		// Any other error (FK violation, etc.) is a real failure.
+		// No row came back, so the event is there already.
 		if err == sql.ErrNoRows {
 			event.ID = ""
 			if err := tx.Commit(); err != nil {

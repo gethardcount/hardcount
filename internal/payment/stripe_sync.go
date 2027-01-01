@@ -10,14 +10,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/tax"
 )
 
-// StripeBillingSync syncs billing profile data to Stripe customer objects.
-// Mode-aware: uses the live or test client based on ctx livemode.
+// StripeBillingSync copies a customer's billing details to their Stripe
+// customer, in the mode on ctx.
 type StripeBillingSync struct {
 	clients *StripeClients
 }
 
-// NewStripeBillingSync returns nil if clients has no configured modes. The
-// caller then skips sync entirely rather than silently no-opping each call.
+// NewStripeBillingSync returns a StripeBillingSync, or nil when clients cannot
+// look up keys. The caller then copies nothing.
 func NewStripeBillingSync(clients *StripeClients) *StripeBillingSync {
 	if !clients.Has() {
 		return nil
@@ -25,10 +25,9 @@ func NewStripeBillingSync(clients *StripeClients) *StripeBillingSync {
 	return &StripeBillingSync{clients: clients}
 }
 
-// SyncCustomer pushes the customer's email to the Stripe customer and leaves
-// every other field there as it is, the display name included. An empty
-// email sends nothing: Hardcount then holds none, and email= would clear one
-// set at Stripe.
+// SyncCustomer copies the customer's email to the Stripe customer, and changes
+// nothing else there. An empty email is not sent, because that would delete
+// one set at Stripe.
 func (s *StripeBillingSync) SyncCustomer(ctx context.Context, stripeCustomerID, customerEmail string) error {
 	if customerEmail == "" {
 		return nil
@@ -68,7 +67,6 @@ func (s *StripeBillingSync) SyncBillingProfile(ctx context.Context, stripeCustom
 		params.Phone = stripe.String(bp.Phone)
 	}
 
-	// Address
 	if bp.AddressLine1 != "" || bp.Country != "" {
 		params.Address = &stripe.AddressParams{
 			Line1:      stripe.String(bp.AddressLine1),
@@ -80,10 +78,9 @@ func (s *StripeBillingSync) SyncBillingProfile(ctx context.Context, stripeCustom
 		}
 	}
 
-	// Set tax_exempt (none, exempt or reverse) from the customer's tax
-	// status, so the Stripe customer shows what Hardcount holds. Nothing
-	// reads it back: Hardcount's tax calculation sends the customer's
-	// details inline, never this customer.
+	// Set tax_exempt from the customer's tax status, so an operator sees it at
+	// Stripe. Hardcount never reads it back: a tax calculation sends the
+	// customer's details itself.
 	switch bp.TaxStatus {
 	case tax.StatusExempt:
 		params.TaxExempt = stripe.String(string(stripe.CustomerTaxExemptExempt))
@@ -98,8 +95,7 @@ func (s *StripeBillingSync) SyncBillingProfile(ctx context.Context, stripeCustom
 		return fmt.Errorf("stripe customer update: %w", err)
 	}
 
-	// The customer update has gone through, so a failed reconcile returns its
-	// error without undoing it.
+	// The update above stands even if this fails.
 	if err := s.reconcileTaxIDs(ctx, sc, stripeCustomerID, bp.TaxIDType, bp.TaxID); err != nil {
 		return fmt.Errorf("stripe customer tax_ids reconcile: %w", err)
 	}
@@ -118,15 +114,10 @@ func (s *StripeBillingSync) client(ctx context.Context) (*stripe.Client, error) 
 	return sc, nil
 }
 
-// reconcileTaxIDs aligns the Stripe Customer's tax_ids[] collection
-// with the single (desiredType, desiredValue) Hardcount tracks per
-// billing profile. Idempotent: re-running with the same desired pair
-// is a no-op (list shows it already present, nothing to delete or
-// create). Empty desired = clear all existing.
-//
-// Stripe tax_ids are immutable — changing a value requires
-// delete-old + create-new. The reconcile expresses that without
-// callers needing to know.
+// reconcileTaxIDs makes the Stripe customer's tax IDs match the one Hardcount
+// has: it deletes any other, and adds this one if it is missing. With an empty
+// one it deletes all. Stripe cannot change a tax ID, so a new value is a
+// delete and a create.
 func (s *StripeBillingSync) reconcileTaxIDs(ctx context.Context, sc *stripe.Client, stripeCustomerID, desiredType, desiredValue string) error {
 	existingMatches := false
 	for tid, err := range sc.V1TaxIDs.List(ctx, &stripe.TaxIDListParams{Customer: stripe.String(stripeCustomerID)}) {
@@ -138,9 +129,7 @@ func (s *StripeBillingSync) reconcileTaxIDs(ctx context.Context, sc *stripe.Clie
 			existingMatches = true
 			continue
 		}
-		// Drift: this tax_id doesn't match the operator's current
-		// billing profile. Delete so the next reconcile leaves
-		// exactly the desired pair (or nothing) on file.
+		// Not the customer's tax ID today.
 		if _, delErr := sc.V1TaxIDs.Delete(ctx, tid.ID, &stripe.TaxIDDeleteParams{
 			Customer: stripe.String(stripeCustomerID),
 		}); delErr != nil {

@@ -2,11 +2,9 @@ package domain
 
 import "time"
 
-// ChargeAttemptOutcome is the lifecycle of one charge attempt. Only
-// 'succeeded' and 'below_minimum' are final. Every other outcome stays open
-// until the provider's answer settles it, because a 3-D Secure (3DS)
-// PaymentIntent can go from failed to succeeded on the customer's second try
-// within one checkout session.
+// ChargeAttemptOutcome is what became of one charge attempt. Only 'succeeded'
+// and 'below_minimum' are final. A failed one can still succeed: on a payment
+// page the customer may try again with the same payment.
 type ChargeAttemptOutcome string
 
 const (
@@ -14,50 +12,39 @@ const (
 	ChargeAttemptUnknown   ChargeAttemptOutcome = "unknown"
 	ChargeAttemptFailed    ChargeAttemptOutcome = "failed"
 	ChargeAttemptSucceeded ChargeAttemptOutcome = "succeeded"
-	// ChargeAttemptBelowMinimum: Stripe refused the charge because the amount
-	// is below its minimum charge. Only earlier releases wrote it; such a
-	// refusal is now 'failed'. The timeline still shows the old rows.
+	// ChargeAttemptBelowMinimum: the amount was below the least Stripe
+	// charges. Only older releases wrote it; such a charge is 'failed' now.
 	ChargeAttemptBelowMinimum ChargeAttemptOutcome = "below_minimum"
 )
 
-// AttemptReasonNeverConfirmed is the reason an attempt's row records when its
-// PaymentIntent was created, no confirm reached Stripe, and it was canceled
-// there (ADR-137). Rows written by earlier releases keep the old text, "The
-// charge never reached Stripe; nothing was charged.", which was false: the
-// PaymentIntent was at Stripe.
+// AttemptReasonNeverConfirmed is the reason saved on an attempt whose payment
+// was made at Stripe, never confirmed, and canceled there (ADR-137).
 const AttemptReasonNeverConfirmed = "The charge was canceled at Stripe before it was confirmed; nothing was charged."
 
 // ChargeAttemptTrigger names the writer that made the attempt.
 type ChargeAttemptTrigger string
 
 const (
-	// ChargeTriggerAutoCharge: the single charge path for a saved payment
-	// method, charging on its own at cycle close, at finalize or from the
-	// auto-charge sweep. "On its own" means no one pressed Charge now. The
-	// actor can still be a person or an API key, when their finalize request
-	// led to the charge.
+	// ChargeTriggerAutoCharge: Hardcount charged the saved card by itself,
+	// when a period closed, at finalize or in a billing run. The actor can
+	// still be a person, when their finalize led to it.
 	ChargeTriggerAutoCharge ChargeAttemptTrigger = "auto_charge"
-	// ChargeTriggerChargeNow: the same charge path, because someone asked
-	// for it: "Charge now" in the dashboard, or
-	// POST /v1/invoices/{id}/collect. It answers "why was this charged?"
-	// apart from the automatic charges. The attempt's actor columns say who
-	// asked.
+	// ChargeTriggerChargeNow: someone asked for the charge, by "Charge now" or
+	// POST /v1/invoices/{id}/collect. The attempt's actor says who.
 	ChargeTriggerChargeNow ChargeAttemptTrigger = "charge_now"
 	// ChargeTriggerDunningRetry: an automatic payment retry. Only releases
 	// before migration 00278 wrote it; the invoice history still shows the
 	// attempts it made.
 	ChargeTriggerDunningRetry ChargeAttemptTrigger = "dunning_retry"
-	// ChargeTriggerExternal: a settle path recorded a PaymentIntent that
-	// Hardcount did not create in its own charge call (hosted Checkout
-	// attempts).
+	// ChargeTriggerExternal: Stripe reported the attempt, paid or declined,
+	// and none of Hardcount's own charges has it. So it was made on a payment
+	// page.
 	ChargeTriggerExternal ChargeAttemptTrigger = "external"
 )
 
-// InvoiceChargeAttempt is one charge attempt on an invoice, a billing fact of
-// its own (ADR-102). It is written when the PaymentIntent is created, and
-// settle paths upsert it, keyed by PaymentIntent, as they learn the outcome.
-// So the invoice's timeline can show every attempt exactly once, without
-// borrowing the webhook stream's rows.
+// InvoiceChargeAttempt is one attempt to charge an invoice (ADR-102). It is
+// written when the payment is made at Stripe, and updated when its result is
+// known, so the timeline shows each attempt once.
 type InvoiceChargeAttempt struct {
 	ID                    string
 	TenantID              string
@@ -83,34 +70,28 @@ type InvoiceChargeAttempt struct {
 	UpdatedAt             time.Time
 }
 
-// PaymentFailureReport is one report that a PaymentIntent failed, from any
-// of the three sources that learn it: the charge call's own response, the
-// payment_intent.payment_failed webhook, or the reconciler.
+// PaymentFailureReport says that a payment failed. It comes from the charge
+// itself, the webhook or the reconciler.
 //
-// The invoice records only one attempt at a time: the one it is waiting on
-// (its stripe_payment_intent_id and payment_status). A report changes those
-// fields only when it is about that attempt. Every report still lands on its
-// own attempt row, so a failure that does not move the invoice stays visible.
+// The invoice shows one attempt: the one it waits on. Only a report about that
+// one changes the invoice. Every report is saved on its own attempt, so the
+// others can be seen too.
 type PaymentFailureReport struct {
 	PaymentIntentID string
 	Message         string
-	// DeclineCode and PaymentMethodID are what Stripe said about the decline:
-	// the bank's reason and the card it refused. Each report that knows them
-	// writes them on the attempt row, in the same transaction as the failure,
-	// so a hard decline (IsHardDecline) is on record the moment the invoice
-	// reads failed. They are empty when the source did not say. An empty
-	// value never erases one already recorded.
+	// DeclineCode and StripePaymentMethodID are the bank's reason and the card
+	// it refused, or empty when the report does not know them. They are saved
+	// on the attempt with the failure, and an empty one never replaces one
+	// that is there.
 	DeclineCode           string
 	StripePaymentMethodID string
-	// ChargedAtSeq is set only by the charge call reporting its own attempt:
-	// the charge_attempt_seq it charged with. It is that attempt's identity
-	// before the invoice has seen its PaymentIntent. So the report is
-	// recorded only if no other outcome was recorded during the call.
-	// Webhook and reconciler reports leave it nil.
+	// ChargedAtSeq is the charge counter the charge had. Only the charge
+	// itself sets it, and its report then counts only if nothing else was
+	// recorded meanwhile.
 	ChargedAtSeq *int64
-	// External marks a PaymentIntent created outside Hardcount's charge paths
-	// (hosted Checkout). Hardcount never waits on one, so its failure never
-	// moves the invoice. The failure is recorded on its attempt row only.
+	// External is true for a payment on a payment page. Hardcount never waits
+	// for one, so its failure is saved on its attempt and does not change the
+	// invoice.
 	External bool
 }
 
@@ -120,25 +101,19 @@ type PaymentFailureResult struct {
 	// current attempt, written by this report or by an earlier one. False
 	// when the report was about another attempt, or the invoice is paid.
 	Recorded bool
-	// FirstNotice: this report fired the failure notification for this
-	// PaymentIntent (payment.failed and the customer email). At most one
-	// report per PaymentIntent does.
+	// FirstNotice: this report is the one that sent payment.failed and the
+	// customer's email. At most one report of a payment does.
 	FirstNotice bool
 }
 
-// AttemptStanding is where a reported PaymentIntent sits in the invoice's
-// own attempt history (invoice_charge_attempts), among the attempts Hardcount
-// made itself (auto_charge, charge_now, and dunning_retry before migration
-// 00278). Hardcount's charge writes that row when it puts the
-// PaymentIntent on the invoice, before the confirm (a create Stripe refused
-// writes one when Stripe answers). The charge hold makes Hardcount's charges run one at a time, so the row order
-// is the attempt order.
+// AttemptStanding says where a payment stands among the charges Hardcount
+// itself made of the invoice. They run one at a time, because of the charge
+// hold, so the order of their rows is the order they ran in.
 type AttemptStanding int
 
 const (
-	// AttemptNotHardcount: no attempt row that Hardcount made names this
-	// PaymentIntent. It is a hosted Checkout attempt, an attempt whose id
-	// Hardcount never learned, or one whose row write was lost.
+	// AttemptNotHardcount: no charge of Hardcount's has this payment. It was
+	// made on a payment page, or the row was never saved.
 	AttemptNotHardcount AttemptStanding = iota
 	// AttemptNewest: the newest Hardcount-made attempt on the invoice.
 	AttemptNewest
@@ -146,30 +121,21 @@ const (
 	AttemptSuperseded
 )
 
-// MovesInvoice reports whether this report records its failure on an invoice
-// in the given state: its status, its payment status, whether it is paid from
-// credit only, the PaymentIntent it holds, its charge_attempt_seq, and where
-// the reported PaymentIntent stands in its attempt history. The store applies
-// it under the row lock. It lives here so every implementation applies the
-// same rule:
+// MovesInvoice reports whether this report changes the invoice. The store
+// calls it under the row lock:
 //
-//   - A paid invoice: never.
-//   - A usage invoice waiting for credit (pending): never. No card is charged
-//     for it, so the report is about a charge from before that rule, such as
-//     a decline redelivered after migration 00279 put the invoice back in
-//     the queue. Failed, it would stay queued where no credit pays it.
-//   - The invoice already holds this PaymentIntent: yes, whoever created it.
-//   - Otherwise, an External attempt: never, because Hardcount does not wait
-//     on it.
-//   - The charge call reporting its own attempt: only if the seq is still the
-//     one it charged with, which means nothing was recorded during the call.
-//   - A webhook or reconciler report about a different PaymentIntent: never
-//     while the invoice waits on an in-flight attempt, since no Hardcount
-//     charge starts from 'unknown'. Yes if it is Hardcount's
-//     newest attempt, whose charge call's own report was lost. No if
-//     Hardcount has made a newer one (a late decline for an older attempt).
-//     With no Hardcount row to judge by, only if the invoice holds no
-//     PaymentIntent yet (the first attempt).
+//   - The invoice is paid: no.
+//   - It is a usage invoice that waits for credit: no. No card is charged for
+//     one, so this is a late report from before that rule. Marked failed, it
+//     would stay in a queue where no credit pays it.
+//   - The invoice has this payment: yes, whoever made it.
+//   - It is External: no, because Hardcount does not wait for it.
+//   - It comes from the charge itself: only if the charge counter has not
+//     moved, so nothing was recorded meanwhile.
+//   - It is about another payment than the invoice has: no while that one's
+//     result is unknown. Otherwise yes if it is Hardcount's newest attempt,
+//     and no if there is a newer one. If Hardcount has no row of it, only when
+//     the invoice has no payment at all.
 func (r PaymentFailureReport) MovesInvoice(status InvoiceStatus, paymentStatus InvoicePaymentStatus, paidFromCredit bool, holdsPI string, seq int64, standing AttemptStanding) bool {
 	switch {
 	case status == InvoicePaid || paymentStatus == PaymentSucceeded:

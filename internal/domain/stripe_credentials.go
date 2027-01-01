@@ -2,12 +2,9 @@ package domain
 
 import "time"
 
-// StripeProviderCredentials holds a tenant's connection to its own Stripe
-// account for one mode (live or test). Hardcount is a billing engine, not a
-// merchant of record. Tenants bring their own Stripe accounts, and Hardcount
-// runs billing through the keys they supply. Secret keys and webhook signing
-// secrets are encrypted at rest. The plaintext exists only in transit
-// (Connect call → Stripe verify → DB row).
+// StripeProviderCredentials is a tenant's connection to their own Stripe
+// account, for one mode. The secret key and the webhook secret are stored
+// encrypted, and are in plain text only while they are being used.
 type StripeProviderCredentials struct {
 	ID                 string     `json:"id"`
 	TenantID           string     `json:"tenant_id"`

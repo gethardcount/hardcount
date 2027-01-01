@@ -12,12 +12,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// CalculationRecord is the durable audit row written after every provider
-// Calculate. Stored separately from invoices because Stripe tax_calculations
-// expire upstream (90 days after they are made) — without this snapshot we
-// can't answer audit questions about how an invoice's tax was derived after
-// that. The stored response also carries the calculation's expires_at, which
-// the commit guard and the pending-commit list read.
+// CalculationRecord is a provider's answer, kept in tax_calculations. Stripe
+// deletes its calculations after 90 days, and this row still shows how an
+// invoice's tax was worked out. It also holds when the calculation expires
+// (CalculationUsableUntilSQL).
 type CalculationRecord struct {
 	ID          string
 	TenantID    string
@@ -28,15 +26,13 @@ type CalculationRecord struct {
 	Response    []byte // JSONB
 }
 
-// Store persists provider calculations. Keeping it on an interface lets the
-// billing engine depend on a narrow abstraction rather than the postgres
-// implementation directly — easier to fake in engine tests.
+// Store saves provider answers.
 type Store interface {
 	RecordCalculation(ctx context.Context, tx *sql.Tx, rec CalculationRecord) (string, error)
 }
 
-// PostgresStore writes to the tax_calculations table. Record opens its own
-// transaction; RecordCalculation writes on the caller's.
+// PostgresStore keeps provider answers in tax_calculations. Record opens its
+// own transaction; RecordCalculation writes on the caller's.
 type PostgresStore struct {
 	db *postgres.DB
 }
@@ -45,10 +41,9 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
-// RecordCalculation inserts a row into tax_calculations and returns the
-// generated id. The tx must have been opened with TxTenant for the record's
-// tenant (or TxBypass) so RLS permits the insert. Empty request/response
-// payloads are coerced to "{}" to satisfy the NOT NULL JSONB constraint.
+// RecordCalculation saves rec on tx and returns the row's ID. tx must be a
+// TxTenant transaction of rec's tenant, or TxBypass. An empty request or
+// response is saved as {}, because the columns are NOT NULL.
 func (s *PostgresStore) RecordCalculation(ctx context.Context, tx *sql.Tx, rec CalculationRecord) (string, error) {
 	if tx == nil {
 		return "", fmt.Errorf("tax: RecordCalculation requires a transaction")
@@ -87,11 +82,9 @@ func (s *PostgresStore) RecordCalculation(ctx context.Context, tx *sql.Tx, rec C
 	return id, nil
 }
 
-// Record opens its own tenant-scoped transaction and writes one calculation
-// row for invoiceID, or for no invoice yet when it is empty (a top-up's, which
-// does not exist until its create commits). Wired into the billing engine via
-// SetTaxCalculationStore; the engine uses this signature so tests can fake
-// persistence without a real postgres. Returns the generated calculation id.
+// Record saves an answer in a transaction of its own and returns the row's ID.
+// invoiceID is empty for a top-up, which is not stored yet. The engine's
+// TaxCalculationStore asks for it.
 func (s *PostgresStore) Record(ctx context.Context, tenantID, invoiceID string, req Request, res *Result) (string, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -109,45 +102,35 @@ func (s *PostgresStore) Record(ctx context.Context, tenantID, invoiceID string, 
 	return id, nil
 }
 
-// CalculationFallbackLifetime is how long a recorded calculation is taken to
-// be usable when its stored response names no expiry. It is expected only for
-// such a response: Stripe Tax returns expires_at with every calculation.
+// CalculationFallbackLifetime is how long a calculation counts as usable when
+// its saved answer has no expiry. Stripe always sends one, so this is rarely
+// needed.
 const CalculationFallbackLifetime = 24 * time.Hour
 
-// CalculationUsableUntilSQL is the instant a tax_calculations row (aliased c)
-// stops being usable for a commit: the provider's own expires_at from the
-// stored response, or, when the response names none, CalculationFallbackLifetime
-// after the row was written. Stripe Tax keeps a calculation for 90 days and
-// says so in expires_at (verified in test mode, 2026-11-10); the 24 hours
-// assumed before was the lifetime of an idempotency key. The commit guard's
-// lookup and the pending-commit list share this instant, so they cannot
-// disagree; the guard stops one hour before it (the engine's
-// taxCalculationExpiryMargin), the list at it.
+// CalculationUsableUntilSQL is when Stripe stops accepting the calculation in
+// row c: the expires_at of its saved answer, 90 days after it was made, or
+// CalculationFallbackLifetime after the row was saved when there is none.
 //
-// Only a positive number of at most 12 digits counts as an expiry. The Stripe
-// provider stores the calculation as the SDK marshals it, where a missing or
-// null expires_at is written as 0: read as a time, that is 1970, and every
-// commit and finalize would be refused. A longer digit string cannot be cast
-// and would fail the whole cross-tenant list.
+// The check before a commit and the list of commits to try again both use it,
+// so they agree. The check stops an hour earlier (billing's
+// taxCalculationExpiryMargin).
+//
+// Only a number of 1 to 12 digits that does not start with 0 counts. Stripe's
+// SDK writes a missing expires_at as 0, which would mean 1970, and every
+// commit would be refused. A longer number would make the query fail for every
+// tenant.
 var CalculationUsableUntilSQL = fmt.Sprintf(`COALESCE(
 	CASE WHEN c.response->>'expires_at' ~ '^[1-9][0-9]{0,11}$'
 	     THEN to_timestamp((c.response->>'expires_at')::bigint) END,
 	c.created_at + interval '%d seconds')`, int64(CalculationFallbackLifetime.Seconds()))
 
-// LookupCalculationUsableUntil returns the instant the calculation recorded
-// for (tenant, invoice, provider_ref) stops being usable for a commit
-// (CalculationUsableUntilSQL), read from the OLDEST matching row. Earlier
-// releases could record one upstream calculation more than once (a retried
-// billing step reused it through an idempotency key), and a row with no
-// expiry in its response ages from the first record: reading the newest
-// would make an expired calculation look fresh to CommitTax's expiry guard.
-// When the same invoice's tax has been worked out again (a second finalize
-// writes a new row with a fresh provider_ref), the lookup still uniquely
-// resolves because each calculation has a different upstream calc id.
-// Returns errs.ErrNotFound when no row matches; CommitTax interprets
-// that as "no audit row, skip the guard" (manual/none provider rows
-// can have empty provider_ref, in which case the guard is meaningless
-// anyway since manual/none Commits are no-ops).
+// LookupCalculationUsableUntil returns when the invoice's calculation
+// providerRef stops being usable (CalculationUsableUntilSQL), or
+// errs.ErrNotFound when it has no row.
+//
+// It reads the oldest matching row. On old data one calculation can have
+// several, and without an expiry its age counts from the first: the newest
+// would make an expired calculation look fresh.
 func (s *PostgresStore) LookupCalculationUsableUntil(ctx context.Context, tenantID, invoiceID, providerRef string) (time.Time, error) {
 	if providerRef == "" {
 		return time.Time{}, errs.ErrNotFound
@@ -174,11 +157,9 @@ func (s *PostgresStore) LookupCalculationUsableUntil(ctx context.Context, tenant
 	return usableUntil, nil
 }
 
-// RecordFromResult is a convenience that derives the CalculationRecord from a
-// provider Result. It preserves Result.RequestRaw / ResponseRaw as-is when
-// present (Stripe Tax), and falls back to a JSON dump of the request/result
-// for providers without raw bytes (manual, none) so the audit row is still
-// useful.
+// RecordFromResult returns the row to save for res. The manual and none
+// providers have no raw request and answer, so it writes req and res as JSON
+// in their place.
 func RecordFromResult(tenantID, invoiceID string, req Request, res *Result) CalculationRecord {
 	reqRaw := res.RequestRaw
 	if len(reqRaw) == 0 {

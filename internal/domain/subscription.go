@@ -32,10 +32,9 @@ func beginningOfMonthIn(t time.Time, loc *time.Location) time.Time {
 	return time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc).UTC()
 }
 
-// LoadLocationOrUTC resolves an IANA timezone name to a *time.Location,
-// falling back to UTC on empty/invalid input — the shared tenant-TZ resolution
-// used at render boundaries (PDF) and anywhere a tenant_settings.Timezone needs
-// turning into a Location for ADR-058 calendar math.
+// LoadLocationOrUTC returns the timezone of that name, or UTC when it is empty
+// or unknown. Use it to show dates. To bill, use TenantSettings.Location,
+// which returns an error.
 func LoadLocationOrUTC(name string) *time.Location {
 	if name == "" {
 		return time.UTC
@@ -47,13 +46,10 @@ func LoadLocationOrUTC(name string) *time.Location {
 	return loc
 }
 
-// AddDaysIn advances t by n calendar days in loc and returns a UTC instant.
-// The day add runs on the civil calendar of loc, so the wall-clock time stays
-// the same across a DST change. A plain t.AddDate(0, 0, n) on a UTC instant
-// adds n×24h instead, which lands one hour off in loc when the span crosses a
-// DST change and can move the result across civil midnight.
-// Day-grade deadlines read as dates in the tenant timezone (invoice due dates)
-// go through here. loc=nil falls back to UTC.
+// AddDaysIn adds n calendar days to t in loc, and returns the time in UTC. The
+// time of day stays the same when the clocks change in between. Added in UTC
+// it would be an hour off, and could fall on another date. Invoice due dates
+// use it. A nil loc means UTC.
 func AddDaysIn(t time.Time, n int, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC
@@ -61,17 +57,13 @@ func AddDaysIn(t time.Time, n int, loc *time.Location) time.Time {
 	return t.In(loc).AddDate(0, 0, n).UTC()
 }
 
-// FormatInclusivePeriod renders a period [start, end) as "<start> – <last
-// day>" in loc. Every period the backend shows or writes comes from here. The
-// last day is the day of the period's last millisecond. An end at midnight is
-// the next period's start, so it shows the day before ("Jun 1 – Jun 30", not
-// "Jun 1 – Jul 1"). Any other end, such as a cancel at 14:00, shows its own
-// day, whose usage the period billed. The dashboard's twin, formatCivilPeriod
-// in web-v2/src/lib/dates.ts, also steps back one millisecond, so both give
-// the same days.
+// FormatInclusivePeriod returns the period [start, end) as "<first day> –
+// <last day>" in loc. The last day is that of the last millisecond. So a
+// period that ends at midnight shows the day before ("Jun 1 – Jun 30"), and
+// one that a cancel ended at 14:00 shows that day. The dashboard's
+// formatCivilPeriod (web-v2/src/lib/dates.ts) does the same.
 //
-// It returns "" when start equals end (an invoice with no period), and never
-// shows the end before the start's day. loc=nil means UTC.
+// It returns "" when start equals end. A nil loc means UTC.
 func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 	if loc == nil {
 		loc = time.UTC
@@ -87,18 +79,17 @@ func FormatInclusivePeriod(start, end time.Time, loc *time.Location) string {
 	return start.In(loc).Format(layout) + " – " + last.In(loc).Format(layout)
 }
 
-// NextBillingPeriodEnd returns the end of the period a close opens at
-// periodEnd: 00:00 on the first of the next month in loc, the billing
-// timezone (ADR-077). It counts from the first of periodEnd's month, so a
-// period that ends mid-month is followed by a short one to the first, and
-// every period after that is a calendar month. A period ends mid-month when
-// an earlier release opened it on an anniversary or yearly plan, or when the
-// tenant's timezone changed since it opened (ADR-091).
+// NextBillingPeriodEnd returns when the period that starts at periodEnd ends:
+// midnight on the first of the next month in loc, the billing timezone
+// (ADR-077).
 //
-// The month is added in loc, not to the UTC instant, so the boundary stays
-// at midnight there across DST changes and month lengths (ADR-058). Taking
-// the first of the month before adding keeps January 31 from overflowing
-// past February. loc=nil falls back to UTC.
+// A period can start in mid-month, when the tenant changed their timezone
+// (ADR-091) or an older release opened it. It is then a short one, and those
+// after it are calendar months.
+//
+// The month is added in loc and from the first of the month. So the end stays
+// at midnight when the clocks change, and January 31 does not skip February. A
+// nil loc means UTC.
 func NextBillingPeriodEnd(periodEnd time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		loc = time.UTC
@@ -128,17 +119,15 @@ type Subscription struct {
 	CanceledAt                *time.Time         `json:"canceled_at,omitempty"`
 	CurrentBillingPeriodStart *time.Time         `json:"current_billing_period_start,omitempty"`
 	CurrentBillingPeriodEnd   *time.Time         `json:"current_billing_period_end,omitempty"`
-	// CurrentBillingPeriodDisplay is the human period string with the INCLUSIVE
-	// last covered day ("Jun 1, 2028 – Jun 30, 2028"), rendered date-only in the
-	// org's billing timezone (ADR-077) — the exact analogue of
-	// Invoice.BillingPeriodDisplay. Computed on read (never persisted); the raw
-	// half-open Current*Period*Start/End above are unchanged (SDK/wire contract
-	// stays half-open). Empty when the sub has no current period. Backend-authored
-	// so the inclusive end can't drift across the Go and TS runtimes.
+	// CurrentBillingPeriodDisplay is the current period for people, with its
+	// last day included: "Jun 1, 2028 – Jun 30, 2028". It is in the billing
+	// timezone (ADR-077), worked out on each read, and empty when there is no
+	// period. The start and end fields keep the exact times, and the end is
+	// not included in those.
 	CurrentBillingPeriodDisplay string `json:"current_billing_period_display,omitempty"`
-	// BillingFailure is set while the billing run is failing on the work
-	// this subscription has due now, and nil otherwise (ADR-119). Composed at
-	// the store's row scan; never written through this struct.
+	// BillingFailure is set while the billing run fails on what this
+	// subscription has due now, and nil otherwise (ADR-119). The store fills
+	// it on a read; nothing saves it from here.
 	BillingFailure *BillingFailure `json:"billing_failure,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`

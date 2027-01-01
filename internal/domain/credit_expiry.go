@@ -5,62 +5,46 @@ import (
 	"strings"
 )
 
-// creditDrawAsOfIssueReasons are the billing reasons of the invoices that test
-// credit grant expiry at their issued_at, the end of the usage they bill:
-//   - the close of a period (subscription_cycle), issued at the period end;
-//   - a cancel's final invoice (subscription_cancel), issued at the cancel.
-//     One an earlier release's scheduled cancel left was issued when it was
-//     built, after the cancel, so it draws on fewer grants, never more.
+// creditDrawAsOfIssueReasons are the billing reasons of the invoices that may
+// use a grant that was live when they were issued:
 //
-// issued_at stays through a later finalize or collect.
+//   - subscription_cycle, issued at the period's end;
+//   - subscription_cancel, issued at the cancel. One from an older release may
+//     be issued later than that, and then uses fewer grants, never more.
 var creditDrawAsOfIssueReasons = []InvoiceBillingReason{BillingReasonSubscriptionCycle, BillingReasonSubscriptionCancel}
 
-// DrawsCreditAsOfIssue reports whether an invoice with this billing reason
-// tests credit grant expiry at its issued_at, however late it is collected
-// (ADR-071 §2). Every other invoice tests expiry at the instant it is
-// collected.
+// DrawsCreditAsOfIssue reports whether an invoice with this billing reason may
+// use a grant that was live when it was issued, however late it is collected
+// (ADR-071). Any other invoice may use only the grants that are live when it
+// is collected.
 //
-// A grant that was live when the usage ended pays its invoice: Hardcount draws
-// it when the period ends, or the plan ends, at or before expires_at. Stripe's
-// eligibility list says "before" ("The invoice's period_end occurs before the
-// credit grant's expires_at time"). Hardcount includes the boundary for two
-// reasons. All of the period's usage happened before its end. And the
-// dashboard stores "valid through Nov 30" as the next local midnight, which is
-// the instant the November period ends.
+// So credit that was live when the usage ended pays for it. A grant that
+// expires at that very instant counts as live: all the usage came before it,
+// and "valid through Nov 30" is stored as the midnight at which November ends.
 func DrawsCreditAsOfIssue(reason InvoiceBillingReason) bool {
 	return slices.Contains(creditDrawAsOfIssueReasons, reason)
 }
 
-// CreditDrawOwedSQL returns a SQL expression that is true while a draw that
-// can still use the credit grant row aliased g is owed. While it is true, the
-// expiry sweeps must not retire the grant (ADR-071 §2). A draw is owed in two
-// cases:
+// CreditDrawOwedSQL returns a SQL condition that is true while an invoice is
+// still to use the grant aliased g. While it is true, the grant must not be
+// written off as expired (ADR-071). That is so in two cases:
 //
-//   - (i) An active subscription of the grant's customer is due
-//     at or before the grant expires. Its close draws on the grant.
-//   - (ii) A period invoice or a cancel's final invoice of the customer,
-//     issued at or before the grant expires, is queued for collection. Its
-//     collection draws on the grant (DrawsCreditAsOfIssue). A voided invoice
-//     is left out only because a void clears auto_charge_pending in the same
-//     write: the rule does not test for the voided status.
+//   - An active subscription of the customer is due at or before the grant
+//     expires. Closing its period uses the grant.
+//   - An invoice of DrawsCreditAsOfIssue, issued at or before the grant
+//     expires, waits to be collected. A voided one does not count, because a
+//     void clears auto_charge_pending.
 //
-// Both cases compare with `<=`, because a block is live at t when
-// t <= expires_at, which is the rule the drain uses. With `<`, a sweep that
-// runs before the close would retire a grant that expires at the due
-// instant, and the close would leave the invoice owed in full.
+// Both compare with <=, as the use of credit does. With < a grant that expires
+// just when the period is due would be written off first, and the invoice
+// would stay unpaid.
 //
-// For a period close, the hand-off between the two cases has no gap. The
-// close moves the due instant and inserts the invoice queued for collection
-// in one transaction. So a sweep that reads this expression once, with no
-// lock, never retires a grant that an owed close still needs.
+// Closing a period moves the due date and adds the invoice in one transaction,
+// so there is no moment when neither case is true. A cancel has such a moment:
+// a grant that expires while the cancel is being worked out can be written
+// off, and the final invoice then does not use it.
 //
-// A cancel's final invoice has a gap before it is written. The cancel prices
-// with no transaction open, and case (i) does not hold a grant that expires
-// before the period end. A sweep between the cancel's instant and its commit
-// retires a grant that expired in that time, and the final invoice draws
-// nothing from it.
-//
-// Both terms are EXISTS, so the expression is never NULL and safe under NOT.
+// It is never NULL, so it can be used under NOT.
 func CreditDrawOwedSQL(g string) string {
 	return `(EXISTS (
 			SELECT 1 FROM subscriptions s
@@ -70,48 +54,48 @@ func CreditDrawOwedSQL(g string) string {
 		OR ` + creditDrawPendingSQL(g) + `)`
 }
 
-// creditDrawPendingSQL is case (ii) of CreditDrawOwedSQL as one EXISTS.
+// creditDrawPendingSQL is the second case of CreditDrawOwedSQL.
 func creditDrawPendingSQL(g string) string {
 	return `EXISTS (
 			SELECT 1 FROM invoices i
 			 WHERE ` + creditDrawPendingWhereSQL(g) + `)`
 }
 
-// TopupGrant is a top-up's grant as a credit note on the top-up reads it, at
-// the note's instant.
+// TopupGrant is a top-up's grant as a credit note on the top-up sees it, at
+// the note's time.
 type TopupGrant struct {
 	GrantID             string
 	GrantedCents        int64 // G
 	RevokedByNotesCents int64 // K, the credit every note on the top-up revoked
-	// LiveRemainingCents is what is left of the grant at the instant, 0 once
-	// it is past its expires_at, swept or not.
+	// LiveRemainingCents is what is left of the grant at that time, and 0 once
+	// it has expired, written off or not.
 	LiveRemainingCents int64
-	// PendingDrawInvoice is the number of the customer's oldest invoice still
-	// to draw on the grant (CreditDrawPendingInvoiceSQL), "" when none is.
+	// PendingDrawInvoice is the number of the customer's oldest invoice that
+	// is still to use the grant, or "" when there is none
+	// (CreditDrawPendingInvoiceSQL).
 	PendingDrawInvoice string
 }
 
-// TopupRevocation is the credit an issued credit note revokes from the
-// grant its top-up funded.
+// TopupRevocation is the credit that an issued credit note takes back from a
+// top-up's grant.
 type TopupRevocation struct {
 	InvoiceID        string // the top-up
 	CreditNoteID     string
 	CreditNoteNumber string // names the note in the ledger entry
 	CreditCents      int64  // the credit revoked
-	// RefundedGrossCents is the note's total, and GrossPaidCents what the
-	// top-up was paid, tax included. The ledger entry records both.
+	// RefundedGrossCents is the note's total, and GrossPaidCents what was paid
+	// for the top-up, both with tax. The ledger entry records them.
 	RefundedGrossCents int64
 	GrossPaidCents     int64
-	// LostDispute words the ledger entry as credit revoked after a lost
-	// dispute, not refunded.
+	// LostDispute makes the ledger entry say that the credit was taken back
+	// after a lost dispute, not for a refund.
 	LostDispute bool
 }
 
-// CreditDrawPendingInvoiceSQL selects the number of the oldest invoice that
-// holds case (ii) of CreditDrawOwedSQL for the grant row aliased g. No row
-// when none is pending. A grant with no expiry is live for every invoice. An
-// unused credit refund refuses while there is one: its usage is billed, but
-// the credit the invoice will draw is still in the balance.
+// CreditDrawPendingInvoiceSQL selects the number of the oldest invoice in the
+// second case of CreditDrawOwedSQL, for the grant aliased g. A grant without
+// an expiry counts for every invoice. While there is one, unused credit cannot
+// be refunded: the usage is billed, but its credit has not left the balance.
 func CreditDrawPendingInvoiceSQL(g string) string {
 	return `SELECT i.invoice_number
 		FROM invoices i
@@ -120,12 +104,12 @@ func CreditDrawPendingInvoiceSQL(g string) string {
 		LIMIT 1`
 }
 
-// CustomerDrawsPendingSQL is a FROM list of the invoices, aliased i, that are
-// still to draw on credit of the customer, given as SQL expressions: each
-// usage invoice queued for collection. Only credit pays a usage invoice
-// (Invoice.PaidFromCreditOnly), so the gate and the live balance count every
-// one. The expiry hold (case (ii) of CreditDrawOwedSQL) keeps to the invoices
-// that draw as of issue: a period close's and a cancel's.
+// CustomerDrawsPendingSQL is a FROM list of the customer's invoices, aliased
+// i, that are still to be paid from credit. The customer is given as SQL
+// expressions. It has every usage invoice that waits to be collected, because
+// only credit pays those (Invoice.PaidFromCreditOnly). CreditDrawOwedSQL
+// counts fewer: only those that may use a grant that was live when they were
+// issued.
 func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 	return `(SELECT ` + tenantID + ` AS tenant_id, ` + customerID + ` AS customer_id) g
 		   JOIN invoices i ON i.tenant_id = g.tenant_id AND i.customer_id = g.customer_id
@@ -133,9 +117,9 @@ func CustomerDrawsPendingSQL(tenantID, customerID string) string {
 			   AND i.auto_charge_pending`
 }
 
-// creditDrawPendingWhereSQL is the rule every form reads: an invoice row
-// aliased i, issued while the grant row aliased g was live, that is queued for
-// collection, so its collection is still to draw on the grant.
+// creditDrawPendingWhereSQL is the condition both forms above use, for an
+// invoice aliased i and a grant aliased g: the invoice was issued while the
+// grant was live, and waits to be collected.
 func creditDrawPendingWhereSQL(g string) string {
 	reasons := make([]string, len(creditDrawAsOfIssueReasons))
 	for i, r := range creditDrawAsOfIssueReasons {

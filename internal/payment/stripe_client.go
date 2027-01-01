@@ -26,30 +26,27 @@ func stripeErrorMessage(err error) string {
 	return err.Error()
 }
 
-// PaymentError categorises a failed PaymentIntent attempt. Unknown=true means
-// the request's outcome could not be determined from the response (5xx, network
-// drop, timeout) — callers must NOT treat this as a decline, because Stripe
-// may have processed the charge server-side. A reconciler resolves these by
-// querying Stripe after a cool-off window.
+// PaymentError is a charge that did not succeed. When Unknown is true nobody
+// knows whether the card was charged, as after a timeout or a 5xx. Never treat
+// that as a decline; the reconciler asks Stripe later.
 type PaymentError struct {
 	Message         string
 	DeclineCode     string // why the card was refused (insufficient_funds, lost_card, …): see declineCodeOf
 	PaymentIntentID string // set when Stripe returned a PI object alongside the error
 	Unknown         bool
-	// CardMessage is Stripe's message when the error is a card error, the
-	// one kind of message Stripe says can be shown to the customer
-	// (cardErrorMessage); empty otherwise.
+	// CardMessage is Stripe's message for a card error, and empty for any
+	// other. Only this one may be shown to the customer (cardErrorMessage).
 	CardMessage string
-	// Card: Stripe answered card_error, so the customer's card refused the
-	// charge, with a decline code or without. An invalid request is not one.
+	// Card is true when the card was refused, with or without a decline code.
+	// An invalid request is not that.
 	Card bool
 }
 
 func (e *PaymentError) Error() string { return e.Message }
 
-// ChargedNotSavedError is a charge that succeeded at Stripe and whose settle
-// failed here. The invoice stays unknown on the PaymentIntent, so nothing
-// charges it again; its webhook or the unknown sweep settles it.
+// ChargedNotSavedError is a charge that succeeded at Stripe and could not be
+// saved here. The invoice stays unknown, so nothing charges it again, and the
+// webhook or the reconciler records the payment.
 type ChargedNotSavedError struct {
 	PaymentIntentID string
 	Cause           error // why the settle failed
@@ -61,13 +58,12 @@ func (e *ChargedNotSavedError) Error() string {
 
 func (e *ChargedNotSavedError) Unwrap() error { return e.Cause }
 
-// LogLevel is the level to log this error at:
+// LogLevel returns the level to log this error at:
 //
-//   - ERROR: an unknown outcome, or Stripe refused the request, not the card;
-//   - INFO: the card was refused, with any decline code;
-//   - WARN: the card was refused with none.
-//
-// A refused card is an ordinary outcome of collection, so it is not an ERROR.
+//   - ERROR: the outcome is unknown, or Stripe refused the request itself;
+//   - INFO: the card was refused, with a decline code. That is an ordinary
+//     outcome;
+//   - WARN: the card was refused without one.
 func (e *PaymentError) LogLevel() slog.Level {
 	switch {
 	case e.Unknown || !e.Card:
@@ -78,19 +74,19 @@ func (e *PaymentError) LogLevel() slog.Level {
 	return slog.LevelWarn
 }
 
-// OperatorSafeMessage is the sentence respond.FromError answers with
+// OperatorSafeMessage returns the sentence for the API's answer
 // (errs.SafeMessageError, ADR-026):
 //
-//   - a decline code: "Card was declined: " and the curated sentence for it
-//     (decline_codes.go), or that sentence alone when it says so itself;
-//   - a card error with none: Stripe's sentence for the card, which Stripe
-//     writes to be shown to the cardholder, else "Card was declined.";
-//   - anything else: a fixed sentence, so Stripe's text about the request
-//     (idempotency conflicts, validation errors) never reaches the answer.
+//   - with a decline code: our own sentence for it (decline_codes.go), after
+//     "Card was declined: " unless it says so itself;
+//   - a card error without one: Stripe's sentence, which is written for the
+//     cardholder, or else "Card was declined.";
+//   - anything else: a fixed sentence, because Stripe's text is then about the
+//     request.
 func (e *PaymentError) OperatorSafeMessage() string {
 	if domain.IsAuthenticationRequired(e.DeclineCode) {
-		// Not a decline: the card works once the customer confirms the
-		// payment, which a charge made without them can't do.
+		// The card was not declined. It works once the customer confirms the
+		// payment, which they cannot do in a charge made without them.
 		return customerMustConfirmMessage
 	}
 	if e.DeclineCode != "" {
@@ -101,8 +97,8 @@ func (e *PaymentError) OperatorSafeMessage() string {
 		return "Card was declined: " + why
 	}
 	if e.Card {
-		// A card error with no decline code, such as an expired card:
-		// Stripe's own sentence says why, when it sent one.
+		// An expired card, for example. Stripe's sentence says why, when there
+		// is one.
 		if e.CardMessage != "" {
 			return e.CardMessage
 		}
@@ -118,16 +114,14 @@ func (e *PaymentError) OperatorSafeMessage() string {
 // returns authentication_required.
 const customerMustConfirmMessage = "The customer's bank needs them to confirm this payment. Email them the payment link; they pay and confirm it on the hosted invoice page."
 
-// OperatorErrorCode is the wire code that replaces the default one:
+// OperatorErrorCode returns the error code for the API's answer:
 //
-//   - payment_outcome_unknown when Stripe never answered, so a caller can
-//     tell "the card may have been charged" from "Stripe refused" (nothing
-//     was charged);
-//   - authentication_required when the bank wants the customer to confirm
-//     the payment, as Stripe names it, so a caller can send the customer
-//     the payment page without reading the message;
-//   - "" otherwise: card_declined for a card error, provider_error for the
-//     rest (respond.FromError).
+//   - payment_outcome_unknown when Stripe gave no clear answer, so the card
+//     may have been charged;
+//   - authentication_required when the customer must confirm the payment, so a
+//     caller knows to send them the payment page;
+//   - "" otherwise. respond.FromError then uses card_declined for a card error
+//     and provider_error for the rest.
 func (e *PaymentError) OperatorErrorCode() string {
 	switch {
 	case e.Unknown:
@@ -138,15 +132,12 @@ func (e *PaymentError) OperatorErrorCode() string {
 	return ""
 }
 
-// CardError reports whether Stripe answered with a card error: the card did
-// not pay, because the bank declined it or wants the customer to confirm.
-// respond.FromError answers it with a 402.
+// CardError reports whether the card did not pay, because the bank declined it
+// or wants the customer to confirm. The API answers 402.
 func (e *PaymentError) CardError() bool { return e.Card }
 
-// humanizeDeclineCode turns a Stripe snake_case decline code into a phrase
-// ("card_declined" → "Card declined"): underscores become spaces and the
-// first letter is upper-cased. declineCodeToOperatorMessage falls back to it
-// for a code not in the curated map.
+// humanizeDeclineCode turns a decline code into words: "card_declined" becomes
+// "Card declined". It is for codes that have no sentence of their own.
 func humanizeDeclineCode(code string) string {
 	s := strings.ReplaceAll(code, "_", " ")
 	if s == "" {
@@ -155,33 +146,26 @@ func humanizeDeclineCode(code string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// ErrPaymentTransient means this charge request took no money and was not a
-// decline. No caller marks the invoice failed for it: the automatic charge
-// leaves the invoice for a later run, and Collect payment answers 503 (502
-// for a refused key). errors.Is finds it in:
-//   - notSentError: the charge stopped before its first request to Stripe
-//     (the credentials could not be read, or the re-check found the charge
-//     hold gone or unreadable);
-//   - notConfirmedError: the charge stopped after a create that may have
-//     reached Stripe, before the confirm;
-//   - a 429 from Stripe to the create, which leaves at most an unconfirmed
-//     PaymentIntent;
-//   - StripeKeyError: Stripe refused the key, or none is connected.
+// ErrPaymentTransient means this charge took no money and was not declined. No
+// caller marks the invoice failed for it: the automatic charge tries again
+// later, and Collect payment answers 503, or 502 for a refused key. errors.Is
+// finds it in:
 //
-// At the confirm the invoice is already 'unknown' on its PaymentIntent
-// (StampPendingConfirm), and the Reconciler reads the outcome from Stripe:
-//   - a refused key still matches this error, as a StripeKeyError with
-//     AtConfirm set;
-//   - a 429 does not: it comes back as an unknown outcome (a *PaymentError
-//     with Unknown set). When stripe-go resent the confirm after a network
-//     error, the first send may still be running at Stripe and charge the
-//     card.
+//   - notSentError: stopped before the first request to Stripe;
+//   - notConfirmedError: stopped after the create, before the confirm;
+//   - a 429 to the create, which leaves at most an unconfirmed payment;
+//   - StripeKeyError: Stripe refused the key, or there is none.
+//
+// At the confirm the invoice is unknown already, and the Reconciler asks
+// Stripe. A key refused there still matches this error (AtConfirm). A 429
+// there does not, and is an unknown outcome: the Stripe library may have sent
+// the confirm twice, and the first may still charge the card.
 var ErrPaymentTransient = errors.New("payment attempt skipped; timeout before Stripe, or Stripe rate limit")
 
 // notSentError is a charge that stopped before its first request to Stripe.
-// cause says in words what stopped it. err is the error behind that, or nil.
-// errors.Is finds domain.ErrChargeNotConfirmed and ErrPaymentTransient in it,
-// and anything err matches.
+// cause says what stopped it, and err is the error behind that, or nil.
+// errors.Is also finds domain.ErrChargeNotConfirmed and ErrPaymentTransient in
+// it.
 type notSentError struct {
 	cause string
 	err   error
@@ -200,10 +184,9 @@ func (e *notSentError) Is(target error) bool {
 
 func (e *notSentError) Unwrap() error { return e.err }
 
-// notConfirmedError is a charge that stopped before its confirm, at a point
-// where its create may have reached Stripe. It keeps err's text and what err
-// matches, and errors.Is also finds domain.ErrChargeNotConfirmed and
-// ErrPaymentTransient in it.
+// notConfirmedError is a charge that stopped before its confirm, when its
+// create may have reached Stripe. errors.Is also finds
+// domain.ErrChargeNotConfirmed and ErrPaymentTransient in it.
 type notConfirmedError struct{ err error }
 
 func (e *notConfirmedError) Error() string { return e.err.Error() }
@@ -214,41 +197,35 @@ func (e *notConfirmedError) Is(target error) bool {
 	return target == domain.ErrChargeNotConfirmed || target == ErrPaymentTransient //nolint:errorlint // Is compares the sentinels themselves
 }
 
-// ErrStripeCredentialsUnavailable is the ErrPaymentTransient for a request
-// that never left: the tenant's Stripe credentials could not be read (a
-// database blip). Unlike a 429 it says nothing could be running at Stripe, so
-// the charge releases its hold (ADR-127).
+// ErrStripeCredentialsUnavailable means the tenant's Stripe key could not be
+// read, so nothing was sent. Nothing can be running at Stripe, so the charge
+// gives its hold back (ADR-127).
 var ErrStripeCredentialsUnavailable error = &notSentError{cause: "Stripe credentials could not be read"}
 
-// StripeKeyError is a charge that never ran because Stripe refused the
-// tenant's API key (401: the key is invalid or was rolled; 403: a restricted
-// key without permission to create PaymentIntents) or because no key is
-// connected for this mode. The key is wrong, not the card, so it is not a
-// decline: the invoice is not marked failed, and
-// no customer email carries Stripe's sentence. The operator is told instead
-// (a metric, an ERROR line, and the Settings → Payments notice).
+// StripeKeyError is a charge that did not run because Stripe refused the
+// tenant's key (401, or 403 for a key without the permission), or because
+// there is no key for this mode. The card is not at fault: the invoice is not
+// marked failed and the customer gets no email. The operator is told
+// (reportUnusableKey).
 //
-// It wraps ErrPaymentTransient so every charge caller skips the tick
-// unchanged. It must not be or wrap a *PaymentError: the auto-charge sweep
-// and Collect both check errors.As(*PaymentError) with
-// Unknown=false before ErrPaymentTransient, and would count it as a decline.
-// So ErrStripeNotConfigured is not wrapped either: it is itself a
-// PaymentError, and refunds and the checkout sync check for it.
+// It wraps ErrPaymentTransient, so a charge is tried again later. It must not
+// be or wrap a *PaymentError, which the automatic charge and Collect would
+// count as a decline. ErrStripeNotConfigured is one, so that is not wrapped
+// either.
 type StripeKeyError struct {
 	Reason  string // StripeKeyRejected or StripeKeyNotConfigured
 	Message string // Stripe's own sentence; empty for not_configured
-	// AtConfirm: the key was refused at the confirm, after the invoice was
-	// stamped unknown on its PaymentIntent. The invoice is not unchanged, and
-	// collecting again is refused until the unknown sweep has read that
-	// PaymentIntent, which needs a working key.
+	// AtConfirm is true when the key was refused at the confirm. The invoice
+	// is then unknown, and cannot be collected again until the reconciler has
+	// read the payment, which needs a working key.
 	AtConfirm bool
-	// NotACharge: the key was refused on a call that charges nothing, such
-	// as making the customer's Stripe customer or a card setup page, so the
-	// answer says to try again rather than to collect again.
+	// NotACharge is true when the refused call charges nothing, such as making
+	// a card setup page. The answer then says to try again, not to collect
+	// again.
 	NotACharge bool
 }
 
-// Reasons of a StripeKeyError; also the label of
+// The reasons of a StripeKeyError, and the label values of
 // hardcount_stripe_key_unusable_total.
 const (
 	StripeKeyRejected      = "rejected"
@@ -267,9 +244,9 @@ func (e *StripeKeyError) Error() string {
 
 func (e *StripeKeyError) Unwrap() error { return ErrPaymentTransient }
 
-// OperatorSafeMessage implements errs.SafeMessageError. Stripe's own
-// sentence names the key's last characters or the missing permission; it
-// goes to the log and the Settings notice, not to this response.
+// OperatorSafeMessage implements errs.SafeMessageError. It leaves out Stripe's
+// sentence, which has the key's last characters. That goes to the log and the
+// Settings notice.
 func (e *StripeKeyError) OperatorSafeMessage() string {
 	if e.AtConfirm {
 		return "Stripe refused this account's API key while the payment was being confirmed, so its outcome is not known yet. Update the key under Settings → Payments. Hardcount then reads the payment from Stripe and records the result; collecting again is refused until it has."
@@ -280,11 +257,11 @@ func (e *StripeKeyError) OperatorSafeMessage() string {
 	return "Stripe refused this account's API key (or none is connected for this mode). Nothing was charged. Update the key under Settings → Payments, then collect again."
 }
 
-// OperatorErrorCode names the fault so a caller can tell it from a decline.
+// OperatorErrorCode tells a caller that this was not a decline.
 func (e *StripeKeyError) OperatorErrorCode() string { return "stripe_key_unusable" }
 
-// KeyRefusal is Stripe refusing the key itself (401, or 403 for a restricted
-// key without the permission) as a StripeKeyError, or nil for any other error.
+// KeyRefusal returns a StripeKeyError when Stripe refused the key itself (401,
+// or 403 for a key without the permission), and nil for any other error.
 func KeyRefusal(err error) *StripeKeyError {
 	var se *stripe.Error
 	if errors.As(err, &se) && (se.HTTPStatusCode == http.StatusUnauthorized || se.HTTPStatusCode == http.StatusForbidden) {
@@ -293,18 +270,13 @@ func KeyRefusal(err error) *StripeKeyError {
 	return nil
 }
 
-// BelowMinimumError is Stripe refusing a charge, or a payment-mode Checkout
-// Session, because the amount is below Stripe's minimum charge: HTTP 400,
-// invalid_request_error, code amount_too_small (seen on a test-mode account,
-// 2026-10-22: "Amount must be at least $0.50 usd"). Stripe makes no
-// PaymentIntent and no session, so nothing was charged, and asking again
-// gets the same answer with any card. domain.ErrBelowMinimumCharge says what
-// Hardcount does with it.
+// BelowMinimumError means the amount is below the least Stripe charges (code
+// amount_too_small). Nothing was made or charged, and asking again gets the
+// same answer with any card. domain.ErrBelowMinimumCharge says what Hardcount
+// then does.
 //
-// It must not be or wrap a *PaymentError, for the reason StripeKeyError
-// gives: the auto-charge sweep and Collect both read a
-// *PaymentError with Unknown=false as a decline. Nor ErrPaymentTransient:
-// that leaves the invoice queued, and the sweep would ask Stripe every tick.
+// It must not be or wrap a *PaymentError, which would count as a decline, nor
+// ErrPaymentTransient, which would ask Stripe again on every run.
 type BelowMinimumError struct {
 	Message string // Stripe's sentence; it names the minimum
 }
@@ -315,8 +287,8 @@ func (e *BelowMinimumError) Error() string {
 
 func (e *BelowMinimumError) Unwrap() error { return domain.ErrBelowMinimumCharge }
 
-// belowMinimumOf reads Stripe's amount_too_small refusal off err, or nil.
-// Keyed on the error code, not the message: the code is Stripe's contract.
+// belowMinimumOf returns a BelowMinimumError when err is that refusal, and nil
+// otherwise. It looks at the code, because Stripe may change the message.
 func belowMinimumOf(err error) *BelowMinimumError {
 	var se *stripe.Error
 	if errors.As(err, &se) && se.Code == stripe.ErrorCodeAmountTooSmall {
@@ -325,12 +297,13 @@ func belowMinimumOf(err error) *BelowMinimumError {
 	return nil
 }
 
-// IsDefiniteRefusal reports whether Stripe answered a create request with a
-// refusal that proves it created nothing: a 4xx other than 409 (a request
-// with the same idempotency key may still be running, #976) and 429 (it
-// speaks only for this request), and not an idempotency_error (the key was
-// used before, so an earlier request reached Stripe). A network error, a 5xx
-// or anything that is not a Stripe error is not one.
+// IsDefiniteRefusal reports whether Stripe refused a create so clearly that
+// nothing was made. That is a 4xx, except:
+//
+//   - 409: another request with the same idempotency key may be running;
+//   - 429: an earlier try of the same request may have run;
+//   - an idempotency_error: the key was used before, so an earlier request
+//     reached Stripe.
 func IsDefiniteRefusal(err error) bool {
 	var se *stripe.Error
 	if !errors.As(err, &se) {
@@ -347,35 +320,25 @@ func IsDefiniteRefusal(err error) bool {
 	return true
 }
 
-// isRateLimited reports whether Stripe refused the request with HTTP 429. A
-// real test-mode reply (2026-10-14) is status 429, type "rate_limit_error",
-// code "rate_limit", with no PaymentIntent. Stripe sends 429 only before it
-// processes a request, so this request charged nothing. It says nothing about
-// an earlier request under the same key: stripe-go resends after a network
-// error, and a 429 to the resend can follow a first request that Stripe is
-// still running (#976). A 429 lock_timeout is retried by stripe-go itself and
-// reaches here only once its retries are spent.
+// isRateLimited reports whether Stripe refused the request with a 429. This
+// request then did nothing. An earlier one with the same key may have: the
+// Stripe library sends a request again after a network error, and the first
+// may still be running.
 func isRateLimited(err error) bool {
 	var se *stripe.Error
 	return errors.As(err, &se) && se.HTTPStatusCode == http.StatusTooManyRequests
 }
 
-// declineCodeOf is the code that says why Stripe refused a card: the error's
-// decline_code, or, on a card_error that has none, the error's code when that
-// code needs the customer to act (domain.NeedsCustomerAction): a hard decline
-// (domain.IsHardDecline, #966) or authentication_required. Stripe sends incorrect_number either
-// way: as the bank's decline code under card_declined, or as its own error
-// code with no decline code
-// (https://docs.stripe.com/testing#declined-payments, "Incorrect number
-// decline"). authentication_required is a decline code and an error code
-// too (https://docs.stripe.com/declines/codes,
-// https://docs.stripe.com/error-codes). Any other error code stays out, so
-// that decline keeps Stripe's own message.
+// declineCodeOf returns the code that says why a card was refused: the error's
+// decline_code, or else the error's own code if the customer must act on it
+// (domain.NeedsCustomerAction). Stripe sends some reasons either way, such as
+// incorrect_number (https://docs.stripe.com/testing#declined-payments). Any
+// other error code is left out, so Stripe's message is shown for it.
 func declineCodeOf(errType, code, declineCode string) string {
-	// error_on_requires_action fails a payment the bank wants confirmed with
-	// code authentication_required and decline code
-	// authentication_not_handled. It is the same ask of the customer as the
-	// bank's own authentication_required decline, so it is read as that one.
+	// The customer must confirm the payment. Because the charge sets
+	// error_on_requires_action, Stripe sends this with another decline code,
+	// authentication_not_handled. It asks the same of the customer, so return
+	// the one code for both.
 	if errType == string(stripe.ErrorTypeCard) && code == domain.AuthenticationRequiredCode {
 		return domain.AuthenticationRequiredCode
 	}
@@ -388,12 +351,9 @@ func declineCodeOf(errType, code, declineCode string) string {
 	return ""
 }
 
-// cardErrorMessage is Stripe's message for a card error, and "" for any
-// other error type. Stripe: "For card errors, these messages can be
-// shown to your users" (https://docs.stripe.com/api/errors, message). The
-// other types' messages are written for the developer ("This
-// PaymentIntent's payment_method could not be updated"), so the customer's
-// payment-failed email shows only this one (customerFailureReason).
+// cardErrorMessage returns Stripe's message for a card error, and "" for any
+// other. Stripe says only those can be shown to customers
+// (https://docs.stripe.com/api/errors). The others are written for developers.
 func cardErrorMessage(errType, msg string) string {
 	if errType != string(stripe.ErrorTypeCard) {
 		return ""
@@ -401,9 +361,9 @@ func cardErrorMessage(errType, msg string) string {
 	return msg
 }
 
-// classifyStripeError maps a stripe-go SDK error to a PaymentError. Non-Stripe
-// errors (context cancel, DNS failure wrapped by our code, etc.) are treated
-// as unknown, because we cannot prove the request never reached Stripe.
+// classifyStripeError turns an error from Stripe's library into a
+// PaymentError. An error that is not Stripe's is unknown, because the request
+// may have reached Stripe.
 func classifyStripeError(err error) *PaymentError {
 	if err == nil {
 		return nil
@@ -422,87 +382,66 @@ func classifyStripeError(err error) *PaymentError {
 		pe.PaymentIntentID = stripeErr.PaymentIntent.ID
 	}
 
-	// A 409 is never a definite failure, whatever its type (#976). Stripe
-	// answers 409 while another request with the same idempotency key is still
-	// running, and stripe-go retries a network error under the same key. So a
-	// dropped connection on a request Stripe is still running comes back as
-	// 409 "key in use", and the first request can still charge the card.
-	// Read by its type (invalid_request_error), it marked the invoice failed,
-	// and the next charge sends a new key: a second charge.
-	// The other 409, "same key, different parameters" (idempotency_error),
-	// was already unclear and is handled as before.
+	// A 409 is unknown, whatever its type. The Stripe library sends a request
+	// again after a dropped connection, and while the first is still running
+	// Stripe answers the second with a 409. The first can still charge the
+	// card. Taken as a failure, the next charge would use a new key and charge
+	// it twice.
 	if stripeErr.HTTPStatusCode == http.StatusConflict {
 		pe.Unknown = true
-		// Not a decline either, whatever its type: Stripe sends declines as
-		// 402. A decline code here would land on the unknown attempt row,
-		// where RetryBlockingDecline reads it and stops Collect from charging
-		// the card (#966), and the API would say "Card was declined".
+		// Drop any decline code: this was no decline. Saved on the attempt, it
+		// would stop Collect from charging the card (RetryBlockingDecline).
 		pe.DeclineCode = ""
 		return pe
 	}
 
 	switch stripeErr.Type {
 	case stripe.ErrorTypeCard:
-		// The card refused the charge; no charge occurred. (A 409 returned
-		// above.)
+		// The card was refused, so nothing was charged.
 		pe.Unknown, pe.Card = false, true
 	case stripe.ErrorTypeInvalidRequest:
-		// Stripe rejected the request itself; no charge occurred. (A 409
-		// returned above.)
+		// Stripe refused the request, so nothing was charged.
 		pe.Unknown = false
 	case stripe.ErrorTypeIdempotency:
-		// AMBIGUOUS, not a rejection — and it used to be grouped with the two
-		// above under "no charge occurred", which is backwards. Stripe raises
-		// this when the key was ALREADY USED with different parameters, so the
-		// one thing it proves is that an attempt with this key reached Stripe;
-		// a PaymentIntent may well be live and charging right now.
-		//
-		// Classifying it as a definite failure stamped payment_status='failed',
-		// told the customer their card had failed, and freed the next charge
-		// to mint a SECOND PaymentIntent alongside the first. Unknown routes
-		// it to the reconciler instead, which is the component whose entire
-		// job is "an attempt may exist at Stripe — go
-		// find out". Found 2026-07-30 auditing the idempotency-key seed (#678).
-		//
-		// The key is logged at the call site precisely for this case: Stripe's
-		// dashboard is searchable by idempotency key, so an operator can find
-		// the live PI even when the error carries no PI id.
+		// Unknown, not a refusal. The key was used before with other values,
+		// so an earlier request reached Stripe, and its payment may be running
+		// now. Taken as a failure, the next charge would make a second
+		// payment. The caller logs the key, and the operator can search
+		// Stripe's dashboard by it.
 		pe.Unknown = true
 	case stripe.ErrorTypeAPI:
-		// 5xx from Stripe — request may or may not have been processed.
+		// A 5xx: Stripe may or may not have done it.
 		pe.Unknown = true
 	default:
-		// Unknown error type — fail safe, treat as ambiguous.
+		// A type we do not know: take it as unknown, which is safe.
 		pe.Unknown = true
 	}
 	return pe
 }
 
-// ErrStripeNotConfigured is returned when a call routes to a Stripe mode
-// (live or test) for which the tenant has not connected credentials. It is a
-// PaymentError, which the API answers 502 "Please retry", so a request route
-// answers errs.StripeNotConnected() instead (409, "connect it under
-// Settings").
+// ErrStripeNotConfigured means the tenant has no Stripe key for this mode. The
+// API would answer it with a 502 that says to retry. So a request handler
+// returns errs.StripeNotConnected() instead, a 409 that says to connect Stripe
+// under Settings.
 var ErrStripeNotConfigured = &PaymentError{Message: "stripe not configured for this mode"}
 
-// ErrNoSavedCard is FetchCardDetails' "the Stripe customer has no card" — a
-// one-off payment where the customer did not save the card. It is the only
-// FetchCardDetails error that means "nothing to record"; any other is a
-// failed lookup and must be retried.
+// ErrNoSavedCard means the Stripe customer has no card: the customer paid
+// without saving it. Any other error of FetchCardDetails is a failed read, and
+// must be tried again.
 var ErrNoSavedCard = errors.New("no saved card on the Stripe customer")
 
-// LiveStripeClient wraps the Stripe SDK for PaymentIntent operations. Despite
-// the "Live" in the name, it handles both live and test modes: each call
-// resolves the tenant and mode on ctx through StripeClients.ResolveCtx. A
-// caller outside a request (a background job, a sweep) must set the tenant
-// first with auth.WithTenantID, or the call fails and nothing reaches Stripe.
-// Implements the StripeClient interface used by the payment adapter.
+// LiveStripeClient makes and reads payments at Stripe, in test mode too, in
+// spite of its name. It takes the tenant and the mode from ctx. A background
+// job must put the tenant there first (auth.WithTenantID), or the call fails
+// and nothing reaches Stripe.
+//
+// It implements StripeClient.
 type LiveStripeClient struct {
 	clients *StripeClients
 }
 
-// NewLiveStripeClient creates a client from the mode-aware StripeClients
-// bundle. Returns nil if clients is nil or has no configured modes.
+// NewLiveStripeClient returns a LiveStripeClient, or nil when clients cannot
+// look up keys.
 func NewLiveStripeClient(clients *StripeClients) *LiveStripeClient {
 	if !clients.Has() {
 		return nil
@@ -510,14 +449,12 @@ func NewLiveStripeClient(clients *StripeClients) *LiveStripeClient {
 	return &LiveStripeClient{clients: clients}
 }
 
-// client resolves the Stripe client for ctx: ErrStripeNotConfigured when the
-// tenant has no credentials for this mode, ErrStripeCredentialsUnavailable
-// (an ErrPaymentTransient: nothing was sent to Stripe; retry) when the
-// credentials could not be read. A lookup blip used to read as "not
-// configured" — a definite failure.
+// client returns the Stripe client for the tenant and mode on ctx. The error
+// is ErrStripeNotConfigured when there is no key, and
+// ErrStripeCredentialsUnavailable when the key could not be read, which can be
+// tried again.
 func (c *LiveStripeClient) client(ctx context.Context) (*stripe.Client, error) {
-	// A nil receiver (a caller built without StripeClients) answers not
-	// configured.
+	// c is nil in a caller that was made without StripeClients.
 	if c == nil || c.clients == nil {
 		return nil, ErrStripeNotConfigured
 	}
@@ -531,11 +468,11 @@ func (c *LiveStripeClient) client(ctx context.Context) (*stripe.Client, error) {
 	return sc, nil
 }
 
-// CreateUnconfirmedPaymentIntent creates one charge attempt's PaymentIntent
-// without confirming it, so no money can move (ADR-137). The caller puts its
-// id on the invoice, then calls ConfirmPaymentIntent. The
-// confirm-time settings (off_session, error_on_requires_action) go on the
-// confirm: Stripe takes off_session only together with confirmation.
+// CreateUnconfirmedPaymentIntent makes the payment of one charge without
+// confirming it, so no money can move yet (ADR-137). The caller saves its ID
+// on the invoice and then calls ConfirmPaymentIntent. off_session and
+// error_on_requires_action are set there: Stripe takes off_session only with a
+// confirm.
 func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, params PaymentIntentParams) (PaymentIntentResult, error) {
 	sc, err := c.client(ctx)
 	if errors.Is(err, ErrStripeNotConfigured) {
@@ -569,17 +506,14 @@ func (c *LiveStripeClient) CreateUnconfirmedPaymentIntent(ctx context.Context, p
 	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
-// ConfirmPaymentIntent confirms a PaymentIntent that CreateUnconfirmedPaymentIntent
-// made: the step where money moves. The invoice names the PaymentIntent
-// before this call (StampPendingConfirm), so after an unclear answer the
-// Reconciler can always read it. A refusal's *PaymentError names the
-// PaymentIntent only when it is a card error (below).
+// ConfirmPaymentIntent confirms a payment, which is when money moves. The
+// invoice must have the payment's ID by now (StampPendingConfirm), so that the
+// Reconciler can read it after an unclear answer.
 //
-// A confirm Stripe refuses as payment_intent_unexpected_state is not a
-// decline: an earlier confirm of the same PaymentIntent already moved it on
-// (stripe-go resent after a lost reply, or a retry of this attempt). Read by
-// its type (invalid_request_error) it would mark a paid invoice failed, so
-// the PaymentIntent is read and its real state returned instead.
+// Stripe may refuse with payment_intent_unexpected_state. That is no decline:
+// an earlier confirm of this payment has gone through. So the payment is read,
+// and its real state returned. Taken as a failure, it would mark a paid
+// invoice failed.
 func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentIntentID string, params PaymentIntentParams) (PaymentIntentResult, error) {
 	sc, err := c.client(ctx)
 	if errors.Is(err, ErrStripeNotConfigured) {
@@ -605,13 +539,10 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 			}
 			return PaymentIntentResult{}, &PaymentError{Message: stripeErrorMessage(err), PaymentIntentID: paymentIntentID, Unknown: true}
 		}
-		// A definite refusal names the PaymentIntent only when it is a card
-		// error: a bank's answer about this payment. A request Stripe refused
-		// outright (an invalid request) names none, whatever its error body
-		// carries: Stripe puts the payment_intent object on errors of a
-		// request that involves one, a refused confirm included. The caller
-		// tells the two apart by this field: only a decline is reported as a
-		// failed payment, with a customer email.
+		// Name the payment only for a card error, when a bank has answered.
+		// The caller tells the two apart by it: a decline is reported to the
+		// customer, and a request that Stripe refused is not. Stripe may put
+		// the payment on the error in both cases.
 		werr := classifyPaymentIntentWriteError(err)
 		var pe *PaymentError
 		if errors.As(werr, &pe) && !pe.Unknown {
@@ -626,8 +557,9 @@ func (c *LiveStripeClient) ConfirmPaymentIntent(ctx context.Context, paymentInte
 	return PaymentIntentResult{ID: pi.ID, Status: string(pi.Status)}, nil
 }
 
-// classifyPaymentIntentWriteError maps a create or confirm error: a 429 is transient, a refused key is a key error,
-// below Stripe's minimum is its own error, the rest by classifyStripeError.
+// classifyPaymentIntentWriteError sorts the error of a create or a confirm: a
+// 429, a refused key and an amount below the minimum each have their own
+// error, and classifyStripeError does the rest.
 func classifyPaymentIntentWriteError(err error) error {
 	if isRateLimited(err) {
 		return fmt.Errorf("%w: stripe rate limit: %v", ErrPaymentTransient, err)
@@ -647,15 +579,15 @@ func (c *LiveStripeClient) FetchCardDetails(ctx context.Context, stripeCustomerI
 		return CardDetails{}, err
 	}
 
-	// Get the most recently created card
+	// Find the newest card.
 	var latest *stripe.PaymentMethod
 	for pm, err := range sc.V1PaymentMethods.List(ctx, &stripe.PaymentMethodListParams{
 		Customer: stripe.String(stripeCustomerID),
 		Type:     stripe.String("card"),
 	}) {
 		if err != nil {
-			// A failed page is not "no card" (and a partial list could pick
-			// an older card as the newest): fail, the caller retries.
+			// Return the error. It does not mean there is no card, and part of
+			// the list could give an older card as the newest.
 			return CardDetails{}, fmt.Errorf("list cards for customer %s: %w", stripeCustomerID, classifyStripeError(err))
 		}
 		if latest == nil || pm.Created > latest.Created {
@@ -666,10 +598,8 @@ func (c *LiveStripeClient) FetchCardDetails(ctx context.Context, stripeCustomerI
 		return CardDetails{}, fmt.Errorf("customer %s: %w", stripeCustomerID, ErrNoSavedCard)
 	}
 
-	// Read only. This used to set the newest card as Stripe's default,
-	// ignoring errors, which split Stripe's copy from Hardcount's default (the
-	// card Hardcount charges). Stripe's default now follows Hardcount's, set by the
-	// payment-methods service whenever Hardcount's default changes (ADR-053).
+	// Do not change Stripe's default card here. It follows Hardcount's, and
+	// the payment-methods service sets it (ADR-053).
 	return CardDetails{
 		StripePaymentMethodID: latest.ID,
 		Brand:                 string(latest.Card.Brand),
@@ -679,12 +609,9 @@ func (c *LiveStripeClient) FetchCardDetails(ctx context.Context, stripeCustomerI
 	}, nil
 }
 
-// FetchCardForPaymentIntent retrieves the card actually charged on
-// a specific PaymentIntent. Unlike FetchCardDetails (which returns
-// the newest card on the Stripe customer), this works for one-off Checkout
-// payments where the customer didn't save the PM — Stripe still
-// creates an ephemeral PaymentMethod object for the charge that
-// stays accessible through the PI's `payment_method` field. ADR-020.
+// FetchCardForPaymentIntent returns the card that a payment was made with. It
+// works for a card the customer did not save too, unlike FetchCardDetails,
+// which returns the customer's newest saved card (ADR-020).
 func (c *LiveStripeClient) FetchCardForPaymentIntent(ctx context.Context, paymentIntentID string) (CardDetails, error) {
 	sc, err := c.client(ctx)
 	if err != nil {
@@ -697,16 +624,14 @@ func (c *LiveStripeClient) FetchCardForPaymentIntent(ctx context.Context, paymen
 		return CardDetails{}, classifyStripeError(err)
 	}
 	if pi.PaymentMethod == nil || pi.PaymentMethod.Card == nil {
-		// Non-card payment method (bank, wallet) or expansion
-		// returned the bare ID — we don't render anything.
+		// Not paid by card, or Stripe returned only an ID: there is no card to
+		// show.
 		return CardDetails{}, nil
 	}
-	// Prefer DisplayBrand: it accounts for dual-branded cards where
-	// the customer chose which network to use (e.g. Cartes
-	// Bancaires vs Visa on a French co-branded card). Fall back to
-	// Brand when DisplayBrand isn't populated by older Stripe API
-	// versions. Both fields are Stripe's lowercase enum form;
-	// invoice.brandDisplayName handles the title-cased presentation.
+	// Prefer DisplayBrand. A card can have two brands, such as Cartes
+	// Bancaires and Visa, and this is the one the customer chose. Older Stripe
+	// API versions leave it empty. Both are in lower case;
+	// invoice.brandDisplayName makes the name to show.
 	brand := pi.PaymentMethod.Card.DisplayBrand
 	if brand == "" {
 		brand = string(pi.PaymentMethod.Card.Brand)
@@ -732,11 +657,9 @@ func (c *LiveStripeClient) CancelPaymentIntent(ctx context.Context, paymentInten
 	return nil
 }
 
-// GetPaymentIntent fetches the current state of a PaymentIntent. The unknown
-// sweep reads it: Stripe is the source of truth for what a
-// charge did. A failed read (a refused key, a PaymentIntent not in this
-// account, a 5xx, no answer) is an error the sweep reports and retries on a
-// later tick; the invoice stays as it is.
+// GetPaymentIntent reads a payment's state at Stripe now. If that fails for
+// any reason, the reconciler leaves the invoice as it is and tries again
+// later.
 func (c *LiveStripeClient) GetPaymentIntent(ctx context.Context, paymentIntentID string) (PaymentIntentResult, error) {
 	sc, err := c.client(ctx)
 	if err != nil {
@@ -749,9 +672,9 @@ func (c *LiveStripeClient) GetPaymentIntent(ctx context.Context, paymentIntentID
 	return paymentIntentResult(pi), nil
 }
 
-// paymentIntentResult maps a retrieved PaymentIntent to what the reconciler
-// reads: status, purpose, captured amount and, for a declined attempt, the
-// bank's decline code and the card it declined (last_payment_error, #966).
+// paymentIntentResult takes from a Stripe payment what the reconciler needs.
+// For a declined one that includes the bank's code and the card, from
+// last_payment_error.
 func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 	res := PaymentIntentResult{
 		ID:                  pi.ID,
@@ -761,8 +684,7 @@ func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 		TenantID:            pi.Metadata["hardcount_tenant_id"],
 		AmountReceivedCents: pi.AmountReceived,
 	}
-	// latest_charge is set (unexpanded: its id) once a confirm reached the
-	// card network.
+	// latest_charge is set once a confirm has reached the card network.
 	if pi.LatestCharge != nil {
 		res.Charged = true
 	}
@@ -776,8 +698,8 @@ func paymentIntentResult(pi *stripe.PaymentIntent) PaymentIntentResult {
 	return res
 }
 
-// GetCheckoutSession reads a hosted Checkout Session's outcome (the hosted
-// sweep, reconciler_hosted.go).
+// GetCheckoutSession reads what became of a payment page
+// (reconciler_hosted.go).
 func (c *LiveStripeClient) GetCheckoutSession(ctx context.Context, sessionID string) (CheckoutSessionResult, error) {
 	sc, err := c.client(ctx)
 	if err != nil {

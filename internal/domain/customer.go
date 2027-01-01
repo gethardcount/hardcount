@@ -38,12 +38,10 @@ type Customer struct {
 	ExternalID  string `json:"external_id"`
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email,omitempty"`
-	// AdditionalEmails are CC'd on billing documents and billing-state emails
-	// (invoice, receipt, payment failed, credit note). They are never
-	// CC'd on emails that carry a credential (setup links, resets).
-	// They are stored encrypted next to email, as a JSON array under the same
-	// encryptor. The service validates them, allows at most 10, and
-	// normalizes them to lowercase addr-specs (ADR-082).
+	// AdditionalEmails are copied in on emails about bills, such as an invoice
+	// or a receipt (ADR-082). Never copy them in on an email with a
+	// credential, such as a password reset. There are at most 10, in lower
+	// case (NormalizeAdditionalEmails), and they are stored encrypted.
 	AdditionalEmails []string       `json:"additional_emails,omitempty"`
 	Status           CustomerStatus `json:"status"`
 	// StopWhenCreditRunsOut is whether the gate (GET /v1/gate) refuses the
@@ -54,22 +52,18 @@ type Customer struct {
 	// they have none. It is read, never written: the customer create sets
 	// the plan by making that subscription.
 	PlanID *string `json:"plan_id"`
-	// A field here for the cost-dashboard token, with a json tag, would
-	// disclose that credential on every authenticated customer GET and List.
+	// Never add the cost-dashboard token here with a json tag: every read of a
+	// customer would show that credential.
 
-	// StripeCustomerID is the Stripe Customer object mapped 1:1 to this
-	// Hardcount customer. It is created on the first payment-method action
-	// (paymentmethods.StripeAdapter.EnsureStripeCustomer). It is empty for a
-	// customer that never went through a payment-method flow. This field is
-	// the single source of truth for the mapping.
+	// StripeCustomerID is the customer at Stripe that stands for this one. It
+	// is made when they first add a card
+	// (paymentmethods.StripeAdapter.EnsureStripeCustomer), and empty until
+	// then. Nothing else stores the link.
 	StripeCustomerID string `json:"stripe_customer_id,omitempty"`
-	// Livemode is the mode the customer row lives in, live or test. Lookups
-	// that resolve a customer outside any tenant context fill it in, for
-	// example GetByCostDashboardToken on the public cost-dashboard route. The
-	// caller must pin it onto ctx with postgres.WithLivemode before any
-	// TxTenant read. Otherwise the row-level security (RLS) livemode
-	// predicate defaults to live, and a test-mode customer's reads return
-	// nothing.
+	// Livemode is the customer's mode. A lookup that starts without a tenant
+	// fills it, such as GetByCostDashboardToken for the public cost page. The
+	// caller must then put it on ctx with postgres.WithLivemode, or the next
+	// read fails with postgres.ErrLivemodeUnset.
 	Livemode  bool      `json:"livemode,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -98,11 +92,10 @@ type CustomerBillingProfile struct {
 	PostalCode   string `json:"postal_code,omitempty"`
 	Country      string `json:"country,omitempty"`
 	Currency     string `json:"currency,omitempty"`
-	// TaxStatus drives tax-decision routing, whatever provider is configured.
-	// 'standard' is the default. 'exempt' and 'reverse_charge' both zero the
-	// invoice tax, but print different legends on the PDF: exempt shows the
-	// certificate reason, and reverse charge tells the buyer to self-assess.
-	// It mirrors the CHECK constraint on customer_billing_profiles.tax_status.
+	// TaxStatus decides the customer's tax, whatever the provider. Both
+	// 'exempt' and 'reverse_charge' make it zero. The PDF differs: one gives
+	// the reason for the exemption, and the other tells the buyer to account
+	// for the tax.
 	TaxStatus       CustomerTaxStatus    `json:"tax_status"`
 	TaxExemptReason string               `json:"tax_exempt_reason,omitempty"`
 	TaxID           string               `json:"tax_id"`

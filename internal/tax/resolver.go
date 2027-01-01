@@ -7,35 +7,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// Resolver maps a tenant's configured tax_provider to a concrete Provider
-// instance. Wired into the billing engine so per-tenant selection happens at
-// invoice-build time without hard-coding provider construction into the
-// engine itself.
+// Resolver returns the tax provider a tenant's settings name.
 type Resolver struct {
 	stripe StripeClientResolver
 }
 
-// NewResolver returns a resolver that serves NoneProvider and ManualProvider
-// unconditionally, plus StripeTaxProvider when stripeClients != nil. A nil
-// stripeClients resolver does NOT silently fall back for tax_provider=
-// 'stripe_tax' — Resolve returns an error (ADR-041 no-silent-fallback);
-// operators wanting manual must select tax_provider=manual explicitly.
+// NewResolver returns a resolver. Without stripeClients, a tenant who chose
+// stripe_tax gets an error, never another provider (ADR-041).
 func NewResolver(stripeClients StripeClientResolver) *Resolver {
 	return &Resolver{stripe: stripeClients}
 }
 
-// Resolve picks the right Provider for the tenant.
+// Resolve returns the tenant's provider: none (also for an empty setting),
+// manual at the tenant's rate, or stripe_tax.
 //
-//   - 'none' / ” → NoneProvider (a legitimate "we don't collect tax" choice).
-//   - 'manual'    → ManualProvider at the tenant's flat rate.
-//   - 'stripe_tax' with a wired client → StripeTaxProvider; without one,
-//     returns an error, which fails the finalize or the top-up (ADR-041:
-//     never substitutes manual or zero).
-//   - any OTHER string → error. tax_provider is constrained to the known set
-//     by validateSettings at write time, so an unrecognized value means a
-//     corrupted/hand-edited settings row. Failing loud is correct: a stuck
-//     billing cycle is far more discoverable than silently emitting $0-tax
-//     invoices (under-collection nobody notices until an audit).
+// stripe_tax without a Stripe client is an error, and so is any other value,
+// which the settings never save. Falling back to another provider would put a
+// wrong tax, or none, on invoices, and no one would notice (ADR-041).
 func (r *Resolver) Resolve(_ context.Context, ts domain.TenantSettings) (Provider, error) {
 	switch ts.TaxProvider {
 	case "stripe_tax":

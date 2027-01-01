@@ -13,23 +13,24 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// Store persists per-tenant Stripe credentials with secrets encrypted at rest.
-// A request-scoped view returns metadata only (last4 + verified status); the
-// internal path returns plaintext secrets for making Stripe API calls.
+// Store keeps each tenant's Stripe keys, encrypted. Most methods return only
+// what may be shown, such as the last four characters. GetPlaintext and
+// GetByID return secrets.
 //
 // Upsert, MarkVerified, ListByTenant, SetWebhookSecret and Delete run as the
-// caller in ctx (see callerTx). Only the Stripe connection routes
-// (/v1/settings/stripe) reach them. Their arguments name the row, and
-// row-level security refuses a row of another tenant or of the caller's other
-// mode. Keep the tenant_id and livemode filters in their SQL: without them, a
-// call naming another row would act on the caller's own row instead.
+// caller in ctx (callerTx), for the routes under /v1/settings/stripe.
+// Row-level security refuses another tenant's row and the caller's other mode.
+// Keep the tenant_id and livemode filters in their SQL all the same: without
+// them, a call that names another row would change the caller's own.
 //
-// The other methods run under TxBypass. GetByID must: the inbound Stripe
-// webhook finds its row by endpoint id before it knows the tenant or mode.
-// ListAccounts lists every tenant for the restore catch-up. GetPlaintext,
-// MarkVerifyFailed and ClearKeyRejected serve the calls Hardcount makes to
-// Stripe, from background jobs as well as requests, and filter by tenant_id
-// and livemode in their own WHERE clauses.
+// The other methods run under TxBypass:
+//
+//   - GetByID serves Stripe's webhook, which finds its row before it knows the
+//     tenant or the mode;
+//   - ListAccounts lists every tenant for the restore catch-up;
+//   - GetPlaintext, MarkVerifyFailed and ClearKeyRejected serve Hardcount's
+//     calls to Stripe, from background jobs too. They filter by tenant_id and
+//     livemode themselves.
 type Store struct {
 	db  *postgres.DB
 	enc *crypto.Encryptor
@@ -39,20 +40,19 @@ func NewStore(db *postgres.DB) *Store {
 	return &Store{db: db, enc: crypto.NewNoop()}
 }
 
-// callerTx opens a TxTenant transaction as the caller in ctx: the tenant the
-// auth middleware set (auth.TenantID) and the mode (postgres.WithLivemode).
-// It never takes the tenant from a method's arguments: row-level security
-// would then check a row against the tenant the row itself names. A ctx
-// without the tenant returns postgres.ErrTenantUnset, and one without the
-// mode returns postgres.ErrLivemodeUnset, before anything opens.
+// callerTx opens a TxTenant transaction for the tenant and mode on ctx. Never
+// pass it a tenant from a method's arguments: row-level security would then
+// check a row only against the tenant the row itself names.
+//
+// With no tenant on ctx it returns postgres.ErrTenantUnset, and with no mode
+// postgres.ErrLivemodeUnset.
 func (s *Store) callerTx(ctx context.Context) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, postgres.TxTenant, auth.TenantID(ctx))
 }
 
-// SetEncryptor wires the AES-GCM encryptor used for secret_key and
-// webhook_secret columns. When nil / noop, values are stored as plaintext —
-// still acceptable in local-dev (no HARDCOUNT_ENCRYPTION_KEY) but the encrypted
-// path is mandatory in production.
+// SetEncryptor sets what encrypts the secret key and the webhook secret. With
+// nil they are stored as plain text, which is only for local development
+// without HARDCOUNT_ENCRYPTION_KEY.
 func (s *Store) SetEncryptor(enc *crypto.Encryptor) {
 	if enc == nil {
 		s.enc = crypto.NewNoop()
@@ -61,10 +61,8 @@ func (s *Store) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// UpsertInput is the plaintext input passed to the store. It never lands on
-// disk untransformed — only last4 suffixes and the encrypted envelope do.
-// The service-level ConnectInput (in service.go) is the HTTP-facing shape;
-// this is its storage-facing counterpart.
+// UpsertInput is a connection to store, its secrets not yet encrypted.
+// ConnectInput is the same as the API receives it.
 type UpsertInput struct {
 	TenantID       string
 	Livemode       bool
@@ -73,21 +71,20 @@ type UpsertInput struct {
 	WebhookSecret  string // optional on initial connect
 }
 
-// PlaintextSecrets carries the decrypted credentials needed to build a Stripe
-// client or verify a webhook signature. Callers must treat it as sensitive —
-// never log, never serialize to the API surface.
+// PlaintextSecrets is a connection's secrets, decrypted, to call Stripe or to
+// check a webhook's signature. Never log it or send it in an answer.
 type PlaintextSecrets struct {
 	SecretKey     string
 	WebhookSecret string
-	// KeyRefused: Stripe refused this key (domain.StripeKeyRefused). A check
-	// that never reached Stripe ("unavailable") is not a refusal.
+	// KeyRefused is true when Stripe refused this key
+	// (domain.StripeKeyRefused). A check that got no answer from Stripe
+	// ("unavailable") is not a refusal.
 	KeyRefused bool
 }
 
-// Upsert writes a new credential row or updates the existing one for
-// (tenant, livemode). Returns the public view (no secrets). It runs as the
-// caller in ctx: a row of another tenant or mode is refused by the database
-// (SQLSTATE 42501).
+// Upsert saves the tenant's connection for one mode, new or in place of the
+// old one, and returns it without secrets. It runs as the caller in ctx: the
+// database refuses a row of another tenant or mode (SQLSTATE 42501).
 func (s *Store) Upsert(ctx context.Context, in UpsertInput) (domain.StripeProviderCredentials, error) {
 	if in.TenantID == "" {
 		return domain.StripeProviderCredentials{}, errs.Required("tenant_id")
@@ -162,10 +159,9 @@ func (s *Store) Upsert(ctx context.Context, in UpsertInput) (domain.StripeProvid
 	return out, nil
 }
 
-// MarkVerified stamps verified_at, clears last_verified_error, and records
-// the verified Stripe account identity returned by Stripe on a successful
-// V1Accounts.Retrieve call. It runs as the caller in ctx, so a row of another
-// tenant or mode is left alone.
+// MarkVerified records that Stripe accepted the key, and the Stripe account it
+// belongs to. It clears the last error. It runs as the caller in ctx, so a row
+// of another tenant or mode does not change.
 func (s *Store) MarkVerified(ctx context.Context, tenantID string, livemode bool, accountID, accountName string) error {
 	tx, err := s.callerTx(ctx)
 	if err != nil {
@@ -189,12 +185,12 @@ func (s *Store) MarkVerified(ctx context.Context, tenantID string, livemode bool
 	return tx.Commit()
 }
 
-// MarkVerifyFailed records the error from a failed verify attempt: Stripe's
-// own sentence and the kind of failure (VerifyErrorRejected or
-// VerifyErrorUnavailable). The row remains present — the operator may have a
-// transient Stripe outage, and we don't want to drop credentials they'll
-// still need. A row already holding this error and kind is left alone: a
-// refused key is marked by every charge that meets it, until it is fixed.
+// MarkVerifyFailed records why a check of the key failed: Stripe's own
+// sentence, and the kind (VerifyErrorRejected or VerifyErrorUnavailable). The
+// keys stay, because Stripe may only be down for a moment.
+//
+// It writes nothing when the row has this error and kind already, because
+// every charge that meets a refused key calls it.
 func (s *Store) MarkVerifyFailed(ctx context.Context, tenantID string, livemode bool, errMsg, kind string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -216,11 +212,10 @@ func (s *Store) MarkVerifyFailed(ctx context.Context, tenantID string, livemode 
 	return tx.Commit()
 }
 
-// ClearKeyRejected removes a "rejected" mark once a charge has gone through
-// with the stored key: the key works, whatever marked it (a 401 from a charge
-// still running on the old key after a rotation, or a 403 the operator fixed
-// by granting the permission in Stripe, where the key itself is unchanged).
-// Other marks are left alone. A row without the mark matches nothing.
+// ClearKeyRejected removes a "rejected" mark, and no other, once a charge has
+// gone through with the stored key. The mark was then out of date: a late
+// charge on the old key may have set it after the key was changed, or the
+// operator gave the same key its missing permission in Stripe.
 func (s *Store) ClearKeyRejected(ctx context.Context, tenantID string, livemode bool) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -242,10 +237,9 @@ func (s *Store) ClearKeyRejected(ctx context.Context, tenantID string, livemode 
 	return tx.Commit()
 }
 
-// ListByTenant returns the public view (no secrets) of the tenant's
-// connection in the caller's mode. It runs as the caller in ctx, so row-level
-// security shows at most one row: the caller's own tenant and mode. Another
-// tenant's ID returns no rows.
+// ListByTenant returns the tenant's connection in the caller's mode, without
+// secrets. It runs as the caller in ctx, so row-level security shows one row
+// at most, and none for another tenant's ID.
 func (s *Store) ListByTenant(ctx context.Context, tenantID string) ([]domain.StripeProviderCredentials, error) {
 	tx, err := s.callerTx(ctx)
 	if err != nil {
@@ -283,10 +277,9 @@ type Account struct {
 	Livemode bool
 }
 
-// ListAccounts returns every tenant and mode with stored Stripe keys, across
-// all tenants, ordered by tenant with live mode first. Its one caller is the
-// restore catch-up (`hardcount restore catch-up`, ADR-135), which reads the
-// Stripe events of every account. It returns no secrets.
+// ListAccounts returns every tenant and mode with stored Stripe keys, without
+// secrets, by tenant with live mode first. It is for `hardcount restore
+// catch-up`, which reads the Stripe events of every account (ADR-135).
 func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -314,9 +307,8 @@ func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
 	return out, rows.Err()
 }
 
-// GetPlaintext returns the decrypted secrets for a specific (tenant, mode).
-// Used by the Stripe client resolver and webhook verifier — never exposed
-// over the API.
+// GetPlaintext returns the decrypted secrets of the tenant's connection for
+// one mode. No API route returns them.
 func (s *Store) GetPlaintext(ctx context.Context, tenantID string, livemode bool) (PlaintextSecrets, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -353,12 +345,12 @@ func (s *Store) GetPlaintext(ctx context.Context, tenantID string, livemode bool
 	return out, nil
 }
 
-// SetWebhookSecret updates only the webhook_secret_encrypted / _last4 columns
-// on an existing (tenant, livemode) row. Returns errs.ErrNotFound when no row
-// exists — the tenant must complete Connect (API keys) first. It runs as the
-// caller in ctx, so a row of another tenant or mode is not found. The API-key
-// verify status is left untouched: verified_at / last_verified_error are
-// unchanged because we haven't re-probed Stripe.
+// SetWebhookSecret saves the webhook secret of an existing connection. Without
+// one it returns errs.ErrNotFound: the API keys come first. It runs as the
+// caller in ctx, so a row of another tenant or mode is not found.
+//
+// It leaves the result of the last key check as it is, because Stripe was not
+// asked again.
 func (s *Store) SetWebhookSecret(ctx context.Context, tenantID string, livemode bool, plaintext string) (domain.StripeProviderCredentials, error) {
 	if tenantID == "" {
 		return domain.StripeProviderCredentials{}, errs.Required("tenant_id")
@@ -405,10 +397,9 @@ func (s *Store) SetWebhookSecret(ctx context.Context, tenantID string, livemode 
 	return out, nil
 }
 
-// EndpointLookup is the narrow view returned by GetByID — enough to verify a
-// webhook signature and then process the event under the owning tenant.
-// Tenant/livemode come from the row itself, not the URL or payload, so a
-// forged Stripe-Signature cannot misroute an event.
+// EndpointLookup is what the webhook handler needs to check a signature and
+// then handle the event. The tenant and the mode come from the stored row,
+// never from the URL or the event, so an event cannot name another tenant.
 type EndpointLookup struct {
 	ID            string
 	TenantID      string
@@ -416,14 +407,12 @@ type EndpointLookup struct {
 	WebhookSecret string
 }
 
-// GetByID resolves an opaque webhook endpoint id (hc_spc_XXX, exposed in the
-// Stripe dashboard's endpoint URL) to the owning tenant and the decrypted
-// webhook signing secret. Returns errs.ErrNotFound when the row is gone
-// (tenant disconnected or rotated).
+// GetByID returns the connection behind a webhook endpoint's ID (hc_spc_…),
+// with its webhook secret decrypted. It returns errs.ErrNotFound when the
+// tenant has disconnected.
 //
-// Defense in depth: the id is not a secret — it's in the URL anyone can see
-// — but knowing it doesn't grant anything, because forging a webhook still
-// requires the per-endpoint whsec_ secret to produce a matching HMAC.
+// The ID is in the endpoint's URL and is no secret. Knowing it is not enough:
+// a webhook must be signed with the webhook secret.
 func (s *Store) GetByID(ctx context.Context, id string) (EndpointLookup, error) {
 	if id == "" {
 		return EndpointLookup{}, errs.Required("id")
@@ -449,9 +438,8 @@ func (s *Store) GetByID(ctx context.Context, id string) (EndpointLookup, error) 
 		return EndpointLookup{}, fmt.Errorf("load stripe credentials by id: %w", err)
 	}
 	if !webhookEnc.Valid {
-		// Row exists but no webhook secret registered yet — tenant connected
-		// API keys but never completed the webhook half. Treat as not found
-		// so the handler 404s rather than accepting unsigned events.
+		// The API keys are saved but no webhook secret is. Answer "not found",
+		// so no unsigned event is accepted.
 		return EndpointLookup{}, errs.ErrNotFound
 	}
 
@@ -463,9 +451,9 @@ func (s *Store) GetByID(ctx context.Context, id string) (EndpointLookup, error) 
 	return out, nil
 }
 
-// Delete removes the credentials for a single (tenant, mode). Returns
-// errs.ErrNotFound when no row exists. It runs as the caller in ctx, so a row
-// of another tenant or mode is not found.
+// Delete removes the tenant's connection for one mode, or returns
+// errs.ErrNotFound. It runs as the caller in ctx, so a row of another tenant
+// or mode is not found.
 func (s *Store) Delete(ctx context.Context, tenantID string, livemode bool) error {
 	tx, err := s.callerTx(ctx)
 	if err != nil {
@@ -525,11 +513,9 @@ func last4(s string) string {
 	return s[len(s)-4:]
 }
 
-// keyPrefix captures the leading portion of a Stripe API key to display
-// Stripe-dashboard-style ("sk_live_51ab••••••••wxyz"). 12 chars covers the
-// type prefix (sk_live_ / rk_test_ / etc., 8 chars) plus 4 account-identifying
-// chars — matches what tenants see in their Stripe dashboard, enough to tell
-// keys apart at a glance, too short to be useful to an attacker.
+// keyPrefix returns the first 12 characters of a key, to show it as the Stripe
+// dashboard does ("sk_live_51ab••••••••wxyz"). That is its type and 4 more
+// characters: enough to tell keys apart, and no help in guessing one.
 func keyPrefix(s string) string {
 	const n = 12
 	if len(s) > n {

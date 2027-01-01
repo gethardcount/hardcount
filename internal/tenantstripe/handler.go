@@ -14,16 +14,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// AuditLogger is the narrow audit surface tenantstripe uses.
+// AuditLogger writes audit rows. *audit.Logger implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
-// Handler serves the tenant-facing Stripe connection endpoints. Mount under
-// /v1/settings/stripe with auth middleware that populates the tenant ctx.
-// The mode in the body or path names the connection. The service refuses a
-// mode other than the caller's own: an API key's, or the mode a dashboard
-// session is in.
+// Handler serves the tenant's Stripe connection. Mount it at
+// /v1/settings/stripe, behind the middleware that puts the tenant on ctx. The
+// mode in the body or the path names the connection. The service refuses any
+// mode but the caller's own (checkMode).
 type Handler struct {
 	svc         *Service
 	auditLogger AuditLogger
@@ -33,9 +32,8 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetAuditLogger wires audit on Stripe connection management. Each
-// mutation (connect / delete / set-webhook) is a security-relevant
-// integration change — auditors look for these.
+// SetAuditLogger sets what records each connect, delete and new webhook
+// secret.
 func (h *Handler) SetAuditLogger(a AuditLogger) {
 	h.auditLogger = a
 }
@@ -66,9 +64,7 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "stripe_credentials")
 		return
 	}
-	// Never log the secret key value itself — just record that a
-	// connection was made for (tenant, mode). Auditor can correlate
-	// with the timestamp + actor.
+	// Record that a connection was made, never the secret key.
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionCreate, "stripe_credentials", creds.ID, "", map[string]any{
 		"action":   "connected",
 		"livemode": creds.Livemode,
@@ -95,7 +91,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, map[string]any{"data": creds})
 }
 
-// SetWebhookInput is the PATCH /v1/settings/stripe/{mode}/webhook body.
+// SetWebhookInput is the body of PATCH /v1/settings/stripe/{mode}/webhook.
 type SetWebhookInput struct {
 	WebhookSecret string `json:"webhook_secret"`
 }
@@ -128,8 +124,7 @@ func (h *Handler) setWebhook(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "stripe_credentials")
 		return
 	}
-	// Webhook-secret rotation is an integration-security event;
-	// record the rotation without the secret value.
+	// Record that the secret changed, never the secret.
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "stripe_credentials", creds.ID, "", map[string]any{
 		"action":   "webhook_secret_set",
 		"livemode": livemode,

@@ -5,19 +5,14 @@ import (
 	"time"
 )
 
-// DisputeStatus is Stripe's Dispute.status, stored as Stripe sends it
+// DisputeStatus is Stripe's status of a dispute, as Stripe sends it
 // (https://docs.stripe.com/api/disputes/object#dispute_object-status). The
-// warning_* values are an inquiry: the card network asks about the payment
-// before any chargeback. The other values are a chargeback. Stripe sends the
-// appeal_* values only when appeals are turned on: under_review moves to
-// appeal_needs_response when the bank rejects the response and the dispute
-// can be appealed, then to appeal_under_review once the appeal is sent, and
-// the dispute closes won or lost. Closing it at appeal_needs_response makes it
-// lost.
+// warning_* ones are an inquiry, in which no money has moved yet, and the
+// others a chargeback. The appeal_* ones come only when appeals are turned on
+// at Stripe, between under_review and won or lost.
 //
-// The column's CHECK lists the same ten values (migration 00246). The
-// webhook handler refuses, loudly, a status that Stripe adds later, until both
-// lists are extended together.
+// The column's CHECK lists the same ten. The webhook refuses one that Stripe
+// adds later, until it is added to both.
 type DisputeStatus string
 
 const (
@@ -59,12 +54,10 @@ func (s DisputeStatus) Inquiry() bool {
 
 const disputeStageClosed = 7
 
-// stage orders statuses along the dispute's life, so two snapshots stamped in
-// the same second apply in the order they happened: an inquiry before the
-// chargeback it became, a review before its appeal, an open dispute before its
-// close. Statuses at the same stage do not order each other. 0 means not a
-// status Hardcount knows. A close outranks an appeal, so a closed dispute
-// never reads as open.
+// stage puts the statuses in the order a dispute goes through them, so two
+// events of the same second apply in the right order. It is 0 for a status
+// Hardcount does not know. Closed comes last, so a closed dispute never looks
+// open again.
 func (s DisputeStatus) stage() int {
 	switch s {
 	case DisputeWarningNeedsResponse:
@@ -86,16 +79,15 @@ func (s DisputeStatus) stage() int {
 	}
 }
 
-// InvoiceDispute is a card dispute (chargeback) Stripe reported against one
-// of the invoice's payments (#979). Hardcount never changes the invoice's
-// payment status because of it. The operator answers the dispute in Stripe.
-// A loss on a top-up's own payment is recorded as a credit note that
-// revokes the credit (LossTakesCredit); what any other loss means for the
-// invoice is the operator's to decide.
+// InvoiceDispute is a dispute that a customer opened with their bank about one
+// of the invoice's payments. The operator answers it in Stripe. It never
+// changes the invoice's payment status. Losing one about a top-up takes the
+// credit back, by a credit note (LossTakesCredit). What any other loss means
+// is for the operator to decide.
 //
-// There is one row per Stripe dispute. Each charge.dispute.* event carries
-// the whole dispute as it stood when the event was created. The row keeps the
-// newest one (see SupersededBy), so events can arrive in any order.
+// There is one row for each dispute. Each event has the whole dispute as it
+// was then, and the row keeps the newest (SupersededBy), so events can come in
+// any order.
 type InvoiceDispute struct {
 	ID                    string        `json:"id"`
 	InvoiceID             string        `json:"invoice_id"`
@@ -139,19 +131,16 @@ func (d InvoiceDispute) OnTopupPayment(inv Invoice) bool {
 		inv.StripePaymentIntentID != "" && d.StripePaymentIntentID == inv.StripePaymentIntentID
 }
 
-// LossTakesCredit reports whether losing d is recorded as a credit note that
-// revokes inv's credit: d is on the top-up's own payment, in its
-// currency. A dispute in another currency writes no note: its amount cannot
-// be set against what the top-up was paid.
+// LossTakesCredit reports whether losing d takes back inv's credit, by a
+// credit note: d is about the top-up's own payment, in its currency. In
+// another currency the amount cannot be compared with what was paid.
 func (d InvoiceDispute) LossTakesCredit(inv Invoice) bool {
 	return d.OnTopupPayment(inv) && strings.EqualFold(d.Currency, inv.Currency)
 }
 
-// LossWaitsForPayment reports whether d is on a payment Hardcount made for
-// inv, a top-up whose payment is not recorded yet: once it is, losing d
-// revokes the top-up's credit (LossTakesCredit). d was matched to inv by its
-// payment. A dispute in another currency never revokes credit, so it waits
-// for nothing.
+// LossWaitsForPayment reports whether d is about the payment of a top-up that
+// is not recorded yet. Once it is, losing d takes the credit back
+// (LossTakesCredit). d must have been found by inv's payment.
 func (d InvoiceDispute) LossWaitsForPayment(inv Invoice) bool {
 	return inv.UnpaidTopup() && strings.EqualFold(d.Currency, inv.Currency)
 }
@@ -174,12 +163,10 @@ type DisputeSnapshot struct {
 	OpenedAt time.Time
 }
 
-// SupersededBy reports whether snapshot s is newer than what the row holds,
-// so it should replace it. Stripe does not deliver events in order, so the
-// event's creation time decides, not the arrival order. Its precision is one
-// second. Within one second, the later stage of the dispute's life wins. The
-// event the row already holds is never newer than itself, which makes a
-// redelivery a no-op.
+// SupersededBy reports whether s is newer than what the row has, and should
+// replace it. Events come in any order, so their creation time decides, and
+// within one second the later stage of the dispute. An event the row has
+// already is not newer, so the same one sent twice changes nothing.
 func (d InvoiceDispute) SupersededBy(s DisputeSnapshot) bool {
 	if s.StripeEventID != "" && s.StripeEventID == d.LastStripeEventID {
 		return false

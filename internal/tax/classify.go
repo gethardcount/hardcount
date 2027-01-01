@@ -10,57 +10,43 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// ErrorCode is the typed classification of a tax-provider failure.
-// Mirrors the Chargebee taxonomy our 2026-04-30 research surfaced as
-// the cleanest precedent across reference platforms (Stripe Tax,
-// Avalara, Lago, Recurly). The API answers it as the error code
-// tax_ plus this value (billing's taxRefusal).
+// ErrorCode is the kind of a tax provider's failure. The API answers it as the
+// error code "tax_" plus this value (billing's taxRefusal).
 type ErrorCode string
 
 const (
-	// ErrCodeCustomerDataInvalid: the customer's billing profile is
-	// missing or malformed in a way the provider needs (no postal_code
-	// for US, invalid tax_id, ambiguous country). Operator remediation
-	// is "fix the billing profile, then finalize again."
+	// ErrCodeCustomerDataInvalid: the customer's billing profile lacks
+	// something the provider needs, or has it wrong, such as no postal code in
+	// the US. The operator fixes the profile and finalizes again.
 	ErrCodeCustomerDataInvalid ErrorCode = "customer_data_invalid"
 
-	// ErrCodeJurisdictionUnsupported: the provider can't compute tax
-	// for the customer's jurisdiction (often: tenant hasn't registered
-	// in that region yet, or provider doesn't cover it). Operator
-	// remediation is "register with the provider, or override tax
-	// manually."
+	// ErrCodeJurisdictionUnsupported: the provider cannot work out tax where
+	// the customer is, often because the seller is not registered there. The
+	// operator registers with the provider, or uses a manual rate.
 	ErrCodeJurisdictionUnsupported ErrorCode = "jurisdiction_unsupported"
 
-	// ErrCodeProviderOutage: a timeout, a refused connection, or an HTTP 5xx
-	// answer. Operator remediation is "finalize again once the provider is back."
+	// ErrCodeProviderOutage: a timeout, a refused connection or an HTTP 5xx.
+	// The operator finalizes again later.
 	ErrCodeProviderOutage ErrorCode = "provider_outage"
 
-	// ErrCodeProviderAuth: invalid / revoked / mis-scoped Stripe key
-	// (or equivalent). Operator remediation is "rotate the key in
-	// Settings."
+	// ErrCodeProviderAuth: the Stripe key is wrong, revoked or lacks the
+	// permission. The operator replaces it in Settings.
 	ErrCodeProviderAuth ErrorCode = "provider_auth"
 
-	// ErrCodeProviderNotConfigured: the tax provider is selected in
-	// settings (e.g. tax_provider='stripe_tax') but no credentials
-	// exist for the active mode. Distinct from ErrCodeProviderAuth —
-	// here there's nothing to rotate, the connection has never been
-	// made. Operator remediation is "connect Stripe for this mode (test
-	// or live), or choose another tax provider", which is one setting for
-	// both modes. Common surface point
-	// for tenants who turned on Stripe Tax in test mode without
-	// connecting their Stripe test keys first.
+	// ErrCodeProviderNotConfigured: Stripe Tax is chosen, and Stripe was never
+	// connected for this mode. So there is no key to replace, unlike
+	// ErrCodeProviderAuth. The operator connects Stripe for the mode, or
+	// chooses another tax provider, which is one setting for both modes.
 	ErrCodeProviderNotConfigured ErrorCode = "provider_not_configured"
 
-	// ErrCodeUnknown: classification couldn't infer the cause. The
-	// provider's own message, in the answer, is the source of truth. Better
-	// to be honest about uncertainty than guess wrong and route the
-	// operator to the wrong remediation.
+	// ErrCodeUnknown: none of the above fits. The answer has the provider's
+	// own message. A guess could send the operator to fix the wrong thing.
 	ErrCodeUnknown ErrorCode = "unknown"
 )
 
-// FailureText is a failed provider call in words, for the operator: Stripe's
-// own message when Stripe answered, otherwise the error's text without the
-// provider's name in front. It is at most 500 bytes.
+// FailureText returns why a provider's call failed, for the operator: Stripe's
+// own message when it answered, else the error's text without the provider's
+// name. At most 500 bytes.
 func FailureText(err error) string {
 	var se *stripe.Error
 	if errors.As(err, &se) && se.Msg != "" {
@@ -69,18 +55,13 @@ func FailureText(err error) string {
 	return errs.Clip(stripProviderPrefix(err.Error()), 500)
 }
 
-// Classify maps a provider error (as returned by Provider.Calculate)
-// to a typed ErrorCode. Order of checks matters: the first match
-// wins, so more-specific patterns sit above more-general ones.
+// Classify returns the kind of an error of Provider.Calculate. It looks for
+// words in the error's text, because providers return a plain error. A Stripe
+// error's text has its message, HTTP status, code and parameter
+// (payment.safeStripeError).
 //
-// The classifier is heuristic — it inspects the error message text
-// rather than asking the provider to declare its category — because
-// Provider.Calculate's contract is `error`, not a typed value. A Stripe
-// error's text has the message, HTTP status, code and parameter
-// (payment.safeStripeError), and the patterns match on that text.
-//
-// Unmatched errors classify to ErrCodeUnknown; that's the safe
-// default — the operator sees the provider's own message.
+// The first match wins, so the order of the checks matters. With no match it
+// returns ErrCodeUnknown.
 func Classify(err error) ErrorCode {
 	if err == nil {
 		return ""
@@ -88,35 +69,26 @@ func Classify(err error) ErrorCode {
 	msg := err.Error()
 	low := strings.ToLower(msg)
 
-	// Not configured: provider was never connected for the active
-	// mode. Hardcount's own wrapper (tax/stripe.go) produces "no Stripe
-	// credentials connected for livemode=…" on Calculate and "no client
-	// for context (livemode=…)" on reverse. This match must run BEFORE
-	// provider_auth because "credentials" can co-occur with "key" /
-	// "credential" phrasings in adjacent provider error variants.
+	// Stripe was never connected for this mode. The text is Hardcount's own
+	// (stripe.go). Keep this before the key check, because its text has
+	// "credentials" in it too.
 	if reNotConfigured.MatchString(low) {
 		return ErrCodeProviderNotConfigured
 	}
-	// Auth: most provider-specific. Stripe wraps as "invalid api key
-	// provided" / "expired API key"; we match on common substrings.
+	// The key was refused.
 	if reAuth.MatchString(low) {
 		return ErrCodeProviderAuth
 	}
-	// Customer data: postal_code, address, country, tax_id mentioned
-	// in the message. Stripe Tax's most common 422 (postal_code
-	// missing) hits this. Order: above provider-outage so that a
-	// customer-data 5xx (rare but possible) is still classified
-	// correctly.
+	// The customer's details. Keep this before the outage check, so a 5xx
+	// about a customer's details counts as this.
 	if reCustomerData.MatchString(low) {
 		return ErrCodeCustomerDataInvalid
 	}
-	// Jurisdiction: registration / nexus / not supported in
-	// region phrasing.
+	// The seller is not registered there, or the provider does not cover it.
 	if reJurisdiction.MatchString(low) {
 		return ErrCodeJurisdictionUnsupported
 	}
-	// Outage: a timeout, a cancelled call, a refused connection, an HTTP
-	// 5xx answer.
+	// A timeout, a canceled call, a refused connection or an HTTP 5xx.
 	if reOutage.MatchString(low) {
 		return ErrCodeProviderOutage
 	}
@@ -136,21 +108,19 @@ var (
 	reJurisdiction = regexp.MustCompile(
 		`jurisdiction|registration|not registered|nexus|not supported|unsupported|tax_registration`,
 	)
-	// The status is matched as "HTTP 503", not as bare digits: the text also
-	// has Stripe's request ID, which can hold them.
+	// Match the status as "HTTP 503", not as bare digits: Stripe's request ID
+	// is in the text and can hold them.
 	reOutage = regexp.MustCompile(
 		`timeout|timed out|connection refused|temporarily unavailable|service unavailable|http 5\d\d|gateway|context (canceled|deadline)`,
 	)
 )
 
-// stripProviderPrefix strips a leading "<name>:" or "<name> tax:" or
-// "<snake_name>:" prefix from a provider error string. Examples:
+// stripProviderPrefix removes the provider's name from the front of an error's
+// text:
 //
 //	"stripe tax: no country" → "no country"
 //	"stripe_tax: no country" → "no country"
 //	"manual: rate not set"   → "rate not set"
-//
-// Idempotent: a string with no provider prefix is returned unchanged.
 func stripProviderPrefix(s string) string {
 	for _, prefix := range []string{
 		"stripe_tax:", "stripe tax:", "manual:", "none:",
