@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gethardcount/hardcount/internal/api/middleware"
 	"github.com/gethardcount/hardcount/internal/auth"
@@ -71,7 +72,9 @@ func TestGrantAndAdjust_UnknownFieldRefused(t *testing.T) {
 
 	base := `"customer_id":"` + cust.ID + `","currency":"USD","amount_cents":5000,"description":"promo"`
 
-	rr := post("/grant", `{`+base+`,"expiry":"2027-01-01T00:00:00Z"}`, "idem-grant-1")
+	expiry := time.Now().UTC().AddDate(1, 0, 0).Format(time.RFC3339) // a grant must expire in the future
+
+	rr := post("/grant", `{`+base+`,"expiry":"`+expiry+`"}`, "idem-grant-1")
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("grant with expiry: status %d, want 422; body %s", rr.Code, rr.Body.String())
 	}
@@ -90,7 +93,7 @@ func TestGrantAndAdjust_UnknownFieldRefused(t *testing.T) {
 	}
 
 	// Control: the corrected grant under the same key is created, with its expiry.
-	rr = post("/grant", `{`+base+`,"expires_at":"2027-01-01T00:00:00Z"}`, "idem-grant-1")
+	rr = post("/grant", `{`+base+`,"expires_at":"`+expiry+`"}`, "idem-grant-1")
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("corrected grant: status %d, want 201; body %s", rr.Code, rr.Body.String())
 	}
