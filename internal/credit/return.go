@@ -13,16 +13,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// A credit return hands back credit an invoice drew from the customer's
-// balance (ADR-132). Only a void writes one (ReverseForInvoiceTx). The credit
-// goes back to the blocks the invoice drew it from, so it keeps their expiry
-// and kind. The whole amount is one grant row with the voided invoice as its
-// source. Its consumed_cents is the whole amount too, so the row adds it to
-// the balance and no drainable capacity of its own.
+// A credit return gives back the credit an invoice used (ADR-132). Only a void
+// makes one (ReverseForInvoiceTx). The credit goes back to the blocks it was
+// drawn from, so it keeps their expiry and kind. The return is one grant row
+// for the whole amount, with the voided invoice as its source. Its
+// consumed_cents is the whole amount too: it raises the balance, and has
+// nothing of its own left to spend.
 //
-// Releases before v0.13.0 also wrote returns when a credit note was issued
-// on the invoice.
-// Those rows stay, and a void counts them: what they returned
+// Releases before v0.13.0 also made returns when a credit note was issued on
+// the invoice. Those rows stay, and a void counts them: what they returned
 // (InvoiceCreditsTx) and the blocks they restored (invoiceRestoredTx).
 
 // ReturnEntry is one hand-back of an invoice's drawn credit.
@@ -50,11 +49,12 @@ type usageDraw struct {
 
 // restorePlan is how much of a return goes back to which block.
 type restorePlan struct {
-	// Legs is one entry per block, in restore order, with what goes back
-	// to it.
+	// Legs is each block and the cents that go back to it, in the order they
+	// are restored.
 	Legs []drainedBlock
-	// OutstandingCents is what the invoice drew and no earlier return has
-	// restored yet. Legs add up to the amount, or to this when it is less.
+	// OutstandingCents is what the invoice used and no earlier return has
+	// given back. Legs add up to the amount asked for, or to this when it is
+	// less.
 	OutstandingCents int64
 }
 
@@ -168,18 +168,20 @@ func classifyRestore(b blockState, at time.Time) restoreAction {
 	return restoreLive
 }
 
-// ReturnCreditTx writes one credit return on the caller's tx (ADR-132).
+// ReturnCreditTx takes the customer's credit lock before it reads anything, so
+// the blocks stay as read until tx ends. The caller, the void, already holds
+// the invoice row: that order is the same everywhere.
 //
-// Locks, in the house order: the caller, the void, already holds the invoice
-// row; this takes the customer's credit lock before it reads anything. Every
-// writer of a block's consumed_cents takes that lock first, so the blocks
-// stay as read here until the return commits.
+// It writes, in this order:
 //
-// Order of writes: for a grant past expiry with a remainder the sweep has not
-// written off yet, that remainder's expiry entry (the sweep's own write,
-// stamped at expires_at); the restores; the return row; then the at-once
-// expiry entries (stamped at the return's instant).
-// The balance crossings (ADR-078) are emitted once, for the net change.
+//   - for each block, the expiry of what is left on it, when its grant has
+//     expired and the sweep has not written it off yet; then the credit put
+//     back on it;
+//   - the return row;
+//   - the expiry of what was put back on an expired grant, dated at the
+//     return.
+//
+// The balance events are queued once, for the net change.
 func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID string, in ReturnEntry) (domain.CreditLedgerEntry, domain.CreditReturn, error) {
 	currency := strings.ToUpper(strings.TrimSpace(in.Currency))
 	switch {

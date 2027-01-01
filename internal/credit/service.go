@@ -1,3 +1,6 @@
+// Package credit keeps each customer's credit as a ledger of grants, usage,
+// expiries and adjustments. A positive entry is a block of credit: usage
+// invoices draw on it, and its consumed_cents says how much is gone.
 package credit
 
 import (
@@ -16,9 +19,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// AuditTxLogger is the narrow in-tx audit seam (ADR-090). The service builds
-// the emission content at the state-transition site; the store threads the
-// closure onto its transaction so ledger write and audit row share fate.
+// AuditTxLogger writes an audit row in the caller's tx, so a credit change and
+// its audit row are saved together or not at all (ADR-090).
 type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
@@ -29,11 +31,10 @@ type CustomerReader interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
-// LiveBalanceReader computes a customer's live credit figure: the settled
-// balance less what invoices still have to draw and the usage not yet billed.
-// Implemented by *billing.Engine, which
-// owns the computation because it must price usage the way the period close
-// does; wired in wire.go. Defined here so credit does not import billing.
+// LiveBalanceReader computes a customer's live balance: the balance, less what
+// invoices still have to draw and the usage not yet billed. *billing.Engine
+// implements it, because it must price usage the way the period close does. It
+// is declared here so credit does not import billing.
 type LiveBalanceReader interface {
 	LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error)
 }
@@ -52,35 +53,27 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// SetAuditLogger wires in-tx audit emission for operator-facing credit
-// mutations (grant / adjust). Moved here from the handler (ADR-090): the
-// handler's post-hoc Log ran on its own tx AFTER the ledger commit, so a
-// crash or disconnect between the two left a committed money mutation with
-// no audit row — and a failed ledger write could never phantom-log, but a
-// logged-then-failed pattern elsewhere could. In-tx emission makes both
-// classes unrepresentable.
+// SetAuditLogger sets what writes the audit row of a grant or an adjustment.
+// Without one, none is written.
 func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // SetCustomerReader wires the customer read that Grant and Adjust run before
 // writing. When unwired (narrow unit tests) the read is skipped.
 func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
-// grantCapMessage refuses a credit inflow above
-// domain.MaxCreditGrantCents. The field counts cents, so the
-// message names the cap in cents and in the currency's main unit; it said
-// "cannot exceed 1,000,000", which read as a hundredth of the cap.
+// grantCapMessage refuses more credit than domain.MaxCreditGrantCents at once.
+// The field is in cents, so the message gives the limit in cents and in the
+// currency's main unit.
 const grantCapMessage = "cannot exceed 100000000 (1,000,000.00 in that currency)"
 
-// requireCustomer confirms the customer exists in the caller's tenant and
-// mode. The ledger's foreign key to customers is on the id alone and
-// foreign-key checks do not apply row-level security, so without this read
-// the insert accepts any existing customer id, including another tenant's or
-// the other mode's. Called from Grant, Adjust and the balance, ledger and
-// grants reads, which the operator routes and the public cost dashboard use:
-// engine callers pass a customer id they read from a row in scope. On the
-// reads it is what turns
-// an unknown id into 404 instead of 200 with zeros, since row-level security
-// hides every ledger row of a customer the caller cannot see.
+// requireCustomer returns a not-found error unless the customer exists in the
+// caller's tenant and mode. Call it for a customer id that came from outside:
+//
+//   - a write would otherwise accept another tenant's customer. The ledger's
+//     foreign key checks the id alone, and foreign keys ignore row-level
+//     security;
+//   - a read would otherwise answer 200 with zeros, because row-level security
+//     hides that customer's entries.
 func (s *Service) requireCustomer(ctx context.Context, tenantID, customerID string) error {
 	if s.customers == nil {
 		return nil
@@ -102,11 +95,9 @@ type GrantInput struct {
 	Description string     `json:"description"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 
-	// GrantKind classifies the grant's cost basis (ADR-078). Operator/API
-	// callers may set 'promotional' (free marketing credits — drained
-	// before all paid-class blocks); 'commit' is RESERVED for a top-up's
-	// payment (GrantCommitForInvoiceTx) and rejected here.
-	// Empty = unclassified, drains in the paid class.
+	// GrantKind is empty, or 'promotional' for free credit, which is spent
+	// before any other (ADR-078). 'commit' is refused here: only a top-up's
+	// payment makes such a grant (GrantCommitForInvoiceTx).
 	GrantKind domain.GrantKind `json:"grant_kind,omitempty"`
 }
 
@@ -153,10 +144,8 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
 			"must be in the future — a grant that expires at or before now is dead on arrival")
 	}
-	// Operators may mark a grant promotional; 'commit' is reserved for a
-	// top-up's payment (ADR-078) — a hand-minted commit would claim
-	// paid-class drain order and commit reporting without a funding invoice
-	// behind it.
+	// A commit made by hand would be reported as credit the customer paid for,
+	// with no invoice behind it.
 	switch input.GrantKind {
 	case "", domain.GrantKindPromotional:
 	default:
@@ -175,9 +164,9 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	}, s.grantEmission(ctx))
 }
 
-// grantEmission builds the in-tx audit emission for an operator/API grant.
-// Wire strings (action "grant", resource "credit") and metadata keys are
-// FROZEN — the dashboard's filter vocabulary and badges key on them.
+// grantEmission returns the function that writes a grant's audit row. Keep the
+// action, the resource type and the metadata keys: the dashboard's filters and
+// badges look for them.
 func (s *Service) grantEmission(ctx context.Context) func(tx *sql.Tx, out domain.CreditLedgerEntry) error {
 	if s.auditLogger == nil {
 		return nil
@@ -193,9 +182,9 @@ func (s *Service) grantEmission(ctx context.Context) func(tx *sql.Tx, out domain
 	}
 }
 
-// grantAuditMetadata is the audit metadata of a grant or adjustment row. The
-// keys are FROZEN (the dashboard's audit log reads them); currency lets the
-// log show the amount in the row's own currency (ADR-129).
+// grantAuditMetadata is the audit metadata of a grant or an adjustment. Keep
+// the keys: the dashboard's audit log reads them, and shows the amount in
+// currency.
 func grantAuditMetadata(out domain.CreditLedgerEntry) map[string]any {
 	return map[string]any{
 		"customer_id":  out.CustomerID,
@@ -231,19 +220,14 @@ func (s *Service) GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenan
 	})
 }
 
-// LockCustomerCreditTx takes the customer's credit lock on the caller's tx,
-// the lock every ledger write takes before it reads the ledger. A top-up's
-// settle takes it before the tenant's number row, the order every other
-// writer of both keeps. Re-entrant within tx.
+// LockCustomerCreditTx takes the customer's credit lock on the caller's tx
+// (Store.LockCustomerCreditTx). A top-up's payment takes it before it takes
+// the tenant's next invoice number, the order every writer of both keeps.
 func (s *Service) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
 	return s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID)
 }
 
-// RevokeForTopupNoteTx revokes revocation.CreditCents from the commit
-// grant the top-up funded on the caller's credit-note tx (ADR-080). Loud on
-// a missing grant; bumps the telescoping anchor K. The ledger entry names the
-// credit note by its number, and a lost dispute's note as removing
-// the credit (revocation.LostDispute).
+// RevokeForTopupNoteTx is Store.RevokeForTopupNoteTx.
 func (s *Service) RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, revocation domain.TopupRevocation) error {
 	return s.store.RevokeForTopupNoteTx(ctx, tx, tenantID, revocation)
 }
@@ -285,25 +269,16 @@ func topupGrant(st commitGrantState) domain.TopupGrant {
 	return g
 }
 
-// ApplyToInvoice deducts credits from a customer's balance AND reduces the
-// invoice's amount_due_cents in a single atomic transaction. Either both
-// happen or neither does — there is no window where the ledger is debited
-// but the invoice still shows the pre-credit amount due (which would take
-// the same amount twice: once from the ledger, once more when the invoice is
-// paid).
-//
-// Returns the amount deducted. If the balance is 0, the invoice amount is 0
-// or the invoice is not finalized, it returns 0 without any writes. Credit pays only a usage invoice: any other
-// is refused.
+// ApplyToInvoice pays a usage invoice from the customer's credit, as of
+// clock.Now(ctx), and returns the cents used (Store.ApplyToInvoiceAtomic).
 func (s *Service) ApplyToInvoice(ctx context.Context, tenantID, customerID, invoiceID string, invoiceAmountCents int64, invoiceNumber ...string) (int64, error) {
 	return s.ApplyToInvoiceAt(ctx, tenantID, customerID, invoiceID, invoiceAmountCents, time.Time{}, invoiceNumber...)
 }
 
-// ApplyToInvoiceAt is ApplyToInvoice with a time: `at` stamps the invoice's
-// updated_at, and is the instant an invoice that tests grant expiry when it
-// is collected tests it at. Zero means clock.Now(ctx) at the postgres layer.
-// The ledger's usage entry is dated when it is written, and names the
-// invoice and the period it pays for.
+// ApplyToInvoiceAt is ApplyToInvoice as of `at`, which becomes the invoice's
+// updated_at; zero means clock.Now(ctx). A grant that expired before `at` does
+// not pay, except on the invoice of a period close or a cancel, which compares
+// with its issued_at instead.
 func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, invoiceID string, invoiceAmountCents int64, at time.Time, invoiceNumber ...string) (int64, error) {
 	desc := fmt.Sprintf("Applied to invoice %s", invoiceID)
 	if len(invoiceNumber) > 0 && invoiceNumber[0] != "" {
@@ -312,31 +287,17 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 	return s.store.ApplyToInvoiceAtomic(ctx, tenantID, customerID, invoiceID, desc, invoiceAmountCents, at)
 }
 
-// ReverseForInvoiceTx hands back the credits applied to a voided invoice, as a
-// credit return (ADR-132): each share goes back to the block it was drawn
-// from, with that block's expiry and kind, and a share whose grant is already
-// past its expiry expires at once. This is what Stripe does on a void ("the
-// applied balance is reinstated to the credit grant"). The
-// reversal is appended on the caller's *sql.Tx so it commits (or rolls
-// back) atomically with the invoice status flip that drives the void. invoice.Service.Void
-// threads its coordinator tx through here — a reversal failure rolls the void
-// back, so the invoice never lands voided with the customer's applied credits
-// still consumed. The credits are added up on that tx too, after the
-// customer's credit lock, in one SQL sum over every usage row of the invoice
-// (no page). The void holds the invoice row lock, and a credit application
-// takes that lock first, so no application can land between the sum and the
-// grant.
+// ReverseForInvoiceTx gives back the credit a voided invoice used, on the
+// void's tx, so an invoice is never voided with its credit still spent
+// (ADR-132). Each part goes back to the block it was drawn from
+// (ReturnCreditTx).
 //
-// The 0106 dedup index allows one reversal per invoice. The void refuses an
-// invoice that is already voided, on the locked row, so a second reversal is
-// not expected. If one comes, the return refuses it before it restores
-// anything (and the index would refuse the INSERT, aborting the caller's tx),
-// so the error (code credit_reversal_source_taken) is returned, not
-// swallowed: the caller must fail, not carry on.
+// The caller holds the invoice's row lock. Paying an invoice from credit takes
+// that lock first, so no credit is drawn between the sum here and the return.
 //
-// The return is dated at clock.Now(ctx), the instant bound on its caller's
-// ctx, or just after the customer's latest entry when that is later; that
-// date decides which source grants are past their expiry.
+// An invoice's credit is given back once. A second call changes nothing and
+// returns an error with the code credit_reversal_source_taken; the caller must
+// fail too.
 func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber string) (domain.CreditReturn, error) {
 	// Take the customer's credit lock before the sum below, which decides the
 	// amount returned: a ledger writer reads what it uses after the lock
@@ -369,12 +330,11 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return domain.CreditReturn{}, nil // No credits were applied to this invoice
 	}
 
-	// A credit note issued against this invoice while it was unpaid, before
-	// credit notes stopped doing so, may already have returned some of those
-	// credits to the balance (ADR-061 amendment 2026-10-12). Hand back only
-	// what is still applied. Every credit-note grant on a voidable invoice is
-	// such a return: the other kind was written for a PAID invoice, which
-	// cannot be voided.
+	// Give back only what is still used. Credit notes of releases before
+	// v0.13.0 may have given some of it back already, when the invoice was
+	// unpaid. Every credit-note grant on an invoice that can be voided is of
+	// that kind: the other kind was for a paid invoice, which cannot be
+	// voided.
 	totalUsed := used.UsedCents - used.ReturnedCents
 	if totalUsed <= 0 {
 		return domain.CreditReturn{}, nil // Credit notes already returned everything that was applied
@@ -399,11 +359,10 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 	return res, nil
 }
 
-// ExpireCredits finds unexpired grant entries past their expiry date and creates
-// negative (expiry) entries to zero them out. A grant that an owed period close
-// or period invoice still draws on is skipped until that draw is done
-// (ADR-071 §2). Returns the count of expired grants and any errors encountered
-// during processing.
+// ExpireCredits writes off what is left of the grants past their expiry,
+// except a grant an invoice may still draw on (ListExpiredGrants). It returns
+// how many it expired and the errors. An error on one grant does not stop the
+// others.
 func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 	grants, err := s.store.ListExpiredGrants(ctx)
 	if err != nil {
@@ -422,21 +381,9 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 // the customer's credit lock. The sweep goes on with the next grant.
 const rowBudget = 5 * time.Minute
 
-// processExpiry retires each listed grant, each within limit.
-//
-// The candidate list is DISCOVERY only. All money decisions happen
-// inside store.ExpireGrantAtomic: it recomputes the remaining
-// (un-drained) portion under the customer's credit lock, which the
-// apply/adjust paths take too — the list's snapshot here is stale by
-// construction (a backdated ApplyToInvoiceAt can drain a candidate
-// between the list read and the retirement) — flips consumed_cents to
-// amount_cents, and appends the -remaining expiry entry, all in one tx. A grant
-// that turns out fully consumed under the lock is a silent no-op
-// (retired == 0), so replayed or overlapping sweeps converge on
-// exactly one expiry entry per grant. Expiry entries are stamped at
-// the grant's own expires_at inside the store (per-fact chronology
-// on the Credits tab), and retirement wins over any later backdated
-// apply — a retired grant is never re-drained (ADR-071).
+// processExpiry expires each listed grant, each within limit. The list only
+// names candidates: ExpireGrantAtomic reads what is left under the credit
+// lock, and a grant with nothing left is not counted.
 func (s *Service) processExpiry(ctx context.Context, grants []domain.CreditLedgerEntry, limit time.Duration) (int, []error) {
 	var expired int
 	var expiryErrs []error
@@ -455,21 +402,20 @@ func (s *Service) processExpiry(ctx context.Context, grants []domain.CreditLedge
 	return expired, expiryErrs
 }
 
-// GrantsResponse is the burndown payload: per-grant rows plus the
-// kind-subtotal rollup (the headline Credit Balance mixes free promo with
-// money-backed commit liability — finance needs them split; the 2026-07-05
-// reassessment made the split an explicit acceptance criterion). The rollup
-// is per currency (ADR-129).
+// GrantsResponse is a customer's credit blocks, and what is left of them in
+// each currency. What is left is split by kind, because one total would mix
+// free credit with credit the customer paid for.
 type GrantsResponse struct {
 	Grants              []GrantSummary      `json:"grants"`
 	RemainingByCurrency []CurrencyRemaining `json:"remaining_by_currency"`
 }
 
-// CurrencyRemaining is what is left of the customer's credit in one currency,
-// split by cost-basis class (ADR-078): commit = money-backed (funded by a paid
-// commit invoice), promotional = free marketing credits, other =
-// legacy/unclassified grants + positive adjustments + reversals (paid drain
-// class).
+// CurrencyRemaining is what is left of the customer's credit in one currency:
+//
+//   - commit: paid for by a top-up;
+//   - promotional: free;
+//   - other: every other block, such as a grant with no kind or an added
+//     adjustment. It is spent after promotional credit, like a commit.
 type CurrencyRemaining struct {
 	Currency                  string `json:"currency"`
 	CommitRemainingCents      int64  `json:"commit_remaining_cents"`
@@ -477,8 +423,8 @@ type CurrencyRemaining struct {
 	OtherRemainingCents       int64  `json:"other_remaining_cents"`
 }
 
-// ListGrants returns the customer's credit blocks with drawdown state +
-// kind subtotals. includeExhausted adds fully-drawn blocks (history view).
+// ListGrants returns the customer's credit blocks and what is left in each
+// currency. includeExhausted adds the blocks with nothing left.
 func (s *Service) ListGrants(ctx context.Context, tenantID, customerID string, includeExhausted bool) (GrantsResponse, error) {
 	if customerID == "" {
 		return GrantsResponse{}, errs.Required("customer_id")
@@ -545,12 +491,8 @@ func (s *Service) SpendableCredit(ctx context.Context, tenantID, customerID stri
 // SetLiveBalanceReader wires the live figure behind LiveBalance.
 func (s *Service) SetLiveBalanceReader(r LiveBalanceReader) { s.live = r }
 
-// LiveBalance is the customer's credit position right now: settled balance,
-// usage not yet billed, and the estimate of what is left (issue #1019).
-//
-// The customer read comes first. Every row behind the figure is hidden by
-// row-level security for a customer of another tenant or the other mode, so
-// without it such an id would answer 200 with zeros instead of 404.
+// LiveBalance is the customer's credit right now: the balance, the usage not
+// yet billed, and the estimate of what is left.
 func (s *Service) LiveBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
 	if err := s.requireCustomer(ctx, tenantID, customerID); err != nil {
 		return domain.CreditLiveBalance{}, err
@@ -595,10 +537,8 @@ func (s *Service) Adjust(ctx context.Context, tenantID string, input AdjustInput
 	if input.AmountCents == 0 {
 		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", "cannot be zero")
 	}
-	// Positive adjustments are grant-shaped credit inflows (drainable
-	// blocks), so they carry Grant's $1M fat-finger cap. Negative
-	// adjustments are naturally bounded by the balance check in
-	// AdjustAtomicAudited — no cap needed there.
+	// Added credit has the same limit as a grant, against a mistyped amount. A
+	// deduction needs none: the balance limits it.
 	if input.AmountCents > domain.MaxCreditGrantCents {
 		return domain.CreditLedgerEntry{}, errs.Invalid("amount_cents", grantCapMessage)
 	}
@@ -609,9 +549,8 @@ func (s *Service) Adjust(ctx context.Context, tenantID string, input AdjustInput
 
 	var emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error
 	if s.auditLogger != nil {
-		// Frozen wire strings: positive adjustments audit as
-		// "credit.adjustment", deductions as "credit.deduction" — the split
-		// the dashboard's severity styling keys on.
+		// Keep both names: the dashboard shows added credit and deductions
+		// differently by them.
 		action := "credit.adjustment"
 		if input.AmountCents < 0 {
 			action = "credit.deduction"

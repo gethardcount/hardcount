@@ -128,10 +128,9 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, map[string]any{"data": balances})
 }
 
-// getLiveBalance answers "how much credit does this customer have left right
-// now": billing.Engine.LiveCreditBalance, the gate's figure with its parts. It runs
-// a usage aggregation per meter, so integrations poll it on an interval and
-// cache the answer (docs/stop-usage-when-credit-runs-out.md).
+// getLiveBalance returns the customer's live balance and its parts. It adds up
+// usage for every meter, so a caller asks at an interval and keeps the answer
+// (docs/stop-usage-when-credit-runs-out.md).
 func (h *Handler) getLiveBalance(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	customerID := chi.URLParam(r, "customer_id")
@@ -150,10 +149,8 @@ func (h *Handler) getLiveBalance(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, live)
 }
 
-// listGrants is the commit/promo burndown: per-grant granted/drawn/
-// remaining/expiry + kind subtotals — the answer to finance's "how much
-// of the $50k commit is drawn, and when does it expire?" without
-// reconstructing it from the raw ledger.
+// listGrants returns each grant's amount, what is used and left, and when it
+// expires, with totals of what is left.
 func (h *Handler) listGrants(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	customerID := chi.URLParam(r, "customer_id")
