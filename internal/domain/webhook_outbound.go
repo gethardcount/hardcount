@@ -89,7 +89,8 @@ const (
 	EventInvoicePaid      = "invoice.paid"
 	EventInvoiceVoided    = "invoice.voided"
 	// EventInvoicePaymentRecorded is sent when an operator records a payment
-	// made outside Hardcount. A payment by card sends invoice.paid instead.
+	// made outside Hardcount. invoice.paid is sent as well, as for every paid
+	// invoice.
 	EventInvoicePaymentRecorded = "invoice.payment_recorded"
 	EventPaymentSucceeded       = "payment.succeeded"
 	EventPaymentFailed          = "payment.failed"

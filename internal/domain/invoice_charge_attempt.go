@@ -36,8 +36,9 @@ const (
 	// before migration 00278 wrote it; the invoice history still shows the
 	// attempts it made.
 	ChargeTriggerDunningRetry ChargeAttemptTrigger = "dunning_retry"
-	// ChargeTriggerExternal: the customer paid on a payment page, so Hardcount
-	// did not make the charge.
+	// ChargeTriggerExternal: Stripe reported the attempt, paid or declined,
+	// and none of Hardcount's own charges has it. So it was made on a payment
+	// page.
 	ChargeTriggerExternal ChargeAttemptTrigger = "external"
 )
 

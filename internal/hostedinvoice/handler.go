@@ -43,8 +43,8 @@ import (
 )
 
 // InvoiceResolver reads invoices. GetByPublicToken finds one by its token,
-// without a tenant, and also returns its mode: resolveInvoice puts that on
-// ctx, or the reads after it would look in the wrong mode.
+// without a tenant, and also returns its mode. resolveInvoice puts that on
+// ctx, because every read after it needs one.
 type InvoiceResolver interface {
 	GetByPublicToken(ctx context.Context, token string) (domain.Invoice, bool, error)
 	GetWithLineItems(ctx context.Context, tenantID, id string) (domain.Invoice, []domain.InvoiceLineItem, error)
@@ -381,8 +381,7 @@ func (h *Handler) resolveInvoice(w http.ResponseWriter, r *http.Request) (domain
 		return domain.Invoice{}, false
 	}
 	// Put the invoice's mode on the request, because this public route has
-	// none. Row-level security needs it: without it, the reads below would not
-	// find a test invoice's lines.
+	// none. Without it the reads below fail (postgres.ErrLivemodeUnset).
 	*r = *r.WithContext(postgres.WithLivemode(r.Context(), livemode))
 	return inv, true
 }

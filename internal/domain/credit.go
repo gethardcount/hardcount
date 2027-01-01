@@ -37,9 +37,8 @@ type CreditLedgerEntry struct {
 	Metadata     map[string]any `json:"metadata,omitempty"`
 	CreatedAt    time.Time      `json:"created_at"`
 	// ConsumedCents is how much of a grant has been used, taken back or
-	// written off as expired. amount_cents less this is what is left. Grants
-	// are used oldest first. It means something only on rows that add credit,
-	// and is 0 on the others.
+	// written off as expired. amount_cents less this is what is left. It
+	// means something only on rows that add credit, and is 0 on the others.
 	//
 	// An expired grant's is set to its full amount, in the transaction that
 	// writes the expiry (ADR-071). So an invoice dated earlier can never use

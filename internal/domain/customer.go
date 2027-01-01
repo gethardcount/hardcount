@@ -62,9 +62,8 @@ type Customer struct {
 	StripeCustomerID string `json:"stripe_customer_id,omitempty"`
 	// Livemode is the customer's mode. A lookup that starts without a tenant
 	// fills it, such as GetByCostDashboardToken for the public cost page. The
-	// caller must then put it on ctx with postgres.WithLivemode. Without that,
-	// row-level security assumes live mode, and a test customer's reads find
-	// nothing.
+	// caller must then put it on ctx with postgres.WithLivemode, or the next
+	// read fails with postgres.ErrLivemodeUnset.
 	Livemode  bool      `json:"livemode,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

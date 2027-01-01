@@ -2,7 +2,8 @@
 // payment_methods. A customer can have several. One is the default, and it is
 // the one Hardcount charges.
 //
-// Cards are added by Stripe's webhooks, and managed by the operator through
+// A card is added when Stripe reports it: by a webhook, or by the reconciler
+// for a payment page whose webhook was lost. The operator manages cards through
 // the API.
 package paymentmethods
 

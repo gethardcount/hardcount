@@ -50,8 +50,7 @@ const settleBudget = 5 * time.Minute
 // from the reconciler what Stripe received, from the charge what it asked for.
 // 0 means not known. When it differs from the amount due,
 // payment.amount_mismatch is recorded (ADR-068). That can only come from a
-// payment page that was opened before v0.13.0, or whose payment is recorded
-// more than a day after the page expired.
+// payment page that a release before v0.13.0 opened.
 func (s *Stripe) SettleSucceeded(ctx context.Context, tenantID string, inv domain.Invoice, paymentIntentID string, capturedCents int64, source SettlementSource) error {
 	// Go on when the caller goes away: the payment was made.
 	ctx, cancel := run.Detach(clock.AtArrival(ctx, s.clock), settleBudget)

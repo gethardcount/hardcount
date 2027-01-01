@@ -7,7 +7,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PaymentSetupStore keeps the Stripe ID and the default card of a customer.
+// PaymentSetupStore keeps a customer's Stripe ID. A read also returns their
+// default card, which payment_methods keeps.
 type PaymentSetupStore interface {
 	// UpsertPaymentSetupAudited saves the customer's Stripe ID and runs emit
 	// in the same transaction, for the audit row (ADR-090).

@@ -520,9 +520,9 @@ func (s *Stripe) chargeInvoice(ctx context.Context, tenantID string, inv domain.
 		}
 		return domain.Invoice{}, &notSentError{cause: "the charge hold was gone, or the invoice had changed"}
 	}
-	// Stop all calls to Stripe, tries again included, before the hold can end.
-	// The Reconciler waits for the hold to end, so it never reads a payment
-	// whose confirm is still to be sent. The callers' own limits are shorter.
+	// Stop all calls to Stripe, repeats included, before the hold can end. The
+	// Reconciler waits for the hold to end, so it never reads a payment whose
+	// confirm is still to be sent. The callers' own limits are shorter.
 	sendCtx, cancelSend := context.WithTimeout(ctx, domain.ChargeSendBudget)
 	defer cancelSend()
 

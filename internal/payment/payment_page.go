@@ -45,8 +45,8 @@ type PaymentPage struct {
 	// take a payment.
 	sessions *CheckoutSessionStore
 	// auditLogger records each new page, in the transaction that saves its
-	// claim (ADR-090). It is a constructor argument, so a server cannot start
-	// without it.
+	// claim (ADR-090). It is a constructor argument, so no caller can forget
+	// it.
 	auditLogger *audit.Logger
 }
 
