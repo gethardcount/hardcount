@@ -19,14 +19,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// CustomerReader resolves customer IDs to display names and billing profiles
-// for the Bill-To block on the credit note PDF.
+// CustomerReader reads the customer and billing profile that the PDF's bill-to
+// block prints.
 type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
 
-// SettingsReader reads tenant settings for the company header on the PDF.
+// SettingsReader reads the tenant's settings, for the seller's block on the
+// PDF.
 type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
@@ -40,16 +41,15 @@ type InvoiceGetter interface {
 	ListLineItems(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceLineItem, error)
 }
 
-// HandlerDeps bundles the PDF-only dependencies so the constructor stays
-// small.
+// HandlerDeps is what the handler needs only to make PDFs.
 type HandlerDeps struct {
 	Customers CustomerReader
 	Settings  SettingsReader
 	Invoices  InvoiceGetter
 }
 
-// EmailSender enqueues the credit-note document email (ADR-082 rider).
-// Satisfied by *email.OutboxSender.
+// EmailSender queues the email that carries a credit note. *email.OutboxSender
+// implements it.
 type EmailSender interface {
 	SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error
 }
@@ -61,13 +61,13 @@ type Handler struct {
 	invoices    InvoiceGetter
 	emailSender EmailSender
 	auditLogger AuditLogger
-	// emailConfigured is whether this server can send email (SMTP_HOST
-	// set). Zero value refuses the send with 409 email_not_configured.
+	// emailConfigured says whether this server can send email (SMTP_HOST is
+	// set). When false, a send is refused with 409 email_not_configured.
 	emailConfigured bool
 }
 
 // AuditLogger writes the audit row of a sent credit note. *audit.Logger
-// satisfies it.
+// implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
@@ -81,15 +81,16 @@ func NewHandler(svc *Service, deps HandlerDeps) *Handler {
 	}
 }
 
-// SetAuditLogger configures audit logging for financial operations.
+// SetAuditLogger sets what writes the audit row of a sent credit note.
 func (h *Handler) SetAuditLogger(l AuditLogger) { h.auditLogger = l }
 
-// SetEmailSender wires the outbox-backed credit note email.
+// SetEmailSender sets what queues a credit note's email.
 func (h *Handler) SetEmailSender(s EmailSender) { h.emailSender = s }
 
-// SetEmailConfigured records whether this server can send email
-// (email.Sender.IsConfigured at boot). Sends are queued, so without this
-// gate a server with no SMTP answered "sent" for an email that then failed.
+// SetEmailConfigured says whether this server can send email
+// (email.Sender.IsConfigured, read at start). A send is only queued, so
+// without this check a server with no SMTP would answer "sent" for an email
+// that then fails.
 func (h *Handler) SetEmailConfigured(configured bool) { h.emailConfigured = configured }
 
 func (h *Handler) Routes() chi.Router {
@@ -114,9 +115,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A note that records a refund made in Stripe, issued in the transaction
-	// that creates it. The tax reversal after that commit runs on a ctx the
-	// client cannot cancel, so a disconnect cannot cut it short.
+	// Create commits the note, then reverses its tax at Stripe. Run both on a
+	// ctx that the client cannot cancel, so a disconnect does not stop the
+	// reversal.
 	ctx, cancel := run.Detach(r.Context(), stepsBudget)
 	defer cancel()
 	cn, err := h.svc.Create(ctx, tenantID, input)
@@ -162,9 +163,8 @@ type UnusedCreditRefundRequest struct {
 }
 
 // RefundUnusedCredit refunds a paid top-up's unused credit with a credit note
-// (POST /v1/invoices/{id}/unused-credit/refund), through
-// Service.RefundUnusedCredit, which detaches its own context before the
-// transaction.
+// (POST /v1/invoices/{id}/unused-credit/refund). The service method detaches
+// its own context, so this one passes the request's.
 func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
@@ -199,8 +199,7 @@ type AttachStripeRefundRequest struct {
 }
 
 // attachStripeRefund makes a refund made in Stripe the card refund of an
-// issued credit note whose own refund failed (ADR-134). The audit row is
-// written in the attach's transaction.
+// issued credit note whose own refund failed (ADR-134).
 func (h *Handler) attachStripeRefund(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -236,8 +235,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// ?sort and ?dir are a closed set (creditNoteSort): anything else is a 422
-	// naming the allowed values, not the default order without a word.
+	// Refuse an unknown ?sort or ?dir with a 422 that names the allowed
+	// values, instead of using the default order without a word.
 	if err := creditNoteSort.Validate(r.URL.Query().Get("sort"), r.URL.Query().Get("dir")); err != nil {
 		respond.FromError(w, r, err, "credit_note")
 		return
@@ -295,7 +294,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // markReturnedAnotherWay ends a failed card refund: the customer has the money
-// by another way than Stripe. The audit row rides the service's transaction.
+// by another way than Stripe.
 func (h *Handler) markReturnedAnotherWay(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -312,11 +311,10 @@ func (h *Handler) markReturnedAnotherWay(w http.ResponseWriter, r *http.Request)
 	respond.JSON(w, http.StatusOK, cn)
 }
 
-// retryRefund re-attempts the Stripe refund leg of an issued CN whose
-// refund_status is failed, unknown, pending or none. Operator-triggered via
-// dashboard when the CN was issued during a Stripe outage / before Stripe was
-// connected. Svc.RetryRefund looks for the refund at Stripe before any
-// create, so retries converge (see its contract).
+// retryRefund sends the card refund of an issued credit note again, when its
+// refund_status is failed, unknown, pending or none. Service.RetryRefund looks
+// for the refund at Stripe before it makes one, so pressing twice does not
+// refund twice.
 func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -334,26 +332,21 @@ func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ADR-090: the operator retry rides its own persist tx (svc.RetryRefund →
-	// store UpdateRefundStatusAudited) and emits UNCONDITIONALLY — the
-	// audit-worthy fact is the OPERATOR ACTION (a real cash-back request against
-	// the customer's payment), not the state transition, so a converged re-drive
-	// records a row carrying status_changed=false rather than staying silent.
-	// The emission self-accounts for the request.
+	// No audit row is written here. RetryRefund writes one with each refund
+	// status it saves, also when the status did not change, because the
+	// operator asked Stripe for a refund (ADR-090).
 
 	respond.JSON(w, http.StatusOK, cn)
 }
 
-// assemblePDFContext gathers the Bill-To, company, and original-invoice
-// blocks shared by the download and email paths — extracted (ADR-082)
-// so the emailed document can never diverge from the downloaded one,
-// the exact drift the invoice send path once had. A failed read of the
-// invoice or its lines is an error: the note would print without its
-// invoice's tax treatment.
+// assemblePDFContext reads the bill-to, seller and invoice blocks of a note's
+// PDF. The download and the email both use it, so they send the same document.
+// A failed read of the invoice or its lines is an error, because the note
+// would print without the invoice's tax treatment.
 func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn domain.CreditNote) (BillToInfo, CompanyInfo, OriginalInvoiceInfo, error) {
-	// The bill-to and supplier blocks come from pdfdoc.ReadParties. A note
-	// voided before it was issued, or one issued before migration 0177, has
-	// no copies, so it prints live rows.
+	// A note voided before it was issued has no copies of its parties, and
+	// neither has one issued before migration 0177. ReadParties then uses the
+	// current rows.
 	p := pdfdoc.ReadParties(ctx, h.customers, h.settings, tenantID, cn.CustomerID, cn.BillToSnapshot, cn.SupplierSnapshot)
 	bt := BillToInfo{
 		Name:         p.BillTo.Name(),
@@ -381,13 +374,12 @@ func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn do
 			TaxID:        s.TaxID,
 		}
 	}
-	// The support URL is branding, so it is the current setting even when the
-	// supplier block is the issue-time copy.
+	// The support link is branding, so it is always the current setting, also
+	// when the seller's block is the copy made at issue.
 	if p.Settings != nil {
 		ci.SupportURL = p.Settings.SupportURL
 	}
 
-	// Original invoice reference.
 	var orig OriginalInvoiceInfo
 	inv, err := h.invoices.Get(ctx, tenantID, cn.InvoiceID)
 	if err != nil {
@@ -404,9 +396,9 @@ func (h *Handler) assemblePDFContext(ctx context.Context, tenantID string, cn do
 		ExemptReason:    inv.TaxExemptReason,
 	}
 	if inv.TaxReverseCharge {
-		// Decided from the invoice's parties and lines, as on the
-		// invoice. bt and ci above are the note's own copies, taken at
-		// its issue, and may differ.
+		// Use the invoice's own parties and lines, so the note states the same
+		// treatment as its invoice. bt and ci above are the note's copies,
+		// made when it was issued, and may differ.
 		lines, err := h.invoices.ListLineItems(ctx, tenantID, inv.ID)
 		if err != nil {
 			return BillToInfo{}, CompanyInfo{}, OriginalInvoiceInfo{}, fmt.Errorf("read the credit note's invoice lines: %w", err)
@@ -458,18 +450,18 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(pdfBytes)
 }
 
-// SendEmailRequest is the POST /v1/credit-notes/{id}/send body.
+// SendEmailRequest is the body of POST /v1/credit-notes/{id}/send.
 type SendEmailRequest struct {
 	Email string `json:"email"`
-	// AdditionalEmails: tri-state override, same contract as the
-	// invoice send (absent → customer's stored list; [] → primary
-	// only; list → validated exact override).
+	// AdditionalEmails chooses who gets a copy, as when sending an invoice:
+	//   - absent: the customer's stored list;
+	//   - []: nobody else;
+	//   - a list: exactly these, each one checked.
 	AdditionalEmails *[]string `json:"additional_emails,omitempty"`
 }
 
-// sendEmail emails the credit-note document with PDF attached (ADR-082
-// rider: a note that moves money sends the customer its document).
-// Issued-only: a voided note was retracted before it was issued.
+// sendEmail emails a credit note, with its PDF attached. It sends only an
+// issued note: a voided one was never issued (ADR-082).
 func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -500,7 +492,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	switch cn.Status {
 	case domain.CreditNoteIssued:
-		// sendable
 	default:
 		respond.Validation(w, r, "a voided credit note cannot be sent")
 		return
@@ -510,7 +501,6 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// CC resolution (ADR-082 tri-state).
 	var cc []string
 	if body.AdditionalEmails != nil {
 		cc, err = domain.NormalizeAdditionalEmails(*body.AdditionalEmails, to)
@@ -550,8 +540,8 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Same GDPR convention as the invoice send: record THAT it was sent,
-	// never the recipient addresses (audit_log is append-only).
+	// The audit log cannot be changed later, so record that the note was sent,
+	// never the addresses (GDPR). Sending an invoice does the same.
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionSend, "credit_note", cn.ID, cn.CreditNoteNumber, map[string]any{
 		"credit_note_number": cn.CreditNoteNumber,
 		"invoice_id":         cn.InvoiceID,

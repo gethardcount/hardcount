@@ -7,20 +7,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// noteTax is a note's tax as its build fixes it: net plus tax is the note's
-// total. lines is its split over the invoice's Stripe Tax lines when it goes
-// line by line, else nil (domain.CreditNote.TaxReversalMode).
+// noteTax is the tax of a note: net plus tax is the note's total. lines is the
+// split over the invoice's Stripe Tax lines, or nil when the tax is reversed
+// as one flat amount (domain.CreditNote.TaxReversalMode).
 type noteTax struct {
 	net, tax int64
 	lines    []domain.CreditNoteTaxLine
 }
 
-// splitNote works out the tax of a note of total on inv. rec is the
-// invoice's tax record and existing the notes already on it, both read under
-// its credit-note lock. The note goes line by line when linesApply says so,
-// and its tax is then what Stripe will record. Otherwise the tax is the
-// invoice's rate of the note (splitNoteTax) and its reversal is a flat
-// amount.
+// splitNote works out the tax of a note of total on inv. When linesApply
+// allows it, the note is split line by line, and its tax is what Stripe will
+// record. Otherwise its tax is the invoice's share (splitNoteTax), and it is
+// reversed as a flat amount. rec and existing, the notes already on the
+// invoice, are read under its credit-note lock.
 func splitNote(inv domain.Invoice, rec domain.InvoiceTaxRecord, total int64, existing []domain.CreditNote) (noteTax, error) {
 	rest, err := returnsTheRest(inv, total, existing)
 	if err != nil {
@@ -36,11 +35,10 @@ func splitNote(inv domain.Invoice, rec domain.InvoiceTaxRecord, total int64, exi
 }
 
 // returnsTheRest reports whether a note of total gives back all that is left
-// of inv's sale. It never does after a lost dispute's note (ADR-080's
-// 2026-12-09 amendment): that note reverses no tax, so the tax left over is
-// not this note's to take. A refund made in Stripe that no note holds is not
-// counted for the same reason: no note reversed its tax, so the note that
-// returns everything else takes only its own share.
+// of the invoice. It never does after a lost dispute's note: that note
+// reversed no tax, so the tax left over is not this note's to take (ADR-080).
+// A refund made in Stripe that no note holds is not counted, for the same
+// reason.
 func returnsTheRest(inv domain.Invoice, total int64, existing []domain.CreditNote) (bool, error) {
 	existingTotal, _, err := noteSums(inv.ID, existing)
 	if err != nil {
@@ -49,15 +47,14 @@ func returnsTheRest(inv domain.Invoice, total int64, existing []domain.CreditNot
 	return total == inv.TotalAmountCents-existingTotal && !hasBankReturn(existing), nil
 }
 
-// linesApply reports whether a new note on inv goes line by line. That needs
-// the lines Stripe recorded for the invoice, adding up to its total and its
-// tax, and a split on every earlier note that reverses tax. A note without
-// one (issued before line mode, or by an older binary during an upgrade) was
-// reversed as a flat amount that Stripe split itself, so what is left on each
-// line at Stripe is not known here. Such an invoice stays flat for good.
-// There is no void of a note since ADR-038's 2026-12-07 amendment, so a
-// voided note is one an older version left, and it counts as one without a
-// split.
+// linesApply reports whether a new note can be split line by line. Stripe's
+// lines for the invoice must add up to its total and its tax, and every
+// earlier note that reverses tax must have a split.
+//
+// A note without a split was reversed as a flat amount that Stripe split
+// itself, so what each line has left at Stripe is not known. The invoice's
+// later notes then stay flat for good. Voided notes count here too: only an
+// earlier version left any, and it may have reversed tax for them.
 func linesApply(inv domain.Invoice, rec domain.InvoiceTaxRecord, existing []domain.CreditNote) bool {
 	if !rec.ReportedToStripeTax() || len(rec.Lines) == 0 {
 		return false
@@ -83,25 +80,24 @@ func linesApply(inv domain.Invoice, rec domain.InvoiceTaxRecord, existing []doma
 	return true
 }
 
-// splitOverLines splits a note of total over the invoice's Stripe Tax lines
-// and returns its lines and its tax (ADR-143). It works on what is left of
-// each line after the earlier notes' splits. The note that returns the rest
-// takes exactly what is left. Any other note shares its total over the lines
-// in proportion to what is left of each, by largest remainder, then shares
-// the tax the same way. For a line with gross g' and tax t' left and a share
-// x of the note, its exact tax is x × t'/g'. The note's tax is the floor of
-// the lines' exact taxes summed, and each line gets the floor of its own,
-// plus one cent on the lines with the largest remainders. So no line goes past what is
-// left of its amount, tax or net, and each line's tax is within a cent of
-// proportional, as in Stripe's own flat split. Ties go to the earlier line.
-// Lines that get nothing are left out: Stripe refuses a line of 0 with tax 0.
-// ok is false when the earlier splits do not fit the lines or the note does
-// not fit what is left; the note then goes flat.
+// splitOverLines splits a note of total over the invoice's Stripe Tax lines,
+// and returns the lines and their tax (ADR-143). It works with what each line
+// has left after the earlier notes. A note that returns the rest takes exactly
+// that.
+//
+// Any other note shares its total over the lines in proportion to what each
+// has left. It then works out each line's tax in proportion to the line's
+// share, and rounds the sum down (taxShares). So no line goes past what it has
+// left, and each line's tax is within a cent of its exact share, as when
+// Stripe splits a flat amount. A line that gets nothing is left out, because
+// Stripe refuses a line of 0 with tax 0.
+//
+// ok is false when the earlier splits do not fit the lines, or the note does
+// not fit what is left. The note is then flat.
 //
 // Example: lines of 60.00 (6.00 tax included) and 40.00 (tax exempt), nothing
-// returned yet. A note of 50.00 shares 30.00 and 20.00. Its tax is
-// floor(30.00 × 6.00 ÷ 60.00) = 3.00 on the first line and 0 on the exempt
-// one: 3.00.
+// returned yet. A note of 50.00 takes 30.00 and 20.00. Its tax is 30.00 × 6.00
+// ÷ 60.00 = 3.00 on the first line, and 0 on the exempt one.
 func splitOverLines(lines []domain.TaxTransactionLine, existing []domain.CreditNote, total int64, rest bool) (split []domain.CreditNoteTaxLine, tax int64, ok bool) {
 	g, t, ok := leftOnLines(lines, existing)
 	if !ok {
@@ -135,10 +131,10 @@ func splitOverLines(lines []domain.TaxTransactionLine, existing []domain.CreditN
 	return split, tax, true
 }
 
-// leftOnLines is the gross g and tax t left on each line after every stored
-// split on the invoice, in the lines' order. ok is false when a split names a
-// line the invoice does not have, or leaves a line below zero or with more
-// tax than gross.
+// leftOnLines is the amount g, tax included, and the tax t that each line has
+// left after the splits of the invoice's notes. ok is false when a split names
+// a line the invoice does not have, or leaves a line below zero or with more
+// tax than amount.
 func leftOnLines(lines []domain.TaxTransactionLine, existing []domain.CreditNote) (g, t []int64, ok bool) {
 	at := make(map[string]int, len(lines))
 	g, t = make([]int64, len(lines)), make([]int64, len(lines))
@@ -168,10 +164,10 @@ func leftOnLines(lines []domain.TaxTransactionLine, existing []domain.CreditNote
 	return g, t, true
 }
 
-// shareByLargestRemainder shares total over weights in proportion to them:
-// each share is the floor or the ceiling of its exact share, and they sum to
-// total. The exact shares have one denominator, the weights' sum, so the
-// remainders compare as integers. Products pass int64, so they are big.Int.
+// shareByLargestRemainder shares total in proportion to weights. Each exact
+// share is rounded down, and the cents still missing go to the shares with the
+// largest remainders, so the sum is total. The products can pass int64, so
+// they are big.Int.
 func shareByLargestRemainder(total int64, weights []int64) []int64 {
 	sum := big.NewInt(0)
 	for _, w := range weights {
@@ -194,10 +190,10 @@ func shareByLargestRemainder(total int64, weights []int64) []int64 {
 	return shares
 }
 
-// taxShares is each line's tax for its share xs[i] of the note: the floor of
-// x × t/g, plus one cent on the lines with the largest remainders until the
-// sum is the floor of the exact taxes' sum. The remainders have different
-// denominators, so they compare as big.Rat.
+// taxShares is the tax of each line for its share xs[i] of the note: x × t/g,
+// rounded down. The note's tax is the sum of the exact taxes, rounded down,
+// and the cents still missing go to the lines with the largest remainders. The
+// remainders have different denominators, so they are compared as big.Rat.
 func taxShares(xs, g, t []int64) []int64 {
 	taxes := make([]int64, len(xs))
 	fracs := make([]*big.Rat, len(xs))
@@ -219,8 +215,8 @@ func taxShares(xs, g, t []int64) []int64 {
 	return taxes
 }
 
-// largestFirst is the indexes 0..n-1 by cmp, largest first; ties keep the
-// earlier index first.
+// largestFirst returns the indexes 0 to n-1 ordered by cmp, largest first. Of
+// two that tie, the earlier comes first.
 func largestFirst(n int, cmp func(a, b int) int) []int {
 	order := make([]int, n)
 	for i := range order {

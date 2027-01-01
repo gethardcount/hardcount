@@ -1,28 +1,25 @@
-// Package pdffonts embeds the TTF fonts that Hardcount's PDF renderers use
-// (invoice, credit note). Keeping the fonts in one package avoids a copy of
-// the ~1 MB font files in each domain package. The compiled binary carries
-// the fonts, so rendering works the same on any machine.
+// Package pdffonts holds the fonts of the invoice and credit note PDFs. They
+// are part of the compiled program, so a PDF looks the same on any machine.
 //
-// Noto Sans is the default family. The embedded subset covers:
-//   - Latin (basic and extended), Greek, Cyrillic and IPA
-//   - Currency symbols ($, €, £, ₹, ¥, ₩, ₱, ₫, …)
-//   - Basic punctuation, including the em and en dash, the bullet (•) and
-//     the middle dot (·)
+// The font is a part of Noto Sans. It has:
 //
-// It does not cover these (checked with fontTools):
-//   - The Arrows block (→ U+2192, ↳ U+21B3, and so on)
-//   - Checkmarks (✓ U+2713, ✗ U+2717)
-//   - The Devanagari, Arabic, Hebrew, Thai and CJK scripts
-//   - The baht sign (฿ U+0E3F), which sits in the Thai block, so THB
-//     amounts print as "THB 1,234.00". This was checked with gopdf's
-//     IsCurrFontContainGlyph, and the renderers' symbol tests pin it.
+//   - Latin (basic and extended), Greek, Cyrillic and IPA;
+//   - currency symbols such as $, €, £, ₹, ¥, ₩, ₱ and ₫;
+//   - basic punctuation, with the en and em dash, the bullet (•) and the
+//     middle dot (·).
 //
-// PDF renderers must use ASCII-safe glyphs for layout chrome: "to" instead
-// of "→", no arrow prefixes, and so on. Customer-facing content (names,
-// memos) in CJK, Devanagari or Arabic renders as missing-glyph boxes. If a
-// tenant needs full multi-script support, swap in the full Noto Sans
-// family, which has a separate TTF per script. Noto CJK alone is 16 MB, so
-// the basic subset is the default and the upgrade path is documented.
+// It does not have:
+//
+//   - arrows (→, ↳) and check marks (✓, ✗);
+//   - Devanagari, Arabic, Hebrew, Thai, Chinese, Japanese and Korean;
+//   - the baht sign (฿), which is in the Thai block, so an amount in THB
+//     prints as "THB 1,234.00".
+//
+// A missing character prints as a box. So the text that Hardcount itself
+// prints must keep to what the font has: "to" and not "→". A customer's name
+// or a memo in one of those scripts does print as boxes. To support them,
+// replace the font with the full Noto Sans family, which has a file for each
+// script; the one for Chinese, Japanese and Korean alone is 16 MB.
 package pdffonts
 
 import (
@@ -38,16 +35,14 @@ var regularTTF []byte
 //go:embed NotoSans-Bold.ttf
 var boldTTF []byte
 
-// Family names the renderers pass to SetFont. They are exported so callers
-// do not repeat the magic strings.
+// The names of the two faces, for SetFont.
 const (
 	FamilyRegular = "noto"
 	FamilyBold    = "noto-bold"
 )
 
-// RegisterNotoSans loads the embedded Regular and Bold faces into pdf
-// under FamilyRegular and FamilyBold. It is safe to call once per
-// *gopdf.GoPdf, right after Start().
+// RegisterNotoSans loads the regular and bold faces into pdf. Call it once for
+// each document, right after Start.
 func RegisterNotoSans(pdf *gopdf.GoPdf) error {
 	if err := pdf.AddTTFFontData(FamilyRegular, regularTTF); err != nil {
 		return fmt.Errorf("load regular font: %w", err)

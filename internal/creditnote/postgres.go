@@ -27,10 +27,9 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db, enc: crypto.NewNoop()}
 }
 
-// SetEncryptor wires the key the customer store encrypts PII with. The
-// issue stamp decrypts the customer and billing-profile columns with it and
-// re-encrypts the buyer PII in the issued copy (ADR-109); reads decrypt.
-// It must be the customer store's key, or issuing a credit note fails.
+// SetEncryptor sets the key that encrypts personal data. It must be the
+// customer store's key: issuing a note decrypts the customer with it, and
+// encrypts the copy the note keeps (ADR-109). With another key, issuing fails.
 func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	if enc == nil {
 		enc = crypto.NewNoop()
@@ -38,12 +37,10 @@ func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// cnReadCols is the canonical credit-note SELECT/RETURNING column list.
-// Every read site uses it with cnScanDest so a schema change updates one
-// place and can't drift a positional scan. Its last column is
-// domain.CreditNote.ReturnedByBank: a dispute names the note
-// (invoice_disputes.credit_note_id), so every site reads credit_notes by its
-// own name.
+// cnReadCols is the columns of every read of a credit note, in cnScanDest's
+// order. The last one finds out whether a dispute names the note
+// (ReturnedByBank). It refers to credit_notes by name, so a query must not
+// give the table an alias.
 const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	status, reason, subtotal_cents, tax_amount_cents, total_cents,
 	refund_amount_cents, credit_amount_cents, out_of_band_amount_cents,
@@ -56,7 +53,8 @@ const cnReadCols = `id, tenant_id, invoice_id, customer_id, credit_note_number,
 	COALESCE(tax_reversal_error,''), tax_reversal_next_try_at,
 	EXISTS (SELECT 1 FROM invoice_disputes d WHERE d.credit_note_id = credit_notes.id)`
 
-// cnScanDest returns Scan destinations in cnReadCols order.
+// cnScanDest returns the fields of cn to scan into, in the order of
+// cnReadCols.
 func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 	return []any{
 		&cn.ID, &cn.TenantID, &cn.InvoiceID, &cn.CustomerID, &cn.CreditNoteNumber,
@@ -77,8 +75,8 @@ func (s *PostgresStore) cnScanDest(cn *domain.CreditNote) []any {
 	}
 }
 
-// jsonScanner reads a JSONB column of credit_notes into dst: the metadata,
-// or tax_lines, the note's split. NULL, a note with no split, reads as nil.
+// jsonScanner reads a JSONB column of credit_notes into dst: the metadata, or
+// the tax split. NULL reads as nil.
 type jsonScanner[T any] struct {
 	column string
 	dst    *T
@@ -122,8 +120,8 @@ func taxLinesValue(lines []domain.CreditNoteTaxLine) ([]byte, error) {
 	return json.Marshal(lines)
 }
 
-// lockCreditNotesTx takes the per-invoice credit-note lock on tx. It is held to
-// commit and is reentrant within the transaction.
+// lockCreditNotesTx takes the invoice's credit-note lock on tx and keeps it to
+// the commit. Taking it again on the same transaction does not wait.
 func lockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, tenantID+":"+invoiceID,
@@ -133,10 +131,6 @@ func lockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 	return nil
 }
 
-// InvoiceTaxRecordTx reads the invoice's Stripe Tax record on the caller's
-// transaction: what the issue statement tests to mark a note as owing a
-// reversal (IssueDraftTx), and the lines a note's split is worked out
-// from.
 func (s *PostgresStore) InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invoiceID string) (domain.InvoiceTaxRecord, error) {
 	var rec domain.InvoiceTaxRecord
 	var lines []byte
@@ -158,25 +152,21 @@ func (s *PostgresStore) InvoiceTaxRecordTx(ctx context.Context, tx *sql.Tx, invo
 	return rec, nil
 }
 
-// LockCreditNotesTx takes the per-invoice credit-note lock on the caller's
-// transaction, held to commit: the lock every writer of the invoice's notes
-// takes first.
+// LockCreditNotesTx implements Store. Every writer of an invoice's notes takes
+// this lock before it reads them.
 func (s *PostgresStore) LockCreditNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) error {
 	return lockCreditNotesTx(ctx, tx, tenantID, invoiceID)
 }
 
-// LockNotesTx takes the per-invoice credit-note lock, then the invoice's row
-// FOR KEY SHARE, and lists the invoice's notes, all on the caller's
-// transaction and held to its commit. A concurrent create on the same
-// invoice waits here until then, and then lists this transaction's note, so
-// two creates cannot both pass a cap only one of them fits.
+// LockNotesTx implements Store. A second create on the same invoice waits here
+// until the first commits, and then sees its note. So two creates cannot both
+// take the last of what the invoice has left.
 //
-// The insert's foreign-key check takes the row lock anyway, but only after
-// the tenant's number row; taking it here keeps one order for a note's
-// writers: the invoice row before the number row. FOR KEY SHARE does not
-// conflict with the FOR NO KEY UPDATE that a note's issue, the refund paths
-// and the dispute recorder take (ADR-061 amendment 2026-11-09). A missing
-// row is left to the insert's foreign-key check.
+// The insert's foreign-key check would lock the invoice row anyway, but only
+// after the tenant's number row. Locking it here keeps one order for all: the
+// invoice row, then the number row. FOR KEY SHARE does not wait for the FOR NO
+// KEY UPDATE that other writers of the invoice take (ADR-061). When the
+// invoice is missing, the insert's foreign-key check refuses the note.
 func (s *PostgresStore) LockNotesTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (LockedNotes, error) {
 	if err := lockCreditNotesTx(ctx, tx, tenantID, invoiceID); err != nil {
 		return LockedNotes{}, err
@@ -193,14 +183,10 @@ func (s *PostgresStore) LockNotesTx(ctx context.Context, tx *sql.Tx, tenantID, i
 	return LockedNotes{invoiceID: invoiceID, notes: notes}, nil
 }
 
-// InsertNoteTx numbers a credit note on the tenant's number row, then
-// inserts it and its lines, on the caller's transaction (ADR-056). locked is
-// what LockNotesTx returned on it; one that is empty or names another
-// invoice than the note's is refused.
-//
-// Numbering belongs to this step, so the number row is always locked after
-// every lock the caller took to work out the note: the invoice row, then on
-// a top-up the customer's credit lock. A top-up's payment keeps that order.
+// InsertNoteTx implements Store. It takes the number here and not earlier, so
+// the tenant's number row is always locked last: after the invoice row, and on
+// a top-up after the customer's credit lock. A top-up's payment locks in the
+// same order, so the two cannot deadlock.
 func (s *PostgresStore) InsertNoteTx(ctx context.Context, tx *sql.Tx, tenantID string, locked LockedNotes, numbers NumberGenerator, cn domain.CreditNote, lines []domain.CreditNoteLineItem) (domain.CreditNote, error) {
 	if err := locked.mustBeFor(cn.InvoiceID); err != nil {
 		return domain.CreditNote{}, err
@@ -222,10 +208,9 @@ func (s *PostgresStore) InsertNoteTx(ctx context.Context, tx *sql.Tx, tenantID s
 	return created, nil
 }
 
-// nextNumberTx allocates the next credit note number on tx. Credit-note
-// numbers are a strictly monotonic per-tenant sequence, as invoice numbers
-// are, so there is no fallback: a duplicate document number corrupts
-// accounting downstream, while a failed create just retries.
+// nextNumberTx takes the tenant's next credit note number. When that fails,
+// the create fails: a made-up number could repeat another note's, while a
+// failed create can be sent again.
 func nextNumberTx(ctx context.Context, tx *sql.Tx, tenantID string, numbers NumberGenerator) (string, error) {
 	n, err := numbers.NextCreditNoteNumberTx(ctx, tx, tenantID)
 	if err != nil {
@@ -272,9 +257,7 @@ func (s *PostgresStore) insertCreditNoteTx(ctx context.Context, tx *sql.Tx, tena
 	return cn, nil
 }
 
-// listByInvoiceTx lists every credit note for an invoice inside the caller's
-// transaction (used under the per-invoice advisory lock). Mirrors
-// List's column projection.
+// listByInvoiceTx lists every credit note on the invoice, on the caller's tx.
 func (s *PostgresStore) listByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.CreditNote, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+cnReadCols+`
 		FROM credit_notes WHERE invoice_id = $1`, invoiceID)
@@ -311,7 +294,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	}
 	defer postgres.Rollback(tx)
 
-	// Default 50, clamp to 100 — no-silent-fallbacks principle.
+	// A page is 50 rows unless asked, and never more than 100.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -336,10 +319,9 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	return s.scanNotes(rows)
 }
 
-// ListIssuedByInvoice reads every issued credit note on the invoice in one
-// RLS-scoped query, newest first as List orders them. No LIMIT: the invoice
-// PDF is a customer document, and a row it leaves out makes its rows stop
-// adding up to Amount Due. List stays capped for the screens that page.
+// ListIssuedByInvoice implements Store. It has no limit, because a note left
+// out of the invoice's PDF would make its rows stop adding up to the amount
+// due.
 func (s *PostgresStore) ListIssuedByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.CreditNote, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -356,9 +338,8 @@ func (s *PostgresStore) ListIssuedByInvoice(ctx context.Context, tenantID, invoi
 	return s.scanNotes(rows)
 }
 
-// IssuedNotesCents adds up the issued credit notes on the invoice in one
-// RLS-scoped query (tenant and mode). No LIMIT: a sum over a page of notes
-// is short. A sum past int64 fails the cast instead of wrapping.
+// IssuedNotesCents implements Store. A sum too large for int64 is an error,
+// never a wrong number.
 func (s *PostgresStore) IssuedNotesCents(ctx context.Context, tenantID, invoiceID string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -377,8 +358,8 @@ func (s *PostgresStore) IssuedNotesCents(ctx context.Context, tenantID, invoiceI
 	return issuedCents, nil
 }
 
-// creditNoteWhere is the WHERE clause of the list and its count, from the
-// filter, with its arguments ($1 onward).
+// creditNoteWhere builds the WHERE clause that the list and its count share,
+// and its arguments from $1 on.
 func creditNoteWhere(filter ListFilter) (string, []any) {
 	args := []any{}
 	idx := 1
@@ -400,12 +381,6 @@ func creditNoteWhere(filter ListFilter) (string, []any) {
 		idx++
 	}
 	if filter.RefundStatus == RefundNeedsAttention {
-		// failed (terminal — money returned to the platform, customer un-refunded)
-		// OR unknown (Stripe gave no clear answer; only a retry settles it)
-		// OR a 'pending' that's genuinely STUCK (>72h ≈ 3 business days). Fresh
-		// pending is normal async settlement and must NOT alert (it would flood
-		// the dashboard once true-pending is recorded). Literal, no arg → no
-		// injection surface.
 		clauses = append(clauses, domain.CreditNoteRefundNeedsAttentionSQL)
 	} else if filter.RefundStatus != "" {
 		clauses = append(clauses, fmt.Sprintf("refund_status = $%d", idx))
@@ -417,8 +392,6 @@ func creditNoteWhere(filter ListFilter) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-// Count counts the credit notes the filter matches, ignoring its limit and
-// offset: the list's total.
 func (s *PostgresStore) Count(ctx context.Context, filter ListFilter) (int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -431,9 +404,6 @@ func (s *PostgresStore) Count(ctx context.Context, filter ListFilter) (int, erro
 	return n, err
 }
 
-// Stats counts every credit note by status and sums the issued notes' money
-// per currency, in one RLS-scoped transaction (tenant and mode). No LIMIT:
-// the figures cover every note, not a page of them.
 func (s *PostgresStore) Stats(ctx context.Context, tenantID string) (Stats, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -451,12 +421,9 @@ func (s *PostgresStore) Stats(ctx context.Context, tenantID string) (Stats, erro
 		return Stats{}, err
 	}
 
-	// Every refund amount lands in exactly one refund figure: succeeded,
-	// failed, or pending, which is everything not confirmed yet (pending
-	// at Stripe, an unclear answer, or a result never recorded).
-	//
-	// The default currency first, then the largest total. A tenant with no
-	// settings row has USD as its default (tenant.DefaultSettings).
+	// The refund columns are those of CurrencyStats. The default currency
+	// comes first, then the largest total. A tenant with no settings row has
+	// USD as its default (tenant.DefaultSettings).
 	rows, err := tx.QueryContext(ctx, `
 		SELECT currency,
 		    SUM(total_cents),
@@ -490,27 +457,21 @@ func (s *PostgresStore) Stats(ctx context.Context, tenantID string) (Stats, erro
 	return st, nil
 }
 
-// BeginTx opens an RLS-scoped (TxTenant) coordinator transaction the
-// creditnote Service owns for a note's create-and-issue: the note, its issue
-// and its money effect run on this one tx and commit/roll back together
-// (ADR-056 / ADR-061). The caller owns
-// Commit/Rollback. Cross-domain stores (invoice, credit) run their *Tx methods
-// on this same handle — one Postgres, one transaction, one RLS context.
 func (s *PostgresStore) BeginTx(ctx context.Context, tenantID string) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 }
 
-// IssueDraftTx: see the Store interface.
+// IssueDraftTx implements Store.
 func (s *PostgresStore) IssueDraftTx(ctx context.Context, tx *sql.Tx, tenantID, id string, reverseTax bool) (bool, error) {
-	// tax_reversal_pending: does this note still owe Stripe a tax reversal?
-	// Issuing sets it in the same statement, so a stop before the Stripe call
-	// leaves a note the sweep finds. SetTaxTransaction clears it. It is owed
-	// when Stripe Tax calculated or recorded the invoice, even at zero tax:
-	// Stripe reports the sale either way. The provider alone is not enough:
-	// Stripe may never have been asked (an exempt customer), and the mark
-	// would never clear. The invoice's tax transaction may not be recorded
-	// yet; the sweep waits for it. A lost dispute's note reverses no tax
-	// (reverseTax false).
+	// tax_reversal_pending says that the note owes Stripe a tax reversal. It
+	// is set in the statement that issues the note, so after a crash before
+	// the Stripe call the retry job still finds it.
+	//
+	// A reversal is owed when Stripe Tax calculated or recorded the invoice,
+	// even at zero tax, because Stripe reports the sale either way. The
+	// tenant's provider alone does not show that: Stripe is not asked about an
+	// exempt customer, and the mark would then never clear. The invoice's tax
+	// may not be recorded at Stripe yet; the job waits for it.
 	var customerID string
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET status = 'issued', issued_at = $2, updated_at = $2,
@@ -536,12 +497,10 @@ func (s *PostgresStore) IssueDraftTx(ctx context.Context, tx *sql.Tx, tenantID, 
 	return true, nil
 }
 
-// stampIssuedPartiesTx copies what the credit note prints about its buyer
-// and its seller onto the row, on the transaction that issues it (ADR-109).
-// IssueDraftTx is the only writer of status='issued', so every issue
-// path stamps. The copy is taken from the live
-// customer and company rows at issue, not from the invoice's copy. A customer
-// the transaction cannot see fails the issue instead of writing an empty copy.
+// stampIssuedPartiesTx saves on the note what it prints about its buyer and
+// seller, in the transaction that issues it (ADR-109). It copies the current
+// customer and company, not the invoice's copies. When it cannot read the
+// customer, the issue fails, so a note never keeps an empty copy.
 func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id, customerID string) error {
 	var billTo domain.DocumentBillTo
 	var supplier domain.DocumentSupplier
@@ -553,8 +512,8 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 	if err != nil {
 		return fmt.Errorf("issue credit note %s: read parties for the issued-document copy: %w", id, err)
 	}
-	// Decrypt what the customer store encrypted, then encrypt the copy's
-	// buyer PII again, so the copy holds no more plaintext than its source.
+	// Decrypt the customer's fields, then encrypt the buyer's personal data
+	// again, so the copy is no more readable than its source.
 	if billTo, err = billTo.Open(s.enc); err != nil {
 		return fmt.Errorf("issue credit note %s: decrypt parties for the issued-document copy: %w", id, err)
 	}
@@ -577,15 +536,12 @@ func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, id
 	return nil
 }
 
-// SetTaxTransaction persists the upstream reversal transaction id (Stripe:
-// tx_xxx) returned by the tax provider, and clears tax_reversal_pending in the
-// same write: the reversal is recorded and no longer owed. It clears the last
-// failure's message and next try with it. Idempotency guard:
-// the credit note service checks for a non-empty value before calling
-// Provider.Reverse so a retried reversal does not create duplicate reversals.
-// It leaves updated_at alone: the refunds-needing-attention rule reads it as
-// the age of the note's refund, and a reversal the sweep stores late would
-// make a stuck refund look new.
+// SetTaxTransaction implements Store. One write saves the ID and clears the
+// mark, the last failure's message and the next try.
+//
+// It leaves updated_at alone. The list of refunds that need attention takes
+// that as the age of the note's refund, so a reversal saved late would make a
+// stuck refund look new.
 func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id string, taxTransactionID string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -604,13 +560,12 @@ func (s *PostgresStore) SetTaxTransaction(ctx context.Context, tenantID, id stri
 	return tx.Commit()
 }
 
-// RecordTaxReversalFailure keeps the message of a failed reversal try and
-// the time of the next one. It writes only while the reversal is owed and
-// not stored: the first try and the sweep can run on one note at once, and a
-// failure that lands after the other stored the reversal must change
-// nothing. It leaves updated_at alone, because the refunds-needing-attention
-// rule reads it as the note's age, and the wait before the next try grows
-// with it (tax.NextTry).
+// RecordTaxReversalFailure implements Store. The first try and the retry job
+// can run on one note at once. So it writes only while the reversal is owed: a
+// failure that arrives after the other saved the reversal changes nothing.
+//
+// It leaves updated_at alone, for the reason on SetTaxTransaction. The wait
+// before the next try also grows with that age (tax.NextTry).
 func (s *PostgresStore) RecordTaxReversalFailure(ctx context.Context, tenantID, id, message string, next time.Time) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -628,63 +583,50 @@ func (s *PostgresStore) RecordTaxReversalFailure(ctx context.Context, tenantID, 
 	return tx.Commit()
 }
 
-// RefundStatusWrite is one write of a credit note's refund status. The writer
-// names what it read (the refund id, refund_attempt_seq, and for some writes
-// the status), and the store skips the write when the row has moved since, so
-// a write made from an old read never overwrites a newer refund.
+// RefundStatusWrite is one change of a credit note's refund status. It carries
+// what the writer read. The store skips the write when the row has changed
+// since, so an old read never overwrites a newer refund.
 type RefundStatusWrite struct {
 	Status domain.RefundStatus
-	// StripeRefundID: "" keeps the stored id (COALESCE semantics).
+	// StripeRefundID is the refund's ID at Stripe; "" keeps the saved one.
 	StripeRefundID string
-	// ExpectedPriorRefundID is the refund id the writer read ("" for none).
-	// If the row holds another since, the write is skipped (emit still runs,
-	// with changed false).
+	// ExpectedPriorRefundID is the refund ID the writer read, "" for none. The
+	// write is skipped when the row now holds another.
 	ExpectedPriorRefundID string
-	// By is who writes: the issue leg (domain.MoveByIssue, the zero value)
-	// or Retry refund (domain.MoveByRetry). For a write that keeps the refund
-	// id, domain.RefundMove says which status moves it may make. Retry
-	// refund records a status it has just read from Stripe, so it may
-	// correct a failed refund to succeeded. The issue leg may not: it
-	// records the create call's response, which can be older than what an
-	// event or a retry recorded.
+	// By is who writes: the first request after the issue (domain.MoveByIssue,
+	// the zero value), or Retry refund (domain.MoveByRetry). It decides which
+	// status moves are allowed while the refund ID stays the same
+	// (domain.RefundMove).
+	//
+	// Retry refund has just read the status from Stripe, so it may correct
+	// failed to succeeded. The first request may not: its answer can be older
+	// than what an event or a retry has saved.
 	By domain.RefundMover
-	// ExpectedSeq is the refund_attempt_seq the writer's row snapshot held.
-	// If the row's counter has moved since, the write is skipped, as when
-	// ExpectedPriorRefundID differs: a newer answer was recorded.
+	// ExpectedSeq is the refund_attempt_seq the writer read. The write is
+	// skipped when it has moved, because a newer answer was saved.
 	ExpectedSeq int64
-	// ExpectedStatus, when set, is the refund_status the writer read. If the
-	// row's status has moved since, the write is skipped. Retry refund's
-	// read of its stored refund sets it: Retry refund's claim keeps the
-	// refund id and counter, so only the status shows a claim made after
-	// that read.
+	// ExpectedStatus, when set, is the refund status the writer read, and the
+	// write is skipped when it has changed. Retry refund sets it when it reads
+	// its saved refund at Stripe. A claim made after that read keeps the
+	// refund ID and the counter, so only the status shows it.
 	ExpectedStatus domain.RefundStatus
-	// Answer marks a write that records Stripe's answer to a refund request:
-	// a refund Stripe returned, a refusal Stripe ran, or a refund the search
-	// adopted. It moves refund_attempt_seq by one, so the next request goes
-	// under a new key and every write from before it is refused.
+	// Answer says that the write saves Stripe's answer to a refund request: a
+	// refund, a refusal, or a refund the search found. It adds one to
+	// refund_attempt_seq, so the next request gets a new key, and every write
+	// from before this one is skipped.
 	Answer bool
-	// UnknownKey is the idempotency key of the request whose result is
-	// unknown. Required with Status RefundUnknown and forbidden otherwise, so
-	// the stored key is always the one Retry refund must resend (#965). Every
-	// write that changes the row stores it, which clears it on any other
-	// status.
+	// UnknownKey is the idempotency key of a request that got no clear answer.
+	// Retry refund must send the same key again. It is required with
+	// domain.RefundUnknown and refused with any other status, which clears the
+	// saved key.
 	UnknownKey string
 }
 
-// UpdateRefundStatusAudited writes a credit note's refund status and calls
-// emit for its audit row on the same transaction: an emit error rolls the
-// write back. It reads the row under its lock, so prior is the status the
-// write replaced.
+// UpdateRefundStatusAudited implements Store. An error from emit undoes the
+// write.
 //
-// emit always runs, with changed saying whether the row moved. The caller
-// decides whether a write that changes nothing gets an audit row: Retry
-// refund's does, since it asked Stripe. Refund webhooks call
-// ApplyRefundWebhookStatusTx instead, and the service writes no audit row for
-// an event that moves nothing.
-//
-// A write that changes nothing leaves updated_at alone (rule 2 below):
-// domain.CreditNoteRefundNeedsAttentionSQL flags a refund pending over 72
-// hours by updated_at, so that time runs from the last real change.
+// Only Retry refund and the first request come here. Refund webhooks call
+// ApplyRefundWebhookStatusTx.
 func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID, id string, w RefundStatusWrite, emit func(tx *sql.Tx, updated domain.CreditNote, prior domain.RefundStatus, changed bool) error) error {
 	if err := w.validate(); err != nil {
 		return err
@@ -708,20 +650,17 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	}
 
 	// The write rules, in the order the code applies them:
-	//  1. Skip a write whose ExpectedPriorRefundID, ExpectedSeq or
-	//     ExpectedStatus differs from the row: a newer refund, answer or claim
-	//     was recorded since the writer read it. emit still runs, with
-	//     changed false.
-	//  2. Skip the UPDATE for a write that changes nothing, so updated_at
-	//     stays: Stripe saying "still pending" again must not restart the
-	//     needs-attention clock. An Answer write always runs: it moves the
-	//     counter.
-	//  3. Refuse a move on the same refund that domain.RefundMove does not
-	//     give w.By: the issue leg never moves a failed refund, and moves a
-	//     succeeded one only to failed; Retry refund, which records a status
-	//     it has just read from Stripe, may make any move.
-	//  4. Let a write that names a new refund id set any status: a new
-	//     refund starts its own life.
+	//
+	//   1. Skip a write whose ExpectedPriorRefundID, ExpectedSeq or
+	//      ExpectedStatus is not what the row holds.
+	//   2. Skip a write that changes nothing, so updated_at stays. Stripe
+	//      saying "still pending" again must not restart the 72 hours after
+	//      which a pending refund needs attention. An Answer always writes,
+	//      because it moves the counter.
+	//   3. Refuse a move that domain.RefundMove does not give w.By while the
+	//      refund ID stays the same. The first request never moves a failed
+	//      refund, and moves a succeeded one only to failed.
+	//   4. Allow any status with a new refund ID: a new refund starts over.
 	if cur.StripeRefundID != w.ExpectedPriorRefundID || cur.RefundAttemptSeq != w.ExpectedSeq ||
 		(w.ExpectedStatus != "" && cur.RefundStatus != w.ExpectedStatus) {
 		slog.WarnContext(ctx, "refused stale refund-status write (identity, counter or status moved)",
@@ -790,9 +729,9 @@ func (s *PostgresStore) UpdateRefundStatusAudited(ctx context.Context, tenantID,
 	return tx.Commit()
 }
 
-// RefundNotRecordedError reports a refund Stripe made that no credit note
-// holds: the write that would record it was skipped, because the note
-// recorded another refund or answer while the request ran.
+// RefundNotRecordedError reports a refund that Stripe made and no credit note
+// holds. Its write was skipped, because the note saved another refund or
+// answer while the request ran.
 type RefundNotRecordedError struct {
 	CreditNoteID string
 	RefundID     string // the refund Stripe returned
@@ -809,31 +748,27 @@ func (e *RefundNotRecordedError) Error() string {
 		e.RefundID, held, e.RefundID, e.RefundID)
 }
 
-// Is makes the API answer it 409 invalid_state with its message. Only Retry
-// refund returns it. A 409 is not stored under an Idempotency-Key, so the
-// press can be sent again, and the next press finds the refund in Stripe.
+// Is makes the API answer 409 invalid_state with this message. Only Retry
+// refund returns it. A 409 is not saved under an Idempotency-Key, so the
+// operator can press again, and that press finds the refund at Stripe.
 func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.ErrInvalidState }
 
-// refundNotRecorded checks a write that was skipped because the note
-// recorded another answer. When the write carried a refund Stripe returned
-// that the note does not hold, that refund is on no credit note: it logs it
-// as an error, with the credit note's id, and returns
-// *RefundNotRecordedError. Otherwise it returns nil.
+// refundNotRecorded checks a skipped write. When it carried a refund from
+// Stripe that the note does not hold, no note holds that refund: it logs an
+// error and returns *RefundNotRecordedError. Otherwise it returns nil.
 //
-// The error is rare: Retry refund's claim leaves the note unknown, which no
-// refund webhook, MarkRefundReturnedAnotherWay or AttachStripeRefund
-// changes, and presses that read the same refund_attempt_seq send the same
-// key. It still happens when:
-//   - a press read the note before another press's answer was recorded, and
-//     resends a key whose answer Stripe did not keep (a refusal Stripe did
-//     not save, or a key older than 24 hours), so Stripe runs the request
+// This is rare, because Retry refund first claims the note as unknown, and
+// presses that read the same counter send the same key. It can still happen
+// when:
+//
+//   - a press read the note before another press's answer was saved, and sends
+//     a key whose answer Stripe no longer has. Stripe then runs the request
 //     again and can make a refund;
-//   - an old and a new version of Hardcount run at once during an upgrade,
-//     and the old one, which sends other keys, records its refund first;
-//   - (a false alarm) between Retry refund's request and its read of the
-//     new refund's status (GetRefund), another press records that same
-//     refund, the refund fails, and a newer refund is recorded. The error
-//     then names a refund the audit trail holds.
+//   - an old and a new version of Hardcount run at once during an upgrade, and
+//     the old one, which sends other keys, saves its refund first;
+//   - it is a false alarm: another press saved this same refund, it failed,
+//     and a newer one was saved, all before this press read the refund's
+//     status.
 func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held string) error {
 	if !w.Answer || w.StripeRefundID == "" || w.StripeRefundID == w.ExpectedPriorRefundID || w.StripeRefundID == held {
 		return nil
@@ -844,9 +779,9 @@ func refundNotRecorded(ctx context.Context, id string, w RefundStatusWrite, held
 	return err
 }
 
-// validate enforces UnknownKey's rule: present exactly with RefundUnknown. A
-// missing key would leave Retry refund nothing to resend; a stray one would
-// make it resend a request whose result is already known.
+// validate checks that UnknownKey is there exactly when the status is unknown.
+// Without a key Retry refund has nothing to send again. With a key on another
+// status, it would repeat a request whose result is known.
 func (w RefundStatusWrite) validate() error {
 	if (w.Status == domain.RefundUnknown) != (w.UnknownKey != "") {
 		return fmt.Errorf("refund status write: status %q with unknown key %q: the key goes with status unknown and only with it", w.Status, w.UnknownKey)
@@ -854,13 +789,8 @@ func (w RefundStatusWrite) validate() error {
 	return nil
 }
 
-// SetTaxReversalPending writes the marker for a credit note's upstream tax
-// reversal on its own. The two writes that normally move it are elsewhere:
-// IssueDraftTx sets it when the note is issued, and SetTaxTransaction
-// clears it when the reversal is stored. This one is the sweep's, to clear a
-// marker on a note with nothing to reverse. It leaves updated_at alone, as
-// SetTaxTransaction does: the refunds-needing-attention rule reads it as the
-// age of the note's refund.
+// SetTaxReversalPending implements Store. It leaves updated_at alone, for the
+// reason on SetTaxTransaction.
 func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id string, pending bool) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -877,30 +807,13 @@ func (s *PostgresStore) SetTaxReversalPending(ctx context.Context, tenantID, id 
 	return tx.Commit()
 }
 
-// ListPendingCreditNoteTaxReversal returns issued credit notes whose POST-COMMIT
-// upstream tax reversal still needs to run, cross-tenant + scoped by livemode,
-// for RetryPendingCreditNoteTaxReversal. The CN-path counterpart to invoice #310
-// RetryPendingTaxReversal, which scans only voided invoices and so
-// is structurally blind to a CN reversal stamped on a finalized/paid invoice.
+// ListPendingCreditNoteTaxReversal implements Store. It needs no age limit:
+// the note is marked in the statement that issues it, and the mark clears only
+// when the reversal is saved.
 //
-// A note is listed when its marker is set and its invoice has a recorded tax
-// transaction to reverse against. The marker is written by the statement that
-// issues the note (IssueDraftTx) and cleared by the write that stores
-// the reversal (SetTaxTransaction), so there is no issued note that owes a
-// reversal and carries no marker, and the list needs no second arm and no age
-// limit: an owed reversal is listed at each next try until it is made. A
-// marked note whose invoice has no tax transaction yet waits, unlisted, for
-// the invoice's own tax commit. A re-drive sends the per-note key and reference
-// hardcount_tax_rev_<cn.ID>: within the 24 hours Stripe keeps an idempotency
-// key it replays the first answer, so a reversal made at Stripe whose id was
-// not stored is recovered. Later than that, Stripe refuses a second
-// transaction with the same reference and names the first, which the
-// provider adopts (tax.StripeTaxProvider.Reverse).
-//
-// Only due notes are listed: those with no failure recorded first, then
-// those whose next try (RecordTaxReversalFailure) has come, the longest
-// waiting first. The list is cut at batch across tenants, so notes that keep
-// failing must give way to the others.
+// Notes that never failed come first, then those whose next try has waited
+// longest. The list is cut at batch across all tenants, so notes that keep
+// failing must let the others through.
 func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, batch int, livemode bool) ([]domain.CreditNote, error) {
 	if batch <= 0 {
 		batch = 50
@@ -931,9 +844,8 @@ func (s *PostgresStore) ListPendingCreditNoteTaxReversal(ctx context.Context, ba
 	return s.scanNotes(rows)
 }
 
-// insertLineItemTx writes one line item inside the caller's transaction, with
-// its header, so a line can't exist without its committed header (and vice
-// versa).
+// insertLineItemTx inserts one line of a note, on the transaction that inserts
+// the note.
 func (s *PostgresStore) insertLineItemTx(ctx context.Context, tx *sql.Tx, tenantID string, item domain.CreditNoteLineItem) (domain.CreditNoteLineItem, error) {
 	id := postgres.NewID("hc_cnli")
 	now := clock.Now(ctx)
@@ -981,9 +893,8 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, creditNoteI
 	return items, rows.Err()
 }
 
-// creditNoteSort is the credit-note list's ?sort keys, created_at first
-// (the default). The handler refuses any other key or dir with a 422
-// (listorder).
+// creditNoteSort is the ?sort keys of the list, with the default, created_at,
+// first. The handler refuses any other with a 422.
 var creditNoteSort = listorder.New(
 	listorder.Key{Name: "created_at", Column: "created_at"},
 	listorder.Key{Name: "credit_note_number", Column: "credit_note_number"},
@@ -993,12 +904,12 @@ var creditNoteSort = listorder.New(
 	listorder.Key{Name: "issued_at", Column: "issued_at"},
 )
 
-// creditNoteNewestFirst is the list's default order, for the reads that take
-// no ?sort.
+// creditNoteNewestFirst is the list's default order, for reads that take no
+// ?sort.
 const creditNoteNewestFirst = "created_at DESC, id DESC"
 
-// creditNoteOrderBy returns the ORDER BY clause for the credit-note list,
-// with an id tie-break in the same direction.
+// creditNoteOrderBy returns the list's ORDER BY clause. Rows that tie are
+// ordered by ID, in the same direction.
 func creditNoteOrderBy(sort, dir string) (string, error) {
 	return creditNoteSort.OrderBy(sort, dir, "id")
 }

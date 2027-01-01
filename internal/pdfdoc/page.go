@@ -34,10 +34,10 @@ type Doc struct {
 
 	pdf     *gopdf.GoPdf
 	pageTop float64 // where content starts on the current page
-	// measuring is true while Keep works out a block's height. Text,
-	// rightAlign and hLine then draw nothing, but fills, strokes and line
-	// widths set through pdf are written in both passes, as they always
-	// were: a block sets them the same way each time.
+	// measuring is true while Keep works out how tall a block is. Text,
+	// rightAlign and hLine then draw nothing. Colors and line widths are still
+	// set, which does no harm: the block sets the same ones again when it is
+	// drawn.
 	measuring bool
 	wrapErr   error
 	watermark string
