@@ -137,7 +137,7 @@ func chargeClaimWhere(eligibility string) string {
 //     clock decides.
 //
 // Take the hold for one invoice at a time, not for the whole list, because
-// working through a list takes longer than a hold lasts.
+// working through a list can take longer than a hold lasts.
 func (s *PostgresStore) ClaimAutoCollect(ctx context.Context, tenantID, id string) (domain.ChargeHold, error) {
 	return s.claimChargeHold(ctx, tenantID, id, autoCollectClaim.where())
 }

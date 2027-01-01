@@ -256,9 +256,10 @@ func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenan
 // them. What was recorded before is then kept, so a hard decline is not lost.
 //
 // recordChargeAttemptTx is the other writer. It records Hardcount's own
-// request to charge, before the result is known. It replaces neither a
-// success, nor a failure with 'pending' or 'unknown'. On an 'external' attempt
-// it sets its own trigger, actor and time, because Hardcount did make it.
+// charge: before the confirm, when Stripe refuses it, and when the confirm
+// gets no clear answer. It replaces neither a success, nor a failure with
+// 'pending' or 'unknown'. On an 'external' attempt it sets its own trigger,
+// actor and time, because Hardcount did make it.
 func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, stripePaymentMethodID string) error {
 	if paymentIntentID == "" {
 		return nil
@@ -302,7 +303,7 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 //
 // It does not lock the invoice, and no payment waits for it. With a
 // PaymentIntent it is called only after StampPendingConfirm has written the
-// row. Without one it adds a row that nothing else looks for.
+// row. Without one it adds a new row, which no other write touches.
 func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

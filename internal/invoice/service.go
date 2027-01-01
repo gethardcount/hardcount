@@ -116,7 +116,8 @@ type Service struct {
 	// clock is the server's clock. Every action on an invoice has one time,
 	// which is on ctx: the API sets it for a request (api.bindRequestTime),
 	// and a scheduled job sets it for each invoice. Read it with
-	// clock.Now(ctx). Two reads of the real clock in one action could differ.
+	// s.clock.Now(ctx), which gives that time, and the server's when ctx has
+	// none. Two reads of the server's clock in one action could differ.
 	clock           clock.Clock
 	settings        TenantSettingsStore
 	taxCommitter    TaxCommitter

@@ -40,8 +40,11 @@ type paidTopup struct {
 // lockPaidTopupTx takes the customer's credit lock and reads the top-up. An
 // issued invoice may still have to draw on the grant
 // (TopupGrant.PendingDrawInvoice). This does not refuse then; only an unused
-// credit refund does. Other notes record money that has already gone back, so
-// that invoice is charged to the card instead.
+// credit refund does. Other notes record money that has already gone back.
+//
+// What credit then does not cover of that invoice stays owed until the customer
+// buys credit again or the invoice is voided. It is a usage invoice, and no
+// card is charged for one (domain.Invoice.PaidFromCreditOnly).
 func (s *Service) lockPaidTopupTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, unbilledCents int64) (paidTopup, error) {
 	g, spendable, found, err := s.credits.LockTopupGrantAndBalanceTx(ctx, tx, tenantID, inv.ID, clock.Now(ctx))
 	if err != nil {

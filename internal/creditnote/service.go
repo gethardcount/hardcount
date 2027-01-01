@@ -325,8 +325,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 // withFailedCardRefundWay adds what the operator can do to the refusal of a
 // refund that is more than the invoice has left, when a note's card refund
 // failed. That note still counts against what is left. The refund made in
-// Stripe is then often the reason Stripe refused the note's own, so it can
-// only take that refund's place, not be recorded beside it.
+// Stripe may be the reason Stripe refused the note's own, so it can only take
+// that refund's place, not be recorded beside it.
 func withFailedCardRefundWay(err error, notes []domain.CreditNote) error {
 	numbers := failedCardRefunds(notes)
 	var refused *errs.DomainError
