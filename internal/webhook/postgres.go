@@ -760,10 +760,9 @@ func (s *PostgresStore) ListPendingDeliveries(ctx context.Context, limit int) ([
 	rows, err := tx.QueryContext(ctx, `
 		WITH due AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
-			-- next_retry_at IS NULL covers a freshly-created 'pending' row whose
-			-- first-attempt goroutine died before writing an outcome (NULL <= NOW()
-			-- is never true, so it would otherwise strand forever). Sibling pattern:
-			-- the invoice tax-commit list (ListPendingTaxCommit).
+			-- A row without next_retry_at is new, and its first attempt never
+			-- ended, for example because the server stopped. Take it too, or
+			-- it would wait for ever.
 			WHERE status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW())
 			ORDER BY next_retry_at ASC NULLS FIRST
 			LIMIT $2

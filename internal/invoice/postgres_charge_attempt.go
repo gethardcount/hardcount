@@ -150,18 +150,17 @@ func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.
 		WHERE payment_status = 'unknown'
 		  AND updated_at < $1
 		  AND livemode = $2
-		  -- This sweep resolves by reading the PaymentIntent by id. A charge
-		  -- saves its PaymentIntent before confirming, so an unclear outcome
-		  -- always names one; a row without one has nothing to read.
+		  -- A PaymentIntent is needed to ask Stripe. A charge saves its own
+		  -- before it confirms, so an unclear one always has it.
 		  AND COALESCE(stripe_payment_intent_id, '') <> ''
-		  -- Not while a charge still holds the invoice: its charger stamped
-		  -- the invoice unknown before confirming (ADR-137) and may be waiting
-		  -- for Stripe's answer, and a check now would cancel a payment that
-		  -- is about to succeed. The hold ends within minutes.
+		  -- Skip an invoice with a charge hold. Its charge may still be
+		  -- waiting for Stripe (ADR-137), and a check now would cancel a
+		  -- payment that is about to succeed. The hold ends within minutes.
 		  AND `+domain.ChargeHoldFreeSQL("invoices")+`
-		  -- Not a voided invoice whose charge has been flagged as a payment to
-		  -- refund (payment.received_on_voided_invoice): its outcome is known,
-		  -- and it stays unknown because a voided invoice is never paid.
+		  -- Skip a voided invoice whose payment is already marked for a
+		  -- refund (payment.received_on_voided_invoice). Its outcome is
+		  -- known, but it stays unknown, because a voided invoice is never
+		  -- paid.
 		  AND NOT (status = 'voided'
 		       AND payment_anomaly_payment_intent_id IS NOT DISTINCT FROM stripe_payment_intent_id)
 		UNION ALL
@@ -172,11 +171,10 @@ func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.
 		  AND a.outcome IN ('pending', 'unknown') AND a.stripe_payment_intent_id <> ''
 		  AND i.updated_at < $1
 		  AND i.livemode = $2
-		-- Least-recently-observed first, never-observed ahead of everything
-		-- (migration 0167): every poll stamps provider_synced_at, so a row that
-		-- cannot be resolved rotates to the back and never keeps this LIMITed
-		-- queue from a newly unclear charge. Such rows are ordered last, not
-		-- left out: the sweep is what notices when their payment finishes.
+		-- Those never checked come first, then the one checked longest ago
+		-- (migration 0167). So invoices that stay unclear do not keep a new
+		-- one waiting. They stay in the list, because this check is what sees
+		-- their payment end.
 		ORDER BY provider_synced_at ASC NULLS FIRST, updated_at ASC
 		LIMIT $3
 	`, olderThan, livemode, limit)
@@ -417,10 +415,9 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 			ON CONFLICT (tenant_id, stripe_payment_intent_id)
 				WHERE stripe_payment_intent_id <> ''
 			DO UPDATE SET
-				-- A row that recorded success keeps it. A row a sweep closed
-				-- as failed keeps that too against a late "pending" or
-				-- "unknown" note from a charger that stalled past its hold:
-				-- the sweep's 'failed' knows more than that note.
+				-- A success stays. So does a failure, when the new outcome is
+				-- only pending or unknown: that comes from a charge that was
+				-- held up, and the failure was found out later.
 				outcome = CASE WHEN invoice_charge_attempts.outcome = 'succeeded'
 						OR (invoice_charge_attempts.outcome = 'failed' AND EXCLUDED.outcome IN ('pending', 'unknown'))
 					THEN invoice_charge_attempts.outcome ELSE EXCLUDED.outcome END,
@@ -429,26 +426,22 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 					THEN EXCLUDED.provider_reason ELSE invoice_charge_attempts.provider_reason END,
 				amount_cents = CASE WHEN EXCLUDED.amount_cents > 0
 					THEN EXCLUDED.amount_cents ELSE invoice_charge_attempts.amount_cents END,
-				-- Kept when this write does not know them: see
-				-- upsertChargeAttemptTx.
+				-- Keep what this write does not know (upsertChargeAttemptTx).
 				decline_code = CASE WHEN EXCLUDED.decline_code <> ''
 					THEN EXCLUDED.decline_code ELSE invoice_charge_attempts.decline_code END,
 				stripe_payment_method_id = CASE WHEN EXCLUDED.stripe_payment_method_id <> ''
 					THEN EXCLUDED.stripe_payment_method_id ELSE invoice_charge_attempts.stripe_payment_method_id END,
-				-- The writer that made the attempt owns its date, by the same
-				-- trigger_source rule as below: an early report's settle stamps
-				-- the settle's time, this writer stamps the charge's own
-				-- instant.
+				-- If a webhook was first, the row has the time of the
+				-- webhook. Take the time of the charge.
 				effective_at = CASE WHEN invoice_charge_attempts.trigger_source = 'external'
 					THEN EXCLUDED.effective_at ELSE invoice_charge_attempts.effective_at END,
-				-- A report that beat this writer (its webhook arrived first)
-				-- inserted the row as 'external'. This writer made the attempt,
-				-- so its trigger is the truth: the timeline label and the
-				-- attempt order (hardcountAttemptStandingTx) both read it.
+				-- If a webhook was first, it saved the row as external. This
+				-- write knows the real trigger, which the timeline and the
+				-- order of attempts (hardcountAttemptStandingTx) need.
 				trigger_source = CASE WHEN invoice_charge_attempts.trigger_source = 'external'
 					THEN EXCLUDED.trigger_source ELSE invoice_charge_attempts.trigger_source END,
-				-- The actor goes with the trigger: a report's row has none.
-				-- Every SET reads the row as it was, so the two CASEs agree.
+				-- A row from a webhook has no actor. All of these read the
+				-- row as it was before, so they agree.
 				actor_type = CASE WHEN invoice_charge_attempts.trigger_source = 'external'
 					THEN EXCLUDED.actor_type ELSE invoice_charge_attempts.actor_type END,
 				actor_id = CASE WHEN invoice_charge_attempts.trigger_source = 'external'

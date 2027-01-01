@@ -327,19 +327,16 @@ func (s *PostgresStore) Upsert(ctx context.Context, tenantID string, pm PaymentM
 		    card_exp_month   = EXCLUDED.card_exp_month,
 		    card_exp_year    = EXCLUDED.card_exp_year,
 		    card_fingerprint = COALESCE(EXCLUDED.card_fingerprint, payment_methods.card_fingerprint),
-		    -- Kept, except when this attach takes the default (a setup flow,
-		    -- or a refused default replaced): the old default was cleared
-		    -- above, so this row must take its place or the customer would be
-		    -- left with none.
+		    -- This card stays as it was, unless it is to become the default.
+		    -- The old default was cleared above, so the customer would have
+		    -- none.
 		    is_default       = payment_methods.is_default OR $11,
 		    updated_at       = now()
-		-- The saved row is updated only when both hold:
-		--   - it is not removed: a removed card is never made active again;
-		--   - it is this customer's: this attach holds only this customer's
-		--     card lock, and without the check it would rewrite the owner's
-		--     row, and could leave this customer, whose default it cleared
-		--     above, with no default card.
-		-- Otherwise no row is returned, and the attach rolls back.
+		-- Update the saved card only if both are true. Otherwise no row comes
+		-- back, and nothing is saved.
+		-- - It is not removed. A removed card never becomes active again.
+		-- - It is this customer's. Only this customer's cards are locked
+		--   here, so another's must not be changed.
 		WHERE payment_methods.detached_at IS NULL
 		  AND payment_methods.customer_id = EXCLUDED.customer_id
 		RETURNING `+pmSelectCols,

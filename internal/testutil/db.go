@@ -269,8 +269,8 @@ func dropAllTablesErr(pool *sql.DB) error {
 		DO $$
 		DECLARE stmts text[]; stmt text;
 		BEGIN
-			-- Every statement is built before the first DROP: a name read
-			-- after a CASCADE dropped its object would print as a bare OID.
+			-- Build all statements before the first DROP. CASCADE can drop an
+			-- object that comes later, and its name could then not be read.
 			SELECT array_agg(s) INTO stmts FROM (
 				SELECT format('DROP %s IF EXISTS %s CASCADE',
 				              CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
