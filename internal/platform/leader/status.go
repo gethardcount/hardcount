@@ -15,9 +15,8 @@ type StatusRow struct {
 	Paused       bool
 }
 
-// Status reads the leader_status view for all roles. It is the cluster fact
-// behind the hardcount_leader_* gauges and the runbook's first query. A role
-// that has never ticked reports HasTicked=false with LastTickAgeS=0.
+// Status reads the state of every role. A role that has never completed a run
+// has HasTicked false and LastTickAgeS 0.
 func Status(ctx context.Context, db *sql.DB) ([]StatusRow, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT role, held, last_tick_age_s, paused_at IS NOT NULL

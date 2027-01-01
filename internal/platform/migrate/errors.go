@@ -91,9 +91,8 @@ func (e *FileError) Error() string {
 
 func (e *FileError) Unwrap() error { return e.Err }
 
-// LockTimeoutError says a migration could not get a table lock within
-// MIGRATION_LOCK_TIMEOUT (#987). The migration ran in one transaction, so
-// Postgres undid all of it and goose recorded nothing.
+// LockTimeoutError means that a migration did not get a table lock within
+// MIGRATION_LOCK_TIMEOUT. The migration was undone and is not recorded.
 type LockTimeoutError struct {
 	Version int64
 	Name    string

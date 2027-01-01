@@ -30,26 +30,24 @@ type Panics struct {
 	first any
 }
 
-// Guard recovers a panic in the part it is deferred in. It logs the panic at
-// error level with the stack and args, which name the part (a step, or a row
-// id). It keeps the first panic for Repanic. Guard must be the deferred call
-// itself (`defer p.Guard(...)`). Called any other way, it recovers nothing.
+// Guard recovers a panic in the part where it is deferred, and logs it with
+// args, which name the part. It keeps the first panic for Repanic. Defer it
+// directly (`defer p.Guard(...)`), or it recovers nothing.
 func (p *Panics) Guard(args ...any) {
 	r := recover()
 	if r == nil {
 		return
 	}
-	// The stack is taken here, while the panicking frames are still on it.
-	// The scheduler's own log line, after Repanic, shows only Repanic.
+	// Log the stack now. The scheduler's own log line, after Repanic, no
+	// longer has it.
 	slog.Error("step panicked; running the rest", append(args, "panic", r, "stack", string(debug.Stack()))...)
 	if p.first == nil {
 		p.first = r
 	}
 }
 
-// Panicked reports whether Guard kept a panic. The panic that Repanic raises
-// drops the caller's return values. So a caller that collected errors for
-// its own caller to log logs them itself first.
+// Panicked reports whether a part panicked. Repanic loses the caller's return
+// values, so a caller with errors to return must log them first.
 func (p *Panics) Panicked() bool { return p.first != nil }
 
 // Repanic raises the first panic Guard kept, if any.

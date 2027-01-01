@@ -1,4 +1,4 @@
-// Package wired checks at start-up that the server's parts have each other.
+// Package wired checks at start-up that every part of the server has been set.
 package wired
 
 import (

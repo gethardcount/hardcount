@@ -1,18 +1,13 @@
-// Package request holds one HTTP request's record: what the layers of the
-// request learn about it, readable by every layer, inner or outer.
+// Package request keeps a record of each HTTP request, which every layer can
+// read: its route, client address, caller, status and whether it is audited.
 //
-// A middleware that adds to the context hands its handler a new
-// *http.Request, so a layer never sees what the layers inside it added: the
-// access log wraps authentication and still has to name who made the
-// request. So the root makes one record per request (Begin). The route and
-// the client address are known there; what is learned later (the caller,
-// the status, the audit mark) is written to the record; and every layer
-// reads it through Of.
+// A context cannot do this. What an inner layer adds to it, an outer one never
+// sees, and the access log is outside authentication but must name the caller.
+// So Begin makes one record for each request, the layers write to it, and Of
+// reads it.
 //
-// A fact about the request that more than one layer reads belongs on the
-// record: its route, caller, client address, status and audit mark. What a
-// callee needs to do its work stays on the context: the tenant, the mode,
-// the instant.
+// Put a fact here when more than one layer reads it. What the code below needs
+// to do its work stays in the context: the tenant, the mode and the time.
 package request
 
 import (
@@ -57,9 +52,8 @@ type Record struct {
 	actor    Actor
 	clientIP string
 	writer   chimw.WrapResponseWriter
-	// audited is the audit mark: the request's audit story is accounted
-	// for, by a row that landed or by code that declared it changed
-	// nothing (audit.MarkSkip).
+	// audited is true once the request has written an audit row or said that
+	// it changed nothing (audit.MarkSkip).
 	audited atomic.Bool
 }
 
@@ -73,7 +67,7 @@ func (rec *Record) Actor() Actor { return rec.actor }
 // TCP peer when nothing was resolved. It is never empty.
 func (rec *Record) ClientIP() string { return rec.clientIP }
 
-// Audited reports whether the request's audit story is accounted for
+// Audited reports whether the request has written its audit row or needs none
 // (MarkAudited).
 func (rec *Record) Audited() bool { return rec.audited.Load() }
 
@@ -104,9 +98,8 @@ func Begin(route func(*http.Request) Route) func(http.Handler) http.Handler {
 	}
 }
 
-// Of returns the request's record. Every request through the server has
-// one (Begin), so a missing record is a mis-wired server: Of logs it and
-// panics, and no reader can take "no record" for a fact.
+// Of returns the request's record. Every request has one, so without it the
+// server is put together wrongly, and Of panics.
 func Of(ctx context.Context) *Record {
 	rec, ok := ctx.Value(ctxKey{}).(*Record)
 	if !ok {
@@ -120,10 +113,9 @@ func Of(ctx context.Context) *Record {
 // SetActor names the request's actor on its record.
 func SetActor(ctx context.Context, a Actor) { Of(ctx).actor = a }
 
-// MarkAudited marks the request's audit story accounted for. Only the audit
-// package may call this (internal/arch holds it). With no record it does
-// nothing: a job or the CLI writes audit rows with no request, and nothing
-// observes them.
+// MarkAudited notes that the request has its audit row or needs none. Only
+// package audit may call it (internal/arch checks that). Without a request, as
+// in a job, it does nothing.
 func MarkAudited(ctx context.Context) {
 	if rec, ok := ctx.Value(ctxKey{}).(*Record); ok {
 		rec.audited.Store(true)

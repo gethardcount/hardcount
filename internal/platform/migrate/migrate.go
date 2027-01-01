@@ -64,23 +64,18 @@ func migrationFiles() fs.FS {
 	return sub
 }
 
-// openPool opens a pool of one connection for one command. The caller
-// closes it before returning.
+// openPool opens a pool with one connection, for one command. The caller must
+// close it.
 //
-// One connection is enough. goose runs every file on the connection that
-// holds its lock, and a Go migration in a transaction (the baseline) uses
-// that same connection. A Go migration without a transaction would need a
-// second connection. goose refuses such a migration when the pool has one
-// connection, so the file fails loudly instead of waiting forever.
+// One connection is enough, because goose runs every migration on the one that
+// holds its lock. A Go migration without a transaction would need a second
+// one. goose refuses it then, so it cannot wait for ever.
 //
-// Every session carries lock_timeout from MIGRATION_LOCK_TIMEOUT (#987), so
-// a migration that cannot get a table lock stops instead of queueing every
-// app query on that table behind it. statement_timeout is left alone: a
-// migration that holds its locks should finish.
+// Each session has the lock_timeout of MIGRATION_LOCK_TIMEOUT. There is no
+// statement_timeout, because a migration that has its locks should finish.
 //
-// Closing the pool matters. An index-build file that fails leaves
-// lock_timeout = 0 on its session, because its RESET never ran, and the
-// next command must not reuse that session.
+// Close the pool after each command. A failed index build leaves its session
+// without a lock_timeout, and the next command must not use that session.
 func openPool(dsn string) (*sql.DB, error) {
 	timeout, err := lockTimeout()
 	if err != nil {

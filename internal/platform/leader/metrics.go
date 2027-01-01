@@ -15,31 +15,25 @@ var leaderLeaseLost = promauto.NewCounterVec(
 	[]string{"role", "reason"},
 )
 
-// RecordLeaseLost counts a lost lease (leader.LostFunc adapter).
+// RecordLeaseLost counts a run that did not complete. It is a LostFunc.
 func RecordLeaseLost(role, reason string) {
 	leaderLeaseLost.WithLabelValues(role, reason).Inc()
 }
 
-// InitLeaseLost exports hardcount_leader_lease_lost_total{role,
-// reason="panicked"} at 0 for each role, at boot. The alert that pages is
-// increase(...[1h]) > 0, and a series first exported at 1 has no earlier
-// sample. Without the 0, the first panicked tick after a start would never
-// page. Prometheus advises exporting a default value, such as 0, for any time
-// series you know may exist. Only "panicked" is created. A heartbeat_timeout
-// series created now would page on one timeout, and that waits for the
-// heartbeat fix, RL-F2. ADR-114 records the same rule in its amendment
-// 2026-10-19, "a panic stops one step", item 6.
+// InitLeaseLost sets the count of panicked runs to 0 for each role at
+// start-up. The alert looks for an increase, so without the 0 the first panic
+// after a start would raise none. Only "panicked" starts at 0: a single
+// heartbeat_timeout must not raise the alert (ADR-114).
 func InitLeaseLost(roles ...string) {
 	for _, role := range roles {
 		leaderLeaseLost.WithLabelValues(role, "panicked")
 	}
 }
 
-// leaderStatusCollector exposes leader_leases as gauges, with a query on
-// every scrape. It does not cache, because a cached "last tick 30s ago" is
-// exactly the false value an operator alerts on.
-// hardcount_leader_last_tick_age_seconds is the cluster fact: when the role
-// last finished a tick on any replica.
+// leaderStatusCollector exports the leases as metrics. It reads them on every
+// scrape, because an old "last run 30s ago" would hide a job that is stuck.
+// hardcount_leader_last_tick_age_seconds is the time since a role last
+// completed a run on any copy.
 type leaderStatusCollector struct {
 	query        func(context.Context) ([]StatusRow, error)
 	age          *prometheus.Desc
@@ -48,9 +42,8 @@ type leaderStatusCollector struct {
 	scrapeFailed *prometheus.Desc
 }
 
-// RegisterStatusMetrics wires the leader_status collector. Call it once, at
-// boot. A second call panics on the duplicate registration, which is the
-// right outcome for wiring it twice.
+// RegisterStatusMetrics registers the metrics of the leases. Call it once; a
+// second call panics.
 func RegisterStatusMetrics(reg prometheus.Registerer, query func(context.Context) ([]StatusRow, error)) {
 	reg.MustRegister(&leaderStatusCollector{
 		query:        query,

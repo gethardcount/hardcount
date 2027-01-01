@@ -23,8 +23,8 @@ var ErrAlreadyBootstrapped = errs.InvalidState("bootstrap already completed — 
 // account. The CLI prints re-run guidance on it; HTTP maps it to 409.
 var ErrOwnerEmailExists = errs.AlreadyExists("owner_email", "an account with this email already exists")
 
-// AuditTxLogger writes an audit row on the caller's transaction (ADR-090).
-// *audit.Logger satisfies it.
+// AuditTxLogger writes an audit row in the caller's transaction (ADR-090).
+// *audit.Logger implements it.
 type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }

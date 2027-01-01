@@ -50,8 +50,7 @@ func NewService(db *postgres.DB, auditLogger AuditTxLogger) *Service {
 }
 
 // auditKeyChange writes the audit row of a change to key on tx, labelled with
-// the key's id and name. metadata must never hold the key, its hash or its
-// salt.
+// the key's id and name. metadata must never hold the key or its hash.
 func (s *Service) auditKeyChange(ctx context.Context, tx *sql.Tx, action string, key domain.APIKey, metadata map[string]any) error {
 	return s.auditLogger.LogInTxFields(ctx, tx, action, "api_key", key.ID, key.Name, metadata)
 }

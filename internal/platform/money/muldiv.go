@@ -1,4 +1,5 @@
-// Package money holds small, dependency-free helpers for integer-cents math.
+// Package money multiplies, divides and adds amounts in cents without
+// overflow.
 package money
 
 import (
