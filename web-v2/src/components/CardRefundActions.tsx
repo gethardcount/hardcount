@@ -21,16 +21,19 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-// useCardRefundActions holds what a credit note whose card refund has not
-// succeeded can do: Retry refund, and for a failed refund "Mark as returned
-// another way", which asks first (dialog). lib/creditNoteRefunds decides
-// which are offered. A refusal shows the server's sentence. The invoice
-// page draws them as buttons (CardRefundActions), the Credit notes page as
-// items of a row's menu.
+// useCardRefundActions gives what an operator can do about a credit note whose
+// card refund has not succeeded: retry it, or, for a refund that failed, mark
+// it as returned another way. The second asks first (dialog).
+// lib/creditNoteRefunds decides which are offered. If the server refuses, its
+// sentence is shown.
+//
+// The invoice page draws them as buttons (CardRefundActions), and the Credit
+// notes page as items of a row's menu.
 export function useCardRefundActions(note: RefundNote & { id: string }, { onChanged, onOpenInvoice }: {
   onChanged: () => void
-  // Where a refusal for a refund made in Stripe that is not recorded sends
-  // the operator: the invoice, which records it. Absent on the invoice page.
+  // Opens the invoice. It is offered when a retry is refused because of a
+  // refund made in Stripe, which the operator records on the invoice. Leave it
+  // out on the invoice page itself.
   onOpenInvoice?: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -91,8 +94,8 @@ export function useCardRefundActions(note: RefundNote & { id: string }, { onChan
   }
 }
 
-// CardRefundActions is those actions as buttons, on the invoice page's
-// Post-payment adjustments row.
+// CardRefundActions shows those actions as buttons, on the invoice page under
+// Post-payment adjustments.
 export function CardRefundActions({ note, onChanged }: {
   note: RefundNote & { id: string }
   onChanged: () => void

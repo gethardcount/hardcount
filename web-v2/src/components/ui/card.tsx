@@ -2,8 +2,8 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-// Card: a resting surface. Only an `interactive` card (one the whole card is
-// clickable) lifts on hover; a static card that lifted read as clickable.
+// Card lifts on hover only with interactive, which is for a card that can be
+// clicked as a whole. Otherwise it would look as if it could be.
 function Card({
   className,
   size = "default",

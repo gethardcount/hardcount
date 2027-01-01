@@ -25,19 +25,18 @@ import { api } from '@/lib/api'
 import { money, shiftDecimal } from '@/lib/priceDisplay'
 import { amountInputError, dollarsToRateCents } from '@/lib/priceInput'
 
-// The Pricing page's Provider costs tab (ADR-079): the operator's COGS
-// table — what THEY pay LLM providers per token. Feeds the per-event cost
-// stamp at ingest and the customer margin card. Current-rate semantics: editing a rate only affects
-// NEW events; history keeps its stamp.
+// ProviderCostsTab is the Provider costs tab of the Pricing page: what the
+// operator pays the AI providers for tokens (ADR-079). The server saves the
+// cost on each usage event when it arrives, and the Margin card adds them up. A
+// changed rate counts only for new events.
 //
-// The API takes unit_cost_cents, US cents per token. Providers publish token
-// prices per 1M tokens, so the tab takes and shows dollars per 1M tokens and
-// converts by moving the decimal point (no float math): $3.00 per 1M tokens
-// is 300 cents per 1M, 0.0003 cents per token.
+// The API takes cents for one token. Providers publish dollars for 1M tokens,
+// so the tab shows that and moves the decimal point, without float math: $3.00
+// for 1M tokens is 0.0003 cents for one.
 export function ProviderCostsTab() {
   const queryClient = useQueryClient()
 
-  // The whole rate table, every page.
+  // All the rates, from every page of the list.
   const { data, isLoading, error: loadError, refetch } = useQuery({
     queryKey: getListProviderCostsQueryKey(),
     queryFn: () => api.listProviderCosts(),
@@ -62,8 +61,8 @@ export function ProviderCostsTab() {
       onError: (err) => showApiError(err, 'Failed to save rate'),
     },
   })
-  // Deleting a rate asks first: new usage of that model and token type then
-  // records no cost, and there is no undo.
+  // Ask before deleting a rate. New usage of that model then has no cost, and
+  // this cannot be undone.
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; model: string; token_type: string } | null>(null)
   const remove = useDeleteProviderCost({
     mutation: {
@@ -76,10 +75,10 @@ export function ProviderCostsTab() {
     },
   })
 
-  // Cents per 1M tokens, or null when the box does not hold a plain number.
+  // Cents for 1M tokens, or null if the box does not hold a number.
   const centsPerMillion = dollarsToRateCents(costPerMillion)
-  // Said under the box once something is typed, so a disabled Save is never
-  // the only sign ("9,50" is refused, not read as 950).
+  // Say under the box what is wrong, so that the operator knows why Save is
+  // disabled. "9,50" is an error and not 950.
   const costError = costPerMillion.trim() !== '' && (centsPerMillion === null || centsPerMillion.startsWith('-'))
     ? amountInputError(costPerMillion, '3.00', false)
     : null
@@ -164,7 +163,7 @@ export function ProviderCostsTab() {
         </CardHeader>
         <CardContent>
           {loadError ? (
-            // Not "No rates yet": a failed load must not look like an empty table.
+            // Show the error. "No rates yet" would be wrong.
             <LoadError what="rates" error={loadError} onRetry={() => refetch()} />
           ) : isLoading ? (
             <div className="flex justify-center p-8">

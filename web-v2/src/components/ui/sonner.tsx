@@ -2,9 +2,9 @@ import { useEffect, useState } from "react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
-// The app's theme is the `dark` class on <html> (hooks/useDarkMode, owned by
-// Layout). The Toaster lives outside Layout, so it watches that class rather
-// than sharing the hook's state; without a theme, sonner stays light.
+// Reads the theme from the dark class on <html>, which Layout sets
+// (hooks/useDarkMode). The Toaster is outside Layout, so it cannot share the
+// hook's state. Without a theme, the toasts would always be light.
 function useHtmlTheme(): "light" | "dark" {
   const read = () => (document.documentElement.classList.contains("dark") ? "dark" : "light")
   const [theme, setTheme] = useState<"light" | "dark">(read)

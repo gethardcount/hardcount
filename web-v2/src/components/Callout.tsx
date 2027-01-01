@@ -31,15 +31,15 @@ export function Callout({
 }: {
   tone?: CalloutTone
   icon?: LucideIcon
-  // Optional so a status line can be a single sentence.
+  // Leave it out when one sentence says it all.
   title?: ReactNode
   // The one sentence. Extra lines that depend on state may follow it.
   children?: ReactNode
   actions?: ReactNode
   details?: ReactNode
   detailsLabel?: string
-  // A second, separately labelled disclosure under Details (the invoice
-  // notice's "Provider response": Stripe's words, kept apart from Hardcount's).
+  // A second part under Details with its own label. The invoice notice uses it
+  // for Stripe's own words, apart from Hardcount's.
   footer?: ReactNode
   className?: string
   role?: 'alert' | 'status'

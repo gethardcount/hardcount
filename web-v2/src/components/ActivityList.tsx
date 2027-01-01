@@ -8,23 +8,22 @@ import {
 } from '@/lib/activityLine'
 import { cn } from '@/lib/utils'
 
-// The shared activity list (ADR-128): rows grouped under day headers, in the
-// order the server sent them.
-// Every word comes from the line; this component formats money and times,
-// draws links and the tone's dot, and lays the row out. Every date and time
-// is a <time> element, which the e2e text-parity check relies on.
+// The activity list that several pages share (ADR-128). It groups the rows by
+// day, in the order the server sent them. The words come from the server. This
+// component formats the money and the times, draws the links and the colored
+// dot, and lays out the row:
 //
-// Row shape:
 //   ● Title · amount                                  10:00 AM
 //     Problem line (failure and warning rows)
 //     Detail · Detail · Actor
 //
-// The zone is the account's (useTenantTimezone, which re-renders when
-// /v1/settings arrives on a cold deep link), never the browser's.
+// Put every date and time in a <time> element, because an e2e test compares the
+// texts without them. The times are in the account's zone (useTenantTimezone),
+// never the browser's.
 
 export function ActivityZone({ lines }: { lines: readonly ActivityLine[] }) {
-  // Every time the card shows, not only the row times: a time part can sit on
-  // the other side of a summer-time change.
+  // Read every time that the card shows, not only the row times. A time inside
+  // a line can be on the other side of a summer-time change.
   const text = zoneHeader(lineTimes(lines), useTenantTimezone())
   if (!text) return null
   return <span className="text-xs font-normal text-muted-foreground">{text}</span>

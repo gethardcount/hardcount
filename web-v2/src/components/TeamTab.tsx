@@ -23,9 +23,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-// TeamTab is the Settings → Team surface: who can sign in to this
-// workspace, and Remove. Minimal by design — no RBAC yet; every member has
-// full access. Roles show as informational badges only.
+// TeamTab is the Team tab of Settings: who can sign in to this workspace, and
+// Remove. There are no permissions. Every member can do everything, and the
+// role is only shown.
 export function TeamTab() {
   const { user } = useAuth()
   const queryClient = useQueryClient()

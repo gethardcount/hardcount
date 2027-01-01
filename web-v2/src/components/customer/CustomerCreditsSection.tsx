@@ -17,17 +17,19 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { CreditDialog } from '@/pages/Credits'
 import { SellCreditDialog } from '@/components/SellCreditDialog'
 
-// CustomerCreditsSection is the customer page's credit picture: the credit
-// left in each currency, with its parts and how far past zero
-// (lib/liveCredit), and where the credit went
-// (granted, used by invoices, expired, revoked, deducted); every grant, including the finished ones behind a
-// toggle; the latest ledger entries; Sell credit (a top-up the customer
-// pays) and Grant credit (credit with no payment).
-// A grant that was fully applied to an invoice used to leave no trace here.
-// Every amount is shown in its own currency (ADR-129); `currency` is only
-// the customer's billing currency, the default of the grant dialog.
-// A grant's expired state is counted from the customer's now; while that is
-// not known, a grant with credit left shows as stored (active).
+// CustomerCreditsSection is the Credits section of the customer page:
+//
+// - for each currency, the credit that is left, what it is made of, and how far
+//   below zero it is (lib/liveCredit);
+// - where the credit went: granted, used by invoices, expired, revoked,
+//   deducted;
+// - every grant, with the finished ones behind a toggle;
+// - the newest ledger entries;
+// - Sell credit, which the customer pays for, and Grant credit, which is free.
+//
+// Every amount is in its own currency (ADR-129). currency is only the default
+// of the grant dialog. Whether a grant has expired depends on the customer's
+// now. Until that is known, a grant with credit left shows as active.
 export function CustomerCreditsSection({ customer, currency, readOnly }: {
   customer: Customer
   currency?: string
@@ -40,15 +42,15 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
   const [grantOpen, setGrantOpen] = useState(false)
   const [sellOpen, setSellOpen] = useState(false)
 
-  // The same reads as the page's top figure, so one request of each serves
-  // both. No zero fallback: a balance that failed to load shows a dash with
-  // Retry.
+  // The queries of the figure at the top of the page, so each runs once. If one
+  // fails, show a dash and Retry, never zero.
   const { figure, live, settled: balance } = useCustomerCreditFigure(customerId)
   const grants = useQuery({
     queryKey: ['credit-grants', customerId, 'all'],
     queryFn: () => api.listCreditGrants(customerId, true),
   })
-  // Under ['credits'] so invalidateMoneySurfaces refreshes it.
+  // The key starts with 'credits', so that invalidateMoneySurfaces refreshes
+  // it.
   const ledger = useQuery({
     queryKey: ['credits', 'customer-recent-ledger', customerId],
     queryFn: () => api.listLedger(customerId, { limit: 5, sort: 'created_at', dir: 'desc' }),
@@ -56,7 +58,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
 
   const split = splitGrants(grants.data?.grants ?? [], now)
   const shown = showFinished ? [...split.active, ...split.finished] : split.active
-  // Where each currency's credit went, from the settled balance.
+  // Where the credit of each currency went.
   const totalsBy = new Map((balance.data?.data ?? []).map(b => [b.currency, b]))
   const remaining = new Map((grants.data?.remaining_by_currency ?? []).map(r => [r.currency, r]))
 
@@ -86,8 +88,8 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
           ) : figure.figures.length === 0 ? (
             <p className="mt-1 text-xl font-semibold tabular-nums">{currency ? formatCents(0, currency) : formatCentsBare(0)}</p>
           ) : (
-            // One block per currency: credit pays only invoices in its own
-            // currency and is never converted.
+            // One block for each currency, because credit pays only invoices in
+            // its own currency.
             <div className="mt-1 flex flex-wrap gap-x-8 gap-y-3">
               {figure.figures.map(f => {
                 const t = totalsBy.get(f.currency)
@@ -100,10 +102,9 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
                     {f.pastZero && <p className="mt-0.5 text-xs text-warning-foreground tabular-nums">{f.pastZero}</p>}
                     {totals && <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">{totals}</p>}
                     {r && (r.commit_remaining_cents > 0 || r.promotional_remaining_cents > 0) && (
-                      // Kind split of the balance: money-backed commit must not
-                      // read as one number with free promotional credit. Both
-                      // are what is left, so they add up to the balance, not to
-                      // the granted total above.
+                      // Show bought credit and free credit apart. Both are what
+                      // is left, so together they are the balance, and not the
+                      // granted total above.
                       <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                         {r.commit_remaining_cents > 0 && <>Bought credit left {formatCents(r.commit_remaining_cents, f.currency)}</>}
                         {r.commit_remaining_cents > 0 && r.promotional_remaining_cents > 0 && ' · '}
@@ -116,8 +117,7 @@ export function CustomerCreditsSection({ customer, currency, readOnly }: {
             </div>
           )}
           {balance.isError && !live.isError && (
-            // The live read answered but the settled one failed: where the
-            // credit went (granted, used by invoices) is not known.
+            // The credit that is left is known, but not where the rest went.
             <div className="mt-2 flex items-center gap-2">
               <p className="text-xs text-muted-foreground" title="Couldn't load where the credit went">—</p>
               <Button variant="outline" size="xs" onClick={() => balance.refetch()}>Retry</Button>

@@ -6,9 +6,9 @@ interface HardcountLogoProps {
   className?: string
 }
 
-// The Hardcount mark: a tally of five. Four upright strokes in the current
-// text colour and one copper stroke across them. It is the same drawing as
-// the website's logo and web-v2/public/favicon.svg.
+// The Hardcount mark: four upright strokes in the text color and a copper one
+// across them. It is the same drawing as on the website and in
+// web-v2/public/favicon.svg.
 function HardcountMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 60 52" aria-hidden="true" className={cn('shrink-0', className)}>

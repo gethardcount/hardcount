@@ -7,20 +7,20 @@ import { Labels } from '@/components/PlanPricesCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 
-// SHOWN is how many lines the card lists before "Show all".
+// SHOWN is how many lines are listed before "Show all".
 const SHOWN = 5
 
-// usd shows a provider cost, in US cents, as the margin card does: to the
-// cent from $0.10, to four places below.
+// usd returns a provider's cost, given in US cents, as the Margin card shows
+// it: two places from $0.10, and four below that.
 function usd(cents: string): string {
   const d = Number(cents) / 100
   const places = d >= 0.1 ? 2 : 4
   return `${getCurrencySymbol('USD')}${d.toLocaleString('en-US', { minimumFractionDigits: places, maximumFractionDigits: places })}`
 }
 
-// UnpricedUsageCard is Home's list of usage no price bills: one line per
-// plan, meter and labels, each with "Add price", which opens the plan's Add
-// price dialog filled in. It shows nothing while the list is empty.
+// UnpricedUsageCard is the list on Home of usage that no price bills. Each line
+// has an "Add price" button, which opens the plan's Add price dialog with the
+// meter and labels filled in. Without such usage it shows nothing.
 export function UnpricedUsageCard() {
   const [all, setAll] = useState(false)
   const { data } = useQuery({ queryKey: ['unpriced-usage'], queryFn: api.listUnpricedUsage })

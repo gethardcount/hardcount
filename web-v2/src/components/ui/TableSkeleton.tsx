@@ -5,25 +5,18 @@ import { cn } from '@/lib/utils'
 interface TableSkeletonProps {
   columns: number
   rows?: number
-  // Optional CSS widths for each body-cell skeleton bar, one per column.
-  // If omitted a varied default pattern is used so the shimmer reads as
-  // "real data" rather than a uniform block. Provide explicit widths on
-  // pages where the column semantics are known (e.g., short status cell).
+  // The CSS width of the gray bar in each column. Without it, the widths vary,
+  // so that it looks like real data.
   widths?: string[]
 }
 
-// Default bar widths cycle through a pattern that mimics realistic list
-// data — wide name/description cells, narrower status/date cells. Pages
-// can override via `widths` when the column mix differs noticeably.
+// Wide for names and narrow for a status or a date.
 const DEFAULT_BODY_WIDTHS = ['65%', '40%', '75%', '30%', '55%', '45%', '60%', '25%']
 const DEFAULT_HEAD_WIDTH = '64px'
 
-// TableSkeleton renders ghost rows with the same Table markup as real data,
-// so there is no layout shift when rows arrive. Replaces the centered
-// spinner previously used on initial list loads.
-//
-// Use only for initial data fetch — not for action spinners (form submit,
-// CSV export). Those still show <Loader2> so the user sees local progress.
+// TableSkeleton shows gray rows while a table loads. It is built like the real
+// table, so nothing moves when the rows arrive. Use it only for the first load.
+// An action such as an export shows a spinner (<Loader2>).
 export function TableSkeleton({ columns, rows = 8, widths }: TableSkeletonProps) {
   const barWidth = (col: number) => widths?.[col] ?? DEFAULT_BODY_WIDTHS[col % DEFAULT_BODY_WIDTHS.length]
 
@@ -53,9 +46,8 @@ export function TableSkeleton({ columns, rows = 8, widths }: TableSkeletonProps)
   )
 }
 
-// FeedSkeleton renders N rows in a time+badge+description layout, for list
-// pages that stream events (AuditLog, webhook deliveries). Matches the row
-// height and spacing of the real feed so the transition is not jarring.
+// FeedSkeleton shows gray rows for a list of events, such as the audit log. The
+// rows are as high as the real ones.
 export function FeedSkeleton({ rows = 8 }: { rows?: number }) {
   return (
     <div className="divide-y divide-border" aria-busy aria-label="Loading">
@@ -70,9 +62,8 @@ export function FeedSkeleton({ rows = 8 }: { rows?: number }) {
   )
 }
 
-// CardListSkeleton renders N ghost cards stacked vertically — for list pages
-// whose rows are Cards rather than TableRows (e.g., ApiKeys). Mirrors the
-// same shimmer primitive so loading UX is consistent across the app.
+// CardListSkeleton shows gray cards, for a list whose rows are cards, such as
+// API keys.
 export function CardListSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="space-y-3" aria-busy aria-label="Loading">
@@ -103,9 +94,7 @@ interface ShimmerProps {
   style?: React.CSSProperties
 }
 
-// Shimmer is a single pulsing block. Kept local to this file so list-page
-// loading visuals don't cross-depend on the analytics module's SkeletonBlock.
-// UI-6 may unify the two into a shared `ui/skeleton.tsx` primitive.
+// Shimmer is one pulsing gray block.
 export function Shimmer({ className, style }: ShimmerProps) {
   return (
     <div

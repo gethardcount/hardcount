@@ -1,8 +1,9 @@
 import { Callout } from '@/components/Callout'
 import { waitingRemovalClashCopy } from '@/lib/pricingCopy'
 
-// ClashCallout says a change from now was refused because of a price waiting
-// to be removed (lib/pricingCopy waitingRemovalClash), and what to do.
+// ClashCallout says that a change from now was refused because another price is
+// waiting to be removed, and what to do (waitingRemovalClash in
+// lib/pricingCopy).
 export function ClashCallout({ what, planId, priceId }: { what: 'price' | 'update'; planId: string; priceId: string }) {
   const c = waitingRemovalClashCopy(what, planId, priceId)
   return (

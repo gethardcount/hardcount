@@ -26,21 +26,22 @@ import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-// What the dialog says when the create's answer is lost. One Idempotency-Key
-// per opening means creating again returns the top-up the first try made.
+// Shown when the answer was lost. Each opening has one Idempotency-Key, so
+// creating again returns the top-up of the first try.
 const SELL_CREDIT_NO_ANSWER =
   "The server didn't answer, so the top-up may have been made. Create it again without changes: that can't make a second top-up."
-// What it says while a try under that key has not answered (firstTryUnanswered).
+// Shown while the first try with that key is still running
+// (firstTryUnanswered).
 const SELL_CREDIT_UNANSWERED =
   "The first try hasn't answered yet. Create it again in a moment without changes: that can't make a second top-up."
 
 type FieldErrors = { customer?: string; currency?: string; pay?: string; credit?: string; choice?: string; form?: string; noAnswer?: boolean }
 
 /**
- * Sell credit: the customer pays for credit up front. It creates a top-up
- * (an invoice with one commit line, POST /v1/invoices) and lands on its page,
- * with the confirm for the chosen way to pay already open, so that confirm is
- * where money or an email moves. customerId '' shows a customer picker.
+ * Sells credit that the customer pays for first. It creates a top-up (POST
+ * /v1/invoices) and opens its page, with the dialog for the chosen way to pay.
+ * Only that dialog takes money or sends an email. With an empty customerId it
+ * asks for the customer.
  */
 export function SellCreditDialog({ customerId, open, onOpenChange }: {
   customerId: string
@@ -58,18 +59,20 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
   const [choice, setChoice] = useState<PayChoice | null>(null)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
-  // One Idempotency-Key per opening; the dialog unmounts on close.
+  // One Idempotency-Key for each opening. The dialog is built anew when it
+  // opens.
   const [idemKey] = useState(() => crypto.randomUUID())
 
   const customer = useQuery({ queryKey: ['customer', cid], queryFn: () => api.getCustomer(cid), enabled: !!cid })
-  // The currency, as New invoice decides it: the customer's, fixed when the
-  // billing profile or a live plan sets it (the server refuses another).
+  // The currency, chosen as on New invoice. If the customer's billing profile
+  // or plan sets one, it cannot be changed, because the server refuses any
+  // other.
   const currencyRead = useCustomerCurrency(cid || undefined)
   const pin = currencyRead.currency ? invoiceCurrencyPin(currencyRead.currency, 'the top-up') : null
   const currency = pin ? currencyRead.currency?.currency : (pickedCurrency ?? currencyRead.currency?.currency)
   const settings = useTenantSettings()
 
-  // The facts the ways to pay need: the same checks the server's send makes.
+  // What decides which ways to pay are offered. The server checks the same.
   const whoami = useQuery({ queryKey: ['whoami'], queryFn: () => authApi.whoami(), staleTime: Infinity })
   const emailSettings = useQuery({ queryKey: ['email-settings'], queryFn: () => api.getEmailSettings() })
   const stripeCreds = useQuery({ queryKey: ['stripe-credentials'], queryFn: () => api.listStripeCredentials(), enabled: !!user })
@@ -117,7 +120,7 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
       const confirm = confirmAfterCreate(choice)
       navigate(`/invoices/${topup.id}${confirm ? `?next=${confirm}` : ''}`)
     } catch (err) {
-      // A lost answer may still have made the top-up: read the lists again.
+      // A lost answer may have made the top-up, so read the lists again.
       invalidateMoneySurfaces(queryClient, { customerId: cid })
       const field = err instanceof ApiError ? err.field ?? '' : ''
       if (outcomeUnknown(err)) setErrors({ form: SELL_CREDIT_NO_ANSWER, noAnswer: true })
@@ -230,8 +233,9 @@ export function SellCreditDialog({ customerId, open, onOpenChange }: {
                 const selected = choice === o.value
                 const offered = o.state === 'available'
                 return (
-                  // The card holds the radio and, when what is missing is set
-                  // up in Settings, a link there: never a link inside the radio.
+                  // The card holds the radio button and, if something must be
+                  // set up first, a link to Settings. A link must not be inside
+                  // the radio button.
                   <div
                     key={o.value}
                     className={cn(

@@ -4,23 +4,22 @@ import { ArrowLeft } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-// PageHeader is the top of every page: an optional back link, the title with
-// its status badges beside it, one line of key facts (meta), and the page's
-// actions on the right. Rule: at most one primary (filled) button in
-// `actions`; everything else is outline, ghost or in an overflow menu.
+// PageHeader is the top of every page: a link back, the title with its badges,
+// a line of facts (meta) and the actions. Give it at most one filled button.
+// All others are outlined, or in a menu.
 //
 //   ← Customers
 //   Globex Corporation  [Active]        [New invoice] [⋯]
 //   globex · finance@globex.test · since Jul 13, 2026
 export interface PageHeaderProps {
   title: ReactNode
-  // Back link to the parent list ("← Customers"). Detail pages set it.
+  // The link back to the list ("← Customers"). Every detail page has it.
   back?: { to: string; label: string }
-  // Badges rendered right after the title (status, archived).
+  // Badges after the title, such as the status.
   badges?: ReactNode
-  // One muted line of key facts under the title.
+  // One gray line of facts below the title.
   meta?: ReactNode
-  // Longer explanation for list pages ("Every invoice, newest first.").
+  // A sentence about a list page ("Every invoice, newest first.").
   description?: ReactNode
   actions?: ReactNode
   className?: string
@@ -53,7 +52,7 @@ export function PageHeader({ title, back, badges, meta, description, actions, cl
   )
 }
 
-// MetaSep separates facts in PageHeader.meta ("globex · Net 30 · USD").
+// MetaSep is the dot between two facts of PageHeader.meta.
 export function MetaSep() {
   return <span aria-hidden className="text-muted-foreground/50">·</span>
 }

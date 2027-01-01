@@ -32,11 +32,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 
-// PriceListCard is the plan page's line for a plan a price list made: the
-// list, version, markup and providers it last took, and Update prices.
-// asksWhen reports whether the dialog asks when the update counts: only
-// when prices change on a used plan. A plan no one has used takes them at
-// once.
+// PriceListCard is on the page of a plan that was made from a price list. It
+// names the list, its version, the markup and the providers, and has Update
+// prices.
 function asksWhen(p: UpdatePricesPreview): boolean {
   return p.effective === 'next_period' && p.prices.changes.length > 0
 }
@@ -63,14 +61,14 @@ function isMarkup(s: string): boolean {
   return /^\d+(\.\d+)?$/.test(s) && Number(s) <= 1000
 }
 
-// UpdatePricesDialog previews updating the plan to the list in this
-// release, at the markup and providers chosen, and applies exactly the
-// preview on screen. A changed markup or tick previews again. When the
-// update answers 409 price_list_changed, the dialog previews again and says
-// so; it never sends the update again by itself. On a used plan it asks
-// when the changed prices count, as the price dialogs do. An update from now
-// that ties with a price waiting to be removed shows that price and what to
-// do.
+// UpdatePricesDialog updates a plan to this release's version of its price
+// list. It shows a preview for the chosen markup and providers, and then
+// applies exactly that.
+//
+// If the server answers 409 price_list_changed, it shows a new preview and says
+// so. It never sends the update again by itself. On a used plan it asks when
+// the new prices start. If a change from now is refused because of a price that
+// is waiting to be removed, it shows that price and what to do.
 function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
   plan: PlanDetail
   list: PlanPriceList
@@ -82,16 +80,16 @@ function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
   const allProviders = builtIn?.providers ?? list.providers
   const [markup, setMarkup] = useState(list.markup_percent)
   const [providers, setProviders] = useState(list.providers)
-  // Set when the update answered 409 price_list_changed; a new input clears it.
+  // True after 409 price_list_changed. Any edit clears it.
   const [moved, setMoved] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
-  // The price a from-now update clashed with; a new input clears it.
+  // The price that a change from now was refused for. Any edit clears it.
   const [clash, setClash] = useState<string | null>(null)
   const typed = markup.trim()
   const sentMarkup = useDebouncedValue(typed, 400)
 
-  // The preview writes nothing, so it runs as a query on the inputs. The
-  // markup goes as the text typed, so the server reads it exactly.
+  // The preview changes nothing on the server, so it is a query. The markup is
+  // sent as it was typed, and the server reads it without rounding.
   const preview = useQuery({
     queryKey: ['update-prices-preview', plan.id, sentMarkup, providers],
     queryFn: () => api.previewPlanPriceUpdate(plan.id, { markup_percent: sentMarkup, providers }),
@@ -103,11 +101,11 @@ function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
   const p = preview.data
   const err = preview.error && sentMarkup === typed ? preview.error : undefined
   const fieldErr = err instanceof ApiError && (err.field === 'markup_percent' || err.field === 'providers') ? err : undefined
-  // The preview on screen is the one for what is typed and ticked now.
+  // Whether the preview on screen is for what is typed and ticked now.
   const current = !!p && !preview.isFetching && !preview.isPlaceholderData && sentMarkup === typed && !preview.error
 
   const update = useMutation({
-    // The preview's own markup and providers go back with its fingerprint.
+    // Send the preview's own markup and providers, with its fingerprint.
     mutationFn: (shown: UpdatePricesPreview) =>
       api.updatePlanPrices(plan.id, {
         markup_percent: shown.markup_percent, providers: shown.providers, fingerprint: shown.fingerprint,
@@ -223,8 +221,7 @@ function UpdatePricesDialog({ plan, list, builtIn, meters, onClose }: {
   )
 }
 
-// PreviewBody lists what the update changes, then what it leaves alone and
-// why.
+// PreviewBody lists what the update changes, and then what it leaves and why.
 function PreviewBody({ p, unitOf, currency }: {
   p: UpdatePricesPreview
   unitOf: (meterId: string) => string
@@ -233,7 +230,7 @@ function PreviewBody({ p, unitOf, currency }: {
   const record = recordSentence(p)
 
   const planRate = (l: UpdatePricesPriceLine, ...cents: (string | undefined)[]) => rates(cents, unitOf(l.meter_id), currency)
-  // A provider cost is US cents per token.
+  // A provider's cost is in US cents for one token.
   const costRate = (...cents: (string | undefined)[]) => rates(cents, 'tokens', 'USD')
 
   return (
@@ -274,9 +271,9 @@ function PreviewBody({ p, unitOf, currency }: {
   )
 }
 
-// LeftAlone groups what the update leaves as it is under its reason, in
-// plain words. Prices of a provider not ticked are one line per provider:
-// they stay on the plan and stop following the list.
+// LeftAlone lists what the update leaves as it is, grouped by the reason. A
+// provider that is not ticked gets one line: its prices stay on the plan, but
+// no longer follow the list.
 function LeftAlone({ p, planRate, costRate }: {
   p: UpdatePricesPreview
   planRate: (l: UpdatePricesPriceLine, ...cents: (string | undefined)[]) => string
@@ -319,13 +316,14 @@ function LeftAlone({ p, planRate, costRate }: {
   )
 }
 
-// "yours $X, the list's $Y", leaving out a side the line lacks: a removed
-// price has no rate of yours, a price gone from the list has no list rate.
+// Returns "yours $X, the list's $Y". It leaves out one that does not exist: a
+// removed price has no rate of yours, and one that left the list has none
+// there.
 function leftAloneRates(yours: string | undefined, list: string | undefined): string {
   return [yours && `yours ${yours}`, list && `the list's ${list}`].filter(Boolean).join(', ')
 }
 
-// A long section scrolls on its own, so what follows it stays in reach.
+// A long section scrolls by itself, so that the rest stays in reach.
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
@@ -344,14 +342,14 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
-// A price's labels: model, then token type, then any other label.
+// Returns a price's labels: the model, the token type, then the others.
 function lineLabel(match: Record<string, string>): string {
   const { model, token_type, ...rest } = match
   return [model, token_type, ...Object.values(rest)].filter(Boolean).join(' · ')
 }
 
-// One rate, or "from → to", in operator units: token rates per 1M tokens.
-// A rate the line lacks is a dash.
+// Returns one rate, or "from → to". Token rates are for 1M tokens. A missing
+// rate is a dash.
 function rates(cents: (string | undefined)[], unit: string, currency: string): string {
   const { scale, per } = unitScale(unit)
   return `${cents.map(c => (c === undefined ? '—' : money(c, scale, currency))).join(' → ')} / ${per}`

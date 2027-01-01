@@ -14,12 +14,11 @@ import { useAuth } from '@/contexts/AuthContext'
 import { Card } from '@/components/ui/card'
 import { ScrollPane } from '@/components/ui/scroll-pane'
 
-// OnboardingLauncher — the "Setup n/N" row in the sidebar footer. It opens
-// the checklist panel (SetupChecklistPanel), which Layout renders once,
-// outside the sidebar: the sidebar is drawn twice (desktop and phone menu),
-// and on a phone the closed menu is moved off screen, which took a panel
-// inside it along. Self-hides when the user completes the checklist or
-// dismisses it; state lives in the shared useOnboardingSteps hook.
+// OnboardingLauncher is the "Setup n/N" row in the sidebar, which opens the
+// checklist (SetupChecklistPanel). The panel is not part of it, because the
+// sidebar is drawn twice, and on a phone the closed menu would take the panel
+// off the screen with it. The row is hidden once all steps are done or the user
+// has hidden the list (useOnboardingSteps).
 export function OnboardingLauncher({ onOpen }: { onOpen?: () => void }) {
   const { complete, total, show } = useOnboardingSteps()
   if (!show) return null
@@ -40,19 +39,19 @@ export function OnboardingLauncher({ onOpen }: { onOpen?: () => void }) {
   )
 }
 
-// The list's title, said in the operator's words: what the list is for.
+// The title of the list
 const CHECKLIST_TITLE = 'Set up, in order'
 
-// SetupChecklistPanel — the checklist opened by the sidebar row, beside the
-// page. Non-modal: it doesn't block the page.
+// SetupChecklistPanel is the checklist that the sidebar row opens. The page
+// beside it can still be used.
 export function SetupChecklistPanel() {
   const [open, setOpen] = useState(false)
   const { steps, complete, total, show, setDismissed } = useOnboardingSteps()
 
   useEffect(() => onOpenSetupChecklist(() => setOpen(true)), [])
 
-  // Close on Escape while the panel is open. No focus-trap because the panel
-  // is non-modal — it doesn't block page interaction.
+  // Close on Escape. The focus can leave the panel, because the page can still
+  // be used.
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -68,7 +67,7 @@ export function SetupChecklistPanel() {
     <div
       role="dialog"
       aria-labelledby="onboarding-launcher-title"
-      // Sits beside the sidebar (above the mobile menu's overlay).
+      // Beside the sidebar, and above the layer behind the phone menu.
       className="fixed bottom-4 left-4 z-50 w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card shadow-2xl md:left-64"
     >
       <ChecklistHeader titleId="onboarding-launcher-title" complete={complete} total={total}>
@@ -90,9 +89,9 @@ export function SetupChecklistPanel() {
   )
 }
 
-// SetupChecklistCard — the same list, open in the Home page while setup is
-// left and the operator has not hidden it. intro goes above the list (Home's
-// welcome on a new account).
+// SetupChecklistCard is the same list on the Home page, until setup is done or
+// the operator hides it. intro goes above the list, such as the welcome on a
+// new account.
 export function SetupChecklistCard({ intro, className }: { intro?: ReactNode; className?: string }) {
   const { steps, complete, total, setDismissed } = useOnboardingSteps()
   return (
@@ -160,7 +159,7 @@ function HideButton({ onHide }: { onHide: () => void }) {
       type="button"
       onClick={() => {
         onHide()
-        // The list can come back, so say where from.
+        // Say where to find the list again.
         toast('Setup checklist hidden', { description: 'Show it again from the account menu, under your email.' })
       }}
       aria-label="Hide setup checklist"
@@ -171,7 +170,7 @@ function HideButton({ onHide }: { onHide: () => void }) {
   )
 }
 
-// The steps in order; the first one not done is marked as next.
+// The steps in order. The first one that is not done is marked as next.
 function StepRows({ steps, onNavigate }: { steps: SetupStep[]; onNavigate?: () => void }) {
   const next = steps.find(s => !s.done)
   return steps.map(step => (
@@ -179,12 +178,12 @@ function StepRows({ steps, onNavigate }: { steps: SetupStep[]; onNavigate?: () =
   ))
 }
 
-// WebhookLine says what is left to do before low credit is reported by
-// webhook, and nothing once an endpoint and a level are set. It is not a step
-// of the list: an operator can bill without a webhook.
+// WebhookLine says what is missing before a webhook can report low credit, and
+// nothing when an endpoint and a level are set. It is not a step of the list,
+// because an operator can bill without a webhook.
 function WebhookLine({ onNavigate }: { onNavigate?: () => void }) {
-  // The Webhooks page refreshes every key that starts with
-  // 'webhook-endpoints', so this one too.
+  // The Webhooks page refreshes every key that starts with 'webhook-endpoints',
+  // and so also this one.
   const { data: endpoints } = useQuery({
     queryKey: ['webhook-endpoints', 'list'],
     queryFn: () => api.listWebhookEndpoints(),
@@ -229,8 +228,8 @@ function StepRow({
     </span>
   )
 
-  // One action: the whole row is its link. More: each is its own link, and
-  // the row is not one.
+  // With one action, the whole row is the link. With more, each action is a
+  // link.
   const only = step.actions.length === 1 ? step.actions[0] : undefined
 
   const body = (
@@ -250,7 +249,7 @@ function StepRow({
           {step.label}
           {step.optional && <span className="ml-1.5 text-xs font-normal text-muted-foreground">Optional</span>}
         </p>
-        {/* Every step says what it is for, not only the next one. */}
+        {/* Show what every step is for, not only for the next one. */}
         <p className="mt-0.5 text-xs text-muted-foreground">{step.desc}</p>
         {!step.done && !only && (
           <p className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">

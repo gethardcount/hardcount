@@ -6,17 +6,15 @@ import { CopyButton } from '@/components/CopyButton'
 import { errorRequestId, loadErrorSentence, rawErrorDetail } from '@/lib/errorCopy'
 import { cn } from '@/lib/utils'
 
-// LoadError is what a page or card shows when its data didn't load. It must
-// never look like "nothing here": an empty list after a failed request told
-// operators they had no plans, rates or prices when the request had failed.
+// LoadError is what a page or card shows when its data did not load. Never show
+// an empty list instead. The operator would think that there is nothing.
 //
-// Title names what didn't load; the sentence comes from lib/errorCopy (the
-// same words an error toast would use, except a 429, which says the load
-// will try again by itself); Retry runs the load again, and retryLabel
-// names the button when onRetry does something else (Reload). The raw
-// error and a server fault's request id sit in a collapsed Details, so a
-// screenshot sent to support still carries them. Children, when given, are a
-// line under the sentence that says what the operator can do meanwhile.
+// The title names what did not load. The sentence is the one that an error
+// toast has (lib/errorCopy), except for a 429, which says that it will try
+// again by itself. Retry loads again. Set retryLabel when onRetry does
+// something else. The raw error and the request ID are in Details, for support.
+// children is one line below the sentence that says what the operator can do
+// meanwhile.
 export function LoadError({
   what,
   error,
@@ -25,7 +23,7 @@ export function LoadError({
   className,
   children,
 }: {
-  // Fills "Couldn't load {what}", e.g. "price lists", "this plan".
+  // Completes "Couldn't load …", such as "price lists" or "this plan".
   what: string
   error: unknown
   onRetry?: () => void

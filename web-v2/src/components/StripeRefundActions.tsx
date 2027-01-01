@@ -52,28 +52,31 @@ interface RefundInvoice {
   billing_timezone?: string | null
 }
 
-// StripeRefundActions is the buttons for the refunds made in Stripe that
-// Hardcount flagged on this invoice (ADR-134), drawn in the invoice notice's
-// button row: Record as credit note, Attach to <note> (when a credit note's
-// own refund failed and this refund may replace it), and Dismiss. Each opens
-// a confirmation first. One refund gets plain buttons; several get one row
-// each, naming the refund, and the refund the notice names leads.
-// lib/stripeRefunds decides which are offered.
+// StripeRefundActions has the buttons for refunds that were made in Stripe and
+// not here (ADR-134). They are in the invoice's notice, and each asks first:
+//
+// - Record as credit note.
+// - Attach to a credit note, when that note's own refund failed and this one
+//   may replace it.
+// - Dismiss.
+//
+// One refund gets plain buttons. Several get a row each, and the one that the
+// notice names is first. lib/stripeRefunds decides what is offered.
 export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActions, primary, onChanged }: {
   invoice: RefundInvoice
   refunds: InvoiceStripeRefund[] | undefined
   creditNotes: CreditNote[]
-  // The notice's own actions: record_stripe_refund names the refund whose
-  // button leads.
+  // The notice's own actions. record_stripe_refund names the refund that comes
+  // first.
   noticeActions: readonly { code: string; target_id?: string }[]
-  // Whether the first button is the notice's main one. False when the
-  // notice already has the server's own button first.
+  // Whether the first button is the notice's main one. It is false if the
+  // server's own button comes first.
   primary: boolean
   onChanged: () => void
 }) {
   const flagged = flaggedStripeRefunds(refunds)
-  // One Idempotency-Key per Record dialog opening: a retry after a lost
-  // answer gets the first note back.
+  // One Idempotency-Key for each opening of the Record dialog. A second try
+  // after a lost answer then gets the first credit note back.
   const [recordTarget, setRecordTarget] = useState<{ refund: InvoiceStripeRefund; key: string } | null>(null)
   const [attachTarget, setAttachTarget] = useState<{ refund: InvoiceStripeRefund; note: CreditNote } | null>(null)
   const [dismissTarget, setDismissTarget] = useState<InvoiceStripeRefund | null>(null)
@@ -210,9 +213,9 @@ export function StripeRefundActions({ invoice, refunds, creditNotes, noticeActio
   )
 }
 
-// DismissStripeRefundDialog asks how the operator handled the refund; the
-// note is required (the server keeps it on the refund and in the audit log).
-// Mounted only while open, so each opening starts empty.
+// DismissStripeRefundDialog asks how the operator dealt with the refund. The
+// note is required, and is saved on the refund and in the audit log. Draw it
+// only while it is open, so that it opens empty.
 function DismissStripeRefundDialog({ invoiceId, billingReason, refund, amountLabel, dayLabel, onClose, onDismissed }: {
   invoiceId: string
   billingReason?: string
@@ -275,10 +278,9 @@ function DismissStripeRefundDialog({ invoiceId, billingReason, refund, amountLab
   )
 }
 
-// RecordedFromStripeTag marks a credit note whose card refund is a refund
-// made in Stripe outside Hardcount (recorded_from_stripe). Hardcount sent no
-// refund for it; the refund's id says which one it is.
-// The text truncates when the tag is given less room than it needs.
+// RecordedFromStripeTag marks a credit note whose refund was made in Stripe and
+// not here (recorded_from_stripe), and has the refund's ID. Its text is cut off
+// when there is too little room.
 export function RecordedFromStripeTag({ note, className }: {
   note: Pick<CreditNote, 'recorded_from_stripe' | 'stripe_refund_id'>
   className?: string
@@ -295,9 +297,8 @@ export function RecordedFromStripeTag({ note, className }: {
   )
 }
 
-// StripeRefundLine names the refund a recorded credit note holds, with a link
-// to the refunded payment in the Stripe dashboard (the payment page, which
-// lists its refunds; the app links Stripe payments, not refunds).
+// StripeRefundLine has the ID of a recorded refund. It links to the payment in
+// Stripe, whose page lists its refunds.
 export function StripeRefundLine({ refundId, paymentIntentId }: { refundId?: string; paymentIntentId?: string | null }) {
   const { user } = useAuth()
   if (!refundId) return null

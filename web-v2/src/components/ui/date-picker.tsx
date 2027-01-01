@@ -9,12 +9,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { dayAsDate, pickerDays } from '@/lib/datePickerDays'
 import type { EffectiveNow } from '@/lib/effectiveNow'
 
-// The picker works in days (yyyy-mm-dd) of the account's zone. Its today,
-// marked in the calendar and set by the Today button, is the day of `now` in
-// `timeZone`: pass the account zone (useTenantTimezone) and the customer's
-// now (useNowFor), or wallClockNow() where no clock applies. While that now
-// is not known (undefined), the field is disabled: its today and the days it
-// allows are counted from it.
+// DatePicker picks a day (yyyy-mm-dd) in the account's zone. Give it that zone
+// (useTenantTimezone) and the current time, from useNowFor or wallClockNow().
+// From these it knows which day is today. While now is undefined, the field is
+// disabled.
 interface DatePickerProps {
   value: string                    // yyyy-mm-dd, or ''
   onChange: (value: string) => void
@@ -25,13 +23,11 @@ interface DatePickerProps {
   className?: string
 }
 
-// Display format the user sees ("May 4, 2026"). Source of truth on
-// commit is yyyy-MM-dd via onChange.
+// How the user sees a day ("May 4, 2026"). onChange gets yyyy-MM-dd.
 const DISPLAY_FORMAT = 'MMM d, yyyy'
 
-// Accepted typed input formats, tried in order. Looser formats sit
-// last so a precise match wins when ambiguous (e.g. "01-02-2026"
-// matches MM-dd-yyyy before falling through to d/M/yyyy guesses).
+// What can be typed, tried in this order. "01-02-2026" fits two of them, and
+// the first one wins.
 const PARSE_FORMATS = [
   'yyyy-MM-dd',
   'MMM d, yyyy', 'MMM d yyyy',
@@ -41,18 +37,15 @@ const PARSE_FORMATS = [
   'M-d-yyyy', 'MM-dd-yyyy',
 ] as const
 
-// ParseResult discriminates the two ways typed input can fail. The
-// caller renders different copy for each so the user knows whether
-// to fix the format or pick a later date.
+// What came of the typed text. The two errors have different messages: one says
+// to fix the format, the other to choose a later day.
 type ParseResult =
   | { ok: true; value: string }              // parsed + within range
   | { ok: false; reason: 'format' }          // didn't match any accepted format
   | { ok: false; reason: 'min' }             // parsed fine but earlier than min
 
-// parseTypedDate accepts the strings users actually type and returns
-// a discriminated result. Whitespace runs are collapsed to single
-// spaces before matching so copy-paste with weird spacing
-// ("Jul   1,  2026") still parses.
+// parseTypedDate reads what was typed. It takes several spaces as one, as in a
+// pasted "Jul   1,  2026".
 function parseTypedDate(input: string, min?: string): ParseResult | { ok: true; value: '' } {
   const trimmed = input.trim().replace(/\s+/g, ' ')
   if (!trimmed) return { ok: true, value: '' }
@@ -73,8 +66,7 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
   const [inputText, setInputText] = React.useState('')
   const [errorReason, setErrorReason] = React.useState<null | 'format' | 'min'>(null)
   const hasError = errorReason !== null
-  // Anchors the portaled calendar to the whole field (not just the chevron
-  // trigger), so it opens flush under the input.
+  // The calendar opens below the whole field, not below the small button.
   const anchorRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const errorId = React.useId()
@@ -82,32 +74,22 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
   const selectedDate = value ? dayAsDate(value) : undefined
   const minDate = min ? dayAsDate(min) : undefined
 
-  // Sync the input text when the external value changes (e.g. caller
-  // resets the field, or the calendar popover commits a date).
-  // Three things must be true to skip the sync:
-  //  1. The user is mid-typing — never overwrite their draft.
-  //  2. The field is currently in an error state — the parent's value
-  //     just got cleared by our own commit() failure path; mirroring
-  //     that empty back into inputText would erase the user's bad
-  //     input that they need to see in red to fix.
-  //  3. (implicit via setState bailout) text already matches.
+  // When the value changes from outside, show it in the field, but not:
+  //
+  //   1. While the user is typing, because their text would be lost.
+  //   2. While there is an error. Our own commit then cleared the value, and
+  //      the user must still see the wrong text to fix it.
   React.useEffect(() => {
     if (inputRef.current && document.activeElement === inputRef.current) return
     if (hasError) return
     setInputText(value ? format(dayAsDate(value), DISPLAY_FORMAT) : '')
   }, [value, hasError])
 
-  // Clear stale 'min' errors when the min constraint shifts (e.g.
-  // upstream a sibling field changes "From" so "To" might now be
-  // valid). Format errors are about the user's input, not the
-  // constraint, so they don't clear here.
+  // When min changes, clear the error about it, because the day may be valid
+  // now. An error about the format stays.
   //
-  // errorReason is read via functional setState so it stays out of
-  // the deps array — including it would cause a self-clearing loop
-  // the moment commitInput() set the value to 'min', because this
-  // effect would re-run on the errorReason change and immediately
-  // null it. Bug discovered when typing a back date made the field
-  // appear to vanish instead of showing the constraint message.
+  // Read the error inside setErrorReason and keep it out of the dependencies.
+  // Otherwise this would run again when the error is set, and clear it at once.
   React.useEffect(() => {
     setErrorReason(prev => (prev === 'min' ? null : prev))
   }, [min])
@@ -115,11 +97,9 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
   const commitInput = () => {
     const result = parseTypedDate(inputText, min)
     if (!result.ok) {
-      // Invalid: surface a red border + inline error AND clear the
-      // parent's value so any submit gating tied to a non-empty date
-      // flips to disabled. The user's bad input stays visible (the
-      // sync effect skips while hasError is true) so they can fix
-      // it without losing what they typed.
+      // Show the error and clear the parent's value, so that its form cannot be
+      // submitted. The wrong text stays in the field, so that the user can fix
+      // it.
       setErrorReason(result.reason)
       if (value !== '') onChange('')
       return
@@ -129,20 +109,17 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
       if (value) onChange('')
     } else if (result.value !== value) {
       onChange(result.value)
-      // Reformat the input so "5/4/2026" snaps to "May 4, 2026"
-      // immediately after blur, without waiting for a re-render
-      // round-trip via the value sync effect.
+      // Show "5/4/2026" as "May 4, 2026" at once. The effect above would do it
+      // only after the parent has the value.
       setInputText(format(dayAsDate(result.value), DISPLAY_FORMAT))
     }
   }
 
   const handleSelect = (day: Date | undefined) => {
     if (day) {
-      // Clear any pending error BEFORE onChange. The sync effect
-      // skips while hasError is true, so without this the input
-      // would keep showing the bad typed text after the user picked
-      // a fresh date from the calendar — value updates, field stays
-      // wrong.
+      // Clear the error before onChange. While there is one, the effect above
+      // does not update the field, and the wrong text would stay after a day
+      // was picked.
       setErrorReason(null)
       onChange(format(day, 'yyyy-MM-dd'))
       setOpen(false)
@@ -186,9 +163,8 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
             hasError ? 'border-destructive' : 'border-input',
           )}
           onClick={(e) => {
-            // Click anywhere on the wrapper focuses the input — except
-            // when the click landed on one of the trailing buttons,
-            // which manage their own focus.
+            // A click anywhere in the field puts the cursor in it, except on
+            // its buttons.
             if (e.target === e.currentTarget) inputRef.current?.focus()
           }}
         >
@@ -226,10 +202,9 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               <X className="h-3.5 w-3.5" />
             </button>
           )}
-          {/* The chevron is the Popover trigger — Base UI wires the toggle,
-              aria-expanded/haspopup, and outside-press/Escape dismissal, and
-              coordinates with an enclosing Dialog's own dismissal (these
-              pickers open inside grant-credit / API-key-expiry dialogs). */}
+          {/* This button opens the calendar. Base UI opens and closes it, and
+              keeps a dialog around it open when Escape closes only the
+              calendar. */}
           <PopoverPrimitive.Trigger
             render={
               <button
@@ -252,10 +227,8 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
         )}
       </div>
 
-      {/* Portaled + anchored to the field, so an ancestor Card's
-          overflow-hidden (every Card clips for its rounded corners) can no
-          longer cut the calendar off — the bug that cramped it. Base UI
-          flips/aligns automatically near a viewport edge. */}
+      {/* The calendar is drawn in the page's body (a portal), because a Card
+          cuts off what sticks out of it. */}
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Positioner
           anchor={anchorRef}
@@ -265,13 +238,9 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
           className="isolate z-50 outline-none"
         >
           <PopoverPrimitive.Popup
-            // Keep the caret in the input on open (combobox pattern). Base UI's
-            // default moves focus into the popup, which blurs the input and
-            // fires onBlur=commitInput — so opening via ArrowDown while a
-            // partial draft ("Jul 1") sits in the field would flash a format
-            // error and clear the value. The popover is non-modal already (no
-            // Popover.Close, no modal on Root), so this doesn't touch dialog
-            // dismissal coordination; the calendar stays reachable by mouse/Tab.
+            // Leave the cursor in the field when the calendar opens. Otherwise
+            // the field loses the focus, which reads the typed text. A
+            // half-typed "Jul 1" would then be an error and be cleared.
             initialFocus={false}
             className="z-50 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
@@ -279,30 +248,22 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               mode="single"
               selected={selectedDate}
               onSelect={handleSelect}
-              // The account zone's today, not the browser's, and an unset
-              // field opens on its month.
+              // Today in the account's zone, not the browser's. An empty field
+              // opens on its month.
               today={todayDate}
-              // Fall back to minDate, then today: startMonth below pins the
-              // lower bound to JANUARY of minDate's year, and DayPicker clamps
-              // its default month into [startMonth, endMonth]. So whenever
-              // minDate is in the future, an unset field opened on January
-              // with every day disabled, and the operator had to page forward
-              // to reach the first selectable date.
+              // An empty field opens on the month of minDate, or else of today.
+              // Without this, it would open on January of minDate's year
+              // (startMonth below), where no day can be chosen.
               defaultMonth={selectedDate ?? minDate}
               showOutsideDays
               className="hardcount-cal"
               disabled={minDate ? { before: minDate } : undefined}
-              // captionLayout="dropdown" gives month + year dropdowns
-              // next to the prev/next arrows (Stripe / Linear / Vercel
-              // pattern). Without this, jumping to a year far from
-              // today requires clicking the arrow ~12 times per year.
+              // Lists for the month and the year. Otherwise a year far away
+              // would take 12 clicks each.
               captionLayout="dropdown"
-              // startMonth / endMonth bound the year dropdown. Anchor
-              // the lower bound to minDate when provided so disabled
-              // years don't pollute the menu; otherwise default to a
-              // 5-year past + 10-year future window from today. The
-              // upper bound is generous because credit-grant expiries
-              // reach years out.
+              // The years in the list. They start with that of minDate, because
+              // earlier ones cannot be chosen, or else 5 years ago. They end in
+              // 10 years, because a credit can expire that late.
               startMonth={minDate ? new Date(minDate.getFullYear(), 0) : new Date(todayDate.getFullYear() - 5, 0)}
               endMonth={new Date(todayDate.getFullYear() + 10, 11)}
             />
@@ -348,11 +309,8 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               .hardcount-cal .rdp-weekdays { display:flex; }
               .hardcount-cal .rdp-week { display:flex; }
             `}</style>
-            {/* Quick-select Today shortcut: the account zone's today
-                (pickerDays). Greyed out when today is before min — the
-                day-grid above already disables today's cell, but this
-                footer button has its own click handler and would otherwise
-                bypass the constraint. */}
+            {/* The Today button. It has its own click handler, so it must check
+                min too. The calendar above checks it only for its own days. */}
             {(() => {
               const todayBlocked = !todayAllowed
               const todayBtn = (
@@ -363,9 +321,7 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
                   className="text-xs"
                   disabled={todayBlocked}
                   onClick={() => {
-                    // Same error-clear contract as handleSelect: a
-                    // calendar-driven commit must reset any typed-input
-                    // error so the field reflects the new value.
+                    // Clear the error, as when a day is picked.
                     setErrorReason(null)
                     onChange(today)
                     setOpen(false)
@@ -377,16 +333,10 @@ export function DatePicker({ value, onChange, timeZone, now, min, placeholder = 
               return (
                 <div className="border-t border-border mt-2 pt-2 flex justify-center">
                   {todayBlocked ? (
-                    // Tooltip-component path for the disabled state. The
-                    // native `title` attribute is unreliable on disabled
-                    // buttons because Button has disabled:pointer-events-
-                    // none, which interferes with browser hit-testing of
-                    // the wrapping span across browsers/scroll positions.
-                    // The shadcn Tooltip primitive registers focus/pointer
-                    // listeners on the trigger itself and renders the
-                    // popup via Portal, so it fires reliably. Wrapping
-                    // span gives the trigger a focusable target since
-                    // disabled buttons don't receive focus events.
+                    // Say why the button is disabled. The browser's own title
+                    // does not show on a disabled button, so use Tooltip. The
+                    // span around the button can take the focus, which a
+                    // disabled button cannot.
                     <Tooltip>
                       <TooltipTrigger render={<span className="inline-block cursor-not-allowed" />}>
                         {todayBtn}

@@ -1,8 +1,8 @@
 import { Badge } from '@/components/ui/badge'
 import type { StatusDisplay, StatusTone } from '@/lib/statusLabels'
 
-// StatusBadge renders a StatusDisplay from lib/statusLabels. Use it for new
-// status pills so one state has one name and one colour app-wide.
+// StatusBadge draws a status from lib/statusLabels. Use it for every status, so
+// that each has one name and one color everywhere.
 const variant: Record<StatusTone, 'secondary' | 'info' | 'success' | 'warning' | 'danger'> = {
   neutral: 'secondary',
   info: 'info',

@@ -13,9 +13,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-// Settings → Email. Read-only: email is configured on the server (SMTP_* and
-// the link base URLs), so this page says what works, what doesn't and why,
-// and offers a test send to your own address.
+// EmailSettingsPanel is the Email tab of Settings. Email is set up on the
+// server (SMTP_* and the base URLs of the links). The tab only shows what works
+// and what does not, and can send a test email to your own address.
 export function EmailSettingsPanel() {
   const { user } = useAuth()
   const { data, isLoading, error, refetch } = useQuery({

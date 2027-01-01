@@ -32,12 +32,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
-// RefundUnusedCreditDialog refunds a paid top-up's unused credit. It shows
-// only what the server's preview says (lib/topupRefund), reads the preview
-// again for "Part of it" as the amount is typed, and sends the refund the
-// preview's own destination. The page keeps the Idempotency-Key per invoice
-// (retryKeys): a try after a result unknown, also after the dialog was closed
-// and opened again, sends the same key and gets the first try's note back.
+// RefundUnusedCreditDialog refunds the unused credit of a paid top-up. Every
+// amount comes from the server's preview (lib/topupRefund). For a part, the
+// preview is read again while the amount is typed. The refund goes where the
+// preview says.
+//
+// The page keeps one Idempotency-Key for each invoice (retryKeys). After a lost
+// answer, a second try sends the same key and gets the first refund back, also
+// if the dialog was closed in between.
 export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onClose, onRefunded }: {
   invoice: { id: string; customer_id: string; currency: string }
   customerName: string
@@ -50,13 +52,12 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
   const [failure, setFailure] = useState<RefundFailure | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  // A cleared amount is read at once, not after the pause.
+  // Take an empty box at once, without the delay.
   const partText = useDebouncedValue(partInput.trim(), 400)
   const partCents = partInput.trim() === '' ? 0 : dollarsToWholeCents(partText) ?? 0
   const partError = choice === 'part' && partText !== '' && !(partCents > 0) ? amountInputError(partText, '25.00', true) : null
 
-  // gcTime 0: each opening reads the preview afresh, never an earlier
-  // opening's figures.
+  // gcTime 0: read the amounts anew each time the dialog opens.
   const all = useQuery({
     queryKey: ['topup-refund-preview', invoice.id, 'all'],
     queryFn: () => getInvoiceUnusedCredit(invoice.id),
@@ -69,20 +70,20 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
     gcTime: 0,
   })
 
-  // A part that returns the last of the payment takes all the unused credit:
-  // the choice moves to All of it, and the dialog says why.
+  // If the part is all that is left of the payment, choose "All of it", and say
+  // why.
   useEffect(() => {
     if (part.data) step({ type: 'partPreview', preview: part.data })
   }, [part.data])
-  // All of it is read again on the move: its figures may be older than the
-  // part's.
+  // Then read the amounts for all again, because they may be older.
   const refetchAll = all.refetch
   useEffect(() => {
     if (movedToAll) void refetchAll()
   }, [movedToAll, refetchAll])
 
   const preview = choice === 'all' ? all.data : partCents > 0 ? part.data : undefined
-  // Refund waits while the figures are read again, after a failed try too.
+  // Refund waits while the amounts are read again, also after a try that
+  // failed.
   const loading = choice === 'all' ? all.isFetching : part.isFetching
   const partReadError = choice === 'part' && partCents > 0 ? part.error : null
   const refusal = preview ? previewRefusal(preview, choice) : null
@@ -101,7 +102,8 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
       invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
       onRefunded(cn)
     } catch (err) {
-      // A failed try may still have made the note: read the money again.
+      // A try that failed may still have made the refund, so read the amounts
+      // again.
       invalidateMoneySurfaces(queryClient, { invoiceId: invoice.id, customerId: invoice.customer_id })
       queryClient.invalidateQueries({ queryKey: ['topup-refund-preview', invoice.id] })
       const f = refundFailure(err, retryKeys.unknown(invoice.id))
@@ -132,7 +134,7 @@ export function RefundUnusedCreditDialog({ invoice, customerName, retryKeys, onC
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Loading" />
           </div>
         ) : wholeRefusal?.place === 'dialog' ? (
-          // The refund would be refused whatever is asked: its sentence, and Close.
+          // No refund is possible at all: show the reason and Close.
           <>
             <Callout tone="amber" role="status">{wholeRefusal.message}</Callout>
             <DialogFooter>

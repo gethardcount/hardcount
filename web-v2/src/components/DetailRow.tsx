@@ -1,11 +1,9 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-// One label/value row in a detail card's divided list. On a phone the value
-// sits under its label; from `sm` up it sits beside it, right-aligned. The
-// value side can shrink (min-w-0) and long unbroken text (an email, an ID)
-// wraps inside it instead of running over the label, which is what the
-// customer page's Email row did at 390px.
+// One label and its value in a detail card. On a phone the value is below the
+// label, and on a wider screen beside it. Long text without spaces, such as an
+// email, wraps and does not run over the label.
 export function DetailRow({
   label,
   labelClassName,

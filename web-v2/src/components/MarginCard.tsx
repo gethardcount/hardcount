@@ -22,27 +22,27 @@ import { useNowFor } from '@/hooks/useNow'
 import { useTenantTimezone } from '@/hooks/useTenantTimezone'
 import { useCurrentCycleUsage, useLastInvoicedPeriod, useLatestUsageAt } from '@/hooks/useCustomerUsageWindows'
 
-// Margin (ADR-079): rated usage revenue vs stamped provider COGS over an
-// operator-picked window. Operator-only surface — COGS never renders on
-// customer-facing pages. Attribution is honest by design: per-model margin
-// shows only where the price that billed the usage names the model; everything else appears as
-// "not model-attributed" rather than being split by heuristic.
+// MarginCard shows what a customer's usage earned and what it cost at the
+// provider, for a chosen time range (ADR-079). Never show the costs on a page
+// that customers see. A model has its own margin only where the price that
+// billed the usage names the model. The rest is shown as "not
+// model-attributed", and is not divided by a guess.
 //
-// The card opens on the customer's current billing period, with the last
-// invoiced period one click away (ADR-121). A rolling 30 days never matched a
-// billing period, so its total disagreed with the invoice on the same page.
-// currency: the customer's currency (useCustomerCurrency). The report names
-// no revenue currency when the window has no revenue, and that $0 must still
-// be in the customer's currency. Undefined while it loads: "—" until then.
+// It starts with the current billing period, and the last invoiced one is a
+// click away (ADR-121). The last 30 days would not match any invoice.
+//
+// currency is the customer's currency (useCustomerCurrency). The report names
+// none when nothing was earned, and the $0 needs one. While it is undefined,
+// "—" is shown.
 export function MarginCard({ customer, currency }: { customer: Customer; currency?: string }) {
   const customerId = customer.id
   const [preset, setPreset] = useState<MarginPreset>(DEFAULT_MARGIN_PRESET)
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
 
-  // The rolling presets end at the customer's now. The billing periods come
-  // from the server. Custom absolute dates are left untouched. While now is
-  // not known, a rolling window waits and the card shows its spinner.
+  // The ranges such as "last 30 days" end at the customer's now. Until it is
+  // known, they wait and the card shows a spinner. The billing periods come
+  // from the server, and custom dates stay as chosen.
   const now = useNowFor(customer)
   const tz = useTenantTimezone()
 
@@ -66,8 +66,8 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
   const isError = windowError || marginError
   const view = marginCardView({ hasWindow: marginWindow.kind !== 'pick-dates', isError, hasData: !!rep })
 
-  // An empty window points at the customer's newest usage, so "no usage
-  // here" never reads as "no usage at all".
+  // Without usage in the range, show when the newest usage was, so that it does
+  // not look as if there were none at all.
   const empty = !!rep && marginWindowIsEmpty(rep)
   const latestQuery = useLatestUsageAt(customerId, empty)
   const latestAt = empty && params && latestQuery.data && isOutsideWindow(latestQuery.data, params.from, params.to)
@@ -89,24 +89,23 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
     }
   }
 
-  // Revenue is in the currency of the customer's prices; provider cost is in
-  // the report's cost currency (USD). The API gives no margin when they
-  // differ, and no revenue figure when the window's revenue is in two
-  // currencies.
+  // The revenue is in the customer's currency and the cost in the report's,
+  // which is USD. If they differ, the server sends no margin. If the revenue is
+  // in two currencies, it sends no revenue either.
   const revenueCurrency = rep?.revenue_currency
   const costCurrency = rep?.cost_currency || 'USD'
   const mixedRevenue = !!rep && rep.revenue_currencies.length > 1
   const currencyMismatch = !!rep && !!revenueCurrency && revenueCurrency !== costCurrency && rep.revenue_cents > 0
   const shownCurrency = revenueCurrency || currency
   const billed = (cents: number) => (mixedRevenue || !shownCurrency ? '—' : formatCents(cents, shownCurrency))
-  // cost_cents is a decimal string of cents → display amount, to the cent
-  // from $0.10 up and to 4 places below it.
+  // Show cost_cents, a decimal number of cents, with two places from $0.10 and
+  // with four below that.
   const cost = (cents: string) => {
     const dollars = Number(cents) / 100
     return `${getCurrencySymbol(costCurrency)}${dollars.toFixed(dollars >= 0.1 ? 2 : 4)}`
   }
-  // No event carries a provider cost: the cost is unknown, not $0, and the
-  // margin is not 100% (the server leaves margin_bps out).
+  // If no event has a cost, the cost is not known. Do not show it as $0, or the
+  // margin as 100%.
   const costState = rep ? marginCostState(rep) : 'measured'
   const costNote = marginCostNote(costState)
   const costKnown = costState === 'measured'
@@ -126,9 +125,9 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
                 {formatCivilPeriod(marginWindow.from, marginWindow.to, tz)}
               </p>
             )}
-            {/* The card always sends a window, Current period included, so
-                its "Usage billed" is an estimate of every plan in it, one
-                that ended included (ADR-130 §10). */}
+            {/* The card always sends a time range. "Usage billed" is then an
+                estimate over every plan in that range, also one that has ended
+                (ADR-130). */}
             <p className="text-xs text-muted-foreground mt-1">
               {preset === 'last_invoiced' ? INVOICED_PERIOD_NOTE : USAGE_ESTIMATE_NOTE}
             </p>
@@ -146,8 +145,8 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
             </select>
             {preset === 'custom' && (
               <>
-                {/* w-48: the field also holds a calendar icon, a clear button and
-                    a chevron, so w-40 cut the year off "Sep 30, 2026". */}
+                {/* The box also holds three icons. Narrower than w-48, it would
+                    cut off the year. */}
                 <DatePicker value={customFrom} onChange={setCustomFrom} placeholder="From" className="w-48"
                   timeZone={tz} now={now} />
                 <DatePicker value={customTo} onChange={setCustomTo} placeholder="To" className="w-48"
@@ -234,8 +233,8 @@ export function MarginCard({ customer, currency }: { customer: Customer; currenc
                 <TableBody>
                   {rep.by_model.map(m => (
                     <TableRow key={m.model}>
-                      {/* Wraps only when a phone is too narrow for the name,
-                          so the four columns still fit at 390px. */}
+                      {/* Wrap a long name on a phone, so that all four columns
+                          fit. */}
                       <TableCell className="text-sm font-mono whitespace-normal [overflow-wrap:anywhere]">{m.model}</TableCell>
                       <TableCell className="text-sm text-right">
                         {m.attributed

@@ -21,8 +21,8 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// A name is 1 to 100 characters once trimmed, counted as the server counts
-// them: by code point, so an emoji is one character.
+// A name has 1 to 100 characters without the spaces around it. They are counted
+// as the server does, so an emoji is one.
 const MAX_NAME_CHARS = 100
 
 const schema = z.object({
@@ -30,7 +30,7 @@ const schema = z.object({
     .refine(s => [...s].length <= MAX_NAME_CHARS, `Name must be at most ${MAX_NAME_CHARS} characters`),
 })
 
-// A number is how many days the key lives.
+// How many days the key works
 const EXPIRY_PRESETS = [
   { value: 'never', label: 'No expiration' },
   { value: 30, label: '30 days' },
@@ -39,14 +39,17 @@ const EXPIRY_PRESETS = [
   { value: 'custom', label: 'Custom' },
 ] as const
 
-/** Asks for a new key's name, type and expiry, creates it, and gives onCreated the full key and its details. */
+/**
+ * Asks for the name, type and expiry of a new key and creates it. onCreated
+ * gets the full key and its details.
+ */
 export function CreateKeyDialog({ onClose, onCreated, initialKeyType = 'secret' }: { onClose: () => void; onCreated: (rawKey: string, key: APIKey) => void; initialKeyType?: APIKeyKeyType }) {
   const [keyType, setKeyType] = useState<APIKeyKeyType>(initialKeyType)
   const [expiry, setExpiry] = useState<(typeof EXPIRY_PRESETS)[number]['value']>('never')
   const [customDate, setCustomDate] = useState('')
   const [customDateError, setCustomDateError] = useState('')
   const tenantTZ = useTenantTimezone()
-  // The server gives a new key the mode of the dashboard session.
+  // A new key gets the mode of the dashboard session.
   const { user } = useAuth()
   const form = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: { name: '' } })
 
@@ -126,9 +129,8 @@ export function CreateKeyDialog({ onClose, onCreated, initialKeyType = 'secret' 
               <PresetButtons presets={EXPIRY_PRESETS} value={expiry} onChange={setExpiry} />
               {expiry === 'custom' && (
                 <div className="mt-3">
-                  {/* The earliest pick is tomorrow in the account's zone: a key
-                      that expires later today would stop its integrations
-                      before anyone notices. */}
+                  {/* The first day to choose is tomorrow. A key that expires
+                      today would stop what uses it before anyone notices. */}
                   <DatePicker
                     value={customDate}
                     onChange={(d) => { setCustomDate(d); setCustomDateError('') }}

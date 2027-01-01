@@ -10,8 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 
-// Seconds the old key keeps working after the rotation. 0 revokes it as the
-// new key is made.
+// How many seconds the old key still works. With 0 it stops at once.
 const GRACE_PRESETS = [
   { value: 0, label: 'Now' },
   { value: 60 * 60, label: 'In 1 hour' },
@@ -20,8 +19,8 @@ const GRACE_PRESETS = [
 ]
 
 /**
- * Asks when the old key stops working, rotates the key, and gives onRotated
- * the new full key and the old key as the server left it.
+ * Asks when the old key stops and makes the new one. onRotated gets the new
+ * full key, and the old one as it is now.
  */
 export function RotateKeyDialog({ target, onClose, onRotated }: {
   target: APIKey

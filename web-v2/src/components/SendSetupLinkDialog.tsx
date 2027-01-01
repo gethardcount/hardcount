@@ -14,37 +14,26 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 
-// SendSetupLinkDialog is the shared "Add a payment method" dialog used
-// by CustomerDetail (operator-initiated, no invoice context) and
-// InvoiceAttention (operator-initiated, invoice context — the
-// customer's invoice is in attention and we want to nudge them).
+// SendSetupLinkDialog is the "Add a payment method" dialog, on the customer
+// page and in an invoice's notice. The customer adds the card on a page at
+// Stripe, so the card number never comes here. The link works once, for about
+// 24 hours.
 //
-// Two paths (matches Stripe / Chargebee convergence):
-//   - PRIMARY: Send email — server mints session + ships branded
-//     email atomically. URL never leaves the backend on this path.
-//   - SECONDARY: Copy link — server mints session on demand; URL
-//     auto-copies + stays visible in the dialog. For Slack / SMS /
-//     custom channels.
+// - Send email: the server makes the link and sends it. It is not shown here.
+// - Copy link: the server makes the link, and the dialog copies and shows it,
+//   for a chat or SMS.
 //
-// The customer's email is pre-filled from the customer record.
-// When absent, Send Email is disabled with a tooltip hint. With email
-// not set up on the server, it and the note (which only the email
-// carries) are disabled, with EMAIL_OFF_NOTE below. Copy Link stays
-// usable.
-//
-// PCI: card capture happens browser → Stripe-hosted iframe →
-// Stripe. The dashboard never sees PAN. Setup-session URL is
-// single-use, ~24h TTL per Stripe's session policy.
+// The email address comes from the customer. Without one, or when the server
+// cannot send email (EMAIL_OFF_NOTE), only Copy link works. The note is then
+// disabled too, because only the email has it.
 
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   customerId: string
   customerEmail: string | undefined
-  // Optional context when the dialog is opened from an invoice-attention
-  // banner. Prefills the operator note with a sensible default and
-  // (server-side, after the unified-template work) embeds invoice
-  // facts into the email so the customer reads "for invoice X, $Y."
+  // Set when the dialog is opened from an invoice. It fills in the note, and
+  // the email names the invoice and the amount.
   invoiceContext?: { invoiceNumber: string; amountDueLabel: string }
 }
 
@@ -87,7 +76,7 @@ export function SendSetupLinkDialog({ open, onOpenChange, customerId, customerEm
         await navigator.clipboard.writeText(res.url)
         toast.success('Setup link copied')
       } catch {
-        // Clipboard API unavailable — URL stays visible for manual copy.
+        // The browser did not let us copy. The link stays on screen.
       }
     } catch (err) {
       showApiError(err, 'Failed to create setup link')

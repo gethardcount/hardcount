@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 
-/** Offers a few fixed choices as a row of buttons and marks the picked one. */
+/** A row of buttons for a few fixed choices, with the chosen one marked. */
 export function PresetButtons<T extends string | number>({ presets, value, onChange }: {
   presets: readonly { value: T; label: string }[]
   value: T

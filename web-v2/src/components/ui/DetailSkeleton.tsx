@@ -7,13 +7,9 @@ interface DetailSkeletonProps {
   parentLabel: string
 }
 
-// DetailSkeleton is the initial-load state for entity detail pages
-// (invoice, customer, subscription, plan, meter). It renders
-// the REAL breadcrumb in its final position plus a stable header + body
-// skeleton, so nothing shifts when data arrives — previously these pages
-// early-returned a centered spinner with a hand-written breadcrumb
-// fallback, and the whole page popped/shifted on resolve. List pages get
-// the same treatment from TableSkeleton; this is the detail-page sibling.
+// DetailSkeleton is what a detail page shows while it loads. It has the real
+// link back and gray blocks in the places of the content, so that nothing moves
+// when the data arrives. Lists use TableSkeleton.
 export function DetailSkeleton({ to, parentLabel }: DetailSkeletonProps) {
   return (
     <div aria-busy aria-label="Loading">
@@ -23,7 +19,7 @@ export function DetailSkeleton({ to, parentLabel }: DetailSkeletonProps) {
         currentLabel={<Shimmer className="h-3.5 w-28 inline-block align-middle" />}
       />
 
-      {/* Header: title block + action buttons, mirroring the detail-page header shape. */}
+      {/* The title and the buttons */}
       <div className="flex items-start justify-between gap-4 mb-6">
         <div className="space-y-2">
           <Shimmer className="h-7 w-56" />
@@ -35,7 +31,7 @@ export function DetailSkeleton({ to, parentLabel }: DetailSkeletonProps) {
         </div>
       </div>
 
-      {/* Stat strip */}
+      {/* The row of numbers */}
       <div className="grid gap-4 md:grid-cols-3 mb-6">
         {Array.from({ length: 3 }).map((_, i) => (
           <Card key={i}>
@@ -47,7 +43,7 @@ export function DetailSkeleton({ to, parentLabel }: DetailSkeletonProps) {
         ))}
       </div>
 
-      {/* Body card with ghost rows */}
+      {/* The card with its rows */}
       <Card>
         <CardContent className="px-6 py-4 space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
