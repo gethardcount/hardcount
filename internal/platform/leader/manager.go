@@ -41,8 +41,8 @@ const (
 	// all of these hold:
 	//
 	//   - The role is not paused (leader_pause()).
-	//   - Nobody holds a live lease. This alone stops two copies from running
-	//     at once.
+	//   - Nobody holds a live lease. Only this rule keeps a second copy from
+	//     starting.
 	//   - The last completed run ended at least one interval ago.
 	//   - not_before has passed, so a run that lost its lease or panicked does
 	//     not start again at once.
@@ -197,8 +197,8 @@ func (h *heartbeat) stop() {
 // also after a shutdown has begun.
 //
 // Before each renewal it checks how long ago the last successful one was sent.
-// After AbandonAfter it cancels the work. The lease lasts LeaseTTL from that
-// moment or longer, so no other copy can have started yet.
+// After AbandonAfter it cancels the work. The lease lasts at least LeaseTTL
+// from that renewal, which is longer, so no other copy can have started yet.
 func (m *Manager) startHeartbeat(role Role, token int64, cancel context.CancelCauseFunc) *heartbeat {
 	h := &heartbeat{done: make(chan struct{})}
 	h.wg.Add(1)

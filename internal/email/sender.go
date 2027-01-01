@@ -218,14 +218,15 @@ func (e recipientReplyError) Unwrap() error { return e.err }
 // The codes that mean a bad address (RFC 5321, RFC 3463):
 //
 //   - 550, 551, 552 and 553.
-//   - Any 5xx whose text starts with 5.1.x (address) or 5.2.x (mailbox).
+//   - Any 5xx whose reply starts with 5.1.x (address) or 5.2.x (mailbox).
 //   - Never 5.7.x, even with 550 to 553. It means that the sender is not
 //     allowed, and one wrong setting would otherwise give up every email.
 //   - No other code: 530, 534, 535 and 538 are about the login, 521 is about
 //     the server, and 554 can mean anything.
 //
-// The code comes from the typed reply, never from the error's text. In a text,
-// an address such as "10.5.1.2:587" could pass for a status.
+// Read the codes from the server's reply (textproto.Error), never from the
+// text of the whole error. That can hold a network address such as
+// "10.5.1.2:587", which could pass for a code.
 func isPermanentSMTPBounce(err error) bool {
 	var rcpt recipientReplyError
 	if !errors.As(err, &rcpt) {
@@ -769,9 +770,8 @@ func (s *Sender) sendPlain(ctx context.Context, to, fromName, subject, body stri
 
 // ---- Building the message ----
 //
-// go-mail builds the message. It sets the Date and Message-ID headers, which
-// the standard asks for, and breaks long lines, which SMTP limits to 1,000
-// bytes.
+// go-mail builds the message. It adds the Date header and breaks long lines,
+// which SMTP limits to 1,000 bytes.
 
 // buildRich builds a message with a text and an HTML part, and the PDF if
 // there is one.
@@ -807,7 +807,7 @@ func (s *Sender) buildPlain(to, fromName, subject, body string) ([]byte, error) 
 // address, so an address with a control character is refused here.
 //
 // The Message-ID is random and on the domain of SMTP_FROM, which the operator
-// sets up SPF and DKIM for. go-mail adds the Date header itself.
+// sets up SPF and DKIM for.
 func (s *Sender) newMessage(fromName, to string, cc []string, subject string) (*gomail.Msg, error) {
 	for _, addr := range append([]string{s.from, to}, cc...) {
 		if strings.IndexFunc(addr, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {

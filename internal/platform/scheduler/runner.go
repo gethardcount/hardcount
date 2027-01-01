@@ -69,9 +69,10 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 	}
 }
 
-// leadOneTick asks gate once. It recovers a panic outside gate.Lead and not
-// inside the work, so that gate sees the panic too. Otherwise the run would
-// count as completed, and a job that panics every time would look healthy.
+// leadOneTick asks gate once. A panic in the work is recovered here, after it
+// has passed through gate.Lead, so that gate knows of it. Recovered inside the
+// work, the run would count as completed, and a job that panics every time
+// would look healthy.
 //
 // For a job that uses Panics, the logged stack ends at Repanic. The stack of
 // the panic itself is on the first "step panicked; running the rest" line.

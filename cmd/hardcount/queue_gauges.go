@@ -35,7 +35,8 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 	}
 	// Subscriptions that are due for billing, by the same rule as
 	// GetDueBilling. A billing run does all that are due, so on a busy day it
-	// can take hours and look stuck. If this count falls, it is not (ADR-006).
+	// can take hours and look stuck. It is not stuck while this count falls
+	// (ADR-006).
 	//
 	// A subscription is due once INVOICE_GRACE_PERIOD has passed after its
 	// period (ADR-120). The age counts from then, so a long grace does not
@@ -44,7 +45,7 @@ func registerQueueDepthGauges(reg prometheus.Registerer, invoiceGrace time.Durat
 	// One whose billing failed is counted only in
 	// hardcount_billing_failing_subscriptions below (ADR-119). If a run fails
 	// without saving that, as when the connection is lost, the subscription
-	// stays here. The log line "bill subscription failed" has its ID.
+	// stays here. Its ID is in the log line "bill subscription failed".
 	failing := domain.SubscriptionBillingFailingSQL("s")
 	dueHelp := "Subscriptions due for billing now whose billing is not failing. A subscription is due once INVOICE_GRACE_PERIOD has passed after its period end. Spikes on busy billing days and falls as the scheduler drains it. Subscriptions with a saved billing failure are in hardcount_billing_failing_subscriptions. -1 = metric query failed."
 	ageHelp := "Seconds since the oldest due subscription whose billing is not failing became due (its period end plus INVOICE_GRACE_PERIOD); 0 when there is none. Alert when it exceeds 2x the billing interval: billing is behind, or a subscription's attempts are interrupted or hit connection errors on every tick. -1 = metric query failed."

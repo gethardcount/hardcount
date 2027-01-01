@@ -195,10 +195,10 @@ func serve() {
 		// ReadTimeout leaves time for 1,000 events over a slow connection.
 		//
 		// WriteTimeout must be longer than the 30s limit of a request, so that
-		// the 504 still goes out. A refund may take longer: it has its own
-		// limit of 5 minutes, and about 90s with a slow Stripe. Its answer can
-		// then be lost. A client that sent an Idempotency-Key gets it by
-		// sending the request again.
+		// the 504 still goes out. A refund has its own limit of 5 minutes, and
+		// takes about 90s when Stripe is slow. Its answer can then be lost. A
+		// client that sent an Idempotency-Key gets it by sending the request
+		// again.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      35 * time.Second,
@@ -289,9 +289,10 @@ func serve() {
 	}
 
 	// Stage 2, at most 30s: wait for the background jobs. Their ctx is
-	// cancelled, so they stop at the next database call. What goes on without
-	// it (run.Detach, run.Record) gets time to save its result, such as a
-	// charge at Stripe. Otherwise a row would stay taken until its lease ends.
+	// cancelled, so they stop at the next database call. Some steps go on
+	// after that (run.Detach, run.Record), such as a charge at Stripe, and get
+	// time to save their result. Otherwise a row would stay taken until its
+	// lease ends.
 	//
 	// A call to Stripe can take longer than this, because it is tried up to
 	// three times with 30s each. A tax commit that is cut off is done again by

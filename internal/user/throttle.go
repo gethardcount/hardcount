@@ -38,8 +38,8 @@ import (
 // counted. A count starts again 24 hours after its last attempt.
 //
 // The right password or a finished password reset clears the count for this
-// address and remembers the browser. SignedIn says when the email's count is
-// cleared too.
+// address and the email, and remembers the browser. The count for the email
+// alone is cleared only in some cases (SignedIn).
 //
 // The table holds no email or address, only an HMAC with a key from
 // HARDCOUNT_ENCRYPTION_KEY. An email without an account is counted and

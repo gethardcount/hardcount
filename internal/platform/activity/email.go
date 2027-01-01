@@ -156,8 +156,8 @@ func EmailCause(trigger string) string {
 }
 
 // emailActor returns who sent an email, where its type says so. Hardcount
-// itself sends receipts, failed-payment notices, payment-recovery emails and
-// setup emails with an automatic trigger. An invoice or a credit note is
+// itself sends receipts, failed-payment notices, payment-recovery emails (the
+// dunning types) and setup emails with an automatic trigger. An invoice or a credit note is
 // emailed by an operator, but the row does not say which one.
 func emailActor(emailType, trigger string) *Actor {
 	switch emailType {

@@ -211,8 +211,9 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		//     start where another ends.
 		//   - Within one subscription it compares by price, not by meter,
 		//     because each price counts its own events. In older versions an
-		//     invoice for a spend threshold could leave one price to the end
-		//     of the period, which then billed it from the start (ADR-066).
+		//     invoice for a spend threshold left out a price that takes the
+		//     highest or last value. The invoice at the end of the period
+		//     then billed that price for the whole period (ADR-066).
 		//     Across two subscriptions, any overlap on the meter is wrong.
 		//   - Two lines of one invoice are not compared.
 		//   - A void invoice does not count, but one that was written off does

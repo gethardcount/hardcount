@@ -215,7 +215,8 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailTy
 	// Save who caused the email, as the audit log does: the operator or API
 	// key behind the request, or the customer on a public page. That is so
 	// also when their request led to a charge that sends the email. Work that
-	// no request started is the system's. Only now is that known (ADR-128).
+	// no request started is the system's. Save it here, because the job that
+	// sends the email later cannot know it (ADR-128).
 	actorType, actorID := audit.ResolveActor(ctx)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO email_outbox (id, tenant_id, email_type, payload, status, attempts, next_attempt_at,

@@ -42,7 +42,8 @@ import (
 // marked already keeps its marker, because it may come from a restore that was
 // never finished.
 //
-// They also pause dunning, a job of releases before migration 00278. Going
+// They also pause dunning, a job that only releases before migration 00278
+// have. Going
 // back to such a release uses this release's scripts/restore.sh. On a newer
 // database this changes nothing.
 //

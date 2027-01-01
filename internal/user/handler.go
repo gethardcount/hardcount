@@ -50,8 +50,8 @@ type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
-// SetAuditLogger sets the audit logger for a password-reset request. Service
-// writes the rows of signing in, signing out, switching the mode and finishing
+// SetAuditLogger sets the audit logger, which writes one row here: that
+// somebody asked for a password reset. Service writes the rows of signing in, signing out, switching the mode and finishing
 // a reset, each with its change. A failed sign-in writes none: it belongs to
 // no workspace, and a row would say that the address has an account. It is
 // only logged.
@@ -268,8 +268,8 @@ func (h *Handler) setMode(w http.ResponseWriter, r *http.Request) {
 
 // logout ends the session and clears the cookie. If the session cannot be
 // ended, it answers 500 and leaves the cookie, so that no browser looks signed
-// out while its session still works. Without a session that works, it only
-// clears the cookie.
+// out while its session still works. If the session had ended already, it only
+// clears the cookie. Without a cookie it changes nothing.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
