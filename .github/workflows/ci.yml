@@ -56,7 +56,7 @@ jobs:
         run: go test ./... -race -short -count=1 -coverprofile=coverage.out
 
       - name: Upload Coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: coverage.out
         continue-on-error: true
@@ -456,7 +456,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -595,7 +595,7 @@ jobs:
       - name: Put golangci-lint on PATH
         run: echo "$RUNNER_TOOL_CACHE/golangci-lint/$GOLANGCI_LINT_VERSION" >> "$GITHUB_PATH"
 
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Run the golangci-lint on PATH, the one restored or downloaded above.
           install-mode: none
@@ -778,7 +778,7 @@ jobs:
           key: reviewdog-binary-${{ env.REVIEWDOG_VERSION }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Lint added prose with Vale
-        uses: vale-cli/vale-action@518a9136acc6e6668ce7c00d367051e0941e87ff # v3.0.0
+        uses: vale-cli/vale-action@c8d0903ea2284a85b26b152d5527817dab41f796 # v3.0.1
         with:
           version: ${{ env.VALE_VERSION }}
           reviewdog_version: ${{ env.REVIEWDOG_VERSION }}
@@ -794,7 +794,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -819,7 +819,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
