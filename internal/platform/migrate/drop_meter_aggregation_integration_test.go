@@ -155,7 +155,7 @@ func TestDropMeterAggregation_StopsWhileAPriceCanStillBill(t *testing.T) {
 	stops("count", "kept", "left", "back", "late")
 	exec(`UPDATE subscriptions SET status = 'canceled', canceled_at = '2026-11-20Z' WHERE id IN ('sub_count', 'sub_moved')`)
 	stops("kept", "back", "late")
-	exec(`UPDATE subscriptions SET current_billing_period_start = '2027-01-01Z', current_billing_period_end = '2027-02-01Z', next_billing_at = '2027-02-01Z' WHERE id IN ('sub_kept', 'sub_back', 'sub_late')`)
+	exec(`UPDATE subscriptions SET current_billing_period_start = '2099-01-01Z', current_billing_period_end = '2099-02-01Z', next_billing_at = '2099-02-01Z' WHERE id IN ('sub_kept', 'sub_back', 'sub_late')`)
 
 	if got := noted(); got != nil {
 		t.Errorf("the note's query gives %q, want none", got)
