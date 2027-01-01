@@ -94,7 +94,7 @@ func TestCommitTax_SettingsOrProviderErrorFails(t *testing.T) {
 	}
 }
 
-// A meter whose read fails ONCE fails the close; it retries next tick.
+// blipOncePricing fails the first read of one meter. Later reads work.
 type blipOncePricing struct {
 	*mockPricing
 	meterID string
@@ -109,12 +109,14 @@ func (b *blipOncePricing) GetMeter(ctx context.Context, tenantID, id string) (do
 	return b.mockPricing.GetMeter(ctx, tenantID, id)
 }
 
+// A meter that cannot be read fails the close, and no invoice is made without
+// its usage.
 func TestRunCycle_MeterReadBlipFailsTheClose(t *testing.T) {
 	engine, _, _, pricing, invoices := setupEngine()
 	engine.pricing = &blipOncePricing{mockPricing: pricing, meterID: "mtr_api"}
-	count, errs := engine.RunCycle(context.Background(), 50)
-	if count != 0 || len(errs) == 0 {
-		t.Fatalf("RunCycle = %d invoice(s), %v; want no invoice and an error", count, errs)
+	count, errs := engine.RunCycle(postgres.WithLivemode(context.Background(), true), 50)
+	if count != 0 || !errors.Is(errors.Join(errs...), errBlip) {
+		t.Fatalf("RunCycle = %d invoice(s), %v; want no invoice and the read error", count, errs)
 	}
 	if len(invoices.invoices) != 0 {
 		t.Fatalf("%d invoice(s) stored; a meter read blip must not bill", len(invoices.invoices))

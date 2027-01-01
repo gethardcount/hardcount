@@ -75,7 +75,7 @@ func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (Pre
 	}
 	lines, warnings, err := e.ratePreviewUsage(ctx, sub, rd, currency)
 	if err != nil {
-		return PreviewResult{}, err
+		return PreviewResult{}, fmt.Errorf("preview: %w", err)
 	}
 	totals, err := computePreviewTotals(lines)
 	if err != nil {

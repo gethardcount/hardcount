@@ -39,11 +39,11 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	buckets, err := e.rateUsage(ctx, sub, rd, windowEstimate)
+	buckets, err := e.rateUsage(ctx, sub, rd)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.meterIDs}, nil
+	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.prices.Meters()}, nil
 }
 
 // ratedRows returns the buckets as RatedUsage rows.

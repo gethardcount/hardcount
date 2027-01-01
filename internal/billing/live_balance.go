@@ -219,11 +219,11 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	buckets, err := e.rateUsage(ctx, sub, rd, windowEstimate)
+	buckets, err := e.rateUsage(ctx, sub, rd)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.meterIDs}, nil
+	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.prices.Meters()}, nil
 }
 
 // subscriptionPlan reads sub's plan. An old subscription can have none, which

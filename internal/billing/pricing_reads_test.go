@@ -2,11 +2,13 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"testing"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
+	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
 // readCounter counts the reads from the pricing store: of each meter, by its
@@ -31,7 +33,7 @@ func (p *readCounter) PlanPricesFrom(ctx context.Context, tenantID, planID strin
 // invoice could use different prices.
 //
 // It fails if the prices or a meter are read again while the usage is priced.
-func TestCloser_ReadsEachMeterOnce(t *testing.T) {
+func TestPricing_ReadsPricesAndMetersOnce(t *testing.T) {
 	ctx := context.Background()
 	for name, run := range map[string]func(e *Engine, sub domain.Subscription, start, end time.Time) error{
 		"cancel": func(e *Engine, sub domain.Subscription, start, _ time.Time) error {
@@ -67,6 +69,41 @@ func TestCloser_ReadsEachMeterOnce(t *testing.T) {
 			want := map[string]int{"prices of pln_1": 1, "mtr_api": 1, "mtr_storage": 1}
 			if !maps.Equal(counter.reads, want) {
 				t.Errorf("reads = %v, want %v", counter.reads, want)
+			}
+		})
+	}
+}
+
+// A meter that cannot be read is an error everywhere usage is priced, never a
+// figure without that meter's usage. For the period close, see
+// TestRunCycle_MeterReadBlipFailsTheClose.
+func TestPricing_MeterReadBlipFails(t *testing.T) {
+	ctx := postgres.WithLivemode(context.Background(), true)
+	for name, run := range map[string]func(e *Engine, sub domain.Subscription, start, end time.Time) error{
+		"cancel": func(e *Engine, sub domain.Subscription, _, _ time.Time) error {
+			_, err := e.PriceCancelBill(ctx, sub, time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC))
+			return err
+		},
+		"preview": func(e *Engine, sub domain.Subscription, _, _ time.Time) error {
+			_, err := e.previewCycle(ctx, sub)
+			return err
+		},
+		"live balance": func(e *Engine, sub domain.Subscription, _, _ time.Time) error {
+			_, _, err := e.unbilledUsageCents(ctx, sub)
+			return err
+		},
+		"customer usage over a window": func(e *Engine, sub domain.Subscription, start, end time.Time) error {
+			_, err := e.RateWindow(ctx, sub, start, end)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine, subs, _, pricing, _ := setupEngine()
+			engine.pricing = &blipOncePricing{mockPricing: pricing, meterID: "mtr_api"}
+			sub := subs.subs["sub_1"]
+			err := run(engine, sub, *sub.CurrentBillingPeriodStart, *sub.CurrentBillingPeriodEnd)
+			if !errors.Is(err, errBlip) {
+				t.Errorf("err = %v, want the read error", err)
 			}
 		})
 	}

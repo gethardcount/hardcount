@@ -12,6 +12,9 @@ import (
 // from billing_intervals (ADR-101). Its one plan, plan_id, bills all of it. A
 // subscription with a plan and no interval is a bug in the code that writes
 // them, and billing it fails.
+//
+// It also reads the prices of that plan and the meters they name
+// (readPlanAt).
 
 // CoverageReader reads a subscription's coverage. *subscription.PostgresStore
 // implements it.
@@ -61,14 +64,13 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 
 // periodRead is what it takes to price a subscription's usage over some time:
 //
-//   - prices are the plan's prices over that time;
-//   - meterIDs are the meters they price, in order of ID;
-//   - windows has one entry for each of those meters, all over the same time.
-//     It is empty when the plan bills none of the time.
+//   - prices are the plan's prices, read at the pin of the billing period
+//     (PinOf);
+//   - windows has one entry for each meter they price, in order of ID, all
+//     over the same time. It is empty when the plan bills none of the time.
 type periodRead struct {
-	prices   domain.PricesFromPin
-	meterIDs []string
-	windows  []meterWindow
+	prices  domain.PricesFromPin
+	windows []meterWindow
 }
 
 // readPeriod reads what it takes to price sub's usage over [start, end) as the
@@ -116,11 +118,11 @@ func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w Usag
 	if err != nil {
 		return periodRead{}, fmt.Errorf("prices of plan %s at %s: %w", sub.PlanID, pin.At.Format(time.RFC3339), err)
 	}
-	rd := periodRead{prices: prices, meterIDs: prices.Meters()}
+	rd := periodRead{prices: prices}
 	if w.empty() {
 		return rd, nil
 	}
-	for _, meterID := range rd.meterIDs {
+	for _, meterID := range prices.Meters() {
 		meter, err := e.pricing.GetMeter(ctx, sub.TenantID, meterID)
 		if err != nil {
 			return periodRead{}, fmt.Errorf("get meter %s: %w", meterID, err)
