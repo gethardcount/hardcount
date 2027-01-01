@@ -44,11 +44,12 @@ export function count(n: number, one: string): string {
 // prices count (EffectiveChoice).
 export const AT_ONCE_SENTENCE = 'The new prices count at once: no customer has used this plan.'
 
-// recordSentence is the sentence below the changes. If there are none, it says
-// so, although the update may still save something: a price that an operator
-// typed as the list has it can become the list's. Then it names the version,
-// the markup and the providers, if they change. It is empty if the plan is up
-// to date or only prices change.
+// recordSentence is the sentence below the changes. If no price or cost
+// changes, it says so. The update may still save something: if an operator typed
+// a price that is the same as the list's, it is now saved as coming from the
+// list. The sentence then names the version, the markup and the providers that
+// the plan will follow, if they change. It is empty if the plan is up to date,
+// or if only prices or costs change.
 export function recordSentence(p: UpdatePricesPreview): string {
   if (p.up_to_date) return ''
   const same = p.from.key === p.to.key && p.from.version === p.to.version &&

@@ -66,8 +66,8 @@ export function describeAction(entry: AuditEntry): string {
       if (entry.resource_type === 'customer' && metaAction === 'billing_profile_upserted') return `Updated billing profile${label ? ` for ${label}` : ''}`
       // Someone sent the customer a link to enter a card. Rows with the trigger
       // finalize_no_pm are from older releases, where Hardcount sent it by
-      // itself. Neither has the address, because nothing can be deleted from
-      // this log and it must hold no personal data
+      // itself. Neither kind of row has the email address, because nothing can
+      // be deleted from this log and it must hold no personal data
       // (TestAudit_NoCustomerPIIInMetadata). The address is with the sent
       // emails.
       if (entry.resource_type === 'customer' && metaAction === 'setup_link_sent') {

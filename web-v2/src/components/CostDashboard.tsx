@@ -290,10 +290,11 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
   // known, the queries wait and a spinner is shown.
   const now = useNowFor(customer)
 
-  // The Margin card uses the query of the current period too. A customer
-  // without a plan has no current period (422 customer_has_no_plan), and then
-  // the section is empty and shows no error (fetchCustomerUsageOrNull). The
-  // other query has 'rolling' in its key, so the two never share an entry.
+  // cycleQuery is the usage of the current period, which the Margin card reads
+  // with the same query. A customer without a plan has no current period (422
+  // customer_has_no_plan). This card is then empty and shows no error
+  // (fetchCustomerUsageOrNull). rollingQuery has 'rolling' in its key, so the
+  // two never share an entry.
   const cycleQuery = useCurrentCycleUsage(customer, preset === 'cycle')
   const rollingQuery = useQuery({
     queryKey: ['customer-usage', customerId, 'rolling', preset, now],

@@ -88,7 +88,8 @@ export function settledCustomerCurrency(
 // invoiceCurrencyPin says why the currency cannot be changed, or returns null
 // if it can. If it comes from the billing profile or an active plan, the server
 // refuses any other (409 customer_currency_conflict). The newest invoice and
-// the default are only suggestions. what names what is being made.
+// the default are only suggestions. The parameter what is the name of the thing
+// being made, for the text.
 export function invoiceCurrencyPin(c: CustomerCurrency, what = 'the invoice'): string | null {
   switch (c.source) {
     case 'billing_profile':

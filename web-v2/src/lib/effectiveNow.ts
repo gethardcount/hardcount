@@ -14,8 +14,8 @@
 
 declare const EFFECTIVE_NOW: unique symbol
 
-// Milliseconds since 1970. It can be used as a number, but a plain number
-// cannot be used for it.
+// EffectiveNow is milliseconds since 1970. An EffectiveNow can be used as a
+// number, but a plain number is not accepted where an EffectiveNow is asked for.
 export type EffectiveNow = number & { readonly [EFFECTIVE_NOW]: true }
 
 // wallClockNow returns the real time.

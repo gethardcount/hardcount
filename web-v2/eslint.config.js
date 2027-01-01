@@ -34,10 +34,10 @@ const noRawScrollPane = {
 }
 
 // Read an invoice's payment_status and amount_due_cents only through the
-// helpers in src/lib (invoiceTerminal, statusLabels, status). Their meaning
-// depends on the status: a voided invoice keeps its amount due and its last
-// payment status. Shown as they are, it would look as if the customer still
-// owed the money.
+// helpers in src/lib (invoiceTerminal, statusLabels, status). What these two
+// fields mean depends on the invoice's status: a voided invoice keeps its
+// amount due and its last payment status. Shown as they are, it would look as
+// if the customer still owed the money.
 //
 // The selectors find inv.field, inv['field'] and destructuring. Sending the
 // field in an object is allowed.

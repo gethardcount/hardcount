@@ -77,8 +77,8 @@ export function rangeCaption(range: RangeKey, window: Window): string {
 // usageEmptyKind says why the list is empty: "none-yet" if there never was an
 // event, and "no-match" if the time or the filters hide them. anyEver says
 // whether there is any event at all, and is null while that is not known or
-// could not be loaded. Then it is "no-match", which is true of every empty
-// list.
+// could not be loaded. The answer is then "no-match", because "No events match"
+// is never wrong for an empty list.
 export function usageEmptyKind(
   range: RangeKey,
   filters: { customer?: string; meter?: string; dim?: string },

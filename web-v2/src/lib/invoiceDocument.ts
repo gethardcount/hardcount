@@ -54,8 +54,9 @@ export function formatAddressLines(a: {
 
 // sellerBlock returns the seller. An issued invoice has a copy of the company
 // details from that day, so a later change does not reach it (ADR-109). A
-// draft, and an old invoice without a copy, shows the current settings. name is
-// "" if there is none. Do not put anything else there.
+// draft, and an old invoice without a copy, shows the current settings. Without
+// a company name, name is "". Do not show another name in its place, because an
+// invoice must not have a made-up seller.
 export function sellerBlock(
   invoice: { supplier_snapshot?: SupplierFields | null },
   settings?: CompanySettingsFields | null,
@@ -199,9 +200,9 @@ export function showsActivity(inv: { status?: string | null; billing_reason?: st
 }
 
 /**
- * Returns the credit that a top-up sells: the amount, and the days it is valid
- * after the payment, or null if it never expires. Null if no line sells
- * credit.
+ * Returns the credit that a top-up sells: the amount, and validDays, the days
+ * that it is valid after the payment. validDays is null if the credit never
+ * expires. If no line sells credit, the function returns null.
  */
 export function topupCredit(
   items: ReadonlyArray<{ line_type: string; commit_granted_cents?: number | null; credit_valid_days?: number | null }>,

@@ -1106,8 +1106,8 @@ function PaymentsSection() {
   )
 }
 
-// Checks how the keys begin before they are sent, so that an error shows at
-// once. Keep it the same as validateKeyShape on the server.
+// Checks only that both keys are entered. The server checks how they begin for
+// this mode (validateKeyShape in internal/tenantstripe).
 //
 // The webhook secret is not in this form. It can be changed on its own.
 const stripeConnectSchema = z.object({
@@ -1142,8 +1142,9 @@ const STRIPE_WEBHOOK_EVENTS: { name: string; purpose: string }[] = [
   { name: 'refund.created', purpose: 'records refunds made in Stripe' },
   { name: 'refund.updated', purpose: 'tracks async refund status' },
   { name: 'refund.failed', purpose: 'flags refunds that failed at Stripe' },
-  // A dispute about a card payment. It is recorded for the paid invoice, and
-  // sends payment.dispute_opened and payment.dispute_closed.
+  // A dispute about a card payment. Hardcount records it for the paid invoice,
+  // and sends its own webhooks payment.dispute_opened and
+  // payment.dispute_closed to the operator's app.
   { name: 'charge.dispute.created', purpose: 'records a card dispute' },
   { name: 'charge.dispute.updated', purpose: 'tracks the dispute' },
   { name: 'charge.dispute.closed', purpose: 'records how the dispute ended' },

@@ -24,8 +24,9 @@ import { useCurrentCycleUsage, useLastInvoicedPeriod, useLatestUsageAt } from '@
 
 // MarginCard shows what a customer's usage earned and what it cost at the
 // provider, for a chosen time range (ADR-079). Never show the costs on a page
-// that customers see. A model has its own margin only where the price that
-// billed the usage names the model. The rest is shown as "not
+// that customers see: they are what the operator pays, and would tell the
+// customer the operator's profit. A model has its own margin only where the
+// price that billed the usage names the model. The rest is shown as "not
 // model-attributed", and is not divided by a guess.
 //
 // It starts with the current billing period, and the last invoiced one is a

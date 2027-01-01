@@ -22,8 +22,8 @@ export interface RefundNote {
 // an hour after the note was issued. The write after Stripe's answer may have
 // failed. The server waits an hour too
 // (domain.CreditNoteRefundNeedsAttentionSQL), because the refund may still be
-// on its way. Retry refund puts it right, as the server first looks for the
-// refund at Stripe. Without the current time it is false.
+// on its way. Retry refund finds out the result, because the server first looks
+// for the refund at Stripe. Without the current time this returns false.
 export function refundUnconfirmed(note: RefundNote, nowMs: number | undefined): boolean {
   if (nowMs === undefined || note.status !== 'issued' || note.refund_amount_cents <= 0) return false
   if (note.refund_status !== 'none') return false

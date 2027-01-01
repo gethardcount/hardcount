@@ -64,8 +64,8 @@ export default function UsageEventsPage() {
   const commitDim = useCallback((v: string) => setUrlState({ dim: v, page: '1' }), [setUrlState])
 
   // The dates are days in the account's zone. So operators in different zones
-  // get the same events for "from May 5" (ADR-010). Listing the zone below
-  // works them out again when Settings changes it.
+  // get the same events for "from May 5" (ADR-010). tz is among the
+  // dependencies of useMemo below, so a new zone in Settings changes the times.
   //
   // Do not call it window, which is the browser's own.
   const tz = useTenantTimezone()
