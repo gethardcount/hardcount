@@ -27,15 +27,14 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
-// SetEncryptor configures PII field encryption for customer data at rest.
-// When set, email, display_name (Customer) and legal_name, email, phone,
-// tax_identifier, tax_id (BillingProfile) are encrypted before write and
-// decrypted after read.
+// SetEncryptor sets the key that encrypts personal data: a customer's email,
+// other emails and name, and a billing profile's legal name, email, phone and
+// tax ID. Without one they are stored as plain text.
 func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// encryptCustomer encrypts PII fields on a Customer before writing to the DB.
+// encryptCustomer encrypts a customer's personal data, before a write.
 func (s *PostgresStore) encryptCustomer(c domain.Customer) (domain.Customer, error) {
 	if s.enc == nil {
 		return c, nil
@@ -50,7 +49,7 @@ func (s *PostgresStore) encryptCustomer(c domain.Customer) (domain.Customer, err
 	return c, nil
 }
 
-// decryptCustomer decrypts PII fields on a Customer after reading from the DB.
+// decryptCustomer decrypts it, after a read.
 func (s *PostgresStore) decryptCustomer(c domain.Customer) (domain.Customer, error) {
 	if s.enc == nil {
 		return c, nil
@@ -65,12 +64,9 @@ func (s *PostgresStore) decryptCustomer(c domain.Customer) (domain.Customer, err
 	return c, nil
 }
 
-// additionalEmailsStored serializes the CC list for the
-// additional_emails column: JSON array, encrypted under the same
-// encryptor as the sibling email column (plaintext JSON when no
-// encryptor is configured), ” for an empty list. A DB-level shape
-// check is impossible on ciphertext — the service layer owns
-// validation and the cap.
+// additionalEmailsStored returns the other email addresses as the column
+// stores them: a JSON array, encrypted like the email, or "" for none. The
+// database cannot check encrypted text, so the service must check the list.
 func (s *PostgresStore) additionalEmailsStored(list []string) (string, error) {
 	if len(list) == 0 {
 		return "", nil
@@ -89,8 +85,8 @@ func (s *PostgresStore) additionalEmailsStored(list []string) (string, error) {
 	return ct, nil
 }
 
-// additionalEmailsLoaded is the read-side inverse (Decrypt passes
-// plaintext values through, same backward-compat as email).
+// additionalEmailsLoaded reads what additionalEmailsStored wrote. Plain text
+// from before encryption works too.
 func (s *PostgresStore) additionalEmailsLoaded(stored string) ([]string, error) {
 	if stored == "" {
 		return nil, nil
@@ -109,7 +105,8 @@ func (s *PostgresStore) additionalEmailsLoaded(stored string) ([]string, error) 
 	return out, nil
 }
 
-// encryptBillingProfile encrypts PII fields on a BillingProfile before writing.
+// encryptBillingProfile encrypts a billing profile's personal data, before a
+// write.
 func (s *PostgresStore) encryptBillingProfile(bp domain.CustomerBillingProfile) (domain.CustomerBillingProfile, error) {
 	if s.enc == nil {
 		return bp, nil
@@ -127,7 +124,7 @@ func (s *PostgresStore) encryptBillingProfile(bp domain.CustomerBillingProfile) 
 	return bp, nil
 }
 
-// decryptBillingProfile decrypts PII fields on a BillingProfile after reading.
+// decryptBillingProfile decrypts it, after a read.
 func (s *PostgresStore) decryptBillingProfile(bp domain.CustomerBillingProfile) (domain.CustomerBillingProfile, error) {
 	if s.enc == nil {
 		return bp, nil
@@ -149,14 +146,9 @@ func (s *PostgresStore) Create(ctx context.Context, tenantID string, c domain.Cu
 	return s.CreateAudited(ctx, tenantID, c, nil)
 }
 
-// CreateAudited inserts the customer and runs emit on the SAME transaction
-// (ADR-090 shared fate): emit writes the audit row and the customer's plan.
-// A committed customer with no audit row, and an audit row for a customer
-// whose INSERT lost a unique-violation race, are both unrepresentable. emit
-// runs only after the INSERT's RETURNING has yielded a row, so it can never
-// fabricate evidence of a create that didn't happen. An emit error aborts
-// the whole tx (the customer is NOT created) and is returned as it is, so a
-// refused plan answers its own 4xx.
+// CreateAudited implements Store. emit runs only after the INSERT has returned
+// the row, so no audit row can name a customer that was not created. Its error
+// is returned as it is, so a refused plan keeps its own answer.
 func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c domain.Customer, emit func(tx *sql.Tx, out domain.Customer) error) (domain.Customer, error) {
 	enc, err := s.encryptCustomer(c)
 	if err != nil {
@@ -196,9 +188,7 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 		return domain.Customer{}, err
 	}
 
-	// Emit on the INSERT's own tx, with the RETURNING-scanned (and
-	// decrypted) row — the audit label/flags describe what actually landed,
-	// never the pre-write input.
+	// Pass the row that was saved, not the input.
 	if emit != nil {
 		if err := emit(tx, c); err != nil {
 			return domain.Customer{}, err
@@ -211,22 +201,20 @@ func (s *PostgresStore) CreateAudited(ctx context.Context, tenantID string, c do
 	return c, nil
 }
 
-// activePlanIDCol is the plan of the customer's active subscription, NULL
-// when they have none. A customer has at most one (migration 00283).
+// activePlanIDCol is the customer's plan, NULL without one. A customer has at
+// most one active subscription (migration 00283).
 const activePlanIDCol = `(SELECT s.plan_id FROM subscriptions s
 			WHERE s.customer_id = customers.id AND s.status = 'active')`
 
-// customerFullCols is the column list Get, GetMany and GetByExternalID read:
-// the whole customer record, scanned by scanCustomerFull. One list, so every
-// one of them returns the same customer, field for field.
+// customerFullCols are the columns of a whole customer, which scanCustomerFull
+// reads. Every read of one uses them, so all return the same fields.
 const customerFullCols = `id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
 			COALESCE(stripe_customer_id, ''),
 			additional_emails,
 			stop_when_credit_runs_out,
 			created_at, updated_at, ` + activePlanIDCol
 
-// scanCustomerFull scans one customerFullCols row and finishes it the way
-// every full read does: additional emails loaded, encrypted columns decrypted.
+// scanCustomerFull reads one row of customerFullCols and decrypts it.
 func (s *PostgresStore) scanCustomerFull(row interface{ Scan(...any) error }) (domain.Customer, error) {
 	var c domain.Customer
 	var storedCC string
@@ -246,8 +234,8 @@ func (s *PostgresStore) scanCustomerFull(row interface{ Scan(...any) error }) (d
 	return s.decryptCustomer(c)
 }
 
-// customerListCols is the column list the customer list reads, scanned by
-// scanCustomerListRow.
+// customerListCols are the columns of the customer list, which
+// scanCustomerListRow reads.
 const customerListCols = `id, tenant_id, external_id, display_name, COALESCE(email, ''), status,
 			stop_when_credit_runs_out, created_at, updated_at, ` + activePlanIDCol
 
@@ -278,7 +266,7 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.Cu
 	return s.GetTx(ctx, tx, id)
 }
 
-// GetTx is Get on the caller's transaction (TxTenant).
+// GetTx is Get on the caller's transaction, which must be a TxTenant.
 func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, id string) (domain.Customer, error) {
 	c, err := s.scanCustomerFull(tx.QueryRowContext(ctx,
 		`SELECT `+customerFullCols+` FROM customers WHERE id = $1`, id))
@@ -291,11 +279,8 @@ func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, id string) (domai
 	return c, nil
 }
 
-// GetMany reads the customers with the given ids in one query, each the same
-// record Get returns. Ids with no row in this tenant and mode are absent from
-// the result, not an error: a list page decorating many rows (issue #1142)
-// wants what exists, and treats a missing customer the way Get's ErrNotFound
-// is treated row by row. Order is unspecified.
+// GetMany returns the customers with the given IDs, as Get does, in no
+// particular order. An unknown ID is left out and is not an error.
 func (s *PostgresStore) GetMany(ctx context.Context, tenantID string, ids []string) ([]domain.Customer, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -324,33 +309,24 @@ func (s *PostgresStore) GetMany(ctx context.Context, tenantID string, ids []stri
 	return out, rows.Err()
 }
 
-// SetStripeCustomerID writes (or backfills) the Stripe Customer ID
-// against this Hardcount customer. It is set ONCE: a re-write of the same value
-// is a no-op, and a write of a different value to a row that already has one
-// is refused with ErrStripeCustomerAlreadySet. Two things rest on that:
-//   - Two first card actions at once (a setup link and the hosted page) can
-//     each create a Stripe customer. The second write is refused, and its
-//     caller reads the stored id and uses the first one's customer.
-//   - A saved card belongs to the Stripe customer it was attached on, and a
-//     charge sends the stored id with the card. A replaced id would make
-//     every charge of a card saved earlier fail at Stripe.
+// SetStripeCustomerID links a customer to their Stripe customer. The link is
+// set once. Setting the same ID again does nothing, and another ID is refused
+// with ErrStripeCustomerAlreadySet, for two reasons:
 //
-// Single writer for customers.stripe_customer_id since the
-// customer_payment_setups summary table was retired (migration
-// 0097). Called by paymentmethods.StripeAdapter.EnsureStripeCustomer
-// on the lazy-create path.
+//   - Two requests at once can each create a Stripe customer. The second is
+//     refused here, and its caller uses the first one's.
+//   - A saved card belongs to the Stripe customer it was added to. With
+//     another ID, every charge of that card would fail.
 func (s *PostgresStore) SetStripeCustomerID(ctx context.Context, tenantID, customerID, stripeCustomerID string) error {
 	return s.SetStripeCustomerIDAudited(ctx, tenantID, customerID, stripeCustomerID, nil)
 }
 
-// ErrStripeCustomerAlreadySet refuses to replace a customer's Stripe customer
-// id with a different one (see SetStripeCustomerID).
+// ErrStripeCustomerAlreadySet means that the customer is linked to another
+// Stripe customer (SetStripeCustomerID).
 var ErrStripeCustomerAlreadySet = errs.InvalidState("this customer is already linked to a different Stripe customer").WithCode("stripe_customer_already_set")
 
-// SetStripeCustomerIDAudited runs the caller-supplied audit emission on the
-// same tx as the mapping write (ADR-090). The checkout.session.completed
-// payment-setup flip uses it — previously that background webhook mutation
-// left no audit trail at all.
+// SetStripeCustomerIDAudited is SetStripeCustomerID that also runs emit, which
+// writes the audit row, in the same transaction (ADR-090).
 func (s *PostgresStore) SetStripeCustomerIDAudited(ctx context.Context, tenantID, customerID, stripeCustomerID string, emit func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -367,26 +343,18 @@ func (s *PostgresStore) SetStripeCustomerIDAudited(ctx context.Context, tenantID
 	if err != nil {
 		return fmt.Errorf("set stripe_customer_id: %w", err)
 	}
-	// A zero-row UPDATE means the customer isn't there to map (unknown id, or
-	// the other livemode plane under RLS). Report it as ErrNotFound and emit
-	// NOTHING: the mutation did not happen, so evidence of it would be
-	// fabricated, and a silent success would let the caller hand back a
-	// Stripe session for a customer Hardcount does not have.
-	//
-	// The two callers want opposite handling and BOTH are correct, so the
-	// store reports the fact and lets them decide: EnsureStripeCustomer
-	// (paymentmethods, the lazy create behind the operator's setup session)
-	// re-reads the customer and returns an error, so no session is made,
-	// while the checkout.session.completed webhook tolerates it (acking the
-	// event rather than looping Stripe's retries forever against a customer
-	// that no longer exists).
+	// No row changed, so write no audit row and return an error. The two
+	// callers treat ErrNotFound differently. Setting up a card fails, so that
+	// nobody gets a Stripe page for a customer who does not exist. The webhook
+	// of a finished setup accepts it, because Stripe would otherwise send the
+	// event again without end.
 	n, err := res.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("set stripe_customer_id: rows affected: %w", err)
 	}
 	if n == 0 {
-		// Either the customer is not there, or it already has a DIFFERENT
-		// Stripe customer id, which is never overwritten (set once).
+		// The customer does not exist, or is linked to another Stripe
+		// customer.
 		var exists bool
 		if err := tx.QueryRowContext(ctx,
 			`SELECT EXISTS (SELECT 1 FROM customers WHERE id = $1 AND tenant_id = $2)`, customerID, tenantID,
@@ -406,19 +374,9 @@ func (s *PostgresStore) SetStripeCustomerIDAudited(ctx context.Context, tenantID
 	return tx.Commit()
 }
 
-// SetCostDashboardToken writes (or rotates) the cost-dashboard public
-// token on a customer row. The caller is responsible for minting a
-// fresh token via NewCostDashboardToken before invoking this. Old
-// tokens are discarded immediately — there's no grace window, since
-// the public dashboard is read-only and rotating because of a leak
-// must take effect now. Per ADR-031 / cost-dashboard rollout: this
-// is the only writer for customers.cost_dashboard_token_hash.
-//
-// Only the SHA-256 is persisted (migration 0172). The raw token leaves
-// this process exactly once, in the rotate response — so this method
-// takes the raw token and drops it, rather than accepting a pre-hashed
-// value: leaving the hashing to callers is how one caller eventually
-// forgets and writes plaintext.
+// SetCostDashboardToken implements Store. It takes the token and stores only
+// its hash. If callers had to pass the hash, one could pass the token by
+// mistake.
 func (s *PostgresStore) SetCostDashboardToken(ctx context.Context, tenantID, customerID, token string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -440,18 +398,8 @@ func (s *PostgresStore) SetCostDashboardToken(ctx context.Context, tenantID, cus
 	return tx.Commit()
 }
 
-// GetByCostDashboardToken resolves a customer from the public cost-
-// dashboard token. Uses TxBypass because the public route has no
-// tenant context yet — the token IS the credential, and lookup
-// must succeed before any tenant scoping. The returned customer's
-// tenant_id is what subsequent calls scope to. Tokens are 64 random
-// hex chars (32 bytes entropy via NewCostDashboardToken) so guessing
-// is computationally infeasible; the partial UNIQUE index on
-// cost_dashboard_token_hash IS NOT NULL prevents collisions at write.
-//
-// The presented token is hashed before the comparison — the column holds
-// only the blind index (migration 0172), so an equality match on the raw
-// token would silently never resolve.
+// GetByCostDashboardToken implements Store. It reads across tenants
+// (TxBypass), because only the token says whose page it is.
 func (s *PostgresStore) GetByCostDashboardToken(ctx context.Context, token string) (domain.Customer, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -493,14 +441,9 @@ func (s *PostgresStore) GetByExternalID(ctx context.Context, tenantID, externalI
 	return c, err
 }
 
-// GetByStripeCustomerID resolves a customer from its Stripe Customer ID.
-// The (tenant_id, livemode, stripe_customer_id) index is unique, so the
-// TxTenant RLS scope (tenant + livemode) makes this a 1:1 lookup. Used by
-// the setup_intent.succeeded webhook to map the SetupIntent's authoritative
-// `customer` field back to the Hardcount customer when the SetupIntent carries
-// no hardcount_customer_id metadata, because it was made outside Hardcount. An
-// empty id never matches — the partial unique index excludes blank ids — so we
-// fail closed rather than scan.
+// GetByStripeCustomerID returns the customer who is linked to a Stripe
+// customer. The webhook of a saved card uses it when the card was added
+// outside Hardcount and names no Hardcount customer. An empty ID finds nobody.
 func (s *PostgresStore) GetByStripeCustomerID(ctx context.Context, tenantID, stripeCustomerID string) (domain.Customer, error) {
 	if stripeCustomerID == "" {
 		return domain.Customer{}, errs.ErrNotFound
@@ -532,10 +475,8 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	if strings.TrimSpace(filter.Search) != "" {
 		return s.listSearch(ctx, filter)
 	}
-	// Encrypted-column sorts can't be done in SQL (ORDER BY would order
-	// ciphertext). With encryption active, take the decrypt-then-sort
-	// path; without it (self-host with no encryption key) the columns
-	// are plaintext and the SQL sort below is correct and cheaper.
+	// Postgres cannot sort by an encrypted column, so sort those in Go.
+	// Without encryption, the SQL below can.
 	if k := filter.Sort; (k == "display_name" || k == "name" || k == "email") && s.enc != nil && s.enc.IsEnabled() {
 		return s.listSortedByEncryptedColumn(ctx, filter)
 	}
@@ -546,8 +487,7 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	}
 	defer postgres.Rollback(tx)
 
-	// Default 50 for unset/invalid; clamp to 100 when over-cap. See
-	// invoice/postgres_list.go for the no-silent-fallbacks rationale.
+	// 50 rows unless the caller says otherwise, and 100 at most.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -590,20 +530,15 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.C
 	return customers, total, rows.Err()
 }
 
-// searchScanCap bounds the decrypt-and-match scan backing
-// ListFilter.Search. display_name and email are encrypted at rest
-// (SetEncryptor), so SQL ILIKE can't see them — the only correct
-// substring match is post-decrypt in Go. At pre-launch tenant sizes (hundreds of customers) the scan is
-// trivially cheap; if a tenant ever approaches this cap, the upgrade
-// path is a trigram-indexed search-token column, not a bigger cap.
+// searchScanCap is how many customers a search or a sort by name or email
+// reads. Those columns are encrypted, so the rows must be decrypted and
+// compared in Go. A tenant with more customers would need an index for this,
+// not a higher limit.
 const searchScanCap = 5000
 
-// SearchIDsByNameOrEmail returns the ids of the customers whose name or email
-// contains q, case-insensitive, among the searchScanCap most recently created
-// customers of the caller's tenant and mode. It backs invoice search, which
-// cannot match these encrypted columns in SQL: the rows are decrypted here and
-// matched in Go, as listSearch does. A customer outside the scan window is not
-// found. An empty q finds none.
+// SearchIDsByNameOrEmail returns the IDs of the customers whose name or email
+// contains q, in any case, for the invoice search. It looks only at the
+// searchScanCap newest customers. An empty q finds none.
 func (s *PostgresStore) SearchIDsByNameOrEmail(ctx context.Context, tenantID, q string) ([]string, error) {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
@@ -639,12 +574,9 @@ func (s *PostgresStore) SearchIDsByNameOrEmail(ctx context.Context, tenantID, q 
 	return ids, rows.Err()
 }
 
-// listSearch is the Search != "" branch of List. It applies the
-// SQL-expressible filters (status, external_id, ids) and ORDER BY in
-// the database, streams up to searchScanCap rows, decrypts, and
-// substring-matches display_name / email / external_id / id in Go.
-// Pagination (total + offset/limit window) runs over the matched set
-// so the dashboard's "Showing X–Y of N" stays truthful.
+// listSearch is List with a search. It reads up to searchScanCap customers
+// that fit the other filters, decrypts them and compares them in Go. The total
+// and the page are counted after that, so they are right for the search.
 func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]domain.Customer, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -694,10 +626,7 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 		return nil, 0, err
 	}
 
-	// display_name / email sort keys order by CIPHERTEXT in SQL (the
-	// columns are encrypted), which is meaningless to an operator. On
-	// this path the rows are already decrypted, so re-sort in Go with
-	// the same dir + id tie-break contract as customerOrderBy.
+	// SQL sorted the encrypted text, so sort by name or email again.
 	sortCustomersByPlaintext(matched, filter.Sort, filter.SortDir)
 
 	total := len(matched)
@@ -715,11 +644,9 @@ func (s *PostgresStore) listSearch(ctx context.Context, filter ListFilter) ([]do
 	return matched[start:end], total, nil
 }
 
-// sortCustomersByPlaintext re-sorts already-decrypted customers in Go for
-// the sort keys whose DB columns are encrypted (display_name / email) —
-// SQL ORDER BY on those columns orders ciphertext, which reads as random
-// to an operator. No-op for other keys. Same dir + id tie-break contract
-// as customerOrderBy.
+// sortCustomersByPlaintext sorts decrypted customers by name or email, and by
+// ID when those are equal, as customerOrderBy does. For any other key it does
+// nothing.
 func sortCustomersByPlaintext(customers []domain.Customer, key, dir string) {
 	if key != "display_name" && key != "name" && key != "email" {
 		return
@@ -746,13 +673,9 @@ func sortCustomersByPlaintext(customers []domain.Customer, key, dir string) {
 	})
 }
 
-// listSortedByEncryptedColumn serves the plain (no-search) list when the
-// requested sort key lives in an encrypted column: a bounded scan
-// (searchScanCap most-recent rows), decrypt, sort by plaintext in Go,
-// paginate in memory. Mirrors listSearch's trade — exact under the cap,
-// window-truncated above it — and shares its upgrade path (a derived
-// sort-token column) when a tenant outgrows the cap. Without this path
-// the list page's name/email sort ordered rows by ciphertext.
+// listSortedByEncryptedColumn is List sorted by name or email. It decrypts the
+// searchScanCap newest customers and sorts them in Go. With more customers
+// than that, the older ones are missing.
 func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter ListFilter) ([]domain.Customer, int, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, filter.TenantID)
 	if err != nil {
@@ -768,7 +691,7 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 	}
 
 	where, args := buildCustomerWhere(filter)
-	// Deterministic scan window: the searchScanCap most recent rows.
+	// The searchScanCap newest customers.
 	query := `SELECT ` + customerListCols + `
 		FROM customers` + where +
 		` ORDER BY created_at DESC, id DESC LIMIT $` + fmt.Sprintf("%d", len(args)+1)
@@ -809,7 +732,6 @@ func (s *PostgresStore) listSortedByEncryptedColumn(ctx context.Context, filter 
 	return customers[start:end], total, nil
 }
 
-// WithCustomerRulesLock: see the Store interface.
 func (s *PostgresStore) WithCustomerRulesLock(ctx context.Context, tenantID, id string, fn func(tx *sql.Tx, locked domain.Customer) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -834,7 +756,6 @@ func (s *PostgresStore) WithCustomerRulesLock(ctx context.Context, tenantID, id 
 	return tx.Commit()
 }
 
-// UpdateTx: see the Store interface.
 func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Customer) (domain.Customer, error) {
 	enc, err := s.encryptCustomer(c)
 	if err != nil {
@@ -861,9 +782,8 @@ func (s *PostgresStore) UpdateTx(ctx context.Context, tx *sql.Tx, c domain.Custo
 	return out, nil
 }
 
-// Update is UpdateTx in a transaction of its own, under the customer-rules
-// lock, for a caller with no rule to check, such as a test fixture.
-// Service.Update checks its rules inside WithCustomerRulesLock instead.
+// Update is UpdateTx in a transaction of its own, for a test fixture. It
+// checks no rule; Service.Update does.
 func (s *PostgresStore) Update(ctx context.Context, tenantID string, c domain.Customer) (domain.Customer, error) {
 	var out domain.Customer
 	err := s.WithCustomerRulesLock(ctx, tenantID, c.ID, func(tx *sql.Tx, _ domain.Customer) error {
@@ -874,10 +794,9 @@ func (s *PostgresStore) Update(ctx context.Context, tenantID string, c domain.Cu
 	return out, err
 }
 
-// UpsertBillingProfile is UpsertBillingProfileTx in a transaction of its
-// own, under the customer-rules lock, for a caller with no rule to check,
-// such as a test fixture. Service.UpsertBillingProfile runs its currency
-// check inside WithCustomerRulesLock instead.
+// UpsertBillingProfile is UpsertBillingProfileTx in a transaction of its own,
+// for a test fixture. It checks no currency; Service.UpsertBillingProfile
+// does.
 func (s *PostgresStore) UpsertBillingProfile(ctx context.Context, tenantID string, bp domain.CustomerBillingProfile) (domain.CustomerBillingProfile, error) {
 	var out domain.CustomerBillingProfile
 	err := s.WithCustomerRulesLock(ctx, tenantID, bp.CustomerID, func(tx *sql.Tx, _ domain.Customer) error {
@@ -888,7 +807,6 @@ func (s *PostgresStore) UpsertBillingProfile(ctx context.Context, tenantID strin
 	return out, err
 }
 
-// UpsertBillingProfileTx: see the Store interface.
 func (s *PostgresStore) UpsertBillingProfileTx(ctx context.Context, tx *sql.Tx, tenantID string, bp domain.CustomerBillingProfile) (domain.CustomerBillingProfile, error) {
 	enc, err := s.encryptBillingProfile(bp)
 	if err != nil {
@@ -982,14 +900,8 @@ func (s *PostgresStore) GetBillingProfileTx(ctx context.Context, tx *sql.Tx, cus
 	return s.decryptBillingProfile(bp)
 }
 
-// UpsertPaymentSetup / GetPaymentSetup REMOVED. The customer_payment_setups
-// table was dropped in migration 0097; callers that need the wire shape
-// use compositePaymentSetupStore (internal/api/adapters.go) which composes
-// the response from canonical sources (customers + payment_methods).
-
-// customerSort is the customer list's ?sort keys, created_at first (the
-// default). The handler refuses any other key or dir with a 422
-// (listorder).
+// customerSort holds the sort keys of the customer list. The first is the
+// default, and any other is refused with a 422.
 var customerSort = listorder.New(
 	listorder.Key{Name: "created_at", Column: "created_at"},
 	listorder.Key{Name: "display_name", Column: "display_name"},
@@ -999,8 +911,8 @@ var customerSort = listorder.New(
 	listorder.Key{Name: "status", Column: "status"},
 )
 
-// customerOrderBy returns the ORDER BY clause for the customer list, with an
-// id tie-break in the same direction.
+// customerOrderBy returns the ORDER BY of the customer list. Equal rows are
+// sorted by ID.
 func customerOrderBy(sortBy, dir string) (string, error) {
 	return customerSort.OrderBy(sortBy, dir, "id")
 }
@@ -1021,10 +933,8 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 		idx++
 	}
 	if len(f.IDs) > 0 {
-		// ids=... filter used by other list pages to fetch exactly the
-		// customers their primary rows reference (avoids the
-		// "list-then-client-side-join" pagination bug). One array
-		// parameter, so the list's length meets no parameter limit.
+		// The IDs go in as one array, so a long list does not hit the limit on
+		// parameters.
 		clauses = append(clauses, fmt.Sprintf("id = ANY($%d::text[])", idx))
 		args = append(args, f.IDs)
 	}
@@ -1042,23 +952,13 @@ func buildCustomerWhere(f ListFilter) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-// StreamForExport walks EVERY customer in the date range in ONE snapshot
-// transaction, handing each row to fn as it is scanned.
+// StreamForExport passes every customer created between from and to to fn, one
+// by one, for the CSV export. It is one query in one transaction, so the file
+// shows a single moment. Read page by page, a customer created meanwhile would
+// shift the rows, and one could be in the file twice.
 //
-// One transaction, one query, no pagination — because an export is an ARTIFACT,
-// and an artifact assembled from N independent transactions is not a picture of
-// the data at any single moment. The export used to page with LIMIT/OFFSET,
-// each page in its own tx, over a newest-first ordering: a customer created
-// while the export ran entered at the HEAD and shifted every later row down by
-// one, so the row on each page boundary was written to the CSV TWICE (and a
-// delete symmetrically SKIPPED one). That file is what an operator hands to an
-// auditor. Under a single MVCC snapshot the question cannot arise (issue #475).
-//
-// The SELECT is the EXPORT's, not List's: an export's columns are its own
-// contract, and borrowing a list query is how they go blank.
-//
-// The date range is applied in SQL. It used to be applied in Go, AFTER the page
-// was fetched, so a filtered export still walked every customer in the tenant.
+// It has its own list of columns, because the file's columns must not change
+// when the list's do.
 func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(domain.Customer) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -1066,9 +966,8 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	}
 	defer postgres.Rollback(tx)
 
-	// Tenant + livemode isolation is RLS's (TxTenant), exactly as in List — this
-	// query adds no scoping of its own so the two cannot diverge on WHO can see
-	// WHAT.
+	// Row-level security limits the rows to the tenant and the mode, as in
+	// List.
 	where := ""
 	var args []any
 	if !from.IsZero() {

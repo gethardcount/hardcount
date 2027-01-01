@@ -20,74 +20,74 @@ import (
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
-// The sign-in throttle (ADR-094, amended 2026-10-18). It slows repeated
-// wrong passwords instead of locking the account.
+// The sign-in throttle slows down someone who guesses passwords, without
+// locking the account (ADR-094).
 //
-// Every sign-in attempt is counted before the password is checked, under one
-// or two subjects:
+// Each attempt is counted before the password is checked:
 //
-//   - A browser that has signed in to this email before (it sends the
-//     hardcount_device cookie) is counted under that browser and email only.
-//     Guesses from elsewhere never hold it out.
-//   - Any other browser is counted twice: under its address and the email,
-//     which stops one source early; and under the email alone, which caps
-//     guesses spread over many addresses.
+//   - A browser that has signed in to this email before is counted alone.
+//     Other people's guesses never hold it up. It sends the hardcount_device
+//     cookie.
+//   - Any other browser is counted twice: for its address and the email, which
+//     stops one attacker early, and for the email alone, which limits guesses
+//     from many addresses.
 //
-// Once a subject reaches its threshold, each further attempt starts a wait:
-// 1 minute, then 2, 4 and 8, then 15 minutes per attempt. An attempt made
-// during a wait is refused before any account lookup or bcrypt, and is not
-// counted. A count whose last attempt is over 24 hours old starts again.
-// Proof of the account (the right password or a completed password reset)
-// marks the browser and clears this address's count. Only the right password
-// from a browser the email's count held clears that count too (SignedIn says
-// why).
+// Each of these counts has a limit. From that attempt on, every attempt starts
+// a wait: 1 minute, then 2, 4, 8, and 15 from then on. An attempt during a
+// wait is refused before the account or the password is looked at, and is not
+// counted. A count starts again 24 hours after its last attempt.
 //
-// Every subject is an HMAC keyed from HARDCOUNT_ENCRYPTION_KEY, and the typed
-// email is used as typed (trimmed, lower-cased), so an email with no account
-// is counted and answered exactly like a real one. All times come from the
-// database clock, so every copy of the server shares one count.
+// The right password or a finished password reset clears the count for this
+// address and remembers the browser. SignedIn says when the email's count is
+// cleared too.
+//
+// The table holds no email or address, only an HMAC with a key from
+// HARDCOUNT_ENCRYPTION_KEY. An email without an account is counted and
+// answered like any other. All times are the database's, so the servers share
+// one count.
 const (
-	// DeviceCookieName is the cookie that marks a browser that signed in.
-	// It holds 32 random bytes as hex and is sent only to /v1/auth.
+	// DeviceCookieName is the cookie of a browser that has signed in. It holds
+	// 32 random bytes and is sent only to /v1/auth.
 	DeviceCookieName = "hardcount_device"
 
-	// pairThreshold: one address and one email. Attempts 1 to 5 reach the
-	// password check; the 5th starts a 1-minute wait.
+	// pairThreshold is the limit for one address and one email. The 5th
+	// attempt is still checked and starts the first wait.
 	pairThreshold = 5
-	// accountThreshold: one email, from every browser that never signed in
-	// to it, over all addresses. The 10th attempt starts a 1-minute wait.
-	// After that about 100 guesses a day reach the check, with no cap.
-	// NIST SP 800-63B-4 §3.2.2 caps 100 failures in a row and then disables
-	// the password; Hardcount does not lock, by decision (ADR-094).
+	// accountThreshold is the limit for one email, over all browsers that have
+	// not signed in to it. The 10th attempt starts the first wait. After that,
+	// about 100 guesses a day get through. NIST SP 800-63B-4 would disable the
+	// password after 100 failures; Hardcount never locks an account (ADR-094).
 	accountThreshold = 10
-	// browserThreshold: one known browser and one email.
+	// browserThreshold is the limit for a browser that has signed in to the
+	// email.
 	browserThreshold = 5
 
 	firstWait   = time.Minute
 	longestWait = 15 * time.Minute
-	// countFades: a count whose last attempt is older starts from zero.
+	// countFades is how long after its last attempt a count starts again from
+	// zero.
 	countFades = 24 * time.Hour
-	// knownBrowserFor: how long a browser stays known after its last
-	// sign-in. The cookie lives as long.
+	// knownBrowserFor is how long a browser is remembered after its last
+	// sign-in. The cookie lasts as long.
 	knownBrowserFor = 180 * 24 * time.Hour
 )
 
-// throttleRow is one subject's stored count.
+// throttleRow is one stored count.
 type throttleRow struct {
 	attempts     int
 	lastAttempt  time.Time
 	blockedUntil *time.Time
 }
 
-// throttleStep is what decide returns for one subject.
+// throttleStep is what decide returns for one count.
 type throttleStep struct {
 	refused    bool
 	retryAfter time.Duration // set when refused
 	next       throttleRow   // the row to store when not refused
 }
 
-// decide applies the throttle rule to one subject's row at the database
-// time now. A refused attempt leaves the row as it was.
+// decide says whether an attempt at the time now is refused, and how the count
+// changes. A refused attempt changes nothing.
 func decide(row throttleRow, threshold int, now time.Time) throttleStep {
 	if row.blockedUntil != nil && now.Before(*row.blockedUntil) {
 		return throttleStep{refused: true, retryAfter: row.blockedUntil.Sub(now)}
@@ -100,8 +100,8 @@ func decide(row throttleRow, threshold int, now time.Time) throttleStep {
 	next := throttleRow{attempts: attempts, lastAttempt: now}
 	if attempts >= threshold {
 		wait := longestWait
-		// 1, 2, 4 and 8 minutes, then the 15-minute cap. The shift is
-		// bounded so a long-running count cannot overflow it.
+		// 1, 2, 4 and 8 minutes, then 15. The check also keeps a large count
+		// from overflowing the shift.
 		if shift := attempts - threshold; shift < 4 {
 			wait = firstWait << shift
 		}
@@ -111,11 +111,10 @@ func decide(row throttleRow, threshold int, now time.Time) throttleStep {
 	return throttleStep{next: next}
 }
 
-// ThrottleKey derives the throttle's HMAC key from HARDCOUNT_ENCRYPTION_KEY
-// (64 hex characters) with HKDF. With no key, as in local development, it
-// derives from a fixed value: the subjects then still hold no email or
-// address, but anyone with the code can test a guess against them.
-// Production refuses to start without a key.
+// ThrottleKey makes the HMAC key from HARDCOUNT_ENCRYPTION_KEY. Without one,
+// as in local development, it uses a fixed value. Then anyone who has the code
+// could test whether an email is in the table. Production does not start
+// without a key.
 func ThrottleKey(encryptionKeyHex string) ([]byte, error) {
 	secret := []byte("hardcount local development: HARDCOUNT_ENCRYPTION_KEY is not set")
 	if encryptionKeyHex != "" {
@@ -128,35 +127,34 @@ func ThrottleKey(encryptionKeyHex string) ([]byte, error) {
 	return hkdf.Key(sha256.New, secret, nil, "hardcount/login-throttle/v1", 32)
 }
 
-// LoginThrottle counts sign-in attempts in the login_throttle table.
+// LoginThrottle counts the sign-in attempts, in the login_throttle table.
 type LoginThrottle struct {
 	db     *postgres.DB
 	key    []byte
 	cookie session.CookieConfig
 }
 
-// NewLoginThrottle builds the throttle. key comes from ThrottleKey; cookie
-// gives the hardcount_device cookie the session cookie's Domain and Secure.
+// NewLoginThrottle returns the throttle. key comes from ThrottleKey. The
+// hardcount_device cookie gets its Domain and Secure from cookie.
 func NewLoginThrottle(db *postgres.DB, key []byte, cookie session.CookieConfig) *LoginThrottle {
 	return &LoginThrottle{db: db, key: key, cookie: cookie}
 }
 
-// ThrottleVerdict says whether one sign-in attempt may go on to the
-// password check.
+// ThrottleVerdict says whether the password of an attempt may be checked.
 type ThrottleVerdict struct {
 	Allowed    bool
 	RetryAfter time.Duration // when refused: until the longest wait ends
-	// Account is the first 12 hex characters of the email's subject. Logs
-	// use it to group attempts on one email from any address without
-	// writing the email down.
+	// Account is the start of the email's HMAC. In the log it shows which
+	// attempts were for the same email, without naming it.
 	Account string
-	// countedForEmail: the attempt was counted under the email's subject,
-	// because it came from a browser that never signed in to the email.
+	// countedForEmail is true if the attempt was counted for the email,
+	// because this browser has not signed in to it before.
 	countedForEmail bool
 }
 
-// subject is the hex HMAC of the kind and its parts, NUL-separated. Only
-// the last part (the email) can hold a NUL, so no two inputs collide.
+// subject returns the HMAC that a count is stored under. The parts are joined
+// with NUL. Only the last one, the email, could hold a NUL, so no two counts
+// get the same value.
 func (t *LoginThrottle) subject(kind string, parts ...string) string {
 	m := hmac.New(sha256.New, t.key)
 	m.Write([]byte("v1\x00" + kind))
@@ -167,14 +165,14 @@ func (t *LoginThrottle) subject(kind string, parts ...string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// normalizeEmail is the email as the throttle keys it.
+// normalizeEmail returns the email in the form that is counted.
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-// deviceToken reads the hardcount_device cookie. A missing value, or one that
-// is not as long as the values Hardcount sets, reads as "". Any other value is
-// only a key to look up: one no browser signed in with finds no row.
+// deviceToken returns the value of the hardcount_device cookie, or "" if its
+// length is wrong. Any other value is looked up, and one that Hardcount did
+// not give out is not found.
 func deviceToken(r *http.Request) string {
 	c, err := r.Cookie(DeviceCookieName)
 	if err != nil || len(c.Value) != 64 {
@@ -188,9 +186,8 @@ type thresholdSubject struct {
 	threshold int
 }
 
-// Reserve counts one sign-in attempt for the typed email from this request,
-// before the password is checked. When any of the attempt's subjects is in
-// a wait, nothing is counted and the verdict is a refusal.
+// Reserve counts an attempt before the password is checked. If one of its
+// counts is in a wait, it counts nothing and refuses.
 func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict, error) {
 	ctx := r.Context()
 	email = normalizeEmail(email)
@@ -212,11 +209,10 @@ func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict,
 	knownBrowser := false
 	if tok := deviceToken(r); tok != "" {
 		browser := t.subject("browser", tok, email)
-		// A plain read: the upsert below locks this row before any count is
-		// read. When the cleanup deletes the row in the instant its 180 days
-		// run out, between the clock read above and this read, the browser
-		// still reads as known: the upsert adds the row again, and that one
-		// attempt counts under the browser alone, not the pair and account.
+		// This read needs no lock, because the INSERT below takes one before
+		// the count is read. If the cleanup deletes the row in between, just
+		// as its 180 days end, this one attempt is still counted as from a
+		// known browser.
 		var one int
 		err := tx.QueryRowContext(ctx, `
 			SELECT 1 FROM login_throttle
@@ -235,16 +231,14 @@ func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict,
 			{account, accountThreshold},
 		}
 	}
-	// One lock order for every writer, so two attempts never deadlock.
+	// Lock in one order, so that two attempts never deadlock.
 	sort.Slice(subjects, func(i, j int) bool { return subjects[i].subject < subjects[j].subject })
 
 	steps := make([]throttleStep, len(subjects))
 	for i, s := range subjects {
-		// One statement adds the row if it is new, locks it and reads it.
-		// Added and then locked in two statements, a row that a sign-in or
-		// the cleanup deleted in between left nothing to lock, and the
-		// attempt failed with a 503. ON CONFLICT DO UPDATE waits for such a
-		// delete and then adds the row again.
+		// Add the row if it is new, lock it and read it, all in one statement.
+		// In two, a row deleted in between would leave nothing to lock, and
+		// the attempt would fail.
 		var row throttleRow
 		var blocked sql.NullTime
 		if err := tx.QueryRowContext(ctx, `
@@ -263,7 +257,7 @@ func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict,
 		}
 	}
 	if verdict.RetryAfter > 0 {
-		// Refused: the deferred rollback leaves every count as it was.
+		// Refused. The rollback leaves the counts as they were.
 		return verdict, nil
 	}
 
@@ -284,36 +278,32 @@ func (t *LoginThrottle) Reserve(r *http.Request, email string) (ThrottleVerdict,
 	return verdict, nil
 }
 
-// SignedIn records a sign-in with the right password. v is the verdict
-// Reserve gave the same request. The sign-in marks the browser, sets the
-// hardcount_device cookie and clears this address's count for the email.
+// SignedIn records a sign-in with the right password. v is what Reserve
+// returned for the same request. It remembers the browser and clears the count
+// for this address and email.
 //
-// It clears the email's count only when the attempt was counted under it,
-// that is, from a browser that never signed in to the email. A successful
-// sign-in should reset the failures it was held by (NIST SP 800-63B-4
-// §3.2.2), and without that reset a person who signs in from private
-// windows, or a script with no cookie jar, would pile up waits. Such a
-// sign-in cannot end a running wait: during one, the attempt was refused.
-// A known browser was never held by the email's count, so its sign-in leaves
-// the count alone. Clearing it there would end other people's wait early,
-// which shows a guesser that the email has an account and gives them a new
-// allowance of guesses.
+// The email's own count is cleared only if the attempt was counted in it, so
+// from a browser that had not signed in before. Otherwise someone who always
+// signs in from a private window would collect longer and longer waits.
+//
+// A known browser does not clear it. That would end the wait of whoever is
+// guessing. They would learn that the email has an account, and could guess
+// again.
 func (t *LoginThrottle) SignedIn(w http.ResponseWriter, r *http.Request, email string, v ThrottleVerdict) error {
 	return t.proved(w, r, email, v.countedForEmail)
 }
 
-// InboxProved records a completed password reset. The reset proves the
-// inbox, so it marks the browser and clears this address's count for the
-// email, like a sign-in. It leaves the email's count running: the marked
-// browser is no longer held by it, and clearing it would end other people's
-// wait early (see SignedIn).
+// InboxProved records a finished password reset. The user can read the
+// account's email, so it does what SignedIn does, but leaves the email's
+// count. This browser is no longer held by it, and clearing it would end the
+// wait of whoever is guessing.
 func (t *LoginThrottle) InboxProved(w http.ResponseWriter, r *http.Request, email string) error {
 	return t.proved(w, r, email, false)
 }
 
-// proved marks the browser as known for the email, clears this address's
-// count for the email and, when clearEmail is set, the email's count.
-// Counts for the email at other addresses stay until they fade.
+// proved remembers the browser, clears the count for this address and email,
+// and with clearEmail also the email's count. The counts for other addresses
+// stay.
 func (t *LoginThrottle) proved(w http.ResponseWriter, r *http.Request, email string, clearEmail bool) error {
 	ctx := r.Context()
 	email = normalizeEmail(email)
@@ -364,9 +354,8 @@ func (t *LoginThrottle) proved(w http.ResponseWriter, r *http.Request, email str
 	return nil
 }
 
-// Cleanup deletes rows nothing reads any more: no attempt for 24 hours, no
-// wait still running, and no sign-in from that browser within 180 days.
-// The leader runs it with the other cleanup steps.
+// Cleanup deletes the counts that no longer matter: no attempt for 24 hours,
+// no wait, and no sign-in from that browser for 180 days.
 func (t *LoginThrottle) Cleanup(ctx context.Context) (int, error) {
 	n, err := t.db.DeleteInBatches(ctx, "login_throttle", `
 		    last_attempt_at < now() - make_interval(secs => $1)

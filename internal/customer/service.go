@@ -1,3 +1,5 @@
+// Package customer keeps the customers that a tenant bills and their billing
+// profiles, and serves the cost page that a customer opens with a link.
 package customer
 
 import (
@@ -17,82 +19,71 @@ import (
 
 var phonePattern = regexp.MustCompile(`^[\+\d\s\-\(\)]{7,20}$`)
 
-// countryPattern matches an uppercase ISO-3166-1 alpha-2 code. Stripe (Tax and
-// payments) expects alpha-2 for every address; validating the format here turns
-// a bad code ("USA") into a clean 400 instead of an opaque Stripe-side
-// rejection at invoice-compute time. Mirrors the tenant company_country check.
+// countryPattern is a two-letter country code. Stripe needs one, so a code
+// such as "USA" is refused here instead of failing later, when an invoice is
+// made.
 var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
-// currencyPattern: ISO-4217 alpha-3, canonical UPPERCASE (ADR-067 currency guard).
+// currencyPattern is a three-letter currency code in capitals.
 var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 
-// StripeSyncer copies a customer to its linked Stripe customer. Hardcount is
-// the record and Stripe holds a copy, so each call pushes only what the
-// caller holds and has just read. The display name is not synced: the
-// Stripe customer's name is set from it only at create.
+// StripeSyncer copies a customer to their Stripe customer. Hardcount holds the
+// record, and Stripe a copy. The name is not copied; it is set only when the
+// Stripe customer is created.
 type StripeSyncer interface {
-	// SyncCustomer pushes the customer's email and leaves every other field
-	// at Stripe as it is. An empty email is not sent.
+	// SyncCustomer copies the email and nothing else. An empty one is not
+	// sent.
 	SyncCustomer(ctx context.Context, stripeCustomerID, customerEmail string) error
-	// SyncBillingProfile pushes the email and the whole profile. It sets
-	// tax_exempt and deletes every tax ID at Stripe that is not the
-	// profile's, so bp must be a profile just read or saved.
+	// SyncBillingProfile copies the email and the billing profile. It deletes
+	// every tax ID at Stripe that the profile does not have, so bp must have
+	// just been read or saved.
 	SyncBillingProfile(ctx context.Context, stripeCustomerID, customerEmail string, bp domain.CustomerBillingProfile) error
 }
 
-// SubscriptionCurrency is the currency of the plan the customer's active
-// subscription bills on: what the billing-profile currency guard compares
-// against.
+// SubscriptionCurrency is the currency of the plan that the customer is on.
 type SubscriptionCurrency struct {
 	PlanName string // the refusal names the plan by it
 	Currency string
 }
 
-// SubscriptionChecker reads a customer's subscription for the currency
-// guard. Narrow interface wired via SetSubscriptionChecker
-// (precedent: SetStripeSyncer) so the customer package keeps the
-// zero-peer-import rule; implemented by an adapter over the subscription
-// store in api/adapters.go.
-//
-// The service calls it under the customer-rules lock, on the transaction that
-// holds it (Store.WithCustomerRulesLock). A plan set or move holds the same
-// lock, so the answer sees any that committed first.
+// SubscriptionChecker reads the currency of a customer's plan, for
+// checkProfileCurrency. internal/api implements it. It must read on tx, which
+// holds the customer-rules lock (Store.WithCustomerRulesLock). A change of
+// plan takes the same lock, so the answer is current.
 type SubscriptionChecker interface {
-	// PlanCurrency returns the plan currency of the customer's active
-	// subscription; the zero value when there is none (ADR-100).
+	// PlanCurrency returns the zero value for a customer without a plan
+	// (ADR-100).
 	PlanCurrency(ctx context.Context, tx *sql.Tx, customerID string) (SubscriptionCurrency, error)
 }
 
-// ErrPlanChanged says the customer's plan changed after PlanEnder priced its
-// end. Nothing was written, and the archive prices it again.
+// ErrPlanChanged means that the plan changed after PlanEnder computed its last
+// invoice. Nothing was written, and the archive tries again.
 var ErrPlanChanged = errors.New("customer: the plan changed while its end was priced")
 
-// PlanEnder ends a customer's plan when they are archived (ADR-067, amended
-// 2026-12-08). Implemented over *subscription.Service by an adapter in
-// api/adapters.go, which turns its own error into ErrPlanChanged.
+// PlanEnder ends a customer's plan when they are archived (ADR-067).
+// internal/api implements it with *subscription.Service.
 type PlanEnder interface {
-	// PrepareEndPlan prices the end with no transaction open (ADR-139). end
-	// runs on the archive's transaction, which holds the customer-rules
-	// lock: it ends the active plan and writes its final invoice, or does
-	// nothing for a customer with no plan. It answers ErrPlanChanged, having
-	// written nothing, when the plan changed since. afterCommit runs once
-	// the archive committed: it collects the final invoice from credit.
+	// PrepareEndPlan computes the last invoice before the transaction
+	// (ADR-139). end then runs in the archive's transaction, under the
+	// customer-rules lock. It ends the plan and saves the invoice, or does
+	// nothing without a plan. If the plan has changed since, it writes nothing
+	// and returns ErrPlanChanged. afterCommit runs after the commit and pays
+	// the invoice from credit.
 	PrepareEndPlan(ctx context.Context, tenantID, customerID string) (end func(tx *sql.Tx) error, afterCommit func(), err error)
 }
 
-// PlanStarter puts a customer being created on a plan, on the create's
-// transaction. Implemented by *subscription.Service, wired in api/wire.go.
+// PlanStarter puts a new customer on a plan. *subscription.Service implements
+// it.
 type PlanStarter interface {
-	// NewCustomerPlan reads what the start needs before the create's
-	// transaction opens. start runs on that transaction: it puts the
-	// customer on planID, or on the mode's default plan when planID is
-	// empty, and returns the plan's id; "" when the mode has no default.
+	// NewCustomerPlan reads what it needs before the transaction. start then
+	// runs in the transaction that creates the customer. It puts them on
+	// planID, or on the mode's default plan if planID is empty, and returns
+	// the plan's ID. That is "" when there is no default.
 	NewCustomerPlan(ctx context.Context, tenantID string) (start func(tx *sql.Tx, customerID, planID string) (string, error), err error)
 }
 
-// AuditTxLogger is the narrow in-tx audit seam (ADR-090). The service builds
-// the emission content at the mutation site; the store threads the closure
-// onto its transaction so the business write and the audit row share fate.
+// AuditTxLogger writes an audit row in the caller's transaction, so the change
+// and its row are saved together (ADR-090).
 type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
@@ -110,22 +101,19 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// SetAuditLogger wires in-tx audit emission for customer creation (ADR-090).
-// With none, as in unit tests, no row is written; wired.Must stops the server
-// from starting that way. Distinct from Handler.SetAuditLogger (the post-hoc writer
-// still used by update / billing-profile / token-rotate) — the same
-// *audit.Logger satisfies both.
+// SetAuditLogger sets what writes the audit row of a new customer. Without
+// one, as in unit tests, no row is written; the server does not start that way
+// (wired.Must). The handler's audit logger writes the rows of the other
+// changes.
 func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
-// SetStripeSyncer wires the copy of a billing profile to Stripe.
+// SetStripeSyncer sets what copies customers to Stripe.
 func (s *Service) SetStripeSyncer(syncer StripeSyncer) {
 	s.stripeSyncer = syncer
 }
 
-// SetSubscriptionChecker wires the archive/currency guard's subscription
-// lookup. Production always wires it (api/wire.go); the guarded
-// transitions FAIL LOUDLY when it's missing rather than silently
-// permitting an archive that keeps billing (ADR-067).
+// SetSubscriptionChecker sets what reads the currency of a customer's plan.
+// Without one, a billing profile with a currency is refused.
 func (s *Service) SetSubscriptionChecker(c SubscriptionChecker) {
 	s.subChecker = c
 }
@@ -135,9 +123,8 @@ func (s *Service) SetPlanStarter(p PlanStarter) {
 	s.planStarter = p
 }
 
-// SetPlanEnder wires the end of a customer's plan when they are archived.
-// Production always wires it (api/wire.go). Unwired, an archive is refused:
-// it would leave the plan billing an archived customer.
+// SetPlanEnder sets what ends a customer's plan. Without one, an archive is
+// refused, because an archived customer would still be billed.
 func (s *Service) SetPlanEnder(p PlanEnder) {
 	s.planEnder = p
 }
@@ -146,14 +133,14 @@ type CreateInput struct {
 	ExternalID  string `json:"external_id"`
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email,omitempty"`
-	// AdditionalEmails are CC'd on billing emails (ADR-082) —
-	// normalized, deduped, capped at 10, never equal to the primary.
+	// AdditionalEmails get a copy of the emails about invoices and credit
+	// notes, at most 10 addresses (ADR-082).
 	AdditionalEmails []string `json:"additional_emails,omitempty"`
-	// StopWhenCreditRunsOut is true when left out: credit is sold first, so an
-	// operator turns it off for a customer billed by invoice.
+	// StopWhenCreditRunsOut is true when left out. An operator turns it off
+	// for a customer who pays by invoice.
 	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
-	// PlanID is the plan the customer starts on. Left out or null, it is
-	// the mode's default plan, and no plan when the mode has none.
+	// PlanID is the plan to start on. Left out, it is the mode's default plan,
+	// if there is one.
 	PlanID string `json:"plan_id,omitempty"`
 }
 
@@ -192,8 +179,8 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 		return domain.Customer{}, err
 	}
 
-	// The customer, its audit row and its plan commit together: a create
-	// whose plan is refused creates nothing.
+	// Save the customer, the audit row and the plan together. If the plan is
+	// refused, no customer is created.
 	emitAudit := s.createEmission(ctx)
 	var planID string
 	created, err := s.store.CreateAudited(ctx, tenantID, domain.Customer{
@@ -222,16 +209,13 @@ func (s *Service) Create(ctx context.Context, tenantID string, input CreateInput
 	return created, nil
 }
 
-// createEmission builds the in-tx audit emission for a customer create.
-// Wire strings (action "create", resource "customer") are FROZEN — the
-// dashboard's filter vocabulary and its /customers/{id} deep-link key on
-// them.
+// createEmission returns the function that writes the audit row of a new
+// customer. The dashboard filters and links by its action and resource names,
+// so they must not change.
 //
-// PII rule (pinned by TestAudit_NoCustomerPIIInMetadata): audit_log is
-// append-only at the DB level, so a customer email copied into metadata
-// could never be erased — a GDPR-deletion dead end. Record the FLAG
-// (email_set) and the operator's own external_id; the address itself stays
-// on the mutable, erasable customer row this audit row links to.
+// It records only whether there is an email. An audit row cannot be deleted,
+// so an address in it would stay when the customer's data is erased.
+// TestAudit_NoCustomerPIIInMetadata checks that.
 func (s *Service) createEmission(ctx context.Context) func(tx *sql.Tx, out domain.Customer) error {
 	if s.auditLogger == nil {
 		return nil
@@ -254,13 +238,9 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.Customer
 	return s.store.Get(ctx, tenantID, id)
 }
 
-// RotateCostDashboardToken mints a fresh public cost-dashboard token
-// and writes it to the customer row, invalidating the old token
-// (read-only public surface; no grace window needed). Returns the
-// raw token — only chance to capture it; the database stores it
-// plaintext so the public route can compare directly (256-bit
-// entropy makes brute-force infeasible, same shape as the hosted-
-// invoice public_token).
+// RotateCostDashboardToken gives the customer a new token for their cost page
+// and returns it. The old one stops working at once. Only its hash is stored,
+// so this is the only time the token can be read.
 func (s *Service) RotateCostDashboardToken(ctx context.Context, tenantID, customerID string) (string, error) {
 	if _, err := s.store.Get(ctx, tenantID, customerID); err != nil {
 		return "", err
@@ -272,10 +252,8 @@ func (s *Service) RotateCostDashboardToken(ctx context.Context, tenantID, custom
 	return token, nil
 }
 
-// GetByCostDashboardToken resolves the customer behind a public token.
-// Used by the unauthenticated public route — the lookup is RLS-bypass
-// (token IS the credential), and the returned tenant_id is the scope
-// every downstream call uses.
+// GetByCostDashboardToken returns the customer whose cost page the token
+// opens.
 func (s *Service) GetByCostDashboardToken(ctx context.Context, token string) (domain.Customer, error) {
 	return s.store.GetByCostDashboardToken(ctx, token)
 }
@@ -288,27 +266,24 @@ type UpdateInput struct {
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email,omitempty"`
 	Status      string `json:"status,omitempty"`
-	// AdditionalEmails replaces the CC list (ADR-082). Pointer for the
-	// same omitted-vs-clear distinction: nil = leave as-is; *[] =
-	// clear; *[...] = validated replacement.
+	// AdditionalEmails replaces the list. Nil leaves it as it is, and an empty
+	// list clears it.
 	AdditionalEmails *[]string `json:"additional_emails,omitempty"`
-	// StopWhenCreditRunsOut: nil = leave as-is.
+	// StopWhenCreditRunsOut stays as it is when nil.
 	StopWhenCreditRunsOut *bool `json:"stop_when_credit_runs_out,omitempty"`
 }
 
-// Update applies input to the customer and saves it. It reads the customer,
-// checks its rules and writes it under the customer-rules lock
-// (Store.WithCustomerRulesLock). Two updates at once run one after the
-// other, and the second applies its fields to the row the first saved, so
-// neither writes back a field it did not send. An archive and a plan change
-// are ordered the same way. The Stripe sync runs after the commit.
+// Update changes the fields that input sets. It reads, checks and writes the
+// customer under the customer-rules lock (Store.WithCustomerRulesLock), so two
+// updates at once do not undo each other. Stripe gets its copy after the
+// commit.
 //
-// Archiving ends the customer's plan in the same transaction (ADR-067,
-// amended 2026-12-08). When the plan changed while its end was priced,
-// nothing was written, and the update runs again once, as a plan's end
-// does; a second change answers 409 concurrent_change.
+// Archiving a customer also ends their plan, in the same transaction
+// (ADR-067). If the plan changed while its last invoice was computed, nothing
+// was written and the update runs once more. If that happens again, the answer
+// is 409 concurrent_change.
 func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateInput) (domain.Customer, error) {
-	// Checks that read only the input run before the lock.
+	// Check what needs only the input before taking the lock.
 	name := strings.TrimSpace(input.DisplayName)
 	var email string
 	if e := strings.TrimSpace(input.Email); e != "" {
@@ -319,8 +294,8 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 		email = addr
 	}
 	status := domain.CustomerStatus(input.Status)
-	// Checked here, not left to customers_status_check: the constraint's
-	// error is a 500, which the idempotency middleware caches.
+	// Without this check, the database would refuse the value and the answer
+	// would be a 500.
 	if status != "" && status != domain.CustomerStatusActive && status != domain.CustomerStatusArchived {
 		return domain.Customer{}, errs.Invalid("status", "must be active or archived")
 	}
@@ -340,11 +315,9 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 	if err != nil {
 		return domain.Customer{}, err
 	}
-	// The email is the one field an edit changes at Stripe, so only an email
-	// change is pushed. The billing profile is pushed when it is saved, so a
-	// profile sync that failed is not repeated by a customer edit. The edit
-	// has committed: a failed sync is logged, and the next email change
-	// pushes again.
+	// Stripe needs to know only about a new email. The billing profile is
+	// copied when it is saved. The change has committed, so an error is only
+	// logged, and the next new email is copied again.
 	if s.stripeSyncer != nil && updated.StripeCustomerID != "" && emailChanged {
 		if syncErr := s.stripeSyncer.SyncCustomer(ctx, updated.StripeCustomerID, updated.Email); syncErr != nil {
 			slog.WarnContext(ctx, "failed to sync customer update to Stripe",
@@ -355,15 +328,12 @@ func (s *Service) Update(ctx context.Context, tenantID, id string, input UpdateI
 	return updated, nil
 }
 
-// updateOnce is one attempt of Update: the end of the plan priced first when
-// the input archives, then the customer's rules and write under the lock,
-// then the plan's after-commit step.
+// updateOnce is one try of Update.
 func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input UpdateInput, name, email string, status domain.CustomerStatus) (updated domain.Customer, emailChanged bool, err error) {
 	endPlan, afterCommit := func(*sql.Tx) error { return nil }, func() {}
 	if status == domain.CustomerStatusArchived {
 		if s.planEnder == nil {
-			// Fail closed: an archive that cannot end the plan would leave it
-			// billing an archived customer.
+			// Refuse. The archived customer would still be billed.
 			return domain.Customer{}, false, errors.New("plan ender not wired: an archive cannot end the plan")
 		}
 		if endPlan, afterCommit, err = s.planEnder.PrepareEndPlan(ctx, tenantID, id); err != nil {
@@ -372,9 +342,8 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 	}
 	err = s.store.WithCustomerRulesLock(ctx, tenantID, id, func(tx *sql.Tx, locked domain.Customer) error {
 		next := locked
-		// A new name is checked as create checks it. An unchanged one is not:
-		// a name saved by an older version may be longer, and the dashboard
-		// sends the name with every save.
+		// Check only a new name. An older version may have stored a longer
+		// one, and the dashboard sends the name with every save.
 		if name != "" && name != locked.DisplayName {
 			if err := domain.MaxLen("display_name", name, 255); err != nil {
 				return err
@@ -385,12 +354,13 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 			next.Email = email
 		}
 		if status != "" {
-			// Archiving ends the plan and bills the usage so far on a final
-			// invoice, which credit pays; unpaid invoices stay collectible.
-			// It runs under the customer-rules lock, so a move that committed
-			// first is ended, and one that comes later waits and then sees the
-			// archive
-			// (ADR-067, amended 2026-12-08). Unarchiving gives no plan back.
+			// Archiving ends the plan and bills the usage so far on a last
+			// invoice. Unpaid invoices can still be paid. Restoring the
+			// customer does not bring the plan back.
+			//
+			// A change of plan takes the same lock. One that came first is
+			// ended here, and one that comes later sees the archived customer
+			// (ADR-067).
 			if status == domain.CustomerStatusArchived && locked.Status != domain.CustomerStatusArchived {
 				if err := endPlan(tx); err != nil {
 					return err
@@ -408,10 +378,9 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 			}
 			next.AdditionalEmails = cc
 		} else if next.Email != locked.Email {
-			// Primary changed without touching the CC list: if the new
-			// primary is already on the stored list it would be both To and
-			// Cc on every send — reject rather than silently rewrite the
-			// operator's list.
+			// The new address may already be on the list of other addresses.
+			// The customer would then get every email twice. Refuse it, and do
+			// not change the operator's list silently.
 			for _, cc := range next.AdditionalEmails {
 				if strings.EqualFold(cc, next.Email) {
 					return errs.Invalid("email",
@@ -431,22 +400,12 @@ func (s *Service) updateOnce(ctx context.Context, tenantID, id string, input Upd
 	return updated, emailChanged, nil
 }
 
-// deriveProfileStatus answers exactly one question: can the invoice
-// Bill-To block be rendered in full from this profile? That block prints
-// legal name, address_line1, city, and country (the BILL TO block in
-// internal/invoice/pdf.go RenderPDF), so those four are the completeness
-// set.
+// deriveProfileStatus reports whether the profile has all that an invoice
+// prints about the customer: legal name, address_line1, city and country.
 //
-// Deliberately NOT required: postal_code and state. Both are legitimately
-// absent in real jurisdictions — Hong Kong and the UAE issue no postal
-// codes, and most countries have no state/province — so requiring them
-// would mark correct profiles incomplete. tax_id is likewise excluded: it
-// is only mandatory under reverse_charge, which UpsertBillingProfile
-// already hard-rejects above, so a stored profile always satisfies its own
-// tax_status requirements.
-//
-// A customer with no profile row has no status: GetBillingProfile answers
-// 404 for it.
+// It does not ask for a postal code or a state, because many countries have
+// none. Nor for a tax ID: where one is needed, UpsertBillingProfile refuses a
+// profile without it.
 func deriveProfileStatus(bp domain.CustomerBillingProfile) domain.BillingProfileStatus {
 	for _, required := range []string{bp.LegalName, bp.AddressLine1, bp.City, bp.Country} {
 		if strings.TrimSpace(required) == "" {
@@ -460,10 +419,9 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 	if bp.CustomerID == "" {
 		return domain.CustomerBillingProfile{}, errs.Required("customer_id")
 	}
-	// The customer must be the caller's. The foreign key on customer_id is on
-	// the id alone and foreign-key checks do not apply row-level security, so
-	// without this read the upsert accepts any existing customer id,
-	// including another tenant's or the other mode's.
+	// Check that the customer is the caller's. The foreign key does not,
+	// because row-level security does not apply to it. Without this read, the
+	// profile could be saved for another tenant's customer.
 	if _, err := s.store.Get(ctx, tenantID, bp.CustomerID); err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			return domain.CustomerBillingProfile{}, errs.NotFound("customer")
@@ -475,50 +433,36 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 			return domain.CustomerBillingProfile{}, errs.Invalid("phone", "must be 7-20 characters and contain only digits, spaces, +, -, (, )")
 		}
 	}
-	// Normalize + format-validate the billing country to ISO-3166 alpha-2 so it
-	// stores canonically ("US", not "us"/" US ") and a bad code fails as a clean
-	// 400 here rather than as an opaque Stripe Tax rejection at invoice time. The
-	// dashboard already sends a code from a fixed list; this closes the
-	// direct-API bypass, like the tax-status enforcement below.
+	// Store the country as two capital letters, and refuse anything else here.
+	// Stripe would refuse it only when an invoice is made.
 	bp.Country = strings.ToUpper(strings.TrimSpace(bp.Country))
 	if bp.Country != "" && !countryPattern.MatchString(bp.Country) {
 		return domain.CustomerBillingProfile{}, errs.Invalid("country", "must be an ISO-3166 alpha-2 country code (e.g. 'IN', 'US')")
 	}
-	// Currency: normalize to canonical UPPERCASE (lowercase broke
-	// analytics filters once), format-validate, and — the money
-	// guard — reject a currency that mismatches a still-billing
-	// subscription's plan currency. The profile currency OVERRIDES the plan
-	// currency at every invoice writer, so a mismatch silently
-	// re-denominates plan prices ($100 plan invoiced as €100 or ¥100) with
-	// no conversion. ADR-067.
+	// Store the currency in capitals. It replaces the plan's currency on every
+	// invoice, so checkProfileCurrency below refuses one that differs from the
+	// plan's (ADR-067).
 	bp.Currency = strings.ToUpper(strings.TrimSpace(bp.Currency))
 	if bp.Currency != "" {
 		if !currencyPattern.MatchString(bp.Currency) {
 			return domain.CustomerBillingProfile{}, errs.Invalid("currency", "must be an ISO-4217 alpha-3 currency code (e.g. 'USD', 'EUR')")
 		}
-		// Allowlist too (ADR-100): the profile currency is the HIGHEST-
-		// precedence invoice-header source, so a well-formed-but-unsupported
-		// code here (JPY, or a fictional "QQQ") would relabel every invoice.
-		// Format check stays first for its friendlier message on malformed
-		// input.
+		// Refuse a currency that Hardcount does not support, such as JPY.
+		// Every invoice would be in it (ADR-100).
 		if err := domain.ValidateCurrency(bp.Currency); err != nil {
 			return domain.CustomerBillingProfile{}, err
 		}
-		// The check against the customer's subscriptions runs under the
-		// customer-rules lock, with the write (below).
+		// The check against the customer's plan comes below, under the lock.
 	}
-	// Normalize + format-validate tax IDs. Unknown kinds pass through untouched
-	// so we don't reject jurisdictions we haven't added explicit support for.
-	// Type is normalized to its canonical Stripe code so storage stays
-	// consistent regardless of which alias the caller supplied.
+	// Store the tax ID and its type in one form, and check those of the types
+	// that Hardcount knows. Any other type is accepted as it is.
 	bp.TaxIDType = tax.NormalizeTaxIDType(bp.TaxIDType)
 	bp.TaxID = tax.NormalizeTaxID(bp.TaxID)
 	if err := tax.ValidateTaxID(bp.TaxIDType, bp.TaxID); err != nil {
 		return domain.CustomerBillingProfile{}, errs.Invalid("tax_id", err.Error())
 	}
-	// Default to standard tax status so zero-valued API requests behave
-	// predictably. The DB CHECK constraint mirrors this enum; validating
-	// here produces a clean 400 instead of a constraint error.
+	// Without a tax status, the customer is taxed normally. Check the value
+	// here, because the database would answer a wrong one with a 500.
 	if bp.TaxStatus == "" {
 		bp.TaxStatus = tax.StatusStandard
 	}
@@ -528,16 +472,11 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 		return domain.CustomerBillingProfile{}, errs.Invalid("tax_status", "must be 'standard', 'exempt', or 'reverse_charge'")
 	}
 	bp.TaxExemptReason = strings.TrimSpace(bp.TaxExemptReason)
-	// Enforce the data each non-standard status legally requires so the
-	// invoice can render a defensible legend:
-	//   - exempt needs a reason (reseller certificate, non-profit, government)
-	//     for the invoice + audit trail.
-	//   - reverse_charge needs the buyer's tax ID — "tax payable by the
-	//     recipient" is only valid when the buyer is a registered business, so
-	//     a $0 reverse-charge invoice with no buyer VAT number is legally
-	//     unsupportable.
-	// The dashboard already guards both; enforcing here closes the direct-API
-	// bypass the tax-flow audit surfaced.
+	// An invoice without tax must say why, and needs the data for it:
+	//
+	//   - exempt needs a reason.
+	//   - reverse_charge needs the customer's tax ID, because only a
+	//     registered business may pay the tax itself.
 	switch bp.TaxStatus {
 	case tax.StatusExempt:
 		if bp.TaxExemptReason == "" {
@@ -548,19 +487,12 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 			return domain.CustomerBillingProfile{}, errs.Invalid("tax_id", "a buyer tax ID is required when tax_status is 'reverse_charge'")
 		}
 	}
-	// Derived, never caller-asserted. profile_status names a verdict about
-	// the stored data, so accepting it from the request body let a client
-	// PUT {profile_status:'ready'} onto a profile with no legal name and no
-	// address and have the API echo "ready" back. It was also the one enum
-	// on this endpoint with no service-side validation, so an unknown value
-	// fell through to the DB CHECK and surfaced as a 500 rather than the
-	// clean 400 tax_status gets above.
+	// Compute the status from the profile, and ignore what the caller sent.
+	// Otherwise a caller could call an empty profile ready.
 	bp.ProfileStatus = deriveProfileStatus(bp)
 
-	// The currency check and the write run under the customer-rules lock. A
-	// subscription create holds the same lock until it commits, so the check
-	// counts one that committed first, and one that comes later waits and
-	// then checks against this profile.
+	// Check the currency and write under the customer-rules lock. A new
+	// subscription takes the same lock, so neither can miss the other.
 	var result domain.CustomerBillingProfile
 	var cust domain.Customer
 	err := s.store.WithCustomerRulesLock(ctx, tenantID, bp.CustomerID, func(tx *sql.Tx, locked domain.Customer) error {
@@ -576,8 +508,8 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 		return domain.CustomerBillingProfile{}, err
 	}
 
-	// The profile has committed, so a failed Stripe sync is logged and the
-	// next save pushes again.
+	// The profile has been saved, so only log an error. The next save copies
+	// it again.
 	if s.stripeSyncer != nil && cust.StripeCustomerID != "" {
 		if syncErr := s.stripeSyncer.SyncBillingProfile(ctx, cust.StripeCustomerID, cust.Email, result); syncErr != nil {
 			slog.WarnContext(ctx, "failed to sync billing profile to Stripe",
@@ -589,19 +521,17 @@ func (s *Service) UpsertBillingProfile(ctx context.Context, tenantID string, bp 
 	return result, nil
 }
 
-// checkProfileCurrency refuses a profile currency that differs from the plan
-// currency of the customer's active subscription (InvalidState). The profile
-// currency replaces the plan currency on every invoice, so a mismatch would
-// relabel plan prices without conversion ($100 invoiced as €100). An empty
-// currency checks nothing, and a currency with no checker wired is refused.
-// UpsertBillingProfile calls it under the customer-rules lock.
+// checkProfileCurrency refuses a currency that differs from that of the
+// customer's plan. The profile's currency replaces the plan's on every
+// invoice, so $100 would become €100. An empty currency is fine. tx must hold
+// the customer-rules lock.
 func (s *Service) checkProfileCurrency(ctx context.Context, tx *sql.Tx, bp domain.CustomerBillingProfile) error {
 	if bp.Currency == "" {
 		return nil
 	}
 	if s.subChecker == nil {
-		// Fail closed, as the archive guard does: a currency saved
-		// unchecked can relabel a subscription's prices.
+		// Refuse what cannot be checked. It could change the currency of a
+		// customer's prices.
 		return fmt.Errorf("subscription checker not wired: cannot verify profile currency")
 	}
 	sub, err := s.subChecker.PlanCurrency(ctx, tx, bp.CustomerID)
@@ -620,9 +550,8 @@ func (s *Service) GetBillingProfile(ctx context.Context, tenantID, customerID st
 	return s.store.GetBillingProfile(ctx, tenantID, customerID)
 }
 
-// normalizeAdditionalEmails delegates to the shared canonicalizer so
-// the stored list and the per-send overrides (invoice/CN send
-// handlers) enforce identical rules from one source.
+// normalizeAdditionalEmails applies the same rules as sending to other
+// addresses does (domain.NormalizeAdditionalEmails).
 func normalizeAdditionalEmails(list []string, primaryEmail string) ([]string, error) {
 	return domain.NormalizeAdditionalEmails(list, primaryEmail)
 }

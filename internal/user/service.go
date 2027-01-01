@@ -1,3 +1,5 @@
+// Package user signs people in to the dashboard. It keeps their accounts,
+// passwords and workspace memberships, and limits the sign-in attempts.
 package user
 
 import (
@@ -23,12 +25,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/user/breachedpw"
 )
 
-// Service is the auth-side surface for user accounts. ADR-011.
-//
-// The recipe is intentionally boring: bcrypt cost 12 for hashing,
-// crypto/rand for tokens, sha256 for token storage. The sign-in throttle
-// (throttle.go, ADR-094) runs in the handler before Login. All of this
-// is well-trodden Go stdlib + x/crypto territory.
+// Service signs users in and out and sets their passwords (ADR-011). Passwords
+// are stored as bcrypt hashes and reset tokens as SHA-256 hashes. The handler
+// limits the attempts before it calls Login (LoginThrottle).
 type Service struct {
 	store       Store
 	clock       clock.Clock
@@ -36,9 +35,9 @@ type Service struct {
 	auditLogger AuditTxLogger
 }
 
-// SessionWriter changes sessions. The Tx methods write on the caller's
-// transaction. End and SetLivemode open their own transaction and run a hook on it.
-// *session.Service satisfies it.
+// SessionWriter changes sessions. The methods ending in Tx write in the
+// caller's transaction. End and SetLivemode open their own, and call the given
+// function in it. *session.Service implements it.
 type SessionWriter interface {
 	IssueTx(ctx context.Context, tx *sql.Tx, in session.IssueInput) (rawID string, sess session.Session, err error)
 	EndTx(ctx context.Context, tx *sql.Tx, rawID string) (ended bool, err error)
@@ -47,15 +46,13 @@ type SessionWriter interface {
 	SetLivemode(ctx context.Context, rawID string, livemode bool, then func(tx *sql.Tx, sess session.Session) error) (session.Session, bool, error)
 }
 
-// AuditTxLogger writes an audit row on the caller's transaction.
-// *audit.Logger satisfies it.
+// AuditTxLogger writes an audit row in the caller's transaction. *audit.Logger
+// implements it.
 type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// NewService returns a Service. sessions and auditLogger write on the sign-in's
-// and the password reset's transactions. For a sign-out and a mode switch,
-// sessions owns the transaction and calls a hook that writes the audit row.
+// NewService returns the service. Without clk it uses the real clock.
 func NewService(store Store, clk clock.Clock, sessions SessionWriter, auditLogger AuditTxLogger) *Service {
 	if clk == nil {
 		clk = clock.Real()
@@ -64,29 +61,22 @@ func NewService(store Store, clk clock.Clock, sessions SessionWriter, auditLogge
 }
 
 const (
-	// bcryptCost = 12 is the OWASP-recommended floor for password
-	// hashing as of 2026. Higher slows login measurably; lower is
-	// brute-forceable. Don't tune without a benchmark.
+	// bcryptCost is how much work one hash takes. A higher cost makes signing
+	// in slow, and a lower one makes guessing easy.
 	bcryptCost = 12
 
-	// MinPasswordLength is the only complexity rule we enforce. NIST
-	// SP 800-63B recommends against required-character classes (they
-	// reduce real-world security by encouraging predictable
-	// substitutions). 12 chars is the post-2024 floor for low-stakes
-	// systems; we'd raise to 16 for a financial-services tenant if a
-	// DP requested.
+	// MinPasswordLength is the shortest password allowed. There is no rule
+	// about digits or symbols, because people then choose passwords that are
+	// easy to guess (NIST SP 800-63B).
 	MinPasswordLength = 12
 
-	// PasswordResetTokenTTL is how long a reset token remains valid.
-	// 1 hour matches the GitHub / AWS Cognito / Auth0 default — long
-	// enough for the recipient to find the email and click, short
-	// enough that a leaked token isn't useful days later.
+	// PasswordResetTokenTTL is how long a reset link works: long enough to
+	// find the email, and short enough that a leaked link is soon useless.
 	PasswordResetTokenTTL = 1 * time.Hour
 )
 
-// HashPassword applies bcrypt to a candidate plaintext. Validates
-// length and the breached-password list before hashing. Returns the hash
-// suitable for `users.password_hash`.
+// HashPassword checks a new password (ValidatePassword) and returns its hash
+// for users.password_hash.
 func HashPassword(plaintext string) (string, error) {
 	if err := ValidatePassword(plaintext); err != nil {
 		return "", err
@@ -98,26 +88,22 @@ func HashPassword(plaintext string) (string, error) {
 	return string(hash), nil
 }
 
-// ValidatePassword runs the password rules without hashing. HashPassword
-// calls it.
+// ValidatePassword checks the rules for a new password.
 func ValidatePassword(plaintext string) error {
 	if len(plaintext) < MinPasswordLength {
 		return errs.Invalid("password",
 			fmt.Sprintf("must be at least %d characters", MinPasswordLength))
 	}
-	// bcrypt has a 72-byte input cap; passwords longer than that are
-	// silently truncated. Reject so the caller picks a different one
-	// rather than getting a deceptively-strong-looking password
-	// that's effectively the same as its 72-byte prefix.
+	// bcrypt does not take more than 72 bytes. Refuse a longer password here,
+	// where the user is told why.
 	if len(plaintext) > 72 {
-		// Shown after the word "Password" on the sign-in pages. bcrypt counts
-		// bytes: an accented letter is 2 in UTF-8, most other scripts 3.
+		// The sign-in pages show this after the word "Password". bcrypt counts
+		// bytes: an accented letter is 2, and a letter of most other scripts
+		// is 3.
 		return errs.Invalid("password", "is too long. Use at most 72 characters; accented and non-Latin letters count as two or more")
 	}
-	// The embedded breached-password list (ADR-095 Phase 0(a)): about
-	// 30,000 passwords of 12 or more characters from the top million of a
-	// breach corpus, matched in any letter case. Checked only when a
-	// password is set (bootstrap, reset), never at login.
+	// Refuse a password from the list of leaked ones, in any case (ADR-095).
+	// Only a new password is checked, never one at sign-in.
 	if breachedpw.Contains(plaintext) {
 		return errs.Invalid("password",
 			"is one of the most common passwords. Pick a different one")
@@ -125,10 +111,8 @@ func ValidatePassword(plaintext string) error {
 	return nil
 }
 
-// VerifyPassword does a constant-time bcrypt compare. Returns nil on
-// match, a generic ErrBadCredentials on mismatch (no leaking of
-// "user exists vs password wrong"), or a wrapped error on
-// implementation failures.
+// VerifyPassword returns nil if the password fits the hash, and
+// ErrBadCredentials if not.
 func VerifyPassword(hash, plaintext string) error {
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(plaintext)); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
@@ -139,21 +123,20 @@ func VerifyPassword(hash, plaintext string) error {
 	return nil
 }
 
-// ErrBadCredentials covers both "no such user" and "wrong password".
-// Same error for both so an attacker can't enumerate registered
-// emails by timing the response. Handler maps to 401.
+// ErrBadCredentials means a wrong password or an unknown email. Both give the
+// same error, so the answer does not say whether the email has an account.
 var ErrBadCredentials = errors.New("invalid email or password")
 
-// wrongPasswordError is ErrBadCredentials for an email that has an account.
-// It carries the user id only for the failed-login log line, which must not
-// hold the typed email. The response stays the same generic 401.
+// wrongPasswordError is ErrBadCredentials for an email that has an account. It
+// carries the user's ID for the log line, which must not hold the email. The
+// answer to the user is the same.
 type wrongPasswordError struct{ userID string }
 
 func (e *wrongPasswordError) Error() string { return ErrBadCredentials.Error() }
 func (e *wrongPasswordError) Unwrap() error { return ErrBadCredentials }
 
-// wrongPasswordUserID returns the account's user id when err is a wrong
-// password for an existing account, and "" otherwise.
+// wrongPasswordUserID returns the user's ID from a wrongPasswordError, and ""
+// from any other error.
 func wrongPasswordUserID(err error) string {
 	var wp *wrongPasswordError
 	if errors.As(err, &wp) {
@@ -162,27 +145,22 @@ func wrongPasswordUserID(err error) string {
 	return ""
 }
 
-// GetByID looks up a user by id. Used by /v1/whoami to project email
-// onto the cookie-path response without forcing the session row to
-// duplicate it.
+// GetByID returns a user. GET /v1/whoami reads the email with it.
 func (s *Service) GetByID(ctx context.Context, id string) (domain.User, error) {
 	return s.store.GetByID(ctx, id)
 }
 
-// LoginInput is what a sign-in needs: the typed email and password, and
-// the request's client address and session cookie.
+// LoginInput is what a sign-in needs from the request.
 type LoginInput struct {
 	Email    string
 	Password string
 	IP       string
-	// SessionCookie is the raw value of the session cookie the request
-	// carried, or "" when it carried none. That session ends when the
-	// sign-in commits, because the new cookie replaces it in the browser.
+	// SessionCookie is the session cookie that the request had, or "". Its
+	// session ends with the sign-in, because the browser gets a new cookie.
 	SessionCookie string
 }
 
-// LoginResult is a committed sign-in: the user, the workspace the session
-// is in, the raw session id for the cookie and the session.
+// LoginResult is a finished sign-in. RawSessionID is for the cookie.
 type LoginResult struct {
 	User         domain.User
 	TenantID     string
@@ -190,32 +168,24 @@ type LoginResult struct {
 	Session      session.Session
 }
 
-// Login verifies email and password and signs the user in to their
-// first-joined workspace. It returns ErrBadCredentials for a missing user
-// or a wrong password: the same error, with the same timing on both paths
-// (the not-found path runs a dummy bcrypt), so response timing cannot be
-// used to enumerate registered emails.
+// Login checks the email and password and signs the user in to the first
+// workspace they joined. An unknown email and a wrong password give the same
+// ErrBadCredentials after the same time, so that nobody can find out which
+// emails have an account.
 //
-// The account read and the bcrypt run outside any transaction, so bcrypt
-// holds no row lock. One transaction (PostgresStore.SignIn) then first checks
-// that the password is still the one verified and finds the user's
-// first-joined workspace, and after those checks stamps last_login_at, ends
-// the session the request's cookie named, creates the new session and
-// writes the login audit row, so either all of it happens or none of it
-// does. A password changed while the sign-in ran gets ErrBadCredentials; a
-// user with no workspace gets errs.InvalidState, a 409.
+// The password is checked outside the transaction, so that the slow bcrypt
+// holds no lock. Store.SignIn then checks that the password is still the same.
+// In its transaction, the old session of this browser ends, the new one is
+// saved and the audit row is written. If the password has changed meanwhile,
+// the answer is ErrBadCredentials. A user without a workspace gets a 409.
 //
-// There is no account-lock check, and there never is: the sign-in throttle
-// (throttle.go) slows guesses before this runs and does not lock an account
-// (ADR-094). An account under active attack is handled by password reset /
-// session revocation, not by refusing login.
+// An account is never locked, because a stranger could then lock a user out
+// (ADR-094). LoginThrottle slows the guessing instead.
 func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error) {
 	u, err := s.store.GetByEmail(ctx, in.Email)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
-			// Run a dummy bcrypt compare so the not-found timing
-			// matches the wrong-password timing. Defends against
-			// email-enumeration-by-timing attacks.
+			// Spend the same time as for a wrong password.
 			_ = bcrypt.CompareHashAndPassword(
 				[]byte("$2a$12$AAAAAAAAAAAAAAAAAAAAAOgmlgqkZ7T3cZ6h7xQpqQ6VUCRZx0Aa"),
 				[]byte(in.Password))
@@ -235,8 +205,8 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 	var rawID string
 	var sess session.Session
 	tenantID, err := s.store.SignIn(ctx, u.ID, u.PasswordHash, now, func(tx *sql.Tx, tenantID string) error {
-		// The browser's cookie is about to be replaced, so the session it
-		// named ends here, whoever it belongs to.
+		// The browser gets a new cookie, so end the session of its old one,
+		// even if that was another user's.
 		ended, err := s.sessions.EndTx(ctx, tx, in.SessionCookie)
 		if err != nil {
 			return fmt.Errorf("end the previous session: %w", err)
@@ -250,12 +220,9 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		if err != nil {
 			return fmt.Errorf("create the session: %w", err)
 		}
-		// The user is the actor. The row records the address the session
-		// row records: the handler fills in.IP from the request's record,
-		// where the audit row takes it too. No email in the label: resource_id is the user id,
-		// and audit_log is append-only, so an email written here could
-		// never be erased. previous_session_ended says the sign-in ended
-		// the session the browser held, without naming whose it was.
+		// The row has the user's ID and no email, because an audit row cannot
+		// be deleted. previous_session_ended says that this browser had a
+		// session, but not whose.
 		meta := map[string]any{"livemode": sess.Livemode}
 		if ended {
 			meta["previous_session_ended"] = true
@@ -275,7 +242,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 		return LoginResult{}, &wrongPasswordError{userID: u.ID}
 	}
 	if errors.Is(err, errNoWorkspace) {
-		// Refuse rather than mint a session into nothing.
+		// A session needs a workspace.
 		return LoginResult{}, errs.InvalidState(
 			"user has no tenant membership; contact your administrator")
 	}
@@ -286,15 +253,13 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 	return LoginResult{User: u, TenantID: tenantID, RawSessionID: rawID, Session: sess}, nil
 }
 
-// Logout ends the session rawSessionCookie names and writes the logout audit
-// row on the same transaction, so both happen or neither does. It returns the
-// ended session and whether a live session was found; when none was (no
-// cookie value, an unknown, ended or expired session), nothing is written.
-// The row is filed in test mode, as every account event is.
+// Logout ends the session and writes its audit row in the same transaction.
+// Like every row about an account, it is in test mode. It reports whether
+// there was a session that still worked. If not, nothing is written.
 func (s *Service) Logout(ctx context.Context, rawSessionCookie string) (session.Session, bool, error) {
 	return s.sessions.End(ctx, rawSessionCookie, func(tx *sql.Tx, sess session.Session) error {
-		// The session's user is the actor. The audit row takes the client
-		// address from the request's record and the request id from ctx.
+		// The audit row names the session's user. Its address and request ID
+		// come from ctx.
 		if err := s.auditLogger.LogInTx(auth.WithUserID(ctx, sess.UserID), tx, audit.Entry{
 			Action:       "logout",
 			ResourceType: "user",
@@ -306,12 +271,10 @@ func (s *Service) Logout(ctx context.Context, rawSessionCookie string) (session.
 	})
 }
 
-// SetMode switches the session rawSessionCookie names to livemode and writes
-// the mode_changed audit row on the same transaction, so both happen or
-// neither does. It returns the session in its new mode and whether a live
-// session was found; when none was, nothing changes. The row is filed in
-// test mode whatever the new mode, as every account event is, and records
-// the new mode in its metadata.
+// SetMode switches the session to the given mode and writes its audit row in
+// the same transaction. That row is in test mode too, and names the new mode.
+// It reports whether there was a session that still worked. If not, nothing
+// changes.
 func (s *Service) SetMode(ctx context.Context, rawSessionCookie string, livemode bool) (session.Session, bool, error) {
 	changed := false
 	sess, found, err := s.sessions.SetLivemode(ctx, rawSessionCookie, livemode, func(tx *sql.Tx, sess session.Session) error {
@@ -327,25 +290,17 @@ func (s *Service) SetMode(ctx context.Context, rawSessionCookie string, livemode
 		return nil
 	})
 	if err == nil && found && !changed {
-		// The session was already in this mode: nothing changed, so there is
-		// no row to write.
+		// The session was in this mode already, so there is nothing to record.
 		audit.MarkSkip(ctx)
 	}
 	return sess, found, err
 }
 
-// IssueResetToken generates a fresh reset token for the user with the
-// given email, persists the hash, and returns the plaintext (caller
-// emails it to the user via the reset link) along with the user's
-// tenant_id (caller threads it into the email-outbox row so the
-// password-reset email lands on the right tenant for operator
-// visibility). Returns ("", "", nil) if the email doesn't match — the
-// caller should always render the same "if your email is on file,
-// you'll get a link" response so we don't leak account existence.
-// IssueResetToken also returns the matched user's ID so the caller can record an
-// audit row that POINTS AT the account instead of STORING its email. audit_log is
-// append-only (0150 revoked DELETE), so an address written into a row is an
-// erasure dead end; a user id is not.
+// IssueResetToken makes a reset token for the user with this email. It returns
+// the token for the link, the workspace that the email belongs to, and the
+// user's ID for the audit row. Only the token's hash is stored. Without such a
+// user it returns empty strings and no error, because the answer must not say
+// so.
 func (s *Service) IssueResetToken(ctx context.Context, email string) (plaintext, tenantID, userID string, err error) {
 	u, err := s.store.GetByEmail(ctx, email)
 	if err != nil {
@@ -360,10 +315,7 @@ func (s *Service) IssueResetToken(ctx context.Context, email string) (plaintext,
 		return "", "", "", fmt.Errorf("load tenants for reset: %w", err)
 	}
 	if len(tenants) == 0 {
-		// User exists but isn't attached to any tenant — same posture
-		// as Login's "no tenant memberships" refusal. Refuse to
-		// mint a token rather than enqueue an email with empty
-		// tenant_id (which the outbox FK would reject anyway).
+		// A user without a workspace cannot sign in, so give them no link.
 		return "", "", "", nil
 	}
 
@@ -375,7 +327,7 @@ func (s *Service) IssueResetToken(ctx context.Context, email string) (plaintext,
 	return rawToken, tenants[0].TenantID, u.ID, nil
 }
 
-// PasswordLink is a reset token an operator made, and whose password it sets.
+// PasswordLink is a reset token that an operator made, and the user it is for.
 type PasswordLink struct {
 	Token     string
 	Email     string
@@ -383,12 +335,11 @@ type PasswordLink struct {
 	ExpiresAt time.Time
 }
 
-// IssuePasswordLink makes a reset token for the account with email, for
-// `hardcount password-link` to print. Its caller holds the database's owner
-// role, so it says when there is no such account or the account cannot sign
-// in, and the send cap does not apply. The audit row commits with the token.
-// It names the user by id, not by email, because an audit row cannot be
-// erased.
+// IssuePasswordLink makes a reset token for `hardcount password-link` to
+// print. Whoever runs it has full access to the database, so it does say when
+// there is no such account, or when the user cannot sign in, and the limit on
+// emails does not apply. The audit row is written with the token. It names the
+// user by ID, because it cannot be deleted.
 func (s *Service) IssuePasswordLink(ctx context.Context, email string) (PasswordLink, error) {
 	u, err := s.store.GetByEmail(ctx, email)
 	if errors.Is(err, errs.ErrNotFound) {
@@ -411,15 +362,15 @@ func (s *Service) IssuePasswordLink(ctx context.Context, email string) (Password
 	return PasswordLink{Token: token, Email: u.Email, Workspace: workspace, ExpiresAt: expiresAt}, nil
 }
 
-// AddMember makes the person with email a member of a workspace and makes the
-// link that lets them choose a password, for `hardcount password-link --add`
-// to print. workspaceID may be empty on a server with one workspace. joined is
-// false for someone who is a member already: they keep their password, and
-// only the link is made.
+// AddMember makes a person a member of a workspace, and makes the link where
+// they choose a password, for `hardcount password-link --add` to print.
+// workspaceID may be empty when the server has one workspace. joined is false
+// for someone who was a member already. They keep their password and only get
+// the link.
 //
-// Until the person uses the link, their password is a random one nobody
-// knows. That holds for an account that was removed from its workspace too,
-// so its old password does not work again.
+// Until the link is used, the password is a random one that nobody knows. That
+// is so also for someone who was removed earlier, so their old password does
+// not work again.
 func (s *Service) AddMember(ctx context.Context, email, workspaceID string) (link PasswordLink, joined bool, err error) {
 	address, err := domain.ValidateEmail("email", strings.ToLower(email))
 	if err != nil {
@@ -448,8 +399,8 @@ func (s *Service) AddMember(ctx context.Context, email, workspaceID string) (lin
 	return PasswordLink{Token: token, Email: address, Workspace: added.Workspace, ExpiresAt: expiresAt}, added.Joined, nil
 }
 
-// logCommand writes an audit row about the user for a command run on the
-// server, which has no signed-in actor. more is added to the row's metadata.
+// logCommand writes an audit row for a command that was run on the server.
+// Nobody is signed in, so the row names no one. more is added to its metadata.
 func (s *Service) logCommand(ctx context.Context, tx *sql.Tx, action, userID string, more map[string]any) error {
 	meta := map[string]any{"via": "command"}
 	maps.Copy(meta, more)
@@ -464,11 +415,9 @@ func (s *Service) logCommand(ctx context.Context, tx *sql.Tx, action, userID str
 	return nil
 }
 
-// CheckResetToken returns nil when the reset link can still be used: the
-// token is unused and unexpired, and its user belongs to a workspace, the
-// same rule ConfirmReset applies. Otherwise it returns the token error. It
-// spends nothing; the reset-password page calls it before it shows the
-// form, and ConfirmReset calls it before the slow hash.
+// CheckResetToken returns nil if a reset link still works, and the error for
+// its token otherwise. It does not use the link up. The page asks before it
+// shows the form.
 func (s *Service) CheckResetToken(ctx context.Context, plaintext string) error {
 	if plaintext == "" {
 		return errs.Invalid("token", "reset token is invalid, expired, or already used")
@@ -483,16 +432,15 @@ func (s *Service) CheckResetToken(ctx context.Context, plaintext string) error {
 	return nil
 }
 
-// ConfirmReset sets newPassword for the user whose reset token is
-// plaintext, and returns that user. It checks the link first and answers a
-// dead link with the token error before any bcrypt work, so a dead link sent
-// with a bad password gets the token error. It then checks and hashes the
-// password outside any transaction: a refused password spends nothing, and
-// bcrypt holds no row lock. One transaction then spends the token, voids the
-// user's other tokens, sets the hash, ends every session of the user and
-// writes the password_reset_completed audit row, so either all of it happens
-// or none of it does. A link used up between the check and the transaction
-// still gets the token error.
+// ConfirmReset sets a new password from a reset link and returns the user. The
+// link is checked first, so a link that no longer works gives the token's
+// error even when the password is bad too.
+//
+// The password is checked and hashed before the transaction. A refused
+// password then does not use up the link, and the slow bcrypt holds no lock.
+// The transaction uses up the link, makes the user's other links stop working,
+// saves the password, ends all of the user's sessions and writes the audit
+// row.
 func (s *Service) ConfirmReset(ctx context.Context, plaintext, newPassword string) (domain.User, error) {
 	if err := s.CheckResetToken(ctx, plaintext); err != nil {
 		return domain.User{}, err
@@ -505,9 +453,8 @@ func (s *Service) ConfirmReset(ctx context.Context, plaintext, newPassword strin
 		if err := s.sessions.EndAllForUserTx(ctx, tx, userID); err != nil {
 			return fmt.Errorf("end sessions: %w", err)
 		}
-		// The account owner held the token, so they are the actor. The audit
-		// row takes the client address from the request's record and the
-		// request id from ctx.
+		// Whoever had the link is the user, so the audit row names them. Its
+		// address and request ID come from ctx.
 		if err := s.auditLogger.LogInTx(auth.WithUserID(ctx, userID), tx, audit.Entry{
 			Action:       "password_reset_completed",
 			ResourceType: "user",
@@ -526,10 +473,8 @@ func (s *Service) ConfirmReset(ctx context.Context, plaintext, newPassword strin
 	return u, nil
 }
 
-// generateResetToken returns (plaintext, hash). Plaintext is 32
-// random bytes hex-encoded (64 chars); hash is SHA-256 of the
-// plaintext, hex-encoded. Plaintext goes in the email link; hash
-// goes in the DB.
+// generateResetToken returns a random token for the link and its hash for the
+// database.
 func generateResetToken() (string, string) {
 	buf := make([]byte, 32)
 	rand.Read(buf)

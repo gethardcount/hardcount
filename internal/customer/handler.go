@@ -18,8 +18,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
-// AuditLogger writes an audit row after a change committed. *audit.Logger
-// satisfies it.
+// AuditLogger writes an audit row after a change has committed. *audit.Logger
+// implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
@@ -29,25 +29,20 @@ type Handler struct {
 	auditLogger AuditLogger
 	costSvc     CostDashboardService
 	sentEmails  SentEmailsLister
-	// purchases and purchaseLimit serve the customer's own purchase of
-	// credit from the cost link (SetPurchases).
+	// purchases and purchaseLimit let a customer buy credit from their cost
+	// page (SetPurchases).
 	purchases     TopupStarter
 	purchaseLimit KeyLimiter
-	// apiBaseURL is the public-facing origin used to compose the
-	// `public_url` field on the rotate-cost-dashboard-token response.
-	// Empty → the operator gets back just the relative path; production
-	// wires the real origin via SetAPIBaseURL.
+	// apiBaseURL is where the API is reached, for public_url in the answer to
+	// a new cost-page link. When empty, public_url is a path.
 	apiBaseURL string
-	// creditPageBaseURL is the origin of the customer's pages
-	// (HOSTED_INVOICE_BASE_URL), for the `page_url` field on the same
-	// response. Empty, page_url is a path.
+	// creditPageBaseURL is where the customer's pages are
+	// (HOSTED_INVOICE_BASE_URL), for page_url in the same answer. When empty,
+	// page_url is a path.
 	creditPageBaseURL string
 }
 
-// SentEmailRow is the wire-shape of a single email_outbox row returned
-// from GET /v1/customers/{id}/sent-emails. Mirrors Stripe's customer-
-// page "Sent emails" section. Fields stay flat (no nested payload) so
-// the SPA can render directly.
+// SentEmailRow is one email in GET /v1/customers/{id}/sent-emails.
 type SentEmailRow struct {
 	ID            string  `json:"id"`
 	EmailType     string  `json:"email_type"`
@@ -57,14 +52,13 @@ type SentEmailRow struct {
 	LastError     string  `json:"last_error,omitempty"`
 	CreatedAt     string  `json:"created_at"`
 	DispatchedAt  *string `json:"dispatched_at,omitempty"`
-	// Line is the row as the activity line standard words it (ADR-128):
-	// the same email words the invoice's Activity card uses, dated at the
-	// instant of the email's action.
+	// Line is the email in the words of the activity list, as on the invoice
+	// page (ADR-128). Its time is when the email's action happened.
 	Line *activity.Line `json:"line,omitempty"`
 }
 
-// SentEmailsLister returns email_outbox rows for a customer (30-day
-// window, newest first). *email.OutboxStore is the real one.
+// SentEmailsLister returns the emails to a customer in the last 30 days, the
+// newest first. *email.OutboxStore implements it.
 type SentEmailsLister interface {
 	ListByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.CustomerEmail, error)
 }
@@ -73,23 +67,19 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetAuditLogger sets what records a customer or billing profile update and a
-// new cost link. The row of a new link never holds its token.
+// SetAuditLogger sets the audit logger. It records a change to a customer or
+// their billing profile, and a new link to the cost page, without its token.
 func (h *Handler) SetAuditLogger(l AuditLogger) {
 	h.auditLogger = l
 }
 
-// SetAPIBaseURL wires the public-facing API origin used to compose
-// the `public_url` field on the rotate-cost-dashboard-token response.
-// Empty is OK — the response then carries just the relative API path
-// and the operator composes the full URL themselves.
+// SetAPIBaseURL sets where the API is reached (apiBaseURL).
 func (h *Handler) SetAPIBaseURL(u string) {
 	h.apiBaseURL = u
 }
 
-// SetCreditPageBaseURL wires the origin of the customer's pages, where the
-// credit page lives (HOSTED_INVOICE_BASE_URL), for the `page_url` field on
-// the rotate-cost-dashboard-token response.
+// SetCreditPageBaseURL sets where the customer's pages are
+// (creditPageBaseURL).
 func (h *Handler) SetCreditPageBaseURL(u string) {
 	h.creditPageBaseURL = u
 }
@@ -111,12 +101,6 @@ func (h *Handler) Routes() chi.Router {
 	})
 	r.Post("/{id}/rotate-cost-dashboard-token", h.rotateCostDashboardToken)
 	r.Get("/{id}/sent-emails", h.listSentEmails)
-	// GDPR endpoints (data export + right to erasure) were removed
-	// 2026-05-29 pre-launch — the prior half-implementation didn't
-	// propagate erasure to Stripe (so PII survived in the Stripe
-	// Customer object) and lacked the audit + acknowledgement-window
-	// machinery a real regulator-facing GDPR flow needs. Rebuild
-	// when the first EU-targeting DP defines actual regulatory scope.
 	return r
 }
 
@@ -130,10 +114,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 
 	customer, err := h.svc.Create(r.Context(), tenantID, input)
 	if err != nil {
-		// Answers a lost deadlock or an ended lock wait with 409: the plan
-		// read waits while a price write, a plan update or an archive holds
-		// the plan. The create is one transaction, so nothing was saved
-		// (ADR-136).
+		// A create waits while someone changes the plan, and can lose a
+		// deadlock. Answer that with 409, so that the caller tries again. It
+		// is one transaction, so nothing was saved (ADR-136).
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
 		return
 	}
@@ -149,12 +132,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// `ids` filter (comma-separated) lets other list pages
-	// (Invoices, Subscriptions, etc.) fetch exactly the customers
-	// referenced by their primary rows. Avoids the "list-then-
-	// client-side-join" pagination bug that surfaces "Unknown" on
-	// rows whose customer fell off the default 50-row page. Bounded
-	// by the same 100-row limit cap as any other list.
+	// Other lists use ids to read the names of exactly the customers that they
+	// show.
 	var ids []string
 	if raw := strings.TrimSpace(r.URL.Query().Get("ids")); raw != "" {
 		for _, id := range strings.Split(raw, ",") {
@@ -164,8 +143,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ?sort and ?dir are a closed set (customerSort): anything else is a 422
-	// naming the allowed values, not the default order without a word.
+	// Refuse an unknown sort or dir with a 422. Falling back to the default
+	// order would hide the mistake.
 	if err := customerSort.Validate(r.URL.Query().Get("sort"), r.URL.Query().Get("dir")); err != nil {
 		respond.FromError(w, r, err, "customer")
 		return
@@ -240,34 +219,30 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 
 	customer, err := h.svc.Update(r.Context(), tenantID, id, input)
 	if err != nil {
-		// An update that lost a deadlock or a lock wait (such as on the
-		// customer-rules lock) may be sent again: nothing commits before its
-		// one transaction, and after it the Stripe sync only logs (ADR-136).
+		// Answer a lost deadlock or an ended lock wait with 409, so that the
+		// caller tries again. The update is one transaction, so nothing was
+		// saved. The copy to Stripe comes after it and only logs an error
+		// (ADR-136).
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "customer")
 		return
 	}
 
-	// Customer updates (display_name, email, CC list, status) are
-	// operator-visible state changes: an email change can break invoice
-	// delivery. Without the audit row the AuditLog page shows nothing when
-	// ops asks "who changed this customer's email?".
+	// Someone may ask who changed this customer. A new email address can keep
+	// invoices from arriving.
 	meta := map[string]any{}
 	if input.DisplayName != "" {
 		meta["display_name"] = input.DisplayName
 	}
-	// Record THAT the email changed, never the address itself: audit_log
-	// is append-only (DB-trigger enforced), so customer PII written here
-	// can never be erased — incompatible with a GDPR deletion request.
-	// The current address lives on the (mutable, erasable) customer row
-	// this audit row links to.
+	// Record that the email changed, but not the address. An audit row cannot
+	// be deleted, so the address would stay when the customer's data is
+	// erased.
 	if input.Email != "" {
 		meta["email_changed"] = true
 	}
 	if input.Status != "" {
 		meta["status"] = input.Status
 	}
-	// Same PII rule as email_changed: record that the CC list
-	// changed and its new size, never the addresses.
+	// As with the email, record no address, only how many there are.
 	if input.AdditionalEmails != nil {
 		meta["additional_emails_changed"] = true
 		meta["additional_emails_count"] = len(customer.AdditionalEmails)
@@ -284,9 +259,8 @@ func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	customerID := chi.URLParam(r, "id")
 
-	// Strict: a dropped `tax_exempt` would leave tax_status at its default
-	// and tax an exempt customer. The fields the server sets are refused by
-	// name, not accepted and ignored.
+	// Refuse unknown fields. An ignored `tax_exempt` would tax a customer who
+	// is exempt. Fields that the server sets are refused by name.
 	var bp domain.CustomerBillingProfile
 	if !respond.DecodeStrict(w, r, &bp,
 		respond.ReadOnly("customer_id", "tenant_id", "profile_status", "created_at", "updated_at")) {
@@ -296,23 +270,19 @@ func (h *Handler) upsertBillingProfile(w http.ResponseWriter, r *http.Request) {
 
 	profile, err := h.svc.UpsertBillingProfile(r.Context(), tenantID, bp)
 	if err != nil {
-		// A write that lost a deadlock or a lock wait (such as on the
-		// customer-rules lock) may be sent again: nothing commits before its
-		// one transaction, and after it the Stripe sync only logs (ADR-136).
+		// A lost deadlock or an ended lock wait is a 409, as in the customer
+		// update.
 		respond.FromError(w, r, respond.ConcurrentChangeAsConflict(r, err), "billing profile")
 		return
 	}
 
-	// Billing-profile changes flow directly into every future invoice
-	// computed for the customer (tax_status, tax_id, address used by
-	// tax engines). Auditable for both compliance and incident review
-	// — a regressed invoice tax line is often traced back to a
-	// billing-profile edit.
+	// The billing profile decides the tax on every later invoice, so a wrong
+	// tax line is often explained by this row.
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionUpdate, "customer", customerID, profile.LegalName, map[string]any{
 		"action":     "billing_profile_upserted",
 		"tax_status": string(profile.TaxStatus),
-		// tax_id is a personal identifier for sole proprietors — record
-		// presence only; the value stays on the erasable profile row.
+		// Record only whether there is a tax ID. It can identify a person, and
+		// an audit row cannot be deleted.
 		"tax_id_set": profile.TaxID != "",
 		"country":    profile.Country,
 	})
@@ -338,14 +308,12 @@ func (h *Handler) getBillingProfile(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, profile)
 }
 
-// rotateCostDashboardToken mints a fresh public cost-dashboard token
-// and writes it to the customer row. The old token is invalidated
-// immediately (no grace window — read-only surface, rotation intent
-// is "stop the previous URL right now").
+// rotateCostDashboardToken gives the customer a new link to their cost page.
+// The old link stops working at once, because a new one is asked for when the
+// old one has leaked.
 //
-// Response body: { "token": "hc_pcd_<64 hex>", "public_url": "<url>",
-// "page_url": "<url>" }: the JSON address, and the customer's credit page.
-// Audit log records the rotation with no plaintext token.
+// The answer has the token, public_url (the JSON address) and page_url (the
+// page). The audit row does not hold the token.
 func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -390,10 +358,8 @@ func (h *Handler) rotateCostDashboardToken(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// listSentEmails returns the email_outbox rows for the customer, last
-// 30 days, newest first. Powers the "Sent emails" section on the
-// customer detail page (Stripe shape — docs.stripe.com/invoicing/
-// send-email lists the email log on the customer page).
+// listSentEmails returns the emails to a customer in the last 30 days, the
+// newest first.
 func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
@@ -401,8 +367,8 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 		respond.BadRequest(w, r, "missing customer id")
 		return
 	}
-	// The outbox legally holds nothing for an unknown id, so without this
-	// read a typo'd or other-mode id answered 200 with an empty list.
+	// Without this read, an unknown customer would get an empty list instead
+	// of a 404.
 	if _, err := h.svc.Get(r.Context(), tenantID, id); err != nil {
 		respond.FromError(w, r, err, "customer")
 		return
@@ -412,8 +378,7 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// The last 30 days of one customer's emails are read whole and paged
-	// here.
+	// The list is short, so read all of it and cut the page here.
 	rows, err := h.sentEmails.ListByCustomer(r.Context(), tenantID, id)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "list sent emails", "customer_id", id, "error", err)
@@ -439,9 +404,9 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 		if l, ok := sentEmailLine(row); ok {
 			view.Line = &l
 		} else {
-			// The lister's allowlist and the email names are one list
-			// (TestSentEmailLines_NoFallback), so this needs a new email
-			// type listed without a name.
+			// Every listed email type has a name
+			// (TestSentEmailLines_NoFallback), so this happens only when a new
+			// type was added without one.
 			slog.WarnContext(r.Context(), "list sent emails: email type has no activity words", "email_type", row.EmailType, "outbox_id", row.ID)
 		}
 		out = append(out, view)
@@ -449,10 +414,9 @@ func (h *Handler) listSentEmails(w http.ResponseWriter, r *http.Request) {
 	respond.List(w, respond.Window(out, page), len(out))
 }
 
-// sentEmailLine is a Sent emails row's activity line (ADR-128): the email
-// words every surface uses (activity.EmailLine), naming the invoice the
-// email was about and, for a credit-note email, its credit note. ok is
-// false for an email type no surface shows.
+// sentEmailLine returns an email in the words of the activity list (ADR-128).
+// It names the invoice, and the credit note if the email sent one. ok is false
+// for an email type that is not shown.
 func sentEmailLine(row domain.CustomerEmail) (activity.Line, bool) {
 	e := activity.Email{
 		Type: row.EmailType, Status: row.Status,
@@ -463,8 +427,8 @@ func sentEmailLine(row domain.CustomerEmail) (activity.Line, bool) {
 	case row.InvoiceNumber != "":
 		about = append(about, activity.Segment{reference(activity.LinkInvoice, row.InvoiceID, row.InvoiceNumber)})
 	case row.EmailType == "topup_offer" && row.InvoiceID != "":
-		// The offer was sent before the top-up had a number; the Invoices
-		// list names an unnumbered top-up the same way.
+		// The top-up had no number when the offer was sent. The invoice list
+		// names such a top-up the same way.
 		about = append(about, activity.Segment{activity.L(activity.LinkInvoice, row.InvoiceID, "Prepaid credit")})
 	}
 	if row.EmailType == "credit_note" && row.CreditNoteNumber != "" {
@@ -478,8 +442,8 @@ func sentEmailLine(row domain.CustomerEmail) (activity.Line, bool) {
 	return activity.Stamp(l, row.EffectiveAt), true
 }
 
-// reference names an object: a link while its id is known, else its number
-// as plain text (rule 8: no link drawn from a guess).
+// reference names an object, with a link if its ID is known. Without an ID it
+// is plain text, so that no link is guessed.
 func reference(kind activity.LinkKind, id, label string) activity.Part {
 	if id == "" {
 		return activity.T(label)
@@ -487,17 +451,12 @@ func reference(kind activity.LinkKind, id, label string) activity.Part {
 	return activity.L(kind, id, label)
 }
 
-// publicCostDashboard composes a sanitized cost-dashboard projection
-// for the customer behind the token in the URL path. Unauthenticated;
-// the 256-bit token IS the credential. Returns 401 when the token
-// doesn't resolve (anti-enumeration — same 401 for invalid /
-// never-existed).
+// publicCostDashboard returns the cost page of the customer behind the token.
+// Nobody signs in; the token is the secret. An unknown token gets a 401.
 //
-// Sanitization: customer PII (email, display_name, external_id,
-// metadata, billing_profile) is NEVER on this response. Only
-// billing-relevant fields: customer_id, billing_period, subscriptions
-// (id + plan name + period only), usage (meter + prices + totals),
-// totals, credits and what the customer can buy.
+// The answer must not hold the customer's email, name, external_id, metadata
+// or billing profile. A link can be passed on, so it holds only what was used,
+// what it costs, the credit, and what the customer can buy.
 func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 	token, ok := costDashboardToken(w, r)
 	if !ok {
@@ -515,8 +474,8 @@ func (h *Handler) publicCostDashboard(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, proj)
 }
 
-// costDashboardToken reads the token in the path. A value that cannot be a
-// cost-dashboard token is answered 401 here, as an unknown one is.
+// costDashboardToken returns the token in the path. It answers 401 if the
+// value cannot be one.
 func costDashboardToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	token := strings.TrimSpace(chi.URLParam(r, "token"))
 	if token == "" || !strings.HasPrefix(token, costDashboardTokenPrefix) {
@@ -526,16 +485,14 @@ func costDashboardToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return token, true
 }
 
-// SetCostDashboardService sets what GET /v1/public/cost-dashboard/{token}
-// answers from.
+// SetCostDashboardService sets what the cost page is read from.
 func (h *Handler) SetCostDashboardService(s CostDashboardService) {
 	h.costSvc = s
 }
 
-// PublicCostDashboardRoutes returns the chi router for the
-// unauthenticated /v1/public/cost-dashboard/{token} surface: the read, and
-// the customer's own purchase of credit. router.go mounts it in the public
-// group, which has the address limit (mw.LimitByAddress).
+// PublicCostDashboardRoutes returns the routes of the cost page, which need no
+// sign-in. They must be mounted where requests are limited by address
+// (mw.LimitByAddress).
 func (h *Handler) PublicCostDashboardRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/{token}", h.publicCostDashboard)
@@ -543,10 +500,7 @@ func (h *Handler) PublicCostDashboardRoutes() chi.Router {
 	return r
 }
 
-// CostDashboardService is the narrow shape used by the public route
-// to compose the sanitized projection. Implemented by the cost-
-// dashboard assembler wired in wire.go from the existing
-// customer-usage service.
+// CostDashboardService returns the cost page for a token.
 type CostDashboardService interface {
 	GetByToken(ctx context.Context, token string) (any, error)
 }
