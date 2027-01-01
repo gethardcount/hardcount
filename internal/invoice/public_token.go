@@ -6,27 +6,23 @@ import (
 	"encoding/hex"
 )
 
-// PublicTokenPrefix is the hc_pinv_ identifier that tags hosted-invoice URL
-// tokens. Kept as a package constant so the rotate endpoint and any future
-// backfill job use the same format.
+// PublicTokenPrefix starts every token of a hosted invoice page.
 const PublicTokenPrefix = "hc_pinv_"
 
-// GeneratePublicToken creates a 256-bit random token for the hosted invoice
-// page. The token is the URL — non-guessable by design and shareable via
-// email or any public channel. Livemode is NOT encoded in the token because
-// the server resolves it from the underlying invoice row.
+// GeneratePublicToken makes a random 256-bit token for the hosted invoice
+// page. Whoever has the token can open the page, so it must not be guessable.
+// It does not say live or test mode, because the invoice does.
 func GeneratePublicToken() string {
 	buf := make([]byte, 32)
 	rand.Read(buf)
 	return PublicTokenPrefix + hex.EncodeToString(buf)
 }
 
-// HashPublicToken is the deterministic blind index used to resolve a presented
-// URL token to its invoice row without storing the raw token. The token already
-// carries 256 bits of entropy, so a plain SHA-256 (no keyed HMAC) is sufficient
-// — the hash is unguessable and irreversible, so a DB snapshot yields nothing
-// replayable. Must match the SQL backfill in migration 0107
-// (encode(sha256(public_token::bytea),'hex')).
+// HashPublicToken returns the hash by which an invoice is found from its
+// token. The database then need not hold the token in a readable form. A plain
+// SHA-256 is enough, because a random 256-bit token cannot be guessed from it.
+// Migration 0107 hashed the older tokens the same way in SQL, so the two must
+// match.
 func HashPublicToken(rawToken string) string {
 	sum := sha256.Sum256([]byte(rawToken))
 	return hex.EncodeToString(sum[:])

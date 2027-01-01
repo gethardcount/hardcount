@@ -258,8 +258,7 @@ func RenderPDF(
 // status, so a failed refund never reads as paid.
 //
 // When all three are 0, the note lowered what an unpaid invoice asked for.
-// Only a note from an earlier version does that, or adds to the credit
-// balance.
+// Only older notes do that, and only older notes add to the credit balance.
 func settlementLines(cn domain.CreditNote, symbol string) []string {
 	var lines []string
 	if cn.RefundAmountCents > 0 {

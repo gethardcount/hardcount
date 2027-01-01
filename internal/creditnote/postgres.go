@@ -757,9 +757,9 @@ func (e *RefundNotRecordedError) Is(target error) bool { return target == errs.E
 // Stripe that the note does not hold, no note holds that refund: it logs an
 // error and returns *RefundNotRecordedError. Otherwise it returns nil.
 //
-// This is rare, because Retry refund first claims the note as unknown, and
-// presses that read the same counter send the same key. It can still happen
-// when:
+// This is rare, because Retry refund first claims the note as unknown, and two
+// presses of it that read the same counter send the same key. It can still
+// happen when:
 //
 //   - a press read the note before another press's answer was saved, and sends
 //     a key whose answer Stripe no longer has. Stripe then runs the request

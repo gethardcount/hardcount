@@ -9,13 +9,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/activity"
 )
 
-// The invoice timeline's activity lines (ADR-128). Each describe function
-// turns one fact into an activity.Line: title, amount, problem, meta and
-// actor. None takes a clock input; paymentTimeline stamps the times after
-// describing.
+// The lines of an invoice's activity (ADR-128). Each function turns one fact
+// into an activity.Line: title, amount, problem, details and actor. None of
+// them gives a time; fillFromLine adds it.
 
-// legacyStatus is the line's tone in the words the timeline's `status`
-// field carries, which the Activity card's dot reads.
+// legacyStatus is the line's tone as the older status field names it. The dot
+// on the Activity card reads that field.
 func legacyStatus(t activity.Tone) string {
 	switch t {
 	case activity.ToneSuccess:
@@ -28,8 +27,7 @@ func legacyStatus(t activity.Tone) string {
 	return "neutral"
 }
 
-// actorFrom maps an audit row's actor to a line's actor; nil when there is
-// no row.
+// actorFrom returns who an audit row names, or nil when there is no row.
 func actorFrom(e *domain.AuditEntry) *activity.Actor {
 	if e == nil {
 		return nil
@@ -37,9 +35,8 @@ func actorFrom(e *domain.AuditEntry) *activity.Actor {
 	return activity.ActorFromAudit(e.ActorType, e.ActorName)
 }
 
-// whyInvoiceExists is the meta segment that says why an invoice was made,
-// from its billing_reason. A manual invoice needs none: its actor says who
-// made it.
+// whyInvoiceExists says why an invoice was made, from its billing_reason. A
+// manual invoice needs no reason, because its actor says who made it.
 func whyInvoiceExists(inv domain.Invoice) activity.Segment {
 	switch inv.BillingReason {
 	case domain.BillingReasonSubscriptionCycle:
@@ -61,8 +58,9 @@ func whyInvoiceExists(inv domain.Invoice) activity.Segment {
 	return nil
 }
 
-// createdLine is I-1. sub is the subscription link part, or nil. A top-up is
-// named as one: it is not an invoice until its payment issues it.
+// createdLine is the line for an invoice's creation. sub links its
+// subscription, or is nil. A top-up is called a top-up here, because it is not
+// an invoice until it is paid.
 func createdLine(inv domain.Invoice, actor *activity.Actor, sub *activity.Part) activity.Line {
 	l := activity.Line{Kind: "invoice.created", Title: "Invoice created", Tone: activity.ToneNeutral, Actor: actor}
 	if inv.BillingReason == domain.BillingReasonTopup {
@@ -77,10 +75,9 @@ func createdLine(inv domain.Invoice, actor *activity.Actor, sub *activity.Part) 
 	return l
 }
 
-// finalizedLine is I-2. The amount is what the invoice asked for when it was
-// finalized: its total, before any credit applied at collection or credit
-// note issued later. An operator never finalizes a top-up: its payment
-// issues it.
+// finalizedLine is the line for finalizing. Its amount is the invoice's total,
+// before credit paid any of it. A top-up names no operator, because its
+// payment issues it.
 func finalizedLine(inv domain.Invoice, actor *activity.Actor) activity.Line {
 	title := "Invoice finalized"
 	if inv.BillingReason == domain.BillingReasonTopup {
@@ -98,8 +95,8 @@ type topupGrant struct {
 	expiresAt *time.Time
 }
 
-// creditAddedLine is the credit a top-up's payment added to the customer's
-// balance, with its expiry when it has one.
+// creditAddedLine is the line for the credit a top-up's payment added, with
+// its expiry if it has one.
 func creditAddedLine(cents int64, currency string, expiresAt *time.Time) activity.Line {
 	l := activity.Line{Kind: "credit.added", Title: "Credit added", Tone: activity.ToneNeutral, Amount: activity.Amount(cents, currency)}
 	if expiresAt != nil {
@@ -108,9 +105,9 @@ func creditAddedLine(cents int64, currency string, expiresAt *time.Time) activit
 	return l
 }
 
-// voidedLine is I-3: voiding is a choice, not a failure, and it cancels the
-// amount still owed. A voided top-up was withdrawn before it was paid, which
-// cancels nothing: nothing was owed on it.
+// voidedLine is the line for voiding. The tone is neutral, because voiding is
+// a choice and not a failure. It cancels the amount still owed. A voided
+// top-up was withdrawn before anyone owed it, so it cancels nothing.
 func voidedLine(inv domain.Invoice, actor *activity.Actor) activity.Line {
 	if inv.BillingReason == domain.BillingReasonTopup {
 		return activity.Line{Kind: "invoice.voided", Title: "Top-up withdrawn", Tone: activity.ToneNeutral, Actor: actor}
@@ -121,8 +118,8 @@ func voidedLine(inv domain.Invoice, actor *activity.Actor) activity.Line {
 	}
 }
 
-// uncollectibleLine is I-4. writtenOff is the amount the write-off canceled,
-// nil when no record says it.
+// uncollectibleLine is the line for a write-off. writtenOff is the amount it
+// canceled, or nil when no record has it.
 func uncollectibleLine(inv domain.Invoice, writtenOff *int64, actor *activity.Actor) activity.Line {
 	l := activity.Line{
 		Kind: "invoice.marked_uncollectible", Title: "Invoice marked uncollectible", Tone: activity.ToneWarning, Actor: actor,
@@ -133,20 +130,20 @@ func uncollectibleLine(inv domain.Invoice, writtenOff *int64, actor *activity.Ac
 	return l
 }
 
-// cardText is the card that paid, "Visa •••• 4242"; empty when unknown.
+// cardText is the card that paid, such as "Visa •••• 4242", or empty when it
+// is not known.
 func cardText(brand, last4 string) string {
 	return strings.TrimPrefix(formatPaymentCardDetail(brand, last4), "via ")
 }
 
-// paidLine is I-5 and I-6. note is the reference an operator typed with an
-// offline payment. byNote links the credit note that left nothing due and so
-// marked the invoice paid (ADR-061 amendment 2026-10-19), nil when a payment
-// or credit did.
+// paidLine is the line for a paid invoice. note is what the operator wrote
+// with an offline payment. byNote links the credit note that left nothing due,
+// which only notes from earlier versions did; it is nil otherwise.
 func paidLine(inv domain.Invoice, note string, actor *activity.Actor, byNote *activity.Part) activity.Line {
 	amount := activity.Amount(inv.AmountPaidCents, inv.Currency)
 	if inv.PaidOutOfBand {
-		// "Recorded" is only the timestamp word (ADR-104 Invariant C), and the
-		// actor says who entered it.
+		// The title does not say "recorded": the actor shows who entered it
+		// (ADR-104).
 		l := activity.Line{Kind: "invoice.offline_payment_received", Title: "Offline payment received", Tone: activity.ToneSuccess, Amount: amount, Actor: actor}
 		if note = strings.TrimSpace(note); note != "" {
 			l.Detail = append(l.Detail, activity.Text(note))
@@ -166,14 +163,10 @@ func paidLine(inv domain.Invoice, note string, actor *activity.Actor, byNote *ac
 	return l
 }
 
-// attemptActor names who made a charge attempt, from the attempt's trigger:
-// a payment retry, made before migration 00278, is always Hardcount's own.
-// Since migration 00189 the attempt row records its actor and Charge now has
-// its own trigger (charge_now), but this line does not read them yet: rows
-// written before then have no actor,
-// and naming one changes what the dashboard shows, which waits for the
-// invoice page's own PR (ADR-128 §5). Until then the other triggers name no
-// one.
+// attemptActor says who made a charge attempt. A payment retry from before
+// migration 00278 was always made by Hardcount. Other attempts name nobody.
+// Their rows do have an actor since migration 00189, but the timeline does not
+// show it.
 func attemptActor(a domain.InvoiceChargeAttempt) *activity.Actor {
 	if a.Trigger == domain.ChargeTriggerDunningRetry {
 		return activity.Automatic()
@@ -181,8 +174,7 @@ func attemptActor(a domain.InvoiceChargeAttempt) *activity.Actor {
 	return nil
 }
 
-// attemptLine is I-7a/b/c: one charge attempt the timeline shows as its own
-// row.
+// attemptLine is the line for one charge attempt.
 func attemptLine(a domain.InvoiceChargeAttempt, inv domain.Invoice) activity.Line {
 	l := activity.Line{Amount: activity.Amount(a.AmountCents, inv.Currency), Actor: attemptActor(a)}
 	switch a.Outcome {
@@ -198,22 +190,22 @@ func attemptLine(a domain.InvoiceChargeAttempt, inv domain.Invoice) activity.Lin
 		l.Kind, l.Title, l.Tone = "payment.result_unknown", "Payment result unknown", activity.ToneWarning
 		l.Problem = "The payment provider has not confirmed whether this charge went through."
 	case domain.ChargeAttemptSucceeded:
-		// Only shown on an invoice that is not paid: the row exists for the
-		// anomaly, so it says it.
+		// This row shows only when the invoice is not paid, which is why it
+		// needs the operator's attention. Say so.
 		l.Kind, l.Title, l.Tone = "payment.succeeded", "Payment succeeded", activity.ToneWarning
 		l.Problem = "The invoice is not marked paid yet."
 	default:
-		// pending: in flight. renderChargeAttempts never shows it (the
-		// attention banner owns it); the words are here so no outcome
-		// borrows another's.
+		// In flight. renderChargeAttempts never shows one, because the notice
+		// above the invoice does. The words are here so that no outcome gets
+		// another's.
 		l.Kind, l.Title, l.Tone = "payment.pending", "Payment in progress", activity.ToneNeutral
 	}
 	return l
 }
 
-// refundReturnedAnotherWayLine is the row of a failed card refund the
-// operator marked as returned another way: its amount (0 when the mark's
-// audit row is missing: no amount is shown), the note, and who marked it.
+// refundReturnedAnotherWayLine is the line for a failed card refund that the
+// operator marked as returned another way. cents is its amount, or 0 when the
+// audit row is missing; then no amount is shown.
 func refundReturnedAnotherWayLine(cn domain.CreditNote, cents int64, actor *activity.Actor) activity.Line {
 	l := activity.Line{
 		Kind: "credit_note.refund_returned_another_way", Title: "Refund returned another way", Tone: activity.ToneSuccess,
@@ -226,10 +218,9 @@ func refundReturnedAnotherWayLine(cn domain.CreditNote, cents int64, actor *acti
 	return l
 }
 
-// creditNoteLine is I-8: one title for every credit note, its total as the
-// amount, and the parts saying where the total went. refundFailure is the
-// provider's reason for a failed card refund, from the credit note's audit
-// trail; empty when none was recorded.
+// creditNoteLine is the line for a credit note: its total, and where each part
+// of it went. refundFailure is Stripe's reason for a failed card refund, or
+// empty.
 func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure string) activity.Line {
 	l := activity.Line{
 		Kind: "credit_note.issued", Title: "Credit note issued", Tone: activity.ToneSuccess,
@@ -237,23 +228,23 @@ func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure s
 		Detail: []activity.Segment{{activity.L(activity.LinkCreditNote, cn.ID, cn.CreditNoteNumber)}},
 	}
 	if cn.RecordedFromStripe {
-		// The note records a refund made in Stripe outside Hardcount
-		// (ADR-134): the refund is the event, the note its record.
+		// The note records a refund made in Stripe (ADR-134). The refund is
+		// what happened, so it is the title.
 		l.Title = "Refunded in Stripe"
 	}
 	if r := strings.TrimSpace(cn.Reason); r != "" {
 		l.Detail = append(l.Detail, activity.Text(activity.CreditNoteReason(r)))
 	}
-	// The note of a lost dispute: the customer's bank returned its money,
-	// not the operator.
+	// A lost dispute: the bank returned this money, not the operator.
 	outOfBand := cn.OutOfBandAmountCents
 	if cn.ReturnedByBank {
 		outOfBand = 0
 	}
 	refunded := cn.RefundAmountCents > 0 && (cn.RefundStatus == domain.RefundSucceeded || cn.RefundStatus == "")
 	if cn.RefundAmountCents > 0 && !refunded {
-		// The card part names the allocation; it says "refunded" only once the
-		// money moved, and the problem line says what happened instead.
+		// Say "refunded" only once the money has moved. Until then the line
+		// says what the card should get, and the problem says what happened
+		// instead.
 		l.Detail = append(l.Detail, activity.Segment{activity.M(cn.RefundAmountCents, cn.Currency), activity.T(" to card")})
 		l.Detail = append(l.Detail, activity.RefundParts(0, cn.CreditAmountCents, outOfBand, cn.Currency)...)
 	} else {
@@ -265,8 +256,8 @@ func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure s
 	if cn.RefundAmountCents > 0 && !refunded {
 		switch cn.RefundStatus {
 		case domain.RefundFailed:
-			// Stripe's refund failure_reason is a code
-			// ("expired_or_canceled_card"); "unknown" says nothing.
+			// Stripe's reason is a code, such as "expired_or_canceled_card".
+			// "unknown" tells the reader nothing, so leave it out.
 			l.Tone = activity.ToneFailure
 			l.Problem = "Card refund failed."
 			if r := humanizeCode(refundFailure); r != "" && strings.TrimSpace(refundFailure) != "unknown" {
@@ -275,19 +266,19 @@ func creditNoteLine(cn domain.CreditNote, actor *activity.Actor, refundFailure s
 		case domain.RefundPending:
 			l.Tone, l.Problem = activity.ToneWarning, "The card refund is waiting on the payment provider."
 		case domain.RefundUnknown:
-			// The customer may already be refunded; "not made" would invite a
-			// second refund by hand (#965).
+			// Do not say "not made": the customer may have the money, and the
+			// operator would refund again by hand.
 			l.Tone, l.Problem = activity.ToneWarning, "The payment provider did not say whether the card refund went through."
-		default: // none with an allocation: the refund leg never ran
+		default: // none, although the note has a card part: nothing was sent
 			l.Tone, l.Problem = activity.ToneWarning, "No refund was sent to the payment provider."
 		}
 	}
 	return l
 }
 
-// emailLine is I-9 to I-13: the email's name and its outcome word, in the
-// words every surface uses (activity.EmailLine). cn is the credit note a
-// credit-note email names, as a link part, or nil.
+// emailLine is the line for an email: its name and what became of it, in the
+// words used everywhere (activity.EmailLine). cn links the credit note that
+// the email is about, or is nil.
 func emailLine(evt domain.CustomerEmail, cn *activity.Part) (activity.Line, bool) {
 	e := activity.Email{
 		Type: evt.EmailType, Status: evt.Status,
@@ -309,11 +300,9 @@ func humanizeCode(code string) string {
 	return strings.ToUpper(s[:1]) + strings.ToLower(s[1:])
 }
 
-// stripeRefundLine is the row for a refund made in Stripe outside Hardcount
-// that no credit note records (ADR-134). A refund recorded as a credit note
-// has no row of its own: the note's row, titled "Refunded in Stripe", tells
-// it. The operator who refunded in Stripe is not an actor a line can name,
-// so the row carries none.
+// stripeRefundLine is the line for a refund made in Stripe that no credit note
+// records (ADR-134). When a note records it, only the note has a line. It
+// names no actor, because Hardcount does not know who refunded in Stripe.
 func stripeRefundLine(r domain.InvoiceStripeRefund) activity.Line {
 	id := activity.Text("Stripe refund " + r.StripeRefundID)
 	l := activity.Line{
@@ -338,7 +327,7 @@ func stripeRefundLine(r domain.InvoiceStripeRefund) activity.Line {
 		l.Tone = activity.ToneNeutral
 		l.Detail = append(l.Detail, activity.Text("Handled outside Hardcount: "+r.DismissedNote))
 	case domain.StripeRefundAwaiting:
-		// Not yet known to have gone through: no amount moved yet.
+		// It may not go through, so show no amount.
 		l.Title, l.Tone, l.Amount = "Refund in Stripe in progress", activity.ToneNeutral, nil
 		l.Detail = append(l.Detail, activity.Segment{activity.M(r.AmountCents, r.Currency), activity.T(" waiting for Stripe")})
 	default: // needs_review
@@ -348,7 +337,7 @@ func stripeRefundLine(r domain.InvoiceStripeRefund) activity.Line {
 	return l
 }
 
-// stripeRefundReviewWords is why a refund made in Stripe was flagged, in the
+// stripeRefundReviewWords says why a refund made in Stripe was flagged, in the
 // timeline's words.
 func stripeRefundReviewWords(r domain.StripeRefundReviewReason) string {
 	switch r {
@@ -369,10 +358,9 @@ func stripeRefundReviewWords(r domain.StripeRefundReviewReason) string {
 	}
 }
 
-// disputeLines are the dispute rows (#979): "Payment disputed" when Stripe
-// opened it, and "Dispute closed" with its outcome once Stripe closed it. A
-// dispute is reported by the cardholder's bank, which is not one of the
-// actors a line names, so these rows carry none.
+// disputeLines are the lines for a dispute: one when Stripe opened it, and one
+// with the outcome when Stripe closed it. They name no actor, because the
+// cardholder's bank raised it.
 func disputeLines(d domain.InvoiceDispute) (opened activity.Line, closed *activity.Line) {
 	id := activity.Text("Stripe dispute " + d.StripeDisputeID)
 	opened = activity.Line{
@@ -404,9 +392,9 @@ func disputeLines(d domain.InvoiceDispute) (opened activity.Line, closed *activi
 		c.Tone = activity.ToneNeutral
 		c.Detail = []activity.Segment{activity.Text("Prevented before a chargeback"), id}
 	default:
-		// A closed status with no words: the webhook refuses statuses it
-		// does not know, so this needs a new Stripe status added to the
-		// domain without words here.
+		// A closed status without words here. The webhook refuses statuses it
+		// does not know, so this happens only when one is added to domain and
+		// not here.
 		slog.Warn("invoice timeline: closed dispute status with no words", "status", string(d.Status), "dispute_id", d.ID)
 		c.Tone = activity.ToneNeutral
 		c.Detail = []activity.Segment{id}

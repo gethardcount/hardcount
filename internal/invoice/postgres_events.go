@@ -10,15 +10,13 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// The invoice store queues every invoice.* webhook event on the transaction
-// that writes its change (ADR-040), with the invoice as that transaction
-// leaves it (ADR-131). The change and its event commit together or not at
-// all, so a crash, a deploy or a cancelled request right after the commit
-// cannot lose the event. An enqueue error fails the change.
+// Every invoice.* webhook event is queued in the transaction of its change
+// (ADR-040), with the invoice as that transaction leaves it (ADR-131). So the
+// event cannot be lost after the change has committed. When it cannot be
+// queued, the change fails.
 
-// enqueueInvoiceEventTx queues eventType on tx, with inv and extra as its
-// data. With no outbox, as in unit tests, it queues nothing; wired.Must stops
-// the server from starting that way.
+// enqueueInvoiceEventTx queues eventType with inv and extra as its data.
+// Without an outbox, as in unit tests, it queues nothing (SetOutboxEnqueuer).
 func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, tenantID, eventType string, inv domain.Invoice, extra map[string]any) error {
 	if s.outbox == nil {
 		return nil
@@ -30,8 +28,8 @@ func (s *PostgresStore) enqueueInvoiceEventTx(ctx context.Context, tx *sql.Tx, t
 }
 
 // bornFinalizedTx is the last step of every invoice insert. It queues
-// invoice.finalized for an invoice made finalized: a cycle close or a cancel's
-// final invoice. A draft queues it when it is finalized (finalizedTx).
+// invoice.finalized for an invoice that is inserted finalized, as at a
+// period's end or a cancel. A draft gets the event from finalizedTx.
 func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) error {
 	if inv.Status != domain.InvoiceFinalized {
 		return nil
@@ -40,9 +38,8 @@ func (s *PostgresStore) bornFinalizedTx(ctx context.Context, tx *sql.Tx, tenantI
 }
 
 // finalizedTx is the last step of every write that finalizes a draft. It gives
-// the invoice a hosted-page token if it has none, queues invoice.finalized,
-// and returns the row as tx leaves it. Pass inv as tx read it after updating
-// the row.
+// the invoice a hosted-page token if it has none, queues invoice.finalized and
+// returns the invoice. inv must be the row as it is after the update.
 func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice) (domain.Invoice, error) {
 	inv, err := s.mintPublicTokenTx(ctx, tx, inv)
 	if err != nil {
@@ -54,17 +51,16 @@ func (s *PostgresStore) finalizedTx(ctx context.Context, tx *sql.Tx, tenantID st
 	return inv, nil
 }
 
-// mintPublicTokenTx stores a hosted-page token for inv on tx when it has
-// none, and returns the row. A finalized invoice always has one, the rule
-// CreateWithLineItemsTx applies to an invoice born finalized. The write
-// leaves updated_at alone: it is part of the finalize, which stamped it.
+// mintPublicTokenTx gives the invoice a hosted-page token when it has none,
+// and returns the invoice. It does not change updated_at, which the finalize
+// has just set.
 func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv domain.Invoice) (domain.Invoice, error) {
 	if inv.PublicToken != "" {
 		return inv, nil
 	}
 	encToken, tokenHash := s.encodeToken(GeneratePublicToken())
-	// The hash is the token's presence: an invoice whose token could not be
-	// encrypted has a hash and no readable token, and keeps the token it has.
+	// Go by the hash. An invoice whose token could not be encrypted has a hash
+	// but no readable token, and keeps it.
 	var out domain.Invoice
 	err := tx.QueryRowContext(ctx, `
 		UPDATE invoices SET public_token_encrypted = $1, public_token_hash = $2
@@ -76,8 +72,8 @@ func (s *PostgresStore) mintPublicTokenTx(ctx context.Context, tx *sql.Tx, inv d
 	case errors.Is(err, sql.ErrNoRows):
 		return inv, nil
 	case postgres.IsUniqueViolation(err):
-		// 256 bits of entropy make a collision astronomically unlikely. If one
-		// happens, fail rather than give this invoice another's URL.
+		// Two equal tokens would open the wrong invoice. That does not happen
+		// in practice, so fail.
 		return domain.Invoice{}, fmt.Errorf("mint public token: collision: %w", err)
 	case err != nil:
 		return domain.Invoice{}, fmt.Errorf("mint public token: %w", err)

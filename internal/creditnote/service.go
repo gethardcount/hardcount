@@ -1,3 +1,7 @@
+// Package creditnote issues credit notes and keeps the refunds they record:
+// the refund of a top-up's unused credit, a refund made in Stripe, and a
+// payment lost in a dispute. It sends the card refund to Stripe, makes the
+// note's PDF and reverses its share of the tax.
 package creditnote
 
 import (
@@ -409,10 +413,11 @@ var errNoReversal = errors.New("the tax provider returned no reversal transactio
 // both use it. A failed try saves its message and the time of the next one,
 // and returns the error.
 //
-// Repeating it reverses nothing twice, because each try has the same key and
-// reference, hardcount_tax_rev_<id>. Within 24 hours Stripe repeats its first
-// answer. Later it refuses a second transaction with the same reference and
-// names the first, which the provider then uses.
+// Repeating it reverses nothing twice, because each try has the same
+// reference, the note's ID, and the same key, hardcount_tax_rev_<id>. Within
+// 24 hours Stripe repeats its first answer. Later it refuses a second
+// transaction with the same reference and names the first, which the provider
+// then uses.
 func (s *Service) reverseNoteTax(ctx context.Context, cn domain.CreditNote, txnID string) error {
 	res, err := s.taxRev.ReverseTax(ctx, cn.TenantID, reversalFor(cn, txnID))
 	if err == nil && (res == nil || res.TransactionID == "") {

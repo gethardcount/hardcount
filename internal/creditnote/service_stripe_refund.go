@@ -214,9 +214,9 @@ func stripeRefundRow(invoiceID string, snap domain.StripeRefundSnapshot, firstSe
 }
 
 // alreadyRecorded applies an event to a refund that a credit note holds, or
-// whose row the event does not decide. The row takes the event if it is newer,
-// and the note's refund status moves as domain.RefundMove allows. Both happen
-// when both hold the refund.
+// whose row the event does not decide. When there is a row (rowFound), it takes
+// the event if that is newer. When a note holds the refund (noteHolds), the
+// note's refund status moves as domain.RefundMove allows.
 func (s *Service) alreadyRecorded(ctx context.Context, tx *sql.Tx, snap domain.StripeRefundSnapshot, row domain.InvoiceStripeRefund, rowFound bool, held domain.CreditNote, noteHolds bool) (domain.StripeRefundRecordResult, error) {
 	var err error
 	res := domain.StripeRefundRecordResult{}
@@ -355,7 +355,8 @@ type stripeRefundDecision struct {
 //	                                              one could reach row 10 and get a note
 //	3   the invoice is voided, or another         other_payment
 //	    payment paid it, or the refund is of
-//	    its anomaly payment
+//	    the payment flagged on it as an
+//	    anomaly (ADR-068)
 //	4   the invoice is not paid                   while the refund is young, Stripe delivers
 //	                                              the event again, as the payment may be
 //	                                              recorded in a moment; later, flagged

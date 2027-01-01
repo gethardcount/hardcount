@@ -19,22 +19,16 @@ import (
 
 // The writes that create, finalize and void an invoice.
 
-// Void voids the invoice in one transaction. It locks the row, runs check,
-// flips the invoice to voided, closes its open checkout claims, runs effects
-// and queues invoice.voided. An error from check or effects, or a status that
-// cannot be voided, rolls all of it back.
+// Void implements Store. It also closes the invoice's open checkout claims and
+// queues invoice.voided.
 //
-// check and effects get the row as locked, not the caller's earlier read, which a
-// payment can have moved since (#975). check runs before the flip, because
-// the flip closes the checkout claims a check may read
-// (HostedPaymentUnsettledTx does). effects runs after the flip, on the same
-// transaction, for writes that must commit with it, such as the credit
-// reversal, so a void never leaves the customer's applied credit used up.
-// Either may be nil.
+// check and effects get the row as it was when locked, because a payment can
+// have changed it since the caller read it. check must run before the status
+// changes, because the change closes the checkout claims that it may read.
+// effects runs after it, and gives back the credit applied to the invoice.
 //
-// The write names the statuses a void may come from: a draft, a finalized
-// invoice, or one written off before write-offs were removed. A paid
-// invoice is never voided.
+// Only a draft, a finalized invoice, or one written off by an earlier release
+// can be voided.
 func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, effects func(tx *sql.Tx, locked domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -56,9 +50,8 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, ef
 			return domain.Invoice{}, err
 		}
 	}
-	// Clear the auto-charge flag and the charge hold in the same write:
-	// nothing is left to collect. Callers refuse in check while a hold is
-	// live, so the hold cleared here has ended.
+	// Nothing is left to collect, so clear the automatic charge's flag and the
+	// charge hold. check refuses while a hold is live, so this one has ended.
 	now := clock.Now(ctx)
 	res, err := tx.ExecContext(ctx, `
 		UPDATE invoices SET status = 'voided', voided_at = $1, updated_at = $1, auto_charge_pending = FALSE,
@@ -73,8 +66,8 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, ef
 		return domain.Invoice{}, errs.InvalidState(fmt.Sprintf(
 			"cannot transition invoice to %s from %s", domain.InvoiceVoided, locked.Status))
 	}
-	// Close the invoice's open checkout claims in the same transaction: a
-	// voided invoice cannot be paid (ADR-068; markPaidTx does the same).
+	// A voided invoice cannot be paid, so close its open checkout claims
+	// (ADR-068).
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE checkout_sessions SET status = 'invoice_settled', updated_at = now()
 		WHERE invoice_id = $1 AND status = 'open'`, id); err != nil {
@@ -85,9 +78,8 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, ef
 			return domain.Invoice{}, err
 		}
 	}
-	// The row is read again so the event shows what effects wrote. A void's tax
-	// reversal stamps the row after the commit, so the event never carries
-	// that stamp.
+	// Read the invoice again, so that the event has what effects wrote. The
+	// tax is reversed after the commit, so the event never shows that.
 	var inv domain.Invoice
 	if err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).Scan(s.scanInvDest(&inv)...); err != nil {
 		return domain.Invoice{}, fmt.Errorf("read the invoice after its void: %w", err)
@@ -101,22 +93,21 @@ func (s *PostgresStore) Void(ctx context.Context, tenantID, id string, check, ef
 	return inv, nil
 }
 
-// FinalizeInput is the dates and the tax that Finalize writes on the draft it
-// issues. The dates replace the ones the draft got when it was created.
+// FinalizeInput is the dates and the tax that Finalize writes. The dates
+// replace the draft's.
 type FinalizeInput struct {
 	IssuedAt, DueAt time.Time
 	Tax             domain.InvoiceTax
 }
 
-// Finalize issues an operator's draft in one transaction: the status and
-// dates, the tax with its lines and totals, the copy of the buyer and seller
-// (stampIssuedPartiesTx), onFinalized (the finalize audit row), the hosted-page
-// token and invoice.finalized. It queues the invoice for collection when its
-// payment is pending. An error leaves the draft as it was.
+// Finalize implements Store. In the same transaction it copies the buyer and
+// the seller onto the invoice, gives it its hosted-page token and queues
+// invoice.finalized. It queues the invoice for collection when its payment is
+// pending.
 //
-// The UPDATE changes only a draft. The caller read the draft before the tax was
-// worked out, so another finalize or a void may have run since. The first to
-// get the row lock wins, and the other is refused.
+// It changes only a draft. The caller read it before the tax was worked out,
+// so another finalize or a void may have come first, and this one is then
+// refused.
 func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, in FinalizeInput, onFinalized func(tx *sql.Tx, inv domain.Invoice) error) (domain.Invoice, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -166,13 +157,13 @@ func (s *PostgresStore) Finalize(ctx context.Context, tenantID, id string, in Fi
 	return inv, nil
 }
 
-// errNotADraft is the error Finalize gives for an invoice that is not a draft.
+// errNotADraft refuses to finalize an invoice that is not a draft.
 func errNotADraft(status domain.InvoiceStatus) error {
 	return errs.InvalidState(fmt.Sprintf("can only finalize draft invoices, current status: %s", status))
 }
 
-// writeTaxTx writes an invoice's tax on tx: each line's tax, and the invoice's
-// tax columns and totals. The caller holds the row lock.
+// writeTaxTx writes the tax of each line, and the invoice's tax and totals.
+// The caller holds the row lock.
 func writeTaxTx(ctx context.Context, tx *sql.Tx, invoiceID string, t domain.InvoiceTax) error {
 	for _, li := range t.Lines {
 		if _, err := tx.ExecContext(ctx, `
@@ -200,16 +191,16 @@ func writeTaxTx(ctx context.Context, tx *sql.Tx, invoiceID string, t domain.Invo
 	return nil
 }
 
-// errTopupFinalize is the error Finalize gives for an unpaid top-up.
-// Only its payment issues it (payInvoice), in the transaction that
-// numbers it and grants its credit. invoices_invoice_number_check refuses an
-// unnumbered finalized top-up too; this error names the reason.
+// errTopupFinalize refuses to finalize an unpaid top-up. Only its payment
+// issues it, and gives it its number and the customer their credit
+// (payInvoice). The database refuses a finalized top-up without a number too,
+// but without saying why.
 func errTopupFinalize() error {
 	return errs.InvalidState("A top-up is issued when it is paid: collect it, send it, or record a payment.")
 }
 
-// matchArg is a line's dimension_match as a column value: NULL for a line
-// that names no labels.
+// matchArg returns a line's dimension_match for the database: NULL when it
+// names no labels.
 func matchArg(m map[string]string) any {
 	if len(m) == 0 {
 		return nil
@@ -221,9 +212,8 @@ func matchArg(m map[string]string) any {
 	return raw
 }
 
-// nominalRateArg returns the driver value for the nullable
-// nominal_unit_amount_decimal column: the decimal (via its Valuer) when set,
-// else nil → SQL NULL. See domain.InvoiceLineItem.NominalUnitAmountDecimal.
+// nominalRateArg returns the rate for the database, or NULL when there is none
+// (domain.InvoiceLineItem.NominalUnitAmountDecimal).
 func nominalRateArg(p *decimal.Decimal) any {
 	if p == nil {
 		return nil
@@ -231,17 +221,12 @@ func nominalRateArg(p *decimal.Decimal) any {
 	return *p
 }
 
-// CreateWithLineItems numbers an invoice and inserts it with its lines, on
-// one transaction it opens and commits. number runs first and returns the
-// invoice number; nil keeps the number inv carries. afterInsert runs last,
-// before the commit, and writes what must commit with the invoice, such as its
-// audit row (ADR-090); nil writes nothing more. A failure anywhere rolls the
-// number back with the invoice, so the tenant's numbers keep no gap.
+// CreateWithLineItems implements Store. number may be nil, which keeps inv's
+// number, and so may afterInsert.
 //
-// number locks the tenant's number row until the commit, and every writer
-// that numbers an invoice or a credit note for the tenant waits for that
-// row. So the caller does its reads and checks before this call, and the
-// transaction runs only the writes.
+// number locks the tenant's number row until the commit, and every other
+// invoice and credit note of the tenant waits for it. So do all reads and
+// checks before this call.
 func (s *PostgresStore) CreateWithLineItems(
 	ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem,
 	number func(tx *sql.Tx) (string, error),
@@ -274,11 +259,8 @@ func (s *PostgresStore) CreateWithLineItems(
 	return out, nil
 }
 
-// LinkTaxCalculationTx links the tax_calculations row recordID to invoiceID
-// on tx: the row is written when the tax is worked out, before the invoice
-// exists, and its invoice_id references the invoice. It fails unless exactly
-// that one unlinked row changed, so a top-up never stands without the
-// calculation its tax came from.
+// LinkTaxCalculationTx implements Store. A top-up must never be stored without
+// the calculation that its tax came from.
 func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, invoiceID, recordID string) error {
 	res, err := tx.ExecContext(ctx, `UPDATE tax_calculations SET invoice_id = $1 WHERE id = $2 AND invoice_id IS NULL`, invoiceID, recordID)
 	if err != nil {
@@ -290,45 +272,37 @@ func (s *PostgresStore) LinkTaxCalculationTx(ctx context.Context, tx *sql.Tx, in
 	return nil
 }
 
-// CreateWithLineItemsTx inserts an invoice and its lines on the caller's
-// transaction. Every new invoice goes through it: the operator's
-// (CreateWithLineItems), and the engine's at a period close or a cancel, whose
-// other writes then commit or roll back with the invoice. For an invoice
-// inserted finalized it also queues invoice.finalized (bornFinalizedTx).
+// CreateWithLineItemsTx inserts an invoice and its lines in the caller's
+// transaction. Every new invoice goes through it, so a rule about new invoices
+// belongs here. For an invoice that is inserted finalized it also queues
+// invoice.finalized.
 func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem) (domain.Invoice, error) {
 	id := postgres.NewID("hc_inv")
-	// Canonical UPPERCASE ISO-4217 — normalize the header and every line so
-	// origin (manual vs cycle) can't change the casing and the stored value
-	// matches the tenant default ("USD") the analytics revenue
-	// queries filter on case-sensitively.
+	// Store currencies in capitals, because reports compare them as they are.
 	inv.Currency = strings.ToUpper(inv.Currency)
 	for i := range items {
 		items[i].Currency = strings.ToUpper(items[i].Currency)
 	}
-	// Honor caller-provided CreatedAt: an engine invoice passes its
-	// period's instant, so created_at matches its issued_at. Zero means
-	// clock.Now(ctx).
+	// The engine gives the period's time, so that created_at is the same as
+	// issued_at. Zero means ctx's time.
 	now := inv.CreatedAt
 	if now.IsZero() {
 		now = clock.Now(ctx)
 	}
 
-	// A finalized invoice has a public token: its hosted page, which every
-	// customer-facing email links to. The store mints it in every write that
-	// makes an invoice finalized: here, for an invoice inserted finalized,
-	// and in finalizedTx, for a draft that is finalized. A generation
-	// failure here is non-fatal: the row still inserts, and an operator can
-	// repair it with the rotate endpoint.
-	// An unpaid top-up gets its token at create too: its hosted page is how
-	// the customer pays it.
+	// A finalized invoice needs a token for its hosted page, which the
+	// customer's emails link to. An unpaid top-up needs one too, because the
+	// customer pays it there. A draft gets its token when it is finalized
+	// (finalizedTx).
 	publicToken := inv.PublicToken
 	if publicToken == "" && (inv.Status == domain.InvoiceFinalized || inv.UnpaidTopup()) {
 		publicToken = GeneratePublicToken()
 	}
-	// Store the token as an encrypted blob (reversible, for re-send URLs) + a
-	// SHA-256 blind index (for lookup). Never store the raw token.
+	// Store the token encrypted, and its hash for finding the invoice. If it
+	// cannot be encrypted, the invoice is still inserted, but its link cannot
+	// be shown until the operator makes a new one (encodeToken).
 	encToken, tokenHash := s.encodeToken(publicToken)
-	// metadata is written as '{}'; nothing reads the column.
+	// Nothing reads metadata.
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO invoices (id, tenant_id, customer_id, subscription_id, invoice_number,
 			status, payment_status, currency, subtotal_cents, discount_cents, tax_amount_cents,
@@ -367,18 +341,17 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 		}
 		return domain.Invoice{}, err
 	}
-	// Born issued (cycle close, cancel final):
-	// copy the parties in this same transaction (ADR-109).
+	// An invoice that is inserted finalized is issued now, so copy the buyer
+	// and the seller (ADR-109).
 	if inv.Status != domain.InvoiceDraft {
 		if err := s.stampIssuedPartiesTx(ctx, tx, &inv, nil); err != nil {
 			return domain.Invoice{}, err
 		}
 	}
 
-	// Invoice-level commit rules (ADR-078): a commit line lives only on a
-	// top-up, alone on it, and a top-up has exactly that line, so its payment
-	// grants exactly one block. Enforced here for every create
-	// (buildLineItem validates only line-local rules).
+	// A line that buys credit must be alone, on a top-up, and a top-up must
+	// have one. Its payment then grants credit exactly once (ADR-078).
+	// buildLineItem checks the line itself.
 	commitLines := 0
 	for i := range items {
 		if items[i].IsCommitLine() {
@@ -395,7 +368,6 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 		return domain.Invoice{}, errs.Invalid("line_items", "a top-up has exactly one line, its commit line")
 	}
 
-	// Create all line items within the same transaction
 	for i := range items {
 		items[i].InvoiceID = inv.ID
 		itemID := postgres.NewID("hc_ili")
@@ -430,21 +402,19 @@ func (s *PostgresStore) CreateWithLineItemsTx(ctx context.Context, tx *sql.Tx, t
 	return inv, nil
 }
 
-// collectionQueuedAtFinalize is the auto_charge_pending value of an invoice
-// inserted finalized with its payment pending (CreateWithLineItemsTx).
-// PostgresStore.Finalize's UPDATE sets the flag by the same rule, and keeps
-// one already set. Setting the flag in the write that finalizes the invoice,
-// not after the commit, is what makes collection crash-safe: an invoice
-// can't be finalized and unpaid without the auto-charge sweep seeing it.
+// collectionQueuedAtFinalize says whether an invoice that is inserted
+// finalized is queued for the automatic charge. It is queued in the same
+// write, so that a crash cannot leave a finalized, unpaid invoice that nothing
+// collects. Finalize has the same rule in its UPDATE.
 //
-// The amount is deliberately not part of the rule. A usage invoice for $0 is
-// queued too, and the collector settles it as paid (CollectFromCredit).
+// An invoice for $0 is queued too, and is then marked paid
+// (CollectFromCredit).
 func collectionQueuedAtFinalize(status domain.InvoiceStatus, paymentStatus domain.InvoicePaymentStatus) bool {
 	return status == domain.InvoiceFinalized && paymentStatus == domain.PaymentPending
 }
 
-// invoiceNumberArg is the invoice_number an INSERT writes: NULL for an unpaid
-// top-up, which takes its number when it is paid (payInvoice).
+// invoiceNumberArg returns the invoice number for the database: NULL for an
+// unpaid top-up, which gets one when it is paid.
 func invoiceNumberArg(inv domain.Invoice) any {
 	if inv.UnpaidTopup() {
 		return nil
@@ -453,28 +423,20 @@ func invoiceNumberArg(inv domain.Invoice) any {
 }
 
 // stampIssuedPartiesTx copies what the invoice prints about its buyer and
-// its seller onto the row, on the transaction that takes it out of draft
-// (ADR-109). Every write that issues an invoice calls it on its transaction,
-// so the copy and the status change commit together or not at all.
+// seller onto the invoice, and the tenant's footer (ADR-109). A later change
+// of those then does not change the invoice. Every write that issues an
+// invoice must call it in its transaction. It fails when the customer is not
+// found.
 //
-// taxed is the billing profile the invoice's tax was worked out from at this
-// finalize. The invoice prints its address and tax ID, so an edit to the
-// profile during the finalize cannot put one address on an invoice taxed for
-// another. nil for an invoice whose tax was worked out earlier or that has
-// none: it prints its own tax_id when set, and the profile as it is now.
+// taxed is the billing profile from which the tax was worked out at this
+// finalize. The invoice prints that address and tax ID, even if the profile
+// has been edited since. It is nil when the tax was worked out earlier, or
+// there is none. Then the invoice prints its own tax_id, if it has one, and
+// the profile as it is now.
 //
-// The buyer's display name, email, legal name and tax ID are encrypted in the
-// copy, as they are on the customer and billing-profile rows; the scan
-// decrypts them (openBillTo).
+// The buyer's names, email and tax ID are encrypted in the copy (openBillTo).
 //
-// The same UPDATE copies the tenant's invoice footer into invoices.footer.
-// The footer carries payment details and legal text, so an issued invoice
-// keeps the one it was issued with, and the PDF and the hosted page print
-// that copy.
-//
-// The UPDATE returns the row, so inv (and every caller that renders from the
-// returned value instead of re-reading) carries the copy. A customer the
-// transaction cannot see fails the issue instead of writing an empty copy.
+// inv gets the copy too.
 func (s *PostgresStore) stampIssuedPartiesTx(ctx context.Context, tx *sql.Tx, inv *domain.Invoice, taxed *domain.CustomerBillingProfile) error {
 	var billTo domain.DocumentBillTo
 	var supplier domain.DocumentSupplier

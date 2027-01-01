@@ -11,34 +11,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// errInvoicePDF marks a failure to render the invoice PDF, which the
-// operator's "Email invoice" answers with a plain 500 (the render error's
-// text never reaches the operator).
+// errInvoicePDF means that the invoice's PDF could not be made. The operator
+// gets a plain 500, without the error's text.
 var errInvoicePDF = errors.New("render invoice PDF")
 
-// TriggerAutoCollectNoCard labels the invoice email the auto-charge collector
-// sends, recorded on that send's audit row. It sends one when no card pays
-// the invoice: a usage invoice, which credit pays, or a customer with no card.
-// The operator's "Email invoice" row carries no trigger. Rows written before
-// migration 00274 say auto_collect_no_stripe, from when the email went only to
-// accounts without Stripe.
+// TriggerAutoCollectNoCard is the trigger on the audit row of an invoice email
+// that Hardcount sent by itself, because no card pays the invoice. An email
+// the operator sent has no trigger. Rows from before migration 00274 say
+// auto_collect_no_stripe.
 const TriggerAutoCollectNoCard = "auto_collect_no_card"
 
-// invoiceEmailRefusal is why the invoice email cannot be sent for inv, or nil.
-// Both senders refuse the same way: the operator's "Email invoice" answers
-// with the error (a 409), and the collector's automatic send logs it and
-// tries again on its next visit.
+// invoiceEmailRefusal says why the invoice cannot be emailed, or returns nil.
+// The operator gets it as a 409. The automatic email logs it, and the next
+// billing run tries again.
 func (h *Handler) invoiceEmailRefusal(ctx context.Context, inv domain.Invoice) error {
-	// This email carries a "View & pay invoice" button. Sending it for an
-	// invoice whose payment is unresolved asks the customer to pay something we
-	// may already have taken from them.
+	// The email has a button to pay. While a payment's result is unknown the
+	// customer may have paid already, so do not ask again.
 	if b := domain.PaymentBlocksAction(inv, domain.ActionEmailInvoice); b.Blocked {
 		return errs.InvalidState(b.Message).WithCode(b.Code)
 	}
-	// The email says "Your invoice is ready" over the amount due and a pay
-	// button. A draft is not issued yet, and its tax is not worked out; a
-	// voided invoice is cancelled. Either way the customer would be asked for
-	// money they do not owe.
+	// The email asks for the amount due. Nobody owes a draft or a voided
+	// invoice.
 	switch {
 	case inv.UnpaidTopup():
 		if err := h.topupSendRefusal(ctx, inv); err != nil {
@@ -51,18 +44,18 @@ func (h *Handler) invoiceEmailRefusal(ctx context.Context, inv domain.Invoice) e
 		return errs.InvalidState("a voided invoice can't be emailed because it is cancelled and nothing is owed. To bill the customer, create a new invoice").
 			WithCode("invoice_not_sendable")
 	}
-	// Sends are queued, so a queued email on a server with no SMTP would fail
-	// later, out of sight. Refuse up front instead.
+	// Emails are queued, so without SMTP one would fail later where nobody
+	// sees it. Refuse now.
 	if !h.emailConfigured {
 		return errs.EmailNotConfigured()
 	}
 	return nil
 }
 
-// topupSendRefusal is why an unpaid top-up's email cannot be sent, or nil.
-// The email is only a link to its hosted page, where it is paid by card:
-// past the top-up's pay window, without the link, or without Stripe to take the
-// card, it would offer credit the customer cannot buy.
+// topupSendRefusal says why an unpaid top-up cannot be emailed, or returns
+// nil. The email is only a link to pay the top-up by card on its hosted page.
+// So it needs a top-up within its pay window, a working link and a Stripe key
+// that works.
 func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) error {
 	if err := h.svc.TopupPayRefusal(ctx, inv); err != nil {
 		return err
@@ -90,12 +83,10 @@ func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) erro
 	return nil
 }
 
-// emailInvoice is the invoice email's one body, shared by the operator's
-// "Email invoice" (sendEmail) and the collector's automatic send (Emailer):
-// the refusals, the CC list (ADR-082: nil ccOverride means the customer's
-// stored additional_emails), the PDF from the shared context builder, the
-// send, and the audit row. ctx carries the time its caller decided; trigger
-// is empty for the operator's send.
+// emailInvoice emails an invoice: it checks that it may, reads who gets a
+// copy, makes the PDF, queues the email and writes the audit row. ccOverride
+// is as in resolveSendCC. trigger is empty when an operator sends it. ctx has
+// the time that the email gets.
 func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.Invoice, items []domain.InvoiceLineItem, to string, ccOverride *[]string, trigger string) error {
 	if err := h.invoiceEmailRefusal(ctx, inv); err != nil {
 		return err
@@ -106,12 +97,8 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 		return err
 	}
 
-	// One shared context builder across emailed/downloaded/hosted PDFs —
-	// this path previously hand-rolled a THINNER context (no buyer
-	// address/tax id, no credit notes), so the emailed document diverged
-	// from the downloaded one.
-	// An unpaid top-up's email is a link to pay, with no PDF: it reads no
-	// credit notes, so a failed read of them cannot stop it.
+	// An unpaid top-up's email has no PDF. So do not read its credit notes,
+	// which could fail and stop the email.
 	notes := h.pdfCreditNotes
 	if inv.UnpaidTopup() {
 		notes = nil
@@ -122,7 +109,7 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 	}
 
 	if inv.UnpaidTopup() {
-		// "Buy prepaid credit": no bill and no document yet, only the link.
+		// Only the link to buy the credit. There is no document yet.
 		credit, ok := domain.TopupCreditOf(items)
 		if !ok {
 			return fmt.Errorf("top-up %s has no commit line", inv.ID)
@@ -135,19 +122,16 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 		if err != nil {
 			return fmt.Errorf("%w: %w", errInvoicePDF, err)
 		}
-		// AmountDueCents, not Total: the email template labels this figure
-		// "Amount due", and credits/partial payments make the two differ —
-		// telling a customer they owe the pre-credit total is wrong.
+		// The email calls this figure "Amount due". It is less than the total
+		// when credit paid a part.
 		if err := h.emailSender.SendInvoice(ctx, tenantID, to, cc, bt.Name, inv.InvoiceNumber, inv.AmountDueCents, inv.Currency, pdfBytes, inv.PublicToken, inv.Status == domain.InvoiceUncollectible, inv.PaidFromCreditOnly()); err != nil {
 			return err
 		}
 	}
 
-	// Explicit audit row so a send is recorded as "Emailed INV-NNN". (It used
-	// to also displace the catch-all middleware's generic "create" row; that
-	// middleware is deleted — ADR-090 — so this row is now the only record.)
-	// No recipient address in the append-only row (GDPR erasure) — the email
-	// outbox is the delivery record; the row links the invoice + customer.
+	// Leave the recipient's address out. An audit row can never be deleted,
+	// and the customer may ask for their data to be erased. The email outbox
+	// records who got it.
 	meta := map[string]any{
 		"invoice_number": inv.InvoiceNumber,
 		"customer_id":    inv.CustomerID,
@@ -156,30 +140,26 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 		meta["trigger"] = trigger
 	}
 	if inv.UnpaidTopup() {
-		// It has no number to name it: the audit log reads the row as
-		// sending a top-up's link.
+		// It has no number. This lets the audit log say that a top-up's link
+		// was sent.
 		meta["billing_reason"] = string(domain.BillingReasonTopup)
 	}
 	_ = h.auditLogger.Log(ctx, tenantID, domain.AuditActionSend, "invoice", inv.ID, inv.InvoiceNumber, meta)
 	return nil
 }
 
-// Emailer sends the invoice email on the auto-charge collector's behalf
-// (billing.InvoiceEmailer): when no card pays an owed invoice (a usage
-// invoice, which credit pays, or a customer with no card), the customer is
-// emailed the invoice itself, once. It is the operator's "Email invoice" with
-// no override: To is the customer's email address and CC their stored list.
-// It reads the handler's collaborators at send time, so it sends exactly what
-// the operator's action sends.
+// Emailer sends the invoice email for the automatic charge, when no card pays
+// the invoice (billing.InvoiceEmailer). It is the same email as the operator's
+// "Email invoice", to the customer's own address, with a copy to their stored
+// list.
 type Emailer struct{ h *Handler }
 
-// Emailer returns the handler's invoice email for the collector.
+// Emailer returns the handler's Emailer.
 func (h *Handler) Emailer() *Emailer { return &Emailer{h: h} }
 
-// EmailInvoice emails the invoice to its customer. NotifySkippedNoEmail: the
-// customer has no email address, nothing was sent. An error sent nothing: a
-// refusal (no SMTP on this server, a draft, a void, a payment in flight) or a
-// failed read, render or enqueue.
+// EmailInvoice queues the email. It returns NotifySkippedNoEmail when the
+// customer has no email address. On an error no email was queued: it was
+// refused (invoiceEmailRefusal), or a read, the PDF or the queueing failed.
 func (m *Emailer) EmailInvoice(ctx context.Context, tenantID, invoiceID string) (domain.NotifyOutcome, error) {
 	h := m.h
 	inv, items, err := h.svc.GetWithLineItems(ctx, tenantID, invoiceID)

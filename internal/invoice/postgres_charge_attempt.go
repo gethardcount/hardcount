@@ -16,41 +16,36 @@ import (
 
 // An invoice's charge attempts: their rows, and what Stripe said about each.
 
-// EndAttemptWithoutPayment ends a charge attempt whose PaymentIntent took no
-// payment and never will: no confirm got an answer from a bank, and it is
-// canceled at Stripe. payment.Reconciler calls it for an invoice left unknown
-// on that PaymentIntent.
+// EndAttemptWithoutPayment ends a charge whose PaymentIntent took no money and
+// never will: no bank answered, and it is canceled at Stripe.
+// payment.Reconciler calls it for an invoice whose payment is unknown on that
+// PaymentIntent.
 //
-// It sets payment_status to 'failed' in two cases, and Collect payment is
-// then the only charge an open invoice gets:
+// payment_status becomes 'failed', and the invoice leaves the automatic
+// charge's queue, when:
+//
 //   - a bank declined an earlier attempt (failure_notified_pi is set);
-//   - the invoice is finalized and out of the automatic charge's queue
-//     (auto_charge_pending false), as after Stripe refused a charge
+//   - or the invoice is finalized and already out of that queue
+//     (auto_charge_pending is false), as after Stripe refused a charge
 //     outright.
 //
-// Either way the invoice is left out of that queue. The dashboard's Home page
-// lists a failed open invoice; a pending one that nothing charges would sit
-// unseen.
+// Then only Collect payment charges it. The dashboard's Home page lists failed
+// invoices, but not a pending one that nothing will charge.
 //
-// It sets 'pending' in every other case:
-//   - a finalized invoice still queued, which the automatic charge takes;
-//   - an unpaid top-up, which the customer pays on its hosted page or an
-//     operator charges with Collect payment;
-//   - a voided invoice that no bank declined before. An operator may void
-//     an unknown invoice once its charge hold has ended, and the void
-//     cancels the PaymentIntent. This call then ends the attempt, so the
-//     Reconciler stops reading the invoice.
+// Otherwise it becomes 'pending', for:
 //
-// No payment-failed email: that is for a bank's answer. The charge hold and
-// last_payment_error are cleared, and the counter moves, so a charger that
-// stalled in its confirm cannot write its late failure over the next charge
-// (domain/charge_hold.go).
+//   - a finalized invoice in the queue, which the automatic charge takes;
+//   - an unpaid top-up, which the customer or the operator can pay;
+//   - a voided invoice, so that the Reconciler stops asking about it.
 //
-// It applies only while the invoice is still unknown on this PaymentIntent.
-// Without that check it would undo a payment or a decline recorded since; it
-// then changes nothing and returns false. The attempt's row is recorded as
-// failed with reason in the same transaction, so the timeline does not show
-// it open.
+// It sends no email, because no bank declined anything. It clears the charge
+// hold and moves the counter, so a charge that stalled cannot write its late
+// failure over the next one (domain/charge_hold.go). The attempt is recorded
+// as failed with reason in the same transaction.
+//
+// It writes only while the invoice is still unknown on this PaymentIntent.
+// Otherwise it would undo a payment or a decline recorded since. It then
+// returns false.
 func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, id, paymentIntentID, reason string) (domain.InvoicePaymentStatus, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -88,10 +83,8 @@ func (s *PostgresStore) EndAttemptWithoutPayment(ctx context.Context, tenantID, 
 	return status, true, nil
 }
 
-// closeAttemptTx records an attempt Hardcount ended without a bank's answer
-// (its PaymentIntent took no money) as failed, with reason. Only an open row
-// (pending or unknown) moves: a row a report already settled keeps its
-// outcome.
+// closeAttemptTx records an attempt that took no money as failed, with reason.
+// It changes only an attempt without a result (pending or unknown).
 func closeAttemptTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID, reason string) error {
 	_, err := tx.ExecContext(ctx, `
 		UPDATE invoice_charge_attempts SET outcome = 'failed', provider_reason = $3, updated_at = now()
@@ -100,23 +93,17 @@ func closeAttemptTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID,
 	return err
 }
 
-// RecordProviderSync stamps what the reconciler just observed at the provider:
-// the verbatim PaymentIntent status and the moment we looked (migration 0167).
+// RecordProviderSync saves the PaymentIntent status that the reconciler just
+// read at Stripe, and when.
 //
-// It is deliberately the NARROWEST possible write. It does not touch
-// payment_status, stripe_payment_intent_id, charge_attempt_seq or updated_at —
-// which matters more than it looks:
+// It changes nothing else, and two columns must stay as they are:
 //
-//   - charge_attempt_seq seeds the Stripe idempotency key (ADR-105). Bumping it
-//     from an OBSERVATION would rotate the key without an attempt having
-//     happened, so the next retry could open a second PaymentIntent beside a
-//     live one. That is the exact double charge ADR-107 exists to prevent.
-//   - updated_at feeds the attention banner's "since" and this sweep's own
-//     staleness gate. Touching it every 5 minutes would reset the operator's
-//     age signal forever and make a stuck invoice look permanently fresh.
-//
-// So the poll records only what it learned, and the row's money state and age
-// remain the settle path's to write.
+//   - charge_attempt_seq is part of the Stripe idempotency key (ADR-105).
+//     Moving it without a new attempt would let the next charge make a second
+//     PaymentIntent beside a live one, and the customer could pay twice
+//     (ADR-107).
+//   - updated_at says since when the invoice has been stuck. It is shown in
+//     the notice, and the reconciler goes by it.
 func (s *PostgresStore) RecordProviderSync(ctx context.Context, tenantID, id, providerStatus string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -134,17 +121,15 @@ func (s *PostgresStore) RecordProviderSync(ctx context.Context, tenantID, id, pr
 	return tx.Commit()
 }
 
-// ListUnknownPayments returns invoices whose charge has no result yet and
-// whose last update is older than olderThan, for the reconciler to read at
-// Stripe. The wait lets the webhook settle most of them first. TxBypass
-// crosses tenants; the livemode filter keeps test-mode rows out of a live run
-// (see #13).
+// ListUnknownPayments returns the invoices whose charge has no result yet and
+// that were last updated before olderThan, for the reconciler. Newer ones are
+// left out, because the webhook records the result of most. It reads across
+// tenants, in ctx's mode.
 //
-// It also lists an invoice paid out of band whose charge attempt is still
-// open: an operator recorded a payment on it while its charge was unclear,
-// and the paid write cleared its PaymentIntent. The row comes back with the
-// attempt's PaymentIntent, so the sweep reads that charge until Stripe
-// answers (Reconciler.reconcileAfterOfflinePayment).
+// It also returns an invoice that an operator recorded as paid while its
+// charge had no result. Recording the payment cleared the invoice's
+// PaymentIntent, so it is returned with the attempt's. The reconciler then
+// asks until Stripe answers (Reconciler.reconcileAfterOfflinePayment).
 func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -211,8 +196,8 @@ func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.
 	return invoices, rows.Err()
 }
 
-// openAttemptInvCols is invCols read from invoices i, with the PaymentIntent of
-// its charge attempt a in place of the invoice's own.
+// openAttemptInvCols is invCols of invoices i, with the PaymentIntent of the
+// charge attempt a in place of the invoice's.
 var openAttemptInvCols = func() string {
 	cols := qualifiedInvCols("i")
 	own := "COALESCE(i.stripe_payment_intent_id,'')"
@@ -222,14 +207,14 @@ var openAttemptInvCols = func() string {
 	return strings.Replace(cols, own, "a.stripe_payment_intent_id", 1)
 }()
 
-// EndAttemptAfterOfflinePayment marks as failed the open attempt on
-// paymentIntentID of an invoice paid out of band, when Stripe's final answer
-// is that it took no money: with reason, and the bank's decline code if any.
-// The invoice is left as it is. It reports whether an open attempt was closed.
+// EndAttemptAfterOfflinePayment records an attempt as failed when Stripe says
+// that it took no money and the invoice has been paid offline. declineCode is
+// the bank's, if any. The invoice does not change. It returns whether there
+// was such an attempt without a result.
 //
-// It locks only the attempt row, not the invoice: it waits on nothing after
-// that lock, so a settle holding the invoice and waiting for this row cannot
-// deadlock with it.
+// It locks the attempt and not the invoice. After that it waits for nothing,
+// so it cannot block a payment that holds the invoice and waits for the
+// attempt.
 func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenantID, invoiceID, paymentIntentID, reason, declineCode string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -256,39 +241,24 @@ func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenan
 	return n > 0, nil
 }
 
-// upsertChargeAttemptTx resolves an attempt's outcome INSIDE the caller's
-// settle transaction (ADR-103). Atomic with the invoice's own state flip:
-// the attempt fact and the invoice's truth about that same payment can
-// never disagree, which is what lets the timeline render payments from
-// ONE owner and drop the Stripe-webhook fallback tier.
+// upsertChargeAttemptTx records Stripe's answer about an attempt, in the
+// transaction that changes the invoice, so that the two always agree
+// (ADR-103). It is for a payment, a failure or an anomaly. It never replaces a
+// success, and replaces any other result.
 //
-// Insert-time identity (trigger_source, effective_at, the actor) is
-// preserved by the ON CONFLICT — the chokepoint knows those; a settle does
-// not. A settle for a PaymentIntent Hardcount never minted (hosted checkout)
-// INSERTS here, and that row is the only record of the attempt. It records
-// no actor: the report does not know who paid, and its ctx (a webhook, the
-// reconciler) would name the system, which did not.
+// On an attempt that exists, it keeps the trigger, the actor and the time.
+// When there is none, because the customer paid on the hosted page, it adds
+// one with the trigger 'external'. That one has no actor, because Stripe does
+// not say who paid, and the time at which the answer arrived
+// (clock.AtArrival).
 //
-// That inserted row is dated at the settle's time, read from ctx: when
-// Stripe's answer arrived (clock.AtArrival).
+// declineCode and paymentMethodID are empty when the answer does not have
+// them. What was recorded before is then kept, so a hard decline is not lost.
 //
-// declineCode and paymentMethodID are what the report knows about a decline
-// (#966); an empty value keeps what an earlier writer recorded, so a source
-// that did not say (a reconciler read, a success) never erases a hard
-// decline another source put on record.
-//
-// Two functions upsert an attempt row, with different conflict rules:
-//   - This one records Stripe's answer, succeeded or failed, from a settle
-//     (a webhook, the Reconciler, or the charge's own answer) or for a
-//     payment anomaly (RecordPaymentAnomaly). It never
-//     replaces a recorded success, and replaces any other outcome. On an
-//     existing row it leaves trigger, actor and date as they are.
-//   - recordChargeAttemptTx records Hardcount's own charge request, which
-//     may write 'pending' or 'unknown'. It never replaces a recorded
-//     success, and never replaces a recorded failure with 'pending' or
-//     'unknown'. On a row upsertChargeAttemptTx inserted (trigger
-//     'external') it writes its own trigger, actor and date, since its
-//     caller made the attempt.
+// recordChargeAttemptTx is the other writer. It records Hardcount's own
+// request to charge, before the result is known. It replaces neither a
+// success, nor a failure with 'pending' or 'unknown'. On an 'external' attempt
+// it sets its own trigger, actor and time, because Hardcount did make it.
 func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, stripePaymentMethodID string) error {
 	if paymentIntentID == "" {
 		return nil
@@ -320,32 +290,19 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 	return nil
 }
 
-// RecordChargeAttempt writes one charge attempt (ADR-102), upserting by
-// PaymentIntent id: the create-time writer inserts the row and the
-// settle paths (webhook, inline, reconciler) resolve its outcome in
-// place — one attempt, one row. Monotonicity: 'succeeded' is terminal
-// (a settle can never un-succeed an attempt); every other outcome may
-// advance, including failed → succeeded (3DS second try on one PI).
-// effective_at and trigger_source are kept on conflict, except over an
-// 'external' row left by a report that arrived first: the charge call made
-// the attempt, so its values win. effective_at is ctx's instant: the
-// charge's action. Empty-PI attempts (the PI create itself failed)
-// insert-only; there is no twin to dedup against.
+// RecordChargeAttempt records a charge that Hardcount made (ADR-102), with the
+// rules at upsertChargeAttemptTx. One PaymentIntent has one row. An attempt
+// without a PaymentIntent, because Stripe refused it outright, always gets a
+// new row. The attempt's time is ctx's.
 //
-// The actor (ADR-128 §4) is whoever's request led to the charge, resolved
-// from ctx as the audit log resolves it. That is the operator or API key
-// behind Charge now, and also behind POST /v1/invoices/{id}/finalize, whose
-// charge is an auto_charge made on their request. Only charges no request
-// started (cycle close, the auto-charge sweep) record the system,
-// so (auto_charge, user) and (auto_charge, api_key) are valid pairs. The
-// actor follows trigger_source: kept once written, and filled in on a row a
-// report inserted first, which has none.
+// The actor is whoever asked for the charge (ADR-128): the operator or API key
+// behind Collect payment, and also behind a finalize, whose charge is an
+// auto_charge. The actor is the system when nobody asked, as at a period's
+// end.
 //
-// It takes no lock on the invoice. With a PaymentIntent it is called only
-// after the charge's stamp applied, as a charge confirms only a PaymentIntent
-// it stamped (ADR-137), so it updates the row the stamp wrote. With none it
-// inserts a row the PaymentIntent's unique index (invoice_charge_attempts_pi)
-// leaves out, so no settle can wait for it.
+// It does not lock the invoice, and no payment waits for it. With a
+// PaymentIntent it is called only after StampPendingConfirm has written the
+// row. Without one it adds a row that nothing else looks for.
 func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -358,39 +315,33 @@ func (s *PostgresStore) RecordChargeAttempt(ctx context.Context, tenantID string
 	return tx.Commit()
 }
 
-// StampPendingConfirm is the charge's write between creating its PaymentIntent
-// and confirming it (ADR-137). In one transaction it puts the PaymentIntent on
-// the invoice, sets payment_status 'unknown' and records the attempt. The
-// charge confirms only if it applied. So however the confirm ends (a crash, a
-// timeout, a 500), the invoice names the payment that may be taking money: the
-// reconciler reads that PaymentIntent, and no claim takes the invoice
-// meanwhile.
+// StampPendingConfirm is what a charge writes between creating its
+// PaymentIntent and confirming it (ADR-137). In one transaction it puts the
+// PaymentIntent on the invoice, sets payment_status to 'unknown' and records
+// the attempt. The charge confirms only when this returns true. However the
+// confirm ends, the invoice then names the payment that may be taking money.
+// The reconciler asks Stripe about it, and no other charge starts meanwhile.
 //
-// It applies only when all of these hold (domain/charge_hold.go):
-//   - The hold is the one the caller wrote. Without it, a charge whose hold
-//     another claim has taken would confirm beside the new owner.
-//   - The hold has not ended, read with clock_timestamp() so that a charge
-//     paused after BEGIN does not pass on an ended hold. Without it, a
-//     charge that stalled past its hold would confirm after it became free.
-//   - charge_attempt_seq is the one the idempotency key was built from.
-//     Without it, the charge would confirm on a read that a later write has
-//     changed: a failure report about an earlier PaymentIntent moves the
-//     counter and leaves the hold.
+// It writes only when all of these are true, so that a charge never confirms
+// in place of another (domain/charge_hold.go):
 //
-// All three prevent the harm the stamp exists for: confirming a payment that
-// is not this charge's own. The invoice's status, payment status and amount
-// due need no check (ADR-137):
-//   - A write that changes the status or payment status of an invoice a card
-//     can pay clears the hold or moves the counter in the same transaction.
-//   - Nothing changes the amount due of an invoice a card is charging but the
-//     write that pays it. Lines are written with the invoice, and
-//     finalize-time tax only on an operator's draft: Service.Finalize goes by the billing reason, which
-//     only the insert writes. Credit is drawn only on a usage invoice, and no
-//     card charge is started for one (PaidFromCreditOnly, in the engine's
-//     collect and in Collect payment). A later writer of the amount due must
-//     keep both.
+//   - The hold is the caller's. Otherwise another charge has taken the
+//     invoice.
+//   - The hold has not ended, by clock_timestamp(). now() is the time at which
+//     the transaction began, and would let through a charge that stalled after
+//     that.
+//   - charge_attempt_seq is the one in the idempotency key. Otherwise the
+//     invoice changed after the charge read it: a late failure report moves
+//     the counter and leaves the hold.
 //
-// It returns the invoice as stamped; false when nothing was written.
+// The status, the payment status and the amount due are not checked:
+//
+//   - Whatever changes a status also clears the hold or moves the counter.
+//   - While a card is charged, only the payment itself changes the amount due.
+//     Lines never change, tax is added only to a draft, and credit pays only
+//     usage invoices, which no card is charged for.
+//
+// Anything new that changes the amount due must keep to this.
 func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string, a domain.InvoiceChargeAttempt, hold domain.ChargeHold, attemptSeq int64) (domain.Invoice, bool, error) {
 	if !hold.Held() || a.StripePaymentIntentID == "" {
 		return domain.Invoice{}, false, nil
@@ -401,16 +352,15 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	}
 	defer postgres.Rollback(tx)
 
-	// Lock the row before the UPDATE reads the clock. A hosted page's claim
-	// (ClaimOpenAudited) holds a share lock while it reads whether the hold has
-	// ended. Waiting here first means that claim has committed before
-	// clock_timestamp() is read: if it saw the hold ended, the stamp sees it
-	// ended too and refuses. The UPDATE alone would not do: it reads the
-	// clock before it waits for the share lock, and a share lock changes
-	// nothing on the row, so PostgreSQL does not check the WHERE again. The
-	// lock is held to the commit, so the attempt row below is written after
-	// the invoice row, the order a settle keeps: the other order deadlocks
-	// against it (#989).
+	// Lock the row before the UPDATE reads the clock. The hosted page's claim
+	// (ClaimOpenAudited) holds a share lock while it checks whether the hold
+	// has ended. After waiting for it here, the UPDATE reads a later time, so
+	// if the page found the hold ended, the UPDATE does too. The UPDATE alone
+	// would read the clock first and then wait, and Postgres would not check
+	// again.
+	//
+	// The lock also puts the invoice before the attempt, the order that a
+	// payment uses. The other order could deadlock.
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM invoices WHERE id = $1 FOR NO KEY UPDATE`, a.InvoiceID); err != nil {
 		return domain.Invoice{}, false, fmt.Errorf("stamp pending confirm: lock the invoice: %w", err)
 	}
@@ -439,8 +389,7 @@ func (s *PostgresStore) StampPendingConfirm(ctx context.Context, tenantID string
 	return inv, true, nil
 }
 
-// recordChargeAttemptTx inserts or upserts the attempt row (RecordChargeAttempt's
-// rules) inside tx.
+// recordChargeAttemptTx writes the attempt of RecordChargeAttempt in tx.
 func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a domain.InvoiceChargeAttempt) error {
 	actorType, actorID := audit.ResolveActor(ctx)
 	effectiveAt := clock.Now(ctx).UTC()
@@ -479,7 +428,7 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 					THEN EXCLUDED.provider_reason ELSE invoice_charge_attempts.provider_reason END,
 				amount_cents = CASE WHEN EXCLUDED.amount_cents > 0
 					THEN EXCLUDED.amount_cents ELSE invoice_charge_attempts.amount_cents END,
-				-- Kept when this write does not know them (#966): see
+				-- Kept when this write does not know them: see
 				-- upsertChargeAttemptTx.
 				decline_code = CASE WHEN EXCLUDED.decline_code <> ''
 					THEN EXCLUDED.decline_code ELSE invoice_charge_attempts.decline_code END,
@@ -515,23 +464,21 @@ func recordChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID string, a d
 	return nil
 }
 
-// RetryBlockingDecline returns the Stripe decline code that makes Retry the
-// wrong offer for this card on this invoice, or "". Two codes do:
-//   - a hard decline (domain.IsHardDecline, #966) on any attempt with the
-//     card: the bank refused it for good, so it decides whatever came after;
-//   - otherwise authentication_required (domain.IsAuthenticationRequired) on
-//     the newest attempt with the card that names a decline code: the bank
-//     wants the customer to confirm the payment, which an off-session retry
-//     cannot do. A later ordinary decline (a Collect payment the bank
-//     answered differently) is the newer answer and ends it.
+// RetryBlockingDecline returns Stripe's decline code when charging this card
+// for this invoice again would not help, or "". That is so for two kinds of
+// decline:
 //
-// Collect asks it about the card it is about to charge, and refuses only a
-// hard decline (Service.CardRefusedForGood); the attention notice asks it
-// about the default card. The question is per invoice and per card, as
-// Stripe Billing's is: another invoice, or another card, is charged as usual.
+//   - a hard decline (domain.IsHardDecline), on any attempt with the card. The
+//     bank refused it for good, whatever came later;
+//   - authentication_required (domain.IsAuthenticationRequired), on the newest
+//     attempt with a decline code. The customer must confirm the payment,
+//     which they cannot do when Hardcount charges. A later ordinary decline
+//     replaces it.
 //
-// Hard declines sort first, then the newest row; LIMIT 1 takes the deciding
-// row, not because the set is singular.
+// It is about one card on one invoice. Another card, or another invoice, can
+// still be charged.
+//
+// The query puts hard declines first and then the newest, and takes one.
 func (s *PostgresStore) RetryBlockingDecline(ctx context.Context, tenantID, invoiceID, stripePaymentMethodID string) (string, error) {
 	if stripePaymentMethodID == "" {
 		return "", nil
@@ -564,12 +511,8 @@ func (s *PostgresStore) RetryBlockingDecline(ctx context.Context, tenantID, invo
 }
 
 // RetryBlockingDeclinesOnDefaultCards is RetryBlockingDecline for a page of
-// invoices, each asked about its customer's current default card: invoice id
-// → Stripe's decline code, for the invoices where that card's latest answer
-// needs the customer to act (domain.NeedsCustomerAction). The attention
-// notice reads it, so it says "needs a different card" or "the customer must
-// confirm" exactly while that holds. Other invoices are absent. One read for
-// the page.
+// invoices, each with its customer's current default card. Invoices without
+// such a decline are absent.
 func (s *PostgresStore) RetryBlockingDeclinesOnDefaultCards(ctx context.Context, tenantID string, invoiceIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {
@@ -612,8 +555,7 @@ func (s *PostgresStore) RetryBlockingDeclinesOnDefaultCards(ctx context.Context,
 	return out, tx.Commit()
 }
 
-// ListChargeAttemptsByInvoice returns the invoice's charge attempts,
-// oldest first — the timeline's billing-axis payment facts (ADR-102).
+// ListChargeAttemptsByInvoice implements Store.
 func (s *PostgresStore) ListChargeAttemptsByInvoice(ctx context.Context, tenantID, invoiceID string) ([]domain.InvoiceChargeAttempt, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
