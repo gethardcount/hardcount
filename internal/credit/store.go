@@ -121,6 +121,6 @@ type InvoiceCredits struct {
 	Currency string
 	// UsedCents is what the invoice's usage rows drew, as a positive amount.
 	UsedCents int64
-	// ReturnedCents is what credit notes on the invoice handed back.
+	// ReturnedCents is what credit notes on the invoice gave back.
 	ReturnedCents int64
 }

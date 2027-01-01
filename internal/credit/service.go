@@ -54,11 +54,13 @@ func NewService(store Store) *Service {
 }
 
 // SetAuditLogger sets what writes the audit row of a grant or an adjustment.
-// Without one, none is written.
+// With none, as in unit tests, no row is written; wired.Must stops the server
+// from starting that way.
 func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
-// SetCustomerReader wires the customer read that Grant and Adjust run before
-// writing. When unwired (narrow unit tests) the read is skipped.
+// SetCustomerReader sets the read behind requireCustomer. With none, as in
+// unit tests, the customer is not checked; wired.Must stops the server from
+// starting that way.
 func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
 // grantCapMessage refuses more credit than domain.MaxCreditGrantCents at once.
@@ -136,10 +138,9 @@ func (s *Service) Grant(ctx context.Context, tenantID string, input GrantInput) 
 	if err := domain.MaxLen("description", desc, 500); err != nil {
 		return domain.CreditLedgerEntry{}, err
 	}
-	// A grant that has already expired is refused: it would raise the
-	// balance until the next expiry sweep took it back, and the caller most
-	// likely picked the wrong date. The compare is against the request's
-	// instant.
+	// Refuse a grant that has already expired. It would raise the balance
+	// until the next expiry sweep wrote it off, and the caller most likely
+	// picked the wrong date.
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(clock.Now(ctx)) {
 		return domain.CreditLedgerEntry{}, errs.Invalid("expires_at",
 			"must be in the future — a grant that expires at or before now is dead on arrival")
@@ -232,11 +233,11 @@ func (s *Service) RevokeForTopupNoteTx(ctx context.Context, tx *sql.Tx, tenantID
 	return s.store.RevokeForTopupNoteTx(ctx, tx, tenantID, revocation)
 }
 
-// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant the top-up
-// invoiceID funded and the customer's spendable balance in its currency,
-// both at `at`, under the customer's credit lock. The figures stay as read
-// until the tx commits, because every ledger writer takes that lock first.
-// found=false when the invoice funded no grant.
+// LockTopupGrantAndBalanceTx reads, on the caller's tx, the grant that the
+// top-up invoiceID paid for and the customer's spendable balance in its
+// currency, both at `at`. It takes the customer's credit lock, as every ledger
+// writer does first, so the figures stay as read until tx ends. found is false
+// when the invoice paid for no grant.
 func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (g domain.TopupGrant, spendableCents int64, found bool, err error) {
 	st, found, err := s.store.LockCommitGrantTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
@@ -249,9 +250,8 @@ func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, te
 	return topupGrant(st), spendable[st.Currency], true, nil
 }
 
-// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx read on tx with no
-// lock, for display and the refund's preview
-// (PostgresStore.ReadTopupGrantAndBalanceTx).
+// TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx without the lock, to
+// show the figures and to preview a refund. They can change at once.
 func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (domain.TopupGrant, int64, bool, error) {
 	st, spendable, found, err := s.store.ReadTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
@@ -299,10 +299,9 @@ func (s *Service) ApplyToInvoiceAt(ctx context.Context, tenantID, customerID, in
 // returns an error with the code credit_reversal_source_taken; the caller must
 // fail too.
 func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber string) (domain.CreditReturn, error) {
-	// Take the customer's credit lock before the sum below, which decides the
-	// amount returned: a ledger writer reads what it uses after the lock
-	// (LockCustomerCreditTx). The void locked the invoice row first. So every
-	// void of a customer's invoice takes the lock, credit or none.
+	// Take the customer's credit lock before the sum below, which decides how
+	// much to give back. Every void of a customer's invoice takes it, also
+	// when the invoice used no credit.
 	if err := s.store.LockCustomerCreditTx(ctx, tx, tenantID, customerID); err != nil {
 		return domain.CreditReturn{}, err
 	}
@@ -311,11 +310,10 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return domain.CreditReturn{}, fmt.Errorf("reverse credits for invoice %s: %w", invoiceID, err)
 	}
 
-	// The reversal hands the credit back in the currency it was drawn in
-	// (ADR-129). The drain draws only in the invoice's currency, so every
-	// usage row of one invoice shares it, and so do the credit notes that
-	// returned part of it; two currencies mean the ledger is corrupt, and
-	// handing back either would be a guess.
+	// Give the credit back in the currency it was used in (ADR-129). An
+	// invoice uses credit only in its own currency, so its rows are all in
+	// one. Two mean the ledger is wrong, and giving back either would be a
+	// guess.
 	var used *InvoiceCredits
 	for i := range sums {
 		if sums[i].UsedCents == 0 && sums[i].ReturnedCents == 0 {

@@ -124,13 +124,13 @@ func (s *PostgresStore) AppendEntryTx(ctx context.Context, tx *sql.Tx, tenantID 
 //     rows it writes;
 //   - every ledger figure it uses is read after the lock;
 //   - its other inputs are the caller's, or frozen by a lock of their own,
-//     such as the invoice row a drain locks first;
+//     such as the invoice row, which a draw locks first;
 //   - a row's columns that no write changes, such as its id, customer and
 //     currency, may be read before the lock, to find the customer.
 //
 // Otherwise two writers could read the same balance or block and both write
-// from it: two deductions could both pass the balance check, two drains
-// could draw the same credit. The reads after the lock see every earlier
+// from it: two deductions could both pass the balance check, or two
+// invoices could draw the same credit. The reads after the lock see every earlier
 // holder's commit because each transaction runs at READ COMMITTED
 // (postgres.DB.BeginTx). The lock is re-entrant: a second take in the same
 // tx is free. TestLedgerWriters_TakeTheCreditLock (internal/arch) lists the
@@ -424,10 +424,10 @@ func oneRowUpdated(res sql.Result) error {
 	return nil
 }
 
-// AdjustAtomicAudited also takes a deduction from the customer's blocks,
-// raising their consumed_cents. With only the entry, the blocks would have
-// more left to spend than the balance. Added credit is a block of its own,
-// which later draws can use.
+// AdjustAtomicAudited writes the adjustment entry, and takes a deduction from
+// the customer's blocks too, raising their consumed_cents. With only the
+// entry, the blocks would have more left to spend than the balance. Added
+// credit is a block of its own, which later draws can use.
 func (s *PostgresStore) AdjustAtomicAudited(
 	ctx context.Context, tenantID, customerID, currency, description string, amountCents int64,
 	emit func(tx *sql.Tx, out domain.CreditLedgerEntry) error,
@@ -468,8 +468,8 @@ func (s *PostgresStore) AdjustAtomicAudited(
 				float64(currentBalance)/100, currency, float64(-amountCents)/100, currency))
 	}
 
-	// One instant dates the adjustment and judges which blocks its drain
-	// may still spend: after the customer's latest entry (entryDateTx).
+	// Use one instant both to date the adjustment and to judge which blocks
+	// have expired: after the customer's latest entry (entryDateTx).
 	now, err := entryDateTx(ctx, tx, tenantID, customerID, clock.Now(ctx))
 	if err != nil {
 		return domain.CreditLedgerEntry{}, err
@@ -644,9 +644,9 @@ type drainedBlock struct {
 	TakeCents int64  `json:"take_cents"`
 }
 
-// drainMetadataJSON renders the drained-block attribution as the ledger
-// entry's metadata document. An entry that drained nothing, a positive
-// adjustment, gets '{}' (metadata column is NOT NULL).
+// drainMetadataJSON is the metadata of an entry that took credit from
+// drainedFrom. Added credit took none, so it gets '{}' (the column is NOT
+// NULL).
 func drainMetadataJSON(drainedFrom []drainedBlock) ([]byte, error) {
 	if len(drainedFrom) == 0 {
 		return []byte("{}"), nil
@@ -754,12 +754,11 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	if appliedAt.IsZero() {
 		appliedAt = clock.Now(ctx)
 	}
-	// liveAt is the instant a grant must not have expired before, to pay this
-	// invoice (ADR-071 §2). For the invoice of a period close or a cancel it
-	// is issued_at, when the usage ended, however late the credit is drawn: a
-	// failed close can run again days later. The expiry sweep keeps such a
-	// grant until then (domain.CreditDrawOwedSQL). For any other invoice it is
-	// appliedAt.
+	// A grant that expired before liveAt does not pay this invoice (ADR-071
+	// §2). For the invoice of a period close or a cancel, liveAt is issued_at,
+	// when the usage ended, however late the credit is drawn: a failed close
+	// can run again days later. The expiry sweep keeps such a grant until then
+	// (domain.CreditDrawOwedSQL). For any other invoice it is appliedAt.
 	liveAt := appliedAt
 	if issuedAt.Valid && domain.DrawsCreditAsOfIssue(domain.InvoiceBillingReason(billingReason.String)) {
 		liveAt = issuedAt.Time
@@ -874,16 +873,16 @@ func (s *PostgresStore) LockCommitGrantTx(ctx context.Context, tx *sql.Tx, tenan
 	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, g.CustomerID); err != nil {
 		return commitGrantState{}, false, err
 	}
-	// Read the figures again after the lock: a drain may have changed
-	// consumed_cents since the lookup.
+	// Read the figures again after the lock: an invoice may have drawn on the
+	// grant since the lookup.
 	if err := readCommitGrantStateTx(ctx, tx, tenantID, at, &g); err != nil {
 		return commitGrantState{}, false, err
 	}
 	return g, true, nil
 }
 
-// findCommitGrantTx locates the commit grant invoiceID funded, with no lock.
-// At most one row: idx_credit_ledger_commit_fund_dedup.
+// findCommitGrantTx finds the grant that the top-up invoiceID paid for, with
+// no lock. At most one row: idx_credit_ledger_commit_fund_dedup.
 func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string) (commitGrantState, bool, error) {
 	var g commitGrantState
 	err := tx.QueryRowContext(ctx, `
@@ -900,8 +899,8 @@ func findCommitGrantTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID stri
 	return g, true, nil
 }
 
-// commitGrantStateSQL reads a grant's figures, its liveness at $3 and the
-// number of the oldest invoice still to draw on it.
+// commitGrantStateSQL reads a grant's figures, whether it can still be used at
+// $3, and the number of the oldest invoice that may still draw on it.
 var commitGrantStateSQL = `
 		SELECT g.amount_cents, g.consumed_cents, g.revoked_cents, (g.expires_at IS NULL OR g.expires_at >= $3),
 		       COALESCE(d.invoice_number, '')
@@ -1080,15 +1079,15 @@ const balanceWriteOffColumns = `COALESCE(SUM(CASE WHEN entry_type = 'expiry' THE
 			                   AND COALESCE(metadata->>'reason', '') <> 'credit_revoked'
 			              THEN ABS(amount_cents) ELSE 0 END), 0)`
 
-// restoredCentsSQL is what a return row (ADR-132) restored to the blocks the
-// invoice drew from: metadata restored_cents, 0 on every other row.
+// restoredCentsSQL is the credit a return row gave back to the blocks the
+// invoice drew from (ADR-132): its metadata's restored_cents, and 0 on every
+// other row.
 const restoredCentsSQL = `CASE WHEN entry_type = 'grant' THEN COALESCE((metadata->>'restored_cents')::bigint, 0) ELSE 0 END`
 
-// balanceGrantedUsedColumns are total_granted and total_used. A return row's
-// restored part is not new credit and the draw it undoes is not use, so it
-// comes off both (ADR-132): the totals then match ListGrantSummaries, and
-// total_granted = total_used + total_expired + total_revoked +
-// total_deducted + balance still holds.
+// balanceGrantedUsedColumns are total_granted and total_used. What a return
+// row gave back is not new credit, and what it undid is not use, so it comes
+// off both (ADR-132). The totals then match ListGrantSummaries, and still add
+// up as balanceWriteOffColumns says.
 const balanceGrantedUsedColumns = `COALESCE(SUM(CASE WHEN amount_cents > 0 THEN amount_cents - ` + restoredCentsSQL + ` ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN entry_type = 'usage' THEN ABS(amount_cents) ELSE 0 END), 0) - COALESCE(SUM(` + restoredCentsSQL + `), 0)`
 
@@ -1163,11 +1162,10 @@ func balanceEventDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, c
 //
 // When none did, it is usage.
 func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error) {
-	// rank is the reason's place in reasons, 0 when there is none.
-	// credit_revoked marks a credit note's revocation
-	// (revokeCommitSliceTx). A grant past its expires_at with credit left is
-	// an expiry the sweep has not written yet, which the figure already
-	// leaves out (spendableSQL).
+	// rank is the reason's place in reasons, 0 when there is none. An expired
+	// grant with credit left counts as an expiry, though the sweep has not
+	// written it off yet: the live balance already leaves it out
+	// (spendableSQL).
 	reasons := []domain.CreditBalanceReason{domain.CreditBalanceUsage, domain.CreditBalanceRefund, domain.CreditBalanceUsage, domain.CreditBalanceExpiry, domain.CreditBalanceAdjustment}
 	var rank int
 	if err := tx.QueryRowContext(ctx, `
@@ -1197,7 +1195,7 @@ func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenant
 
 // GetSpendableBalanceTx leaves out what is left of expired blocks: it stays in
 // the balance until the expiry sweep writes it off, but drainPositiveBlocks
-// skips it. The expiry test here is the opposite of the drain's, so keep the
+// skips it. The expiry test here is the opposite of the draw's, so keep the
 // two in step. One statement reads both sums, so they are of the same moment.
 func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
 	return currencyCentsTx(ctx, tx, spendableSQL, tenantID, customerID, at)
@@ -1541,7 +1539,8 @@ func creditEntryOrderBy(sort, dir string) (string, error) {
 }
 
 // GrantSummary is one credit block and where its credit went. ConsumedCents is
-// all that is gone from it. Three parts of that no invoice used:
+// all that is gone from it. Three parts of it went without an invoice using
+// them:
 //
 //   - ExpiredCents: the expiry sweep wrote it off;
 //   - RevokedCents: credit notes on the top-up took it back;

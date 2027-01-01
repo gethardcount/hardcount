@@ -22,25 +22,25 @@ import (
 //
 // Releases before v0.13.0 also made returns when a credit note was issued on
 // the invoice. Those rows stay, and a void counts them: what they returned
-// (InvoiceCreditsTx) and the blocks they restored (invoiceRestoredTx).
+// (InvoiceCreditsTx) and to which blocks (invoiceRestoredTx).
 
-// ReturnEntry is one hand-back of an invoice's drawn credit.
+// ReturnEntry is one return of the credit an invoice used.
 type ReturnEntry struct {
 	CustomerID string
 	InvoiceID  string
 	Currency   string
-	// AmountCents is credit the invoice drew. The return refuses more than
-	// its blocks can take back.
+	// AmountCents is how much to give back. More than the invoice used, less
+	// what it already got back, is refused.
 	AmountCents int64
 	Description string
-	// At is the return's instant; zero means clock.Now(ctx). The return is
-	// dated at it, or just after the customer's latest entry when that is
-	// later, and that date decides which source grants are past their expiry.
+	// At is when the credit is returned; zero means clock.Now(ctx). The return
+	// is dated at it, or just after the customer's latest entry when that is
+	// later. That date decides which grants have expired.
 	At time.Time
 }
 
-// usageDraw is one usage row of the invoice: what it drew, and from which
-// blocks in drain order.
+// usageDraw is one usage row of the invoice: how much credit it used, and from
+// which blocks, in the order it drew on them.
 type usageDraw struct {
 	EntryID     string
 	AmountCents int64
@@ -58,19 +58,19 @@ type restorePlan struct {
 	OutstandingCents int64
 }
 
-// planRestore decides which blocks a return of `amount` goes back to.
+// planRestore decides which blocks a return of `amount` goes back to, last
+// drawn on first: the invoice's usage rows newest first (draws comes in that
+// order), and within a row its blocks from last to first.
 //
-// Last-drawn first: the invoice's usage rows newest first (draws sorted by
-// id descending), and within a row its blocks in reverse drain order. Every
-// earlier return walked the same order, so what they restored (`restored`,
-// per block) is the front of this walk: it is skipped block by block before
-// anything is taken. The walk runs to the end even after `amount` is placed,
-// to add up what is still outstanding and to check the attribution.
+// Earlier returns went back in the same order, so what they gave back
+// (`restored`, per block) is the start of this walk, and is skipped. The walk
+// goes on to the end after `amount` is placed, to add up OutstandingCents and
+// to check every row.
 //
-// It refuses a usage row whose blocks do not add up to what the row drew; a
+// It refuses a usage row whose blocks do not add up to what the row used; a
 // row that names no blocks adds up to 0. It also refuses earlier returns that
-// restored more to a block than the invoice drew from it. Both mean the ledger
-// is corrupt, and placing credit on a guess would hide it.
+// gave a block back more than the invoice drew from it. Both mean the ledger
+// is wrong, and placing the credit by a guess would hide that.
 func planRestore(draws []usageDraw, restored map[string]int64, amount int64) (restorePlan, error) {
 	var plan restorePlan
 	skip := make(map[string]int64, len(restored))
@@ -138,29 +138,29 @@ type blockState struct {
 	AmountCents   int64
 	ConsumedCents int64
 	ExpiresAt     *time.Time
-	// Held: a draw that can still use this grant is owed, so the expiry
-	// sweep does not retire it (domain.CreditDrawOwedSQL, ADR-071 §2).
+	// Held: an invoice may still draw on this grant, so the expiry sweep does
+	// not write it off (domain.CreditDrawOwedSQL, ADR-071 §2).
 	Held bool
-	// Swept: the sweep already wrote this grant's expiry entry.
+	// Swept: the grant was written off already, so it has an expiry entry.
 	Swept bool
 }
 
-// restoreAction is what happens to a share once it is back on its block.
+// restoreAction is what happens to credit once it is back on its block.
 type restoreAction int
 
 const (
-	// restoreLive: the share is spendable again on its block.
+	// restoreLive: it can be used again.
 	restoreLive restoreAction = iota
-	// restoreThenExpire: the block is a grant past its expiry, so the share
-	// expires at once, as the sweep would have expired it.
+	// restoreThenExpire: the block is an expired grant, so the credit is
+	// written off at once.
 	restoreThenExpire
 )
 
-// classifyRestore applies the expiry sweep's rule to a restored share, at the
-// return's instant. A grant is expired when expires_at < at (the drain's
-// liveness rule is its complement). The sweep skips a grant an owed draw
-// still needs (Held), and once it has retired a grant, retirement wins
-// (ADR-071 §2): a swept grant never gets live credit back, held or not.
+// classifyRestore decides whether credit given back to b can be used again, by
+// the expiry sweep's rule (ADR-071 §2). It expires at once when b is a grant
+// whose expires_at is before the return, unless an invoice may still draw on
+// the grant (Held). A grant that was written off already (Swept) never gets
+// usable credit back, Held or not.
 func classifyRestore(b blockState, at time.Time) restoreAction {
 	if b.EntryType == domain.CreditGrant && b.ExpiresAt != nil && b.ExpiresAt.Before(at) && (b.Swept || !b.Held) {
 		return restoreThenExpire
@@ -174,12 +174,12 @@ func classifyRestore(b blockState, at time.Time) restoreAction {
 //
 // It writes, in this order:
 //
-//   - for each block, the expiry of what is left on it, when its grant has
-//     expired and the sweep has not written it off yet; then the credit put
-//     back on it;
+//   - for each block, the expiry of what is left on it, when classifyRestore
+//     says its credit expires and the sweep has not written it off yet; then
+//     the credit put back on it;
 //   - the return row;
-//   - the expiry of what was put back on an expired grant, dated at the
-//     return.
+//   - the expiry of the credit put back, where classifyRestore said so, dated
+//     at the return.
 //
 // The balance events are queued once, for the net change.
 func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID string, in ReturnEntry) (domain.CreditLedgerEntry, domain.CreditReturn, error) {
@@ -200,10 +200,10 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	if err := s.LockCustomerCreditTx(ctx, tx, tenantID, in.CustomerID); err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
-	// Judge and date the return at one instant, after the customer's latest
-	// entry (entryDateTx). Dated later than it was judged, a share returned
-	// live to a grant that expired in between would be written off by the
-	// sweep at the expiry, before the return.
+	// Use one instant both to date the return and to judge which grants have
+	// expired: after the customer's latest entry (entryDateTx). With a later
+	// date than the judgement, credit could go back to a grant as usable, and
+	// the sweep would then write it off with a date before the return.
 	at, err := entryDateTx(ctx, tx, tenantID, in.CustomerID, at)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
@@ -219,10 +219,10 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		SourceInvoiceReversalID: in.InvoiceID, // the voided invoice is the source
 		CreatedAt:               at,
 	}
-	// One return per voided invoice (idx_credit_ledger_reversal_dedup). It is
-	// checked before the restores: a second return would otherwise read the
-	// first one's restores as earlier returns and fail on the arithmetic, not
-	// on the source.
+	// One return per voided invoice (idx_credit_ledger_reversal_dedup). Check
+	// before reading the draws: a second return would count the first as an
+	// earlier return and fail on the amounts, with an error that hides the
+	// cause.
 	if err := refuseTakenSource(ctx, tx, tenantID, row); err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
@@ -244,8 +244,8 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf("credit return for invoice %s: %w", in.InvoiceID, err)
 	}
 	if in.AmountCents > plan.OutstandingCents {
-		// Refuse to return more than the draws have outstanding: the
-		// difference has no block to go back to.
+		// Refuse to give back more than the invoice used and has not got back:
+		// the rest has no block to go to.
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, fmt.Errorf(
 			"credit return for invoice %s: %d to return, %d outstanding on the blocks it drew from; refusing to mint the difference",
 			in.InvoiceID, in.AmountCents, plan.OutstandingCents)
@@ -285,9 +285,9 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		b := states[leg.BlockID]
 		action := classifyRestore(b, at)
 		if action == restoreThenExpire && b.AmountCents > b.ConsumedCents {
-			// The sweep has not written off this grant's remainder yet. It
-			// would at its next run; write it off now, as the sweep does, so
-			// the grant is never left with an expiry entry and live headroom.
+			// Write off what is left on this grant, as the sweep would at its
+			// next run. Otherwise the grant would have an expiry entry and
+			// credit left.
 			if _, _, err := s.expireGrantRemainderTx(ctx, tx, tenantID, in.CustomerID, b.ID, b.Currency, b.AmountCents-b.ConsumedCents, *b.ExpiresAt); err != nil {
 				return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 			}
@@ -335,9 +335,9 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 	return out, result, nil
 }
 
-// refuseTakenSource returns the dedup error the insert would hit when the
-// voided invoice already has a return, and the amount-mismatch error first
-// when that row's amount or currency differs (checkSameSourceAmount).
+// refuseTakenSource refuses a second return for the voided invoice, with the
+// error the INSERT would give. When the first return has another amount or
+// currency, the error says that instead (checkSameSourceAmount).
 func refuseTakenSource(ctx context.Context, tx *sql.Tx, tenantID string, row domain.CreditLedgerEntry) error {
 	if err := checkSameSourceAmount(ctx, tx, tenantID, row); err != nil {
 		return err
@@ -367,9 +367,9 @@ func currencyBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, cu
 }
 
 // invoiceDrawsTx reads every usage row of the invoice, newest first (ids are
-// xids, which sort by creation time), with no LIMIT. A row in another
-// currency than the return's is refused: the drain draws only in the
-// invoice's currency.
+// xids, which sort by creation time), with no LIMIT. It refuses a row in
+// another currency than the return's: an invoice uses credit only in its own
+// currency.
 func invoiceDrawsTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, currency string) ([]usageDraw, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, currency, -amount_cents,
@@ -409,7 +409,7 @@ func invoiceDrawsTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoi
 }
 
 // invoiceRestoredTx adds up, per block, what earlier returns on the invoice
-// restored (their restored_blocks).
+// gave back (their restored_blocks).
 func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID string) (map[string]int64, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT r.value->>'block_id', SUM((r.value->>'take_cents')::bigint)::bigint
@@ -440,13 +440,13 @@ func invoiceRestoredTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, in
 	return out, nil
 }
 
-// blockStatesTx reads the source blocks under the customer's credit lock,
-// with what the expiry sweep's rule needs: whether an owed draw holds the
-// grant, and whether the sweep already retired it.
+// blockStatesTx reads the blocks the credit goes back to, under the customer's
+// credit lock, with what classifyRestore needs: whether an invoice may still
+// draw on the grant, and whether it was written off.
 //
-// domain.CreditDrawOwedSQL never counts the invoice the credit is returned
+// domain.CreditDrawOwedSQL never counts the invoice the credit is given back
 // for. invoice.PostgresStore.Void sets that invoice voided and clears its
-// auto_charge_pending before it returns the credit, and CreditDrawOwedSQL
+// auto_charge_pending before it gives the credit back, and CreditDrawOwedSQL
 // counts an invoice only while auto_charge_pending is set.
 func blockStatesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, ids []string) (map[string]blockState, error) {
 	out := make(map[string]blockState, len(ids))
