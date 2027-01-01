@@ -2,7 +2,6 @@ package billing
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -40,20 +39,11 @@ func (e *Engine) RateWindow(ctx context.Context, sub domain.Subscription, from, 
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	r := rater{
-		prices: rd.src,
-		usage:  e.usage, customerID: sub.CustomerID,
-		site: rateSite{estimate: func(w meterWindow, err error) error {
-			return fmt.Errorf("rate meter %s [%v, %v): %w", w.meterID, w.iv.start, w.iv.end, err)
-		}},
-		pin:      rd.pin,
-		tenantID: sub.TenantID,
-	}
-	buckets, err := r.rateUsageWindows(ctx, rd.windows)
+	buckets, err := e.rateUsage(ctx, sub, rd)
 	if err != nil {
 		return domain.RatedSubscription{}, err
 	}
-	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.meters}, nil
+	return domain.RatedSubscription{Usage: ratedRows(buckets), MeterIDs: rd.prices.Meters()}, nil
 }
 
 // ratedRows returns the buckets as RatedUsage rows.
@@ -62,7 +52,7 @@ func ratedRows(buckets []ratedBucket) []domain.RatedUsage {
 	for _, b := range buckets {
 		row := domain.RatedUsage{
 			PlanID:    b.w.planID,
-			MeterID:   b.w.meterID,
+			MeterID:   b.w.meter.ID,
 			Quantity:  b.agg.Quantity,
 			BelowZero: b.agg.Quantity.IsNegative(),
 		}

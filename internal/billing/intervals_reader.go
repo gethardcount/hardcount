@@ -12,6 +12,9 @@ import (
 // from billing_intervals (ADR-101). Its one plan, plan_id, bills all of it. A
 // subscription with a plan and no interval is a bug in the code that writes
 // them, and billing it fails.
+//
+// It also reads the prices of that plan and the meters they name
+// (readPlanAt).
 
 // CoverageReader reads a subscription's coverage. *subscription.PostgresStore
 // implements it.
@@ -61,15 +64,12 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 
 // periodRead is what it takes to price a subscription's usage over some time:
 //
-//   - src reads the plan's prices, once for each pin;
-//   - pin is the instant those prices are read at;
-//   - meters are the meters with a price at the pin or added by a from_now
-//     change after it, in order of ID;
-//   - windows has one entry for each meter, all over the same time.
+//   - prices are the plan's prices, read at the pin of the billing period
+//     (PinOf);
+//   - windows has one entry for each meter they price, in order of ID, all
+//     over the same time. It is empty when the plan bills none of the time.
 type periodRead struct {
-	src     *planPrices
-	pin     Pin
-	meters  []string
+	prices  domain.PricesFromPin
 	windows []meterWindow
 }
 
@@ -102,22 +102,32 @@ func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from
 	return e.readPlanAt(ctx, sub, w, pin)
 }
 
-// readPlanAt reads the meters sub's plan prices over w from pin, and gives
-// each the window w. Without a plan it reads nothing. Prices are cached for
-// this one pricing only.
+// readPlanAt reads the prices of sub's plan at pin and each meter they price,
+// and gives each meter the window w. Without a plan it reads nothing, and with
+// an empty window no meter.
+//
+// The prices are read once, here, so all of the usage is priced at the same
+// ones. A price or a meter that cannot be read is an error, so no bill is made
+// without its usage. The meters are read in order of ID, so the error names
+// the same meter each time.
 func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
-	rd := periodRead{
-		src: &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}},
-		pin: pin,
-	}
 	if sub.PlanID == "" {
+		return periodRead{}, nil
+	}
+	prices, err := e.pricing.PlanPricesFrom(ctx, sub.TenantID, sub.PlanID, pin.At, pin.Until)
+	if err != nil {
+		return periodRead{}, fmt.Errorf("prices of plan %s at %s: %w", sub.PlanID, pin.At.Format(time.RFC3339), err)
+	}
+	rd := periodRead{prices: prices}
+	if w.empty() {
 		return rd, nil
 	}
-	pp, err := rd.src.PlanPrices(ctx, sub.TenantID, sub.PlanID, rd.pin)
-	if err != nil {
-		return periodRead{}, err
+	for _, meterID := range prices.Meters() {
+		meter, err := e.pricing.GetMeter(ctx, sub.TenantID, meterID)
+		if err != nil {
+			return periodRead{}, fmt.Errorf("get meter %s: %w", meterID, err)
+		}
+		rd.windows = append(rd.windows, meterWindow{planID: w.PlanID, meter: meter, iv: usageInterval{start: w.From, end: w.To}})
 	}
-	rd.meters = pp.Meters()
-	rd.windows = meterWindows(w, rd.meters)
 	return rd, nil
 }
