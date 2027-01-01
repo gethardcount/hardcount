@@ -1,15 +1,13 @@
 import { createContext, useContext } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 
-// The query clients of test and live mode, from ModeAwareQueryProvider. Each
-// mode has its own cache, and the cache of the mode not open is kept for the
-// next switch.
+// The caches of test and live mode, from ModeAwareQueryProvider. The one that
+// is not in use is kept for the next switch.
 export const ModeQueryClientsContext = createContext<readonly QueryClient[] | null>(null)
 
-// useBothModeQueryClients returns the query client of each mode. Data that
-// both modes share, such as the account settings, is written into both, so
-// a switch to the other mode never shows an older copy. Outside the provider
-// it is the one client in use.
+// useBothModeQueryClients returns both caches. Write data that both modes
+// share, such as the settings, to both, or the other mode would show the old
+// values. Outside the provider it returns the one cache in use.
 export function useBothModeQueryClients(): readonly QueryClient[] {
   const active = useQueryClient()
   return useContext(ModeQueryClientsContext) ?? [active]

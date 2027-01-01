@@ -28,21 +28,18 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 
-// PlanPricesCard lists a plan's usage prices (ADR-130) and adds, edits and
-// removes them. On a plan no one has used a change applies at once, and the
-// dialogs say so. On a used plan they ask when it counts: from each
-// customer's next billing period, the default, or from now (ADR-130 §4,
-// amendment 2026-12-08).
+// PlanPricesCard lists a plan's usage prices, and adds, edits and removes them
+// (ADR-130). On a plan that nobody has used, a change starts at once. On a used
+// plan the dialogs ask: at each customer's next billing period, which is the
+// default, or now.
 //
-// A meter whose prices fit a grid reads as a rate card (lib/rateCard): an AI
-// plan's 125 prices are one row per model with a column per token type,
-// about 30 rows instead of 125 blocks. Other prices keep one row each. A
-// search box appears once there are more prices than a glance takes in.
+// Prices that fit a grid are shown as one (lib/rateCard). An AI plan then has
+// one row for each model and a column for each token type. Other prices get a
+// row each. With many prices there is a search box.
 //
-// addFrom, from Home's list of usage no price bills, opens the Add price
-// dialog at once, filled in with its meter and labels and "from now"
-// chosen; the operator can change any of it. onAddClosed runs when that
-// dialog closes.
+// With addFrom, the Add price dialog opens at once with that meter, those
+// labels and "from now". Home uses it for usage that no price bills.
+// onAddClosed runs when that dialog closes.
 
 export function Labels({ match }: { match: Record<string, string> }) {
   const entries = Object.entries(match ?? {})
@@ -58,15 +55,15 @@ export function Labels({ match }: { match: Record<string, string> }) {
   )
 }
 
-// fromNow is what a write sends to count from now: nothing on a
-// plan no one has used, where it counts at once.
+// fromNow returns what to send for a change that starts now. On a plan that
+// nobody has used that is nothing, because every change starts at once.
 function fromNow(plan: PlanDetail, e: PriceEffective): 'from_now' | undefined {
   return plan.used && e === 'from_now' ? 'from_now' : undefined
 }
 
-// refused shows why a write was refused: a write from now that ties with a
-// price waiting to be removed sets clash, which the dialog shows with what
-// to do; any other refusal is a toast.
+// refused shows why the server refused a change. If another price is waiting to
+// be removed, it sets clash, and the dialog says what to do. Otherwise it shows
+// a toast.
 async function refused(err: unknown, plan: PlanDetail, e: PriceEffective, setClash: (id: string) => void, title: string) {
   const waiting = fromNow(plan, e) ? await waitingRemovalOf(err, plan.id) : null
   if (waiting) setClash(waiting)
@@ -189,13 +186,13 @@ export function PlanPricesCard({ plan, meters, addFrom, onAddClosed }: { plan: P
   )
 }
 
-// RateCardTable is one meter's prices as a grid: the row labels in one
-// column (the first label as the name, any other as a small tag, so a label
-// few rows carry does not cost a column of dashes), then one column per value
-// of the column label. The label column stays put while a phone scrolls the
-// prices sideways. A cell is the per-unit rate in the
-// meter's display unit (per 1M tokens for tokens); clicking it opens the
-// price, where it can be changed or removed. An empty cell has no price.
+// RateCardTable shows one meter's prices as a grid. The first column names the
+// row by its first label, with the others as small tags. Then there is one
+// column for each value of the column label. On a phone the first column stays
+// in place while the prices scroll.
+//
+// A cell has the rate in the unit that the meter is shown in, such as 1M
+// tokens. A click on it opens the price. An empty cell has no price.
 function RateCardTable({ card, meter, meterId, currency, query, onEdit }: {
   card: NonNullable<ReturnType<typeof buildRateCard<PlanPrice>>>
   meter?: Meter
@@ -228,8 +225,8 @@ function RateCardTable({ card, meter, meterId, currency, query, onEdit }: {
         <TableBody>
           {rows.map(r => (
             <TableRow key={JSON.stringify(r.labels)}>
-              {/* On a phone the pinned column is capped and its tags wrap, so the
-                  prices have room to scroll into view beside it. */}
+              {/* On a phone the first column is narrow and its tags wrap, so
+                  that there is room for the prices. */}
               <TableCell className="sticky left-0 z-10 bg-card px-3 sm:px-6 font-mono text-xs w-40 min-w-40 max-w-40 whitespace-normal sm:w-auto sm:min-w-0 sm:max-w-none sm:whitespace-nowrap">
                 {card.rowKeys[0] !== undefined && r.labels[card.rowKeys[0]]}
                 {card.rowKeys.slice(1).filter(k => r.labels[k] !== undefined).map(k => (
@@ -267,21 +264,21 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
   const [meterId, setMeterId] = useState(from?.meterId ?? '')
   const [labels, setLabelsRaw] = useState<LabelRow[]>(from?.labels ?? [])
   const [labelErrors, setLabelErrors] = useState<Record<number, LabelRowError>>({})
-  // Any edit to the labels clears their refusals.
-  // The price a from-now add clashed with; any new input clears it.
+  // The price that a change from now was refused for. Any edit clears it, and
+  // an edit of the labels clears their errors too.
   const [clash, setClash] = useState<string | null>(null)
   const setLabels: typeof setLabelsRaw = (v) => { setLabelErrors({}); setClash(null); setLabelsRaw(v) }
   const unit = meters.find(m => m.id === meterId)?.unit ?? ''
   const shape = usePriceShape(undefined, unit)
   const [saving, setSaving] = useState(false)
-  // Opened from Home, the dialog chooses "from now": that usage goes
-  // unbilled until a price takes it.
+  // From Home, start with "from now", because that usage is not billed until a
+  // price takes it.
   const [effective, setEffective] = useState<PriceEffective>(from ? 'from_now' : 'next_period')
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setClash(null)
-    // Both checks run, so every refusal shows at once.
+    // Run both checks, so that all errors show at once.
     const read = labelRowsToMatch(labels)
     const built = buildPriceShape(shape, unit)
     setLabelErrors('errors' in read ? read.errors : {})
@@ -370,12 +367,13 @@ function AddPriceDialog({ plan, meters, from, onClose, onSaved }: { plan: PlanDe
 }
 
 function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { plan: PlanDetail; price: PlanPrice; meter?: Meter; onClose: () => void; onSaved: (w: PriceWrite) => void; onRemove: () => void }) {
-  // The rate card's unit for this price: the box reads the same.
+  // The unit in which the grid shows this price, so that the box has the same
+  // number.
   const unit = meter?.unit ?? ''
   const shape = usePriceShape(price, unit)
   const [saving, setSaving] = useState(false)
   const [effective, setEffective] = useState<PriceEffective>('next_period')
-  // The price a from-now change clashed with; any new input clears it.
+  // The price that a change from now was refused for. Any edit clears it.
   const [clash, setClash] = useState<string | null>(null)
 
   const submit = async (e: React.FormEvent) => {
@@ -413,7 +411,7 @@ function EditPriceDialog({ plan, price, meter, onClose, onSaved, onRemove }: { p
           )}
           {clash && <ClashCallout what="price" planId={plan.id} priceId={clash} />}
           <DialogFooter>
-            {/* The rate card's cells have no remove icon; removing starts here. */}
+            {/* Prices can be removed only here. The grid has no button for it. */}
             <Button type="button" variant="ghost" className="sm:mr-auto text-destructive hover:text-destructive" onClick={onRemove}>Remove price</Button>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving}>

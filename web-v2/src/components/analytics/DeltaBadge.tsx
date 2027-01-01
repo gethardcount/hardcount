@@ -7,10 +7,10 @@ interface DeltaBadgeProps {
   className?: string
 }
 
-// DeltaBadge renders a compact percent-change indicator vs. a prior period.
-// Accessible label includes direction and magnitude; color is supplementary.
+// DeltaBadge shows the change from the period before in percent. Its label for
+// screen readers says the direction too, because color alone is not enough.
 export function DeltaBadge({ current, previous, className }: DeltaBadgeProps) {
-  // Choose an appropriate sentinel when the prior period was zero.
+  // From zero, a percentage cannot be worked out.
   let pct: number | null = null
   if (previous === 0 && current === 0) pct = 0
   else if (previous === 0) pct = null

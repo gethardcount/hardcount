@@ -23,23 +23,23 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   customer: Customer
-  // The active plans; the customer's own is left out of the picker.
+  // The active plans. The customer's own is left out of the picker.
   plans: Plan[]
-  // The plan the customer is on, undefined when they have none.
+  // The customer's plan, or undefined without one.
   current?: { id?: string; name: string }
   onChanged: (change: CustomerPlanChange) => void
 }
 
-// CustomerPlanDialog puts a customer on a plan, or moves them to another
-// one (POST /v1/customers/{id}/plan). A move bills the old plan's usage so
-// far on a final invoice first. A resend after a lost answer finds the
-// customer on the plan and changes nothing, so it needs no Idempotency-Key.
+// CustomerPlanDialog puts a customer on a plan, or moves them to another one
+// (POST /v1/customers/{id}/plan). A move first bills the usage so far on a last
+// invoice of the old plan. The request needs no Idempotency-Key: sent twice,
+// the second one finds the customer on the plan and changes nothing.
 //
-// The route moves whatever plan the customer is on, so the dialog first
-// reads it again: when it is not the plan the dialog named, it sends
-// nothing, warns, and refreshes the page's read.
+// The server moves the customer from whatever plan they are on. So the dialog
+// first reads the plan again. If it is not the one shown, the dialog sends
+// nothing, warns and refreshes the page.
 export function CustomerPlanDialog({ open, onOpenChange, customer, plans, current, onChanged }: Props) {
-  // The plan picked; cleared when the dialog closes, so it opens empty.
+  // The chosen plan. It is cleared on close, so that the dialog opens empty.
   const [planId, setPlanId] = useState('')
   const close = (next: boolean) => {
     if (!next) setPlanId('')

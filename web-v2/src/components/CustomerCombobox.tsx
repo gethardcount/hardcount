@@ -22,12 +22,9 @@ function customerOption(c: Customer) {
   }
 }
 
-// Server-searched customer picker. Every keystroke queries the backend's
-// `search=` param (name / email / external id, post-decryption match), so
-// the picker searches the whole list up to the backend's 5000-row
-// decrypt-and-match scan cap — the previous shape fetched one 50-row
-// page and filtered client-side, which made every customer past the 50th
-// unselectable.
+// A customer picker in which the server searches, by name, email or external
+// ID. So it also finds customers that are not loaded here. The server decrypts
+// customers to search them, and stops after 5,000.
 export function CustomerCombobox({
   value,
   onChange,
@@ -48,9 +45,8 @@ export function CustomerCombobox({
     staleTime: 30_000,
   })
 
-  // The selected customer must stay renderable in the trigger even when
-  // the current search results don't include it (picked, then typed a
-  // different query). Fetch it by id on demand.
+  // The chosen customer may not be in the current search results, so load it by
+  // ID to show its name.
   const results = useMemo(() => data?.data ?? [], [data])
   const selectedInResults = results.some(c => c.id === value)
   const { data: selectedData } = useQuery({

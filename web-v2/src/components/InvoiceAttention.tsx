@@ -16,17 +16,14 @@ import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { invoiceDueCents, openForPayment } from '@/lib/invoiceTerminal'
 
-// InvoiceAttention is the unified "this invoice needs operator
-// attention" notice, drawn with the shared Callout. Reads server-derived
-// invoice.attention and renders nothing when absent (healthy or
-// terminal-state): reason label as the title, the server's sentence (plus
-// up to two more lines), prescribed actions, and a collapsed Details
-// holding the server's explanation and the support code.
+// InvoiceAttention is the notice on an invoice that needs the operator. It
+// shows what the server sends in invoice.attention, and nothing without it: the
+// reason as the title, the sentence, the actions, and Details with the
+// explanation and the support code.
 //
-// Stays purely presentational: the typed reason / action / severity
-// codes come from the server via ADR-009. Adding a new code on the
-// server doesn't require touching this component (the default action
-// renderer covers any AttentionAction).
+// The server decides the reason, the actions and how urgent it is (ADR-009). An
+// action that this component does not know still gets a button, so a new one on
+// the server does not break it.
 export function InvoiceAttention({
   invoice,
   onChargeNow,
@@ -43,26 +40,24 @@ export function InvoiceAttention({
   invoice: Invoice
   onChargeNow?: () => void
   onEmailPaymentLink?: () => void
-  // The note under Email payment link when the server can't send email; the
+  // The note under Email payment link when the server cannot send email. The
   // button is then disabled.
   emailPaymentLinkOff?: string
-  // The page's own copy-link and record-payment actions, the ones its menu
-  // calls (offered on an unpaid top-up; copy-link also on a payment the
-  // customer must confirm when the server can't send email).
+  // The page's own actions, which its menu has too. They are offered on a
+  // top-up that is not paid. Copying the link is also offered when the customer
+  // must confirm a payment and the server cannot send email.
   onCopyPaymentLink?: () => void
   onRecordPayment?: () => void
-  // True while the page runs an action: the notice's buttons wait, as the
-  // menu's do.
+  // True while the page runs an action. All buttons are then disabled, like the
+  // menu.
   acting?: boolean
   charging?: boolean
-  // The invoice's now, from useNowResolver()(invoice), for "since X ago".
-  // While it is not known (undefined), "since" is not drawn.
+  // The current time (useNowResolver), for "since X ago". Without it, that part
+  // is left out.
   now: EffectiveNow | undefined
-  // Buttons the page draws after the server's own generic ones: the
-  // record_stripe_refund action the notice names, and the refunds made in
-  // Stripe that Hardcount flagged (ADR-134), which
-  // can ride on another reason's notice (a payment anomaly). Rendered only
-  // when the page passes something.
+  // Buttons of the page, after the server's own. They deal with refunds made in
+  // Stripe (ADR-134), which can be on an invoice whose notice is about
+  // something else.
   extraActions?: ReactNode
   className?: string
 }) {
@@ -81,12 +76,9 @@ export function InvoiceAttention({
       title={
         <span className="flex flex-wrap items-center gap-2">
           {attentionReasonLabel(att.reason, att.code)}
-          {/* `since` reads as duration but is sourced from
-              inv.UpdatedAt — for fresh invoices that's the
-              finalize moment. Hide for the first 24h to avoid the
-              misleading "since 5m ago" copy on a just-finalized
-              invoice; surface only when the state has actually
-              persisted long enough to matter. */}
+          {/* Show "since" only after 24 hours. It counts from the invoice's
+              last change, so on a new invoice it would only say when it was
+              issued. */}
           {att.since && now !== undefined && isOlderThan(att.since, 24 * 60 * 60 * 1000, now) && (
             <span className="text-xs font-normal text-muted-foreground">
               · since {timeAgo(att.since, now)}
@@ -115,20 +107,18 @@ export function InvoiceAttention({
           {extraActions}
         </fieldset>
       ) : undefined}
-      // Details (ADR-025): Hardcount's own framing (att.detail) as plain text,
-      // then the support code. The code used to sit on screen in grey mono
-      // under the buttons; it only helps support, so it lives here, where a
-      // screenshot of the opened notice still carries it.
+      // Details has Hardcount's explanation and then the support code
+      // (ADR-025). Only support needs the code, and a screenshot of the open
+      // notice shows it.
       details={att.detail || supportCode ? (
         <>
           {att.detail && <p className="whitespace-pre-wrap break-words">{att.detail}</p>}
           {supportCode && <p>{supportCode}</p>}
         </>
       ) : undefined}
-      // "Provider response" is the literal upstream payload from a third
-      // party (Stripe etc.), kept in its own disclosure so an operator never
-      // wonders "is this Hardcount talking or Stripe?". Populated only when we
-      // actually called the provider.
+      // What Stripe or another provider answered, in a part of its own, so that
+      // nobody takes it for Hardcount's words. It is there only when the
+      // provider was called.
       footer={att.provider_response ? (
         <details className="pt-1 text-xs text-muted-foreground">
           <summary className="cursor-pointer hover:text-foreground">
@@ -140,21 +130,16 @@ export function InvoiceAttention({
         </details>
       ) : undefined}
     >
-      {/* The sentence is SERVER-OWNED: a second hardcoded copy here would
-          drift from it and repeat the promise twice in one notice. Further
-          lines (such as the invoice email; up to two in all)
-          come after newlines and are shown, never folded into Details: they
-          carry money or the next step. */}
+      {/* The sentence comes from the server. Do not write it here too, because
+          the two could differ. More lines can follow it, such as one about the
+          invoice email. Show them all and never put them in Details, because
+          they are about money or the next step. */}
       {messageLines(att.message).map((line, i) => (
         <p key={i} className={i === 0 ? 'text-foreground' : undefined}>{line}</p>
       ))}
       {dueByShown(att) && att.due_by && (
-        // Date-only on purpose. due_at is computed as
-        // finalize_at + net_payment_term_days; that arithmetic
-        // carries finalize-time hour precision (e.g. "8:16 PM
-        // GMT+5:30") which is meaningless to operators or
-        // customers — the deadline is "this calendar date".
-        // Stripe's banner uses date-only too.
+        // Show only the date. The time in due_at is just the time at which the
+        // invoice was issued.
         <p className="text-xs text-muted-foreground flex items-center gap-1.5">
           <Calendar size={11} className="shrink-0" />
           Due by: <span className="text-foreground">{formatDate(att.due_by)}</span>
@@ -164,10 +149,8 @@ export function InvoiceAttention({
   )
 }
 
-// ActionButton dispatches typed action codes to the right UI element.
-// add_payment_method and connect_stripe are links; charge_now and the
-// others the page acts on use its callbacks. Unknown codes fall through to a labeled
-// no-op button so a server-added action doesn't render as broken.
+// ActionButton draws the button or link of an action. An action that it does
+// not know gets a button with the server's label that does nothing.
 function ActionButton({
   action,
   label,
@@ -202,10 +185,8 @@ function ActionButton({
         </Button>
       )
     case 'connect_stripe':
-      // Deep-link to Settings → Payments tab. The Payments tab is
-      // mode-scoped (see the Settings audit) so landing the operator
-      // there in the active mode lets them connect the right
-      // credentials without a second mode toggle.
+      // Open Settings on the Payments tab, which shows the keys of the current
+      // mode.
       return (
         <Button render={<Link to="/settings?tab=payments" />} variant={variant} size="sm">
           {display}
@@ -213,10 +194,7 @@ function ActionButton({
       )
     case 'charge_now':
     case 'retry_payment':
-      // Same semantic — call the engine to attempt the charge now.
-      // retry_payment falls in here because the lower-banner pre-cleanup
-      // used the same Collect endpoint; both verbs map to the same
-      // `collectMutation` callback the parent owns.
+      // Both charge the invoice now.
       return (
         <Button
           variant={variant}
@@ -259,8 +237,7 @@ function ActionButton({
         />
       )
     case 'reconcile_payment':
-      // Payment anomaly: the refund or correction is made in Stripe, so the
-      // button opens the payment there.
+      // The refund or correction is made in Stripe, so open the payment there.
       return <OpenInStripeButton variant={variant} display={display} paymentIntentId={invoice.payment_anomaly_payment_intent_id} />
     default:
       return (
@@ -288,18 +265,11 @@ function OpenInStripeButton({ variant, display, paymentIntentId }: { variant: 'd
   )
 }
 
-// UpdatePaymentMethodButton opens the shared SendSetupLinkDialog
-// pre-loaded with invoice context — the customer hits an invoice
-// they couldn't pay, operator nudges them with an email that
-// references the specific invoice + amount due. Migrated from the
-// legacy "open Stripe URL in operator's tab" flow (Path B in the
-// old triple-flow audit) to the unified Path A backend so all PM
-// link sends go through one service + one template + one audit row
-// shape.
+// UpdatePaymentMethodButton opens SendSetupLinkDialog for this invoice. The
+// email then names the invoice and the amount.
 function UpdatePaymentMethodButton({ variant, display, invoice }: { variant: 'default' | 'outline'; display: string; invoice: Invoice }) {
   const [open, setOpen] = useState(false)
-  // Lazy customer fetch: only triggers when the dialog opens, so we
-  // don't pay the round-trip for every InvoiceAttention render.
+  // Load the customer only when the dialog opens.
   const { data: customer } = useQuery({
     queryKey: ['customer-for-setup-link', invoice.customer_id],
     queryFn: () => api.getCustomer(invoice.customer_id),
@@ -316,19 +286,17 @@ function UpdatePaymentMethodButton({ variant, display, invoice }: { variant: 'de
         onOpenChange={setOpen}
         customerId={invoice.customer_id}
         customerEmail={customer?.email}
-        // A top-up is not collected automatically once a card is added: the
-        // invoice text would promise that, so its email is the plain one.
+        // A top-up is not charged by itself once a card is added, and the text
+        // about an invoice would promise that. So send the plain email.
         invoiceContext={invoice.status === 'draft' && openForPayment(invoice) ? undefined : { invoiceNumber: invoiceLabel(invoice), amountDueLabel }}
       />
     </>
   )
 }
 
-// Module-scope lookup (not a function called during render): these are
-// references to existing icon components, and a plain index makes that
-// visible to both readers and the react-hooks/static-components rule —
-// a render-time call assigned to a Capitalized JSX variable reads as
-// creating a new component type per render.
+// The icon of each severity. It is a table and not a function, because the
+// react-hooks/static-components rule takes a component that a function returns
+// during a render for a new one each time.
 const severityIcons: Record<string, typeof Info> = {
   critical: AlertCircle,
   warning: AlertTriangle,
@@ -340,15 +308,13 @@ function defaultLabel(action: AttentionAction): string {
     retry_payment: 'Retry payment',
     reconcile_payment: 'Open in Stripe',
     charge_now: 'Charge now',
-    // email_payment_link = server-side email to the customer with a
-    // payment link. Verb is "Email" not "Share" — operators
-    // mistakenly expected a clipboard action with the older "Share
-    // invoice link" copy. It opens the invoice email dialog.
+    // Sends the customer an email with a link. Say "Email" and not "Share",
+    // which reads as if it copied the link.
     email_payment_link: 'Email payment link',
     add_payment_method: 'Add payment method',
     update_payment_method: 'Update payment method',
     connect_stripe: 'Connect Stripe',
-    // Drawn by the notice's own buttons (genericActions leaves it out).
+    // The notice's own buttons show it (genericActions leaves it out).
     record_stripe_refund: 'Record as credit note',
     copy_payment_link: 'Copy payment link',
     record_payment: 'Record a payment',

@@ -1,12 +1,9 @@
 import { formatCents } from './money'
 
-// The worked example under Settings → Tax (manual rate). Every amount in it
-// is formatted the same way, in the workspace currency: the "100.00" used to
-// take its symbol from the currency picker list while the result used
-// formatCents, so a CAD workspace read "$100.00 … = CA$118.00".
-//
-// The math matches the existing example: exclusive adds round(base × rate),
-// inclusive carves the tax out of the base. Amounts are whole cents.
+// taxExampleAmounts returns the amounts for the example in Settings, Tax, all
+// in the account's currency. If the price is without tax, the tax is added to
+// it. If the price has the tax in it, the tax is taken out of it. Amounts are
+// whole cents.
 export function taxExampleAmounts(
   ratePercent: number,
   inclusive: boolean,

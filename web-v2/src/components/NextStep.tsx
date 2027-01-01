@@ -4,9 +4,9 @@ import { ArrowRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /**
- * Offers the setup list's next step on the page where the step before it is
- * done: "Next: set your prices →". The page shows it only while that next step
- * is left (useOnboardingSteps().stepLeft).
+ * Links to the next setup step, on the page where the step before it is done:
+ * "Next: set your prices →". Show it only while that step is still to do
+ * (useOnboardingSteps().stepLeft).
  */
 export function NextStep({ to, children, className }: { to: string; children: ReactNode; className?: string }) {
   return (

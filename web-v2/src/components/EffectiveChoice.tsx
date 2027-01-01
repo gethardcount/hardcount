@@ -1,9 +1,9 @@
 import { EFFECTIVE_LABELS, EFFECTIVE_QUESTION, type PriceEffective } from '@/lib/pricingCopy'
 
-// EffectiveChoice asks when a change on a used plan counts: from each
-// customer's next billing period, first and the default, or from now. hint
-// gives the line under each choice, or nothing. A plan no one has used asks
-// nothing, so its dialogs leave this out.
+// EffectiveChoice asks when a change to a used plan starts: at each customer's
+// next billing period, which is the default, or now. hint returns the line
+// under a choice, or nothing. For a plan that nobody has used, leave it out,
+// because the change then starts at once.
 export function EffectiveChoice({ name, question = EFFECTIVE_QUESTION, value, onChange, hint, disabled }: {
   name: string
   question?: string

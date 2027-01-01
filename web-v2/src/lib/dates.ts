@@ -3,16 +3,13 @@ import { formatInTimeZone, fromZonedTime } from 'date-fns-tz'
 import { formatDateTime, getTenantTimezone } from '@/lib/api'
 import type { EffectiveNow } from './effectiveNow'
 
-// Date helpers that interpret operator-picked civil dates in tenant
-// timezone, returning UTC ISO 8601 timestamps suitable for the wire.
-// See ADR-010 for the model.
+// Turns days that an operator picks, in the account's zone, into times in UTC
+// for the server (ADR-010).
 //
-// A helper whose result is sent to the server takes the zone as a required
-// argument: the caller passes the settings query's zone (useTenantTimezone).
-// A display helper may leave the zone out and get the account zone that
-// AccountSettingsGate set (tenantTZ). Before the settings load there is no
-// account zone, and tenantTZ throws: guessing UTC moved a credit's expiry or
-// a date by the account's offset, with no error.
+// A function whose result is sent to the server needs the zone as an argument
+// (useTenantTimezone). One that only shows something may leave it out, and gets
+// the account's zone (tenantTZ). That throws until the settings have loaded. A
+// guess could be the wrong zone, and nobody would notice.
 
 function tenantTZ(): string {
   const tz = getTenantTimezone()
@@ -20,35 +17,28 @@ function tenantTZ(): string {
   return tz
 }
 
-// endOfDayInTZ returns UTC ISO 8601 of "yyyy-mm-dd at 23:59:59.999
-// in tenant TZ". Used for the inclusive "to" end of date-range filters
-// and for API key expiry, so the operator-intended last moment of the
-// day matches regardless of who's viewing or where they are physically.
-// Credit expiry uses startOfNextDayInTZ instead (see there).
+// endOfDayInTZ returns the last moment of a day, 23:59:59.999, for the end of a
+// date filter and for when a key expires. For credit use startOfNextDayInTZ.
 export function endOfDayInTZ(yyyymmdd: string, timezone: string): string {
   return fromZonedTime(`${yyyymmdd} 23:59:59.999`, timezone).toISOString()
 }
 
-// startOfNextDayInTZ returns UTC ISO 8601 of the midnight in tenant TZ that
-// starts the day after yyyy-mm-dd. A credit expiry picked as "valid through
-// Nov 30" is sent as Dec 1 00:00: the server treats a credit as live up to
-// and including its expires_at, and a November period ends (and its invoice
-// is issued) at that same instant, so the credit pays November's invoice.
-// endOfDayInTZ (23:59:59.999) fell 1 ms short of it. The day step runs on
-// UTC civil fields, never a browser-local Date, so the browser's own zone
-// can't move it. creditExpiryLabel reads the stored instant back.
+// startOfNextDayInTZ returns the midnight that ends a day, for credit that is
+// valid through it. "Valid through Nov 30" is Dec 1 00:00. The invoice for
+// November is issued at that moment, and credit still counts then, so it pays
+// that invoice. Credit that ends at 23:59:59.999 would miss it. Work in UTC,
+// because the browser's zone could change the day. creditExpiryLabel does the
+// reverse.
 export function startOfNextDayInTZ(yyyymmdd: string, timezone: string): string {
   const [y, m, d] = yyyymmdd.split('-').map(Number)
   const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
   return fromZonedTime(`${next} 00:00:00.000`, timezone).toISOString()
 }
 
-// creditExpiryLabel reads a credit's stored expires_at. When it is a midnight
-// in the tenant zone, the shape startOfNextDayInTZ sends, it names the day
-// before: Dec 1 00:00 reads "Valid through Nov 30". Any other instant (an API
-// grant at 17:00, a dashboard grant saved at 23:59:59.999 before
-// startOfNextDayInTZ existed, a midnight that DST skipped) reads "Expires"
-// with its time, since the credit is not valid through the end of that day.
+// creditExpiryLabel says when credit expires. For midnight in the account's
+// zone it names the day before: Dec 1 00:00 is "Valid through Nov 30". For any
+// other time, such as one from the API, it says "Expires" with the time,
+// because the credit does not last through that day.
 export function creditExpiryLabel(expiresAtISO: string, timezone?: string): string {
   const tz = timezone || tenantTZ()
   const at = new Date(expiresAtISO)
@@ -58,24 +48,18 @@ export function creditExpiryLabel(expiresAtISO: string, timezone?: string): stri
   return `Expires ${formatDateTime(expiresAtISO, tz)}`
 }
 
-// startOfDayInTZ returns UTC ISO 8601 of "yyyy-mm-dd at 00:00:00.000
-// in tenant TZ". Used for date-range filters ("from May 1") so the
-// "from" boundary matches the operator's mental model of "from the
-// start of that day".
+// startOfDayInTZ returns the first moment of a day, for the start of a date
+// filter.
 export function startOfDayInTZ(yyyymmdd: string, timezone: string): string {
   return fromZonedTime(`${yyyymmdd} 00:00:00.000`, timezone).toISOString()
 }
 
-// civilDateAgo returns the yyyy-mm-dd civil date N days or months before
-// today in tenant TZ. Unlike addDaysInTZ it returns the CIVIL date, not an
-// instant: date-range filter state is stored as civil dates and converted at
-// query time by startOfDayInTZ/endOfDayInTZ, so a preset window has to be
-// expressed in the same shape an operator's own picks take.
+// civilDateAgo returns the day that is some days or months before today, as
+// yyyy-mm-dd. Date filters keep days, like those that an operator picks, and
+// turn them into times later.
 //
-// Month arithmetic is calendar-based, not 30-day: "12 months" from Mar 31
-// lands on the previous Mar 31, and JS Date normalizes the overflow days of
-// short months (Mar 31 minus 1 month = Mar 3, not Feb 31) — acceptable for a
-// coarse filter preset, and the same idiom the helpers above use.
+// A month is a calendar month. A day that the month does not have goes into the
+// next one: a month before Mar 31 is Mar 3. For a filter that is good enough.
 export function civilDateAgo(amount: number, unit: 'day' | 'month', timezone?: string, now: Date = new Date()): string {
   const tz = timezone || tenantTZ()
   const todayStr = formatInTimeZone(now, tz, 'yyyy-MM-dd')
@@ -84,10 +68,8 @@ export function civilDateAgo(amount: number, unit: 'day' | 'month', timezone?: s
   return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`
 }
 
-// addDaysInTZ rolls forward N days from today in tenant TZ and
-// returns end-of-day-in-tenant-TZ as UTC ISO. The day-arithmetic
-// uses a browser-local Date with explicit y/m/d construction (TZ-
-// safe for day-grade math), then re-grounds in tenant TZ.
+// addDaysInTZ returns the last moment of the day that is some days from today,
+// in the account's zone.
 export function addDaysInTZ(days: number, timezone: string): string {
   const todayStr = formatInTimeZone(new Date(), timezone, 'yyyy-MM-dd')
   const [y, m, d] = todayStr.split('-').map(Number)
@@ -96,21 +78,16 @@ export function addDaysInTZ(days: number, timezone: string): string {
   return endOfDayInTZ(targetStr, timezone)
 }
 
-// addCalendarMonthInTZ steps an instant forward one CALENDAR month on the
-// wall clock of `timezone`, clamping the day to the target month's last day
-// (Jan 31 → Feb 28) and keeping the wall time. It mirrors the engine's
-// domain.advanceAnchored month step (ADR-055 clamp, computed in the tenant
-// billing TZ per ADR-058), so a "+1mo" preset lands on the cycle close the
-// engine will compute. The month math runs on the zone's civil fields, never
-// on the browser's local Date fields: a browser in another zone would
-// otherwise step the wrong civil day (Oct 1 00:00Z read in Los Angeles is
-// Sep 30, so it stepped to Oct 31 and missed the Nov 1 close). A wall time
-// that falls in a DST gap resolves the way fromZonedTime resolves it.
+// addCalendarMonthInTZ returns the same time a calendar month later, in the
+// zone. A day that the month does not have becomes its last day: from Jan 31 to
+// Feb 28. The server ends a billing period in the same way
+// (domain.advanceAnchored, ADR-055). Never use the browser's zone, where it
+// could be another day.
 export function addCalendarMonthInTZ(instant: Date, timezone: string): Date {
   const [y, m, d] = formatInTimeZone(instant, timezone, 'yyyy-MM-dd').split('-').map(Number)
   const wall = formatInTimeZone(instant, timezone, 'HH:mm:ss.SSS')
-  // Month index m is 1-based, so m is already "next month" for Date.UTC; the
-  // UTC constructor normalizes December → January of the next year.
+  // m counts from 1 and Date.UTC from 0, so this is the next month. After
+  // December it is January of the next year.
   const next = new Date(Date.UTC(y, m, 1))
   const ny = next.getUTCFullYear()
   const nm = next.getUTCMonth() + 1
@@ -120,65 +97,46 @@ export function addCalendarMonthInTZ(instant: Date, timezone: string): Date {
   return fromZonedTime(`${civil}T${wall}`, timezone)
 }
 
-// formatDateInTZ returns a human-readable date+time string in tenant
-// TZ with zone abbreviation. Used by the "Key will expire on..."
-// hint and similar copy that needs explicit TZ context inline.
+// formatExpiryHintInTZ shows a day and time with the zone, for a text such as
+// "Key will expire on ...".
 export function formatExpiryHintInTZ(iso: string, timezone?: string): string {
   const tz = timezone || tenantTZ()
   return formatInTimeZone(new Date(iso), tz, "MMMM d, yyyy 'at' h:mm a (zzz)")
 }
 
-// formatInvoiceDate renders an instant on an invoice document (issued, due,
-// paid, voided) as "MMM d, yyyy" in the invoice's own billing timezone, the
-// zone the org had when the invoice was issued (ADR-077). The PDF and the
-// hosted invoice page print these dates in that zone, so the dashboard must
-// too: after the org re-zones, the live tenant zone can name a different day
-// (due 2027-07-10T18:30Z is Jul 11 in Asia/Kolkata, Jul 10 in New York).
-// An empty billing timezone (legacy or ad-hoc invoices) falls back to the
-// tenant zone. `billingTimezone` is required so a caller must choose it.
+// formatInvoiceDate shows a date of an invoice in the invoice's own zone, as
+// the PDF and the customer's page do (ADR-077). If the account's zone has
+// changed, it could be another day there. An old invoice without a zone uses
+// the account's. The zone must always be passed, so that it is not forgotten.
 export function formatInvoiceDate(iso: string, billingTimezone: string | null | undefined): string {
   const tz = billingTimezone || tenantTZ()
   return formatInTimeZone(new Date(iso), tz, 'MMM d, yyyy')
 }
 
-// formatYMD returns a yyyy-MM-dd string from a Date object — used
-// when we need a date-only string for picker round-trips. Just a
-// thin wrapper over date-fns format() so callers don't import
-// date-fns directly for one-liners.
+// formatYMD returns a Date as yyyy-MM-dd, for a date picker.
 export function formatYMD(d: Date): string {
   return format(d, 'yyyy-MM-dd')
 }
 
-// formatYMDInTZ returns the yyyy-MM-dd date prefix of a UTC ISO
-// timestamp re-projected into tenant TZ. Used by client-side list
-// filters that compare a row's date against a picked date string —
-// without this, a row with created_at = May 4 22:00 UTC (= May 5
-// IST) would compare as "May 4" against an operator's "from May 5"
-// pick and get filtered out, contradicting the dashboard's tenant-
-// TZ display.
+// formatYMDInTZ returns the day of a time in the account's zone, as yyyy-MM-dd.
+// Use it to compare a row with a day that an operator picked. In UTC it could
+// be the day before.
 export function formatYMDInTZ(iso: string, timezone?: string): string {
   const tz = timezone || tenantTZ()
   return formatInTimeZone(new Date(iso), tz, 'yyyy-MM-dd')
 }
 
-// isBeforeCivilToday reports whether a picked yyyy-mm-dd is an earlier civil
-// day than "today" in tenant TZ, where today is the civil date of `nowMs` (the
-// entity's effective now). A credit expiry picker
-// refuses only those: today is a valid "valid through" day, since
-// startOfNextDayInTZ resolves it to tonight's midnight. Taking today from
-// toISOString() (the UTC date) instead would make a New York evening count as
-// tomorrow, and refuse today.
+// isBeforeCivilToday says whether a day is before today in the account's zone.
+// Today itself is allowed for credit, which then lasts until midnight. Do not
+// take today in UTC, where it can already be tomorrow.
 export function isBeforeCivilToday(yyyymmdd: string, nowMs: number, timezone: string): boolean {
   return yyyymmdd < formatYMDInTZ(new Date(nowMs).toISOString(), timezone)
 }
 
-// calendarDaysUntil counts CALENDAR days from the anchor's civil date to the
-// civil date of `iso`, both read in tenant TZ: 0 = same day, 1 = tomorrow,
-// -1 = yesterday. Use it where the UI prints a date beside the count, as the
-// invoice due badge does next to "Due Oct 16". An elapsed-time count (ceil
-// over 24h) would disagree with that date because due_at carries the issue
-// hour: due Oct 16 20:16 would read "Due in 1d" on the morning of Oct 16 and
-// "Due today" until 20:16 the next day. NaN for an unparseable iso.
+// calendarDaysUntil counts the days from today to a time, in the account's
+// zone: 0 is today, 1 tomorrow and -1 yesterday. Use it where the date is shown
+// too. Counting in hours could say "Due in 1d" on the day itself. It returns
+// NaN for a time that it cannot read.
 export function calendarDaysUntil(iso: string, now: EffectiveNow, timezone?: string): number {
   const t = new Date(iso).getTime()
   if (Number.isNaN(t)) return NaN
@@ -186,22 +144,19 @@ export function calendarDaysUntil(iso: string, now: EffectiveNow, timezone?: str
   return dayNumber(t, tz) - dayNumber(now, tz)
 }
 
-// dayNumber numbers the civil date of an instant in tz, in days since
-// 1970-01-01, so the difference of two is a count of calendar days.
+// dayNumber counts the days since 1970-01-01, so that two days can be
+// subtracted.
 function dayNumber(ms: number, tz: string): number {
   const [y, m, d] = formatInTimeZone(new Date(ms), tz, 'yyyy-MM-dd').split('-').map(Number)
   return Date.UTC(y, m - 1, d) / 86_400_000
 }
 
-// cycleProgress reports "Day N of M · P%" for a billing period at the anchor,
-// or undefined when start or end does not parse. Its days are dates in tenant
-// TZ, from the start's date to the period's last day (lastCovered), as its
-// label shows them (ADR-058): day is the date the anchor falls on, the first
-// being Day 1, clamped to 1..totalDays. A period normally runs between
-// midnights there; a 23- or 25-hour day at a daylight-saving change is one
-// day, and a period open when the account's zone changed keeps the old zone's
-// midnights. pct is the share of the period's time that has passed, clamped
-// to 0..100, so the bar grows through each day and is full only at the end.
+// cycleProgress says how far a billing period is: "Day N of M · P%". It returns
+// undefined for a start or end that it cannot read.
+//
+// The days are those of the account's zone, from the first to the last that the
+// period covers (ADR-058). A day with 23 or 25 hours is one day. The percent is
+// the part of the time that has passed, so it is 100 only at the end.
 export function cycleProgress(
   start: string,
   end: string,
@@ -219,55 +174,42 @@ export function cycleProgress(
   return { day, totalDays, pct }
 }
 
-// civilDateFrom returns the yyyy-mm-dd civil date `days` after the civil date
-// of `nowMs` in tenant TZ. Unlike civilDateAgo it takes the anchor as an
-// argument, the entity's now. Use it for a date picker's floor in the same
-// zone: civilDateFrom(now, 1) is tomorrow, whose start of day is always after
-// now.
+// civilDateFrom returns the day that is some days after nowMs, as yyyy-mm-dd in
+// the account's zone. It is for the first day of a date picker.
 export function civilDateFrom(nowMs: number, days: number, timezone: string): string {
   const [y, m, d] = formatInTimeZone(new Date(nowMs), timezone, 'yyyy-MM-dd').split('-').map(Number)
   const target = new Date(y, m - 1, d + days)
   return formatYMD(target)
 }
 
-// ---------------------------------------------------------------------------
-// Inclusive billing-period display (ADR-058).
+// Periods with their last day (ADR-058)
 //
-// A billing period is stored half-open, [start, end): `end` is the first
-// instant it does not cover, usually the next period's start. It is shown by
-// its last covered day instead, "Jun 1 – Jun 30" and not "Jun 1 – Jul 1". The
-// backend authors the canonical string (`billing_period_display` on an
-// invoice, `current_billing_period_display` on a subscription) with Go's
-// domain.FormatInclusivePeriod; prefer it. These helpers mirror it for spans
-// the backend does not author, such as a line's "Covers …" and the usage
-// link's end day.
+// A period is stored with the moment when the next one starts as its end. Show
+// the day before: "Jun 1 – Jun 30". Use the server's text where there is one
+// (billing_period_display, current_billing_period_display). These functions do
+// the same for what has none, such as a line of an invoice.
 //
-// Pass the zone of what owns the period: `invoice.billing_timezone` for an
-// invoice's (the account zone when it was issued, ADR-077), or undefined for a
-// subscription's, which bills in the live account zone.
+// Pass the zone of the period: billing_timezone for an invoice, and undefined
+// for a subscription, which uses the account's.
 
-// lastCovered returns the last millisecond of [start, end), or start if that
-// is later, in ms. Its day in the period's zone is the last day shown: a
-// midnight end gives the day before, and a 14:00 cancel gives its own day.
-// Mirrors Go domain.FormatInclusivePeriod.
+// lastCovered returns the last moment of a period. Its day is the last one that
+// is shown. An end at midnight gives the day before, and an end at 14:00 that
+// same day. It works like domain.FormatInclusivePeriod on the server.
 function lastCovered(start: string | number, end: string | number): number {
   return Math.max(new Date(end).getTime() - 1, new Date(start).getTime())
 }
 
-// usageFilterEndYMD returns the last day, as yyyy-mm-dd, of the usage-page
-// filter that a link from an invoice line opens: the line's last covered day.
-// The filter includes its whole end day, so for a period that ends at 14:00 it
-// also shows the rest of that day's usage.
+// usageFilterEndYMD returns the last day for the link from an invoice line to
+// its usage. The filter shows whole days, so after a period that ends at 14:00
+// it also shows the rest of that day.
 export function usageFilterEndYMD(startISO: string, endISO: string, timezone?: string): string {
   return formatInTimeZone(lastCovered(startISO, endISO), timezone || tenantTZ(), 'yyyy-MM-dd')
 }
 
-// formatCivilPeriod renders a period as "<start> – <last day>", the string the
-// backend authors as billing_period_display, so a period reads the same
-// wherever it appears. It returns "" when start equals end.
-// `timezone` is required (ADR-076), so each caller chooses the zone:
-// `invoice.billing_timezone` for an invoice, undefined for a subscription (the
-// live account zone).
+// formatCivilPeriod shows a period as "<start> – <last day>", like the server's
+// billing_period_display. It returns "" if the start is the end. The zone must
+// always be passed (ADR-076): the invoice's billing_timezone, or undefined for
+// a subscription.
 export function formatCivilPeriod(
   startISO: string | null | undefined,
   endISO: string | null | undefined,

@@ -1,14 +1,10 @@
-// taxReasonLabel maps Stripe's canonical per-line `taxability_reason` values
-// (see https://stripe.com/docs/api/tax/calculations/object#tax_calculation_object-line_items-tax_breakdown-taxability_reason)
-// to human-readable casing for the dashboard badge.
+// Words for the reason why a line has the tax it has, Stripe's
+// taxability_reason:
+// https://stripe.com/docs/api/tax/calculations/object#tax_calculation_object-line_items-tax_breakdown-taxability_reason
 //
-// We deliberately render only non-trivial reasons. `standard_rated` (the
-// default sales-tax path) and `''` (non-Stripe providers / pre-#4 invoices)
-// would just add noise to the line item table — the operator already sees
-// the Tax column for that case. Reasons not in the map fall back to the raw
-// string so a future Stripe addition still surfaces, just without polished
-// casing. Keep this file small and copy the wording verbatim from Stripe's
-// docs where reasonable so the operator can grep their docs and find a hit.
+// The usual "standard_rated" has none, and neither has an empty one, because
+// the Tax column says enough. An unknown reason is shown as it is. Keep
+// Stripe's words, so that an operator finds them in Stripe's docs.
 const NON_TRIVIAL_LABELS: Record<string, string> = {
   reverse_charge: 'Reverse charge',
   not_collecting: 'Not collecting in this jurisdiction',
@@ -19,28 +15,27 @@ const NON_TRIVIAL_LABELS: Record<string, string> = {
   not_subject_to_tax: 'Not subject to tax',
   reduced_rated: 'Reduced rate',
   zero_rated: 'Zero rated',
-  // Hardcount's own reasons, not Stripe's. A usage line is paid from prepaid
-  // credit, whose purchase carried the tax (ADR-078 amendment 2026-12-09).
-  // Credit bought on v0.12.0 or earlier was untaxed; its lines keep the old one.
+  // Hardcount's own reasons. Usage is paid from credit, and the tax was in the
+  // purchase of that credit (ADR-078). Credit that was bought in v0.12.0 or
+  // earlier had no tax, and those lines have the second reason.
   paid_from_prepaid_credit: 'Paid from prepaid credit',
   prepaid_credit_purchase: 'Prepaid credit, not taxed',
 }
 
-// taxReasonLabel returns the human-readable label for a Stripe taxability
-// reason, or null when the reason is trivial (empty, standard_rated) and
-// should not render a badge. A usage line of an invoice that credit does not
-// cover yet (awaitingCredit, invoiceTerminal.ts) is not paid from credit yet.
+// taxReasonLabel returns the words for the badge, or null if there is nothing
+// to say. With awaitingCredit, credit does not cover the invoice yet, so its
+// usage is not paid from credit yet.
 export function taxReasonLabel(reason: string | undefined | null, awaitingCredit = false): string | null {
   if (!reason || reason === 'standard_rated') return null
   if (reason === 'paid_from_prepaid_credit' && awaitingCredit) return 'Not covered by credit yet'
   return NON_TRIVIAL_LABELS[reason] ?? reason
 }
 
-// ownReasonLegends is the PDF's legend for Hardcount's own reasons, in its
-// words (internal/invoice/tax_legends.go): one sentence per reason found on
-// the invoice's lines, so a line with no tax does not read as a mistake. On an
-// invoice that credit does not cover yet, the PDF's footer status, the hosted
-// page's sentence, comes first: this page has no status line.
+// ownReasonLegends returns a sentence for each of Hardcount's own reasons on
+// the invoice, so that a line without tax does not look like a mistake. The PDF
+// has the same words (internal/invoice/tax_legends.go). If credit does not
+// cover the invoice yet, a sentence about that comes first. The PDF says it at
+// the bottom.
 export function ownReasonLegends(reasons: (string | undefined | null)[], awaitingCredit = false): string[] {
   const legends: string[] = []
   if (reasons.includes('paid_from_prepaid_credit')) {

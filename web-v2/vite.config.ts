@@ -5,26 +5,16 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import http from 'node:http'
 
-// Keep-alive agent for the /v1 proxy. Without it, http-proxy opens a fresh
-// (non-pooled) connection to the backend per request and stamps the CLIENT
-// response with `Connection: close` — so the browser can't pool API
-// connections at all (needless connection churn). With a keep-alive agent the
-// proxy reuses backend sockets and preserves keep-alive end-to-end.
+// Keep the connections to the API open. Without this, every request gets a new
+// one, and the browser cannot reuse its own either.
 const backendKeepAlive = new http.Agent({ keepAlive: true, maxSockets: 64 })
 
-// THE dev-hang fix (verified). Node's default Server.keepAliveTimeout is 5s: it
-// closes an idle keep-alive connection after 5s, but browsers hold pooled
-// connections for minutes. So after sitting on a page >5s (e.g. filling the
-// login form) the browser reuses a socket Vite already closed → the request is
-// sent into a dead connection and HANGS with no response (or ECONNRESET) until
-// a long browser timeout. Reproduced directly: keep-alive reuse-after-6s-idle →
-// ECONNRESET at the 5s default, OK with keepAliveTimeout=0. This was the actual
-// cause of the recurring "pending forever" — NOT the network stack, dep
-// optimization, or transforms (Vite sits at 0.1% CPU while it happens).
+// Never close an idle connection. Node closes one after 5 seconds, but the
+// browser keeps it for minutes. Its next request then goes into a closed
+// connection and hangs until the browser gives up.
 //
-// 0 disables the idle close so dev connections stay alive as long as the
-// browser wants them; headersTimeout=0 disables the companion guard so it can't
-// trip either. Both are safe for a local single-user dev server.
+// 0 turns that off, here and for the headers. For a server that only this
+// computer uses, that is safe.
 function keepConnectionsAlive() {
   return {
     name: 'hardcount-dev-keepalive',
@@ -42,24 +32,21 @@ export default defineConfig({
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
   },
-  // `npm test` runs the unit tests in tests/ only — e2e specs belong to a
-  // different runner.
+  // npm test runs only the unit tests in tests/. Playwright runs the others.
   test: {
     include: ['tests/**/*.test.ts'],
   },
   server: {
-    // Only this machine can open the dev server: it can read the source and
-    // run code. The default, `localhost`, binds IPv6 alone on macOS, so
-    // http://127.0.0.1 would not open. To use another device on a network you
+    // Only this computer can open the dev server, because it can read the
+    // source and run code. The default, localhost, is IPv6 only on macOS, so
+    // http://127.0.0.1 would not open. For another device on a network that you
     // trust, run `npm run dev -- --host`.
     host: '127.0.0.1',
     port: Number(process.env.HARDCOUNT_DEV_PORT ?? 5173),
     proxy: {
-      // Bounded + error-handled so a stalled/reset upstream surfaces as a 502
-      // instead of leaving the browser request "pending" forever. timeout/
-      // proxyTimeout sit just above the backend's 30s WriteTimeout so the
-      // backend's own response wins when it's merely slow; the proxy only fires
-      // on a genuinely dead/wedged upstream.
+      // Answer 502 if the API does not answer. Otherwise the browser would wait
+      // for ever. The limit is longer than the 30s that the API allows a
+      // request, so a slow one still gets the API's own answer.
       '/v1': {
         target: process.env.HARDCOUNT_API_TARGET ?? 'http://localhost:8080',
         changeOrigin: true,
@@ -68,7 +55,7 @@ export default defineConfig({
         proxyTimeout: 35_000,
         configure: (proxy) => {
           proxy.on('error', (err, _req, res) => {
-            // res is a ServerResponse for normal requests (not WS upgrades).
+            // This is a ServerResponse, except for a WebSocket.
             const sr = res as unknown as {
               writeHead?: (s: number, h: Record<string, string>) => void
               end?: (b?: string) => void

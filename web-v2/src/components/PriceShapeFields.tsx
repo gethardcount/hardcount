@@ -5,32 +5,31 @@ import { rateExample, rateInBox, type PriceShapeInput, type ShapeError } from '@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// The rate box of a plan's prices. A rate is typed in currency units, per the
-// unit the rate card shows for the meter: per 1M tokens on a tokens meter,
-// per unit on any other. It is sent as decimal cents per unit
-// (lib/priceShapeForm), so sub-cent rates stay exact.
-// It is a text box, not a number box: a number box hands the page "" for
-// "9,50", so the form could not say what was wrong.
+// The box for a price's rate. It is typed in the currency, for the unit in
+// which the meter is shown: 1M tokens, or one of anything else. It is sent as
+// decimal cents for one unit, so that very small rates stay exact
+// (lib/priceShapeForm).
+//
+// Use a text box. A number box gives "" for "9,50", and the form could not say
+// what is wrong.
 
 export interface PriceShapeState extends PriceShapeInput {
   setUnitAmount: (v: string) => void
-  // The refusal buildPriceShape gave on the last save, shown under the box
-  // until the form changes.
+  // The error of the last save (buildPriceShape), shown until the form changes.
   error: ShapeError | null
   setError: (e: ShapeError | null) => void
 }
 
-// usePriceShape holds the form's state, seeded from an existing price when
-// one is given: its rate per the meter's `unit`, as the rate card shows it.
-// A new price starts blank: an example in a box is saved as a price if
-// nobody changes it, so examples go in placeholders only.
+// usePriceShape holds the box's state. With an existing price it starts with
+// that rate. For a new price it starts empty, because an example would be saved
+// if nobody changed it. Examples go in the placeholder.
 export function usePriceShape(prefill?: PriceShape, unit = ''): PriceShapeState {
   const seed = () => (prefill?.unit_amount_cents ? rateInBox(prefill.unit_amount_cents, unit) : '')
   const [unitAmount, setUnitAmountRaw] = useState(seed)
   const [error, setError] = useState<ShapeError | null>(null)
-  // When the unit changes scale (another meter is picked, or the meters
-  // load after the dialog opened), the box is seeded again: a number typed
-  // per unit must not be saved as a rate per 1M tokens, or the other way.
+  // If the unit changes, for example because another meter is chosen, start
+  // again. A number typed for one token must not be saved as the rate of 1M
+  // tokens.
   const scale = unitScale(unit).scale
   const [seededScale, setSeededScale] = useState(scale)
   if (scale !== seededScale) {
@@ -40,15 +39,14 @@ export function usePriceShape(prefill?: PriceShape, unit = ''): PriceShapeState 
   }
   return {
     unitAmount,
-    // Any edit clears the last refusal.
+    // Any edit clears the error.
     setUnitAmount: (v: string) => { setError(null); setUnitAmountRaw(v) },
     error, setError,
   }
 }
 
-// PriceShapeFields renders the rate box. `currency` names the symbol the
-// rate is typed in, and `unit` the meter's unit ('' before a meter is
-// chosen).
+// PriceShapeFields draws the box. currency gives its symbol, and unit is the
+// meter's unit, or '' before a meter is chosen.
 export function PriceShapeFields({ f, currency, unit, idPrefix = 'price' }: { f: PriceShapeState; currency: string; unit: string; idPrefix?: string }) {
   const sym = getCurrencySymbol(currency)
   const { scale, per } = unitScale(unit)

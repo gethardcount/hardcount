@@ -41,9 +41,8 @@ function NavLink({
   item: NavItem & { owns?: string[] }; pathname: string; onClick?: () => void; count?: number
 }) {
   const { to, icon: Icon, label } = item
-  // Prefix match keeps the section highlighted on detail pages
-  // (/customers/:id highlights Customers). Pricing also owns the
-  // /plans/:id and /meters/:id detail routes.
+  // A detail page marks its section too, such as /customers/:id for Customers.
+  // Pricing also has /plans/:id and /meters/:id.
   const active = isNavActive({ ...item, hint: '' }, pathname)
   return (
     <div>
@@ -86,35 +85,24 @@ function NavLink({
   )
 }
 
-// ModeToggle — segmented control switching the dashboard between test
-// and live without signing out. Backed by POST /v1/auth/mode, which
-// updates dashboard_sessions.livemode for the current cookie session;
-// every downstream API call inherits the new mode via session
-// middleware. Lives at the TOP of the sidebar (the environment-switcher
-// slot — Clerk/WorkOS put it top-left near the org; Stripe/Razorpay
-// top-right): top-prominent, but sidebar-native so no empty top-bar
-// band. Deliberately NOT inside the test-only nav section — a section
-// headed "Test mode" cannot host the control whose other half is Live,
-// and that section unmounts in live mode, which would strand the way
-// back.
+// ModeToggle switches the dashboard between test and live, without signing out
+// (POST /v1/auth/mode). The server saves the mode on the session, so every
+// later request uses it.
+//
+// It must be shown in both modes. In the menu part that only test mode has, it
+// would be gone in live mode, with no way back.
 function ModeToggle({ livemode, busy, onToggle }: { livemode: boolean; busy: boolean; onToggle: () => void }) {
-  // Optimistic visual position. The mode switch remounts the whole app
-  // subtree (ModeAwareQueryProvider is keyed on livemode — same remount
-  // that once ate the Toaster), so a thumb keyed to the SERVER state can
-  // never be seen to move: by the time livemode flips, this instance is
-  // gone and its replacement mounts already-arrived. Instead the thumb
-  // slides to the TARGET the moment it is clicked — the 200ms glide plays
-  // during the request — and the post-remount instance simply agrees with
-  // where it landed. AuthContext.setMode holds the livemode flip until the
-  // glide can finish (240ms floor — change these durations together), or
-  // a fast local round trip remounts mid-glide and the thumb freezes then
-  // snaps. On failure the render-phase reset below slides it back.
+  // Where the thumb is drawn: at the clicked side at once, before the server
+  // has answered. When the mode changes, the whole page is built anew, this
+  // component too. If the thumb waited for that, nobody would see it move.
+  //
+  // It takes 200ms to move. AuthContext.setMode waits at least 240ms before it
+  // changes the mode, so that the thumb arrives first. Change the two times
+  // together.
   const [pending, setPending] = useState<boolean | null>(null)
-  // Failure reset, done during render (React's sanctioned adjust-state-on-
-  // props-change pattern — an effect here trips the cascading-render lint):
-  // if the request finished and the server mode did NOT move to the pending
-  // target, drop the optimism and let the thumb slide back. Success needs no
-  // reset — the mode switch remounts this component with fresh state.
+  // If the switch failed, move the thumb back. This runs during the render, as
+  // React advises for state that follows a prop. After a success the component
+  // is new and needs no reset.
   if (pending !== null && !busy && livemode !== pending) setPending(null)
   const visual = pending ?? livemode
 
@@ -134,25 +122,22 @@ function ModeToggle({ livemode, busy, onToggle }: { livemode: boolean; busy: boo
           }
         }}
         className={cn(
-          // Segments are transparent hit-targets layered OVER the sliding
-          // thumb below; z-10 keeps labels above it.
+          // The labels are above the thumb (z-10), which slides under them.
           'relative z-10 flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-200',
           active ? activeText : 'text-muted-foreground hover:text-foreground cursor-pointer',
           busy && !active && 'opacity-50 cursor-not-allowed',
         )}
       >
         {busy && active ? (
-          // The spinner rides the segment the operator is switching TO —
-          // pending-state affordance on the thing they clicked, not on the
-          // mode they are leaving.
+          // The spinner is on the side that was clicked.
           <Loader2 size={11} className="animate-spin" aria-hidden="true" />
         ) : (
           <span
             className={cn(
               'h-1.5 w-1.5 rounded-full transition-colors duration-200',
               active ? (label === 'Live' ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-muted-foreground/40',
-              // Live is real money moving — the dot breathes like a record
-              // light (stilled under prefers-reduced-motion). Test stays still.
+              // The dot pulses in live mode, where money moves, unless the user
+              // prefers reduced motion.
               active && label === 'Live' && 'animate-pulse motion-reduce:animate-none',
             )}
           />
@@ -163,13 +148,9 @@ function ModeToggle({ livemode, busy, onToggle }: { livemode: boolean; busy: boo
   }
   return (
     <div role="radiogroup" aria-label="Test or live mode" className="relative flex w-full items-center rounded-lg bg-muted/60 p-1">
-      {/* The sliding thumb: one raised surface that TRAVELS between the two
-          positions (200ms ease-out; instant under prefers-reduced-motion).
-          Width is half the track minus the 4px padding ring; translate-x
-          moves it exactly one thumb-width. Driven by the OPTIMISTIC visual
-          position (see above) so the glide is actually visible. On Test the
-          thumb takes the test-mode band's tint and edge, so the switch and
-          the band say the same thing; on Live it is the plain raised surface. */}
+      {/* The thumb: half as wide as the track, so moving it by its own width
+          brings it to the other side. It follows visual, which changes at the
+          click. In test mode it has the colors of the test banner. */}
       <span
         aria-hidden="true"
         className={cn(
@@ -185,38 +166,35 @@ function ModeToggle({ livemode, busy, onToggle }: { livemode: boolean; busy: boo
 }
 
 
-// Query params that select a view rather than reference a row, and so
-// remain valid across a test/live switch. Everything else is dropped on
-// toggle — see handleToggleMode.
+// The query parameters that stay when the mode is switched, because they choose
+// a view and not a row (handleToggleMode).
 const MODE_INDEPENDENT_PARAMS = ['tab'] as const
 
-// The shell of every signed-in page: the sidebar, the mode banners and the
-// phone top bar, with the open page in the content area. main.tsx renders it
-// once, as the layout route around those pages, so it stays mounted while
-// the operator moves between them.
+// The frame of every signed-in page: the sidebar, the banners and the top bar
+// on a phone. main.tsx draws it once around those pages, so it stays when the
+// operator goes to another page.
 export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const mainRef = useRef<HTMLElement | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  // The phone menu closes when the page changes, also on the browser's Back
-  // button. Set during render, as React advises for state that follows a prop.
+  // Close the phone menu when the page changes, also with the browser's Back
+  // button. This runs during the render, as React advises for state that
+  // follows a prop.
   const [menuPath, setMenuPath] = useState(location.pathname)
   if (menuPath !== location.pathname) {
     setMenuPath(location.pathname)
     setSidebarOpen(false)
   }
-  // A new page opens at the top of the content pane, which outlives it.
+  // Start a new page at its top, because the pane stays from the page before.
   useLayoutEffect(() => {
     mainRef.current?.scrollTo({ top: 0 })
   }, [location.pathname])
-  // A page change refreshes the data on screen that is older than its stale
-  // time: the sidebar counts and the setup checklist below, and the
-  // workspace settings when the new page reads them. The shell used to
-  // remount on every page change, which did this.
-  // It runs after the old page's queries have stopped, and joins a fetch the
-  // new page has started instead of cancelling it.
+  // When the page changes, refresh what is on screen and out of date: the
+  // counts in the sidebar, the setup checklist and the settings. This runs
+  // after the old page's queries have stopped. It does not cancel what the new
+  // page is already loading.
   useEffect(() => {
     void queryClient.refetchQueries({ type: 'active', stale: true }, { cancelRefetch: false })
   }, [location.pathname, queryClient])
@@ -224,7 +202,8 @@ export function Layout() {
   const { dark, toggle: toggleDark } = useDarkMode()
   const { user, logout, setMode } = useAuth()
   const [modeBusy, setModeBusy] = useState(false)
-  // Switching mode remounts the page, so unsaved changes on it ask first.
+  // Switching the mode builds the page anew, so ask first if it has unsaved
+  // changes.
   const [confirmModeSwitch, setConfirmModeSwitch] = useState(false)
   const requestToggleMode = () => {
     if (hasUnsavedChanges()) setConfirmModeSwitch(true)
@@ -237,24 +216,19 @@ export function Layout() {
     try {
       await setMode(next)
       toast.success(next ? 'Switched to live mode' : 'Switched to test mode')
-      // A record lives in one mode: from its page, go to its list in the
-      // other mode (listPathFor), not to a "Couldn't load" that Retry can't
-      // fix.
+      // A customer or an invoice exists in one mode only. So go from its page
+      // to the list (listPathFor). The page itself could not be loaded in the
+      // other mode.
       const list = listPathFor(location.pathname)
       if (list) {
         navigate(list, { replace: true })
         return
       }
-      // Strip mode-scoped query params before staying on the page. Params
-      // that name a ROW or an offset into the other mode's dataset go
-      // stale the moment the mode flips: Usage Events' ?customer=<id>
-      // filters on an id that doesn't exist in the new mode, and a ?page=
-      // deep into 74 test invoices is out of range against 1 live one.
-      //
-      // MODE_INDEPENDENT_PARAMS survives the strip: ?tab= selects a pane,
-      // not a row. Dropping it bounced the operator off Settings→Payments,
-      // Pricing→meters/rules and Webhooks→events on every toggle — the
-      // three surfaces whose whole point is comparing test against live.
+      // Drop the query parameters that belong to one mode. The customer in
+      // ?customer= does not exist in the other, and ?page= may be past its last
+      // page. Keep those that only choose a view (MODE_INDEPENDENT_PARAMS),
+      // such as ?tab=, so that the operator can compare the same tab in both
+      // modes.
       if (location.search) {
         const kept = new URLSearchParams()
         const current = new URLSearchParams(location.search)
@@ -274,8 +248,8 @@ export function Layout() {
       setModeBusy(false)
     }
   }
-  // Drives the live-mode Stripe-missing hard-blocker. The launcher itself
-  // calls the same hook — React Query dedupes by key, so no duplicate fetches.
+  // Says whether live mode has no working Stripe key. The setup checklist uses
+  // the same hook, and React Query then loads the data only once.
   const { liveStripe, offerShowAgain: offerShowChecklist, setDismissed: setChecklistHidden } = useOnboardingSteps()
   const liveBanner = liveStripeBanner(liveStripe)
 
@@ -289,7 +263,7 @@ export function Layout() {
     navigate('/login', { replace: true })
   }
 
-  // Global keyboard shortcut: Cmd/Ctrl+K opens the command palette.
+  // Cmd+K or Ctrl+K opens the search.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
@@ -301,9 +275,8 @@ export function Layout() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // Sidebar nav badge: the open invoices count.
-  // Stale data is fine — these are background hints; the page-change
-  // refresh above gives the operator a near-real-time count.
+  // The number of open invoices in the sidebar. It may be a little old. It is
+  // refreshed when the page changes.
   const analyticsQuery = useQuery({
     queryKey: ['layout', 'analytics-overview'],
     queryFn: () => api.getAnalyticsOverview(),
@@ -318,7 +291,7 @@ export function Layout() {
 
   const closeSidebar = () => setSidebarOpen(false)
 
-  // Escape closes the mobile menu, as it does every other overlay.
+  // Escape closes the phone menu.
   useEffect(() => {
     if (!sidebarOpen) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSidebarOpen(false) }
@@ -340,12 +313,7 @@ export function Layout() {
         </button>
       </div>
 
-      {/* Mode switch — top of the sidebar, the environment-switcher slot
-          (Clerk/WorkOS pattern). Every reference product puts the test/live
-          switch at the TOP (Stripe/Razorpay top-right; Clerk/WorkOS top-left
-          near the org). We keep it sidebar-native rather than a top bar so
-          there's no empty full-width band, but at the TOP where the eye and
-          muscle memory expect it. */}
+      {/* The mode switch, at the top, where people look for it */}
       {user && (
         <div className="px-3 pt-3">
           <ModeToggle
@@ -356,7 +324,7 @@ export function Layout() {
         </div>
       )}
 
-      {/* Search trigger */}
+      {/* Search */}
       <div className="px-3 pt-3">
         <button
           onClick={() => setCommandOpen(true)}
@@ -364,7 +332,8 @@ export function Layout() {
         >
           <Search size={14} />
           <span className="flex-1 text-left">Search...</span>
-          {/* Keyboard hint only where there is a keyboard (not the phone menu). */}
+          {/* Show the shortcut only where there is a keyboard, so not in the
+              phone menu. */}
           <kbd className="hidden md:inline text-[11px] bg-background px-1.5 py-0.5 rounded border border-border font-medium text-muted-foreground">
             {navigator.platform?.includes('Mac') ? '\u2318' : 'Ctrl+'}K
           </kbd>
@@ -392,11 +361,10 @@ export function Layout() {
         ))}
       </ScrollPane>
 
-      {/* Footer — account menu (who am I). The mode switch lives at the TOP
-          of the sidebar (environment-switcher slot), not here. */}
+      {/* The account menu */}
       <div className="space-y-0.5 border-t border-border p-2">
-        {/* Setup progress lives here, not as a floating pill: the pill sat
-            over page content (buttons, last table rows) on every page. */}
+        {/* The setup progress is a row here. Floating over the page, it would
+            cover buttons and table rows. */}
         <OnboardingLauncher onOpen={closeSidebar} />
         <NavLink item={SETTINGS_NAV} pathname={location.pathname} onClick={closeSidebar} />
         {user && (
@@ -436,9 +404,10 @@ export function Layout() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => {
-                  // Opens a prefilled GitHub issue. Built at click-time so the
-                  // request_id is the freshest one. The issue is public, so the
-                  // body carries no tenant id and no dashboard URL.
+                  // Opens a new GitHub issue with some text filled in. Read the
+                  // request ID at the click, to have the newest. The issue is
+                  // public, so never add the tenant's ID or the dashboard's
+                  // address.
                   const requestId = getLastRequestId()
                   const body =
                     `What happened:\n\n\n` +
@@ -455,8 +424,8 @@ export function Layout() {
                 <MessageSquareWarning />
                 <span>Report an issue</span>
               </DropdownMenuItem>
-              {/* The only way back once the setup checklist's X was used.
-                  Absent once every step is done: the pill wouldn't return. */}
+              {/* Brings the setup checklist back after it was hidden. It is
+                  left out once every step is done. */}
               {offerShowChecklist && (
                 <DropdownMenuItem onClick={() => setChecklistHidden(false)}>
                   <ListChecks />
@@ -486,7 +455,7 @@ export function Layout() {
 
   return (
     <div className="flex h-screen">
-      {/* Mobile overlay */}
+      {/* Dark layer behind the phone menu */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-black/20 backdrop-blur-sm z-30 md:hidden"
@@ -494,19 +463,19 @@ export function Layout() {
         />
       )}
 
-      {/* The setup checklist panel: one copy, outside both sidebars. */}
+      {/* The setup checklist's panel. It is here because the sidebar is drawn
+          twice. */}
       <SetupChecklistPanel />
 
-      {/* Sidebar - desktop */}
+      {/* Sidebar on a wide screen */}
       <aside className="hidden md:flex w-60 bg-card border-r border-border flex-col shrink-0">
         {sidebarContent}
       </aside>
 
-      {/* Sidebar - mobile */}
-      {/* inert when closed: the drawer is only translated off-canvas, so
-          without it every control inside — including the Test/Live switch —
-          stays tab-reachable while invisible; the first Tab press on mobile
-          could focus (and Enter could flip) the mode switch sight unseen. */}
+      {/* Sidebar on a phone */}
+      {/* When closed, the menu is only moved off the screen. inert then keeps
+          the Tab key out of it. Otherwise a user could reach and press the mode
+          switch without seeing it. */}
       <aside
         inert={!sidebarOpen}
         className={cn(
@@ -517,25 +486,16 @@ export function Layout() {
         {sidebarContent}
       </aside>
 
-      {/* Main content.
-          Goes through ScrollPane for the same reason the sidebar does, and it
-          is the pane where the omission cost most: this is where every page's
-          content lives, so on any window shorter than the page the last card
-          was sliced with nothing on screen saying so. There is no document
-          scrollbar to fall back on either — the shell is exactly viewport
-          height, so the browser draws none, and macOS hides overlay scrollbars
-          until you are already scrolling. */}
+      {/* The page itself. Use ScrollPane, because the window never scrolls
+          here, and macOS hides scrollbars. Without its shadow, nothing would
+          show that the page goes on below. */}
       <ScrollPane as="main" ref={mainRef} className="flex-1 bg-background">
-        {/* Header stack — mode/safety banner + top-bar, pinned together so
-            whichever banner is live (Stripe-missing hard blocker in live
-            mode, test-mode strip otherwise) can never scroll out of sight.
-            Mirrors Stripe's persistent chrome — the single strongest guard
-            against "did I just do that on live?" operator confusion. */}
+        {/* The banner and the top bar stay in place while the page scrolls, so
+            that the operator always sees which mode they are in. */}
         <div className="sticky top-0 z-20">
-          {/* Live mode that cannot charge cards: no live key, or one Stripe
-              refused (liveStripeBanner says what each means). Non-dismissible;
-              the fix is in Settings. Mutually exclusive with the test-mode
-              banner (this only fires in live mode). */}
+          {/* Live mode cannot charge cards, because the Stripe key is missing
+              or refused (liveStripeBanner). The banner cannot be closed,
+              because only Settings fixes it. */}
           {user && user.livemode && liveBanner && (
             <div
               role="alert"
@@ -553,11 +513,9 @@ export function Layout() {
               </Link>
             </div>
           )}
-          {/* Test mode reads at a glance: a pale amber band with an amber
-              edge, matching the sidebar's Test button. It is a normal state,
-              so it is a tint, not a solid colour, and has the flask icon and
-              its own colours, never the warning triangle or the warning
-              colours, which stay for real problems. */}
+          {/* The test mode banner. Test mode is normal, so the banner has a
+              pale color and a flask. The warning colors and the warning
+              triangle are only for real problems. */}
           {user && !user.livemode && (
             <div
               role="status"
@@ -570,12 +528,7 @@ export function Layout() {
               </span>
             </div>
           )}
-          {/* Top bar — MOBILE ONLY (hamburger + logo). On desktop this row
-              no longer exists: its only occupant was the mode toggle, which
-              made it a full-width band that was ~85px of empty chrome on
-              every page (a reader reviewing the README hero caught it). The
-              toggle now lives in the fixed sidebar above the account block;
-              the mode BANNER above stays sticky and is the loud signal. */}
+          {/* The top bar, only on a phone: the menu button and the logo */}
           <div className="md:hidden border-b border-border bg-card">
             <div className={cn(CONTENT_BAND, 'flex items-center gap-3 px-4 py-3')}>
               <button
@@ -590,9 +543,9 @@ export function Layout() {
           </div>
         </div>
         <div className={cn(CONTENT_BAND, 'p-4 md:p-8')}>
-          {/* A page whose code is still downloading shows a spinner here,
-              inside the shell. So does a page waiting for the account
-              settings, whose time zone and currency it may send. */}
+          {/* Show a spinner inside the frame while the page's code or the
+              account settings load. The page needs the settings for the time
+              zone and the currency. */}
           <AccountSettingsGate>
             <Suspense
               fallback={
@@ -607,9 +560,9 @@ export function Layout() {
         </div>
       </ScrollPane>
 
-      {/* Command Palette */}
+      {/* Search */}
       <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
-      {/* Outside sidebarContent, which renders twice (desktop and phone). */}
+      {/* Not in sidebarContent, which is drawn twice. */}
       {user && (
         <DiscardChangesDialog
           open={confirmModeSwitch}

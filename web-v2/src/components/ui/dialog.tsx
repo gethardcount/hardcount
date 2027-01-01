@@ -53,10 +53,8 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          // grid-cols-[minmax(0,1fr)] + *:min-w-0: the one column is exactly
-          // the dialog's width, so a long label (a plan name in a picker)
-          // truncates instead of widening the content past the dialog edge
-          // and pushing the footer buttons out of reach.
+          // The one column is exactly as wide as the dialog. Otherwise a long
+          // label would make it wider and push the buttons off the edge.
           "fixed top-1/2 left-1/2 z-50 grid grid-cols-[minmax(0,1fr)] *:min-w-0 max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
@@ -106,9 +104,8 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        // Sticky: a dialog taller than the viewport scrolls (DialogContent caps
-        // its height), and the actions stay in reach instead of scrolling out
-        // of view. Opaque background so scrolled content doesn't show through.
+        // The buttons stay in view when a tall dialog scrolls. The background
+        // is solid, so that the content does not show through.
         "sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-[color-mix(in_oklch,var(--muted)_50%,var(--popover))] p-4 sm:flex-row sm:justify-end",
         className
       )}

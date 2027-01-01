@@ -1,19 +1,10 @@
-// Per-customer usage view. Two stacked sections:
+// A customer's usage, in two parts. UpcomingInvoicesSection shows the current
+// period: how far it is, the total so far and the last invoice. ActivitySection
+// shows the usage of a chosen time range, by day and by meter.
 //
-//   1. <UpcomingInvoicesSection> — Stripe / Lago / Orb / Metronome
-//      pattern. One card for the customer's plan: cycle progress, the
-//      total so far, and a link to the last finalized invoice for rollover transparency.
-//   2. <ActivitySection> — AWS / Datadog / OpenAI pattern. Customer-
-//      level rolling-window view with daily bar chart and per-meter
-//      drill-down for multi-dim attribution.
-//
-// The split is deliberate: cycle-bound and window-bound surfaces
-// answer different operator questions ("what comes next?" vs
-// "what happened?") and conflating them via tabs (the prior shape)
-// produced the cycle-rollover trap where Current cycle showed $0
-// even though the customer had a full month of activity. Research
-// across 7 reference platforms confirmed this two-surface structure
-// is the industry-standard answer.
+// They are not tabs, because they answer different questions. Just after a new
+// period starts, the first shows $0 although the customer used much the day
+// before, and only the second shows that.
 
 import { money, unitScale } from '@/lib/priceDisplay'
 import { invoiceLabel } from '@/lib/invoiceDocument'
@@ -51,11 +42,12 @@ import { ChevronDown, ChevronRight, Activity, Loader2, Receipt } from 'lucide-re
 // Top-level wrapper
 // ============================================================================
 
-// The sections below take their now from hooks/useNow for the cycle bar,
-// last-invoice "X ago" and activity window, and wait while it is not known.
-// currency: the customer's currency (useCustomerCurrency), used for a figure
-// the server sent without one, such as an empty window's $0. Undefined while
-// it loads, and such a figure reads "—" until then.
+// The sections below take the time from hooks/useNow, and leave out what
+// depends on it until it is known.
+//
+// currency is the customer's currency (useCustomerCurrency). It is used where
+// the server sent none, such as the $0 of a range without usage. While it is
+// undefined, such an amount shows as "—".
 export function CostDashboard({ customer, currency }: { customer: Customer; currency?: string }) {
   return (
     <div className="space-y-6">
@@ -72,12 +64,11 @@ export function CostDashboard({ customer, currency }: { customer: Customer; curr
 function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
   const { data: subsRes, isLoading, isError, error, refetch } = useCustomerSubscriptions(customerId, 'active')
 
-  // The plan's now, for its cycle bar and last-invoice "X ago": the period
-  // bounds and the invoice's created_at are on the record's clock. Undefined
-  // while that clock is not known.
+  // The current time, for the days left and the age of an invoice. Undefined
+  // until the customer has loaded.
   const resolveNow = useNowResolver()
 
-  // A customer has one active record at most.
+  // A customer has at most one active subscription.
   const sub: Subscription | undefined = subsRes?.data[0]
 
   return (
@@ -113,9 +104,9 @@ function UpcomingInvoicesSection({ customerId }: { customerId: string }) {
 }
 
 function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscription; customerId: string; effectiveNow: EffectiveNow | undefined }) {
-  // The plan's next invoice as create_preview prices it: the usage recorded so
-  // far. A failure is shown with Retry, and an empty preview as $0.00 with the
-  // server's notes.
+  // The plan's next invoice, with the usage so far, from create_preview. If
+  // that fails, the error is shown with Retry. Without usage it shows $0.00 and
+  // the server's notes.
   const { data: preview, error: previewError, refetch: refetchPreview, isFetching: previewFetching } = useQuery({
     queryKey: ['upcoming-preview', customerId, sub.id],
     queryFn: () => api.createInvoicePreview({ customer_id: customerId }),
@@ -124,10 +115,8 @@ function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscript
   const view = previewView(preview, previewError, preview?.totals[0]?.currency ?? 'USD')
   const notes = preview ? invoicePreviewNotes(preview).notes : []
 
-  // Last issued invoice for this sub (newest first, drafts skipped: a draft
-  // has not been sent). Renders inline as the rollover-transparency line
-  // (Stripe Dashboard pattern). Fetched separately so a missing-invoice
-  // tenant (sub never billed yet) doesn't block the rest of the card.
+  // The newest invoice that is not a draft. It is a query of its own, so that
+  // the rest of the card does not wait for it.
   const { data: lastInvoice } = useQuery({
     queryKey: ['last-invoice', customerId, sub.id],
     queryFn: async () => {
@@ -145,7 +134,8 @@ function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscript
   return (
     <Card>
       <CardContent className="p-5 space-y-4">
-        {/* Header — plan name + sub id (small) + cycle progress */}
+        {/* Header: the plan's name, the subscription's ID and how far the
+            period is */}
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-3">
             <p className="text-sm font-medium text-foreground">
@@ -184,7 +174,7 @@ function UpcomingInvoiceCard({ sub, customerId, effectiveNow }: { sub: Subscript
           </div>
         )}
 
-        {/* Last invoice — rollover transparency */}
+        {/* The last invoice, which shows where the earlier usage went */}
         {lastInvoice && <LastInvoiceLine invoice={lastInvoice} effectiveNow={effectiveNow} />}
       </CardContent>
     </Card>
@@ -195,9 +185,9 @@ function planNameFromPreview(preview: InvoicePreview | null | undefined): string
   return preview?.plan_name
 }
 
-// CycleProgress draws the period's label and its bar. The day count and the
-// filled part are counted from now, and are left out while it is not known or
-// when the period's start or end does not parse.
+// CycleProgress draws the period and a bar that shows how far it is. Without
+// now, or with dates that cannot be read, it leaves out the bar and the day
+// count.
 function CycleProgress({ start, end, label, now }: { start: string; end: string; label?: string; now: EffectiveNow | undefined }) {
   const progress = now === undefined ? undefined : cycleProgress(start, end, now)
 
@@ -220,9 +210,9 @@ function CycleProgress({ start, end, label, now }: { start: string; end: string;
   )
 }
 
-// How many of the subscription's newest invoices "Last invoice" looks through
-// for one that is not a draft. Only a one-off invoice an operator put on the
-// subscription, which v0.15.0 still let them do, can be a draft.
+// How many of the newest invoices are read to find one that is not a draft.
+// Only an invoice that an operator added by hand, which v0.15.0 still allowed,
+// can be a draft here.
 const LAST_INVOICE_SCAN = 10
 
 function LastInvoiceLine({ invoice, effectiveNow }: { invoice: Invoice; effectiveNow: EffectiveNow | undefined }) {
@@ -235,8 +225,8 @@ function LastInvoiceLine({ invoice, effectiveNow }: { invoice: Invoice; effectiv
     >
       <div className="flex items-center gap-2 min-w-0">
         <span className="text-muted-foreground">Last invoice:</span>
-        {/* The same badge as the invoice list: a void reads Void, not the
-            payment_status it kept ("pending"). */}
+        {/* Show the same badge as the invoice list. payment_status would say
+            "pending" for a voided invoice. */}
         <StatusBadge status={invoiceStatus(invoice, effectiveNow)} />
         <span className="font-mono text-foreground truncate">{invoiceLabel(invoice)}</span>
       </div>
@@ -250,9 +240,8 @@ function LastInvoiceLine({ invoice, effectiveNow }: { invoice: Invoice; effectiv
   )
 }
 
-// timeAgo — CostDashboard's richer "X ago" ladder (adds weeks/months tails, for
-// invoices that can be months old). Requires an anchor; build it with the
-// resolver.
+// timeAgo returns "X ago", up to weeks and months, because an invoice can be
+// old.
 function timeAgo(iso: string, now: EffectiveNow): string {
   const m = Math.floor(sinceMs(iso, now) / 60_000)
   if (m < 1) return 'just now'
@@ -268,7 +257,7 @@ function timeAgo(iso: string, now: EffectiveNow): string {
 }
 
 // ============================================================================
-// Activity — customer-level time-window view with chart + meter drill-down
+// Activity: the usage of a time range, as a chart and by meter
 // ============================================================================
 
 type ActivityPreset = 'cycle' | 'last_7d' | 'last_30d' | 'last_90d'
@@ -280,9 +269,9 @@ const ACTIVITY_PRESETS: { value: ActivityPreset; label: string }[] = [
   { value: 'last_90d', label: '90d' },
 ]
 
-// activityPresetToParams anchors the rolling window's upper bound to `now`. The
-// 'cycle' preset returns undefined on purpose — the backend defaults it to the
-// current cycle.
+// activityPresetToParams returns the time range of a preset, which ends at now.
+// For 'cycle' it returns undefined, and the server then takes the current
+// period.
 function activityPresetToParams(p: ActivityPreset, now: EffectiveNow): { from?: string; to?: string } | undefined {
   if (p === 'cycle') return undefined
   const days = p === 'last_7d' ? 7 : p === 'last_30d' ? 30 : 90
@@ -291,23 +280,21 @@ function activityPresetToParams(p: ActivityPreset, now: EffectiveNow): { from?: 
 
 function ActivitySection({ customer, currency }: { customer: Customer; currency?: string }) {
   const customerId = customer.id
-  // Opens on the current billing cycle, the window the Upcoming card and the
-  // invoice use (ADR-121). A rolling 30 days never matched a cycle, so its
-  // total disagreed with the invoice above it.
+  // Start with the current billing period, like the Upcoming card and the
+  // invoice (ADR-121). With the last 30 days, the total would differ from the
+  // invoice above it.
   const [preset, setPreset] = useState<ActivityPreset>(DEFAULT_ACTIVITY_PRESET)
 
-  // Anchor the rolling window to the customer's now. Keyed into the query; it
-  // keeps one value per mount (useNowFor), so the key does not change between
-  // renders. Both reads wait until now is known, and the section shows its
-  // spinner meanwhile.
+  // A range ends at the customer's now. That value stays the same while the
+  // page is open (useNowFor), so the query's key does not change. Until it is
+  // known, the queries wait and a spinner is shown.
   const now = useNowFor(customer)
 
-  // The cycle query is shared with the Margin card's "Current period".
-  // fetchCustomerUsageOrNull turns 422 customer_has_no_plan (the
-  // documented "no current cycle" state) and 404 into null, so the section
-  // renders its empty state instead of a red error. The rolling read's key
-  // says 'rolling', so while the Cycle tab is open its idle read holds no
-  // entry that looks like the cycle read.
+  // cycleQuery is the usage of the current period, which the Margin card reads
+  // with the same query. A customer without a plan has no current period (422
+  // customer_has_no_plan). This card is then empty and shows no error
+  // (fetchCustomerUsageOrNull). rollingQuery has 'rolling' in its key, so the
+  // two never share an entry.
   const cycleQuery = useCurrentCycleUsage(customer, preset === 'cycle')
   const rollingQuery = useQuery({
     queryKey: ['customer-usage', customerId, 'rolling', preset, now],
@@ -318,8 +305,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
   const { data, error, refetch } = query
   const isLoading = query.isLoading || now === undefined
 
-  // An empty window points at the customer's newest usage, with a link that
-  // opens Usage events on a range that includes it.
+  // Without usage in the range, link to the customer's newest usage.
   const empty = !!data && usageWindowIsEmpty(data.buckets)
   const latestQuery = useLatestUsageAt(customerId, empty)
   const latestAt = empty && data && latestQuery.data && isOutsideWindow(latestQuery.data, data.period.from, data.period.to)
@@ -333,10 +319,9 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
     : null
 
   const unpriced = useMemo(() => unpricedMeters(data?.meters ?? []), [data])
-  // One figure per currency: totals has one entry per currency, and adding
-  // them would mix currencies. No "N events" line: total_quantity is billed
-  // quantity in each meter's own unit, not an event count; the meter rows
-  // below show each quantity with its unit.
+  // Show one total for each currency, because amounts in two currencies cannot
+  // be added. Do not call total_quantity a number of events. It is the billed
+  // quantity, in each meter's own unit.
   const zeroCurrency = data?.totals[0]?.currency ?? currency
   const totalText = data ? (amountsByCurrencyText(data.totals) ?? (zeroCurrency ? formatCents(0, zeroCurrency) : '—')) : ''
   const note = data ? usageNote(data.period) : null
@@ -390,8 +375,8 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
         </Card>
       ) : (
         <div className="space-y-4">
-          {/* Window total — primary KPI for this surface (the
-              period's total so far is on the Upcoming invoice card above). */}
+          {/* The total of the range. The period's total is on the Upcoming
+              card. */}
           <Card>
             <CardContent className="px-5 py-4">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{activityTotalLabel(data.period)}</p>
@@ -408,14 +393,11 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
             </CardContent>
           </Card>
 
-          {/* Daily bar chart — primary visual primitive 5/7 reference
-              platforms (Datadog, OpenAI, Anthropic, AWS, Orb) build
-              their per-customer view around. Hidden if no events. */}
+          {/* The chart by day, left out when there is no usage */}
           {data.buckets.length > 0 && data.meters.length > 0 && <UsageChart usage={data} />}
 
-          {/* Usage with no price: a plain notice built from the no_price
-              rows, with the quantity per meter and a link to the meter. The
-              server's own warning sentences go in Details. */}
+          {/* Usage that no price bills: the quantity for each meter, with a
+              link to it. The server's own warnings go in Details. */}
           {unpriced.length > 0 ? (
             <Callout
               tone="amber"
@@ -454,7 +436,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
             </Callout>
           )}
 
-          {/* Per-meter cards with rule-resolution drill-down */}
+          {/* One card for each meter, with its prices */}
           {data.meters.length === 0 ? (
             <Card>
               <CardContent className="p-8 text-center">
@@ -475,7 +457,7 @@ function ActivitySection({ customer, currency }: { customer: Customer; currency?
 }
 
 // ============================================================================
-// UsageChart — daily-grain stacked bar chart by meter
+// UsageChart: one bar for each day, divided by meter
 // ============================================================================
 
 function UsageChart({ usage }: { usage: CustomerUsage }) {
@@ -488,9 +470,9 @@ function UsageChart({ usage }: { usage: CustomerUsage }) {
   const data = useMemo(
     () =>
       usage.buckets.map(b => {
-        // bucket_start is the UTC midnight that starts a UTC-day bucket:
-        // label the day it names, not that instant in the tenant TZ
-        // (which read one day early west of UTC).
+        // bucket_start is the UTC midnight at which a day starts. Show it as
+        // that day. In the account's zone it would be the day before, anywhere
+        // west of UTC.
         const row: Record<string, number | string> = {
           date: b.bucket_start,
           label: utcBucketLabel(b.bucket_start, 'MMM d'),
@@ -503,8 +485,7 @@ function UsageChart({ usage }: { usage: CustomerUsage }) {
     [usage.buckets, meters],
   )
 
-  // Stable index-based palette; meter colours don't shift across
-  // renders so the chart reads consistently turn-over-turn.
+  // A meter keeps its color, because it is chosen by its place in the list.
   const palette = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899']
 
   return (
@@ -570,15 +551,14 @@ function UsageChart({ usage }: { usage: CustomerUsage }) {
 }
 
 // ============================================================================
-// Per-meter card with rule-resolution drill-down
+// One card for each meter, with its prices
 // ============================================================================
 
-// Top-N cap for the rule breakdown. AWS Cost Explorer's "9 named bars
-// + 1 Other" is the cleanest documented top-N treatment in the field;
-// adopted exactly. Operators who want the long tail go to CSV.
+// How many prices a meter shows. The rest are added up in one row, and the CSV
+// export has them all.
 const RULE_TOP_N = 9
 
-// The id of the folded "(N more prices)" row.
+// The ID of the row that adds up the rest
 const OTHER = '__other__'
 
 function MeterRow({ meter }: { meter: CustomerUsageMeter }) {
@@ -587,8 +567,8 @@ function MeterRow({ meter }: { meter: CustomerUsageMeter }) {
   const hasMultipleRules = meter.prices.length > 1 || hasUnmatched
 
   const visibleRules = useMemo<CustomerUsagePrice[]>(() => {
-    // no_price rows never fold into the "(N more)" bucket and always
-    // render last — a not-billed warning must not hide in the long tail.
+    // Usage without a price always gets its own rows, at the end. It is not
+    // billed, so it must not be hidden among "N more prices".
     const matched = meter.prices.filter(r => !r.no_price)
     const unmatched = meter.prices.filter(r => r.no_price)
     const sorted = [...matched].sort((a, b) => b.amount_cents - a.amount_cents)
@@ -684,22 +664,19 @@ function RuleRow({
 }) {
   const qty = Number(rule.quantity)
   const pct = totalCents > 0 ? (rule.amount_cents / totalCents) * 100 : 0
-  // Per-unit price to show, in decimal cents: the backend's unit_amount_decimal
-  // — the price's rate, the SAME value the invoice shows (amount÷qty only
-  // when its windows were priced at different rates), authoritative because
-  // it is the rate the line was priced at. NO client-side fallback: if the backend didn't send it we
-  // show no rate rather than re-deriving amount÷qty — an absent rate is then a
-  // visible signal something's wrong, not silently papered over with a proxy
-  // (no-heuristic-proxies / no-silent-fallbacks). Rendered via formatRate so a
-  // real sub-cent rate never collapses to $0.0000.
+  // The rate of the price, as the server sends it (unit_amount_decimal, in
+  // cents). The invoice shows the same one. Without it, show no rate. Amount
+  // divided by quantity could be a different number, and would hide that the
+  // rate is missing. formatRate keeps a rate below one cent from showing as
+  // zero.
   const rateCents = rule.unit_amount_decimal ?? null
   const isOther = rule.price_id === OTHER
   const hasDimensions =
     !isOther && rule.dimension_match && Object.keys(rule.dimension_match).length > 0
 
   if (rule.no_price) {
-    // Usage no price of the plan took: billed nothing. This row is a
-    // warning, not a spend line — no rate, no share bar, amber treatment.
+    // No price of the plan bills this usage. The row is a warning, so it has no
+    // rate and no bar.
     return (
       <div className="px-5 py-3 border-b border-border last:border-b-0 space-y-1">
         <div className="flex items-baseline justify-between gap-4">
@@ -743,8 +720,7 @@ function RuleRow({
         </span>
       </div>
 
-      {/* Mixpanel-flavoured per-row proportion bar — "this rule's share
-          of the meter's total spend" at a glance. Capped at 100%. */}
+      {/* This price's part of the meter's total */}
       <div className="h-1 bg-muted rounded-full overflow-hidden">
         <div
           className="h-full bg-primary/80 rounded-full"
@@ -756,9 +732,8 @@ function RuleRow({
         <span>
           {qty.toLocaleString(undefined, { maximumFractionDigits: 4 })} {unit}
           {rateCents != null && Number(rateCents) > 0 && !isOther && (
-            // Token rates quote per-1M — the same convention as the Pricing
-            // pages and (since #766) every invoice surface; a per-token
-            // "@ $0.000003/tokens" here contradicted the invoice one click away.
+            // Show a token rate for 1M tokens, as the Pricing pages and the
+            // invoices do.
             <span className="ml-2">
               @ {unitScale(unit).scale > 0
                 ? `${money(String(rateCents), unitScale(unit).scale, currency)} / ${unitScale(unit).per}`

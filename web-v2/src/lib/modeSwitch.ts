@@ -1,8 +1,6 @@
-// listPathFor is where a test/live switch takes you from a record's own
-// page: that record's list in the other mode. A record lives in one mode, so
-// staying on its page after the switch could only say "Couldn't load" with a
-// Retry that can never work (B-18); Stripe sends you to the list too. Null
-// for any page that is not one record's page: those stay where they are.
+// listPathFor returns the list to open when the mode changes on the page of one
+// record. A record is only in one mode, so its page could not be loaded in the
+// other. It returns null for any other page, which stays open.
 const DETAIL_TO_LIST: [RegExp, string][] = [
   [/^\/customers\/[^/]+\/?$/, '/customers'],
   [/^\/invoices\/[^/]+\/?$/, '/invoices'],

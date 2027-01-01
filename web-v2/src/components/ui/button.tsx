@@ -10,15 +10,11 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          // Premium-tier primary: subtle lift (shadow-sm) + a hairline inner
-          // top highlight for depth, and a UNIVERSAL hover darken — the old
-          // rule ([a]:hover:) only fired on anchor-rendered buttons, so real
-          // <button> primaries gave no hover feedback anywhere in the app.
+          // The hover color is on every primary button. With [a]:hover: only
+          // links would have it.
           "bg-primary text-primary-foreground shadow-sm inset-shadow-[0_1px_0_0_rgba(255,255,255,0.12)] hover:bg-primary/90 active:shadow-none",
         outline:
-          // Soft-raised secondary (Vercel-style): sits a hair above the page
-          // via shadow-xs, settles flat on press (active:shadow-none pairs
-          // with the base translate-y-px).
+          // A little raised above the page, and flat while it is pressed.
           "border-border bg-background shadow-xs hover:bg-muted hover:text-foreground active:shadow-none aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
           "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80 active:shadow-none aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
@@ -57,11 +53,9 @@ function Button({
   render,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
-  // Base UI needs to know when the rendered element is not a native
-  // <button> (render={<a/>} / render={<Link/>}) or it emits an a11y
-  // error and keeps button-only semantics on an anchor. Derive it here
-  // at the one shared wrapper instead of per call site; an explicit
-  // nativeButton prop still wins.
+  // Tell Base UI when the button is drawn as a link. Otherwise it reports an
+  // accessibility error and treats the link as a button. An explicit
+  // nativeButton wins.
   const isNative =
     nativeButton ??
     (render === undefined || (isValidElement(render) && render.type === "button"))

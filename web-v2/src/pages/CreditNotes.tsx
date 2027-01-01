@@ -99,13 +99,12 @@ export default function CreditNotesPage() {
   const page = Math.max(1, parseInt(urlState.page) || 1)
   const queryClient = useQueryClient()
 
-  // Server-side sort: pass sort/dir; backend tie-breaks on id.
+  // The server sorts. Notes that are equal are sorted by ID.
   const notesQueryParams = useMemo(() => {
     const params = new URLSearchParams()
-    // Explicit page-size ceiling (server clamps at 100; the implicit
-    // default was 25, silently truncating the list under the client-side
-    // pagination). Search here spans joined customer/invoice fields, so
-    // rows stay client-paginated; the notice below surfaces truncation.
+    // Ask for 100, which is the most the server sends. Without this it sends
+    // 25. The search also looks at the customer and the invoice, so it runs
+    // here, over the loaded notes. The notice below says when there are more.
     params.set('limit', '100')
     if (filterStatus) params.set('status', filterStatus)
     if (refundStatusFilter) params.set('refund_status', refundStatusFilter)
@@ -118,10 +117,8 @@ export default function CreditNotesPage() {
     queryFn: () => api.listCreditNotes(notesQueryParams),
   })
 
-  // Fetch only the customers + invoices referenced by visible credit
-  // notes (avoids the "Unknown" / truncated-ID pagination bug — see
-  // Invoices.tsx for full rationale). Both lookups re-fetch when the
-  // visible credit-note page changes.
+  // Load only the customers and invoices that these notes name. A list of all
+  // customers comes in pages, and those on later pages would show as unknown.
   const refIds = useMemo(() => {
     const cSet = new Set<string>()
     const iSet = new Set<string>()
@@ -137,7 +134,8 @@ export default function CreditNotesPage() {
     enabled: refIds.invoices.length > 0,
   })
 
-  // Under ['customers'], so a customer edit refreshes the names.
+  // The key starts with 'customers', so a change to a customer loads the names
+  // again.
   const { data: customersData } = useQuery({
     queryKey: ['customers', 'by-ids', refIds.customers],
     queryFn: () => api.listCustomers(refIds.customers.length > 0 ? `ids=${refIds.customers.join(',')}&limit=${refIds.customers.length}` : ''),
@@ -158,16 +156,16 @@ export default function CreditNotesPage() {
     ;(customersData?.data ?? []).forEach(c => { cMap[c.id] = c })
     return cMap
   }, [customersData])
-  // While the names load a row reads "…", not "Unknown": a customer is
-  // unknown only once the names arrived without it (W-17).
+  // While the names load, show "…". Say "Unknown" only if the names came
+  // without this one.
   const unknownCustomer = customersData ? 'Unknown customer' : '…'
 
   const navigate = useNavigate()
   const [exporting, setExporting] = useState(false)
 
-  // Header, tabs and stat cards come from the server, which counts every note
-  // and sums money per currency. The list below is a page of at most 100 rows
-  // filtered to the open tab, so it cannot be their source (E12).
+  // The header, the tabs and the cards use the server's totals, which count
+  // every note and add up the money for each currency. The list below has at
+  // most 100 notes, of the open tab only.
   const { data: statsData } = useQuery({
     queryKey: ['credit-notes', 'stats'],
     queryFn: () => api.getCreditNoteStats(),
@@ -181,8 +179,7 @@ export default function CreditNotesPage() {
     return creditNoteMatchesSearch(n, search, customerMap[n.customer_id]?.display_name, invoiceMap[n.invoice_id]?.invoice_number)
   }), [notes, filterStatus, search, customerMap, invoiceMap])
 
-  // Server-side sort end-to-end. Client-side re-sort would only sort
-  // the current page, breaking pagination semantics.
+  // The server sorts, because here we have only one page.
   const { onSort } = useSortable(
     filtered,
     sortKey,
@@ -191,20 +188,20 @@ export default function CreditNotesPage() {
   )
   const sorted = filtered
 
-  // The list is the 100 newest notes that match the server-side filters;
-  // total counts them all.
+  // The list has at most 100 of the notes that match the filters. total counts
+  // all of them.
   const listTotal = notesData?.total ?? 0
   const truncated = listTotal > notes.length
-  // Tab counts, the open tab's total and the empty list's words for the open
-  // filters. The server counts by status only, so under the refund filter the
-  // tabs show no counts.
+  // The numbers on the tabs, the total of the open tab and the text for an
+  // empty list. The server counts by status only, so with the refund filter the
+  // tabs have no numbers.
   const { tabCounts, empty } = creditNotesListView(counts, filterStatus, refundStatusFilter)
   const totalPages = Math.ceil(sorted.length / PAGE_SIZE)
   const currentPage = Math.min(page, totalPages || 1)
   const paginated = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
-  // The file holds every credit note that matches the filters and the
-  // search. The page loads at most 100, so the export reads them all again.
+  // The file has every note that matches the filters and the search. The page
+  // has at most 100, so read them all.
   const handleExport = async () => {
     setExporting(true)
     try {
@@ -391,8 +388,8 @@ export default function CreditNotesPage() {
                           </span>
                           <p className="text-xs text-muted-foreground mt-0.5">{channelLabel}</p>
                         </TableCell>
-                        {/* A long name is cut, with its whole text on hover, so the
-                            table fits the page with the row's menu. */}
+                        {/* Cut a long name, and show it in full on hover.
+                            Otherwise the row's menu would not fit on the page. */}
                         <TableCell className="text-sm max-w-[160px] truncate" title={customerMap[note.customer_id]?.display_name}>
                           <Link to={`/customers/${note.customer_id}`} className="text-primary hover:underline">
                             {customerMap[note.customer_id]?.display_name || unknownCustomer}
@@ -403,20 +400,16 @@ export default function CreditNotesPage() {
                             {invoiceMap[note.invoice_id]?.invoice_number || note.invoice_id.slice(0, 12) + '...'}
                           </Link>
                         </TableCell>
-                        {/* Tooltip must show what the CELL shows. `note.reason` is the raw
-                            enum code for system-issued notes — the cell renders
-                            "Quantity decrease" while the hover said
-                            "subscription_quantity_decrease". For operator free text
-                            the two are identical, so nothing is lost either way. */}
+                        {/* Show the same words as the cell. note.reason can be
+                            a code, such as "subscription_quantity_decrease". */}
                         <TableCell className="text-sm text-muted-foreground max-w-[180px] truncate" title={creditNoteReasonLabel(note.reason)}>
                           {creditNoteReasonLabel(note.reason)}
-                          {/* A note whose card refund is a refund made in Stripe
-                              (ADR-134), under the reason. The wrapper is 0 wide
-                              to the table's sizing (w-0) and then takes the
-                              column's width (min-w-full), so the tag never
-                              widens the table: under a short reason it is cut
-                              with an ellipsis, and its tooltip names it in full
-                              with the refund's id (also shown on the invoice). */}
+                          {/* Says that the refund was made in Stripe (ADR-134).
+                              The tag must not make the table wider. So it has
+                              no width while the table is measured (w-0) and
+                              then takes the column's width (min-w-full). If it
+                              is cut, the tooltip has the full text and the
+                              refund's ID. */}
                           {note.recorded_from_stripe && (
                             <div className="mt-0.5 w-0 min-w-full">
                               <RecordedFromStripeTag note={note} className="max-w-full h-4 px-1.5 py-0 text-[10px]" />
@@ -424,7 +417,8 @@ export default function CreditNotesPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          {/* The badges wrap, so a refund's state never widens the table. */}
+                          {/* The badges wrap, so that the state of a refund
+                              never makes the table wider. */}
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge status={genericStatus(note.status)} />
                             {isRefund && refundUnconfirmed(note, wallClockNow()) && (
@@ -535,10 +529,10 @@ export default function CreditNotesPage() {
 
 // --- Send Credit Note Email Dialog (ADR-082) ---
 
-// CreditNoteRowMenu is a credit note row's actions in one "⋯" menu, so the
-// table fits the page: Retry refund and "Mark as returned another way" while
-// its card refund has not succeeded, Download PDF and Send, on an issued
-// note. The row's badges keep a failed refund visible.
+// CreditNoteRowMenu holds the actions for one credit note: Retry refund and
+// "Mark as returned another way" until the card refund has succeeded, and for
+// an issued note Download PDF and Send. They are in a menu so that the table
+// fits on the page. The badges in the row still show a failed refund.
 function CreditNoteRowMenu({ note, onSend, onChanged, onOpenInvoice }: {
   note: CreditNote
   onSend: () => void
@@ -596,8 +590,8 @@ function CreditNoteRowMenu({ note, onSend, onChanged, onOpenInvoice }: {
 function SendCreditNoteDialog({ note, onClose, onSent }: {
   note: CreditNote; onClose: () => void; onSent: () => void
 }) {
-  // Fetch the full customer for the recipient + CC prefill — the list
-  // rows the page already holds don't carry additional_emails.
+  // Load the whole customer for the addresses, because the customers in the
+  // list have no additional_emails.
   const { data: cust } = useQuery({
     queryKey: ['customer', note.customer_id],
     queryFn: () => api.getCustomer(note.customer_id),
@@ -608,7 +602,8 @@ function SendCreditNoteDialog({ note, onClose, onSent }: {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
 
-  // Prefill once the customer loads (unless the operator already typed).
+  // Fill in the addresses once the customer has loaded, unless the operator has
+  // already typed something.
   if (cust && !touched && email === '' && (cust.email || (cust.additional_emails || []).length > 0)) {
     setEmail(cust.email || '')
     setCc((cust.additional_emails || []).join(', '))

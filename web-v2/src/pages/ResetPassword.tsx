@@ -10,16 +10,11 @@ import { Label } from '@/components/ui/label'
 import { Loader2, Eye, EyeOff } from 'lucide-react'
 import { HardcountLogo } from '@/components/HardcountLogo'
 
-// ResetPasswordPage is the dashboard's confirm step for password
-// reset. Reads the one-time token from ?token= in the URL (planted
-// there by the email link), takes the new password, posts to
-// /v1/auth/password-reset/confirm. Single-use token; consuming it
-// invalidates it server-side. ADR-011.
+// ResetPasswordPage sets a new password. The email links here with ?token=,
+// which works once (ADR-011).
 //
-// Password validation surface (length minimum, common-password
-// rejection) lives server-side in internal/user.ValidatePassword;
-// errors come back via 422 with field=password and bubble up
-// inline.
+// The server has the rules for a password (internal/user.ValidatePassword). It
+// answers 422 with field=password, and the page shows its message at the field.
 export default function ResetPasswordPage() {
   usePageTitle('Reset password')
   const [params] = useSearchParams()
@@ -30,9 +25,9 @@ export default function ResetPasswordPage() {
   const [showConfirm, setShowConfirm] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  // tokenState: 'checking' (initial probe in flight), 'valid' (form
-  // renderable), 'invalid' (already-used / expired / unknown — show
-  // "link no longer valid" + a re-request CTA).
+  // 'checking' while the server checks the link, 'valid' when the form can be
+  // shown, and 'invalid' for a link that is used, expired or unknown. Then
+  // offer a new one.
   const [tokenState, setTokenState] = useState<'checking' | 'valid' | 'invalid'>(token ? 'checking' : 'invalid')
   const navigate = useNavigate()
 

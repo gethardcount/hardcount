@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 
 import type { Outcome } from './actionOutcomes'
 
-// showOutcome renders an Outcome (lib/actionOutcomes) as one toast in its tone.
+// showOutcome shows an Outcome (lib/actionOutcomes) as a message.
 export function showOutcome(o: Outcome, action?: { label: string; onClick: () => void }): void {
   const opts = { description: o.description, action }
   switch (o.tone) {

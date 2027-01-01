@@ -19,8 +19,8 @@ const badgeVariants = cva(
         ghost:
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
-        // Status tones read the semantic tokens in index.css, so light and
-        // dark contrast is tuned in one place.
+        // The status colors come from index.css, which sets them for light and
+        // dark.
         success: "bg-success-subtle text-success-foreground",
         info: "bg-info-subtle text-info-foreground",
         warning: "bg-warning-subtle text-warning-foreground",

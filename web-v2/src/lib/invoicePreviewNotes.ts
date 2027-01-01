@@ -1,10 +1,9 @@
-// What the customer page's "Upcoming invoice" card says under its total: the
-// preview's warnings, which the server writes in plain sentences, such as
-// usage that matched no price.
+// The notes under the total of the Upcoming invoice card. The server writes
+// them, for example about usage without a price.
 export const NO_INVOICE_EXPECTED = 'No invoice is expected for this period.'
 
-// invoicePreviewNotes: `empty` is true when the preview has no lines. `notes`
-// are the server's warnings; with no lines and no warnings, the one note is
+// invoicePreviewNotes returns the server's notes, and empty for an invoice
+// without lines. If it is empty and there are no notes, the one note is
 // NO_INVOICE_EXPECTED.
 export function invoicePreviewNotes(p: { lines: readonly unknown[]; warnings?: readonly string[] | null }): { empty: boolean; notes: string[] } {
   const warnings = (p.warnings ?? []).map(w => w.trim()).filter(w => w !== '')

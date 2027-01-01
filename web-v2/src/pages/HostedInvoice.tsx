@@ -26,9 +26,9 @@ import {
   FileQuestion,
 } from 'lucide-react'
 
-// Shape mirrors internal/hostedinvoice/handler.go:hostedInvoicePayload.
-// Kept in one place so a contract change on the server surfaces as a TS
-// error here rather than silent runtime drift.
+// The answer of the server, as in hostedInvoicePayload
+// (internal/hostedinvoice/handler.go). Nothing checks that the two agree, so
+// change them together.
 interface HostedInvoicePayload {
   invoice: {
     invoice_number: string
@@ -38,7 +38,7 @@ interface HostedInvoicePayload {
     subtotal_cents: number
     discount_cents: number
     tax_amount_cents: number
-    tax_rate: number // ADR-042/043: percent rate (7.25 = 7.25%), 4-decimal precision
+    tax_rate: number // in percent, with up to 4 decimals: 7.25 is 7.25% (ADR-042)
     tax_name?: string
     tax_reverse_charge?: boolean
     tax_exempt_reason?: string
@@ -50,9 +50,8 @@ interface HostedInvoicePayload {
     due_at?: string
     paid_at?: string
     voided_at?: string
-    // Invoice's billing timezone — this public page has no tenant-TZ context,
-    // so civil-day dates above are rendered in this zone (falling back to UTC),
-    // matching the PDF, not the viewer's browser zone (ADR-074/075).
+    // The zone of the dates above, or UTC. They must be the same as in the PDF,
+    // so do not use the zone of the browser (ADR-074).
     billing_timezone?: string
     memo?: string
     footer?: string
@@ -60,10 +59,10 @@ interface HostedInvoicePayload {
   credit_notes: HostedCreditNote[]
   line_items: {
     description: string
-    // The exact quantity as a decimal string ("3", "1.5").
+    // The exact quantity as text, such as "3" or "1.5".
     quantity: string
-    // Full-precision per-unit price in decimal cents (e.g. "0.3" = $0.003);
-    // render with formatRate so sub-cent rates don't collapse to "$0.00".
+    // The exact price of one unit in cents, as text: "0.3" is $0.003. Show it
+    // with formatRate, because rounded to cents it would be $0.00.
     unit_amount_decimal: string
     meter_unit?: string
     amount_cents: number
@@ -96,20 +95,20 @@ interface HostedInvoicePayload {
     support_url?: string
   }
   pay_enabled: boolean
-  // Why an owed invoice can't be paid online: "paid_from_credit" (a usage
-  // invoice, which prepaid credit pays) or
-  // "online_payment_unavailable" (no payment provider connected, or no
-  // hosted invoice address on the server).
+  // Why an open invoice cannot be paid here. "paid_from_credit" is for a usage
+  // invoice, which only credit pays. "online_payment_unavailable" means that no
+  // payment provider is connected, or that the server has no address for this
+  // page.
   pay_unavailable_reason?: string
-  // Sent only for a top-up (an invoice that sells prepaid credit).
+  // Only for a top-up, which is an invoice that sells credit.
   topup?: HostedInvoiceTopup
   livemode: boolean
 }
 
 const apiBase = import.meta.env.VITE_API_URL || ''
 
-// LoadFailure carries the HTTP status of a failed invoice fetch, so the
-// page can pick customer copy without reading the server's message.
+// LoadFailure has the status of a failed request, so that the page can choose
+// its own words and not show the server's.
 class LoadFailure extends Error {
   status: number
   constructor(status: number) {
@@ -118,10 +117,8 @@ class LoadFailure extends Error {
   }
 }
 
-// isHexColor guards against tenants writing unexpected values into
-// brand_color. The server already validates on save (^#[0-9a-f]{6}$) but
-// the client re-checks before feeding the value into inline styles —
-// defence in depth against any future migration drift.
+// isHexColor checks the seller's color before it goes into a style. The server
+// checks it when it is saved, and this catches any other value.
 function isHexColor(c: string | undefined): c is string {
   return !!c && /^#[0-9a-f]{6}$/i.test(c)
 }
@@ -139,18 +136,15 @@ export default function HostedInvoicePage() {
   const [payingStatus, setPayingStatus] = useState<'idle' | 'creating' | 'redirecting'>('idle')
   const [payError, setPayError] = useState<string | null>(null)
 
-  // The redirect from Stripe Checkout beats the webhook that flips the
-  // invoice to paid, so with ?paid=1 the page POLLS (3s) until the
-  // invoice leaves 'finalized'. Stripe redirects to ?paid=1 only after
-  // the customer's payment went through, and a hosted-page attempt never
-  // moves payment_status (ADR-049 amendment 2026-10-11), so a 'failed'
-  // seen here is the EARLIER automatic charge's decline, not this
-  // payment: it settles like any other non-terminal state.
-  // Capped at 3 minutes: async payment methods can legitimately take
-  // longer, at which point the copy turns honest instead of spinning
-  // forever. Pre-fix the page promised to "update automatically", never
-  // refetched, and left the Pay button live — the direct feeder for
-  // double-charged cards.
+  // After paying, the customer is often back here before Stripe has told
+  // Hardcount. So with ?paid=1 the page asks every 3 seconds until the invoice
+  // is paid, and shows no Pay button, or the customer could pay twice. Stripe
+  // sends the customer here with ?paid=1 only when they have finished paying
+  // there. A failed status seen here is from an earlier automatic charge, so
+  // keep waiting (ADR-049).
+  //
+  // Stop asking after 3 minutes. Some payment methods take longer, and the page
+  // then says so.
   const POLL_CAP_MS = 3 * 60 * 1000
   const [pollTimedOut, setPollTimedOut] = useState(false)
   useEffect(() => {
@@ -163,20 +157,19 @@ export default function HostedInvoicePage() {
   const isPaymentSettling = (d?: HostedInvoicePayload | null) =>
     !!d &&
     paidSignal &&
-    // An unpaid top-up stays a draft until its payment issues it.
+    // An unpaid top-up is a draft until its payment issues it.
     (d.invoice.status === 'finalized' || (!!d.topup && d.invoice.status === 'draft')) &&
     !invoicePaymentSucceeded(d.invoice)
 
-  // Invoice fetch keyed by (token, paidSignal). retry=false so a
-  // genuinely invalid token doesn't pound the public endpoint; the
-  // refetchInterval below handles the settle-poll instead.
+  // Do not try again after an error, because a wrong link stays wrong. Waiting
+  // for a payment is done by refetchInterval below.
   const invoiceQuery = useQuery({
     queryKey: ['public-invoice', token, paidSignal],
     queryFn: async (): Promise<HostedInvoicePayload> => {
       const res = await fetch(`${apiBase}/v1/public/invoices/${encodeURIComponent(token)}`)
       if (!res.ok) {
-        // Never show the server's message ("invoice not found") to a
-        // customer: the status picks customer copy (loadErrorCopy).
+        // Never show the server's message, such as "invoice not found", to a
+        // customer. loadErrorCopy has the words for each status.
         throw new LoadFailure(res.status)
       }
       return (await res.json()) as HostedInvoicePayload
@@ -190,17 +183,16 @@ export default function HostedInvoicePage() {
   })
   const data = invoiceQuery.data ?? null
   const seller = data?.branding.company_name?.trim() ?? ''
-  // A top-up is an offer to buy credit until it is paid: it has no number,
-  // due date or PDF, and its payment issues it. Withdrawn unpaid, it stays
-  // an offer. Paid, it is an invoice.
+  // Until it is paid, a top-up is an offer: without a number, a due date or a
+  // PDF. Withdrawn, it stays an offer. Paid, it is an invoice.
   const subject = hostedSubject(data?.invoice.status ?? '', !!data?.topup)
   const unpaidTopup = subject === 'offer' ? data?.topup : undefined
   const paymentCheck = !!data && showsPaymentCheck(data.invoice)
   const heading = hostedHeading(subject, data?.invoice.invoice_number ?? '')
   usePageTitle(data ? `${heading}${seller ? ` from ${seller}` : ''}` : 'Invoice')
   const loading = !!token && invoiceQuery.isLoading
-  // A failed settle-poll keeps the invoice it already has: the next poll
-  // may succeed, and a customer who just paid must not see "can't load".
+  // If a later request fails, keep the invoice, because the next one may work.
+  // Someone who has just paid must not see that the page cannot be loaded.
   const loadError = !token
     ? loadErrorCopy(404)
     : invoiceQuery.error && !invoiceQuery.data
@@ -224,7 +216,7 @@ export default function HostedInvoicePage() {
       if (!res.ok) {
         const body = await res.json().catch(() => ({}))
         setPayingStatus('idle')
-        // Customer-safe copy keyed on the code, never the server message.
+        // Choose the words by the code. Never show the server's message.
         setPayError(payErrorCopy(body?.error?.code, seller, res.status, subject))
         return
       }
@@ -239,7 +231,7 @@ export default function HostedInvoicePage() {
 
   const pdfHref = `${apiBase}/v1/public/invoices/${encodeURIComponent(token)}/pdf`
 
-  // ---- Loading / error shells ----
+  // Loading and errors
 
   if (loading) {
     return (
@@ -282,7 +274,7 @@ export default function HostedInvoicePage() {
       .join(', '),
     branding.company_country,
   ])
-  // An empty "From" heading read as a broken page; show it only with content.
+  // Show the heading only if there is something under it.
   const hasFrom = !!seller || !!branding.company_email || companyAddress.length > 0
   const billToAddress = formatAddress([
     bill_to.address_line1,
@@ -290,11 +282,11 @@ export default function HostedInvoicePage() {
     [bill_to.city, bill_to.state, bill_to.postal_code].filter(Boolean).join(', '),
     bill_to.country,
   ])
-  // The server sends no bill-to for a top-up the customer started, until it
-  // is paid; then the heading goes too.
+  // For a top-up that the customer started, the server sends no address until
+  // it is paid. Then leave out the heading too.
   const hasBillTo = !!bill_to.name || !!bill_to.email || billToAddress.length > 0
 
-  // ---- Status banner ----
+  // Status banner
   const banner = (() => {
     if (invoice.status === 'paid') {
       return (
@@ -344,9 +336,8 @@ export default function HostedInvoicePage() {
       )
     }
     if (invoice.status === 'uncollectible') {
-      // Collection is closed on this invoice, so there is no Pay button —
-      // an earlier email's link still leads here, and without this banner
-      // the customer lands on a dead end with no explanation.
+      // The invoice was written off and cannot be paid here. The customer may
+      // still come from an old email, so say why there is no Pay button.
       return (
         <div
           role="status"
@@ -364,10 +355,8 @@ export default function HostedInvoicePage() {
       )
     }
     if (isPaymentSettling(data) && pollTimedOut) {
-      // Async payment methods can take longer than our poll window.
-      // Honest copy, and the Pay button STAYS hidden — with session
-      // reuse a re-click returns the same Checkout session anyway, and
-      // a live Pay button here is how cards get charged twice.
+      // The payment takes longer than we ask for it. Say so, and still show no
+      // Pay button, or the customer could pay twice.
       return (
         <div
           role="status"
@@ -384,9 +373,8 @@ export default function HostedInvoicePage() {
       )
     }
     if (isPaymentSettling(data)) {
-      // Stripe Checkout redirected with ?paid=1 but the webhook hasn't
-      // caught up yet. The page polls every 3s until payment_status
-      // turns terminal.
+      // The customer has paid, and Stripe has not told Hardcount yet. The page
+      // keeps asking.
       return (
         <div
           role="status"
@@ -408,7 +396,7 @@ export default function HostedInvoicePage() {
   return (
     <div className="min-h-screen bg-muted/30">
       <div className="mx-auto w-full max-w-3xl p-4 sm:p-6 lg:p-8">
-        {/* Header: tenant branding */}
+        {/* The seller's logo and name */}
         {(branding.logo_url || seller || branding.support_url) && (
         <header className="flex items-center gap-3 pb-6">
           {branding.logo_url ? (
@@ -417,9 +405,7 @@ export default function HostedInvoicePage() {
               alt=""
               className="h-10 w-10 rounded object-contain bg-background ring-1 ring-border"
               onError={e => {
-                // Hide broken logo so the layout doesn't keep the
-                // empty slot. No fallback image (industry practice:
-                // don't invent branding the tenant didn't provide).
+                // Hide a logo that cannot be loaded, so that it leaves no gap.
                 ;(e.target as HTMLImageElement).style.display = 'none'
               }}
             />
@@ -442,7 +428,7 @@ export default function HostedInvoicePage() {
         </header>
         )}
 
-        {/* Optional tenant accent bar — only rendered if brand_color set */}
+        {/* A bar in the seller's color, if there is one */}
         {brandColor && (
           <div
             aria-hidden="true"
@@ -451,9 +437,8 @@ export default function HostedInvoicePage() {
           />
         )}
 
-        {/* Test-mode banner — an unmarked test invoice is indistinguishable
-            from a real one to the customer it reaches (Stripe Checkout
-            self-discloses test mode the same way). */}
+        {/* Say that this is a test. A test invoice looks just like a real one
+            to the customer who gets it. */}
         {data.livemode === false && (
           <div
             role="status"
@@ -474,9 +459,9 @@ export default function HostedInvoicePage() {
             {/* Title row */}
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div>
-                {/* The page's one h1: "Invoice" + number, or the top-up
-                    heading. The seller name above is optional, so it can't
-                    carry the heading. */}
+                {/* The only h1 of the page: "Invoice" and its number, or the
+                    heading of a top-up. Not every seller has a name above, so
+                    that cannot be the heading. */}
                 {subject !== 'invoice' ? (
                   <h1 className="text-xl font-semibold text-foreground">{heading}</h1>
                 ) : (
@@ -488,14 +473,10 @@ export default function HostedInvoicePage() {
               </div>
               {subject === 'invoice' && (
               <div className="text-right">
-                {/* Second label for the same figure — the totals block below
-                    is the other. #651 renamed that one for closed invoices
-                    but left this header saying "Amount Due", so a voided
-                    invoice still led with money owed in the largest type on
-                    the page. Same rule, both places. */}
-                {/* A paid invoice headlines what was paid: the settle zeroes
-                    amount_due (it moves into amount_paid), so the shared
-                    label/figure pair below would lead with $0.00. */}
+                {/* The same label as in the totals below. On a voided invoice
+                    neither may say "Amount due". */}
+                {/* For a paid invoice, show what was paid. Its amount due is 0,
+                    so the label and amount below would say $0.00. */}
                 <p className="text-xs text-muted-foreground uppercase tracking-wider">
                   {invoiceHeadline(invoice).label}
                 </p>
@@ -547,8 +528,8 @@ export default function HostedInvoicePage() {
               )}
             </div>
 
-            {/* An unpaid top-up says what the customer pays and gets in place
-                of its line and totals (which end in "Amount due"). */}
+            {/* For an unpaid top-up, say what the customer pays and gets. It
+                has no lines and no totals, which would end in "Amount due". */}
             {unpaidTopup && (
               <section className="space-y-1 text-sm text-foreground">
                 <p>{offerSentence(
@@ -656,8 +637,9 @@ export default function HostedInvoicePage() {
                     </dd>
                   </div>
                 )}
-                {/* Credit notes issued before payment lower what is owed, so
-                    total − these − credits − paid = the amount due (M-04). */}
+                {/* Credit notes from before the payment lower what is owed. So
+                    the total, less these, the credit and what was paid, is the
+                    amount due. */}
                 {notesBefore.map(cn => (
                   <div key={cn.number} className="flex justify-between">
                     <dt className="text-muted-foreground">Credit note {cn.number}</dt>
@@ -682,10 +664,9 @@ export default function HostedInvoicePage() {
                     </dd>
                   </div>
                 )}
-                {/* amount_due_cents survives a void / write-off (named
-                    "Invoice amount" there) and is zeroed by a settle (named
-                    "Amount due", truly $0.00, under the Paid row). See
-                    invoiceAmountLabel. */}
+                {/* A voided or written-off invoice keeps its amount due, which
+                    is then called "Invoice amount". On a paid one it is $0.00.
+                    See invoiceAmountLabel. */}
                 <div className="flex justify-between pt-2 border-t font-semibold">
                   <dt className="text-foreground">
                     {invoiceAmountLine(invoice).label}
@@ -707,8 +688,8 @@ export default function HostedInvoicePage() {
               </section>
             )}
 
-            {/* Credit notes issued after payment: what came back, and how.
-                Only settled parts are sent, as on the PDF. */}
+            {/* Credit notes from after the payment: what came back, and how.
+                The server sends only the parts that are done, as in the PDF. */}
             {notesAfter.length > 0 && (
               <section aria-labelledby="refunds-heading" className="text-sm">
                 <h3 id="refunds-heading" className="text-xs text-muted-foreground uppercase tracking-wider mb-2">Refunds and credits</h3>
@@ -730,14 +711,12 @@ export default function HostedInvoicePage() {
               </section>
             )}
 
-            {/* Actions. Pay is suppressed the whole time a redirect-back
-                payment is settling (including past the poll cap) — a live
-                Pay button during settle is how cards get charged twice.
-                Once the invoice flips paid, pay_enabled goes false. */}
-            {/* pay_enabled is false while a payment is unresolved
-                (unknown: Stripe has not confirmed the charge yet). Without
-                this note the customer sees "Amount due" and no Pay button,
-                and is told nothing. */}
+            {/* No Pay button while a payment is on its way, also after we
+                stopped asking, or the customer could pay twice. Once the
+                invoice is paid, pay_enabled is false. */}
+            {/* pay_enabled is also false while Stripe has not said whether a
+                charge worked. Say so, because the customer would only see
+                "Amount due" and no button. */}
             {!data.pay_enabled && !isPaymentSettling(data) && paymentCheck && (
               <div className="rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 px-4 py-3">
                 <p className="font-medium text-amber-800 dark:text-amber-300">
@@ -749,12 +728,11 @@ export default function HostedInvoicePage() {
               </div>
             )}
 
-            {/* Owed, but it can't be paid online: a usage invoice, which
-                prepaid credit pays; the seller has no payment provider
-                connected; or an offer has expired. Say so
-                instead of offering a Pay button that can only fail. */}
-            {/* Not while a payment the customer just made settles: an offer
-                paid on its last day must not read as expired. */}
+            {/* It is owed but cannot be paid here: credit pays it, the seller
+                has no payment provider, or the offer has expired. Say so, and
+                show no button. */}
+            {/* Not while a payment is on its way. Otherwise an offer that was
+                paid on its last day would look expired. */}
             {data.pay_unavailable_reason && !isPaymentSettling(data) && (
               <div role="status" className="rounded-lg bg-muted px-4 py-3 text-sm text-foreground">
                 {payUnavailableCopy(seller, data.pay_unavailable_reason, subject)}
@@ -767,13 +745,11 @@ export default function HostedInvoicePage() {
                   onClick={handlePay}
                   disabled={payingStatus !== 'idle'}
                   size="lg"
-                  // sm:flex-1, not flex-1: in the mobile column layout flex-1
-                  // set flex-basis 0 on the column axis and squashed the
-                  // button to ~20px tall.
+                  // Use sm:flex-1. On a phone the buttons are in a column, and
+                  // flex-1 would make this one only about 20px high.
                   className="sm:flex-1"
-                  // Inline style override so the Pay button carries the
-                  // tenant's brand color when set. Falls through to the
-                  // theme primary if brand_color is empty.
+                  // The seller's color, if there is one, and otherwise the
+                  // color of the theme.
                   style={brandColor ? { backgroundColor: brandColor, borderColor: brandColor } : undefined}
                 >
                   {payingStatus === 'creating' ? (
@@ -795,7 +771,7 @@ export default function HostedInvoicePage() {
                   )}
                 </Button>
               ) : null}
-              {/* A top-up has no document until it is paid. */}
+              {/* A top-up has no PDF until it is paid. */}
               {hostedHasPdf(subject) && (
                 <Button
                   render={<a href={pdfHref} target="_blank" rel="noopener noreferrer" />}

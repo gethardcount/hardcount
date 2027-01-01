@@ -4,11 +4,11 @@ import { cn } from '@/lib/utils'
 import { useCustomerCreditFigure } from '@/hooks/useCustomerCreditFigure'
 import { Button } from '@/components/ui/button'
 
-// CustomerCreditStat is the customer page's top credit figure: what is left,
-// with its parts and how far past zero beside it (lib/liveCredit). One figure
-// per currency, never added together; a customer with no credit and no usage
-// reads zero in its billing currency.
-// No zero fallback for a failed read: a dash with Retry.
+// CustomerCreditStat is the credit at the top of the customer page: what is
+// left, what it is made of, and how far below zero it is (lib/liveCredit). Each
+// currency has its own figure, and they are never added. Without credit and
+// usage, it shows zero in the customer's billing currency. If it could not be
+// read, it shows a dash and Retry, never zero.
 export function CustomerCreditStat({ customerId, zeroCurrency }: { customerId: string; zeroCurrency?: string }) {
   const { figure, live, settled } = useCustomerCreditFigure(customerId)
   const cell = 'flex-1 min-w-0 px-6 py-4'
@@ -34,7 +34,8 @@ export function CustomerCreditStat({ customerId, zeroCurrency }: { customerId: s
     <>
       <p className="text-sm text-muted-foreground">{figure?.label ?? 'Credit left'}</p>
       <p className={cn('text-sm font-medium mt-1', figure?.figures.some(f => f.cents > 0) ? 'text-success-foreground' : 'text-foreground')}>{amount}</p>
-      {/* The parts, when there is one currency; the Credits section has them for each. */}
+      {/* What it is made of, if there is one currency. The Credits section has
+          that for each. */}
       {figure?.figures.length === 1 && figure.figures[0].line && (
         <p className="text-xs text-muted-foreground mt-0.5">{figure.figures[0].line}</p>
       )}
@@ -44,7 +45,7 @@ export function CustomerCreditStat({ customerId, zeroCurrency }: { customerId: s
     </>
   )
 
-  // The Retry button cannot sit inside the link to the ledger.
+  // Retry is a button, so it cannot be inside the link to the ledger.
   if (figure?.note) {
     return (
       <div className={cell}>

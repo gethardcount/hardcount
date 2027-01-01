@@ -5,19 +5,19 @@ import { DeltaBadge } from './DeltaBadge'
 interface TrendCardProps {
   label: string
   value: ReactNode
-  // Secondary hint line below the value (e.g. "2,345 invoices paid").
+  // A second line under the value, such as "2,345 invoices paid".
   hint?: ReactNode
   current?: number
   previous?: number
-  // With both given, the card shows the change from the previous period.
+  // If both are given, the card shows the change between them.
   className?: string
-  // What the number counts, shown as small text at the bottom of the card
-  // (never only on hover, which touch screens and keyboards can't reach).
+  // What the number counts, as small text at the bottom. Never show it only on
+  // hover, which a touch screen and a keyboard do not have.
   definition?: string
 }
 
-// TrendCard is one of Home's cards: a label, a value, the change from the
-// previous period when it has one, a hint line and what the number counts.
+// TrendCard is a card on Home: a label, a value, the change from the period
+// before, a second line and what the number counts.
 export function TrendCard({
   label,
   value,

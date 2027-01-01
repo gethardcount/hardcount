@@ -1,8 +1,5 @@
-// Settings → Email: what this server can send, in plain words. Plain
-// functions so tests/emailSettings.test.ts can check every state.
-//
-// Email is configured in the server environment, not in the dashboard. The
-// status comes from GET /v1/settings/email; nothing here is editable.
+// What Settings, Email says about this server's email. It is set up on the
+// server (GET /v1/settings/email) and cannot be changed here.
 
 export interface EmailLinkEnv {
   env: string
@@ -22,15 +19,16 @@ export type EmailSetupState = 'ready' | 'partial' | 'off'
 
 export interface EmailSetupSummary {
   state: EmailSetupState
-  // Short status word for the section badge.
+  // One or two words for the badge.
   label: string
   title: string
   body: string
   missingLinks: EmailLinkEnv[]
 }
 
-// emailSetupSummary: off = no SMTP, nothing is sent; partial = SMTP works
-// but some emails go out without a link or can't be sent; ready = all set.
+// emailSetupSummary returns off if there is no SMTP and nothing is sent,
+// partial if some emails cannot be sent or have no link, and ready if all is
+// well.
 export function emailSetupSummary(s: EmailSettingsStatus): EmailSetupSummary {
   const missingLinks = (s.links ?? []).filter(l => !l.set)
   if (!s.smtp_configured) {
@@ -64,8 +62,8 @@ export function tlsModeLabel(mode: string): string {
   return TLS_LABELS[mode] ?? mode
 }
 
-// testEmailOutcome turns the test-send result into the line shown under the
-// button. code is the API error code when the send failed.
+// testEmailOutcome is the line under the button after a test email. code is the
+// error's code.
 export function testEmailOutcome(
   result: { sentTo: string } | { code?: string; message: string },
 ): { tone: 'success' | 'danger'; text: string } {

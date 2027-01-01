@@ -4,19 +4,14 @@ import { useAuth } from '@/contexts/AuthContext'
 import { retryQuery, scheduleRateLimitRefetch } from '@/lib/rateLimitRetry'
 import { ModeQueryClientsContext } from '@/contexts/modeQueryClients'
 
-// Refetch posture (2026-06-02): operator billing data changes on the order of
-// minutes and is refreshed explicitly via invalidateQueries after mutations,
-// so aggressive time/focus-based refetching just churns the single HTTP/1.1
-// dev origin (and prod) with duplicate global queries. staleTime=30s lets
-// normal page-to-page navigation serve from cache; refetchOnWindowFocus=false
-// stops a full re-fetch on every alt-tab. Real-time surfaces (invoice
-// payment status) opt into polling via per-query
-// refetchInterval, which is independent of these defaults.
+// The defaults of every query. Billing data changes within minutes, and a
+// change made here refreshes it at once (invalidateQueries). So it counts as
+// fresh for 30 seconds and is not loaded again when the window gets the focus.
+// What must be newer, such as a payment's status, sets its own refetchInterval.
 //
-// retry: one retry for a failed load, except a 429 (Too many requests). A
-// query that is retrying stays pending, so the page showed its skeleton
-// until the retries ran out. A 429 now shows the error state at once, and
-// the query loads again after the API's Retry-After (lib/rateLimitRetry).
+// A failed load is tried once more, except after a 429. That shows its error at
+// once and loads again after the time in Retry-After (lib/rateLimitRetry),
+// because the page would otherwise stay on its skeleton for that long.
 const queryDefaults = {
   queries: {
     staleTime: 30_000,
@@ -40,27 +35,14 @@ function newQueryClient(): QueryClient {
   return client
 }
 
-// Mode-scoped data (customers, invoices, subscriptions, API keys, audit
-// log entries, etc.) lives in fully separate caches per mode. Toggling
-// Test↔Live swaps the active QueryClient and remounts the route tree so
-// already-subscribed useQuery hooks rebind to the new client. Going back
-// the other way reuses the prior cache (the QueryClient instance is
-// retained across the remount), so back-and-forth toggling renders
-// instantly from cache before any background refetch.
+// Test and live mode have a cache each, so their data never mixes. Both are
+// kept, so switching back shows the page at once.
 //
-// Why the remount: React Query's QueryObserver is constructed once per
-// useQuery mount via useState(() => new QueryObserver(client, opts))
-// and captures the client reference at construction time. Swapping the
-// client via QueryClientProvider context updates the context value but
-// doesn't move existing observers — they stay bound to the old client
-// and keep returning the old cache. Forcing a key-driven remount is the
-// idiomatic React Query escape hatch (per the maintainers' guidance for
-// "swap clients dynamically" use cases).
+// The page must be built anew when the mode changes. A useQuery stays with the
+// cache that it started with, also when the provider gets another one.
 //
-// Per-user-id memo recreates fresh clients on logout / different
-// sign-in so the previous user's cache is gc'd. Anonymous bucket while
-// auth loads keeps the signed-out routes (such as /login and
-// /invoice/:token) functional.
+// Another user gets new caches. Without a user there is one too, for the pages
+// that need no sign-in.
 export function ModeAwareQueryProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const userKey = user ? `${user.tenant_id}:${user.user_id}` : 'anon'
@@ -73,14 +55,12 @@ export function ModeAwareQueryProvider({ children }: { children: ReactNode }) {
 
   const livemode = user?.livemode ?? false
   const active = livemode ? liveClient : testClient
-  // key={mode} forces the provider subtree to unmount + remount on
-  // every mode flip. Component state (filters, expanded rows, modal
-  // open) resets — correct for mode toggle since those are mode-scoped
-  // contexts. The QueryClient instances themselves are stored in the
-  // parent's useMemo, so caches survive the remount.
+  // key={mode} builds the page anew when the mode changes. Filters and open
+  // dialogs are lost, which is right, because they belong to one mode. The
+  // caches are kept above.
   //
-  // Both clients are offered too (useBothModeQueryClients), for a write of
-  // data both modes share: a Settings save goes into both caches.
+  // Both caches are also given to useBothModeQueryClients, for data that both
+  // modes share. Saved settings are written to both.
   return (
     <ModeQueryClientsContext.Provider value={both}>
       <QueryClientProvider client={active} key={livemode ? 'live' : 'test'}>

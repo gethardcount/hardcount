@@ -5,26 +5,12 @@ import { CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { HardcountLogo } from '@/components/HardcountLogo'
 
-// PaymentMethodAdded is the public landing page Stripe Checkout
-// redirects to after a customer completes (or cancels) a setup-mode
-// session. Hit via the URL the operator sent in the "Add payment
-// method" email — the customer is not signed in to anything, so this
-// page is unauthenticated and self-contained.
+// PaymentMethodAddedPage is where Stripe sends a customer after they added a
+// card, or canceled that (?status=cancel). Customers have no sign-in, so
+// nothing comes after this page (ADR-051).
 //
-// Two states, gated on ?status= query (?status=success default; the
-// cancel URL passes ?status=cancel). Stripe's Checkout-mode
-// success_url + cancel_url both point here so the SPA renders the
-// right copy without us needing two routes.
-//
-// Customers have no Hardcount sign-in (the self-serve portal was removed,
-// ADR-051), so this page is the end of the flow: confirm, encourage
-// closing the tab.
-//
-// We deliberately don't try to poll for the new payment_method row.
-// The setup_intent.succeeded webhook is async; by the time the
-// customer reads this page Stripe may not have called us yet. Better
-// UX to give the confirmation immediately than to spin a loader on
-// data we can't guarantee.
+// Do not look up the new card here. Stripe tells Hardcount about it a little
+// later, so it may not be there yet.
 export default function PaymentMethodAddedPage() {
   useCustomerSurface()
   usePageTitle('Payment method added')

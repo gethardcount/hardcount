@@ -3,10 +3,9 @@ import { Link } from 'react-router-dom'
 
 import { cn } from '@/lib/utils'
 
-// KpiStrip is a single row of headline numbers at the top of a page
-// (outstanding, credit balance, next invoice). Each item can link to
-// the list behind it. Tone colours the value only for states that need
-// attention (danger for money owed past due, warning for at risk).
+// KpiStrip is a row of large numbers at the top of a page, such as the amount
+// outstanding. Each can link to the list behind it. Color a number only when it
+// needs attention: danger for money past due, warning for money at risk.
 export interface Kpi {
   label: string
   value: ReactNode

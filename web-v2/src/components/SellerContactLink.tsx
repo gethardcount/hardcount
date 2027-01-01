@@ -1,7 +1,7 @@
 import type { SellerContact } from '@/lib/sellerContact'
 
-// SellerContactLink names the company on a public page, linked to its support
-// page or email when the account has set one, plain text otherwise.
+// SellerContactLink names the company on a page that customers see. It links to
+// the support page or email if the account has one.
 export function SellerContactLink({ contact }: { contact: SellerContact }) {
   if (!contact.href) return <>{contact.name}</>
   const external = !contact.href.startsWith('mailto:')

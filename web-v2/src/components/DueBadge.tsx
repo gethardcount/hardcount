@@ -6,22 +6,19 @@ interface DueBadgeProps {
   dueAt?: string | null
   warningDays?: number
   className?: string
-  // The invoice's now, from useNowFor or useNowResolver. While it is not
-  // known (undefined), the badge is not drawn.
+  // The current time (useNowFor or useNowResolver). Without it, no badge is
+  // drawn.
   now: EffectiveNow | undefined
 }
 
-// DueBadge renders an invoice's due-date status in the operator-facing
-// terms the industry uses (Stripe, Lago, Orb, Recurly, Chargebee): "Past
-// due", "Due today", "Due in N days". An invoice does not expire, it goes
-// past due: "Expired" would suggest a terminal state, while collect, void,
-// credit and email all remain valid on an open invoice past its due date.
+// DueBadge says when an invoice is due: "Past due", "Due today" or "Due in N
+// days". Never say "Expired". An invoice can still be paid, credited or voided
+// after its due date.
 export function DueBadge({ dueAt, warningDays = 3, className, now }: DueBadgeProps) {
   if (!dueAt || now === undefined) return null
 
-  // Calendar days in tenant TZ, the zone the Due date beside the badge is
-  // printed in (formatDate). The deadline is a date, so on the due date the
-  // badge reads "Due today" all day, and "Past due 1d" from the next day.
+  // Count days in the account's zone, as the date beside the badge does. The
+  // badge says "Due today" for the whole day, and "Past due 1d" from the next.
   const days = calendarDaysUntil(dueAt, now)
 
   if (days < 0) {

@@ -25,9 +25,8 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { login, sessionEnded } = useAuth()
-  // ?reset=success is set by ResetPassword on a clean update so the
-  // operator sees confirmation that the new password took effect.
-  // Cleared as soon as they start typing to avoid a stale banner.
+  // ResetPassword links here with ?reset=success after the password was
+  // changed. Hide the message when the user starts to type.
   const [searchParams] = useSearchParams()
   const showResetSuccess = searchParams.get('reset') === 'success' && !email && !error
 
@@ -51,9 +50,9 @@ export default function LoginPage() {
         if (err.status === 401) {
           setError('Invalid email or password')
         } else if (err.status === 429) {
-          // Two limits answer 429: the sign-in throttle, whose message names
-          // the wait in minutes, and the per-address rate limit. Neither locks
-          // the account.
+          // There are two limits with a 429: for too many wrong passwords,
+          // where the message says how long to wait, and for too many requests
+          // from one address. Neither locks the account.
           setError(signInRateLimitMessage(err))
         } else if (err.status === 403) {
           setError(signInRefusedMessage(window.isSecureContext, err.message))
@@ -85,8 +84,8 @@ export default function LoginPage() {
             </div>
           )}
           {/* The session ended while a page was open (lib/sessionEnd). After
-              sign-in the operator returns to that page. Hidden once an error
-              shows, so only one message is on screen. */}
+              the sign-in the user gets back to it. An error takes the place of
+              this message. */}
           {sessionEnded && !error && !showResetSuccess && (
             <Callout className="mb-4">{SESSION_ENDED_MESSAGE}</Callout>
           )}

@@ -1,28 +1,21 @@
-// Shared price-display helpers for the whole Pricing section.
+// Shows prices. A price of one unit comes as text, in cents, and is shown with
+// every digit. Work only on the text, because a number would change digits:
+// 0.0000275 could become 0.27500000000000002 for 10,000 units. Whole amounts
+// get two decimals ($5.00).
 //
-// Rates are exact decimal-string cents per unit. Display does decimal-point
-// arithmetic on the STRING — never parseFloat — so sub-cent rates render
-// exactly ("0.0000275" ×10⁴ → "0.275", never 0.27500000000000002), and a
-// rate is never rounded: $0.125 stays $0.125. Whole-dollar values pad to
-// money-standard two decimals ($5.00).
-//
-// Unit convention: token rates quote per 1M tokens (how every AI provider
-// and rate card lists them); everything else quotes per single unit
-// ("$0.0014 / second"). Currency comes from the ENTITY (rule/plan), never
-// the tenant's active display default — post-ADR-100 every catalog object
-// carries its own pinned currency.
+// Tokens are shown for 1M, as AI providers do. Anything else is shown for one
+// unit ("$0.0014 / second"). The currency is always that of the price or plan,
+// and never the account's default.
 
 import { getCurrencySymbol } from './api'
 
-// PricedRule is the structural shape a plan price and a price list's price
-// both satisfy.
+// What a plan's price and a price list's price have in common.
 export interface PricedRule {
   currency?: string
   unit_amount_cents?: string
 }
 
-// shiftDecimal moves a decimal string's point right by `places` without
-// float math.
+// shiftDecimal moves the point in a text to the right.
 export function shiftDecimal(s: string, places: number): string {
   const neg = s.startsWith('-')
   const [rawInt, rawFrac = ''] = (neg ? s.slice(1) : s).split('.')
@@ -41,9 +34,8 @@ export function shiftDecimal(s: string, places: number): string {
   return (neg ? '-' : '') + (out === '' ? '0' : out)
 }
 
-// money renders a cents-decimal-string scaled by 10^shift with the entity's
-// currency symbol — padded to two decimals, never rounded. An entity that
-// carries no currency gets no symbol, never the workspace's.
+// money shows a price in cents, times 10^shift, with at least two decimals and
+// never rounded. Without a currency it shows none, and does not guess.
 export function money(cents: string, shift: number, currency: string | undefined): string {
   let v = shiftDecimal(cents, shift - 2)
   const frac = v.split('.')[1] ?? ''
@@ -51,15 +43,15 @@ export function money(cents: string, shift: number, currency: string | undefined
   return (currency ? getCurrencySymbol(currency) : '') + v
 }
 
-// singular trims a plural unit for "per <unit>" copy (seconds → second).
+// singular takes the s off a unit, for "per second".
 export function singular(unit: string): string {
   return unit.length > 1 && unit.endsWith('s') ? unit.slice(0, -1) : unit
 }
 
-// unitScale gives the display scale for a meter unit: tokens per 1M,
-// anything else per single unit.
+// unitScale says for how many units to show a price: 1M for tokens, and
+// otherwise one.
 export function unitScale(unit: string): { scale: number; per: string } {
-  // Meters in the wild carry both 'tokens' and 'token' — same semantics.
+  // Some meters say 'token'.
   const perMillion = unit.trim().toLowerCase() === 'tokens' || unit.trim().toLowerCase() === 'token'
   return {
     scale: perMillion ? 6 : 0,
@@ -67,20 +59,16 @@ export function unitScale(unit: string): { scale: number; per: string } {
   }
 }
 
-// priceRate renders one rule's rate in operator units, in the rule's own
-// currency. `unit` is the meter's unit when known ('' falls back to "per
-// unit").
+// priceRate shows a price with its unit. unit is the meter's, or '' for "per
+// unit".
 export function priceRate(r: PricedRule, unit: string): string {
   const { scale, per } = unitScale(unit)
   return `${money(r.unit_amount_cents ?? '0', scale, r.currency)} / ${per}`
 }
 
-// invoiceLineRate renders an invoice line's unit price in operator units:
-// token lines read "$3.00 / 1M tokens" (the same convention the Pricing
-// section uses — unitScale above); everything else falls back to the exact
-// per-unit rate string the caller supplies. `rate` is the already-formatted
-// per-unit fallback (formatRate output) so non-scaled lines render byte-
-// identically to before this helper existed.
+// invoiceLineRate shows the price on an invoice line. For tokens it is "$3.00 /
+// 1M tokens", as on the Pricing page. For anything else it returns rate, which
+// the caller has made with formatRate.
 export function invoiceLineRate(
   li: { unit_amount_decimal?: string; meter_unit?: string },
   currency: string | undefined,

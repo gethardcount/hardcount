@@ -65,8 +65,8 @@ export default function MeterDetailPage() {
     return <DetailSkeleton to="/pricing?tab=meters" parentLabel="Meters" />
   }
 
-  // A failed refresh after a load keeps the page (StaleNotice below);
-  // only a page that never loaded becomes the error screen.
+  // If a later load fails, keep the page and show StaleNotice. Show the error
+  // only if the page never loaded.
   if (meterError && !meter) {
     return <LoadError what="this meter" error={meterError} onRetry={() => refetch()} className="py-16" />
   }
@@ -203,7 +203,7 @@ export default function MeterDetailPage() {
   )
 }
 
-// EditMeterDialog changes the meter's name and unit.
+// EditMeterDialog changes the name and the unit of a meter.
 function EditMeterDialog({
   meter,
   onClose,

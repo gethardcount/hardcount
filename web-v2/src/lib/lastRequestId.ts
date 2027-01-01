@@ -1,7 +1,6 @@
-// Module-level record of the most recent server request_id observed by
-// apiRequest. The "Report an issue" menu item reads this so the mailto
-// body carries a trace handle operators can grep in logs without asking
-// the user to reproduce the problem. Never persisted — resets on reload.
+// The ID of the last request, for "Report an issue". It goes into the text of
+// the GitHub issue, so that the request can be found in the logs. Reloading the
+// page clears it.
 let lastRequestId = ''
 
 export function setLastRequestId(id: string): void {

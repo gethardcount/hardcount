@@ -1,25 +1,21 @@
-// dollarsToRateCents converts an operator-entered dollar amount into decimal
-// cents as a string, preserving sub-cent precision (e.g. "0.000003" dollars →
-// "0.0003" cents). Per-unit rates can be fractions of a cent, so we must not
-// round to whole cents. We shift the decimal point two places right via string
-// math rather than multiplying by 100 in floating point, which would introduce
-// artifacts like 0.000003 * 100 = 0.00030000000000000003.
+// dollarsToRateCents turns an amount that was typed into cents, as text and
+// with every digit: "0.000003" becomes "0.0003". It moves the point in the
+// text, because a number would change digits.
 //
-// Returns null when the input is blank or is not a plain decimal number. The
-// server accepts 0 as a deliberate free rate, so reading a blank box as "0"
-// would save a free price nobody typed. Callers show an error on null; an
-// explicit "0" still returns "0".
+// It returns null for an empty box and for anything that is not a number. A
+// price of 0 is allowed, so an empty box must not become 0, or it would save a
+// free price that nobody asked for.
 //
-// This module imports nothing so the unit tests can load it
+// It imports nothing, so that it can be tested alone
 // (tests/priceInput.test.ts).
 export function dollarsToRateCents(input: string): string | null {
   const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(input.trim())
-  // The pattern alone also matches "", "." and "-": require at least one digit.
+  // The pattern also fits "", "." and "-", so check that there is a digit.
   if (!m || (!m[2] && !m[3])) return null
   const sign = m[1]
   let intPart = m[2] || '0'
   let frac = m[3] || ''
-  // Shift two places right: borrow up to two digits from the fraction.
+  // Move the point two places, with digits from after it.
   intPart += frac.slice(0, 2).padEnd(2, '0')
   frac = frac.slice(2)
   intPart = intPart.replace(/^0+(?=\d)/, '')
@@ -28,12 +24,11 @@ export function dollarsToRateCents(input: string): string | null {
   return out === '0' || out === '' ? '0' : `${sign}${out}`
 }
 
-// dollarsToWholeCents converts an amount typed in currency units ("25",
-// "25.50") into whole cents, for fields that take money, not a rate: an
-// invoice line's unit price, credits sold. It returns null for a blank box,
-// a negative, a comma ("9,50": the box never guesses which one you meant),
-// more than two decimals, or an amount too large to hold exactly. String
-// math, like dollarsToRateCents, so 0.29 is 29 cents, never 28.999….
+// dollarsToWholeCents turns an amount of money that was typed ("25", "25.50")
+// into cents. It returns null for an empty box, a negative amount, a comma,
+// more than two decimals, and an amount too large to be exact. A comma could
+// mean two things, so it does not guess. It works on the text, so that 0.29 is
+// 29 and not 28.999….
 export function dollarsToWholeCents(input: string): number | null {
   const m = /^(\d*)(?:\.(\d{0,2}))?$/.exec(input.trim())
   if (!m || (!m[1] && !m[2])) return null
@@ -42,9 +37,8 @@ export function dollarsToWholeCents(input: string): number | null {
   return Number(whole) * 100 + Number((m[2] || '').padEnd(2, '0'))
 }
 
-// wholeUnits reads a unit count typed in a box (an invoice line's quantity):
-// digits only and greater than 0, or null. parseInt read "" as 0,
-// "1000.5" as 1000 and "1e3" as 1, and the form then saved those.
+// wholeUnits reads a whole number above 0, or returns null. parseInt would read
+// "1000.5" as 1000 and "1e3" as 1.
 export function wholeUnits(input: string): number | null {
   const t = input.trim()
   if (!/^\d+$/.test(t)) return null
@@ -52,10 +46,9 @@ export function wholeUnits(input: string): number | null {
   return n > 0 && Number.isSafeInteger(n) ? n : null
 }
 
-// amountInputError says why a typed amount was refused, for the line under
-// its box. `example` is a valid amount for that box ("25.50"). `wholeCents`
-// is set for an amount in whole cents (dollarsToWholeCents), which takes at
-// most two decimals; a per-unit rate takes more.
+// amountInputError says what is wrong with an amount. example is a right one
+// for this box ("25.50"). wholeCents is true for money, which has at most two
+// decimals, and false for a price of one unit, which can have more.
 export function amountInputError(input: string, example: string, wholeCents: boolean): string {
   const t = input.trim()
   if (t === '') return `Enter an amount, for example ${example}.`
@@ -66,9 +59,8 @@ export function amountInputError(input: string, example: string, wholeCents: boo
   return `Enter a plain number, for example ${example}.`
 }
 
-// percentRate reads a percent typed in a box ("8.875" for 8.875%): from 0 to
-// 100 with at most four decimals, the precision the server stores, or null.
-// A blank box is not 0: a rate of 0 turns tax off, so it must be typed.
+// percentRate reads a percent from 0 to 100 with at most four decimals, or
+// returns null. An empty box is null and not 0, because 0 turns the tax off.
 export function percentRate(input: string): number | null {
   const m = /^(\d*)(?:\.(\d{0,4}))?$/.exec(input.trim())
   if (!m || (!m[1] && !m[2])) return null

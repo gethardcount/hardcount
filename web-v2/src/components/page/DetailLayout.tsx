@@ -2,10 +2,9 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-// DetailLayout is the body of a detail page: the main column (what the
-// operator came to see and act on) and a right rail of reference details
-// (IDs, settings, contact). Below the lg breakpoint the rail stacks under
-// the main column. Borrowed from the Stripe customer and invoice pages.
+// DetailLayout is the body of a detail page. main is what the operator came
+// for. rail is a narrow column on the right with details such as IDs and
+// contacts, which goes below main on a small screen.
 export function DetailLayout({ main, rail, className }: { main: ReactNode; rail?: ReactNode; className?: string }) {
   if (!rail) return <div className={cn('space-y-6', className)}>{main}</div>
   return (

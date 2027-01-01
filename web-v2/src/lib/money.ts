@@ -1,14 +1,8 @@
-// Money formatting. Dependency-free so the unit tests can import it directly;
-// lib/api re-exports these for the rest of the dashboard.
+// Shows money. lib/api exports these too.
 //
-// The one rule worth repeating: an amount is shown in the currency of the
-// record it belongs to (the invoice, the credit note, the customer). There is
-// no default: formatCents and getCurrencySymbol require a currency, so the
-// type checker lists any call that would guess. A figure the server scoped
-// to the workspace default (the Home KPIs) passes the currency the server
-// returned with it. An amount with no currency of its own (a credit row in
-// the audit log, a zero total over no records) is shown bare, with
-// formatCentsBare.
+// An amount is always shown in the currency of its own record. There is no
+// default, so a call without a currency does not compile. For an amount that
+// has none, such as a 0 without any record, use formatCentsBare.
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$', EUR: '€', GBP: '£', JPY: '¥', CNY: '¥',
@@ -28,8 +22,7 @@ export function formatCents(cents: number, currency: string): string {
   return centsWithSymbol(cents, getCurrencySymbol(currency))
 }
 
-// formatCentsBare is an amount with no currency symbol, for a figure whose
-// currency was never recorded. Never a guessed symbol.
+// formatCentsBare shows an amount without a currency. Never guess one.
 export function formatCentsBare(cents: number): string {
   return centsWithSymbol(cents, '')
 }
@@ -42,8 +35,8 @@ function centsWithSymbol(cents: number, symbol: string): string {
 
 export interface CurrencyAmount { currency: string; amount_cents: number }
 
-// sumByCurrency adds amounts per currency, never across: one entry per
-// currency (codes compared uppercase), zero totals dropped, largest first.
+// sumByCurrency adds up the amounts of each currency, and never of two. It
+// leaves out zeros and puts the largest first.
 export function sumByCurrency(amounts: readonly CurrencyAmount[]): CurrencyAmount[] {
   const totals = new Map<string, number>()
   for (const a of amounts) {
@@ -56,11 +49,9 @@ export function sumByCurrency(amounts: readonly CurrencyAmount[]): CurrencyAmoun
     .sort((a, b) => b.amount_cents - a.amount_cents || a.currency.localeCompare(b.currency))
 }
 
-// amountsByCurrencyText renders an aggregate over invoices in several
-// currencies: one figure per currency, joined with "+", never one sum that adds
-// cents of different currencies. Zero entries are dropped; beyond three
-// currencies the tail is counted instead of listed, to keep it one line.
-// Returns null when nothing is left to show.
+// amountsByCurrencyText shows an amount for each currency with "+" between
+// them, and never one sum. It leaves out zeros. After three it only says how
+// many more there are. It returns null if nothing is left.
 export function amountsByCurrencyText(byCurrency: readonly CurrencyAmount[]): string | null {
   const owed = byCurrency.filter(a => a.amount_cents > 0)
   if (owed.length === 0) return null
@@ -71,8 +62,8 @@ export function amountsByCurrencyText(byCurrency: readonly CurrencyAmount[]): st
   return parts.join(' + ')
 }
 
-// outstandingText renders the Dashboard's "N open invoices · X outstanding"
-// row. The count covers every currency, so the amount must too.
+// outstandingText is the line "N open invoices · X outstanding" on Home. The
+// number counts all currencies, so the amount has to name them all too.
 export function outstandingText(
   openInvoices: number,
   byCurrency: readonly CurrencyAmount[],

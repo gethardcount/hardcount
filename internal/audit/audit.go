@@ -115,7 +115,7 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 	ipAddress := request.ClientIPIfAny(ctx)
 	requestID := chimw.GetReqID(ctx)
 
-	// Use the real time, not a test clock's, because the row says when someone
+	// Use the real time, not the time in ctx, because the row says when someone
 	// acted.
 	_, err = tx.ExecContext(writeCtx, `
 		INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, action,

@@ -1,9 +1,9 @@
 import { hasUnclearCharge, type InvoiceMoneyInput } from '@/lib/invoiceTerminal'
 
-// UnclearChargeWarning is said in the Void and Record payment confirms of an
-// invoice whose card charge Stripe has not answered: if that charge succeeds
-// later, Hardcount flags it to refund, and it does not pay the invoice. On any
-// other invoice it says nothing.
+// UnclearChargeWarning is for the Void and Record payment dialogs, when Stripe
+// has not yet answered a card charge. If that charge succeeds later, it does
+// not pay the invoice, and Hardcount marks it for a refund. Otherwise it shows
+// nothing.
 export function UnclearChargeWarning({ invoice }: { invoice: InvoiceMoneyInput }) {
   if (!hasUnclearCharge(invoice)) return null
   return (

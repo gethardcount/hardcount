@@ -3,31 +3,16 @@ import { cn } from '@/lib/utils'
 import { scrollEdges, scrollEdgeShadow, type ScrollEdges } from '@/lib/scrollAffordance'
 
 /**
- * ScrollPane — the one scrollable pane in the app.
+ * ScrollPane is a part of the page that scrolls. Use it for all content, and
+ * never overflow-y-auto by itself. eslint.config.js checks that.
  *
- * Every vertically-scrolling region of CONTENT goes through this rather than a
- * hand-rolled `overflow-y-auto`, and `eslint.config.js` enforces that. The
- * reason is a defect that is invisible to whoever writes the pane:
+ * macOS shows a scrollbar only while the user scrolls. Without a hint, a list
+ * that goes on below looks as if it ended there, and people think that the
+ * rest does not exist. So ScrollPane draws a shadow at each edge that has more
+ * behind it.
  *
- * macOS uses overlay scrollbars — invisible until the user is already
- * scrolling. So a capped pane whose content happens to exceed the cap looks
- * EXACTLY like a pane whose content ended there. Nothing is broken; every item
- * is present, scrollable and clickable. It simply gives no reason to try.
- *
- * Walked 2026-08-03: the sidebar hid five entries including Settings at a
- * laptop window height, and an operator reading a screenshot concluded those
- * pages did not exist. That is the failure mode — not a rendering fault, a
- * silent one, and it repeats anywhere a `max-h-*` meets a list of unknown
- * length. Auditing found ten such panes; this is the fix applied once.
- *
- * The affordance is an inset SHADOW at whichever edge has more beyond it — the
- * conventional cue, and the one that needs no learning. Two alternatives were
- * built and rejected on the way here: an overlaid gradient (must match each
- * surface's background in both themes, so every caller is a chance to mismatch
- * it), and a content mask (background-agnostic, but it DIMS the edge — on a
- * dense list that ghosts a real row, and it fights a sticky header whose whole
- * job is to own that band). A shadow leaves content legible and composes with
- * a sticky header exactly as the platform convention does.
+ * Keep the shadow. A gradient over the content would have to match every
+ * background, and a mask would fade a row or a header that stays in place.
  */
 export function ScrollPane({
   children,
@@ -38,9 +23,12 @@ export function ScrollPane({
 }: {
   children: ReactNode
   className?: string
-  /** Element to render. Panes carry real semantics — nav, ul, pre, main — keep them. */
+  /**
+   * The element to draw. Choose the one with the right meaning, such as nav or
+   * ul.
+   */
   as?: 'div' | 'nav' | 'ul' | 'pre' | 'main'
-  /** The pane's element, for a caller that scrolls it (Layout's <main>). */
+  /** The element, for a caller that scrolls it, such as Layout. */
   ref?: RefObject<HTMLElement | null>
 } & React.HTMLAttributes<HTMLElement>) {
   const ownRef = useRef<HTMLElement | null>(null)
@@ -56,10 +44,9 @@ export function ScrollPane({
     sync()
     const el = ref.current
     if (!el) return
-    // Observe the pane AND its children. Resizing the window changes
-    // clientHeight; content arriving (a list loading, a badge appearing)
-    // changes scrollHeight without the pane resizing at all. Watching only one
-    // strands the fade in whichever state it was first measured in.
+    // Watch the pane and its children. A new window size changes the first, and
+    // a list that has loaded changes only the second. Watching one of them, the
+    // shadow would stay wrong.
     const ro = new ResizeObserver(sync)
     ro.observe(el)
     for (const child of Array.from(el.children)) ro.observe(child)

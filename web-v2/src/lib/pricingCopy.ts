@@ -1,8 +1,7 @@
-// Words for the plan, meter and price pages that depend on state. Plain
-// functions so the unit tests can check each version.
+// Words for the pages of plans, meters and prices that depend on their state.
 
-// When a change on a used plan counts (ADR-130 §4, amendment 2026-12-08):
-// from each customer's next billing period, the default, or from now.
+// When a change counts on a plan that has been used: from each customer's next
+// billing period, or from now (ADR-130).
 export type PriceEffective = 'next_period' | 'from_now'
 
 export const EFFECTIVE_QUESTION = 'When does it count?'
@@ -12,9 +11,8 @@ export const EFFECTIVE_LABELS: Record<PriceEffective, string> = {
   from_now: 'From now',
 }
 
-// Until the next period an added price bills nothing, so its usage can stay
-// unbilled. The hints for a price added and for an update that adds prices
-// say so.
+// A new price bills nothing until the next period, so usage may stay without a
+// price until then. Say so.
 const NEXT_PERIOD_HINTS = {
   add: 'Until then, events this price matches are billed as they are today: by another price of the plan that matches them, or not at all.',
   price: "This period keeps today's prices.",
@@ -22,10 +20,10 @@ const NEXT_PERIOD_HINTS = {
   update_adds: "This period keeps today's prices. Until the next one, usage that only an added price matches is not billed.",
 }
 
-// The hint under each choice: for a price added, a price changed, or an
-// update from a price list, which changes many (update_adds when it also adds
-// some). An added price has no old rate: before it, its events went to another
-// price of the plan, or to none.
+// effectiveHint is the text below each choice: for a new price, a changed
+// price, or an update from a price list (update_adds if it also adds prices). A
+// new price has no old one, so until it counts another price bills these
+// events, or none.
 export function effectiveHint(what: 'add' | 'price' | 'update' | 'update_adds', e: PriceEffective): string {
   if (e === 'next_period') return NEXT_PERIOD_HINTS[what]
   switch (what) {
@@ -39,22 +37,24 @@ export function effectiveHint(what: 'add' | 'price' | 'update' | 'update_adds', 
   }
 }
 
-// When a change to a plan's usage prices applies (ADR-130 §5), said on the
-// plan page before the operator changes anything.
+// planPricesNotice says when a change would count, before the operator makes
+// one (ADR-130).
 export function planPricesNotice(used: boolean): string {
   return used
     ? "When you change a price, you choose when it counts: from each customer's next billing period, or from now. A subscriber who joins this plan after a change, by subscribing or moving to it, pays the new prices from then, unless the same subscription was on this plan earlier in that billing period."
     : 'No one has subscribed to this plan yet, so price changes apply at once.'
 }
 
-// The description of the add and change dialogs.
+// priceDialogDescription is the text in the dialogs for adding and changing a
+// price.
 export function priceDialogDescription(used: boolean): string {
   return used
     ? 'This plan has had customers, so choose below when the change counts.'
     : planPricesNotice(false)
 }
 
-// The toast after a price write, from the server's own answer.
+// priceWriteToast is the message after a price was saved, from the server's
+// answer.
 export function priceWriteToast(w: { effective: 'now' | PriceEffective; removed?: boolean }): string {
   if (w.effective === 'from_now') return w.removed ? 'Price removed. It stops counting from now.' : 'Price saved. It counts from now.'
   const what = w.removed ? 'Price removed' : 'Price saved'
@@ -62,8 +62,8 @@ export function priceWriteToast(w: { effective: 'now' | PriceEffective; removed?
   return `${what}${when}.`
 }
 
-// The confirm for removing a price. The events it took go to the plan's next
-// most specific price for them.
+// priceRemoveSentence is the question before removing a price. Another price of
+// the plan may then take its events.
 export function priceRemoveSentence(used: boolean, e: PriceEffective = 'next_period'): string {
   if (!used) return "It is removed at once. Its events go to another price of the plan that matches them, or aren't billed if none does."
   return e === 'from_now'
@@ -71,17 +71,16 @@ export function priceRemoveSentence(used: boolean, e: PriceEffective = 'next_per
     : "From each customer's next billing period, its events go to another price of the plan that matches them, or aren't billed if none does. A subscriber who joins this plan after the removal, by subscribing or moving to it, doesn't pay this price, unless the same subscription was on this plan earlier in that billing period."
 }
 
-// clashedPriceId returns the price a 409 price_conflict names ("Price
-// hc_prc_… could take the same events…"), or null for any other refusal.
+// clashedPriceId returns the ID that a 409 price_conflict names ("Price
+// hc_prc_… could take the same events…"), or null for any other error.
 export function clashedPriceId(err: { code?: string; message: string }): string | null {
   if (err.code !== 'price_conflict') return null
   return err.message.match(/\bhc_prc_[0-9a-z]+\b/)?.[0] ?? null
 }
 
-// The words for a from-now write that ties with a price waiting to be
-// removed (lib/priceClash), in the dashboard's notice shape: what clashed and
-// what to do in the body, why and the API call in the details. The page
-// cannot remove such a price, so the call is how to remove it from now.
+// waitingRemovalClashCopy is the text when a price that is waiting to be
+// removed is in the way (lib/priceClash). This page cannot remove such a price
+// at once, so Details has the API call that can.
 export function waitingRemovalClashCopy(what: 'price' | 'update', planId: string, priceId: string): { title: string; sentence: string; details: string; call: string } {
   const todo = `Choose “${EFFECTIVE_LABELS.next_period}”, or first remove that price from now through the API.`
   return {

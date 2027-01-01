@@ -2,11 +2,9 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-// Section is a titled block inside a page body: a card with a header row
-// (title, optional description, actions on the right) and its content.
-// `flush` removes the inner padding for tables and lists that run edge to
-// edge. Use it instead of hand-built Card + CardHeader stacks so every
-// section has the same spacing and title size.
+// Section is a card with a title, a description, actions and content. Use it
+// for every block of a page, so that all have the same spacing and title size.
+// flush removes the inner space, for a table that goes from edge to edge.
 export interface SectionProps {
   title?: ReactNode
   description?: ReactNode

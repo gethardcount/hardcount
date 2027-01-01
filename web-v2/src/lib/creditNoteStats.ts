@@ -1,17 +1,10 @@
-// The Credit Notes page's header, tabs and stat cards, worded from
-// GET /v1/credit-notes/stats.
+// The numbers at the top of the Credit Notes page, from GET
+// /v1/credit-notes/stats. Take them from the server, because the page has at
+// most 100 notes.
 //
-// They used to be computed from the rows the page had loaded: at most 100
-// notes, and only the open tab's status, so past 100 notes every figure was
-// short and under a status tab the other tabs' counts disappeared (E12). The
-// server now counts every note and sums money per currency. It also decides
-// what "refunded" means: only refund legs that succeeded, because a refund
-// amount on a note is an instruction to move cash and refund_status says
-// whether it moved (observed live 2026-08-03: $30.00 of failed legs shown as
-// money returned to cards).
-//
-// The server's over-refund cap counts failed legs on purpose: it errs toward
-// counting. A "money returned" figure must be true.
+// Only refunds that succeeded count as refunded. The amount on a note says what
+// should go back, and refund_status says whether it did. The server's limit for
+// refunds counts failed ones too, to be careful, so the two numbers can differ.
 
 import { amountsByCurrencyText, formatCentsBare } from './money'
 import type { CreditNoteStats } from './gen/schemas/creditNoteStats'
@@ -24,24 +17,24 @@ type MoneyField = Exclude<keyof CreditNoteStatsByCurrencyItem, 'currency'>
 export interface CreditNoteStatFigures {
   counts: { all: number; issued: number; voided: number }
   total: string
-  /** Succeeded refund legs only: cash that went back. */
+  /** Card refunds that succeeded. */
   refunded: string
-  /** Refund legs not confirmed yet (waiting on Stripe, an unclear answer, or
-   * a result never recorded), or null when there are none. */
+  /** Card refunds without a result yet, or null if there are none. */
   refundPending: string | null
-  /** Refund legs that failed, or null when there are none. */
+  /** Card refunds that failed, or null if there are none. */
   refundFailed: string | null
-  /** Money returned another way (outside Stripe). */
+  /** Money returned outside Stripe. */
   returnedAnotherWay: string
-  /** Credit added to balances, which only notes from before migration 00281
-   * did, or null when there is none. */
+  /**
+   * Credit added to balances, or null if there is none. Only old notes did
+   * that (before migration 00281).
+   */
   credited: string | null
 }
 
-// creditNoteStatFigures words the server's totals for the page. Amounts in
-// several currencies are shown side by side ("$10.00 + €7.00"), never added.
-// A figure with no amount in any currency reads a bare "0.00": the zero has
-// no currency of its own.
+// creditNoteStatFigures makes the server's totals into text. Several currencies
+// stand side by side ("$10.00 + €7.00") and are never added. If there is none,
+// it is "0.00" without a currency.
 export function creditNoteStatFigures(stats: CreditNoteStats): CreditNoteStatFigures {
   const text = (field: MoneyField) =>
     amountsByCurrencyText(stats.by_currency.map(c => ({ currency: c.currency, amount_cents: c[field] })))
@@ -62,18 +55,20 @@ export function creditNoteStatFigures(stats: CreditNoteStats): CreditNoteStatFig
 }
 
 export interface CreditNotesListView {
-  /** Tab counts, or null under the refund filter: the server counts notes by
-   * status only, so there they would count notes the list does not show. */
+  /**
+   * The numbers on the tabs, or null with the refund filter. The server counts
+   * by status only, so they would not fit the list.
+   */
   tabCounts: CreditNoteStatFigures['counts'] | null
-  /** What an empty list says under a filter, and which filter Clear removes.
-   * Null with no filter: the page shows its first-use state. */
+  /**
+   * The text for an empty list, and the filter that Clear removes. Null
+   * without a filter.
+   */
   empty: { title: string; description: string; clear: 'status' | 'refund_status' } | null
 }
 
-// creditNotesListView decides what the tabs and an empty list say for the
-// open filters. The Dashboard links to the refund filter; there the tab
-// counts read "Issued 200" over 3 rows, and an empty list said "No credit
-// notes yet" under "250 total".
+// creditNotesListView chooses the numbers on the tabs and the text for an empty
+// list, for the filters that are set.
 export function creditNotesListView(
   counts: CreditNoteStatFigures['counts'] | undefined,
   status: string,

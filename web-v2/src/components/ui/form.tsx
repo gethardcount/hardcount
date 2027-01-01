@@ -129,7 +129,7 @@ const FormDescription = React.forwardRef<
 >(({ className, ...props }, ref) => {
   const { formDescriptionId, error } = useFormField()
 
-  // Hide description when error is showing to avoid redundant messages
+  // Hide the description while there is an error.
   if (error) return null
 
   return (

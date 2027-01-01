@@ -3,9 +3,8 @@ import { Check, Copy } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-// PropertyList renders key/value facts in a rail or section: label on top,
-// value under it, so long values (emails, IDs) never collide with labels in
-// a 320px rail. `copy` adds a copy button for IDs and keys.
+// PropertyList shows facts with the label above the value, so that a long email
+// or ID fits in a narrow column. copy adds a button that copies the value.
 export interface Property {
   label: string
   value: ReactNode

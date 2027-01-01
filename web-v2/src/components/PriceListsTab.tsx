@@ -28,7 +28,10 @@ import { TableSkeleton } from '@/components/ui/TableSkeleton'
 
 import { Loader2, Plus } from 'lucide-react'
 
-/** The Pricing page's Price lists tab: built-in rates to make plans from. */
+/**
+ * The Price lists tab of the Pricing page: the built-in rates from which a
+ * plan can be made.
+ */
 export function PriceListsTab() {
   const [making, setMaking] = useState<PriceList | null>(null)
   const { data: lists, isLoading, error, refetch } = useQuery({ queryKey: ['price-lists'], queryFn: api.listPriceLists, select: r => r.data })
@@ -88,9 +91,9 @@ function NewPlanDialog({ list, onClose }: { list: PriceList; onClose: () => void
   const [currency, setCurrency] = useState<Currency>('USD')
   const [providers, setProviders] = useState<string[]>(list.providers)
   const [problems, setProblems] = useState<Problems>({})
-  // "New customers get this plan" is ticked at first only for the account's
-  // first plan: a later one may be one customer's negotiated rate. The
-  // operator's own tick wins.
+  // "New customers get this plan" is ticked only for the account's first plan.
+  // A later one may be the special rate of one customer. What the operator
+  // ticks wins.
   const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans })
   const [tick, setTick] = useState<boolean | null>(null)
   const currentDefault = plans?.data.find(p => p.default_for_new_customers)
@@ -102,14 +105,14 @@ function NewPlanDialog({ list, onClose }: { list: PriceList; onClose: () => void
   }
 
   const create = useMutation({
-    // The markup goes as the text typed, which the server reads exactly.
+    // Send the markup as it was typed. The server reads it without rounding.
     mutationFn: () => api.createPlanFromPriceList(list.key, {
       name: form.name.trim(), code: form.code.trim(), currency, markup_percent: form.markup_percent.trim(),
       providers, default_for_new_customers: forNewCustomers,
     }),
     onSuccess: (plan) => {
       toast.success('Plan created')
-      // 'plan': the page of the plan that lost the new-customer role.
+      // 'plan' too, for the page of the plan that new customers got until now.
       for (const key of ['plans', 'plan', 'meters']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
@@ -206,7 +209,7 @@ function Field({ id, label, hint, problem, className = '', ...input }: {
   )
 }
 
-/** A tick for each provider of the list, with how many prices it adds. */
+/** A tick for each provider on the list, with its number of prices. */
 function ProviderTicks({ list, chosen, onChange }: { list: PriceList; chosen: string[]; onChange: (names: string[]) => void }) {
   return (
     <fieldset>

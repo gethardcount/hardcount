@@ -1,15 +1,13 @@
 import { useCallback, useRef } from 'react'
 
-// singleFlight wraps an async function so a second call cannot start while the
-// first is still in flight — the fix for the stale-closure double-fire class.
-// A `disabled` attribute or a `useState` guard only takes effect on the NEXT
-// render, so two calls dispatched in one event-loop tick both read the
-// pre-click state and both fire. This closure flag is written synchronously and
-// is visible to the second call in the same tick. While a call is active the
-// wrapper is a no-op that resolves undefined, so callers need no own guard.
+// singleFlight wraps fn so that it cannot start again while it is running. A
+// call in that time does nothing.
 //
-// Extracted from the hook so it can be unit-tested without a React renderer
-// (see tests/singleFlight.test.ts).
+// A disabled button is not enough. It is disabled only with the next render,
+// and two quick clicks can both come before that. This flag is set at once.
+//
+// It is apart from the hook so that a test can use it without React
+// (tests/singleFlight.test.ts).
 export function singleFlight<A extends unknown[]>(
   fn: (...args: A) => Promise<void>,
 ): (...args: A) => Promise<void> {
@@ -25,15 +23,11 @@ export function singleFlight<A extends unknown[]>(
   }
 }
 
-// useSingleFlight is the React binding. The in-flight flag lives in a ref that
-// is touched only at call time (never during render), so two clicks in one
-// tick share the same flag and the second is dropped. Use it wherever a
-// double-fire produces a REAL duplicate rather than a server-rejected no-op:
-// replays, credit-note issue, one-off invoice create, key/secret rotation,
-// resend-email. State-machine transitions that 409 on repeat (finalize, void,
-// revoke) and idempotent upserts don't need it — the server is already the
-// guard there. Keep any existing `useState`/`disabled` loading UI; that's for
-// the spinner and the disabled look, this is for correctness.
+// useSingleFlight is singleFlight for a component. Use it where a double click
+// would really do the work twice, such as sending an email, creating an invoice
+// or rotating a key. It is not needed where the server refuses the second
+// request, as with voiding. Keep the spinner and the disabled button, which
+// show the user that something happens.
 export function useSingleFlight<A extends unknown[]>(
   fn: (...args: A) => Promise<void>,
 ): (...args: A) => Promise<void> {

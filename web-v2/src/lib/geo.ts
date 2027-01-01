@@ -1,19 +1,14 @@
-// Shared geo/locale constants used by both tenant Settings and per-customer
-// Billing Profile forms. Single source of truth for countries, states,
-// currencies, and timezones so the two sides of the app stay in sync.
-//
-// Country codes are ISO-3166 alpha-2. Currency codes are ISO 4217.
-// Timezones are sourced from @vvo/tzdb (industry-standard IANA metadata).
+// Countries, states, currencies and time zones, for Settings and the billing
+// profile. Countries have their ISO 3166 code, currencies their ISO 4217 code,
+// and the zones come from @vvo/tzdb.
 
 import { getTimeZones, type TimeZone } from '@vvo/tzdb'
 
 export type CountryCode = string
 export type CurrencyCode = string
 
-// Common countries sorted by rough billing-volume priority. Full ISO-3166
-// would be 250+ entries; this list covers >99% of SaaS billing traffic.
-// Consumers render via <Combobox> so the list is searchable regardless
-// of length.
+// The countries that are used most, with the most common first. It is not every
+// country.
 export const COUNTRIES: ReadonlyArray<readonly [CountryCode, string]> = [
   ['US', 'United States'],
   ['CA', 'Canada'],
@@ -125,8 +120,8 @@ export function postalPlaceholderForCountry(country: string): string {
   }
 }
 
-// Currencies sorted by billing volume. Label combines code + symbol + name
-// for the Combobox search (user can type "euro", "eur", "€", "european").
+// The most common first. The label has the code, the symbol and the name, so
+// that each can be searched.
 export const CURRENCIES: ReadonlyArray<{
   code: CurrencyCode
   label: string
@@ -160,8 +155,7 @@ export const CURRENCIES: ReadonlyArray<{
   { code: 'PHP', label: 'Philippine Peso', symbol: '\u20B1' },
 ]
 
-// Smart-default tax labels by country. Used to pre-fill tax_name when the
-// operator sets their home country. Purely a UX hint — they can override.
+// The usual name of the tax in a country, as a suggestion.
 export const DEFAULT_TAX_NAME_BY_COUNTRY: Record<string, string> = {
   IN: 'GST', SG: 'GST', AU: 'GST', NZ: 'GST', CA: 'GST/HST',
   US: 'Sales Tax',
@@ -173,9 +167,8 @@ export const DEFAULT_TAX_NAME_BY_COUNTRY: Record<string, string> = {
   BR: 'ICMS', MX: 'IVA', AR: 'IVA', CL: 'IVA', CO: 'IVA',
 }
 
-// Typical VAT/GST rate percentages by country. Used as a hint in the UI
-// when the operator sets their home country — not authoritative, since
-// rates change and jurisdictions have multiple tiers.
+// The usual rate of the tax in a country, as a suggestion. Rates change, and
+// many countries have several.
 export const TYPICAL_TAX_RATE_BY_COUNTRY: Record<string, number> = {
   GB: 20, IE: 23, DE: 19, FR: 20, ES: 21, IT: 22, NL: 21, BE: 21,
   SE: 25, NO: 25, DK: 25, FI: 24, PL: 23, PT: 23, CH: 8.1, AT: 20,
@@ -184,13 +177,12 @@ export const TYPICAL_TAX_RATE_BY_COUNTRY: Record<string, number> = {
   AE: 5, SA: 15, ZA: 15,
 }
 
-// Timezone data backed by @vvo/tzdb: full IANA metadata (country, cities,
-// abbreviations, DST-aware offsets, legacy aliases). Library is updated
-// with each IANA release, eliminating hand-maintained rename/alias maps.
+// The zones with their countries, cities, offsets and old names. An update of
+// the library brings new ones.
 const TZ_DATA: TimeZone[] = getTimeZones({ includeUtc: true })
 
-// Reverse index: any alias (including legacy names like Asia/Calcutta) →
-// the modern canonical name (Asia/Kolkata). Built once on module load.
+// From every name to the current one, such as from Asia/Calcutta to
+// Asia/Kolkata.
 const TZ_CANONICAL: Record<string, string> = (() => {
   const out: Record<string, string> = {}
   for (const z of TZ_DATA) {
@@ -202,17 +194,12 @@ const TZ_CANONICAL: Record<string, string> = (() => {
 
 const TZ_BY_NAME: Record<string, TimeZone> = Object.fromEntries(TZ_DATA.map(z => [z.name, z]))
 
-// Canonical IANA zone names, alphabetically sorted. Deduped via Set
-// because @vvo/tzdb's getTimeZones can return multiple entries that
-// resolve to the same canonical name (the library lists primary
-// zones AND legacy aliases that share a canonical) — without the
-// dedupe the Timezone Combobox emitted duplicate React keys
-// (e.g. "Africa/Nairobi") and warned about non-unique children.
+// The current names, sorted. The library can list a zone twice, and a list in
+// React needs each only once.
 export const TIMEZONES: string[] = Array.from(new Set(TZ_DATA.map(z => z.name))).sort()
 
-// Remap any IANA name (including legacy aliases like Asia/Calcutta) to its
-// modern canonical form. Pass-through if unrecognized. Use when hydrating
-// stored values so old records display with their current canonical name.
+// normalizeTimezone returns the current name for an old one, such as a saved
+// Asia/Calcutta. An unknown name is returned as it is.
 export function normalizeTimezone(tz: string): string {
   return TZ_CANONICAL[tz] ?? tz
 }
@@ -226,10 +213,9 @@ function formatOffset(minutes: number): string {
   return m === 0 ? `GMT${sign}${h}` : `GMT${sign}${h}:${String(m).padStart(2, '0')}`
 }
 
-// Build a Combobox option for a timezone. Label shows canonical name +
-// DST-aware offset; keywords include country, cities, abbreviation, and
-// legacy aliases so search finds the zone by any common term (e.g.
-// "India", "IST", "Calcutta", "Mumbai" all find Asia/Kolkata).
+// timezoneOption is the option for a zone. The label has its name and its
+// offset. It can also be found by its country, cities, short name and old
+// names: "India", "IST" and "Mumbai" all find Asia/Kolkata.
 export function timezoneOption(tz: string): { value: string; label: string; keywords: string[] } {
   const canonical = normalizeTimezone(tz)
   const z = TZ_BY_NAME[canonical]

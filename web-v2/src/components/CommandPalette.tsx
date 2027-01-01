@@ -35,8 +35,7 @@ interface NavItem {
   href: string
 }
 
-// Pages come from the shared navigation config, so the palette lists exactly
-// what the sidebar does (it had drifted and missed four pages).
+// The pages come from the same list as the sidebar, so the two cannot differ.
 function navItems(): NavItem[] {
   return allNavItems().map(i => ({
     id: `nav-${i.to}`,
@@ -50,27 +49,22 @@ function navItems(): NavItem[] {
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const navigate = useNavigate()
 
-  // Controlled input → debounced server-side search. With no query the
-  // palette shows the 50 most recent rows per entity (jump-to-recent);
-  // once the operator types, the term goes to the backend's search=
-  // param so matches come from the backend, not whichever 50 rows
-  // happened to be cached. Customer search matches name / email /
-  // external ID (the backend decrypt-matches the encrypted PII columns,
-  // bounded by its 5000-row scan cap); invoices match by number.
+  // Without a search, the palette shows the 50 newest rows of each kind. With
+  // one, the server searches, so it also finds rows that are not loaded here.
+  // Customers are found by name, email or external ID, and invoices by number.
+  // The server decrypts customers to search them, and stops after 5,000.
   const [query, setQuery] = useState('')
   const term = useDebouncedValue(query.trim(), 250)
-  // Reset the query in the close handlers (not an effect) so the next
-  // ⌘K opens fresh — selection + dialog-dismiss both route through
-  // handleClose below.
+  // Clear the search on every way to close, so that the palette opens empty
+  // next time.
   const handleClose = useCallback(() => {
     setQuery('')
     onClose()
   }, [onClose])
 
-  // Four parallel queries gated on `enabled: open` so the lists are
-  // fetched lazily on first ⌘K open. Keys include the search term;
-  // placeholderData keeps the previous results rendered while the
-  // next search is in flight (no flicker-to-empty between keystrokes).
+  // Load the lists only when the palette is open. placeholderData keeps the
+  // last results on screen while the next search runs, so that the list does
+  // not flicker.
   const customersQuery = useQuery({
     queryKey: ['command-palette', 'customers', term],
     queryFn: () => api.listCustomers(term ? `search=${encodeURIComponent(term)}&limit=10` : 'limit=50'),
@@ -143,9 +137,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                   <User className="mr-2 h-4 w-4" />
                   <div className="flex flex-col">
                     <span>{c.display_name}</span>
-                    {/* Email beside external_id — support/ops often only
-                        know the customer's email; show the field the
-                        match likely hit. */}
+                    {/* Show the email too, because support often knows only
+                        that, and the search may have matched it. */}
                     <span className="text-xs opacity-60">
                       {c.external_id}
                       {c.email ? ` · ${c.email}` : ''}

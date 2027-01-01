@@ -1,16 +1,15 @@
-// RetryKeys holds the Idempotency-Key of a money action, one per target, such
-// as Refund unused credit per invoice. The page that opens the action's dialog
-// keeps it, so the key outlives the dialog. A try after closing and reopening
-// the dialog then sends the same key, and the server returns what the first
-// try did instead of doing it again. The server keeps a key's answer for 24
-// hours (docs/api/idempotency.md).
+// RetryKeys keeps the Idempotency-Key of an action with money, one for each
+// target, such as Refund unused credit for an invoice. The page keeps it and
+// not the dialog. So a try after the dialog was closed and opened again has the
+// same key. The server then returns what the first try did, and does not do it
+// again. It remembers a key for 24 hours (docs/api/idempotency.md).
 //
-// settle drops the target's key once an answer says what became of the tries
-// under it. The next try then gets a new key and is a new action.
+// settle removes the key once it is clear what the tries did. The next try is
+// then a new action.
 //
-// markUnknown records that a try under the key may have taken effect, and
-// unknown reads it back. A later answer that says nothing about that try,
-// such as a 429, then still reads as "Result unknown".
+// markUnknown notes that a try may have worked, and unknown says whether there
+// was one. If the next answer is about something else, such as a 429, the
+// result is still "unknown".
 export interface RetryKeys {
   keyFor: (target: string) => string
   settle: (target: string) => void
@@ -30,8 +29,8 @@ export function newRetryKeys(): RetryKeys {
       return entry.key
     },
     settle: (target) => { keys.delete(target) },
-    // No key, no mark: another try settled the key while this one ran, and
-    // a mark would not reach the key the next try sends.
+    // If another try has settled the key already, there is nothing to note. The
+    // next try has a new key.
     markUnknown: (target) => {
       const entry = keys.get(target)
       if (entry) entry.unknown = true

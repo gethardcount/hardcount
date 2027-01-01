@@ -1,9 +1,6 @@
-// Webhook texts that come in two versions: the replay toast (sent to at
-// least one endpoint, or to none), the paused-endpoint notice (shown or not)
-// and where an endpoint save error goes (under the URL field, or a toast).
-// Kept here so a test covers each version.
+// Texts about webhooks that depend on the case.
 //
-// Dependency-free (duck-typed errors) so the unit tests can load it.
+// It does not import lib/api, so that it can be tested alone.
 
 export interface ToastCopy {
   level: 'success' | 'warning'
@@ -11,10 +8,9 @@ export interface ToastCopy {
   description: string
 }
 
-// webhook.Service.Replay always copies the event, then queues it for every
-// active endpoint in the event's mode that listens for its type. status is
-// 'no_matching_endpoints' when none matched (nothing was sent), 'queued'
-// otherwise.
+// replayToast is the message after an event was sent again
+// (webhook.Service.Replay). 'no_matching_endpoints' means that no active
+// endpoint wants the event, so nothing was sent.
 export function replayToast(status: string | undefined): ToastCopy {
   if (status === 'no_matching_endpoints') {
     return {
@@ -30,11 +26,11 @@ export function replayToast(status: string | undefined): ToastCopy {
   }
 }
 
-// A paused endpoint gets no new events (dispatch and event replay skip
-// inactive endpoints) and refuses per-delivery replay (webhook.Service
-// ReplayDelivery: "endpoint is paused"). Null when active: no notice. An
-// endpoint that lists no events (an upgrade removed every one it listed)
-// gets none after a resume either, so the notice says to pick them first.
+// pausedEndpointNotice is the notice for a paused endpoint, or null if it is
+// active. A paused endpoint gets no events, and a single delivery cannot be
+// sent to it again. If it has no events in its list, because an upgrade removed
+// them, starting it again is not enough. The notice then says to choose events
+// first.
 export function pausedEndpointNotice(active: boolean | undefined, events?: readonly string[] | null): { title: string; body: string } | null {
   if (active !== false) return null
   if (events && events.length === 0) {
@@ -49,18 +45,17 @@ export function pausedEndpointNotice(active: boolean | undefined, events?: reado
   }
 }
 
-// Where a failed endpoint save is shown. A refused URL (the server names the
-// field) goes under the URL field like the create dialog; anything else is a
-// toast.
+// endpointSaveErrorTarget says where to show an error after saving. If the
+// server refused the address, it goes below that field. Anything else is a
+// message.
 export function endpointSaveErrorTarget(err: unknown): 'url' | 'toast' {
   const field = (err as { field?: unknown } | null)?.field
   return field === 'url' ? 'url' : 'toast'
 }
 
-// isAllEvents: an endpoint listens to every event when its list holds the
-// "*" wildcard (what the dashboard sends for "All events"). An empty list
-// matches no event: the server never writes one, but an upgrade that removed
-// every event an endpoint listed leaves it, with the endpoint switched off.
+// isAllEvents says whether an endpoint gets every event, which is "*" in its
+// list. An empty list means none. The server never saves one, but an upgrade
+// can leave it, and then the endpoint is paused.
 export function isAllEvents(events: readonly string[] | null | undefined): boolean {
   return !events || events.includes('*')
 }

@@ -81,24 +81,23 @@ const settingsSchema = z.object({
   tax_id: z.string().max(50, 'Must be at most 50 characters'),
   support_url: z.string().regex(/^https?:\/\/.+/i, 'Must start with http:// or https://').or(z.literal('')),
   invoice_footer: z.string().max(1000, 'Must be at most 1000 characters'),
-  // Either case passes, as on the server, which stores prefixes in capitals.
-  // A prefix stored in lowercase before that (set through the API) used to
-  // fail this check on load, so every save failed on a field that looked right.
+  // Allow small letters too. The server saves capitals, but an old prefix can
+  // still have small ones. A save would otherwise fail at a field that looks
+  // right.
   invoice_prefix: z.string()
     .max(20, 'Must be at most 20 characters')
     .regex(/^[A-Za-z0-9-]*$/, 'Letters, numbers, and hyphens only'),
   credit_note_prefix: z.string()
     .max(20, 'Must be at most 20 characters')
     .regex(/^[A-Za-z0-9-]*$/, 'Letters, numbers, and hyphens only'),
-  // The server takes whole days only; 2.5 used to come back "invalid JSON body".
+  // Whole days only, or the server would answer with "invalid JSON body".
   net_payment_terms: z.number({ error: 'Enter a number of days from 0 to 365' })
     .int('Enter whole days, like 30')
     .min(0, 'Enter a number of days from 0 to 365')
     .max(365, 'Enter a number of days from 0 to 365'),
   tax_provider: z.enum(['none', 'manual', 'stripe_tax']),
-  // The box's text is read by percentRate; a text it cannot read arrives
-  // here as NaN, which z.number() refuses. parseFloat read a blank box as 0
-  // (tax off) and "8,5" as 8.
+  // percentRate reads the text, and gives NaN for what it cannot read, which
+  // z.number() refuses. parseFloat would read an empty box as 0 and "8,5" as 8.
   tax_rate: z.number({ error: 'Enter a rate from 0 to 100, up to 4 decimal places' })
     .min(0, 'Enter a rate from 0 to 100, up to 4 decimal places')
     .max(100, 'Enter a rate from 0 to 100, up to 4 decimal places'),
@@ -108,16 +107,18 @@ const settingsSchema = z.object({
     .regex(/^(txcd_\d{8})?$/, 'Must be a Stripe tax code like txcd_10103001, or empty'),
   default_currency: z.string(),
   timezone: z.string(),
-  // Dollar amount (string-bound input); '' = low-balance alerts off.
+  // An amount in each currency's own units, such as 50.00. Empty turns off the
+  // warning about low credit.
   credit_balance_low_threshold: z.string()
     .regex(/^\d*(\.\d{1,2})?$/, 'Dollar amount like 50 or 50.00')
     .refine(v => (dollarsToWholeCents(v) ?? 0) > 0, 'Enter an amount above 0, or leave it blank to turn alerts off')
     .or(z.literal('')),
-  // Whole days; '' = bought credit never expires. The range (1 to 3650) is
-  // the server's to refuse, with its own sentence at the field.
+  // Whole days. Empty means that bought credit never expires. The server checks
+  // the range, and its message is shown at the field.
   topup_credit_valid_days: z.string().regex(/^\s*-?\d*\s*$/, 'Enter a whole number of days, or leave it blank'),
-  // Amount in the customer's currency; '' = customers can't buy from their
-  // credit page. The server takes 50 to 100,000,000 minor units.
+  // An amount in the customer's currency. Empty means that customers cannot buy
+  // credit on their page. The server allows 50 to 100,000,000 of the smallest
+  // unit.
   customer_topup_min: z.string()
     .regex(/^\d*(\.\d{1,2})?$/, 'Amount like 5 or 5.00')
     .refine(v => { const c = dollarsToWholeCents(v) ?? 0; return c >= 50 && c <= 100_000_000 },
@@ -127,8 +128,7 @@ const settingsSchema = z.object({
 
 type SettingsFormData = z.infer<typeof settingsSchema>
 
-// Common net-term presets. Covers 95% of real-world billing setups; the
-// custom field below handles everything else (e.g. Net 45, Net 90).
+// The most common terms. Any other number of days goes in the field below.
 const PAYMENT_TERM_PRESETS = [
   { label: 'Due on receipt', value: 0 },
   { label: 'Net 7', value: 7 },
@@ -137,13 +137,11 @@ const PAYMENT_TERM_PRESETS = [
   { label: 'Net 60', value: 60 },
 ]
 
-// Render a small thumbnail of the logo URL so operators can verify the
-// link resolves before saving — catches typos, broken CDN paths, and
-// auth-gated URLs that won't render on invoice PDFs.
-// Mounted with key={url} by the caller: a URL change REMOUNTS the
-// preview, so status naturally restarts at 'loading' — no reset effect
-// (the old effect set state synchronously post-render, briefly showing
-// the previous URL's loaded/error state against the new URL).
+// LogoPreview shows the logo from its link, so that the operator sees before
+// saving whether it loads. It would be missing on the invoices otherwise.
+//
+// Give it key={url}. A new link then starts it again with 'loading', and the
+// result of the old one is never shown for it.
 function LogoPreview({ url }: { url: string }) {
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading')
   if (!url || !/^https?:\/\//i.test(url)) return null
@@ -183,18 +181,17 @@ export default function SettingsPage() {
   const [error, setError] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
-  // The number the next invoice in this mode gets, for the prefix preview.
-  // Not a form field: the server counts it, and a save does not change it.
+  // The number of the next invoice in this mode, for the example of the prefix.
+  // It is not in the form, because the server counts it.
   const [nextInvoiceSeq, setNextInvoiceSeq] = useState<number | null>(null)
   const { user } = useAuth()
   const livemode = user?.livemode ?? false
   const sharedNotice = sharedSettingsNotice(livemode)
   const queryClient = useQueryClient()
   const modeClients = useBothModeQueryClients()
-  // Stripe Tax asks Stripe for each invoice's tax with the key of the
-  // invoice's mode, so it can't be picked while this mode has no key or a
-  // refused one. While the keys load, or if their read failed, the option is
-  // left as it was.
+  // Stripe Tax needs the Stripe key of the invoice's mode. So it cannot be
+  // chosen while this mode has no key or a refused one. While the keys load, or
+  // if they cannot be loaded, leave the choice as it is.
   const { data: stripeCredentials } = useQuery({
     queryKey: ['stripe-credentials'],
     queryFn: () => api.listStripeCredentials(),
@@ -221,12 +218,12 @@ export default function SettingsPage() {
 
   const form = watch()
   const hasChanges = isDirty
-  // What is typed in the tax rate box, while it is being edited; null shows
-  // the form's rate. The form holds the rate the text reads as, or NaN.
+  // The text in the tax rate box while it is edited, or null to show the form's
+  // rate. The form has the number that the text means, or NaN.
   const [taxRateText, setTaxRateText] = useState<string | null>(null)
 
-  // The form loads through the shared settings query, always from the
-  // server, so every other page reads what this page shows.
+  // Load from the server each time, through the query that every page shares.
+  // So the other pages have the same values.
   const loadSettings = () => {
     setLoading(true); setError(null)
     queryClient.fetchQuery({ ...tenantSettingsQuery, staleTime: 0 }).then(s => {
@@ -263,7 +260,8 @@ export default function SettingsPage() {
 
   useEffect(() => { loadSettings() }, [])
 
-  // The open tab is ?tab=. Any other value, or none, opens General.
+  // The open tab is in ?tab=. Without it, or with an unknown one, it is
+  // General.
   const tab = ((): 'general' | 'invoicing' | 'tax' | 'payments' | 'email' | 'team' => {
     const q = searchParams.get('tab')
     if (q === 'invoicing' || q === 'tax' || q === 'payments' || q === 'email' || q === 'team') return q
@@ -271,10 +269,10 @@ export default function SettingsPage() {
   })()
   const setTab = (t: string) => setSearchParams(t === 'general' ? {} : { tab: t })
 
-  // Only the open tab is rendered, so an invalid field on another tab gave
-  // no sign at all: Save did nothing. Open that tab, focus the field and
-  // say what to fix. Runs for the form's own checks and, after a refused
-  // save, for a field the server named.
+  // Only the open tab is on the page. If a field on another one is wrong, Save
+  // would do nothing and not say why. So open that tab, go to the field and say
+  // what to fix. It is used for the form's own checks and for a field that the
+  // server names.
   const showInvalidField = (errors: Parameters<typeof firstInvalidSettingsField>[0]) => {
     const f = firstInvalidSettingsField(errors)
     if (!f) return false
@@ -288,26 +286,25 @@ export default function SettingsPage() {
   const handleSave = handleSubmit(async (data) => {
     setSaving(true)
     try {
-      // Only the fields changed here are sent, against the values the form
-      // loaded (its default values). The server keeps every field the body
-      // leaves out, so this save cannot put back an older value of a field
-      // someone else saved since this page loaded.
+      // Send only what changed since the form was loaded. The server keeps
+      // every other field, so this never puts back an old value over what
+      // someone else has saved.
       const { credit_balance_low_threshold, topup_credit_valid_days, customer_topup_min, ...rest } = changedSettings(formMethods.formState.defaultValues, data)
       const updated = await updateTenantSettings({
         ...rest,
-        // Dollar string -> cents (null clears the threshold: alerts off).
-        // The schema took only an amount with at most two decimals, so
-        // this reads it exactly (string math, no float rounding).
+        // From units of the currency to cents, without rounding, because the
+        // form allows at most two decimals. null turns the warning off.
         ...(credit_balance_low_threshold !== undefined && {
           credit_balance_low_threshold_cents: credit_balance_low_threshold === ''
             ? null
             : dollarsToWholeCents(credit_balance_low_threshold),
         }),
-        // Days string -> number (null: bought credit never expires).
+        // Days as a number. null means that bought credit never expires.
         ...(topup_credit_valid_days !== undefined && {
           topup_credit_valid_days: topup_credit_valid_days.trim() === '' ? null : Number(topup_credit_valid_days.trim()),
         }),
-        // Amount string -> minor units (null: purchases off).
+        // An amount to its smallest unit. null means that customers cannot buy
+        // credit.
         ...(customer_topup_min !== undefined && {
           customer_topup_min_cents: customer_topup_min === '' ? null : dollarsToWholeCents(customer_topup_min),
         }),
@@ -339,17 +336,16 @@ export default function SettingsPage() {
       reset(f)
       setTaxRateText(null)
       setNextInvoiceSeq(updated.next_invoice_sequence)
-      // Every page reads the settings query, so the saved values reach
-      // them at once: the currency a new plan is created in, the zone of
-      // date filters, the seller on a draft invoice. Test and live mode
-      // share the settings, so the save goes into both modes' caches, and
-      // a new default currency refreshes the figures scoped to it.
-      // AccountSettingsGate copies a new zone to formatDate's display zone.
+      // Every page reads the settings from the same place, so all have the new
+      // values at once. Test and live mode share the settings, so write them to
+      // both caches. After a new default currency, the figures that use it load
+      // again. The new time zone goes to formatDate through
+      // AccountSettingsGate.
       writeSavedSettings(modeClients, updated)
       toast.success('Settings saved')
     } catch (err) {
-      // The server names its fields; the two amounts are named differently
-      // in the form (major units, not cents).
+      // The server names the field. Two amounts have another name in the form,
+      // because there they are in units of the currency and not in cents.
       const fields: Record<string, string> = {
         ...Object.fromEntries([
           'company_name', 'company_email', 'company_phone',
@@ -365,8 +361,8 @@ export default function SettingsPage() {
         customer_topup_min_cents: 'customer_topup_min',
       }
       applyApiError(formMethods, err, fields, { toastTitle: 'Failed to save settings' })
-      // applyApiError marks a field the server named; if that field is on
-      // another tab, take the operator to it.
+      // applyApiError marks the field that the server named. If it is on
+      // another tab, open that.
       const named = err instanceof ApiError ? SETTINGS_FIELDS.find(f => f.field === fields[err.field ?? '']) : undefined
       if (named && named.tab !== tab) setTab(named.tab)
     } finally { setSaving(false) }
@@ -391,8 +387,8 @@ export default function SettingsPage() {
   const statesList = statesForCountry(form.company_country)
   const stateLabel = stateLabelForCountry(form.company_country)
   const postalPlaceholder = postalPlaceholderForCountry(form.company_country)
-  // Tax suggestions key off company_country — that's our single source of
-  // truth for the seller's jurisdiction (removed redundant tax_home_country).
+  // The seller's country is company_country. The suggestions for the tax come
+  // from it.
   const suggestedTaxName = form.company_country ? DEFAULT_TAX_NAME_BY_COUNTRY[form.company_country] : undefined
   const typicalRate = form.company_country ? TYPICAL_TAX_RATE_BY_COUNTRY[form.company_country] : undefined
 
@@ -420,8 +416,8 @@ export default function SettingsPage() {
           <h1 className="text-2xl font-semibold text-foreground">Settings</h1>
           <p className="text-sm text-muted-foreground mt-1">Your business details, invoice defaults, tax and payment setup</p>
         </div>
-        {/* Only General, Invoicing and Tax hold the settings form; the other
-            tabs save each change as it is made. */}
+        {/* Only these three tabs are in the form. The others save each change
+            at once. */}
         {!hasChanges && !loading && (tab === 'general' || tab === 'invoicing' || tab === 'tax') && (
           <span className="text-sm text-success-foreground flex items-center gap-1.5 bg-success-subtle px-3 py-1.5 rounded-lg">
             <Check size={14} /> Saved
@@ -430,8 +426,8 @@ export default function SettingsPage() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="mt-6">
-        {/* Six tabs are wider than a phone: the strip scrolls sideways
-            instead of widening the page. */}
+        {/* On a phone the tabs are too wide, so they scroll sideways and the
+            page does not. */}
         <div className="-mx-4 max-w-[100vw] overflow-x-auto px-4 md:mx-0 md:px-0">
         <TabsList>
           <TabsTrigger value="general"><Building2 size={14} className="hidden sm:block" /> General</TabsTrigger>
@@ -445,9 +441,8 @@ export default function SettingsPage() {
 
         <div className="max-w-3xl mt-6 pb-24">
 
-          {/* General: identity, address, and tenant-wide preferences
-              (timezone). "Business" was misleading — timezone affects
-              every formatDate in the dashboard, not just invoicing. */}
+          {/* General: name, address and time zone. The zone is used for every
+              date in the dashboard. */}
           <TabsContent value="general" className="space-y-6">
             {sharedNotice && <Callout>{sharedNotice}</Callout>}
             <Card>
@@ -713,7 +708,7 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <Label htmlFor="settings-credit-balance-low-threshold">Credit low-balance alert</Label>
-                    {/* No currency symbol: the amount applies in each
+                    {/* No currency here, because the amount counts in each
                         currency's own units (settingsCopy). */}
                     <div className="mt-1 max-w-[200px]">
                       <Input id="settings-credit-balance-low-threshold" inputMode="decimal"
@@ -890,7 +885,8 @@ export default function SettingsPage() {
                           <Input id="settings-tax-rate" type="text" inputMode="decimal"
                             value={taxRateText ?? String(form.tax_rate)}
                             aria-invalid={formErrors.tax_rate ? true : undefined}
-                            // shouldValidate: say "0 to 100" while typing, not only after Save.
+                            // shouldValidate shows the error while typing, and
+                            // not only after Save.
                             onChange={e => {
                               setTaxRateText(e.target.value)
                               setValue('tax_rate', percentRate(e.target.value) ?? NaN, { shouldDirty: true, shouldValidate: true })
@@ -930,9 +926,8 @@ export default function SettingsPage() {
                         className="shrink-0 mt-0.5"
                       />
                     </div>
-                    {/* A worked example, not a warning: plain helper text.
-                        Hidden while the rate is out of range: the field shows
-                        the error, and an example at 150% would be nonsense. */}
+                    {/* An example with numbers. Hide it while the rate is
+                        wrong, because the field shows the error then. */}
                     {form.tax_rate > 0 && form.tax_rate <= 100 && !formErrors.tax_rate && (() => {
                       const ex = taxExampleAmounts(form.tax_rate, form.tax_inclusive, form.default_currency || 'USD')
                       return (
@@ -1005,18 +1000,19 @@ export default function SettingsPage() {
             </Card>
           </TabsContent>
 
-          {/* Payments: per-tenant Stripe credentials */}
+          {/* Payments: the account's Stripe keys */}
           <TabsContent value="payments">
             <PaymentsSection />
           </TabsContent>
 
-          {/* Email: read-only server email setup + test send. */}
+          {/* Email: the server's email setup, which cannot be changed here, and
+              a test email */}
           <TabsContent value="email">
             <EmailSettingsPanel />
           </TabsContent>
 
-          {/* Team: lives outside the settings form. A removal applies
-              immediately, so there is nothing to save. */}
+          {/* Team: not part of the form, because removing someone takes effect
+              at once. */}
           <TabsContent value="team">
             <TeamTab />
           </TabsContent>
@@ -1026,7 +1022,7 @@ export default function SettingsPage() {
 
       <UnsavedChangesGuard dirty={hasChanges} />
 
-      {/* Sticky save bar. */}
+      {/* The bar with Save, always at the bottom of the screen */}
       {hasChanges && (
         <div className="fixed bottom-0 left-0 right-0 z-30 md:left-60">
           <div className={cn(CONTENT_BAND, 'px-4 md:px-8')}>
@@ -1063,15 +1059,9 @@ export default function SettingsPage() {
   )
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Payments — per-tenant Stripe credentials
-// ─────────────────────────────────────────────────────────────────────────
-//
-// One card for the mode the user is currently operating in (driven by the
-// global Test/Live header toggle), not two stacked cards — switching modes
-// is already a one-click header action. First-time setup is a two-step
-// checklist (API keys → webhook); once wired, the card collapses to a
-// summary row with a Manage button for rotates / disconnect.
+// PaymentsSection has the Stripe keys of the current mode. Setting up takes two
+// steps: the API keys and then the webhook. After that it is one line with a
+// Manage button.
 
 function PaymentsSection() {
   const queryClient = useQueryClient()
@@ -1117,11 +1107,10 @@ function PaymentsSection() {
   )
 }
 
-// Prefix shape validated client-side before the request so operators see
-// field-level errors without waiting for the server. Mirrors the backend's
-// validateKeyShape — both must stay in sync.
-// API keys and webhook secret are rotated independently — matches Stripe /
-// Chargebee / Recurly UI. Webhook has its own form + PATCH endpoint.
+// Checks only that both keys are entered. The server checks how they begin for
+// this mode (validateKeyShape in internal/tenantstripe).
+//
+// The webhook secret is not in this form. It can be changed on its own.
 const stripeConnectSchema = z.object({
   secret_key: z.string().min(1, 'Secret key is required'),
   publishable_key: z.string().min(1, 'Publishable key is required'),
@@ -1133,47 +1122,46 @@ const webhookSecretSchema = z.object({
 })
 type WebhookSecretForm = z.infer<typeof webhookSecretSchema>
 
-// Mirrors the processEvent switch in internal/payment/stripe.go: every event
-// it handles, and no other. Keep in sync when a case is added or removed — an
-// event missing here is never sent, and one listed that the switch does not
-// handle is dropped at its default case.
+// The events that Hardcount handles: the cases in processEvent
+// (internal/payment/stripe.go), and no others. Keep the two the same. Stripe
+// never sends an event that is missing here, and Hardcount ignores one that has
+// no case.
 const STRIPE_WEBHOOK_EVENTS: { name: string; purpose: string }[] = [
   { name: 'payment_intent.succeeded', purpose: 'marks invoice paid' },
   { name: 'payment_intent.payment_failed', purpose: 'marks the payment failed' },
   { name: 'checkout.session.completed', purpose: 'completes Stripe Checkout returns' },
   { name: 'setup_intent.succeeded', purpose: 'saves customer payment method' },
   { name: 'setup_intent.setup_failed', purpose: 'logs setup errors' },
-  // Refund truth (ADR-063): a credit-note refund is created synchronously
-  // but can FAIL later at Stripe (insufficient balance, dispute). Without
-  // these, Hardcount keeps showing the refund as pending/succeeded forever —
-  // and it only breaks in prod (stripe listen forwards ALL events, so dev
-  // never reproduces it).
+  // A refund can still fail after Stripe accepted it, for example when the
+  // balance is too low. Without these events, Hardcount would show it as done
+  // for ever (ADR-063). Nobody would see that in development, because `stripe
+  // listen` sends every event.
   { name: 'charge.refund.updated', purpose: 'tracks async refund status' },
-  // A refund made in the Stripe dashboard (ADR-134): recorded as a credit
-  // note, or flagged on the invoice. Without it such a refund is seen only
-  // through a later refund.updated, and then flagged rather than recorded.
+  // A refund that someone made in Stripe (ADR-134). It becomes a credit note or
+  // is flagged on the invoice. Without this event, Hardcount learns of it only
+  // from a later refund.updated, and then can only flag it.
   { name: 'refund.created', purpose: 'records refunds made in Stripe' },
   { name: 'refund.updated', purpose: 'tracks async refund status' },
   { name: 'refund.failed', purpose: 'flags refunds that failed at Stripe' },
-  // Card disputes (#979): recorded against the paid invoice, with the
-  // payment.dispute_opened / payment.dispute_closed webhooks.
+  // A dispute about a card payment. Hardcount records it for the paid invoice,
+  // and sends its own webhooks payment.dispute_opened and
+  // payment.dispute_closed to the operator's app.
   { name: 'charge.dispute.created', purpose: 'records a card dispute' },
   { name: 'charge.dispute.updated', purpose: 'tracks the dispute' },
   { name: 'charge.dispute.closed', purpose: 'records how the dispute ended' },
 ]
 
-// StripeCard is the main orchestrator for a single mode. State machine,
-// from most → least common runtime path:
+// StripeCard shows the Stripe setup of one mode:
 //
-//   fullyConnected && !managing  → <ConnectedSummary/>  (collapsed row)
-//   fullyConnected &&  managing  → full card with step summaries + rotate/disconnect actions
-//   verified && webhookPending   → full card, step 1 summary, step 2 form, disconnect
-//   failing                       → full card with error banner, step 1 form, disconnect
-//   disconnected                  → full card, step 1 form, step 2 locked
+// - Both steps done: one line (ConnectedSummary). Manage opens the card, where
+//   the keys and the secret can be changed and Stripe disconnected.
+// - Keys work, no webhook secret yet: step 2 has its form.
+// - Stripe refused the keys or could not be asked: the error, and the form in
+//   step 1.
+// - No keys: the form in step 1, and step 2 is locked.
 //
-// The `replacingKeys` / `replacingWebhook` booleans are inline editors
-// inside steps 1 / 2 when the operator chooses to rotate a single credential
-// from Manage mode — they swap the summary row for the matching form.
+// replacingKeys and replacingWebhook open the form of one step in Manage, where
+// the line with its values was.
 function StripeCard({ livemode, current, onChanged }: {
   livemode: boolean
   current: StripeProviderCredentials | undefined
@@ -1198,7 +1186,7 @@ function StripeCard({ livemode, current, onChanged }: {
           livemode={livemode}
           onManage={() => setManaging(true)}
         />
-        {/* Stripe is the first step of the setup list; the key is next. */}
+        {/* In the setup list, the gateway's key comes after Stripe. */}
         {stepLeft('key') && (
           <NextStep to={GATEWAY_KEY_LINK} className="mt-3">make the key your gateway sends usage with</NextStep>
         )}
@@ -1212,11 +1200,11 @@ function StripeCard({ livemode, current, onChanged }: {
     setReplacingWebhook(false)
   }
 
-  // Step 1 shows the form when not yet verified OR the operator is rotating.
+  // Step 1 shows its form until the keys work, and while they are changed.
   const step1Mode: 'form' | 'summary' = !verified || replacingKeys ? 'form' : 'summary'
 
-  // Step 2 is locked behind step 1; otherwise shows setup (URL + paste form)
-  // when wiring is incomplete or the operator is rotating the webhook secret.
+  // Step 2 is locked until step 1 is done. It shows its form until there is a
+  // secret, and while it is changed.
   const step2Mode: 'locked' | 'setup' | 'summary' =
     !verified ? 'locked'
     : (!current?.has_webhook_secret || replacingWebhook) ? 'setup'
@@ -1300,9 +1288,9 @@ function StripeCard({ livemode, current, onChanged }: {
               )}
               <ApiKeysForm
                 livemode={livemode}
-                // Keys that never verified are not "rotated": the operator is
-                // still connecting, so the form keeps saying Connect and skips
-                // the rotate confirmation.
+                // Keys that never worked are not being changed but entered for
+                // the first time. So the button says Connect, and nothing is
+                // asked first.
                 connected={!!current?.verified_at}
                 onSuccess={() => { setReplacingKeys(false); onChanged() }}
               />
@@ -1368,9 +1356,9 @@ function StripeCard({ livemode, current, onChanged }: {
                   value={`whsec_••••••••${current.webhook_secret_last4 ?? ''}`}
                   mono
                 />
-                {/* Not "Verified": saving checks only the whsec_ prefix
-                    (tenantstripe/service.go SetWebhookSecret). The secret is
-                    tested against each event Stripe sends. */}
+                {/* Do not say "Verified". Saving only checks that the secret
+                    starts with whsec_ (SetWebhookSecret). Whether it is right
+                    shows with the first event. */}
                 <ReadOnlyRow label="Status" value="Saved" />
               </div>
               <p className="text-xs text-muted-foreground">
@@ -1385,9 +1373,8 @@ function StripeCard({ livemode, current, onChanged }: {
           )}
         </StepRow>
 
-        {/* Offered whenever a key is saved, also one Stripe refused or one
-            still waiting for its webhook secret: Manage opens only once both
-            steps are done. */}
+        {/* Also for a key that Stripe refused, or while the webhook secret is
+            missing. Manage is there only after both steps. */}
         {connected && (
           <div className="pt-4 border-t border-border">
             <DisconnectAction mode={livemode ? 'live' : 'test'} onDone={onChanged} />
@@ -1398,8 +1385,8 @@ function StripeCard({ livemode, current, onChanged }: {
   )
 }
 
-// Collapsed "happy path" — one-line summary plus Manage button. Pops open
-// the full StripeCard (with step details + rotate/disconnect) on demand.
+// ConnectedSummary is the one line for a finished setup. Manage opens the whole
+// card.
 function ConnectedSummary({ current, livemode, onManage }: {
   current: StripeProviderCredentials
   livemode: boolean
@@ -1476,9 +1463,8 @@ function StatusBadge({ connected, failing, fullyConnected, webhookPending }: {
   )
 }
 
-// Numbered step row. Locked steps render muted and without children; done
-// steps render with a checkmark + one-line summary; active steps render
-// their children underneath the title.
+// StepRow is a step with its number. A locked step is gray and empty, a
+// finished one has a check mark and a short text, and an open one has its form.
 function StepRow({ number, title, done, locked, summary, children }: {
   number: number
   title: string
@@ -1516,10 +1502,9 @@ function StepRow({ number, title, done, locked, summary, children }: {
   )
 }
 
-// Secret-key + publishable-key form. Used both for first-time connect and
-// for key rotation (mode switches based on `connected`). Rotations go through
-// a confirmation dialog: Hardcount switches to the new keys at once, and nothing
-// checks that they belong to the same Stripe account as the old ones.
+// ApiKeysForm takes the secret and the publishable key, the first time and to
+// change them. Before a change it asks. Hardcount uses the new keys at once,
+// and nothing checks that they are from the same Stripe account.
 function ApiKeysForm({ livemode, connected, onSuccess }: {
   livemode: boolean
   connected: boolean
@@ -1613,10 +1598,9 @@ function ApiKeysForm({ livemode, connected, onSuccess }: {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Rotate {livemode ? 'live' : 'test'} mode API keys?</AlertDialogTitle>
-            {/* Hardcount only saves and checks the new keys (tenantstripe
-                Connect); it never rolls or revokes a key at Stripe. Saved
-                cards belong to one Stripe account, and Connect does not
-                compare account ids, so the warning is ours to give. */}
+            {/* Hardcount only saves the new keys. The old ones still work at
+                Stripe. Cards belong to one Stripe account and are lost with
+                keys from another. Nothing checks that, so warn here. */}
             <AlertDialogDescription>
               Hardcount charges with the new keys from now on. Your old keys keep working at Stripe until you roll them there.
               Use keys from the same Stripe account, because your customers&rsquo; saved cards belong to it.
@@ -1639,11 +1623,10 @@ function ApiKeysForm({ livemode, connected, onSuccess }: {
   )
 }
 
-// Step 2 body: shows the Hardcount webhook URL + event checklist, and a field
-// to paste the resulting whsec_ after the tenant registers the endpoint in
-// Stripe. Same component handles rotation from Manage mode (guarded by the
-// confirmation dialog because Hardcount keeps one secret: once saved, events
-// signed only with the old one are refused).
+// WebhookSetup is step 2: the address and the events to enter in Stripe, and a
+// field for the secret (whsec_) that Stripe then shows. It is also used to
+// change the secret, and asks first. Hardcount keeps only one, and refuses
+// events that are signed with the old one.
 function WebhookSetup({ current, onSuccess }: {
   current: StripeProviderCredentials
   onSuccess: () => void
@@ -1679,8 +1662,8 @@ function WebhookSetup({ current, onSuccess }: {
   return (
     <div className="space-y-4">
       {isLocalAddress(webhookUrl) ? (
-        // Stripe cannot call this computer's address; the Stripe CLI relays
-        // its events here and prints the secret for step B.
+        // Stripe cannot reach this computer. The Stripe CLI passes the events
+        // on, and shows the secret for step B.
         <div className="p-3 rounded-lg border border-border bg-muted/30 space-y-2">
           <p className="text-xs text-muted-foreground">
             <strong className="text-foreground">A.</strong> Hardcount runs on this computer, so Stripe can&rsquo;t
@@ -1769,9 +1752,8 @@ function WebhookSetup({ current, onSuccess }: {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Replace signing secret?</AlertDialogTitle>
-            {/* Saving changes nothing at Stripe. Hardcount stores one secret
-                (tenantstripe SetWebhookSecret overwrites it) and checks each
-                event with it (payment/handler.go ValidatePayload). */}
+            {/* Nothing changes at Stripe. Hardcount replaces its one secret
+                (SetWebhookSecret) and checks every event with the new one. */}
             <AlertDialogDescription>
               Hardcount will accept only Stripe events signed with the new secret. Roll the secret in Stripe first, then
               paste it here; Stripe retries any event refused meanwhile.
@@ -1814,9 +1796,9 @@ function DisconnectAction({ mode, onDone }: { mode: 'test' | 'live'; onDone: () 
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Disconnect {mode} mode?</AlertDialogTitle>
-          {/* Delete drops the row; a reconnect inserts a new row with a new
-              id, and the webhook URL is /v1/webhooks/stripe/{id}, so the
-              URL registered in Stripe stops working. */}
+          {/* Connecting again gives a new ID, and the ID is part of the
+              webhook's address. So the address that is entered in Stripe stops
+              working. */}
           <AlertDialogDescription>
             Hardcount stops charging through this Stripe account and stops accepting its events. Reconnecting gives
             a new webhook URL, so you&rsquo;ll redo step 2.
@@ -1831,9 +1813,8 @@ function DisconnectAction({ mode, onDone }: { mode: 'test' | 'live'; onDone: () 
   )
 }
 
-// Stripe-dashboard-style masked display: "sk_live_51ab••••••••wxyz".
-// Prefix (from DB) is the key type + a few account-identifying chars — lets
-// the tenant match what they see in their Stripe dashboard at a glance.
+// formatSecretKey shows a key like Stripe does: "sk_live_51ab••••••••wxyz". The
+// start and the end are enough to find it in the Stripe dashboard.
 function formatSecretKey(prefix: string | undefined, last4: string | undefined): string {
   return prefix && last4 ? `${prefix}••••••••${last4}` : '—'
 }
@@ -1857,8 +1838,7 @@ function ReadOnlyRow({ label, value, mono, action }: {
   )
 }
 
-// Just the URL + copy. Event subscription list lives in WebhookSetup (only
-// relevant during setup/rotation, not when reviewing a connected integration).
+// CopyValueRow is a value with a copy button.
 function CopyValueRow({ label, value, copied }: { label: string; value: string; copied: string }) {
   return (
     <div className="py-2.5 px-3 bg-background border border-border rounded-lg">

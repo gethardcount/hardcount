@@ -1,6 +1,5 @@
-// Which message an operator sees after an action, decided from what actually
-// happened — never from what was requested. Pure, so each branch is pinned by
-// tests/actionOutcomes.test.ts; the pages only render the result.
+// The message after an action. It says what the server did, and not what was
+// asked for. tests/actionOutcomes.test.ts checks each case.
 
 import { isUnpaidTopup } from './invoiceDocument'
 
@@ -12,12 +11,11 @@ export interface Outcome {
   description?: string
 }
 
-// collectOutcome reads the invoice that "Charge now" returns. A 200 is not
-// "payment initiated": credit can settle the invoice with no charge at all,
-// Stripe can confirm a card charge inside the request, a charge can still be
-// confirming, and an outcome recorded by a webhook during the call comes back
-// as-is (it can be a failure). Declines arrive as API errors, not here. A
-// top-up is named as one: it has no number until a payment issues it.
+// collectOutcome reads the invoice that "Charge now" returns. It may be paid by
+// card or from credit, the charge may still be confirming, or a result may have
+// come in during the call, also a failure. A declined card is an error and does
+// not come here. A top-up is called a top-up, because it has no number until it
+// is paid.
 export function collectOutcome(inv: {
   invoice_number: string
   billing_reason?: string
@@ -30,15 +28,14 @@ export function collectOutcome(inv: {
   const n = topup ? 'Top-up' : inv.invoice_number
   const thing = topup ? 'top-up' : 'invoice'
   if (topup && (inv.status === 'paid' || inv.payment_status === 'succeeded')) {
-    // Its payment issued it and granted the credit, in one step.
+    // The payment issued the top-up and granted its credit in one step.
     return { tone: 'success', title: 'Top-up paid', description: "Its credit is on the customer's balance." }
   }
   if (inv.status === 'paid' || inv.payment_status === 'succeeded') {
-    // Only a credit-covered settle records no payment at all: it pays with no
-    // PaymentIntent and leaves amount_paid at zero. amount_paid alone is not
-    // enough — when Stripe confirms a card charge but re-reading the invoice
-    // fails, the API returns the pre-charge copy (amount_paid still zero) with
-    // the PaymentIntent set (internal/payment/stripe.go chargeInvoice).
+    // Paid from credit means: nothing was paid and there is no PaymentIntent.
+    // Check both. If Stripe took the money but the server could not read the
+    // invoice again, it returns the old one, where amount_paid is still 0
+    // (chargeInvoice in internal/payment/stripe.go).
     return inv.amount_paid_cents === 0 && !inv.stripe_payment_intent_id
       ? { tone: 'success', title: `${n} paid`, description: "Covered by the customer's credit balance. No card was charged." }
       : { tone: 'success', title: `${n} paid` }
@@ -53,10 +50,9 @@ export function collectOutcome(inv: {
   }
 }
 
-// invoicePageOutcome is the message after an action on the invoice page. An
-// unpaid top-up is not an invoice yet, so its messages name the top-up:
-// voiding it withdraws it, and its email is its payment link. inv is the
-// invoice as the page showed it before the action.
+// invoicePageOutcome is the message after an action on the invoice page. inv is
+// the invoice from before the action. An unpaid top-up is not an invoice yet,
+// so for it the words are about a top-up and its payment link.
 export type InvoicePageAction = 'voided' | 'payment_recorded' | 'email_sent'
 
 export function invoicePageOutcome(
@@ -76,9 +72,8 @@ export function invoicePageOutcome(
   }
 }
 
-// newInvoiceOutcome: the one message after the one-off invoice composer.
-// Finalizing and emailing are separate steps; when the email step does not
-// happen, the invoice is still finalized (not a draft), and that is said once.
+// newInvoiceOutcome is the one message after New invoice. If the email fails,
+// the invoice is still finalized and not a draft, and the message says so.
 export type NewInvoiceResult =
   | { kind: 'draft' }
   | { kind: 'sent' }
@@ -86,11 +81,10 @@ export type NewInvoiceResult =
   | { kind: 'no_email' }
   | { kind: 'email_not_configured' }
 
-// emailStepAfterFinalize: what Save & send still has to do once the invoice
-// is finalized. Finalizing a card-less customer's invoice already emails them
-// the invoice (invoice_emailed_at), and sending it again would email it
-// twice. Otherwise it is sent to the customer's address, or there is none to
-// send to.
+// emailStepAfterFinalize says what Save & send has to do after finalizing. If
+// the customer has no card, finalizing has already sent the invoice
+// (invoice_emailed_at), and a second email would be one too many. Otherwise
+// send it, if there is an address.
 export function emailStepAfterFinalize(
   finalized: { invoice_emailed_at?: string },
   recipient: string | undefined,
@@ -126,12 +120,9 @@ export function newInvoiceOutcome(invoiceNumber: string, result: NewInvoiceResul
   }
 }
 
-// Every operator email action (send invoice, send a setup link, send
-// a credit note) answers 409 with this code when the server
-// has no SMTP. Emails are queued, so before the refusal existed the action said
-// "sent" and the queued email then failed out of sight. Error toasts show the
-// server's sentence for it (lib/errorCopy, a 4xx refusal: no Copy ID); Save &
-// send reads the code to report a finalized invoice that was not emailed.
+// The code of the 409 for an email that the server cannot send, because it has
+// no SMTP. Error messages show the server's sentence. Save & send reads the
+// code, to say that the invoice is finalized but was not emailed.
 export const EMAIL_NOT_CONFIGURED = 'email_not_configured'
 export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email isn't set up on this server, so nothing was sent."
 
@@ -139,9 +130,8 @@ export function isEmailNotConfigured(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === EMAIL_NOT_CONFIGURED
 }
 
-// marginCardView picks what the Margin card body shows. Without the error
-// branch a failed load kept the spinner forever; without the window branch, a
-// custom range with one date missing did the same (the query never runs).
+// marginCardView chooses what the Margin card shows. An error and a missing
+// date need a state of their own, or the card would show its spinner for ever.
 export type MarginCardView = 'pick-dates' | 'error' | 'loading' | 'ready'
 
 export function marginCardView(s: { hasWindow: boolean; isError: boolean; hasData: boolean }): MarginCardView {
@@ -151,10 +141,9 @@ export function marginCardView(s: { hasWindow: boolean; isError: boolean; hasDat
   return 'loading'
 }
 
-// recordStripeRefundOutcome reads the credit note that "Record as credit
-// note" returns (ADR-134), which is issued when it is made. Its card refund
-// is the refund already made in Stripe, so the message says no second refund
-// went out.
+// recordStripeRefundOutcome is the message after "Record as credit note"
+// (ADR-134). The note records a refund that was already made in Stripe, so the
+// message says that no second one was sent.
 export function recordStripeRefundOutcome(cn: { credit_note_number: string }): Outcome {
   return {
     tone: 'success',
@@ -163,9 +152,8 @@ export function recordStripeRefundOutcome(cn: { credit_note_number: string }): O
   }
 }
 
-// attachStripeRefundOutcome reads the credit note that "Attach to …" returns:
-// the note whose own refund failed now has the refund made in Stripe as its
-// card refund.
+// attachStripeRefundOutcome is the message after "Attach to …". The refund that
+// was made in Stripe takes the place of the note's own, which had failed.
 export function attachStripeRefundOutcome(cn: { credit_note_number: string; refund_status: string }): Outcome {
   if (cn.refund_status !== 'succeeded') {
     return { tone: 'warning', title: `${cn.credit_note_number} not updated yet`, description: 'Refresh to check it before trying again.' }
@@ -177,10 +165,10 @@ export function attachStripeRefundOutcome(cn: { credit_note_number: string; refu
   }
 }
 
-// Retry refund's refusal while the invoice has a refund made in Stripe that
-// is not recorded yet (409, ADR-134): a retry could refund the customer
-// twice. The server's sentence says what to do; the toast adds a way to the
-// invoice, where the buttons are.
+// The code of the 409 for Retry refund, while the invoice has a refund from
+// Stripe that is not recorded yet (ADR-134). A retry could pay the customer
+// twice. The server's sentence says what to do, and the message adds a link to
+// the invoice, where the buttons are.
 export const STRIPE_REFUND_UNRESOLVED = 'stripe_refund_unresolved'
 
 export function isStripeRefundUnresolved(err: unknown): boolean {

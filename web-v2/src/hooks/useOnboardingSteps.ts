@@ -7,22 +7,21 @@ import { setupChecklistState } from '@/lib/homeNotices'
 import { hasPricedPlan, isGatewayKey, setupProgress, setupSteps, type SetupStepKey } from '@/lib/setupSteps'
 import { stripeKeyState, type StripeKeyState } from '@/lib/stripeVerify'
 
-// Per-tenant so a user admin-ing multiple tenants doesn't mute the launcher
-// globally. The account menu's "Show setup checklist" un-dismisses.
+// One key for each tenant, so that hiding the checklist in one does not hide it
+// in another. "Show setup checklist" in the account menu brings it back.
 const dismissStorageKey = (tenantID: string) => `hardcount:getstarted-dismissed:${tenantID}`
 
 function readDismissed(tenantID: string): boolean {
   try {
     return localStorage.getItem(dismissStorageKey(tenantID)) === '1'
   } catch {
-    // private-mode Safari throws on localStorage access — treat as not-dismissed
+    // Some private windows refuse access to localStorage. Then show it.
     return false
   }
 }
 
-// Hiding and showing the checklist happen in different components (the
-// panel's X, the account menu's "Show setup checklist"), each with its own
-// copy of this hook. A change event tells every copy to re-read storage.
+// One component hides the checklist and another shows it, each with its own
+// copy of this hook. This event tells them all to read the setting again.
 const DISMISS_EVENT = 'hardcount:getstarted-dismissed'
 
 function subscribeDismissed(onChange: () => void): () => void {
@@ -34,8 +33,8 @@ function subscribeDismissed(onChange: () => void): () => void {
   }
 }
 
-// The checklist panel is rendered once by Layout; the sidebar row opens it
-// with this event. Home shows the list in the page instead (SetupChecklistCard).
+// The sidebar row sends this event to open the panel, which Layout draws. Home
+// shows the list on the page (SetupChecklistCard).
 const OPEN_EVENT = 'hardcount:open-setup-checklist'
 
 export function openSetupChecklist() {
@@ -54,30 +53,29 @@ export function useOnboardingSteps() {
     () => (user ? readDismissed(user.tenant_id) : false),
   )
 
-  // setDismissed(true) hides the checklist; setDismissed(false) shows it again.
+  // setDismissed(true) hides the checklist, and setDismissed(false) shows it.
   const setDismissed = (hidden = true) => {
     if (!user) return
     try {
       if (hidden) localStorage.setItem(dismissStorageKey(user.tenant_id), '1')
       else localStorage.removeItem(dismissStorageKey(user.tenant_id))
     } catch {
-      // see above
+      // Some private windows refuse access to localStorage.
     }
     window.dispatchEvent(new Event(DISMISS_EVENT))
   }
 
-  // Stripe creds are queried even when the launcher is dismissed because the
-  // live-mode hard blocker (rendered in Layout) depends on the same signal.
-  // Same key as Settings and the invoice page, so connecting or replacing a
-  // key in Settings refreshes the step and the warning at once.
+  // Read the Stripe keys also when the checklist is hidden, because the warning
+  // in live mode needs them (Layout). Settings uses the same query key, so a
+  // new key there updates both at once.
   const { data: stripeCreds } = useQuery({
     queryKey: ['stripe-credentials'],
     queryFn: () => api.listStripeCredentials(),
     enabled: !!user,
   })
 
-  // Queried while hidden too: the account menu offers "Show setup checklist"
-  // only when a step is left (setupChecklistState), which needs the steps.
+  // Read the steps also when the checklist is hidden. The account menu offers
+  // to show it only while a step is left (setupChecklistState).
   const enabled = !!user
   const { data: overview } = useQuery({
     queryKey: ['onboarding-overview'],
@@ -89,37 +87,35 @@ export function useOnboardingSteps() {
     queryFn: () => api.listPlans(),
     enabled,
   })
-  // The gateway key step (isGatewayKey). Keys are few, so the whole list.
+  // For the gateway key step (isGatewayKey). There are few keys, so read them
+  // all.
   const { data: apiKeys } = useQuery({
     queryKey: ['onboarding-api-keys'],
     queryFn: () => api.listApiKeys(),
     enabled,
   })
-  // One provider cost is enough to tick its step.
+  // One provider cost is enough for its step.
   const { data: providerCosts } = useQuery({
     queryKey: ['onboarding-provider-costs'],
     queryFn: () => listProviderCosts({ limit: 1 }),
     enabled,
   })
-  // Any customer who was ever given or sold credit: the balances list has a
-  // row for each customer with a credit record, used up or not, so the step
-  // stays done after the credit is spent.
+  // Whether any customer ever got or bought credit. The list also has balances
+  // that are used up, so the step stays done.
   const { data: creditBalances } = useQuery({
     queryKey: ['onboarding-any-credit'],
     queryFn: () => listCreditBalances({ limit: 1 }),
     enabled,
   })
-  // Any subscription at all, in any state, so a first subscription that was
-  // canceled still counts. Home's welcome card reads the same answer.
+  // Whether there ever was a subscription. A canceled one counts too. The
+  // welcome on Home uses the same answer.
   const { data: anySubscription } = useQuery({
     queryKey: ['onboarding-any-subscription'],
     queryFn: () => api.listSubscriptions('limit=1'),
     enabled,
   })
-  // Usage: the overview already counts events in the last 30 days. Only when
-  // that is 0 do we ask whether any event exists at all, so a busy account
-  // never pays for the second request. Same key and question as the Usage
-  // page's empty state.
+  // Whether there ever was usage. The overview counts the last 30 days, so ask
+  // only if that is 0. The Usage page asks the same with the same query key.
   const usageInWindow = overview?.usage_events ?? 0
   const { data: anyUsageEver, isError: anyUsageFailed } = useQuery({
     queryKey: ['usage-events-any-ever'],
@@ -128,18 +124,17 @@ export function useOnboardingSteps() {
     retry: false,
   })
 
-  // The step asks about the mode the operator is in: a test key doesn't
-  // connect live mode, and a key Stripe refused connects nothing.
+  // Whether Stripe works in the current mode. A test key does not count for
+  // live mode, and a key that Stripe refused does not count at all.
   const stripeState: StripeKeyState | undefined = stripeCreds && user
     ? stripeKeyState(stripeCreds.data, user.livemode)
     : undefined
-  // undefined = still loading. The live-mode warning waits for an answer
-  // before it shows.
+  // Undefined while it loads. The warning waits for the answer.
   const liveStripe: StripeKeyState | undefined = stripeCreds
     ? stripeKeyState(stripeCreds.data, true)
     : undefined
   const hasSubscription = (anySubscription?.data?.length ?? 0) > 0
-  // undefined while loading: Home must not flash the welcome card at an
+  // Undefined while it loads, so that Home does not show the welcome to an
   // account that has subscriptions.
   const newAccount: boolean | undefined = anySubscription ? !hasSubscription : undefined
 
@@ -154,16 +149,15 @@ export function useOnboardingSteps() {
   })
 
   const { complete, total } = setupProgress(steps)
-  // Don't flash the launcher before queries settle — avoids a "0 of N" row
-  // flickering for users who've actually completed everything.
-  // A failed "any usage ever" check counts as settled (step not done) so it
-  // can't hold the whole checklist back.
+  // Wait until everything has loaded, so that nobody sees "0 of N" for a
+  // moment. If the check for older usage fails, take the step as not done, and
+  // do not hold the list back.
   const usageSettled = usageInWindow > 0 || anyUsageEver !== undefined || anyUsageFailed
   const loaded = !!overview && !!plansList && !!stripeCreds && !!apiKeys && !!providerCosts && !!anySubscription && !!creditBalances && usageSettled
   const { showPill: show, offerShowAgain } = setupChecklistState(dismissed, loaded, complete, total)
 
-  // stepLeft is true once the step is known not to be done. A page offers the
-  // next step only then, so it never flashes the offer while the list loads.
+  // stepLeft is true only when the step is known to be still to do. So a page
+  // does not show "Next: …" for a moment while the list loads.
   const stepLeft = (key: SetupStepKey): boolean =>
     loaded && steps.some(s => s.key === key && !s.done)
 

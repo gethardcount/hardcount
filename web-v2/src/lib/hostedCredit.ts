@@ -1,6 +1,6 @@
-// The customer's credit page, at their cost link (/credit/{token}): what it
-// shows and says, from GET /v1/public/cost-dashboard/{token} and the answer
-// of POST .../topups.
+// The texts of the customer's credit page (/credit/{token}). The data comes
+// from GET /v1/public/cost-dashboard/{token}, and a purchase is POST
+// .../topups.
 import { formatCents } from './money.ts'
 import { amountInputError, dollarsToWholeCents } from './priceInput.ts'
 import type { GetPublicCostDashboard200CreditsItem } from './gen/schemas/getPublicCostDashboard200CreditsItem.ts'
@@ -14,8 +14,8 @@ export interface CreditFigure {
   pastZero: string | null
 }
 
-// creditFigures is the credit left in each currency, never added together.
-// A customer with no credit sees 0 in the currency they can buy in.
+// creditFigures returns what is left in each currency, and never one sum. A
+// customer without credit sees 0 in the currency that they can buy.
 export function creditFigures(credits: GetPublicCostDashboard200CreditsItem[], offer: CreditOffer | null): CreditFigure[] {
   if (credits.length === 0) return offer ? [{ currency: offer.currency, cents: 0, pastZero: null }] : []
   return credits.map(c => ({
@@ -27,13 +27,13 @@ export function creditFigures(credits: GetPublicCostDashboard200CreditsItem[], o
   }))
 }
 
-// amountText is cents as the amount box shows them: 500 is "5.00".
+// amountText writes cents for the amount box: 500 is "5.00".
 export function amountText(cents: number): string {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`
 }
 
-// purchaseAmount reads the amount the customer typed, in currency units, and
-// refuses one under the smallest purchase before the server is asked.
+// purchaseAmount reads the amount that the customer typed. If it is below the
+// smallest purchase, it says so without asking the server.
 export function purchaseAmount(text: string, offer: CreditOffer): { ok: true; cents: number } | { ok: false; error: string } {
   const cents = dollarsToWholeCents(text)
   if (cents === null) return { ok: false, error: amountInputError(text, amountText(offer.min_amount_cents), true) }
@@ -45,11 +45,10 @@ export function purchaseAmount(text: string, offer: CreditOffer): { ok: true; ce
 
 const tryLater = 'We couldn’t start this purchase. Try again in a few minutes.'
 
-// purchaseRefusal is what the page says when the server did not start the
-// purchase: the refusal's own sentence, as the server words it. The
-// purchase's refusals are written for the customer (customer.startPurchase,
-// invoice.StartCustomerTopup). A failure that is not a refusal, or no
-// answer, gets the page's own words.
+// purchaseRefusal is the text when the purchase did not start. The server's
+// refusals are written for the customer (customer.startPurchase,
+// invoice.StartCustomerTopup), so show them. For a fault or no answer, the page
+// has its own words.
 export function purchaseRefusal(status: number, body: unknown): string {
   if (status === 401) return 'This link no longer works. Ask the sender for the current link.'
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message
@@ -57,8 +56,8 @@ export function purchaseRefusal(status: number, body: unknown): string {
   return refusal && typeof message === 'string' && message.trim() !== '' ? message : tryLater
 }
 
-// loadErrorCopy is the page when the credit can't be shown. The server
-// answers 401 for a link that matches no customer.
+// loadErrorCopy is the text when the page cannot be shown. A 401 means that the
+// link belongs to no customer.
 export function loadErrorCopy(status: number): { title: string; body: string } {
   if (status === 401) {
     return {

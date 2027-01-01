@@ -77,7 +77,7 @@ function SortableHead({
   )
 }
 
-// The status tabs, named as the invoice badges name them (lib/statusLabels).
+// The tabs have the names of the badges (lib/statusLabels).
 const STATUS_TABS = [
   { value: '', label: 'All', overdue: false },
   { value: 'draft', label: 'Draft', overdue: false },
@@ -99,7 +99,7 @@ export default function InvoicesPage() {
     payment_status: '',
     customer: '',
     overdue: '',
-    // Home's top-up lines open the list filtered to one kind of attention.
+    // Home links to the list with one kind of attention.
     attention: '',
     dateFrom: '',
     dateTo: '',
@@ -117,11 +117,11 @@ export default function InvoicesPage() {
   const navigate = useNavigate()
   const phone = useIsPhone()
 
-  // Debounce the search term so the API sees one request per typing
-  // pause; the input itself stays keystroke-responsive via URL state.
+  // Send one request for each pause in the typing. The box itself changes at
+  // once.
   const debouncedSearch = useDebouncedValue(search.trim(), 300)
-  // The date bounds are day bounds in the tenant zone; listing it in the
-  // memo's deps recomputes them when a Settings save changes it.
+  // The dates are days in the account's zone. Listing it here works them out
+  // again when Settings changes it.
   const tz = useTenantTimezone()
 
   const queryParams = useMemo(() => {
@@ -133,18 +133,13 @@ export default function InvoicesPage() {
     if (customerFilter) params.set('customer_id', customerFilter)
     if (overdueFilter) params.set('overdue', 'true')
     if (attentionFilterLabel(attentionFilter)) params.set('attention', attentionFilter)
-    // Server-side search + date range (was client-side over the
-    // current 25-row page, which silently missed every other page).
-    // Dates convert tenant-TZ civil days to UTC instants per ADR-010;
-    // the backend's shared ?from/?to contract is inclusive both ends.
+    // The server searches and filters, because here we have only one page. The
+    // dates become times in UTC. Both days count (ADR-010).
     if (debouncedSearch) params.set('search', debouncedSearch)
     if (dateFrom) params.set('from', startOfDayInTZ(dateFrom, tz))
     if (dateTo) params.set('to', endOfDayInTZ(dateTo, tz))
-    // Sort wiring: SPA had clickable column headers + URL state but the
-    // params were never sent to the API — list rendered in arbitrary
-    // order on ties. Backend validates against a closed allow-list and
-    // tie-breaks by id, so unknown values silently fall back to a
-    // deterministic default.
+    // The server sorts, and invoices that are equal are sorted by ID. It knows
+    // a fixed list of columns and uses the default for any other.
     if (sortKey) params.set('sort', sortKey)
     if (sortDir) params.set('dir', sortDir)
     return params.toString()
@@ -156,32 +151,29 @@ export default function InvoicesPage() {
     placeholderData: (prev) => prev,
   })
 
-  // Resolve the ?customer= filter to a display name for the dismissible
-  // chip — operators land here from CustomerDetail's Outstanding card.
+  // The name for the ?customer= filter. The customer's page links here with it.
   const { data: filterCustomer } = useQuery({
     queryKey: ['customer', customerFilter],
     queryFn: () => api.getCustomer(customerFilter),
     enabled: !!customerFilter,
   })
 
-  // Fetch only the customers referenced by the visible invoices.
-  // Prior shape (listCustomers() with no filter) paginated at 50 rows
-  // and rendered "Unknown" on any invoice whose customer fell off
-  // page 1. With the ids= filter the backend returns exactly the
-  // customers we need; map lookup is now exhaustive for the page.
+  // Load only the customers that these invoices name. A list of all customers
+  // comes in pages, and those on later pages would show as unknown.
   const customerIds = useMemo(() => {
     const set = new Set<string>()
     ;(invoicesData?.data ?? []).forEach(inv => { if (inv.customer_id) set.add(inv.customer_id) })
     return Array.from(set)
   }, [invoicesData])
-  // Under ['customers'], so a customer edit refreshes the names.
+  // The key starts with 'customers', so a change to a customer loads the names
+  // again.
   const { data: customersData } = useQuery({
     queryKey: ['customers', 'by-ids', customerIds],
     queryFn: () => api.listCustomers(customerIds.length > 0 ? `ids=${customerIds.join(',')}&limit=${customerIds.length}` : ''),
     enabled: customerIds.length > 0,
   })
 
-  // Each row's "now", for Due in N days.
+  // The current time for each row, for Due in N days.
   const resolveNow = useNowResolver()
 
   const invoices = invoicesData?.data ?? []
@@ -192,21 +184,13 @@ export default function InvoicesPage() {
     ;(customersData?.data ?? []).forEach(c => { cMap[c.id] = c })
     return cMap
   }, [customersData])
-  // While the names load a row reads "…", not "Unknown": a customer is
-  // unknown only once the names arrived without it (W-17).
+  // While the names load, show "…". Say "Unknown" only if the names came
+  // without this one.
   const unknownCustomer = customersData ? 'Unknown customer' : '…'
 
-  // Search + date range are server-side (search=, from=, to= query
-  // params) — the rows arriving here are already filtered across the
-  // full dataset, not just the visible page.
-  //
-  // useSortable provides the click handler (flip-on-same-key, reset
-  // direction on new key) + URL-state binding. We deliberately
-  // discard `sorted` because sort is server-side end-to-end —
-  // the server returns rows in the requested order with a
-  // deterministic id tie-break. Client-side re-sort would only sort
-  // the current page (e.g. "top 50 by created_at re-sorted by
-  // amount") which breaks pagination semantics.
+  // The server searches, filters and sorts the whole list. useSortable only
+  // keeps the column and the direction. Do not use its sorted rows. They would
+  // put just this page in order.
   const { onSort } = useSortable(
     invoices,
     sortKey,
@@ -217,8 +201,8 @@ export default function InvoicesPage() {
 
   const totalPages = Math.ceil(total / PAGE_SIZE)
 
-  // The server streams every invoice with every column. It takes none of the
-  // page's filters, so the button says "all".
+  // The file has every invoice. The server does not use the filters here, so
+  // the button says "all".
   const handleExport = async () => {
     try {
       await downloadServerCSV('/v1/exports/invoices.csv', 'invoices.csv')
@@ -229,7 +213,7 @@ export default function InvoicesPage() {
 
   return (
     <>
-      {/* Page header. Wraps on a phone so the actions stay on screen. */}
+      {/* Wraps on a phone, so that the buttons stay on the screen. */}
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold text-foreground">Invoices</h1>
@@ -264,9 +248,8 @@ export default function InvoicesPage() {
                 </button>
               </Badge>
             )}
-            {/* Customer chip — set when arriving from a customer page
-                deep-link (/invoices?customer=...). Dismissible, same
-                affordance as the payment-status chip. */}
+            {/* The customer filter, set by a link from the customer's page. It
+                can be removed here. */}
             {customerFilter && (
               <Badge variant="secondary" className="gap-1">
                 customer: {filterCustomer?.display_name || customerFilter}
@@ -290,10 +273,8 @@ export default function InvoicesPage() {
             </Button>
           )}
           <div className="flex flex-wrap gap-1 bg-muted rounded-lg p-1">
-            {/* "Past due" is not an invoice status — it's a server-side
-                predicate (finalized + past due_at + unsettled), so it
-                rides a separate ?overdue= param. Stripe's invoice list
-                carries the same segment. */}
+            {/* "Past due" is not a status. The server works it out (finalized,
+                not paid, and after the due date), so it has its own ?overdue=. */}
             {STATUS_TABS.map(f => {
               const active = f.overdue ? !!overdueFilter : !overdueFilter && statusFilter === f.value
               return (
@@ -315,9 +296,8 @@ export default function InvoicesPage() {
         </div>
       </div>
 
-      {/* Search + date filters — server-side across the full dataset.
-          The row stays visible while a search/date filter is active so
-          a zero-result query never hides its own input. */}
+      {/* The search and the dates. They stay when nothing is found, so that
+          they can be changed. */}
       {(total > 0 || search || customerFilter || dateFrom || dateTo) && (
         <div className="flex flex-wrap items-center gap-3 mt-6">
           <div className="relative w-full sm:w-auto sm:flex-1">
@@ -403,8 +383,8 @@ export default function InvoicesPage() {
               />
             )
           ) : sorted.length === 0 ? (
-            // Stale ?page= beyond the filtered range (e.g. a bookmark)
-            // — point back to page 1 rather than rendering a bare table.
+            // The address names a page after the last one, for example from an
+            // old bookmark.
             <div className="px-6 py-8 text-center">
               <p className="text-sm text-muted-foreground mb-3">This page is out of range for the current filters</p>
               <Button variant="outline" size="sm" onClick={() => setUrlState({ page: '1' })}>
@@ -417,8 +397,8 @@ export default function InvoicesPage() {
                 <TableHeader>
                   <TableRow>
                     <SortableHead label="Invoice" sortKey="invoice_number" activeSortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-                    {/* On a phone the first cell stacks the row (PHONE); the
-                        other columns show from 640px up. */}
+                    {/* On a phone the first cell has the whole row, and the
+                        other columns are hidden. */}
                     <TableHead className="text-xs font-medium hidden sm:table-cell">Customer</TableHead>
                     <SortableHead label="Status" sortKey="status" activeSortKey={sortKey} sortDir={sortDir} onSort={onSort} className="hidden sm:table-cell" />
                     <SortableHead label="Payment" sortKey="payment_status" activeSortKey={sortKey} sortDir={sortDir} onSort={onSort} className="hidden sm:table-cell" />
@@ -430,16 +410,15 @@ export default function InvoicesPage() {
                 <TableBody>
                   {sorted.map((inv: Invoice) => {
                     const now = resolveNow(inv)
-                    // An unpaid top-up has no number until its payment issues
-                    // it, and keeps none once withdrawn.
+                    // A top-up gets its number when it is paid. Without a
+                    // payment it never has one.
                     const name = invoiceLabel(inv)
                     const badge = invoiceStatus(inv, now)
                     const chip = invoicePaymentChip(inv)
                     const customerName = customerMap[inv.customer_id]?.display_name || unknownCustomer
                     const amount = formatCents(invoiceAmountCents(inv), inv.currency)
-                    // Due-date countdown only on open invoices
-                    // (status='finalized'). 'paid' and 'voided' are terminal;
-                    // 'draft' has no issued state yet.
+                    // Only a finalized invoice is due. A draft is not issued
+                    // yet, and a paid or voided one is no longer due.
                     const due = inv.due_at && inv.status === 'finalized'
                       ? <DueBadge dueAt={inv.due_at} warningDays={3} now={now} />
                       : null
@@ -454,9 +433,9 @@ export default function InvoicesPage() {
                       }}
                     >
                       <TableCell>
-                        {/* PHONE: two lines, number and customer then the
-                            amount; status and payment then the due date
-                            (plan 1.14, L-04). The row opens the invoice. */}
+                        {/* On a phone each row has two lines: the number, the
+                            customer and the amount, and below them the status
+                            and the due date. A tap opens the invoice. */}
                         {phone && <div className="space-y-1.5">
                           <div className="flex items-baseline justify-between gap-3">
                             <div className="min-w-0 truncate text-sm">
@@ -502,14 +481,12 @@ export default function InvoicesPage() {
                       </TableCell>
                       <TableCell className="hidden sm:table-cell">
                         <div className="flex items-center gap-2">
-                          {/* payment_status is only meaningful once an invoice
-                              is finalized — drafts default to "pending" but
-                              no PaymentIntent exists yet. Hiding the pill on
-                              drafts (Stripe parity) avoids the misleading
-                              "this is stuck on payment" reading. */}
-                          {/* The payment chip only shows a payment state the
-                              badge beside it does not already carry — never
-                              "Payment failed" next to "Failed". */}
+                          {/* Not on a draft. Its payment status is "pending",
+                              but there is no payment yet, and it would look
+                              stuck. */}
+                          {/* Show the payment status only if it says more than
+                              the badge beside it, so never "Payment failed"
+                              beside "Failed". */}
                           {chip && <StatusBadge status={chip} />}
                           {due}
                           {inv.status === 'draft' && (
@@ -521,9 +498,9 @@ export default function InvoicesPage() {
                         {inv.billing_period_display || '\u2014'}
                       </TableCell>
                       <TableCell className="text-right tabular-nums font-mono text-sm hidden sm:table-cell">
-                        {/* The invoice's amount, as the amount sort orders
-                            it: a void at what it was voided at, a paid
-                            invoice at what paid it. */}
+                        {/* The amount by which the list is sorted: for a voided
+                            invoice what it was for, and for a paid one what was
+                            paid. */}
                         {amount}
                       </TableCell>
                       <TableCell className="text-right hidden sm:table-cell">
@@ -606,14 +583,10 @@ export default function InvoicesPage() {
   )
 }
 
-// AttentionDot is the list-row signal that an invoice needs operator
-// attention. Severity-tinted disc; hover shows the plain reason label
-// (the same words as the invoice page notice). It used to show the raw
-// code plus the whole notice paragraph; the full message lives on the
-// invoice page. The accessible name stays SHORT: the full remediation paragraph
-// in aria-label made every row's accessible name a ~400-char read
-// (screen readers announce it per row; the full diagnosis lives on the
-// invoice page banner). Renders nothing when invoice.attention is absent.
+// AttentionDot marks an invoice that needs someone to act. The color says how
+// urgent it is, and the tooltip has the reason in a few words. Keep the name
+// for screen readers short too, because they read it for every row. The full
+// text is on the invoice's page.
 function AttentionDot({ attention }: { attention: Invoice['attention'] }) {
   if (!attention) return null
   const color =

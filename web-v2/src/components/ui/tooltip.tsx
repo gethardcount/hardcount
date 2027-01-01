@@ -2,10 +2,8 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { cn } from "@/lib/utils"
 
-// 150ms matches Linear / Stripe / Vercel — fast enough to feel
-// intentional on hover, slow enough not to flash on cursor flick-over.
-// Pure 0 looks jittery; OS-controlled native title="…" lands ~750ms+
-// which is what the user-reported "so slow" complaint was about.
+// Wait 150ms. Without a delay, tooltips flash while the mouse passes over them.
+// The browser's own take about 750ms, which feels slow.
 function TooltipProvider({
   delay = 150,
   ...props

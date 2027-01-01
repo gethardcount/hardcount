@@ -1,7 +1,7 @@
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 
-// Shimmer block — used as a primitive by the larger skeletons below.
+// A gray pulsing block, from which the placeholders below are built.
 export function SkeletonBlock({ className }: { className?: string }) {
   return (
     <div

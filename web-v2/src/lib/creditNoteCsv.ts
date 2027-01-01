@@ -1,5 +1,5 @@
-// The Credit Notes export. Each row names its note's currency: a EUR note and
-// a USD note side by side are otherwise two bare numbers.
+// The file of credit notes. Each row has its currency, because the amounts
+// alone would not say which it is.
 
 export interface CreditNoteCsvInput {
   credit_note_number: string
@@ -17,8 +17,8 @@ export interface CreditNoteCsvInput {
 
 export const CREDIT_NOTE_CSV_HEADERS = ['Number', 'Customer', 'Invoice', 'Status', 'Refund', 'Refund status', 'Credit', 'Returned another way', 'Reason', 'Amount', 'Currency', 'Date']
 
-// creditNoteMatchesSearch: the search box finds a note by its number, its
-// reason, its customer's name or its invoice's number, in any letter case.
+// creditNoteMatchesSearch looks for the text in the note's number and reason,
+// the customer's name and the invoice's number. Capitals make no difference.
 export function creditNoteMatchesSearch(
   n: Pick<CreditNoteCsvInput, 'credit_note_number' | 'reason'>, search: string, customerName?: string, invoiceNumber?: string,
 ): boolean {
@@ -35,8 +35,8 @@ export function creditNoteCsvRow(n: CreditNoteCsvInput, customerName: string, in
     invoiceNumber,
     n.status,
     amount(n.refund_amount_cents),
-    // Without this column a failed refund's amount reads as returned money
-    // in the spreadsheet — the same lie the stat card told on screen.
+    // Without this, a refund that failed would look like money that was paid
+    // back.
     n.refund_amount_cents > 0 ? (n.refund_status || '') : '',
     amount(n.credit_amount_cents),
     amount(n.out_of_band_amount_cents ?? 0),

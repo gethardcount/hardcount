@@ -8,9 +8,9 @@ import { comboboxFilter, comboboxItem } from '@/lib/comboboxItem'
 export interface ComboboxOption {
   value: string
   label: string
-  // Optional search helpers (e.g. include ISO code + local name + english name).
+  // More words that the search finds, such as an ISO code or a local name.
   keywords?: string[]
-  // Optional leading visual (flag emoji, icon, currency symbol).
+  // A small picture before the label, such as a flag or a currency symbol.
   prefix?: React.ReactNode
 }
 
@@ -24,29 +24,23 @@ interface ComboboxProps {
   triggerClassName?: string
   disabled?: boolean
   clearable?: boolean
-  // Override the display in the trigger; defaults to selected option's label.
+  // Draws the chosen option in the closed box. Without it, the label is shown.
   renderSelected?: (opt: ComboboxOption | undefined) => React.ReactNode
-  // Server-side search mode: the parent owns filtering. cmdk's internal
-  // matcher is disabled (every option shown as-is) and each keystroke is
-  // reported so the parent can refetch. Without this, any picker backed
-  // by a paginated list can only ever match within the first page —
-  // rows past the page cap are unfindable no matter what the user types.
+  // Set both when the server does the search. Each keystroke is then reported,
+  // so that the parent can load matches, and every option given is shown.
+  // Without them, the search finds only what is already loaded, and never a row
+  // beyond the first page.
   onSearchChange?: (search: string) => void
   serverFiltered?: boolean
-  // Let the popup grow past the trigger (up to 32rem, still clamped by the
-  // viewport) for pickers with long labels that are NOT inside a dialog.
-  // Default false: popup == trigger, which is the only width that is
-  // guaranteed contained wherever the trigger sits. See the Popup style.
+  // Let the list be wider than the box, up to 32rem, for long labels. Never set
+  // it inside a dialog, because the list would stick out of the dialog and
+  // cover what is below it.
   growToFit?: boolean
 }
 
-// Searchable dropdown built on cmdk, mounted through Base UI's Popover
-// (Portal + Positioner) — the SAME primitive as DatePicker/Select. The popup
-// is portaled to the body, so an ancestor Card's `overflow-hidden` (every Card
-// clips for its rounded corners) can no longer cut the top/bottom rows off —
-// the clipping bug the old hand-rolled `absolute` popover had. Base UI also
-// owns anchoring, flip-when-tight, edge-alignment, available-height, and
-// outside-press/Escape dismissal, which we used to compute by hand.
+// A dropdown with a search box. The list is drawn in the page's body (a
+// portal), because a Card cuts off what sticks out of it. Base UI places it,
+// flips it when there is no room, and closes it on Escape or a click outside.
 export function Combobox({
   value,
   onChange,
@@ -65,13 +59,9 @@ export function Combobox({
   const [open, setOpen] = React.useState(false)
   const anchorRef = React.useRef<HTMLDivElement>(null)
 
-  // Dedupe options by value defensively. CommandItem keys on
-  // opt.value; a caller that hands us duplicates (e.g. tzdb listing
-  // the same canonical zone twice) blows up React with a duplicate-
-  // key warning and renders the same row twice. cmdk's item value is
-  // built from opt.value too, and must be unique (see comboboxItem).
-  // Map preserves the first occurrence of each value, which is the
-  // conventional pick for sorted lists.
+  // Keep only the first option of each value. Two with the same value would
+  // share a React key, and the row would be drawn twice. Some lists do repeat
+  // one, such as the time zones.
   const dedupedOptions = React.useMemo(() => {
     const seen = new Map<string, ComboboxOption>()
     for (const o of options) {
@@ -143,21 +133,12 @@ export function Combobox({
           className="isolate z-50 outline-none"
         >
           <PopoverPrimitive.Popup
-            // Width MATCHES THE TRIGGER exactly (found 2026-07-30 walking the
-            // Change Plan dialog): the popup used to grow to 32rem bounded only
-            // by `--available-width`, which is room to the VIEWPORT — not to the
-            // dialog the trigger usually lives in. So inside any dialog narrower
-            // than 32rem the list spilled past both dialog edges and covered the
-            // controls beneath it, while STILL truncating a long option label.
-            // Growing bought nothing there and looked broken, so the safe shape
-            // is the predictable one (shadcn/Radix Select do the same): popup ==
-            // trigger, labels truncate with the full text in a title tooltip.
-            // `growToFit` opts a NON-dialog combobox back into growing, and is
-            // still clamped by --available-width.
+            // The list is as wide as the box. --available-width is the room in
+            // the window and not in the dialog, so a wider list would stick out
+            // of a dialog. growToFit allows that outside one.
             //
-            // max-height stays bounded by the room Base UI measured on whichever
-            // side it flipped to, so the list scrolls instead of overflowing —
-            // and the Portal means no ancestor can clip it.
+            // The height is limited to the room that Base UI measured, so a
+            // long list scrolls.
             style={{
               minWidth: 'var(--anchor-width)',
               maxWidth: growToFit
@@ -176,10 +157,8 @@ export function Combobox({
               className="flex flex-1 flex-col min-h-0"
             >
               <CommandInput placeholder="Search..." autoFocus onValueChange={onSearchChange} />
-              {/* CommandList scrolls within the remaining vertical space
-                  after the search input. flex-1 + min-h-0 is the standard
-                  pattern to let a flex child actually shrink below its
-                  content height. */}
+              {/* The list scrolls in the room below the search box. Without
+                  min-h-0 it would not get smaller than its content. */}
               <CommandList className="flex-1 min-h-0 overflow-y-auto">
                 <CommandEmpty>{emptyMessage}</CommandEmpty>
                 <CommandGroup>
@@ -189,9 +168,8 @@ export function Combobox({
                       {...comboboxItem(opt)}
                       onSelect={() => handleSelect(opt.value)}
                     >
-                      {/* Truncation honesty (2026-07-30): the popup is trigger-
-                          width, so long labels DO clip — the full value must stay
-                          reachable rather than being silently lost to an ellipsis. */}
+                      {/* A long label is cut off, so show all of it in the
+                          tooltip. */}
                       <span className="flex items-center gap-2 min-w-0 flex-1 truncate" title={opt.label}>
                         {opt.prefix}
                         <span className="truncate">{opt.label}</span>

@@ -1,8 +1,6 @@
-// creditNoteReasonLabel humanizes the credit-note `reason` for display.
-// System-generated credit notes carry machine-categorical codes
-// (subscription_downgrade, subscription_item_removed, …); operator-issued
-// ones carry free text. Map the known codes to finance-readable phrases;
-// pass anything else through unchanged (it's operator free text).
+// creditNoteReasonLabel returns words for the reason of a credit note. Notes
+// that the system made have a code, such as subscription_downgrade. What an
+// operator wrote is returned as it is.
 export function creditNoteReasonLabel(reason: string): string {
   switch (reason) {
     case 'subscription_downgrade': return 'Plan downgrade'
@@ -13,28 +11,22 @@ export function creditNoteReasonLabel(reason: string): string {
   }
 }
 
-// paymentIsUnresolved mirrors domain.InvoicePaymentStatus.IsInFlight(), the
-// server's single source for whether a payment blocks operator actions
-// (domain.PaymentBlocksAction). Call it instead of comparing payment_status by
-// hand: 'unknown' (Stripe has not confirmed the charge yet) is easy to miss, and
-// then the page offers Collect payment on an invoice that may already be charged.
-//
-// This is the one copy. The durable version is the server returning
-// per-action availability so the dashboard derives instead of mirroring;
-// until then, this is the single place to change.
+// paymentIsUnresolved says whether Stripe has not yet said if a charge worked,
+// like domain.InvoicePaymentStatus.IsInFlight on the server. Always use it, and
+// do not check payment_status by hand. It is easy to forget 'unknown', and then
+// the page would offer to charge an invoice that may already be paid.
 export function paymentIsUnresolved(paymentStatus: string): boolean {
   return paymentStatus === 'unknown'
 }
 
-// paymentStatusLabel names an invoice's payment_status in words, for the
-// invoice list's filter chip ("payment: unknown" showed the raw value). An
-// unrecognised value is shown as itself rather than hidden.
+// paymentStatusLabel returns words for payment_status, for the filter of the
+// invoice list. An unknown value is shown as it is.
 export function paymentStatusLabel(status: string): string {
   switch (status) {
     case 'pending': return 'Payment pending'
     case 'succeeded': return 'Paid'
     case 'failed': return 'Payment failed'
-    // Stripe has not confirmed the charge yet.
+    // Stripe has not yet said whether the charge worked.
     case 'unknown': return 'Payment status unknown'
     default: return `Payment ${status.replace(/_/g, ' ')}`
   }

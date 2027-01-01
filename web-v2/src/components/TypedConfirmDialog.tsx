@@ -17,30 +17,34 @@ export interface TypedConfirmDialogProps {
   onOpenChange: (open: boolean) => void
   title: string
   description?: ReactNode
-  /** Word the user must type verbatim to enable the confirm button. Matching is case-insensitive so caps lock doesn't trap the user. */
+  /**
+   * The word to type before the button works. Upper and lower case are the
+   * same.
+   */
   confirmWord: string
   confirmLabel: string
-  /** The dismiss button's words. Name what is kept ("Keep subscription") when "Cancel" would read as the action. */
+  /**
+   * The text of the button that closes the dialog. Name what is kept, such as
+   * "Keep subscription", where "Cancel" could be read as the action.
+   */
   cancelLabel?: string
   onConfirm: () => void
   loading?: boolean
   /**
-   * Extra controls rendered between the description and the type-to-confirm
-   * input — for a SECOND decision the same action needs (e.g. writing an
-   * invoice off also asks whether to stop the subscription billing). Keep it
-   * to choices; anything that needs its own confirmation belongs in its own
+   * More choices between the text and the box, when the action needs a second
+   * decision. Writing off an invoice, for example, also asks whether to stop
+   * the subscription. Something that needs its own confirmation needs its own
    * dialog.
    */
   children?: ReactNode
-  /** A refusal from the last confirm, shown under the description so the reason stays on screen. */
+  /** Why the last try was refused. It stays on screen. */
   notice?: ReactNode
 }
 
 /**
- * Destructive-action confirmation that requires the user to type a specific
- * word before the confirm button enables. Use for truly irreversible financial
- * or state-changing actions (void invoice, end a plan, delete webhook
- * endpoint). For reversible actions (pause, archive) prefer a plain AlertDialog.
+ * Asks the user to type a word before an action that cannot be undone, such as
+ * voiding an invoice, ending a plan or deleting a webhook endpoint. For one
+ * that can be undone, such as archiving, use an AlertDialog.
  */
 export function TypedConfirmDialog({
   open,
@@ -58,12 +62,9 @@ export function TypedConfirmDialog({
   const [typed, setTyped] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Reset the typed text when the dialog closes, via the documented
-  // adjust-state-during-render pattern (guarded compare, no effect):
-  // an effect-based reset fires a render with the STALE text first and
-  // covers only post-commit; this covers every close path — including a
-  // parent flipping `open` programmatically after a confirm succeeds —
-  // before anything visible renders.
+  // Clear the typed text when the dialog closes, whatever closed it. This runs
+  // during the render and not in an effect. With an effect, the old text would
+  // show for a moment.
   const [prevOpen, setPrevOpen] = useState(open)
   if (prevOpen !== open) {
     setPrevOpen(open)

@@ -26,10 +26,11 @@ import { TrendCardSkeleton } from '@/components/analytics/CardSkeleton'
 import { PeriodTabs } from '@/components/analytics/PeriodTabs'
 import { type Period } from '@/components/analytics/period'
 
-// The job in one line, for an account that is new.
+// What Hardcount does, in one line, for a new account.
 const WELCOME_LINE = "Hardcount prices your gateway's usage, keeps each customer's credit, and charges cards through your Stripe account."
 
-// The total of a list, for a count that must equal it.
+// useListTotal returns the total of a list. Use it for a count that must be
+// equal to the list.
 function useListTotal(key: string, read: () => Promise<{ total: number }>) {
   return useQuery({ queryKey: ['home-attention', key], queryFn: async () => (await read()).total })
 }
@@ -47,12 +48,12 @@ export default function DashboardPage() {
     queryFn: () => api.listInvoices('limit=5'),
   })
 
-  // Each invoice's now, for the status and "X ago".
+  // The current time for each invoice, for its status and "X ago".
   const resolveNow = useNowResolver()
 
-  // The setup list is open in the page while a step is left and the operator
-  // has not hidden it. An account with no subscription yet is welcomed above
-  // it; once hidden, the welcome card offers to show it again.
+  // The setup list is shown until every step is done or the operator hides it.
+  // An account without a subscription sees the welcome above it. After the list
+  // is hidden, the welcome offers to show it again.
   const { newAccount, loaded: setupLoaded, show: setupOpen, setDismissed: setChecklistHidden } = useOnboardingSteps()
   const welcome = (
     <div className="min-w-0 flex-1">
@@ -61,8 +62,8 @@ export default function DashboardPage() {
     </div>
   )
 
-  // Needs attention: each count is the total of the list its line opens
-  // (lib/homeAttention), so the line and the list never disagree.
+  // Each count is the total of the list that its line opens
+  // (lib/homeAttention), so the two are always equal.
   const { data: outOfCredit } = useListTotal('outOfCredit', () => api.listBalanceTotal(ATTENTION_LISTS.outOfCredit.query))
   const { data: lowOnCredit } = useListTotal('lowOnCredit', () => api.listBalanceTotal(ATTENTION_LISTS.lowOnCredit.query))
   const { data: disputedTopups } = useListTotal('disputedTopups', () => api.listInvoices(`${ATTENTION_LISTS.disputedTopups.query}&limit=1`))
@@ -93,8 +94,7 @@ export default function DashboardPage() {
           <h1 className="text-2xl font-semibold text-foreground">Home</h1>
           {dataUpdatedAt > 0 && (
             <p className="text-xs text-muted-foreground mt-1" aria-live="polite">
-              {/* Query freshness is real time: when this browser last
-                  refetched. */}
+              {/* When this browser last loaded the data, in real time. */}
               Updated {timeAgo(new Date(dataUpdatedAt).toISOString(), wallClockNow())}
             </p>
           )}
@@ -194,7 +194,7 @@ export default function DashboardPage() {
                       to={`/invoices/${inv.id}`}
                       className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-muted/50 transition-colors"
                     >
-                      {/* Wraps on a phone, so the badges don't run under
+                      {/* Wraps on a phone, so that the badges do not run under
                           the amount. */}
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                         <StatusDot status={invoiceStatus(inv, now)} />
@@ -252,9 +252,9 @@ function AlertRow({ severity, text, to }: { severity: AlertSeverity; text: strin
   return to ? <Link to={to}>{content}</Link> : content
 }
 
-// The dot takes the badge's tone, so the two never disagree: it read a raw
-// payment_status, and a voided invoice kept an amber "pending" dot beside its
-// Void badge.
+// The dot has the color of the badge beside it, so that the two never disagree.
+// Do not take it from payment_status, which still says pending on a voided
+// invoice.
 const DOT_TONE: Record<StatusTone, string> = {
   neutral: 'bg-muted-foreground/50',
   info: 'bg-blue-500',

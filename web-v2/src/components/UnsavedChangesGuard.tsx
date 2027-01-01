@@ -11,9 +11,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-// How many mounted guards hold unsaved changes. The Test/Live switch reads
-// it: switching mode remounts every page without a navigation, so the
-// router never sees it leave.
+// How many forms on screen have unsaved changes. The mode switch needs it: it
+// builds the page anew without going to another, so the router does not see it.
 let dirtyGuards = 0
 
 /** True while a page form on screen has unsaved changes. */
@@ -22,14 +21,13 @@ export function hasUnsavedChanges(): boolean {
 }
 
 /**
- * Asks "Discard changes?" before the operator leaves a page form with
- * unsaved changes: a link or Back inside the dashboard opens this dialog, and
- * a reload or closed tab gets the browser's own prompt. For page forms only;
- * a dialog's edits don't ask.
+ * Asks "Discard changes?" before the operator leaves a page with unsaved
+ * changes. For a reload or a closed tab, the browser asks. Use it for forms on
+ * a page, not in a dialog.
  *
- * Changing the query (a Settings tab) stays on the page, so it never asks.
- * Going to sign-in always goes through: signing out, or a session that ended,
- * must not leave the operator on a form they can no longer save.
+ * It does not ask when only the query changes, such as a tab of Settings,
+ * because the page stays. It does not ask on the way to sign-in either: the
+ * form could no longer be saved.
  */
 export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -57,7 +55,7 @@ export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
   )
 }
 
-/** The question both the guard and the Test/Live switch ask. */
+/** The question, for the guard and for the mode switch. */
 export function DiscardChangesDialog({ open, onKeep, onDiscard, why = 'If you leave now, they are lost.' }: {
   open: boolean
   onKeep: () => void

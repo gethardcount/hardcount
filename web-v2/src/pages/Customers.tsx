@@ -65,8 +65,8 @@ const createCustomerSchema = z.object({
   external_id: z.string().min(1, 'External ID is required').regex(/^[a-zA-Z0-9_-]+$/, 'Only letters, numbers, hyphens, and underscores allowed'),
   display_name: z.string().min(1, 'Display name is required'),
   email: z.string().email('Invalid email address').optional().or(z.literal('')),
-  // '' is the mode's default plan, or no plan when the mode has none: the
-  // API's answer to a create that names no plan.
+  // Empty means the default plan, or no plan if there is no default. The server
+  // does that when a new customer names none.
   plan_id: z.string(),
 })
 
@@ -103,9 +103,9 @@ export default function CustomersPage() {
   const [urlState, setUrlState] = useUrlState({
     search: '',
     status: '',
-    // 'none': the customers with no plan, the list Home's count opens.
+    // 'none' shows the customers without a plan. Home links to it.
     plan: '',
-    // 'failing': the customers whose billing is failing, from Home too.
+    // 'failing' shows the customers whose billing fails. Home links to it.
     billing: '',
     page: '1',
     sort: 'created_at',
@@ -122,19 +122,17 @@ export default function CustomersPage() {
     defaultValues: { external_id: '', display_name: '', email: '', plan_id: '' },
   })
 
-  // The create form's plan choice: the default plan first, then the other
-  // active plans. With no default, the first choice is no plan.
+  // The plans for a new customer, with the default first. Without a default,
+  // the first choice is no plan.
   const { data: plans } = useQuery({ queryKey: ['plans'], queryFn: api.listPlans, enabled: showCreate })
   const activePlans = (plans?.data ?? []).filter(p => p.status === 'active')
   const defaultPlan = activePlans.find(p => p.default_for_new_customers)
 
-  // Debounced server-side search: matches name / email / external ID
-  // (the backend decrypts and matches the encrypted PII columns) — not
-  // just the visible page, though the backend caps the scan at its
-  // first 5000 rows in sort order.
+  // The server searches by name, email and external ID. Names and emails are
+  // encrypted, so it has to decrypt each customer, and it stops after 5,000.
   const debouncedSearch = useDebouncedValue(search.trim(), 300)
 
-  // Server-side paginated fetch
+  // One page from the server
   const queryParams = useMemo(() => {
     const params = new URLSearchParams()
     params.set('limit', String(PAGE_SIZE))
@@ -160,8 +158,8 @@ export default function CustomersPage() {
   const createMutation = useMutation({
     mutationFn: ({ plan_id, ...data }: CreateCustomerData) => api.createCustomer({ ...data, plan_id: plan_id || undefined }),
     onSuccess: (created) => {
-      // A create on a plan also adds a subscription, and changes Home's
-      // count of customers with no plan.
+      // A new customer with a plan also has a subscription, and one without
+      // changes the count on Home.
       for (const key of ['customers', 'subscriptions', 'plan-subscriptions', 'home-attention']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
@@ -175,11 +173,7 @@ export default function CustomersPage() {
     },
   })
 
-  // Search is server-side (search= query param) — rows arriving here
-  // are already filtered across the full dataset, not just the page.
-  //
-  // Server-side sort end-to-end. Client-side re-sort would only reorder
-  // the current page, breaking pagination semantics.
+  // The server searches and sorts, because here we have only one page.
   const { onSort } = useSortable(
     customers,
     sortKey,
@@ -194,8 +188,8 @@ export default function CustomersPage() {
     createMutation.mutate(data)
   })
 
-  // The server streams every customer. It takes none of the page's filters,
-  // so the button says "all".
+  // The file has every customer. The server does not use the filters here, so
+  // the button says "all".
   const handleExport = async () => {
     try {
       await downloadServerCSV('/v1/exports/customers.csv', 'customers.csv')
@@ -207,7 +201,7 @@ export default function CustomersPage() {
 
   return (
     <>
-      {/* Page header. Wraps on a phone so the actions stay on screen. */}
+      {/* Wraps on a phone, so that the buttons stay on the screen. */}
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold text-foreground">Customers</h1>
@@ -227,9 +221,8 @@ export default function CustomersPage() {
         </div>
       </div>
 
-      {/* Filters — search is server-side across the full dataset. The
-          row stays visible while a search is active so a zero-result
-          query never hides its own input. */}
+      {/* The filters. They stay when nothing is found, so that the search can
+          be changed. */}
       {(total > 0 || filterStatus || filterPlan || filterBilling || search) && (
         <div className="flex items-center gap-3 mt-6">
           <div className="flex gap-1 bg-muted rounded-lg p-1">
@@ -329,8 +322,7 @@ export default function CustomersPage() {
               />
             )
           ) : sorted.length === 0 ? (
-            // Stale ?page= beyond the filtered range — point back to
-            // page 1 rather than rendering a bare table.
+            // The address names a page after the last one.
             <div className="px-6 py-8 text-center">
               <p className="text-sm text-muted-foreground mb-3">This page is out of range for the current filters</p>
               <Button variant="outline" size="sm" onClick={() => setUrlState({ page: '1' })}>

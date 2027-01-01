@@ -4,25 +4,25 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-// The dashboard's navigation, in one place. The sidebar and the Ctrl+K
-// palette both read it, so a page can't be reachable from one and missing
-// from the other.
+// The pages of the dashboard. The sidebar and the search (Ctrl+K) both use this
+// list, so a page is never missing from one of them.
 //
-// It follows the operator's job: the customers and the money they bring in,
-// day to day; then what is set once (prices); then
-// developer tooling. Labels are sentence case; every item has its own icon.
+// First come the customers and their money, for every day. Then what is set up
+// once, such as prices, and then the tools for developers. Every item has its
+// own icon.
 export interface NavItem {
   to: string
   label: string
   icon: LucideIcon
-  // Palette subtitle: what the operator finds on the page.
+  // What the operator finds there, shown in the search.
   hint: string
-  // Extra path prefixes that belong to this section (detail routes).
+  // Other addresses that belong to this item, such as the pages of single
+  // records.
   owns?: string[]
 }
 
 export interface NavSection {
-  // null = the top block with no heading.
+  // null for the first block, which has no heading.
   title: string | null
   items: NavItem[]
 }
@@ -60,16 +60,16 @@ export const NAV_SECTIONS: NavSection[] = [
   },
 ]
 
-// Settings sits in the sidebar footer, not in a section.
+// Settings is at the bottom of the sidebar.
 export const SETTINGS_NAV: NavItem = { to: '/settings', label: 'Settings', icon: Settings, hint: 'Business, invoicing, tax, payments, team' }
 
-// allNavItems is the flat list for search (palette), including Settings.
+// allNavItems returns every item with Settings, for the search.
 export function allNavItems(): NavItem[] {
   return [...NAV_SECTIONS.flatMap(s => s.items), SETTINGS_NAV]
 }
 
-// isNavActive keeps a section highlighted on its detail pages
-// (/customers/:id highlights Customers; /plans/:id highlights Pricing).
+// isNavActive keeps an item marked on the pages of its records: /customers/:id
+// marks Customers, and /plans/:id marks Pricing.
 export function isNavActive(item: NavItem, pathname: string): boolean {
   if (pathname === item.to) return true
   if (item.to !== '/' && pathname.startsWith(item.to + '/')) return true

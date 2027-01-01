@@ -4,9 +4,8 @@ import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-// A single discretionary action rendered inside an empty state — either
-// a plain onClick handler or a route link. `icon` is typically Plus for
-// "create" actions; leave undefined for navigation/link actions.
+// An action inside an empty state: a button (onClick) or a link (to). Use the
+// Plus icon for one that creates something, and none for a link.
 interface EmptyStateAction {
   label: string
   onClick?: () => void

@@ -4,10 +4,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Tailwind's dark amber shades (700-900, the warning text on light
-   backgrounds) drift to the same hue as the copper accent, so a warning read
-   like a link. Shifted to gold, as is --warning-foreground; the lighter
-   shades are unchanged. */
+/* Tailwind's dark amber colors look almost like the copper of a link, so a
+   warning looked like one. These are more golden, like --warning-foreground. */
 @theme {
     --color-amber-700: oklch(0.52 0.12 72);
     --color-amber-800: oklch(0.46 0.10 74);
@@ -50,19 +48,17 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    /* Semantic status colours: badges, notices, status dots and money
-       states read these instead of raw palette hues (emerald-700, amber-100…),
-       so one change re-themes every status in both modes. */
+    /* The colors of a status, for badges, notices, dots and amounts. Use these
+       and no color of the palette, so that a change here reaches every status,
+       in light and dark. */
     --color-success: var(--success);
     --color-success-foreground: var(--success-foreground);
     --color-success-subtle: var(--success-subtle);
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
     --color-warning-subtle: var(--warning-subtle);
-    /* Test mode: a pale amber tint, dark amber text and an amber edge, so
-       the mode reads at a glance without shouting on every page. Its own
-       set, not the warning colours: test mode is a normal state, and a
-       warning notice must still look different. */
+    /* Test mode: pale amber. It has colors of its own, because test mode is
+       normal and must not look like a warning. */
     --color-test-mode: var(--test-mode);
     --color-test-mode-foreground: var(--test-mode-foreground);
     --color-test-mode-border: var(--test-mode-border);
@@ -72,8 +68,8 @@
     --color-danger: var(--danger);
     --color-danger-foreground: var(--danger-foreground);
     --color-danger-subtle: var(--danger-subtle);
-    /* Type scale step below text-xs, for eyebrow labels and dense badges.
-       Nothing in the UI goes smaller than this. */
+    /* One step smaller than text-xs, for small labels and badges. Never use
+       anything smaller. */
     --text-2xs: 0.6875rem;
     --text-2xs--line-height: 1rem;
     --radius-sm: calc(var(--radius) * 0.6);
@@ -86,12 +82,11 @@
 }
 
 :root {
-    /* The website's palette (gethardcount.com), tuned for a working screen:
-       ink text and a copper accent on a warm white, lighter than the site's
-       paper (#F6F0E4), which tinted a whole day of tables yellow. Light
-       primary is a deeper copper than the site's #B4612A so it passes 4.5:1
-       as link text and under white button text; #B4612A stays for rings and
-       charts. */
+    /* The colors of the website (gethardcount.com), made for a screen full of
+       tables: the background is lighter than the site's #F6F0E4, which makes a
+       table look yellow. The copper is darker than the site's #B4612A, so that
+       links and button texts have a contrast of 4.5:1. Rings and charts use
+       #B4612A. */
     --background: oklch(0.980 0.006 84.6);
     --foreground: oklch(0.235 0.012 67.2);
     --card: oklch(0.997 0.003 84.6);
@@ -109,8 +104,8 @@
     --destructive: oklch(0.52 0.215 27);
     --destructive-foreground: oklch(0.985 0 0);
     --border: oklch(0.906 0.018 81.3);
-    /* Scroll-edge shadow (see components/ui/scroll-pane.tsx). Theme-aware
-       because a black shadow is invisible on a dark surface. */
+    /* The shadow of a ScrollPane. On a dark background, black would not be
+       seen. */
     --scroll-shadow: oklch(0 0 0 / 22%);
     --input: oklch(0.906 0.018 81.3);
     --ring: oklch(0.580 0.127 50.9);
@@ -131,8 +126,8 @@
     --shadow-card: 0 1px 3px 0 rgb(34 29 24 / 0.05), 0 1px 2px -1px rgb(34 29 24 / 0.04);
     --shadow-card-hover: 0 4px 6px -1px rgb(34 29 24 / 0.07), 0 2px 4px -2px rgb(34 29 24 / 0.05);
     --shadow-modal: 0 25px 50px -12px rgb(34 29 24 / 0.18);
-    /* Status colours (light): solid = dots/icons, foreground = text on the
-       subtle background, subtle = badge/notice background. */
+    /* Status colors, light: the plain one for dots and icons, foreground for
+       the text of a badge or notice, and subtle for its background. */
     --success: oklch(0.63 0.15 155);
     --success-foreground: oklch(0.45 0.12 155);
     --success-subtle: oklch(0.96 0.04 155);
@@ -187,16 +182,15 @@
     --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.08);
     --shadow-card-hover: 0 4px 6px -1px rgb(0 0 0 / 0.15), 0 2px 4px -2px rgb(0 0 0 / 0.1);
     --shadow-modal: 0 25px 50px -12px rgb(0 0 0 / 0.4);
-    /* Status colours (dark): lighter text, low-alpha backgrounds. */
+    /* Status colors, dark: lighter text on a see-through background. */
     --success: oklch(0.70 0.15 155);
     --success-foreground: oklch(0.80 0.13 155);
     --success-subtle: oklch(0.70 0.15 155 / 14%);
     --warning: oklch(0.80 0.15 75);
     --warning-foreground: oklch(0.85 0.13 80);
     --warning-subtle: oklch(0.80 0.15 75 / 14%);
-    /* Opaque, never alpha: the band is sticky, and a see-through tint let
-       the page scroll visibly underneath it. These are the 14% and 35%
-       amber tints over --background, pre-mixed. */
+    /* Never see-through, because the page scrolls under this banner. The two
+       are amber at 14% and 35%, already mixed with --background. */
     --test-mode: oklch(0.293 0.030 75);
     --test-mode-foreground: oklch(0.86 0.12 82);
     --test-mode-border: oklch(0.417 0.060 75);
@@ -224,8 +218,7 @@
   html {
     @apply font-sans;
     }
-  /* Number boxes take typed values only. The spinner arrows stepped a
-     typed count by one with a stray click. */
+  /* No arrows in a number box. A click on one by mistake changes the number. */
   input[type='number']::-webkit-outer-spin-button,
   input[type='number']::-webkit-inner-spin-button {
     -webkit-appearance: none;
@@ -235,14 +228,14 @@
     -moz-appearance: textfield;
     appearance: textfield;
     }
-  /* A control you can click shows a hand. A disabled one does not, and a
-     cursor utility on any of them wins, as utilities come after this layer. */
+  /* A hand on everything that can be clicked, unless it is disabled. A cursor
+     class on the element wins. */
   :is(a, button, [role="button"], [role="tab"], [role="option"], [role="menuitem"],
   [role="checkbox"], [role="switch"], [role="radio"],
   summary, label[for], select):not(:disabled, [aria-disabled="true"]) {
     cursor: pointer;
     }
-  /* Links and buttons ease colour changes. A transition utility on one
+  /* Links and buttons change color smoothly. A transition class on the element
      wins. */
   a, button, [role="button"] {
     transition: color 0.15s, background-color 0.15s;
@@ -254,11 +247,9 @@
   100% { transform: translateX(100%); }
 }
 
-/* Pages the operator's customers see (hooks/useCustomerSurface.ts) stay
-   neutral: they speak for the operator's business, so they carry its
-   brand_color where the page applies it, never Hardcount's paper and copper.
-   Same specificity as the rule below it, so .dark.customer-surface wins in
-   dark mode. */
+/* Pages that customers see have neutral colors, because they are the seller's
+   and not Hardcount's (hooks/useCustomerSurface.ts). Keep the two selectors
+   equally strong, so that the second wins in dark mode. */
 :root.customer-surface {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);

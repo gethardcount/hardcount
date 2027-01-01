@@ -1,6 +1,5 @@
-// Customer-facing "who do I contact" for the public pages (hosted invoice,
-// update payment method). The reader is the operator's end customer: they
-// know the company they pay, not Hardcount and not a "billing provider".
+// Whom to contact, for pages that a customer sees. Customers know the company
+// that they pay, and not Hardcount.
 
 export interface SellerBranding {
   company_name?: string
@@ -9,10 +8,10 @@ export interface SellerBranding {
 }
 
 export interface SellerContact {
-  // name is the company name, or a plain description when none is set.
+  // The company's name, or a general word without one.
   name: string
-  // href links to the support page, else mails the company; undefined when
-  // the account has set neither.
+  // The support page or, without one, the company's email. Undefined if neither
+  // is set.
   href?: string
 }
 

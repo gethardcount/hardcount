@@ -5,10 +5,9 @@ import { settledCustomerCurrency, type CustomerCurrency } from '@/lib/customerCu
 import type { SubscriptionStatus } from '@/lib/gen/schemas/subscriptionStatus'
 import { useTenantSettings } from '@/hooks/useTenantSettings'
 
-// useCustomerSubscriptions is one customer's active or canceled
-// subscriptions, the newest 100. The server filters by status: in one list of
-// both, newer canceled ones would push an active one off the page. The keys
-// are shared by the customer page's cards, so a page makes each request once.
+// useCustomerSubscriptions returns a customer's active or canceled
+// subscriptions, at most the newest 100. Ask for one status at a time. In a
+// list of both, many canceled ones could push the active one out.
 export function useCustomerSubscriptions(customerId: string | undefined, status: SubscriptionStatus) {
   return useQuery({
     queryKey: ['customer-subs-upcoming', customerId, status],
@@ -17,22 +16,23 @@ export function useCustomerSubscriptions(customerId: string | undefined, status:
   })
 }
 
-// CustomerCurrencyRead is the customer's currency and, while it is unknown,
-// why. With no currency and no failure, a read behind it is still loading.
+// CustomerCurrencyRead is a customer's currency or, without it, the reason.
+// With neither, it is still loading.
 export interface CustomerCurrencyRead {
   currency?: CustomerCurrency
-  // Set when a read the answer needs failed its first load. The currency
-  // stays unknown until retry loads the failed reads again.
+  // Set when something that is needed could not be loaded. retry loads it
+  // again.
   failure?: { error: unknown; retry: () => void }
 }
 
-// useCustomerCurrency is resolveCustomerCurrency fed from the server: the
-// customer's active subscriptions, every plan (an archived plan can still bill
-// one), the billing profile, the recent invoices and the account
-// settings (whose default currency is the last answer). The currency is
-// unknown until the customer's reads load, and stays unknown if one of them
-// never loads (settledCustomerCurrency says why). The account settings matter only
-// for a customer with no currency of their own.
+// useCustomerCurrency returns the currency of a customer
+// (resolveCustomerCurrency). It reads the active subscriptions, all plans, the
+// billing profile, the newest invoices and the account settings. Archived plans
+// are needed too, because a customer can still be on one. The settings matter
+// only if nothing else gives a currency.
+//
+// Until the customer's data has loaded there is no answer, and none if a part
+// of it cannot be loaded (settledCustomerCurrency).
 export function useCustomerCurrency(customerId: string | undefined): CustomerCurrencyRead {
   const subs = useCustomerSubscriptions(customerId, 'active')
   const plans = useQuery({
@@ -62,8 +62,8 @@ export function useCustomerCurrency(customerId: string | undefined): CustomerCur
     workspaceDefault: settings.data?.default_currency,
   }))
   if (currency) return { currency }
-  // A read still loading may yet answer. Once none is, a failed one is why
-  // there is no answer.
+  // What is still loading may give an answer. Only when nothing is loading,
+  // report what failed.
   const failed = [...reads, settings].filter(q => q.isError && q.data === undefined)
   if (failed.length === 0 || reads.some(q => q.isLoading)) return {}
   return {

@@ -1,17 +1,10 @@
-// labelRowsToMatch turns the rows of a price's label editor into the
-// price's dimension_match, or the error to show on each row that is wrong.
+// labelRowsToMatch turns the rows of the label editor into a price's
+// dimension_match, or returns the error for each wrong row. It refuses the same
+// name twice. An object can hold it only once, so one of the two would be lost,
+// and the server could not see that. A row with only a name or only a value is
+// refused too, and an empty row is left out.
 //
-// A dimension_match is a JSON object, so it cannot hold one key twice. The
-// form used to write each row into the object in turn, so a second "model"
-// row replaced the first and the price saved with one label where the
-// operator typed two. The server cannot see that: it gets the object after
-// the rows were merged. So the form refuses it.
-//
-// A row with both boxes blank is an empty row and is left out. A row with a
-// value and no name used to be left out too; it is refused now, as is a name
-// with no value (the server refuses that one as well).
-//
-// This module imports nothing so the unit tests can load it
+// It imports nothing, so that it can be tested alone
 // (tests/dimensionLabels.test.ts).
 
 export interface LabelRow { key: string; value: string }

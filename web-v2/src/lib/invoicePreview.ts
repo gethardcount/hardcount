@@ -1,14 +1,11 @@
-// What the customer page's "Upcoming invoice" card shows (M-SUB-2,
-// M-SUB-8).
+// What the Upcoming invoice card shows:
 //
-// Each state of the preview reads differently:
-//   - lines  → the total;
-//   - empty  → no lines yet, as for a plan early in its period: $0.00, with
-//              the server's notes (lib/invoicePreviewNotes);
-//   - none   → the server says there is nothing to preview (no period, no
-//              items, no active subscription), in its own words;
-//   - error  → "Couldn't load" with Retry.
-// Plain data in, plain data out, pinned by tests/invoicePreview.test.ts.
+// - lines: the total
+// - empty: no lines yet, so $0.00 and the server's notes
+//   (lib/invoicePreviewNotes)
+// - none: there is nothing to show, for example without a plan, in the server's
+//   words
+// - error: "Couldn't load" with Retry
 
 export interface PreviewLike {
   billing_period_start: string
@@ -26,8 +23,8 @@ export type PreviewView =
   | { kind: 'none'; message: string }
   | { kind: 'error' }
 
-// A 4xx the server sends when there is honestly nothing to preview. Anything
-// else (5xx, network) is a failure the operator can retry.
+// A 4xx that means that there is nothing to show. Any other error can be tried
+// again.
 function isNothingToPreview(err: unknown): err is { status: number; message: string } {
   if (!err || typeof err !== 'object') return false
   const status = (err as { status?: unknown }).status

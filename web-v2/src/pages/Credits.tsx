@@ -87,8 +87,8 @@ import { Plus, Minus, Download, ChevronRight, ArrowLeft, Loader2, ArrowUpDown, A
 import { EmptyState } from '@/components/EmptyState'
 
 const creditSchema = z.object({
-  // Read exactly or refused: parseFloat read "9,50" as 9 and rounded
-  // "10.005" to 10.01.
+  // Refuse what cannot be read exactly. parseFloat would read "9,50" as 9 and
+  // round "10.005" to 10.01.
   amount: z.string().superRefine((v, ctx) => {
     const cents = dollarsToWholeCents(v)
     if (cents === null) ctx.addIssue({ code: 'custom', message: amountInputError(v, '50.00', true) })
@@ -96,7 +96,7 @@ const creditSchema = z.object({
   }),
   description: z.string().min(1, 'Description is required'),
   expiresAt: z.string(),
-  // ADR-078: free/marketing credits — drained before paid credits.
+  // Free credit, which is used before paid credit (ADR-078).
   promotional: z.boolean(),
 })
 
@@ -104,8 +104,8 @@ type CreditFormData = z.infer<typeof creditSchema>
 
 const ENTRY_TYPES = ['All', 'grant', 'usage', 'adjustment'] as const
 
-// Human labels for ledger entry types — 'usage' as a bare badge is
-// ambiguous (a usage event? a deduction?); spell it out.
+// Names for the kinds of entries. "usage" alone could be a usage event or the
+// credit that it used.
 const ENTRY_TYPE_LABELS: Record<string, string> = {
   grant: 'Grant',
   usage: 'Deduction',
@@ -114,11 +114,8 @@ const ENTRY_TYPE_LABELS: Record<string, string> = {
 }
 const entryTypeLabel = (t: string): string => ENTRY_TYPE_LABELS[t] ?? t
 
-// The expiry worker writes "Expired grant <ledger-id>" descriptions. The
-// stored text is display-only: since migration 0127 the backend's
-// exactly-once expiry rides a consumed-vs-amount row-lock gate, not the
-// old description-LIKE dedup. Display-side we render the human phrase and
-// demote the machine id to subtext.
+// The description that the server saves when a grant expires. Show words for
+// it, and the ID in small print below.
 const EXPIRED_GRANT_RE = /^Expired grant (hc_ccl_\w+)$/
 
 function SortableHead({
@@ -158,7 +155,7 @@ export default function CreditsPage() {
   const queryClient = useQueryClient()
   const ledgerPageSize = 25
 
-  // Modals
+  // Dialogs
   const [showGrant, setShowGrant] = useState(false)
   const [showDeduct, setShowDeduct] = useState(false)
   const [showSell, setShowSell] = useState(false)
@@ -177,17 +174,15 @@ export default function CreditsPage() {
   const entryTypeFilter = urlState.entryType
   const ledgerPage = Math.max(1, parseInt(urlState.page) || 1)
 
-  // Page-level data: balances + customers. Two parallel queries
-  // instead of one Promise.all so each section paints independently
-  // when ready. RQ dedupes + caches across remounts and provides the
-  // loading/error states the JSX consumes below.
+  // The balances and the customers are two requests, so that each part shows as
+  // soon as its own has come.
   const balancesQuery = useQuery({
     queryKey: ['credits', 'balances'],
     queryFn: () => api.listBalances(),
   })
-  // Fetch ONLY the customers referenced by balances (ids=): the old
-  // bare 50-row page meant a customer with credits past the 50th row
-  // vanished from this table entirely — outstanding balance invisible.
+  // Load only the customers that the balances name. A list of all customers
+  // comes in pages, and the credit of those on later pages would not be shown
+  // at all.
   const balanceCustomerIds = useMemo(
     () => Array.from(new Set((balancesQuery.data?.data ?? []).map(b => b.customer_id))),
     [balancesQuery.data],
@@ -198,8 +193,8 @@ export default function CreditsPage() {
       api.listCustomersByIds(balanceCustomerIds),
     enabled: !balancesQuery.isLoading,
   })
-  // The table's rows under ?balance= (out or low). The page total and the
-  // customer detail keep reading every balance.
+  // The table with ?balance= (out or low). The page total and the customer view
+  // still read every balance.
   const filteredQuery = useQuery({
     queryKey: ['credits', 'balances', balanceFilter],
     queryFn: () => api.listBalances(balanceFilter),
@@ -214,18 +209,16 @@ export default function CreditsPage() {
     invalidateMoneySurfaces(queryClient)
   }
 
-  // Per-customer ledger query — keyed by (customer, sort, dir) so
-  // changing the sort triggers a refetch and the URL state survives
-  // back-button navigation. Disabled when no customer is selected.
+  // The entries of one customer. The sorting is part of the key, so changing it
+  // loads them again.
   const ledgerQuery = useQuery({
     queryKey: ['credits', 'ledger', urlState.customer, urlState.sort, urlState.dir, urlState.entryType, urlState.page],
     queryFn: () => api.listLedger(urlState.customer, {
       sort: urlState.sort,
       dir: urlState.dir,
-      // Server-side page + filter: the store caps every response (50
-      // default / 100 max), so client-side slicing presented a capped
-      // fetch as the complete ledger — pagination, the type filter, and
-      // the CSV all lied past 50 rows.
+      // The server does the paging and the filter. It sends at most 100
+      // entries, and 50 if nothing is asked for, so doing either here would
+      // leave entries out.
       limit: ledgerPageSize,
       offset: (Math.max(1, parseInt(urlState.page) || 1) - 1) * ledgerPageSize,
       ...(urlState.entryType !== 'All' ? { entry_type: urlState.entryType } : {}),
@@ -253,17 +246,17 @@ export default function CreditsPage() {
     setUrlState({ customer: '' })
   }
 
-  // One balance row per customer and currency (ADR-129): the page total is
-  // one figure per currency, never one sum. With nothing left in any
-  // currency, the zero has no currency of its own, so it is bare.
+  // A customer has a balance for each currency (ADR-129), so show a total for
+  // each and never one sum. If nothing is left in any, show a zero without a
+  // currency.
   const totalOutstanding = amountsByCurrencyText(sumByCurrency(balances.map(b => ({ currency: b.currency, amount_cents: b.balance_cents }))))
     ?? formatCentsBare(0)
-  // The selected customer's balances, one per currency, ordered by currency.
+  // The balances of the chosen customer, sorted by currency.
   const selectedBalances = balances
     .filter(b => b.customer_id === selectedCustomerId)
     .sort((a, b) => a.currency.localeCompare(b.currency))
-  // Read by id: a customer with no credit yet is not in the balances list,
-  // and is who an operator opens here to sell credit to.
+  // Read the customer by ID. A customer without credit is not in the balances,
+  // and is the one an operator opens here to sell credit to.
   const selectedCustomerQuery = useQuery({
     queryKey: ['customer', selectedCustomerId],
     queryFn: () => api.getCustomer(selectedCustomerId!),
@@ -271,15 +264,13 @@ export default function CreditsPage() {
   })
   const selectedCustomer = selectedCustomerQuery.data ?? null
 
-  // entry-type filtering happens SERVER-SIDE now (query param above);
-  // the fetched page is already the filtered page.
+  // The server has already filtered these.
   const filteredLedger = ledger
 
   const ledgerSortKey = urlState.sort
   const ledgerSortDir = urlState.dir as SortDir
-  // Server-side sort: useSortable only owns the click-handler /
-  // direction-flip / URL-state semantics. The data is rendered as
-  // returned by the server (filtered and paginated server-side too).
+  // The server sorts, filters and pages. useSortable only keeps the column and
+  // the direction.
   const { onSort: onLedgerSort } = useSortable(
     filteredLedger,
     ledgerSortKey,
@@ -290,10 +281,10 @@ export default function CreditsPage() {
 
   const ledgerTotalPages = Math.ceil(ledgerTotal / ledgerPageSize)
   const ledgerCurrentPage = Math.min(ledgerPage, ledgerTotalPages || 1)
-  // Server-paginated: the fetched slice IS the page.
+  // This is one page already.
   const ledgerPaginated = sortedLedger
 
-  // ---- Detail View ----
+  // Customer view
   if (selectedCustomerId) {
     return (
       <>
@@ -313,11 +304,11 @@ export default function CreditsPage() {
             </div>
             <p className="text-sm text-muted-foreground mt-0.5">Credit balance</p>
             {selectedBalances.length === 0 ? (
-              // No ledger row yet: no currency either, so the zero is bare.
+              // No entry yet, so no currency either. Show a zero without one.
               <p className="text-3xl font-semibold mt-1 text-muted-foreground">{formatCentsBare(0)}</p>
             ) : (
-              // One figure per currency: credit pays only invoices in its own
-              // currency and is never converted.
+              // One balance for each currency. Credit pays only invoices in its
+              // own currency and is never converted.
               <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 mt-1">
                 {selectedBalances.map(b => (
                   <p key={b.currency} className={cn('text-3xl font-semibold tabular-nums', b.balance_cents > 0 ? 'text-success-foreground' : 'text-muted-foreground')}>
@@ -360,10 +351,9 @@ export default function CreditsPage() {
               </select>
               {ledger.length > 0 && (
                 <Button variant="outline" size="sm" onClick={() => {
-                  // Complete export: page through the FULL filtered ledger
-                  // (store caps each response at 100) — pre-fix this
-                  // exported the visible capped slice of an immutable
-                  // money ledger as if it were everything.
+                  // Read all pages, because the server sends at most 100
+                  // entries at a time. The file must have every entry that
+                  // matches the filter.
                   void (async () => {
                     const all: typeof ledger = []
                     const pageSize = 100
@@ -457,7 +447,7 @@ export default function CreditsPage() {
                         <TableCell className={cn('text-right tabular-nums font-mono text-sm', entry.amount_cents >= 0 ? 'text-success-foreground' : 'text-destructive')}>
                           {entry.amount_cents >= 0 ? '+' : ''}{formatCents(entry.amount_cents, entry.currency)}
                         </TableCell>
-                        {/* The balance in this entry's own currency. */}
+                        {/* The balance in the currency of this entry. */}
                         <TableCell className="text-right tabular-nums font-mono text-sm">{formatCents(entry.balance_after, entry.currency)}</TableCell>
                       </TableRow>
                     ))}
@@ -538,9 +528,8 @@ export default function CreditsPage() {
     )
   }
 
-  // ---- List View ----
-  // One row per customer and currency: a customer with credit in two
-  // currencies has two rows, each in its own currency.
+  // List view. One row for each customer and currency, so a customer with
+  // credit in two currencies has two rows.
   const rowsOf = (list: CreditBalance[]): { customer: Customer; balance: CreditBalance }[] => list
     .filter(b => customerMap[b.customer_id])
     .map(b => ({ customer: customerMap[b.customer_id], balance: b }))
@@ -678,11 +667,12 @@ export default function CreditsPage() {
 
 // ---- Grant / Deduct Dialog ----
 
-// Exported for the customer page's Credits section (Grant credit there).
-// currency: the customer's billing currency when the caller knows it;
-// otherwise the dialog resolves it for the picked customer. A grant defaults
-// to it; a deduction offers only the currencies the customer holds credit in.
-// Credit pays only invoices in its own currency (ADR-129).
+// CreditDialog grants or deducts credit. The customer page uses it too.
+//
+// currency is the customer's billing currency, if the caller knows it.
+// Otherwise the dialog finds it. A grant starts with it. A deduction offers
+// only currencies in which the customer has credit. Credit pays only invoices
+// in its own currency (ADR-129).
 export function CreditDialog({ mode, customerId, customerName, customers, currency, open, onOpenChange, onDone }: {
   mode: 'grant' | 'deduct'
   customerId: string
@@ -704,12 +694,12 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
     defaultValues: { amount: '', description: '', expiresAt: '', promotional: false },
   })
 
-  // The expiry picker's first day is the selected customer's today. Until a
-  // customer is picked and its now is known, the picker is disabled.
-  // `customers` above holds only customers who already have a balance (the
-  // page's table), and the dialog can grant to any customer, so a customer
-  // not in it is read through the combobox's own by-id query, under its key,
-  // which React Query serves from cache.
+  // The first day of the expiry picker is today for the chosen customer.
+  // Without a customer it is disabled.
+  //
+  // customers has only those with a balance, but a grant can go to anyone. So
+  // look up any other by ID, with the query key that the customer box uses, so
+  // that it is not loaded twice.
   const selectedInBalances = customers?.find(c => c.id === selectedCustomer)
   const { data: pickedCustomerData } = useQuery({
     queryKey: ['customers-picker-selected', selectedCustomer],
@@ -719,26 +709,24 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
   })
   const activeCustomer = selectedInBalances ?? pickedCustomerData?.data?.[0]
   const now = useNowFor(activeCustomer)
-  // "Valid through" is a day of the account's zone, and is sent as the
-  // midnight that ends it there.
+  // "Valid through" is a day in the account's zone. Send the midnight that ends
+  // it.
   const tz = useTenantTimezone()
 
-  // One idempotency key per dialog OPEN. Retries on transient failure
-  // (network, 5xx) replay through the API's Idempotency middleware and
-  // converge on the same ledger entry — no double-grant / double-deduct.
-  // The key resets on dialog close (component unmounts) so a fresh open
-  // can submit a new entry against the same customer.
+  // One idempotency key each time the dialog opens. If the answer is lost and
+  // the operator tries again, the server gives back the first entry, so nothing
+  // is granted or deducted twice. Opening the dialog again makes a new key.
   const [idemKey] = useState(() => crypto.randomUUID())
 
   const effectiveCustomerId = selectedCustomer || customerId
-  // The customer's billing currency: the caller's when it knows it, else the
-  // picked customer's (lib/customerCurrency). Undefined with no customer
-  // picked, or while a read is loading or never loaded.
+  // The customer's billing currency, from the caller or looked up
+  // (lib/customerCurrency). Undefined without a customer, while it loads, and
+  // if it cannot be loaded.
   const currencyRead = useCustomerCurrency(effectiveCustomerId || undefined)
   const customerCurrency = effectiveCustomerId ? (currency ?? currencyRead.currency?.currency) : undefined
-  // A deduction draws on the credit in one currency, so it offers only the
-  // currencies with a positive balance. Same key as the customer page's
-  // balance, so the read is shared.
+  // A deduction takes credit in one currency, so offer only those with
+  // something left. The query key is the one of the customer page, so the
+  // request is shared.
   const balancesQuery = useQuery({
     queryKey: ['customer-balance', effectiveCustomerId],
     queryFn: () => api.getBalance(effectiveCustomerId),
@@ -748,21 +736,21 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
     .filter(b => b.balance_cents > 0)
     .sort((a, b) => a.currency.localeCompare(b.currency))
   const [pickedCurrency, setPickedCurrency] = useState<string>()
-  // The currency the credit is written in, the Amount field is labeled with
-  // and the confirm names. A grant defaults to the customer's currency; a
-  // deduction to it when it has credit, else the first currency that does.
+  // The currency of this entry. A grant starts with the customer's currency. So
+  // does a deduction, if the customer has credit in it, and otherwise it starts
+  // with the first one that has some.
   const dialogCurrency = isDeduct
     ? (deductable.find(b => b.currency === pickedCurrency)
       ?? deductable.find(b => b.currency === customerCurrency)
       ?? deductable[0])?.currency
     : (pickedCurrency ?? customerCurrency)
   const [currencyError, setCurrencyError] = useState('')
-  // A grant waits for its currency: the customer's, once the reads behind it
-  // have loaded, or one the operator picks. Under the picker, the dialog says
-  // it is loading, or that a read failed, so the disabled button has a reason.
+  // A grant needs a currency: the customer's, once it is loaded, or one that
+  // the operator picks. The dialog says that it is loading or could not be
+  // loaded, so that it is clear why the button is disabled.
   const grantWaitsForCurrency = !isDeduct && !!effectiveCustomerId && !dialogCurrency
-  // The confirm step names the customer; with the server-searched picker
-  // there's no local list to look it up in, so fetch the picked one.
+  // The last step names the customer. The customer box searches on the server,
+  // so there is no list here to take the name from.
   const { data: pickedData } = useQuery({
     queryKey: ['credit-dialog-picked', effectiveCustomerId],
     queryFn: () => api.listCustomers(`ids=${effectiveCustomerId}&limit=1`),
@@ -776,7 +764,7 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      // The schema refused anything this cannot read, so it is never null here.
+      // The form has checked the amount, so this is never null.
       const amountCents = dollarsToWholeCents(form.getValues('amount')) ?? 0
       const description = form.getValues('description')
       const expiresAt = form.getValues('expiresAt')
@@ -824,8 +812,8 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
     saveMutation.mutate()
   }
 
-  // The confirm restates exactly the cents the submit sends, in the same
-  // currency the Amount field is labeled with.
+  // The last step shows exactly the amount that will be sent, in the currency
+  // of the Amount field.
   const confirmCents = dollarsToWholeCents(form.watch('amount')) ?? 0
 
   return (
@@ -848,8 +836,8 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
               {!customerId && (
                 <div>
                   <Label className="text-sm font-medium">Customer</Label>
-                  {/* Server-searched (P11): the old select listed only the
-                      first 50 customers — credits ungrantable to the rest. */}
+                  {/* Searches on the server, so that every customer can be
+                      found and not only the first page. */}
                   <div className="mt-2">
                     <CustomerCombobox
                       value={selectedCustomer}
@@ -957,8 +945,8 @@ export function CreditDialog({ mode, customerId, customerName, customers, curren
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Valid through</FormLabel>
-                      {/* Today is the first day: valid through today ends
-                          at tonight's midnight, still ahead. */}
+                      {/* Today is allowed. The credit is then valid until
+                          midnight. */}
                       <DatePicker
                         value={field.value}
                         onChange={field.onChange}

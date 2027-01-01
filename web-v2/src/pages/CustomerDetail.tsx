@@ -83,14 +83,14 @@ import { stripeKeyState } from '@/lib/stripeVerify'
 const editCustomerSchema = z.object({
   display_name: z.string().min(1, 'Display name is required'),
   email: z.string().email('Invalid email address').or(z.literal('')),
-  // Comma-separated in the form; split/trimmed before submit. Server
-  // validates each address, dedupes, and caps at 10 (ADR-082).
+  // One field in the form, with commas. The server checks each address, removes
+  // duplicates and allows at most 10 (ADR-082).
   additional_emails: z.string(),
   stop_when_credit_runs_out: z.boolean(),
 })
 type EditCustomerData = z.infer<typeof editCustomerSchema>
 
-// splitEmails turns the comma-separated form value into the API list.
+// splitEmails turns the text with commas into the list for the API.
 function splitEmails(value: string): string[] {
   return value.split(',').map(s => s.trim()).filter(Boolean)
 }
@@ -110,10 +110,8 @@ const billingProfileSchema = z.object({
 )
 type BillingProfileData = z.infer<typeof billingProfileSchema>
 
-// sentEmailLabel maps the email_outbox.email_type to the operator-
-// facing label rendered in the "Sent emails" section. Keep the strings
-// short and unambiguous for ops/finance/support — no engineering
-// jargon, no `email.X` namespacing.
+// sentEmailLabel names a kind of email in the "Sent emails" section. Use short
+// words that people in finance and support know, and not the code.
 function sentEmailLabel(emailType: string): string {
   switch (emailType) {
     case 'invoice': return 'Invoice'
@@ -128,7 +126,8 @@ function sentEmailLabel(emailType: string): string {
   }
 }
 
-// subMeta is the date a subscription's row shows: its renewal or its cancel.
+// subMeta returns the date in a plan's row: when it renews or when it was
+// canceled.
 function subMeta(sub: Subscription): string {
   if (sub.status === 'active' && sub.current_billing_period_end) {
     return `Renews ${formatDate(sub.current_billing_period_end)}`
@@ -149,11 +148,8 @@ export default function CustomerDetailPage() {
   const [showPlanDialog, setShowPlanDialog] = useState(false)
   const [showEndPlan, setShowEndPlan] = useState(false)
   const [showNewInvoice, setShowNewInvoice] = useState(false)
-  // Collapse-by-default for the "Sent emails" card — show 5 latest
-  // rows inline; "Show all" expands into a scroll-constrained list.
-  // Operator-dashboard convention (Stripe / Linear / Vercel all
-  // chunk long activity logs this way) so the customer page stays
-  // skimmable when a customer has 20+ emails in the 30-day window.
+  // "Sent emails" shows the newest 5, and "Show all" opens a list that scrolls.
+  // A customer with many emails would otherwise make the page very long.
   const [sentEmailsExpanded, setSentEmailsExpanded] = useState(false)
   const { data: customer, isLoading, error: loadError, refetch } = useQuery({
     queryKey: ['customer', id],
@@ -161,7 +157,7 @@ export default function CustomerDetailPage() {
     enabled: !!id,
   })
 
-  // The customer's "now", for Past due on the recent-invoice badges.
+  // The current time, for Past due on the recent invoices.
   const invoiceNow = useNowFor(customer)
 
   const { data: overview, error: overviewError, refetch: refetchOverview } = useQuery({
@@ -169,14 +165,15 @@ export default function CustomerDetailPage() {
     queryFn: () => api.customerOverview(id!),
     enabled: !!id,
   })
-  // A failed refresh keeps the figures already shown; a first load that
-  // failed must not read as "No invoices" and nothing outstanding.
+  // If a later load fails, keep the figures. If the first one fails, do not say
+  // "No invoices" or that nothing is owed.
   const overviewFailed = !!overviewError && !overview
 
   const outstandingAmounts = amountsByCurrencyText(overview?.outstanding_balance?.by_currency ?? [])
 
-  // Only a 404 means "no profile". Any other failure must not offer Set Up:
-  // saving that blank form would replace a profile that exists.
+  // Only a 404 means that there is no profile. After any other error do not
+  // offer Set Up, because saving its empty form would replace a profile that
+  // exists.
   const { data: billingProfile, isError: billingProfileError, refetch: refetchBillingProfile } = useQuery({
     queryKey: ['customer-billing-profile', id],
     queryFn: () => profileOrAbsent(
@@ -187,13 +184,14 @@ export default function CustomerDetailPage() {
   })
   const profileCard = billingProfileCard({ data: billingProfile, isError: billingProfileError })
 
-  // One currency for every figure on this page that has none of its own, in
-  // the order the engine picks an invoice's currency: the billing profile,
-  // then the live subscription's plan, then the latest invoice, then the
-  // workspace default (lib/customerCurrency). Credit is not one of them: each
-  // ledger row carries its own currency (ADR-129). Undefined while it loads
-  // or if a read never loaded: figures read "—" and New invoice stays
-  // disabled rather than use a wrong currency.
+  // The currency for every figure that has none of its own. It comes from the
+  // billing profile, then the plan, then the newest invoice, then the account's
+  // default, in the order that the server uses for an invoice
+  // (lib/customerCurrency). Credit does not need it, because each entry has its
+  // own (ADR-129).
+  //
+  // Undefined while it loads or if it cannot be loaded. The figures then show
+  // "—" and New invoice is disabled, because a guess could be wrong.
   const customerCurrency = useCustomerCurrency(id).currency
   const creditCurrency = customerCurrency?.currency
 
@@ -205,26 +203,26 @@ export default function CustomerDetailPage() {
   const meterMap: Record<string, { name: string; unit: string }> = {}
   metersData?.data?.forEach(m => { meterMap[m.id] = { name: m.name, unit: m.unit }; meterMap[m.event_name] = { name: m.name, unit: m.unit } })
 
-  // The plan list useCustomerCurrency reads too, so a plan change refreshes it.
+  // useCustomerCurrency reads the same list, so a change of plan updates both.
   const { data: plans } = useQuery({
     queryKey: ['plans'],
     queryFn: () => api.listPlans(),
     select: r => r.data.filter(p => p.status === 'active'),
   })
 
-  // The Plan card shows the customer's plan, with the plans they had before
-  // under a toggle. A customer has one active record at most; the server
-  // sends the ended ones newest first, at most 100, and `total` is the real
-  // count.
+  // The Plan card shows the customer's plan, and the plans before it behind a
+  // button. A customer has at most one active subscription. The server sends
+  // the ended ones with the newest first, at most 100, and total is how many
+  // there are.
   const activeRead = useCustomerSubscriptions(id, 'active')
   const canceledRead = useCustomerSubscriptions(id, 'canceled')
   const activeSubs = activeRead.data?.data ?? []
   const activeSub = activeSubs[0]
-  // A record is named as its plan is, or as the record is when the plan is
-  // archived (the plan list holds active plans only).
+  // The name of the plan. An archived plan is not in this list, so use the name
+  // of the subscription.
   const planName = (sub: Subscription) => plans?.find(p => p.id === sub.plan_id)?.name ?? sub.display_name
-  // A row opens its plan's page. A record an earlier release left with no
-  // plan opens nothing.
+  // A row opens the page of its plan. A subscription from an older release may
+  // have no plan, and then opens nothing.
   const planRow = (sub: Subscription, className: string, children: ReactNode) => sub.plan_id
     ? <Link key={sub.id} to={`/plans/${sub.plan_id}`} className={className}>{children}</Link>
     : <div key={sub.id} className={className}>{children}</div>
@@ -238,10 +236,8 @@ export default function CustomerDetailPage() {
   const subsTotal = (activeRead.data?.total ?? activeSubs.length) + canceledTotal
   const [showTerminalSubs, setShowTerminalSubs] = useState(false)
 
-  // Operator-side PM list (post-FEAT-3 surface). Lists every attached
-  // PM with brand/last4/exp + default flag, drives the multi-card UI
-  // below. Card capture stays in Stripe Checkout via setup-session URL
-  // — operator never touches PAN.
+  // The customer's cards. A card is always added on Stripe's own page, so the
+  // operator never sees the number.
   const { data: paymentMethodsList, error: paymentMethodsError, refetch: refetchPMs } = useQuery({
     queryKey: ['customer-payment-methods', id],
     queryFn: () => api.listCustomerPaymentMethods(id!),
@@ -280,9 +276,8 @@ export default function CustomerDetailPage() {
     }
   }
 
-  // Sent emails — last 30 days, Stripe shape (customer page email log).
-  // An empty list is the common case for a fresh customer. A failed read is
-  // shown as one: an empty card would say the customer was never emailed.
+  // The emails of the last 30 days. If they cannot be loaded, say so. An empty
+  // list would mean that none was sent.
   const { data: sentEmailsData, error: sentEmailsError, refetch: refetchSentEmails } = useQuery({
     queryKey: ['customer-sent-emails', id],
     queryFn: () => api.listCustomerSentEmails(id!),
@@ -301,24 +296,24 @@ export default function CustomerDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['customer-usage', id] })
     queryClient.invalidateQueries({ queryKey: ['customer-payment-methods', id] })
     queryClient.invalidateQueries({ queryKey: ['customers'] })
-    // Actions on this page can move money (a subscription created or
-    // changed here may bill and draw on credit): refresh every surface that
-    // shows a balance, not just this page's own queries.
+    // An action here can bill and use credit, so load every figure with a
+    // balance again, also on other pages.
     invalidateMoneySurfaces(queryClient, { customerId: id })
   }
 
-  // A plan change, an archive and a restore also change the lists of
-  // records, the plan pages' use, and Home's count of customers with no plan.
+  // A change of plan, archiving and restoring also change the lists of
+  // subscriptions, the plan pages, and the count on Home of customers without a
+  // plan.
   const invalidatePlanLists = () => {
     for (const key of ['subscriptions', 'subscription', 'plan-subscriptions', 'plan', 'home-attention']) {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
   }
 
-  // Ends the customer's plan now (DELETE /v1/customers/{id}/plan), billing
-  // its usage so far on a final invoice. The route ends whatever plan the
-  // customer is on, so the record is read again first: when it is not the
-  // one this page shows, nothing is sent and the page's read is refreshed.
+  // endPlan ends the customer's plan now and bills the usage so far on a last
+  // invoice (DELETE /v1/customers/{id}/plan). The route ends whatever plan the
+  // customer has. So read it again first. If it is not the one on this page,
+  // send nothing and show the new one.
   const endPlan = useMutation({
     mutationFn: async () => {
       const active = await api.listSubscriptions(`customer_id=${encodeURIComponent(id!)}&status=active&limit=1`)
@@ -349,8 +344,8 @@ export default function CustomerDetailPage() {
     return <DetailSkeleton to="/customers" parentLabel="Customers" />
   }
 
-  // A failed refresh after a load keeps the page (StaleNotice below);
-  // only a page that never loaded becomes the error screen.
+  // If a later load fails, keep the page and show StaleNotice. Show the error
+  // only if the page never loaded.
   if (error && !customer) {
     return <LoadError what="this customer" error={loadError} onRetry={() => refetch()} className="py-16" />
   }
@@ -405,8 +400,8 @@ export default function CustomerDetailPage() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Archive {customer.display_name}?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {/* Until the active record is read, the words say what an
-                        archive does to a plan the customer may have. */}
+                    {/* Until the plan has loaded, say what archiving does to a
+                        plan that the customer may have. */}
                     {currentPlan
                       ? `Hides the customer and ends ${currentPlan.name}: its usage so far is billed now on a final invoice, paid from credit. Unpaid invoices are still collected. Restoring the customer gives no plan back.`
                       : activeRead.isSuccess
@@ -422,11 +417,8 @@ export default function CustomerDetailPage() {
                       api.updateCustomer(customer.id, { status: 'archived' }).then(() => {
                         toast.success('Customer archived')
                         invalidatePlanLists()
-                        // invalidateAll() covers ['customers'] (list)
-                        // + per-customer queries. refetch() alone
-                        // updated only the local detail view, so the
-                        // archived customer kept appearing on the
-                        // /customers list until a hard refresh.
+                        // Also load the list of customers again, or this one
+                        // would still be on it.
                         invalidateAll()
                       }).catch((err: Error) => showApiError(err, "Couldn't archive customer"))
                     }}
@@ -441,11 +433,9 @@ export default function CustomerDetailPage() {
         </div>
       </div>
 
-      {/* Archived: the page's one notice. Archiving hides the customer and
-          blocks edits and new subscriptions, but collection goes on: unpaid
-          invoices are still charged and reminders still go out
-          (customer/service.go Archive). The old "All data is read-only" said
-          otherwise. */}
+      {/* Archiving hides the customer, ends the plan and blocks changes. Unpaid
+          invoices are still collected, so do not say that nothing happens any
+          more. */}
       {isArchived && (
         <Callout
           className="mb-6"
@@ -476,16 +466,11 @@ export default function CustomerDetailPage() {
               <p className="text-sm font-medium text-foreground mt-1 truncate" title={customer.email || undefined}>{customer.email || '—'}</p>
             </div>
             <CustomerCreditStat customerId={customer.id} zeroCurrency={creditCurrency} />
-            {/* Outstanding balance — accounts-receivable exposure for
-                this customer (Stripe / Lago / Chargebee / Recurly all
-                surface this on the customer page). Distinct from
-                Credit balance (positive credit owed TO the customer);
-                this is unpaid invoices owed BY the customer. Links to
-                invoices filtered to their unpaid list so the operator
-                can drill into resolution. Hidden when there's no
-                exposure — keeps the row uncluttered on healthy
-                customers. One figure per currency: total_cents adds
-                currencies together. */}
+            {/* What the customer still owes on invoices. This is not the credit
+                balance, which is theirs to use. It is hidden when nothing is
+                owed, and opens the list of unpaid invoices. Show a figure for
+                each currency, because total_cents adds different currencies
+                together. */}
             {overviewFailed ? (
               <div className="flex-1 min-w-0 px-6 py-4">
                 <p className="text-sm text-muted-foreground">Outstanding</p>
@@ -520,20 +505,16 @@ export default function CustomerDetailPage() {
         </CardContent>
       </Card>
 
-      {/* Two columns on a wide screen (L-02): what the customer pays for and
-          owes on the left, their account on the right with the payment method
-          first, since an invoice you make is charged to it. One column on a phone, in
-          the same order: payment method, then the main column, then the rest.
-          The page was 14 cards in one 3,460 px column, the card ninth. */}
+      {/* On a wide screen, what the customer pays for and owes is on the left.
+          The account is on the right, with the payment method first, because
+          invoices that you make are charged to it. On a phone it is one column:
+          the payment method, then the left column, then the rest. */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:items-start">
         <div className="min-w-0 space-y-6 lg:col-start-3 lg:row-start-1">
-          {/* Payment methods — multi-card operator panel.
-              Industry-standard surface (Stripe, Chargebee, Recurly, Lago,
-              Orb): operator can list, set-default, detach. Card capture
-              happens browser → Stripe.js → Stripe via the setup-session
-              URL — operator never touches PAN, tenant stays in PCI SAQ-A.
-              The "Send setup link" button mints a Stripe Checkout URL
-              the operator copies and hands to the customer. */}
+          {/* The customer's cards: add, remove, and choose the default. "Send
+              setup link" makes a link to Stripe's page, where the customer
+              enters the card. So card numbers never pass through Hardcount or
+              the operator, which keeps the operator's PCI duties small (SAQ A). */}
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -629,16 +610,17 @@ export default function CustomerDetailPage() {
 
         </div>
         <div className="min-w-0 space-y-6 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          {/* The plan and invoices first: what the customer pays for and owes. */}
+          {/* The plan and the invoices come first. */}
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            {/* The customer's plan, and the plans they had before under a
-                toggle. A billing failure shows here. */}
+            {/* The plan now, and the plans before it behind a button. If
+                billing fails, it says so here. */}
             <Card>
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-sm">Plan</CardTitle>
-                  {/* Move with a plan, Put on a plan without one. With no
-                      plan ever, "Put on a plan" below is the one button. */}
+                  {/* Says "Move" for a customer with a plan and "Put" for one
+                      without. If there never was a plan, only the button below
+                      is shown. */}
                   {!isArchived && subsLoaded && subsTotal > 0 && (
                     <div className="flex items-center gap-2">
                       {currentPlan && (
@@ -665,8 +647,8 @@ export default function CustomerDetailPage() {
                     </Callout>
                   )}
                   {activeSub && (
-                    // Wraps on a narrow screen, so the date drops below rather
-                    // than the badge squeezing the name out.
+                    // Wraps on a narrow screen, so that the date goes below and
+                    // the name keeps its room.
                     planRow(activeSub, 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-6 py-2.5 hover:bg-accent/50 transition-colors', <>
                       <div className="flex items-center gap-2 min-w-0 grow">
                         <StatusBadge status={subscriptionStatus(activeSub)} className="shrink-0" />
@@ -703,7 +685,8 @@ export default function CustomerDetailPage() {
                   {subsLoaded && subsTotal === 0 && (isArchived ? (
                     <p className="px-6 py-6 text-sm text-muted-foreground text-center">No plan</p>
                   ) : (
-                    // A new customer's first action: a plan is what bills them.
+                    // The first thing to do for a new customer, because without
+                    // a plan nothing is billed.
                     <div className="flex flex-col items-center gap-3 px-6 py-6 text-center">
                       <p className="text-sm text-muted-foreground">Not on a plan yet.</p>
                       <Button size="sm" onClick={() => setShowPlanDialog(true)}>Put on a plan</Button>
@@ -730,8 +713,8 @@ export default function CustomerDetailPage() {
                           <p className="text-sm font-medium text-foreground">{invoiceLabel(inv)}</p>
                           <p className="text-xs text-muted-foreground">
                             {formatDate(inv.created_at)}
-                            {/* Why amount due is below the total: Outstanding
-                                sums amount due, after credit. */}
+                            {/* Says why less is due than the total. Outstanding
+                                adds up what is due, after credit. */}
                             {invoiceCreditNote(inv) && <> · {invoiceCreditNote(inv)}</>}
                           </p>
                         </div>
@@ -754,25 +737,20 @@ export default function CustomerDetailPage() {
             </Card>
 
           </div>
-          {/* Usage This Period — multi-dim cost dashboard backed by
-              GET /v1/customers/{id}/usage. Operator-facing surface. */}
+          {/* The usage of this billing period, from GET
+              /v1/customers/{id}/usage. */}
           <div>
             <CostDashboard customer={customer} currency={customerCurrency?.currency} />
           </div>
 
-          {/* Margin — rated usage revenue vs provider COGS (ADR-079).
-              Operator-only; never rendered on customer-facing surfaces. */}
+          {/* What the usage earned against what the providers charged
+              (ADR-079). Only for operators. Never show it on a customer's page. */}
           <div>
             <MarginCard customer={customer} currency={customerCurrency?.currency} />
           </div>
 
-          {/* Sent emails — anchored on Stripe's customer-page email log
-              (docs.stripe.com/invoicing/send-email; verified
-              customer-page placement specifically, 30-day window). Other
-              platforms vary — Recurly explicitly lacks this surface, so
-              this isn't an industry-converging pattern. Kept for the
-              operator-audit gap it fills ("did the customer get the
-              failed-payment email?"). */}
+          {/* The emails of the last 30 days. They answer a question such as
+              "did the customer get the email about the failed payment?" */}
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -790,17 +768,15 @@ export default function CustomerDetailPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="text-sm font-medium text-foreground">{sentEmailLabel(em.email_type)}</p>
-                          {/* ?search= is the Invoices page's URL key (was
-                              ?q=, which the page never read — dead link). */}
+                          {/* The Invoices page reads ?search= and not ?q=. */}
                           {em.invoice_number && (
                             <Link to={`/invoices?search=${encodeURIComponent(em.invoice_number)}`} className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline">
                               {em.invoice_number}
                             </Link>
                           )}
                         </div>
-                        {/* Both carry a title because neither string is restated
-                            anywhere else on the page: a clipped recipient and a
-                            clipped provider error had ZERO recovery channels. */}
+                        {/* Both can be cut, and neither is shown anywhere else,
+                            so the tooltip has the full text. */}
                         <p className="text-xs text-muted-foreground truncate" title={em.recipient}>to {em.recipient}</p>
                         {em.status === 'failed' && em.last_error && (
                           <p className="mt-1 text-xs text-destructive truncate" title={em.last_error}>{em.last_error}</p>
@@ -849,9 +825,8 @@ export default function CustomerDetailPage() {
               <div className="divide-y divide-border">
                 <DetailRow label="External ID">
                   <span className="min-w-0 font-mono">{customer.external_id}</span>
-                  {/* external_id is the identifier operators paste into
-                      API calls and support threads — same copy affordance
-                      as the internal ID below. */}
+                  {/* Operators paste this ID into API calls and support
+                      messages, so it can be copied like the one below. */}
                   <CopyButton text={customer.external_id} />
                 </DetailRow>
                 <DetailRow label="Email">
@@ -970,8 +945,8 @@ export default function CustomerDetailPage() {
                 </CardContent>
               </>
             ) : profileCard !== 'absent' ? (
-              // Loading or failed: whether a profile exists is not known, so
-              // neither Set Up nor Edit is offered.
+              // It is not known whether there is a profile, so offer neither
+              // Set Up nor Edit.
               <>
                 <CardHeader>
                   <CardTitle className="text-sm">Billing profile</CardTitle>
@@ -1008,10 +983,10 @@ export default function CustomerDetailPage() {
             )}
           </Card>
 
-          {/* Credits: balance per currency with granted/used/expired, every
-              grant including used-up ones, the latest ledger entries, and Grant
-              credits. Each amount carries its own currency; the customer's
-              currency is only the grant dialog's default. */}
+          {/* The credit: the balance in each currency, every grant with the
+              used-up ones, the newest entries, and Grant credits. Each amount
+              has its own currency. The customer's currency is only what the
+              grant dialog starts with. */}
           <div>
             <CustomerCreditsSection
               customer={customer}
@@ -1020,10 +995,8 @@ export default function CustomerDetailPage() {
             />
           </div>
 
-          {/* Public cost-dashboard token — ADR-031 / MANUAL_TEST CU8. Operator
-              rotates to mint a shareable URL the customer can embed (iframe
-              or fetch) without an API key. Rotation invalidates the previous
-              token immediately. */}
+          {/* The link to the customer's cost page (ADR-031), which needs no API
+              key. A new link stops the old one at once. */}
           <div>
             <PublicCostDashboardCard customerId={id!} readOnly={isArchived} />
           </div>
@@ -1046,9 +1019,7 @@ export default function CustomerDetailPage() {
           onSaved={() => {
             setShowEditCustomer(false)
             queryClient.invalidateQueries({ queryKey: ['customer', id] })
-            // Display name / email change must propagate to the
-            // /customers list too. Pre-fix only the detail page
-            // refreshed; list rows stayed on the old name.
+            // The list shows the name and email too, so load it again.
             queryClient.invalidateQueries({ queryKey: ['customers'] })
             toast.success('Customer updated')
           }}
@@ -1102,10 +1073,7 @@ export default function CustomerDetailPage() {
         />
       )}
 
-      {/* One-off Invoice Composer (Week 7). Drawer-styled dialog —
-          create a draft invoice with its lines, optionally finalize+send.
-          Backed by POST /v1/invoices,
-          POST /v1/invoices/{id}/finalize, POST /v1/invoices/{id}/send. */}
+      {/* Makes an invoice by hand, as a draft or finalized and sent at once. */}
       {showNewInvoice && id && customer && customerCurrency && (
         <NewInvoiceDialog
           customerId={id}
@@ -1116,8 +1084,8 @@ export default function CustomerDetailPage() {
           onFailed={() => invalidateMoneySurfaces(queryClient, { customerId: id })}
           onCreated={({ invoice, result }) => {
             setShowNewInvoice(false)
-            // Finalizing (Save & send) issues the invoice and can charge it,
-            // so the outstanding total moves: refresh every money surface.
+            // Save & send issues the invoice and can charge it, so load every
+            // figure with money again.
             invalidateMoneySurfaces(queryClient, { customerId: id, invoiceId: invoice.id })
             showOutcome(newInvoiceOutcome(invoice.invoice_number, result), {
               label: 'View invoice',
@@ -1154,7 +1122,8 @@ function EditCustomerDialog({ customer, onClose, onSaved }: {
         display_name: data.display_name,
         email: data.email,
         additional_emails: splitEmails(data.additional_emails),
-        // Sent only when changed, so the audit log names it only then.
+        // Send it only if it changed, so that the audit log does not name it
+        // otherwise.
         ...(data.stop_when_credit_runs_out !== customer.stop_when_credit_runs_out && { stop_when_credit_runs_out: data.stop_when_credit_runs_out }),
       })
       onSaved()
@@ -1249,8 +1218,8 @@ function EditBillingProfileDialog({ customerId, customer, profile, onClose, onSa
   })
   const { register, handleSubmit, watch, setValue, control, formState: { errors: formErrors, isSubmitting, isDirty } } = formMethods
   const form = watch()
-  // The server checks what the form can't (a tax ID's format for its type)
-  // and names the field; applyApiError puts its message here.
+  // The server checks what the form cannot, such as the format of a tax ID. It
+  // names the field, and applyApiError puts the message here.
   const fieldError = (name: keyof BillingProfileData) =>
     formErrors[name] ? <p className="text-xs text-destructive">{formErrors[name]?.message}</p> : null
 
@@ -1396,7 +1365,8 @@ function EditBillingProfileDialog({ customerId, customer, profile, onClose, onSa
 
           <Separator />
 
-          {/* Tax — status picks a path: standard (tax ID fields), exempt (reason), reverse_charge (buyer's tax ID) */}
+          {/* Tax. The status decides the fields: standard (tax ID), exempt (the
+              reason) or reverse_charge (the buyer's tax ID). */}
           <div className="space-y-3">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tax</p>
 
@@ -1406,8 +1376,8 @@ function EditBillingProfileDialog({ customerId, customer, profile, onClose, onSa
                 name="tax_status"
                 control={control}
                 render={({ field }) => (
-                  // items gives <SelectValue> the words; without it the
-                  // trigger showed the stored code ("reverse_charge").
+                  // items gives SelectValue the words. Without it, it shows the
+                  // code ("reverse_charge").
                   <Select items={TAX_STATUS_LABELS} value={field.value} onValueChange={field.onChange}>
                     <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1512,8 +1482,8 @@ function EditBillingProfileDialog({ customerId, customer, profile, onClose, onSa
 
 type ComposerLine = {
   description: string
-  quantity: string         // string-bound input; coerced at submit time
-  unitAmount: string       // typed in currency units ("25.50"); dollarsToWholeCents
+  quantity: string  // text from the input; becomes a number when it is sent
+  unitAmount: string  // in units of the currency ("25.50"); see dollarsToWholeCents
 }
 
 const blankLine = (): ComposerLine => ({
@@ -1522,13 +1492,13 @@ const blankLine = (): ComposerLine => ({
   unitAmount: '',
 })
 
-// What New invoice says when the create's answer is lost. The dialog sends
-// one Idempotency-Key per opening, so saving again returns the invoice the
-// first try made. A changed form is refused under that key (422), so the
-// sentence asks for no changes.
+// The text for when the answer to creating the invoice is lost. Every try from
+// one opening of the dialog has the same Idempotency-Key, so saving again
+// returns the first invoice. With a changed form the server refuses (422), so
+// ask for no changes.
 const NEW_INVOICE_NO_ANSWER =
   "The server didn't answer, so the invoice may have been made. Save again without changes: that can't make a second invoice."
-// What it says while a try under that key has not answered (firstTryUnanswered).
+// The text for when the first try is still running (firstTryUnanswered).
 const NEW_INVOICE_UNANSWERED =
   "The first try hasn't answered yet. Save again in a moment without changes: that can't make a second invoice."
 
@@ -1536,55 +1506,53 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   customerId: string
   customer: Customer
   customerCurrency: CustomerCurrency
-  // Whether the customer has a default card, for the Save & send
-  // confirmation: undefined while it loads.
+  // Whether the customer has a default card, for the question before Save &
+  // send. Undefined while it loads.
   hasCard: boolean | undefined
   onClose: () => void
   onCreated: (result: { invoice: Invoice; result: NewInvoiceResult }) => void
-  // Reads the customer's invoices again: a try that failed may still have
-  // made the invoice, and the list behind the dialog must show it.
+  // Load the customer's invoices again. A try that failed may still have made
+  // one, and the list must show it.
   onFailed: () => void
 }) {
-  // Default currency: the customer's currency (lib/customerCurrency), so a
-  // customer on a EUR plan opens in EUR. When the billing profile or a live
-  // plan sets it, the server refuses any other (409), so the picker is fixed.
+  // Start with the customer's currency (lib/customerCurrency). If it comes from
+  // the billing profile or an active plan, the server refuses any other (409),
+  // so it cannot be changed here.
   const currencyPin = invoiceCurrencyPin(customerCurrency)
   const [currency, setCurrency] = useState(customerCurrency.currency)
   const [memo, setMemo] = useState('')
-  // Service period (optional) — the inclusive dates this invoice covers.
-  // Industry-standard (Stripe invoiceitem.period); shows as the invoice
-  // "Period" and feeds revenue recognition. Stored half-open (ADR-058).
+  // The first and last day that the invoice covers, if the operator gives them.
+  // Both count. The server stores the day after the last one as the end
+  // (ADR-058).
   const [periodStart, setPeriodStart] = useState('')
   const [periodEnd, setPeriodEnd] = useState('')
-  // Payment terms in days from issue to due date; 0 means due on receipt.
-  // They start at the account's terms (Settings, Payment terms), the terms
-  // the billing engine gives every invoice it makes. Until the settings load,
-  // the dialog sends nothing, because any start value would be a guess. Sent
-  // as net_payment_term_days; the server sets due_at to issued_at plus N days.
+  // The days from the invoice date to the due date. 0 means due on receipt.
+  // Start with the account's own terms, which every automatic invoice has too.
+  // Until they have loaded, send nothing, because a guess could be wrong.
   const settings = useTenantSettings()
   const accountTermDays = settings.data?.net_payment_terms
   const termOptions = accountTermDays === undefined ? [] : paymentTermOptions(accountTermDays)
   const [pickedTermDays, setPickedTermDays] = useState<number>()
   const paymentTermDays = pickedTermDays ?? accountTermDays
-  // One Idempotency-Key per dialog open, sent with every submit from it. A
-  // click after a lost answer then gets the first invoice back instead of a
-  // second one. The dialog unmounts on close, so the next open makes a new key.
+  // One Idempotency-Key each time the dialog opens. If the answer is lost and
+  // the operator clicks again, the server returns the first invoice and makes
+  // no second one. Opening the dialog again makes a new key.
   const [idemKey] = useState(() => crypto.randomUUID())
   const [lines, setLines] = useState<ComposerLine[]>([blankLine()])
-  // The service period is days of the account's zone, sent as instants there.
+  // The period is in days of the account's zone.
   const tz = useTenantTimezone()
   const [errors, setErrors] = useState<{
     lines?: Record<number, { description?: string; quantity?: string; unitAmount?: string }>
     form?: string
-    // The form message says the invoice may exist: the answer was lost, or
-    // the first try has not answered.
+    // True when the invoice may exist, because the answer was lost or the first
+    // try is still running.
     noAnswer?: boolean
     period?: string
   }>({})
   const [submitting, setSubmitting] = useState<null | 'draft' | 'send'>(null)
-  // Save & send finalizes the invoice, and finalizing collects payment at
-  // once, by card when there is one. It asks first, in the same words as the
-  // invoice page's Finalize.
+  // Save & send finalizes the invoice, which collects the payment at once, by
+  // card if there is one. So ask first, with the same words as Finalize on the
+  // invoice page.
   const [confirmSend, setConfirmSend] = useState(false)
   const { user } = useAuth()
   const { data: whoami } = useQuery({ queryKey: ['whoami'], queryFn: () => authApi.whoami(), staleTime: Infinity })
@@ -1593,7 +1561,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
     queryFn: () => api.listStripeCredentials(),
     enabled: !!user,
   })
-  // A key Stripe refused charges nothing, so it isn't connected.
+  // Stripe refused this key, so nothing can be charged. Count it as not
+  // connected.
   const stripeConnected = stripeCreds && user ? stripeKeyState(stripeCreds.data, user.livemode) === 'connected' : undefined
 
   const currencySymbol = getCurrencySymbol(currency)
@@ -1609,8 +1578,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
   const updateLine = (idx: number, patch: Partial<ComposerLine>) => {
     setLines(prev => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)))
-    // Clear inline error for the field being edited so the user gets
-    // immediate feedback that the issue is resolved.
+    // Remove the error from the field as soon as it is edited.
     setErrors(prev => {
       if (!prev.lines?.[idx]) return prev
       const lineErrs = { ...prev.lines[idx] }
@@ -1622,8 +1590,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   const addLine = () => setLines(prev => [...prev, blankLine()])
   const removeLine = (idx: number) => setLines(prev => prev.filter((_, i) => i !== idx))
 
-  // validate returns sanitized lines suitable for the API. Returns null on
-  // any validation failure (errors are surfaced via setErrors).
+  // validate returns the lines for the API, or null after it has shown the
+  // errors.
   const validate = (): { description: string; quantity: number; unit_amount_cents: number }[] | null => {
     const lineErrors: Record<number, { description?: string; quantity?: string; unitAmount?: string }> = {}
     const cleaned: { description: string; quantity: number; unit_amount_cents: number }[] = []
@@ -1635,7 +1603,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
       const errs: { description?: string; quantity?: string; unitAmount?: string } = {}
       const desc = l.description.trim()
       if (!desc) errs.description = 'Description is required'
-      // Digits only: Number("1e3") is a whole number too.
+      // Only digits. Number("1e3") would be a whole number too.
       const qty = wholeUnits(l.quantity)
       if (qty === null) {
         errs.quantity = 'Whole number greater than 0'
@@ -1644,7 +1612,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
       if (unit === null) {
         errs.unitAmount = 'Enter a price like 25 or 25.50'
       } else if (unit === 0) {
-        // The server refuses a unit price of 0; say so before the round trip.
+        // The server refuses a price of 0 as well.
         errs.unitAmount = 'Must be greater than 0'
       }
       if (Object.keys(errs).length > 0 || qty === null || unit === null) {
@@ -1665,23 +1633,10 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
     return cleaned
   }
 
-  // submit creates the draft invoice with all its line items in a single
-  // atomic request, then (when action=send) finalizes + emails it. The
-  // create step can no longer half-succeed — header and lines commit
-  // together or not at all. Finalize/send remain separate transitions
-  // (Stripe-parity); if one of those fails after the draft exists, the
-  // partial-success branch below tells the operator what survived.
-  // Single-flight: the server allows any number of one-off invoices for the
-  // same customer and period, so it never refuses a repeat by itself. The
-  // dialog's Idempotency-Key makes a repeated create return the first
-  // invoice, but a same-tick double-click would still run each step after it
-  // twice, such as the finalize and the email. The ref collapses that
-  // double-fire, which the lagging `isBusy` cannot.
-  // Service period (optional): both-or-neither, start on/before end. The
-  // operator enters INCLUSIVE dates; store half-open [start, endExclusive)
-  // (ADR-058) so the invoice reads "Jun 1 – Jun 30" — endExclusive = end+1d,
-  // grounded at start-of-day in tenant TZ (same boundary math as the engine).
-  // null means an error is shown.
+  // validatePeriod returns the period for the API: nothing if both dates are
+  // empty, and null after it has shown an error. The operator enters the first
+  // and the last day. The API gets the start of the first day and the start of
+  // the day after the last one, in the account's zone (ADR-058).
   const validatePeriod = (): { billing_period_start?: string; billing_period_end?: string } | null => {
     if (!periodStart && !periodEnd) return {}
     if (!periodStart || !periodEnd) {
@@ -1701,12 +1656,22 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
     }
   }
 
-  // askToSend checks the form, then asks before finalizing (confirmSend).
+  // askToSend checks the form and then asks before the invoice is finalized.
   const askToSend = () => {
     if (paymentTermDays === undefined || !validate() || validatePeriod() === null) return
     setConfirmSend(true)
   }
 
+  // submit creates the draft with all its lines in one request, so there is
+  // never an invoice without its lines. For Save & send it then finalizes and
+  // emails it. If finalizing fails, the draft stays. If the email fails, the
+  // invoice is finalized already. The message below says which.
+  //
+  // It must not run twice at the same time (useSingleFlight). The server allows
+  // several invoices for one customer and period. The Idempotency-Key returns
+  // the first invoice for a second create, but a double click could still
+  // finalize and email it twice. isBusy changes only with the next render,
+  // which is too late.
   const submit = useSingleFlight(async (action: 'draft' | 'send') => {
     if (paymentTermDays === undefined) return
     const cleaned = validate()
@@ -1726,18 +1691,17 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
         line_items: cleaned,
       }, idemKey)
 
-      // One outcome, one toast (shown by onCreated). The email step is
-      // best-effort: a failed send must not unwind a finalized invoice, and
-      // it must not be reported as a saved draft either.
+      // Show one message for the whole action (onCreated). If only the email
+      // fails, the invoice stays finalized, so do not call it a draft.
       let result: NewInvoiceResult = { kind: 'draft' }
       if (action === 'send') {
         invoice = await api.finalizeInvoice(invoice.id)
         const recipient = customer.email
-        // Without Stripe the finalize already emailed the customer the
-        // invoice; sending again would email it twice.
+        // Without Stripe, finalizing has already sent the invoice to the
+        // customer. Do not send it a second time.
         const step = emailStepAfterFinalize(invoice, recipient)
         if (step === 'send' && recipient && whoami?.smtp_configured === false) {
-          // The confirmation said no email goes; the send would answer 409.
+          // The question said that no email is sent. Sending would give a 409.
           result = { kind: 'email_not_configured' }
         } else if (step === 'already_emailed') {
           result = { kind: 'sent' }
@@ -1755,14 +1719,12 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
       onCreated({ invoice, result })
     } catch (err) {
-      // A failed try may still have made the invoice, as when its answer was
-      // lost on the way back. Read the customer's invoices again, so the list
-      // behind the dialog shows one that landed.
+      // A try that failed may still have made the invoice, for example when the
+      // answer was lost. Load the invoices again, so that the list shows it.
       onFailed()
       const message = err instanceof Error ? err.message : 'Failed to create invoice'
-      // Partial-success messaging: if we got an invoice ID but failed mid-flight
-      // (line item add, finalize, etc.) tell the operator what survived so they
-      // can pick it up from the invoice detail page.
+      // If there is an invoice, the create worked and a later step failed. Say
+      // that the draft exists, so that the operator can go on from its page.
       if (invoice) {
         setErrors({
           form: `Draft ${invoice.invoice_number} created, but a later step failed: ${message}. Open the invoice detail page to continue.`,
@@ -1791,8 +1753,7 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
         </DialogHeader>
 
         <div className="space-y-6">
-          {/* Customer summary — confirm the operator is invoicing the right
-              account before they commit lines. */}
+          {/* The customer, so that the operator sees whom the invoice is for. */}
           <div className="rounded-md border border-border bg-muted/40 px-4 py-3 flex items-center justify-between">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{customer.display_name}</p>
@@ -1869,9 +1830,9 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
             </div>
 
             <div className="rounded-md border border-border overflow-hidden">
-              {/* Columns from sm up; on a phone each line stacks (description
-                  full width, quantity and unit side by side) with
-                  its own field labels, so the dialog never scrolls sideways. */}
+              {/* On a wide screen the lines have columns. On a phone each line
+                  is a small block with its own labels, so that the dialog never
+                  scrolls sideways. */}
               <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_160px_44px] gap-0 bg-muted/40 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                 <div className="px-3 py-2">Description</div>
                 <div className="px-3 py-2">Qty</div>
@@ -1916,9 +1877,9 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
                       </div>
                       <div className="px-3 py-2 space-y-1">
                         <span className="text-xs text-muted-foreground sm:hidden">Unit price ({currencySymbol.trim() || currency})</span>
-                        {/* A text box, not type="number": a number box reads
-                            "9,50" as 950 in some browsers and changes on the
-                            mouse wheel. The amount is in currency units. */}
+                        {/* Use a text box. Some browsers read "9,50" in a
+                            number box as 950, and the mouse wheel changes the
+                            number. The amount is in units of the currency. */}
                         <Input
                           type="text"
                           inputMode="decimal"
@@ -1956,10 +1917,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
             </p>
           </div>
 
-          {/* Service period (optional) — the dates this invoice covers. Shows
-              as the invoice "Period" and feeds revenue recognition (Stripe
-              invoiceitem.period parity). Inclusive dates; stored half-open so
-              it reads "Jun 1 – Jun 30". Blank = a one-off charge with no period. */}
+          {/* Service period (optional). Both days count, and the invoice shows
+              them as its period. Leave both empty for a charge without one. */}
           <div className="space-y-2">
             <Label>Service period (optional)</Label>
             <div className="flex flex-wrap items-center gap-2">
@@ -2000,11 +1959,9 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
           <Separator />
 
-          {/* Subtotal — read-only client-computed sum of lines. Tax is server-
-              computed at finalize and reflected on the invoice detail page;
-              we don't preview tax here because the tax provider is
-              tenant-configurable and a wrong preview is worse than no
-              preview. */}
+          {/* The sum of the lines, without tax. Tax is worked out when the
+              invoice is finalized, and depends on the account's settings. Do
+              not show an estimate here, because it could be wrong. */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-sm text-muted-foreground">Subtotal</span>
@@ -2021,7 +1978,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
           </div>
 
           {errors.form && (errors.noAnswer ? (
-            // Uncertain, not failed, so not drawn as an error (lib/errorCopy).
+            // The invoice may have been made, so do not show this as an error
+            // (lib/errorCopy).
             <Callout tone="amber" title={NO_ANSWER_TITLE} role="status">{errors.form}</Callout>
           ) : (
             <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -2075,22 +2033,18 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
   )
 }
 
-// PublicCostDashboardCard surfaces the rotate-and-share flow for the
-// public cost-dashboard token (ADR-031). Rotation mints a fresh
-// `hc_pcd_…` token that the operator can paste into an iframe src /
-// fetch call from the customer's app — no API key needed. Rotating
-// invalidates the previous token immediately (read-only surface; the
-// rotate intent is "stop the previous URL right now").
-// readOnly follows the page's archived gate. Rotating mints a NEW token and
-// invalidates the previous one, so it is a write in both directions — leaving
-// it live under the "All data is read-only" banner let an operator revoke a
-// customer's working dashboard URL on a record the page called frozen.
+// PublicCostDashboardCard makes the link to the customer's cost page (ADR-031).
+// The customer can open it, or put it into their own app, without an API key.
+// Making a new link stops the old one at once.
+//
+// readOnly is set for an archived customer. A new link would stop the one that
+// the customer uses, so it is a change like any other.
 function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId: string; readOnly?: boolean }) {
   const [latest, setLatest] = useState<{ token: string; public_url: string; page_url: string } | null>(null)
   const [rotating, setRotating] = useState(false)
-  // Asks first: the page can't tell whether a URL already exists (only its
-  // hash is stored), and a new one stops any earlier URL at once, including
-  // one the customer has embedded in their app.
+  // Ask first. The page cannot tell whether there is a link already, because
+  // only its hash is stored. A new one stops it at once, also where the
+  // customer has put it into their app.
   const [confirmRotate, setConfirmRotate] = useState(false)
 
   const onRotate = async () => {
@@ -2133,8 +2087,8 @@ function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId:
             <p className="text-[11px] text-muted-foreground">
               Their credit left, and Buy credit when <strong>Smallest purchase from the credit page</strong> is set under Settings → Invoicing and Stripe is connected.
             </p>
-            {/* Like the URL below: a path when the server has no address
-                for the customer's pages. */}
+            {/* Without an address for the customer's pages, the server sends
+                only a path, as with the link below. */}
             {!/^https?:\/\//i.test(latest.page_url) && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400">
                 This is a path, not a full URL — your customer can't open it as-is. Set{' '}
@@ -2147,15 +2101,11 @@ function PublicCostDashboardCard({ customerId, readOnly = false }: { customerId:
               <Button size="sm" variant="outline" onClick={() => copy(latest.public_url)} aria-label="Copy the JSON URL">Copy</Button>
             </div>
             <code className="block text-[11px] font-mono break-all text-foreground">{latest.public_url}</code>
-            {/* The server composes an absolute URL only when HARDCOUNT_API_BASE_URL
-                is set; unset, public_url is a bare path and the thing the
-                operator copies cannot be opened by their customer. The server
-                warns about this at boot, but boot logs are not where the person
-                clicking Copy is looking — so say it here, next to the value
-                that's wrong. Deliberately NOT auto-prefixed with the dashboard's
-                own origin: the API origin is a different host in any real
-                deployment, so guessing would hand over a confidently broken URL
-                instead of an obviously incomplete one. */}
+            {/* Without HARDCOUNT_API_BASE_URL the server sends only a path,
+                which the customer cannot open. Say so here, where the operator
+                copies it. Do not put this page's own address in front. The API
+                usually has another one, and the link would look right but not
+                work. */}
             {!/^https?:\/\//i.test(latest.public_url) && (
               <p className="text-[11px] text-amber-700 dark:text-amber-400">
                 This is a path, not a full URL — your customer can't open it as-is. Set{' '}

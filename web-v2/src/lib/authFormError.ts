@@ -1,14 +1,9 @@
-// The one line shown under a sign-in, forgot-password or reset-password
-// form when the request fails. These pages used to show
-// "Cannot connect to Hardcount API" for some failures and the browser's own
-// "Failed to fetch" for others, and a password rule as a bare fragment
-// ("must be at most 72 bytes …").
+// The line under a form for signing in or setting a password when it fails. It
+// has the words of the other pages (lib/errorCopy). A rule for passwords comes
+// without its subject ("must be at most 72 bytes …"), so "Password" is put in
+// front.
 //
-// Network, timeout, rate-limit and server faults read the same as everywhere
-// else in the dashboard (lib/errorCopy). A password rule from the server is a
-// fragment written to follow the field name, so it gets "Password" in front.
-//
-// Dependency-free (duck-typed) so the unit tests can load it.
+// It imports nothing else, so that it can be tested alone.
 import { classifyError, errorSentence } from './errorCopy'
 
 export function authFormError(err: unknown): string {
@@ -22,11 +17,9 @@ export function authFormError(err: unknown): string {
   return errorSentence(err)
 }
 
-// What the sign-in page says on a 429. The sign-in throttle refuses an
-// attempt with code login_throttled and a message that names the wait in
-// whole minutes ("Too many sign-in attempts. Try again in 3 minutes."), so
-// that sentence is shown as it is. Any other 429 comes from the per-address
-// rate limit, which resets within a minute.
+// The text for a 429 on the sign-in page. After too many wrong passwords
+// (login_throttled), the server's sentence says how long to wait. Any other 429
+// is for too many requests from one address, and ends within a minute.
 export function signInRateLimitMessage(err: { code?: string; message: string }): string {
   if (err.code === 'login_throttled' && err.message.trim()) return err.message.trim()
   return 'Too many attempts. Please wait a moment and try again.'
