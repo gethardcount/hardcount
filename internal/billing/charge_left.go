@@ -88,6 +88,6 @@ func (e *Engine) notCollectedFor(ctx context.Context, inv domain.Invoice, why st
 }
 
 // refusedClaim reports whether another run was collecting the invoice. That is
-// normal when a finalize and the sweep meet on one invoice, so it is logged at
-// Debug only.
+// normal when CollectInvoice and CollectQueuedInvoices meet on one invoice, so
+// it is logged at Debug only.
 func refusedClaim(err error) bool { return errors.Is(err, errChargeClaimRefused) }

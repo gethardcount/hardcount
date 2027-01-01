@@ -22,7 +22,7 @@ type PostgresStore struct {
 	db     *postgres.DB
 	outbox OutboxEnqueuer
 	// beforeRestore is a test hook. ReturnCreditTx calls it, when set, after
-	// it reads the blocks and before it changes the first one.
+	// it reads the credit blocks and before it changes the first one.
 	beforeRestore func(ctx context.Context, tx *sql.Tx)
 }
 

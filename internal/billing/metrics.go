@@ -86,7 +86,8 @@ func init() {
 	}
 }
 
-// recordBillingCycle counts one billing run in one mode, and its invoices.
+// recordBillingCycle counts one pass of the billing run, and its invoices. A
+// run makes two passes, live and test.
 func recordBillingCycle(generated int) {
 	billingCyclesTotal.Inc()
 	invoicesGenerated.Add(float64(generated))
@@ -102,7 +103,7 @@ func recordBillingCycleError() {
 	billingCycleErrors.Inc()
 }
 
-// recordAutoChargeRetry counts one invoice of the auto-charge sweep:
+// recordAutoChargeRetry counts one invoice CollectQueuedInvoices tried:
 // "succeeded" when it is paid, "failed" when an error stopped it. Nothing is
 // counted for one still owed, or whose charge has no result yet.
 func recordAutoChargeRetry(result string) {

@@ -87,7 +87,7 @@ func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (Pre
 		PlanName:           plan.Name,
 		BillingPeriodStart: periodStart,
 		BillingPeriodEnd:   periodEnd,
-		// Never null in the JSON.
+		// An empty list, never null in the JSON. The same goes for Warnings.
 		Lines:       append([]PreviewLine{}, lines...),
 		Totals:      totals,
 		Warnings:    append([]string{}, warnings...),

@@ -80,8 +80,8 @@ func (e *Engine) CommitTax(ctx context.Context, tenantID, invoiceID, calculation
 		return err
 	}
 	if committed.TransactionID != "" {
-		// Stripe has recorded the tax, so save the ID even when this row's
-		// time is used up.
+		// Stripe has recorded the tax, so save the ID even when ctx has run
+		// out of time.
 		saveCtx, cancel := run.Record(ctx)
 		defer cancel()
 		if err := e.invoices.SetTaxTransaction(saveCtx, tenantID, invoiceID, committed.TransactionID, committed.Lines); err != nil {
@@ -282,9 +282,10 @@ func (e *Engine) applyTax(ctx context.Context, ts domain.TenantSettings, inclusi
 	}
 
 	// Warn when a reverse_charge customer is in the seller's own country
-	// (domesticReverseCharge): the invoice has no tax and probably should. It
-	// is not refused, because the operator set that status, and with the
-	// manual and none providers it is the only way to use reverse charge.
+	// (domesticReverseCharge): the invoice has no tax, and probably should
+	// have some. It is not refused, because the operator set that status, and
+	// with the manual and none providers it is the only way to use reverse
+	// charge.
 	if domesticReverseCharge(profile.TaxStatus, profile.Country, ts.CompanyCountry) {
 		slog.WarnContext(ctx, "tax: domestic reverse charge — buyer is in the seller's registration country, so reverse charge does not apply; invoice zero-rated on the operator's explicit override. Verify this customer's tax status (reverse charge is cross-border B2B only).",
 			"tenant_id", tenantID, "customer_id", customerID,

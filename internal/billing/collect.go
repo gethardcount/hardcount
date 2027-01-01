@@ -16,15 +16,17 @@ import (
 const collectBudget = 5 * time.Minute
 
 // CollectInvoice collects an invoice right after it was finalized, so it does
-// not wait for the next auto-charge sweep. It does what the sweep does for one
-// invoice (collectOne). Errors are only logged: finalizing put the invoice in
-// the sweep's queue, so a later run finishes what fails here.
+// not wait for the next auto-charge sweep (CollectQueuedInvoices). It does
+// what the sweep does for one invoice (collectOne). Errors are only logged:
+// finalizing put the invoice in the sweep's queue, so a later run finishes
+// what fails here.
 //
-// asOf is when credit is applied, and when the invoice counts as paid if
-// nothing is left due. A period close passes its period's end. nil means the
-// time on ctx. Credit bought after asOf is used too; asOf only decides which
-// grants had expired, and for the invoice of a period or a cancel that is its
-// issued_at instead (domain.DrawsCreditAsOfIssue).
+// asOf is when the invoice counts as paid if credit covers it. A period close
+// passes its period's end. nil means the time on ctx.
+//
+// asOf also decides which grants had expired, except on the invoice of a
+// period or a cancel, where its issued_at does (domain.DrawsCreditAsOfIssue).
+// Credit bought after asOf is used too.
 //
 // It does nothing for an invoice that is not finalized.
 //

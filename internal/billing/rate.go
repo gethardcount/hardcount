@@ -269,22 +269,13 @@ func (r rater) readParts(ctx context.Context, w meterWindow, pp domain.PricesFro
 // rateParts prices the usage of a window's parts:
 //
 //  1. It notes how much each price took in each part. In a part where the
-//
-// price
-//
-//	   did not apply, that is none.
-//	2. It prices each price by itself. Corrections in one part first lower the
-//	   usage of its other parts (takeNegatives), so the price bills its net,
-//
-// and
-//
-//	0 if that is negative. Parts in a row with the same version
-//
-// (versionRun)
-//
-//	   are added up and rounded once, so a price that did not change stays one
-//	   line.
-//	3. It adds up what no price took, over all parts.
+//     price did not apply, that is none.
+//  2. It prices each price by itself. Corrections in one part first lower the
+//     usage of its other parts (takeNegatives), so the price bills its net,
+//     and 0 if that is negative. Parts in a row with the same version
+//     (versionRun) are added up and rounded once, so a price that did not
+//     change stays one line.
+//  3. It adds up what no price took, over all parts.
 //
 // The buckets come in the order their prices were first read, each price's
 // versions by time, with the usage no price took last.

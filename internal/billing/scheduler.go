@@ -31,8 +31,8 @@ type TaxTransactionRetrier interface {
 	// later void needs.
 	//
 	// It cannot record the tax twice. Stripe answers a repeat with the first
-	// transaction, and the provider takes over one that exists already. It
-	// stops when the calculation has expired.
+	// transaction, or refuses it, and then the provider looks that transaction
+	// up and uses it. It stops when the calculation has expired.
 	RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error)
 	// RetryPendingTaxReversal reverses the tax of voided invoices whose
 	// reversal failed. Until then Stripe reports tax as collected on an
@@ -224,8 +224,9 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 	// paid first.
 	runReconcilers(ctx, mode, s.reconcilers(), s.batch, panics)
 
-	// Collect the queued invoices, all of them, so those that stay queued do
-	// not hold up the rest. The engine logs the summary.
+	// Collect the queued invoices. s.batch is only the page size: all of them
+	// are tried, so those that stay queued do not hold up the rest. The engine
+	// logs the summary.
 	func() {
 		defer panics.Guard("step", "auto_charge_retry", "mode", mode)
 		collected, collectErrs := s.engine.CollectQueuedInvoices(ctx, s.batch)
@@ -241,8 +242,9 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 	// Bill every subscription that is due. This can take longer than the job's
 	// interval, as on the 1st of a month.
 	//
-	// If one panics, its failure is saved, the rest are billed, and RunCycle
-	// then panics. The metrics below are not recorded in that case.
+	// If billing one subscription panics, its failure is saved, the rest are
+	// billed, and RunCycle then panics. The metrics below are not recorded in
+	// that case.
 	func() {
 		defer panics.Guard("step", "billing_cycle", "mode", mode)
 		generated, errs := s.engine.RunCycle(ctx, s.batch)

@@ -13,8 +13,8 @@ import (
 
 // CreditBalanceReader reads, for each currency, the credit a customer can use
 // now, and what their invoices still have to draw from it. Credit of an
-// expired grant is left out even before the expiry sweep writes it off,
-// because no invoice can use it. *credit.Service implements it.
+// expired grant is left out even before the billing job writes it off, because
+// no invoice can use it. *credit.Service implements it.
 type CreditBalanceReader interface {
 	SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error)
 }
@@ -58,8 +58,8 @@ func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID str
 }
 
 // InvoicedCredit is LiveCreditBalance in the one currency the customer is
-// invoiced in. The gate and the credit_warning job use it. It returns false
-// when there is no active subscription, and so no invoice to come.
+// invoiced in. Package gate and the credit_warning job use it. It returns
+// false when there is no active subscription, and so no invoice to come.
 //
 // A period that closes during the reads can make it too high. Its callers read
 // what the customer's figure depends on before and after, and ask again if
@@ -79,7 +79,8 @@ func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string
 
 // liveCredit is LiveCreditBalance, and the currency the customer is invoiced
 // in, "" without an active subscription. Keep reading the credit before the
-// usage: the gate's check for a period that closed in between depends on it.
+// usage: package gate's check for a period that closed in between depends on
+// it.
 func (e *Engine) liveCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, string, error) {
 	credits, err := e.creditBalances.SpendableCredit(ctx, tenantID, customerID)
 	if err != nil {

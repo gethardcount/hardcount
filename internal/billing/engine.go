@@ -71,8 +71,8 @@ type Engine struct {
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 	// LogInTx writes the row on tx, so it is saved with the change it records
-	// or not at all (ADR-090). It takes the tenant and who acted from tx and
-	// ctx.
+	// or not at all (ADR-090). The tenant is the one tx was opened for, and
+	// who acted comes from ctx.
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -267,7 +267,8 @@ func NewEngine(subs SubscriptionReader, usage UsageAggregator, pricing PricingRe
 const rowBudget = 5 * time.Minute
 
 // chargeLimit is the time one card charge may take, and settleRoom the time to
-// save its result. With less than both left, no charge is sent.
+// save its result. No charge is sent unless the run has time for both, one
+// after the other.
 const (
 	chargeLimit = 30 * time.Second
 	settleRoom  = 30 * time.Second
@@ -309,8 +310,8 @@ type usageInterval struct {
 // and tries once more.
 var errPeriodMoved = errors.New("billing: period moved under this close — nothing written")
 
-// commitPeriodClose closes one period in one transaction (ADR-115). No other
-// code does. In this order, it:
+// commitPeriodClose closes one period in one transaction (ADR-115). It is the
+// only function that closes a period. In this order, it:
 //
 //  1. moves the subscription to its next period, if it still matches expected
 //     (ClosePeriodTx). Of two closes at once, the second fails here, before
@@ -561,10 +562,10 @@ func subBillErrors(failures []SubBillError) []error {
 	return out
 }
 
-// SubBillError is a subscription that could not be billed, and why. The cause
-// goes to the server's log only. The API answers with the subscription's ID
-// and a fixed text (RunErrSubscription), because the cause may hold database
-// or Stripe internals.
+// SubBillError is a subscription that could not be billed, and why. Error
+// includes the cause, which may hold database or Stripe internals, so only log
+// it. The API answers with the subscription's ID and a fixed text
+// (RunErrSubscription).
 type SubBillError struct {
 	SubscriptionID string
 	Err            error
@@ -1015,7 +1016,7 @@ type finalOnCancel struct {
 func (e *Engine) priceFinalOnCancel(ctx context.Context, sub domain.Subscription, unpriced unpricedUsage) (finalOnCancel, error) {
 	p := finalOnCancel{}
 
-	// Only old data has no period. hardcount doctor reports it.
+	// Only old data has no period. The command `hardcount doctor` reports it.
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return p, nil
 	}
@@ -1315,7 +1316,8 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 //     (domain.ErrLeftForNextRun);
 //   - otherwise it charges the card (chargeCard).
 //
-// A top-up never gets here: it is a draft until it is paid.
+// An invoice that buys credit, a top-up, never gets here: it is a draft until
+// it is paid.
 func (e *Engine) collectInMoney(ctx context.Context, inv domain.Invoice, hold domain.ChargeHold, release func()) (bool, error) {
 	stripeCustomerID, stripePaymentMethodID, err := e.paymentSetups.ResolveForCharge(ctx, inv.TenantID, inv.CustomerID)
 	if err != nil {
@@ -1366,7 +1368,7 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 	chargeCtx, cancel := context.WithTimeout(ctx, chargeLimit)
 	charged, err := e.charger.ChargeInvoice(chargeCtx, inv.TenantID, inv, hold, stripeCustomerID, stripePaymentMethodID)
 	cancel()
-	ctx = clock.AtArrival(ctx, e.clock) // Stripe's answer is in: see the doc comment
+	ctx = clock.AtArrival(ctx, e.clock) // date what follows by when Stripe answered
 	if err != nil {
 		// Stripe refused the charge for certain. ChargeInvoice has marked the
 		// invoice failed, which takes it out of the queue: only the operator's
@@ -1438,8 +1440,9 @@ func netPaymentTermDays(ts domain.TenantSettings) (int, error) {
 // set (ADR-077). Every date of a period is worked out in it, never in the
 // server's own zone (ADR-058).
 //
-// When the settings cannot be read, return that error, never UTC: in the wrong
-// zone, hours of usage would land on another month's invoice.
+// A zone that cannot be loaded is an error, never UTC: in the wrong zone,
+// hours of usage would land on another month's invoice. For the same reason, a
+// caller that cannot read the settings must fail.
 func billingLocation(ts domain.TenantSettings) (*time.Location, error) {
 	loc, err := ts.Location()
 	if err != nil {

@@ -42,8 +42,7 @@ func (e *Engine) SetCoverageReader(r CoverageReader) {
 // was read just before it. The next read sees the cancel.
 //
 // A coverage that ends inside the period means a cancel was saved after sub
-// was read, which the caller notices when it writes. One outside the time
-// asked for bills nothing, which is right.
+// was read, which the caller notices when it writes.
 func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
 	cov, ok, err := e.coverageReader.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {
