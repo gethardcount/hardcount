@@ -5,14 +5,12 @@ import (
 	"fmt"
 )
 
-// DocumentBillTo is what an issued document prints about its buyer, copied
-// when the document is issued (ADR-109). An invoice or credit note issued
-// after migration 0177 renders its bill-to block from this copy, so a later
-// edit to the customer or billing profile does not change it.
+// DocumentBillTo is the buyer as an issued document prints them, copied when
+// it is issued (ADR-109). A later change to the customer does not change the
+// document. Documents from before migration 0177 have no copy.
 //
-// It holds the raw inputs (display name and legal name) rather than one
-// resolved name, so a renderer can change how it prints them without losing
-// what was true at issue.
+// It has both names, and not only the one that is printed, so the way they are
+// printed can change later.
 type DocumentBillTo struct {
 	DisplayName  string `json:"display_name"`
 	LegalName    string `json:"legal_name,omitempty"`
@@ -52,10 +50,9 @@ type DocumentSupplier struct {
 	TaxID        string `json:"tax_id,omitempty"`
 }
 
-// NewDocumentBillTo builds the bill-to block from live rows. bp is nil when
-// the customer has no billing profile. The live render path and the issue
-// stamp both use it, so a draft and the document it becomes print the same
-// fields from the same rows.
+// NewDocumentBillTo returns the buyer's details as they are now. bp is nil
+// when the customer has no billing profile. A draft and the issued document
+// both use it, so they print the same.
 func NewDocumentBillTo(c Customer, bp *CustomerBillingProfile) DocumentBillTo {
 	b := DocumentBillTo{DisplayName: c.DisplayName, Email: c.Email}
 	if bp != nil {
@@ -88,14 +85,13 @@ func NewDocumentSupplier(ts TenantSettings) DocumentSupplier {
 	}
 }
 
-// DocumentPartiesSQL reads, inside the issuing transaction, every live field
-// the two blocks copy. $1 is the customer id. It runs on the caller's
-// RLS-scoped transaction, so it sees the same tenant and mode as the document
-// row being issued. A missing billing profile or settings row reads as empty
-// strings. A missing customer returns no row, and the stamp fails instead of
-// writing an empty copy. Scan with DocumentPartiesScanDest. The bill-to PII
-// columns come back as stored (encrypted when a key is set), so call
-// DocumentBillTo.Open before using them.
+// DocumentPartiesSQL reads the buyer's and the seller's details for the copy,
+// in the transaction that issues the document. $1 is the customer's ID. Scan
+// it with DocumentPartiesScanDest.
+//
+// Without a billing profile or settings the fields are empty. Without a
+// customer there is no row, and issuing fails. The buyer's personal fields
+// come back encrypted: call DocumentBillTo.Open on them.
 const DocumentPartiesSQL = `
 	SELECT c.display_name, COALESCE(c.email,''),
 		COALESCE(bp.legal_name,''),
@@ -127,13 +123,11 @@ func DocumentPartiesScanDest(b *DocumentBillTo, s *DocumentSupplier) []any {
 	}
 }
 
-// SnapshotScanner scans a nullable JSONB snapshot column into *T. SQL NULL
-// leaves the destination nil, which is what tells a renderer to fall back to
-// live data. The column must be selected bare. A COALESCE would turn NULL
-// into a value, and the fallback could never fire (a trap ADR-109 names).
+// SnapshotScanner scans a JSONB column that may be NULL into *T. NULL leaves
+// it nil, and the document then prints today's details. So never select the
+// column through COALESCE.
 //
-// Open, when set, runs on the decoded value before it is stored, so a store
-// can decrypt the bill-to PII fields on the way out (DocumentBillTo.Open).
+// Open, when set, runs on the value first, so that a store can decrypt it.
 type SnapshotScanner[T any] struct {
 	Dst  **T
 	Open func(T) (T, error)
@@ -169,7 +163,7 @@ func (s SnapshotScanner[T]) Scan(src any) error {
 }
 
 // FieldCipher encrypts and decrypts one stored string. *crypto.Encryptor
-// satisfies it. With no key, it passes plaintext through.
+// implements it. Without a key it changes nothing.
 type FieldCipher interface {
 	Encrypt(plaintext string) (string, error)
 	Decrypt(stored string) (string, error)

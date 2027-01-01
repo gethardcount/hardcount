@@ -1,36 +1,34 @@
 package domain
 
-// A charge of an open invoice is in flight while its payment's result is not
-// known yet (unknown), while a charge attempt holds it (a live
-// charge hold), or while the customer may be paying it on the
-// hosted page. Every charge claim refuses such an invoice. One definition, so
-// the claims cannot drift apart: each condition below holds when its reason
-// does NOT apply. alias names the
-// invoices row in the query, "invoices" when the table has no alias; it is
-// never empty, since the hosted-page condition's subquery has an id of its
-// own that a bare id would mean.
+// Three things stop a new charge of an open invoice: a payment whose result is
+// not known, another charge's live hold, and a customer who may be paying on
+// the payment page. Each condition below is true when its own one does not
+// apply. Every charge uses these, so all follow the same rule.
+//
+// alias names the invoices row in the query, or is "invoices" when the table
+// has no alias. Never pass an empty one: a bare id would mean the id of the
+// payment-page condition's own subquery.
 
-// PaymentNotInFlightSQL holds unless the payment's result is not known yet.
+// PaymentNotInFlightSQL is false while the payment's result is not known.
 func PaymentNotInFlightSQL(alias string) string {
 	return column(alias, "payment_status") + " <> 'unknown'"
 }
 
-// ChargeHoldFreeSQL holds when the invoice has no live charge hold: none is
-// set, or it has ended on the database clock. Why an ended hold is free: see
-// charge_hold.go.
+// ChargeHoldFreeSQL is true when no charge holds the invoice: no hold is set,
+// or it has ended by the database clock. charge_hold.go says why an ended hold
+// is free.
 func ChargeHoldFreeSQL(alias string) string {
 	c := column(alias, "auto_charge_claimed_until")
 	return "(" + c + " IS NULL OR " + c + " <= now())"
 }
 
-// ChargeHoldLiveSQL holds when a charge hold is set and has not ended on the
-// database clock: the exact complement of ChargeHoldFreeSQL, never NULL.
+// ChargeHoldLiveSQL is the opposite of ChargeHoldFreeSQL. It is never NULL.
 func ChargeHoldLiveSQL(alias string) string {
 	return "NOT " + ChargeHoldFreeSQL(alias)
 }
 
-// NoLiveHostedPageSQL holds unless the customer may be paying on the hosted
-// page (HostedCheckoutLiveSQL): one payer at a time.
+// NoLiveHostedPageSQL is false while the customer may be paying on the payment
+// page (HostedCheckoutLiveSQL).
 func NoLiveHostedPageSQL(alias string) string {
 	return "NOT " + HostedCheckoutLiveSQL(column(alias, "id"))
 }

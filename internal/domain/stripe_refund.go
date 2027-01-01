@@ -2,12 +2,10 @@ package domain
 
 import "time"
 
-// StripeRefundStatus is Stripe's Refund.status, stored as Stripe sends it
+// StripeRefundStatus is Stripe's status of a refund, as Stripe sends it
 // (https://docs.stripe.com/api/refunds/object#refund_object-status). The
-// invoice_stripe_refunds CHECK (invoice_stripe_refunds_status_check) lists
-// the same five values.
-// The webhook handler refuses, loudly, a status that Stripe adds later, until
-// both lists are extended together.
+// column's CHECK lists the same five. The webhook refuses one that Stripe adds
+// later, until it is added to both.
 type StripeRefundStatus string
 
 const (
@@ -136,25 +134,20 @@ const (
 	StripeRefundReviewCreditNoteNotWritten StripeRefundReviewReason = "credit_note_not_written"
 )
 
-// stripeRefundLateAfter is how long after Stripe made a refund Hardcount may
-// first see it and still record it as a credit note (ADR-134). A refund seen
-// later is flagged instead. After an upgrade, Stripe can send refund.updated
-// for a refund made before the upgrade. The operator may already have
-// recorded that refund by hand, and a second credit note would count it
-// twice. The same can happen at any time: the refund's earlier events may never
-// have reached Hardcount, and the operator may have recorded it by hand
-// meanwhile. Both instants are Stripe's: the event's creation time and the
-// refund's.
+// stripeRefundLateAfter is how old a refund made in Stripe may be when
+// Hardcount first sees it, to be recorded as a credit note (ADR-134). An older
+// one is flagged, because the operator may have recorded it by hand already,
+// and a second note would count it twice. That can happen after an upgrade, or
+// when its first events were lost. Both times are Stripe's.
 const stripeRefundLateAfter = 24 * time.Hour
 
-// InvoiceStripeRefund is a refund made in Stripe outside Hardcount on one of
-// the invoice's payments (ADR-134). There is one row per Stripe refund. Each
-// refund event carries the whole refund as it stood when the event was
-// created. The row keeps the newest one (SupersededBy), so events can arrive
-// in any order. The outcome is decided once: when Hardcount first sees the
-// refund, or for a refund first seen in flight, at the first event showing it
-// settled. After that only the operator changes it, by recording it as a
-// credit note or dismissing it.
+// InvoiceStripeRefund is a refund that someone made in Stripe of one of the
+// invoice's payments (ADR-134). There is one row for each. Each event has the
+// whole refund as it was then, and the row keeps the newest (SupersededBy), so
+// events can come in any order.
+//
+// What is done with it is decided once: when Hardcount first sees it, or when
+// it is final if it was not then. After that only the operator changes it.
 type InvoiceStripeRefund struct {
 	ID                    string `json:"id"`
 	InvoiceID             string `json:"invoice_id"`
@@ -231,11 +224,10 @@ func StripeRefundSeenLate(created, firstSeen time.Time) bool {
 	return !created.IsZero() && firstSeen.Sub(created) > stripeRefundLateAfter
 }
 
-// SupersededBy reports whether snapshot s is newer than what the row holds.
-// Stripe does not deliver events in order, so the event's creation time
-// decides. Within one second, the later stage of the refund's life wins. The
-// event the row already holds is never newer than itself, which makes a
-// redelivery a no-op.
+// SupersededBy reports whether s is newer than what the row has. Events come
+// in any order, so their creation time decides, and within one second the
+// later stage of the refund. An event the row has already is not newer, so the
+// same one sent twice changes nothing.
 func (r InvoiceStripeRefund) SupersededBy(s StripeRefundSnapshot) bool {
 	if s.StripeEventID != "" && s.StripeEventID == r.LastStripeEventID {
 		return false
@@ -268,8 +260,7 @@ type StripeRefundFacts struct {
 	Status   StripeRefundStatus
 	// Reason is Stripe's reason for the refund, "" when it was given none.
 	Reason string
-	// HardcountCreditNoteID is the refund's hardcount_cn_id metadata. It is
-	// set on every refund Hardcount made since 2026-08-04 (the ADR-063
-	// amendment).
+	// HardcountCreditNoteID is the refund's hardcount_cn_id, which a refund
+	// Hardcount made has. Refunds made before ADR-063 was amended lack it.
 	HardcountCreditNoteID string
 }

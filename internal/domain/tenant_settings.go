@@ -17,11 +17,10 @@ type TenantSettings struct {
 	// it renames no issued note: the number is stored when the note is made.
 	CreditNotePrefix string `json:"credit_note_prefix"`
 	NetPaymentTerms  int    `json:"net_payment_terms"`
-	// CreditBalanceLowThresholdCents turns on the credit.balance_low
-	// outbound event (ADR-078). A ledger write that takes a customer's
-	// balance from >= this value to < it emits the event. Nil turns
-	// low-balance alerts off. balance_depleted (>0→0) and balance_recovered
-	// (0→>0) fire whatever this is set to.
+	// CreditBalanceLowThresholdCents is the level under which
+	// credit.balance_low is sent (ADR-078). EventCreditBalanceLow says which
+	// figure is compared with it. Nil sends none. The depleted and recovered
+	// events do not depend on it.
 	CreditBalanceLowThresholdCents *int64 `json:"credit_balance_low_threshold_cents,omitempty"`
 	// TopupCreditValidDays is how many days credit bought with a top-up stays
 	// usable after its payment. A new top-up copies it onto its line
@@ -39,17 +38,12 @@ type TenantSettings struct {
 	// 'none' charges no tax, 'manual' applies the flat TaxRate above, and
 	// 'stripe_tax' asks Stripe Tax.
 	TaxProvider string `json:"tax_provider"`
-	// DefaultProductTaxCode is the Stripe product tax code of every line
-	// Stripe Tax calculates. It defaults to txcd_10103001 (SaaS, business use)
-	// on first save, and a tenant overrides it when its products differ.
-	// Only the stripe_tax provider reads it. The manual and none providers
-	// ignore it.
+	// DefaultProductTaxCode is the product tax code Stripe Tax uses for every
+	// line. The first save sets txcd_10103001, software for business use. The
+	// other tax providers ignore it.
 	DefaultProductTaxCode string `json:"default_product_tax_code,omitempty"`
 	CompanyName           string `json:"company_name,omitempty"`
-	// The registered business address, as flat fields. It is printed in the
-	// invoice "From" block. The fields mirror the customer side's
-	// billing_profile.Address shape, so the code stays consistent and the
-	// frontend can share components.
+	// The seller's address, as the invoice prints it.
 	CompanyAddressLine1 string `json:"company_address_line1,omitempty"`
 	CompanyAddressLine2 string `json:"company_address_line2,omitempty"`
 	CompanyCity         string `json:"company_city,omitempty"`

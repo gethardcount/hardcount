@@ -16,13 +16,12 @@ type BillingFailure struct {
 	FailedAt  time.Time `json:"failed_at"`
 }
 
-// DueInstant is the instant the billing run next owes work for sub: its
-// period end. It is the Go form of
-// SubscriptionDueInstantSQL. Nil means no work can come due.
+// DueInstant returns when the billing run next has work for sub: the end of
+// its period, or nil when it has none. SubscriptionDueInstantSQL is the same
+// in SQL.
 //
-// A billing-failure record is keyed to this value. Any statement that makes
-// the failing work stop being due moves the due instant in that same
-// statement, which voids the record with no clear.
+// A billing failure is saved with this time. Once the work is done the time
+// moves, and the failure no longer counts, without being cleared.
 func DueInstant(sub Subscription) *time.Time {
 	if sub.CurrentBillingPeriodEnd == nil {
 		return nil
@@ -48,14 +47,11 @@ func SubscriptionDueInstantSQL(alias string) string {
 	return alias + ".current_billing_period_end"
 }
 
-// SubscriptionBillingFailingSQL is the one predicate that says a
-// subscriptions row (aliased as alias) carries a live billing-failure record:
-// a subscription that can still bill, whose record was saved for the due
-// instant the row has now. The three billing_* columns are not cleared
-// when the due instant moves, so reading them without this predicate reads
-// stale data. Every reader goes through it: the list filters and the gauges.
-//
-// Every term is two-valued (never NULL), so the predicate is safe under NOT.
+// SubscriptionBillingFailingSQL is true when the subscription aliased alias is
+// failing to bill now: it is active, and its failure was saved for the time
+// that is due now. The billing_* columns are not cleared when that time moves,
+// so never read them without this. It is never NULL, so it can be used under
+// NOT.
 func SubscriptionBillingFailingSQL(alias string) string {
 	return strings.ReplaceAll(
 		`a.status = 'active' AND a.billing_failed_for IS NOT NULL AND a.billing_failed_for IS NOT DISTINCT FROM `,

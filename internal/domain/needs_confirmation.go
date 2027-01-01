@@ -1,22 +1,15 @@
 package domain
 
-// AuthenticationRequiredCode is Stripe's code for an off-session charge the
-// customer's bank wants the customer to confirm, usually with 3-D Secure
-// ("The card was declined because the transaction requires authentication",
-// https://docs.stripe.com/declines/codes). Stripe sends it as the decline
-// code, and as the error code itself
-// (https://docs.stripe.com/error-codes). The payment package reads both.
+// AuthenticationRequiredCode is Stripe's code when the bank wants the customer
+// to confirm a payment, usually by 3-D Secure
+// (https://docs.stripe.com/declines/codes). It comes as the decline code or as
+// the error's own code; package payment reads both.
 //
-// The card works: the customer confirms the payment on the hosted invoice
-// page, where Stripe runs 3-D Secure. What cannot work is another charge
-// without the customer. So Hardcount follows Stripe Billing, which lists the
-// code among those it does not retry: "the scheduled retries continue but
-// the payment only executes if you obtain a new payment method"
+// The card works, and the customer confirms on the payment page. Another
+// charge without them cannot work, so the same card is not charged again, as
+// Stripe Billing does
 // (https://docs.stripe.com/billing/revenue-recovery/smart-retries#non-retryable-decline-codes).
-// Stripe Billing then emails the customer a link to confirm the payment
-// (https://docs.stripe.com/billing/revenue-recovery/customer-emails#payment-confirmation-notifications).
-// Hardcount's payment-failed email carries the hosted invoice link with the
-// same request.
+// The payment-failed email has the link and asks them to confirm.
 const AuthenticationRequiredCode = "authentication_required"
 
 // IsAuthenticationRequired reports whether a Stripe decline code says the

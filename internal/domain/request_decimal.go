@@ -27,13 +27,10 @@ type DecimalLimits struct {
 var (
 	// QuantityLimits fit the NUMERIC(38,12) usage quantity columns.
 	QuantityLimits = DecimalLimits{IntDigits: 26, Scale: 12}
-	// rateLimits bound a price's rate in cents. A rate under 10^18 cents
-	// prices one unit inside int64 cents, the type every invoice amount
-	// is held in. The 12 places are Stripe's unit_amount_decimal precision.
-	// The limit does not bound what a rate bills. Rate × quantity, the
-	// invoice's sum and its total with tax are each refused with
-	// ErrAmountOverflow when they do not fit int64 (ComputeAmountCents,
-	// billing.Engine.applyTax).
+	// rateLimits are for a price's rate in cents. They keep the price of one
+	// unit within an int64, the type of every invoice amount. What a rate
+	// bills can still be too large, and is refused with ErrAmountOverflow
+	// (ComputeAmountCents, billing.Engine.applyTax).
 	rateLimits = DecimalLimits{IntDigits: 18, Scale: 12}
 	// ProviderCostLimits fit provider_cost_rates.unit_cost_cents,
 	// NUMERIC(22,12) (cents per token).
@@ -70,9 +67,8 @@ func CheckDecimal(field string, d decimal.Decimal, lim DecimalLimits) (decimal.D
 	return d, nil
 }
 
-// CheckRate checks a price's rate in cents, unit_amount_cents: inside
-// rateLimits and 0 or more. A negative rate is a discount written the
-// wrong way. Credits are the discount primitive (ADR-039).
+// CheckRate checks a price's rate in cents: within rateLimits, and not
+// negative. To give a discount, grant credit (ADR-039).
 func CheckRate(field string, d decimal.Decimal) (decimal.Decimal, error) {
 	d, err := CheckDecimal(field, d, rateLimits)
 	if err != nil {
@@ -84,10 +80,9 @@ func CheckRate(field string, d decimal.Decimal) (decimal.Decimal, error) {
 	return d, nil
 }
 
-// coefficientDigits counts the decimal digits of d's coefficient exactly.
-// shopspring's NumDigits takes a float log10 for a coefficient up to 2^53,
-// which counts 10^15, 10^15+1 and 10^15+2 as 15 digits. Its path for larger
-// coefficients checks its estimate against a power of ten, so it is exact.
+// coefficientDigits counts the digits of d's coefficient exactly. The decimal
+// library's NumDigits uses a float for smaller ones, and counts 15 digits for
+// 10^15, which has 16.
 func coefficientDigits(d decimal.Decimal) int64 {
 	c := d.Coefficient()
 	if !c.IsInt64() || c.Int64() > 1<<53 || c.Int64() < -(1<<53) {

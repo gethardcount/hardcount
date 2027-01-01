@@ -22,13 +22,10 @@ const (
 	RefundPending   RefundStatus = "pending"
 	RefundSucceeded RefundStatus = "succeeded"
 	RefundFailed    RefundStatus = "failed"
-	// RefundUnknown: Hardcount sent a refund request, or is about to (Retry
-	// refund's claim), and has no answer recorded: the call got no clear
-	// answer (a timeout, a network error, a Stripe 5xx, a key already in use
-	// or a rate limit), so the customer may or may not have been refunded.
-	// No Stripe status maps to it. Retry refund settles it: it looks for the
-	// refund at Stripe, then resends the request under the same idempotency
-	// key.
+	// RefundUnknown: nobody knows whether the customer was refunded. Hardcount
+	// sent the request, or is about to, and has no clear answer. No Stripe
+	// status means this. Retry refund settles it: it looks for the refund at
+	// Stripe, and then sends the request again with the same idempotency key.
 	RefundUnknown RefundStatus = "unknown"
 )
 
@@ -44,22 +41,19 @@ const (
 	MoveByAttach                    // the operator put a refund made in Stripe in place of the failed one
 )
 
-// RefundMove reports whether by may move refund_status from one value to
-// another. It is the one table of the status's moves. The event, mark and
-// attach writes take their WHERE from it (RefundMovesInto);
-// UpdateRefundStatusAudited checks it when the refund id stays the same;
-// the claim compares the exact status its press read. A move to the same
-// value is no move; callers test that first.
+// RefundMove reports whether by may change refund_status from one value to
+// another. Every write of the status follows this table. A change to the same
+// value is not one; callers test that first.
 //
-//	issue   from none, pending or unknown: anything; succeeded only to failed
-//	        (a bank can reject a refund that succeeded); failed nowhere
-//	retry   anything: a status Retry refund has just read from Stripe
-//	event   none to pending; none or pending to succeeded; none, pending or
-//	        succeeded to failed. Events come in any order, so failed is
-//	        final, and unknown waits for Retry refund
+//	issue   from none, pending or unknown: anything; succeeded only to
+//	        failed (a bank can reject a refund later); failed nowhere
+//	retry   anything: Retry refund has just read it from Stripe
+//	event   none to pending; none or pending to succeeded; none, pending
+//	        or succeeded to failed. Events come in any order, so failed
+//	        is final, and unknown waits for Retry refund
 //	claim   failed or pending to unknown
 //	mark    failed to none
-//	attach  failed to succeeded, naming the new refund
+//	attach  failed to succeeded, with the new refund's ID
 func RefundMove(from, to RefundStatus, by RefundMover) bool {
 	switch by {
 	case MoveByIssue:
@@ -85,8 +79,8 @@ func RefundMove(from, to RefundStatus, by RefundMover) bool {
 	return false
 }
 
-// RefundMovesInto lists, as text, the statuses by may move refund_status from
-// into to: a store write's condition, refund_status = ANY(...).
+// RefundMovesInto lists the statuses that by may change to to, for the WHERE
+// of a write: refund_status = ANY(...).
 func RefundMovesInto(to RefundStatus, by RefundMover) []string {
 	var from []string
 	for _, s := range []RefundStatus{RefundNone, RefundPending, RefundSucceeded, RefundFailed, RefundUnknown} {
@@ -112,15 +106,13 @@ type CreditNote struct {
 	RefundAmountCents    int64            `json:"refund_amount_cents"`
 	CreditAmountCents    int64            `json:"credit_amount_cents"`
 	OutOfBandAmountCents int64            `json:"out_of_band_amount_cents"`
-	// RevokedCreditCents is how much commit credit this credit note revoked
-	// (ADR-080). It is 0 on every credit note not on a top-up. It is a real
-	// column, not metadata, so auditors can reconcile grant.revoked_cents ==
-	// SUM(cn.revoked_credit_cents).
+	// RevokedCreditCents is how much of a top-up's credit this note took back
+	// (ADR-080), and 0 on any other note. It is a column of its own, so
+	// auditors can add it up against the grants.
 	RevokedCreditCents int64 `json:"revoked_credit_cents,omitempty"`
-	// ReturnedByBank marks the note that records a dispute the customer's
-	// bank won on a top-up's payment (invoice_disputes.credit_note_id): the
-	// bank returned its out-of-band money, and every place that shows the note
-	// says so.
+	// ReturnedByBank is true on the note that records a lost dispute on a
+	// top-up's payment (invoice_disputes.credit_note_id). The bank gave that
+	// money back, and every place that shows the note says so.
 	ReturnedByBank bool `json:"returned_by_bank"`
 	// ReturnedAnotherWayAt is when the operator marked the note's failed card
 	// refund as returned another way, which moved it to out_of_band. Nil on
@@ -141,59 +133,48 @@ type CreditNote struct {
 	// RefundUnknown, and Retry refund resends that request with it. It is
 	// internal and never sent to API callers.
 	RefundUnknownKey string `json:"-"`
-	// RefundAttemptSeq seeds Retry refund's idempotency key
-	// (hardcount_cn_<id>_r<seq>). The write that records Stripe's answer to
-	// a refund request moves it, and so does marking the refund returned
-	// another way. Retry refund's writes and the issue-time
-	// request's write are skipped when it moved since their read. It is
-	// internal and never sent to API callers.
+	// RefundAttemptSeq is part of Retry refund's idempotency key
+	// (hardcount_cn_<id>_r<seq>). It moves when Stripe's answer to a request
+	// is saved, and when the refund is marked as returned another way. A write
+	// that read an older value is skipped. It is never sent to API callers.
 	RefundAttemptSeq int64 `json:"-"`
-	// BillToSnapshot and SupplierSnapshot are the buyer and seller details
-	// this credit note was issued with (ADR-109). They are taken from the
-	// live customer and company rows in the transaction that issued it. They
-	// are nil on a note voided before it was issued and on credit notes
-	// issued before migration 0177, and both of those render from the live
-	// rows.
+	// BillToSnapshot and SupplierSnapshot are the buyer and the seller as they
+	// were when the note was issued (ADR-109). They are nil on a note voided
+	// before that and on one from before migration 0177, and those print
+	// today's details.
 	BillToSnapshot   *DocumentBillTo   `json:"bill_to_snapshot,omitempty"`
 	SupplierSnapshot *DocumentSupplier `json:"supplier_snapshot,omitempty"`
-	// TaxTransactionID is the id of the reversal transaction that the tax
-	// provider returns when Issue succeeds (for Stripe, tx_xxx for the
-	// negative tax_transaction). It is empty until the reversal is stored
-	// (SetTaxTransaction). It is also empty when the invoice has no upstream tax state to
-	// reverse: the provider is manual or none, or the invoice is a legacy one
-	// from before invoice.tax_transaction_id.
+	// TaxTransactionID is the tax provider's ID of the note's tax reversal
+	// (Stripe: tx_…). It is empty until the reversal is saved, and when there
+	// is nothing to reverse, because no provider recorded the invoice's tax.
 	TaxTransactionID string `json:"tax_transaction_id,omitempty"`
-	// TaxReversalPending marks an issued credit note that still owes its
-	// upstream tax reversal. The statement that issues the note sets it, for
-	// a note with an amount on an invoice Stripe Tax calculated or recorded
-	// (with or without tax); the write
-	// that stores the reversal's transaction clears it. The reversal is a Stripe
-	// call made after the issue commit, so the flag is true from the commit
-	// until that call succeeds: normally within the same request, longer if
-	// the call fails, the process stops first, or the invoice's own tax
-	// transaction is not recorded yet. RetryPendingCreditNoteTaxReversal
-	// makes the reversal for marked notes with the per-note
-	// hardcount_tax_rev_<cn.ID> key (ADR-061, ADR-062). A note whose invoice
-	// never gets a tax transaction (its tax commit never succeeds) stays
-	// marked: nothing was reported, so nothing is reversed.
+	// TaxReversalPending is true while an issued note's tax still has to be
+	// reversed at Stripe. Issuing the note sets it when it has an amount and
+	// Stripe Tax calculated or recorded the invoice, and saving the reversal
+	// clears it.
+	//
+	// The reversal is a call to Stripe after the note is issued. Usually that
+	// is in the same request. It is later when the call fails, or when the
+	// invoice's own tax is not recorded yet; RetryPendingCreditNoteTaxReversal
+	// then does it (ADR-061, ADR-062). If the invoice's tax is never recorded
+	// this stays true, and nothing needs reversing.
 	TaxReversalPending bool `json:"tax_reversal_pending"`
-	// TaxLines is the note's split over the invoice's Stripe Tax lines,
-	// fixed when the note is built and sent as its reversal. It is nil on a
-	// note that is not reversed line by line (TaxReversalMode). The API does
-	// not show it.
+	// TaxLines is how the note's tax is divided over the invoice's tax lines
+	// at Stripe. It is worked out when the note is made, and sent as its
+	// reversal. It is nil on a note that is not reversed line by line
+	// (TaxReversalMode). The API does not show it.
 	TaxLines []CreditNoteTaxLine `json:"-"`
-	// TaxReversalError is the message of the last failed try of the note's
-	// reversal, kept while the reversal is still owed. The write that stores
-	// the reversal clears it, with TaxReversalNextTryAt.
+	// TaxReversalError is why the last try to reverse the tax failed. Saving
+	// the reversal clears it, and TaxReversalNextTryAt too.
 	TaxReversalError string `json:"tax_reversal_error,omitempty"`
-	// TaxReversalNextTryAt is when the reversal sweep takes the note again
-	// after a failed try. Nil: on its next run.
+	// TaxReversalNextTryAt is when the reversal is tried again after it
+	// failed. Nil means on the next run.
 	TaxReversalNextTryAt *time.Time     `json:"-"`
 	Metadata             map[string]any `json:"metadata,omitempty"`
 	CreatedAt            time.Time      `json:"created_at"`
-	// RecordedAt is the real-world instant this row was inserted (ADR-104,
-	// Invariant A); CreatedAt is the action's instant. It is nil on rows
-	// created before migration 0164, which were never backfilled.
+	// RecordedAt is when the row was really written, while CreatedAt is the
+	// time of the action (ADR-104). It is nil on rows from before migration
+	// 0164.
 	RecordedAt *time.Time `json:"recorded_at,omitempty"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 }
@@ -221,10 +202,10 @@ const (
 	TaxReversalNone = "none"
 )
 
-// TaxReversalMode says how the note's tax reaches Stripe Tax. A note with a
-// split goes line by line. A note that owes or made a reversal without one
-// goes as a flat amount; the creditnote package's linesApply says which
-// notes get a split.
+// TaxReversalMode says how the note's tax is reported to Stripe Tax: line by
+// line when it has TaxLines, and as one amount when it has none and a reversal
+// is due or done. linesApply in package creditnote decides which notes have
+// lines.
 func (cn CreditNote) TaxReversalMode() string {
 	switch {
 	case len(cn.TaxLines) > 0:
@@ -265,8 +246,8 @@ type CreditNoteLineItem struct {
 // own steps.
 type UnusedCreditRefundPreview struct {
 	Currency string `json:"currency"`
-	// UnusedCreditCents is the credit the customer can still spend from the
-	// top-up: what is left of its grant, less the usage not invoiced yet.
+	// UnusedCreditCents is the credit from this top-up that the customer can
+	// still use: what is left of its grant, less the usage not invoiced yet.
 	UnusedCreditCents int64 `json:"unused_credit_cents"`
 	// RefundCents is the cash for all the unused credit, or for the credit
 	// asked for, at the price paid, but no more than the payment has left.

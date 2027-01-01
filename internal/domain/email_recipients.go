@@ -13,20 +13,15 @@ import (
 // can count the entries.
 const maxAdditionalEmails = 10
 
-// ValidateEmail is the one syntax check for every email address Hardcount
-// accepts or sends to. It returns the address net/mail parsed, which
-// callers store and send to.
+// ValidateEmail checks an email address and returns it as it must be stored
+// and sent to. Every address Hardcount accepts goes through it.
 //
-// The value, trimmed, must be exactly one bare address (an RFC 5322
-// addr-spec), so the address parsed is the address typed. net/mail also
-// accepts a display name ("Bob <bob@x.com>"), angle brackets, a comment
-// and a quoted local part, and returns an Address that differs from the
-// input. A quoted local part comes back unquoted, so the address in the
-// SMTP envelope could differ from the one typed and shown in the Cc
-// header. All of these are refused.
+// It must be one bare address, so that what is used is what was typed. The Go
+// parser also takes a name ("Bob <bob@x.com>"), a comment or quotes, and
+// returns something else than it was given. Those are refused.
 //
-// The domain must also contain a dot. net/mail allows `foo@bar`, which is
-// valid RFC syntax but no use for delivery.
+// The domain needs a dot. `foo@bar` is valid by the standard, but no mail gets
+// there.
 func ValidateEmail(field, email string) (string, error) {
 	email = strings.TrimSpace(email)
 	addr, err := mail.ParseAddress(email)
@@ -44,14 +39,11 @@ func ValidateEmail(field, email string) (string, error) {
 	return addr.Address, nil
 }
 
-// NormalizeAdditionalEmails validates and canonicalizes a CC list (ADR-082).
-// It trims each entry and checks it with ValidateEmail, which accepts one
-// bare address and refuses a display name, quotes or angle brackets. Then it
-// lowercases the entries, drops case-insensitive duplicates, refuses an
-// entry equal to the primary, and applies the cap. It returns nil for a list
-// that is empty after trimming. The customer service (the stored list) and
-// the send handlers (a per-send override) share it, so both enforce the same
-// rules.
+// NormalizeAdditionalEmails checks a list of copied-in addresses and returns
+// it clean (ADR-082): each checked by ValidateEmail, in lower case, without
+// repeats. It refuses the customer's main address and a list that is too long.
+// An empty list returns nil. The stored list and one given for a single email
+// both go through it.
 func NormalizeAdditionalEmails(list []string, primaryEmail string) ([]string, error) {
 	if len(list) == 0 {
 		return nil, nil

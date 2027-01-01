@@ -10,9 +10,8 @@ type CustomerEmail struct {
 	EmailType string
 	Status    string // pending, dispatched, failed or skipped
 	To        string
-	// Trigger is why a payment_setup_request email was sent; empty on other
-	// types. Hardcount stopped sending that type at migration 00274, and the
-	// rows from before still show.
+	// Trigger is why a payment_setup_request email was sent, and empty on
+	// other types. Only rows from before migration 00274 have that type.
 	Trigger string
 
 	CreatedAt    time.Time

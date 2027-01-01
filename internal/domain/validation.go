@@ -19,16 +19,12 @@ func MaxLen(field, value string, maxChars int) error {
 	return nil
 }
 
-// validCurrencies are the common ISO 4217 currency codes ValidateCurrency
-// accepts.
+// validCurrencies are the currencies ValidateCurrency accepts.
 //
-// Zero-decimal currencies (JPY, KRW, VND, CLP: currencies with no minor
-// unit) are left out on purpose (ADR-100). Every Hardcount amount is in
-// minor-unit cents, divided by 100 at render, and Stripe reads a zero-decimal
-// amount as whole units. Accepting them would overcharge 100x at the
-// PaymentIntent. They get a loud not-yet-supported error instead of a silent
-// wrong charge. Restore each one only together with real zero-decimal amount
-// handling.
+// Those without a minor unit, such as JPY, are left out (ADR-100). Every
+// amount here is in hundredths, and Stripe reads a yen amount as whole yen, so
+// the customer would pay 100 times too much. Add one only together with code
+// that handles this.
 var validCurrencies = map[string]bool{
 	"USD": true, "EUR": true, "GBP": true, "CAD": true, "AUD": true,
 	"CHF": true, "CNY": true, "INR": true, "BRL": true,

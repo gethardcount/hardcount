@@ -10,11 +10,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// PriceShape is how a price bills a quantity: quantity × UnitAmountCents
-// (ADR-130 §3, as amended 2026-12-07). A plan price and a price version each
-// carry one. The rate is in the currency's minor unit and carries decimals
-// (rateLimits on write), so a sub-cent price bills exactly: $3.00 per
-// 1,000,000 tokens is "0.0003" (Stripe's unit_amount_decimal model).
+// PriceShape is how a price bills: quantity × UnitAmountCents (ADR-130). The
+// rate is in cents and may have decimals (rateLimits), so $3.00 for 1,000,000
+// tokens is "0.0003".
 type PriceShape struct {
 	UnitAmountCents decimal.Decimal `json:"unit_amount_cents"`
 }
@@ -36,8 +34,8 @@ type PlanPrice struct {
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt is when the content in force was written.
 	UpdatedAt time.Time `json:"updated_at"`
-	// VersionID is the version whose content this is. An invoice bills one
-	// line per version (ADR-130 §4, amendment 2026-12-08).
+	// VersionID is the version this content is from. An invoice has one line
+	// for each version (ADR-130).
 	VersionID string `json:"-"`
 }
 
@@ -52,10 +50,9 @@ type PlanPriceLatest struct {
 // the two a caller can choose.
 var ErrEffective = errors.New("effective must be next_period (the default) or from_now")
 
-// RequestedFromNow reads the effective a price write asks for (ADR-130 §4,
-// amendment 2026-12-08): "" or next_period, the default, is false; from_now
-// is true. Anything else, now included, is ErrEffective, which the handler
-// answers with a 400.
+// RequestedFromNow reads when a price change is to take effect (ADR-130). It
+// returns false for "" and next_period, and true for from_now. Anything else
+// is ErrEffective, which the API answers with a 400.
 func RequestedFromNow(effective string) (bool, error) {
 	switch effective {
 	case "", "next_period":
@@ -66,11 +63,10 @@ func RequestedFromNow(effective string) (bool, error) {
 	return false, ErrEffective
 }
 
-// PricesFromPin is a plan's prices over a span that starts at its pin
-// (ADR-130 §4, amendment 2026-12-08): the prices in force at the pin, and
-// each from_now version written after the pin and inside the span. A
-// from_now version counts from its ValidFrom, so on its meter it starts a
-// part, a span priced by one set of versions (PricesAt).
+// PricesFromPin is a plan's prices over a span of time (ADR-130): those in
+// force at its start, the pin, and each from_now version written later in the
+// span. Such a version counts from its ValidFrom, and splits its meter's span
+// into parts there (PricesAt).
 type PricesFromPin struct {
 	// AtPin is the prices in force at the pin, in claim order.
 	AtPin []PlanPrice
@@ -193,15 +189,14 @@ func SameMatch(a, b map[string]string) bool {
 	return true
 }
 
-// ClaimOrder sorts prices the way an event finds its price: the most labels
-// first, then the oldest, then the lowest id. The order is the same on every
-// read, so an invoice always lists its lines the same way.
+// ClaimOrder sorts prices in the order in which they get an event: the most
+// labels first, then the oldest, then the lowest ID. It is the same on every
+// read, so an invoice's lines keep their order.
 //
-// Two prices that could take the same event with the same number of labels
-// (PricesTie) are refused when a price is written. One case gets past that
-// check: a from_now change commits while a request to put a customer on the plan
-// runs. The customer can then have a removed price and the new one until their
-// period ends (ADR-130, amendment 2026-12-27). The older price takes the event,
+// Two prices that could both get an event are refused when the second is
+// written (PricesTie). One case passes: a from_now change saved while a
+// customer is being put on the plan. That customer can have the removed price
+// and the new one until their period ends. The older one then gets the event,
 // so it is billed once.
 func ClaimOrder(prices []PlanPrice) {
 	sort.SliceStable(prices, func(i, j int) bool {
@@ -228,17 +223,12 @@ type Meter struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// MeterUnitDisplayScale is the display-scale convention for a meter unit.
-// Token rates are quoted per 1M tokens, which is how every AI provider and
-// rate card lists them (Anthropic, OpenAI, Metronome). Everything else is
-// quoted per single unit. It returns the decimal shift to apply to a
-// per-unit rate, and the "per" label.
+// MeterUnitDisplayScale says how to show a meter's rate. Token rates are shown
+// for 1M tokens, as every AI provider does, and all others for one unit. It
+// returns the decimal places to shift the rate by, and the text after "per".
 //
-// The frontend twin is unitScale in web-v2/src/lib/priceDisplay.ts. Both
-// mappings are kept tiny on purpose, and they must change together. Only
-// the Go side has a test (TestMeterUnitDisplayScale). The TS twin has none,
-// so a one-sided edit there fails nothing. Re-read this before touching
-// either mapping.
+// unitScale in web-v2/src/lib/priceDisplay.ts does the same. Change both
+// together: no test compares them.
 func MeterUnitDisplayScale(unit string) (shift int32, per string) {
 	switch u := strings.ToLower(strings.TrimSpace(unit)); u {
 	case "tokens", "token":
@@ -274,10 +264,10 @@ type Plan struct {
 	UpdatedAt              time.Time `json:"updated_at"`
 }
 
-// UsageClaim is one price's claim on a meter's events, for the usage
-// aggregation (usage.Store.AggregateClaims). An event belongs to the first
-// claim in the list whose Match its labels contain, so the list is in claim
-// order (ClaimOrder); an event no claim takes is the unclaimed bucket.
+// UsageClaim is one price and the labels of the events it gets, for adding up
+// usage (usage.Store.AggregateClaims). An event goes to the first claim in the
+// list whose Match it has, so the list must be in ClaimOrder. An event that
+// none gets is counted apart.
 type UsageClaim struct {
 	PriceID string            `json:"price_id"`
 	Match   map[string]string `json:"match"`
@@ -308,23 +298,17 @@ type ClaimedUsage struct {
 // negative quantity or rate.
 var errInvalidPricingConfig = errors.New("invalid pricing config")
 
-// ErrAmountOverflow is returned when a pricing computation would exceed
-// int64. Callers must treat it as a hard failure, because a silent wrap
-// would emit a negative invoice line in production.
+// ErrAmountOverflow means an amount does not fit in an int64. Callers must
+// fail on it. Without it the amount could turn negative on an invoice.
 var ErrAmountOverflow = errors.New("amount overflow: exceeds int64 range")
 
-// maxInt64Decimal caches a decimal copy of math.MaxInt64 for the overflow
-// guard at the int64-cents conversion boundary.
+// maxInt64Decimal is math.MaxInt64 as a decimal.
 var maxInt64Decimal = decimal.NewFromInt(math.MaxInt64)
 
-// ComputeAmountCents prices a decimal quantity at the shape's unit rate and
-// returns the result rounded to whole cents. The quantity is a decimal, so
-// fractional usage (GPU-hours, cached-token ratios) keeps its precision, and
-// the line is rounded once.
-//
-// Rounding is half-to-even (banker's rounding) at the cent. The engine uses
-// the same convention elsewhere (money.MulDivRoundHalfToEven), and it is the IEEE
-// 754 default. It keeps systematic bias low on bulk invoices.
+// ComputeAmountCents returns the price of a quantity in whole cents. The
+// quantity may have decimals, and only the result is rounded. Half a cent goes
+// to the even cent, as everywhere in billing (money.MulDivRoundHalfToEven), so
+// that many lines together are not rounded up.
 func ComputeAmountCents(rule PriceShape, quantity decimal.Decimal) (int64, error) {
 	if quantity.IsNegative() || rule.UnitAmountCents.IsNegative() {
 		return 0, errInvalidPricingConfig
@@ -335,18 +319,12 @@ func ComputeAmountCents(rule PriceShape, quantity decimal.Decimal) (int64, error
 	return decimalToCents(quantity.Mul(rule.UnitAmountCents))
 }
 
-// decimalToCents rounds a decimal cents value (possibly fractional after the
-// quantity multiplication) to int64 with banker's rounding. It returns
-// ErrAmountOverflow if the rounded value would exceed int64. A silent wrap
-// would emit a negative invoice line in production, so it fails loudly.
+// decimalToCents rounds to whole cents, half to even. It returns
+// ErrAmountOverflow when the result does not fit in an int64.
 func decimalToCents(d decimal.Decimal) (int64, error) {
 	rounded := d.RoundBank(0)
-	// A negative value is < MaxInt64, so it passes the overflow guard, and
-	// IntPart() would silently emit a negative invoice line. That is the
-	// exact fail-open this function exists to prevent. Callers only reach
-	// here with non-negative amounts (quantity and rates are validated
-	// >= 0), so a negative here is a logic error. Fail loudly instead of
-	// billing a negative.
+	// A negative amount would pass the check below and end up on an invoice.
+	// Callers pass none, so one here is a bug: fail.
 	if rounded.IsNegative() {
 		return 0, errInvalidPricingConfig
 	}

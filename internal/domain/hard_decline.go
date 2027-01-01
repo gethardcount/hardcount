@@ -4,36 +4,25 @@ import (
 	"sort"
 )
 
-// hardDeclineCodes are the Stripe decline codes after which Hardcount does not
-// charge the same card again for the same invoice (#966, ADR-126).
-//
-// The list is Stripe Billing's own: "Stripe can't automatically retry a
-// payment if the card issuer returns any of these hard decline codes"
+// hardDeclineCodes are the decline codes after which Hardcount does not charge
+// the same card again for the same invoice (ADR-126). They are the codes that
+// Stripe Billing never retries
 // (https://docs.stripe.com/billing/revenue-recovery/smart-retries#non-retryable-decline-codes).
-// Visa's "issuer will never approve" category, where any reattempt costs the
-// merchant a fee, covers the same ground: pick up card (04), invalid account
-// number (14), lost (41), stolen (43), transaction not permitted (57) and the
-// revoked recurring authorizations (R1, R3).
+// Card networks may bill a fee to a merchant who tries such a card again.
 //
-// Two codes on Stripe's list are left out:
-//   - authentication_required asks for the customer to confirm the payment
-//     (3-D Secure), not for a new card, and the "use a different card" copy
-//     would tell them the wrong thing. It is not retried either, with its
-//     own copy (IsAuthenticationRequired, ErrCardNeedsConfirmation).
-//   - highest_risk_level is not a decline code at all. It is Stripe Radar's
-//     reason for blocking a charge (the charge's outcome.reason, with
-//     network_status not_sent_to_network:
-//     https://docs.stripe.com/declines#blocked-payments), so no bank refused
-//     the card and Hardcount never sees it as a decline code.
+// Two codes of Stripe's list are left out:
 //
-// Not on the list, so still retried on schedule: fraudulent and
-// merchant_blacklist (Stripe Radar's decisions, not the bank's),
-// restricted_card, stop_payment_order, expired_card and every other code.
-// Stripe's retry rule does not treat them as final either.
+//   - authentication_required: the customer must confirm the payment, and
+//     needs no other card. It has its own text (IsAuthenticationRequired);
+//   - highest_risk_level: Stripe itself blocked the charge
+//     (https://docs.stripe.com/declines#blocked-payments). It is no decline
+//     code, and Hardcount never gets it as one.
 //
-// incorrect_number reaches Hardcount in two shapes: as the bank's decline code,
-// or as Stripe's error code with no decline code. The payment package reads
-// both (payment.declineCodeOf).
+// Any other code, such as fraudulent or expired_card, may be charged again, as
+// Stripe does.
+//
+// incorrect_number can come as the decline code or as the error's own code.
+// payment.declineCodeOf reads both.
 var hardDeclineCodes = map[string]bool{
 	"incorrect_number":                 true,
 	"lost_card":                        true,

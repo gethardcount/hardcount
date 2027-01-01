@@ -13,11 +13,9 @@ import (
 // row near 2.7 KB) on every retry; 255 characters is at most 1,020 bytes.
 const MaxIdempotencyKeyLen = 255
 
-// UsageEvent is one metered usage event. Its Quantity is a NUMERIC(38, 12)
-// decimal, so AI usage primitives (GPU-hours, cached-token ratios, partial
-// KV-cache reads) round-trip exactly. Quantity maps to Stripe's
-// quantity_decimal. A response sends it as a JSON string ("0.50"). On a
-// request, the unmarshaller accepts both a number (5) and a string ("5.5").
+// UsageEvent is one event of usage. Quantity is a decimal, so a part of a
+// unit, such as half a GPU-hour, is exact. The API sends it as a string
+// ("0.50"), and accepts a number or a string.
 type UsageEvent struct {
 	ID             string          `json:"id"`
 	TenantID       string          `json:"tenant_id,omitempty"`
@@ -28,28 +26,23 @@ type UsageEvent struct {
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	Timestamp      time.Time       `json:"timestamp"`
 
-	// ProviderCostMicros is the cost-of-goods-sold (COGS) stamp (ADR-079):
-	// what serving this event cost the operator on their provider bill, in
-	// micro-dollars (1e-6). It is resolved from provider_cost_rates at ingest
-	// time, as a snapshot, so later rate edits never rewrite it. Nil means
-	// unresolved, or a row from before the feature. Unresolved is an event
-	// with costable dimensions but no matching rate (the signal to add a
-	// rate), or a cost that does not fit BIGINT micros. It is for the
-	// operator only. The API sends it as provider_cost_cents (MarshalJSON).
+	// ProviderCostMicros is what this event cost the operator at their
+	// provider, in millionths of a dollar (ADR-079). It is worked out when the
+	// event arrives, so a later change of rates does not change it. Nil means
+	// not known: no rate matches, or the event is from before this was kept.
+	// Only the operator sees it. The API sends it as provider_cost_cents
+	// (MarshalJSON).
 	ProviderCostMicros *int64 `json:"-"`
-	// ProviderCostSource is 'table' (inferred from provider_cost_rates),
-	// 'not_applicable' (no costable dimensions, as on meters that do not
-	// count tokens) or 'observed'. 'observed' is the sender's own per-half
-	// cost (ADR-079 D4), and it wins over inference. usage/postgres.go stamps
-	// it when ObservedCostMicros is set. Empty means unresolved, or a row
-	// from before the feature.
+	// ProviderCostSource says where the cost comes from: 'table' from
+	// provider_cost_rates, 'observed' from the sender, which wins over the
+	// table, and 'not_applicable' when the event has nothing to look a cost up
+	// by. Empty means the cost is not known.
 	ProviderCostSource string `json:"provider_cost_source,omitempty"`
 
-	// BillingStatus is the reason Hardcount found, when the event arrived,
-	// that no invoice bills it (usage/open_period.go): after_close,
-	// no_price, not_on_plan or outside_subscription. The write stores it with
-	// the row, so a replay of the event's key answers it too. Absent, it
-	// promises nothing.
+	// BillingStatus is why no invoice will bill this event, as found when it
+	// arrived: after_close, no_price, not_on_plan or outside_subscription
+	// (usage/open_period.go). It is saved with the event, so the same event
+	// sent again gets the same answer. Empty promises nothing.
 	BillingStatus string `json:"billing_status,omitempty"`
 	// PlanID is set only on a no_price or not_on_plan row: the plan whose
 	// time holds the row, the one a price would have to be added to. Home's
@@ -80,13 +73,10 @@ func MicrosToCents(micros int64) decimal.Decimal {
 	return decimal.New(micros, -4)
 }
 
-// ProviderCostRate is one row of the operator's provider cost table
-// (ADR-079): what the operator pays a provider per token, for one (provider,
-// model, token_type). UnitCostCents is in cents per token, as a decimal
-// (ADR-130 §3, the unit rule every *_cents field follows). Real rates reach
-// 0.00015 cents a token, so it is never a float. The table holds the current
-// rate: one row per key per mode, edited in place. The stamp on each event is
-// the historical snapshot, so an edit never rewrites history.
+// ProviderCostRate is what the operator pays a provider for one token of a
+// type (ADR-079). UnitCostCents is in cents and a decimal, because real rates
+// go down to 0.00015 cents. A rate is edited in place, and events keep the
+// cost they were given.
 type ProviderCostRate struct {
 	ID            string          `json:"id"`
 	TenantID      string          `json:"tenant_id,omitempty"`
