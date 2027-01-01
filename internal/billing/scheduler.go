@@ -36,8 +36,10 @@ type TaxTransactionRetrier interface {
 	RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error)
 	// RetryPendingTaxReversal reverses the tax of voided invoices whose
 	// reversal failed. Until then Stripe reports tax as collected on an
-	// invoice that was voided. A repeat does not reverse twice, because Stripe
-	// refuses a second reversal with the same reference.
+	// invoice that was voided.
+	//
+	// It cannot reverse twice. Stripe refuses a second reversal with the same
+	// reference, and then the provider looks the first one up and uses it.
 	//
 	// An invoice written off as uncollectible keeps its tax, so it is not
 	// listed (ADR-111).

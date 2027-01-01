@@ -49,8 +49,9 @@ func (h *Handler) tenantLoc(ctx context.Context, tenantID string) (*time.Locatio
 // ("Jun 1 – Jun 30"), in the tenant's billing time zone, so it matches the
 // invoice. It does nothing when sub has no current period.
 //
-// If the time zone cannot be read, the field stays empty. Dates in the wrong
-// zone would be wrong. It is no error, because the plan change is saved by now.
+// If the time zone cannot be read, the field stays empty, because UTC could
+// show the wrong days. One missing display field is not worth failing the read
+// for.
 func (h *Handler) stampPeriodDisplay(ctx context.Context, sub *domain.Subscription) {
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
 		loc, err := h.tenantLoc(ctx, sub.TenantID)
