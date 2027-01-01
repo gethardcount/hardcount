@@ -162,10 +162,10 @@ func Unavailable(code, message string, cause error) *DomainError {
 // CodeEmailNotConfigured is the code of EmailNotConfigured.
 const CodeEmailNotConfigured = "email_not_configured"
 
-// EmailNotConfigured is the 409 an operator's email action returns on a
-// server with no SMTP_HOST. Email is queued and sent later, so without it the
-// action would say "sent" while the queued email failed unseen. Return it
-// before anything that cannot be undone, such as minting a link.
+// EmailNotConfigured is the 409 for an action that sends an email on a server
+// without SMTP_HOST. Emails are sent later from a queue, so the action would
+// say "sent" although none is. Return it before anything that cannot be
+// undone, such as creating a link.
 func EmailNotConfigured() *DomainError {
 	return InvalidState("Email isn't set up on this server, so nothing was sent.").WithCode(CodeEmailNotConfigured)
 }
@@ -198,10 +198,10 @@ func ReturnAddressNotSet(setting string) *DomainError {
 // its own words, and the code names no setting the customer could change.
 const CodeOnlinePaymentUnavailable = "online_payment_unavailable"
 
-// The 409 codes of a plan price write (ADR-130 §4, §16). price_exists: the
-// plan already has a price on the meter with the same dimension_match.
-// price_conflict: another price on the plan and meter could take the same
-// events with the same number of labels, so neither would win.
+// The 409 codes for a plan's price (ADR-130). price_exists: the plan has a
+// price on the meter with the same dimension_match. price_conflict: two prices
+// could fit the same event with the same number of labels, so neither would
+// win.
 const (
 	CodePriceExists   = "price_exists"
 	CodePriceConflict = "price_conflict"

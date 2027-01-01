@@ -119,15 +119,16 @@ type Marks struct {
 // needsFigure reports whether the answer depends on what is left.
 func (m Marks) needsFigure() bool { return m.Gated && !m.Archived && m.Subscriptions != "" }
 
-// MarksReader reads a customer's marks by the ID usage names: errs.ErrNotFound
-// when there is no such customer. Implemented by *PostgresStore.
+// MarksReader reads a customer's marks by the ID that usage names. It returns
+// errs.ErrNotFound when there is no such customer. *PostgresStore implements
+// it.
 type MarksReader interface {
 	Marks(ctx context.Context, tenantID, externalID string) (Marks, error)
 }
 
-// Figures reads what is left of a customer's credit, in the currency the
-// customer is invoiced in. false: no active subscription. Implemented by
-// *billing.Engine.
+// Figures reads what is left of a customer's credit, in the currency of their
+// invoices. It returns false without an active subscription. *billing.Engine
+// implements it.
 type Figures interface {
 	InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error)
 }

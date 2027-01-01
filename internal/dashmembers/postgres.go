@@ -1,7 +1,6 @@
 // Package dashmembers lists a workspace's members and removes one. A person is
 // added on the server, with `hardcount password-link --add` (internal/user).
-// There is no RBAC (ADR-081): every member has the owner's permissions, and
-// role is recorded, not enforced.
+// Every member may do everything; a role is stored but not checked (ADR-081).
 package dashmembers
 
 import (
@@ -25,7 +24,7 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db}
 }
 
-// Member is one (user, tenant) membership row for the members list.
+// Member is one member of a workspace.
 type Member struct {
 	UserID string
 	Email  string
@@ -65,18 +64,15 @@ func (s *PostgresStore) ListMembers(ctx context.Context, tenantID string) ([]Mem
 	return out, rows.Err()
 }
 
-// RemoveMember removes a member from the workspace in one bypass transaction.
-// It deletes the (user, tenant) membership, stamps the transaction for an
-// audit row (stampForAudit), and calls then last. then must not commit or roll
-// back; an error it returns rolls everything back and is returned.
+// RemoveMember removes a member from the workspace and then calls then, in one
+// transaction. then writes the audit row; it must not commit or roll back. If
+// it fails, nothing is changed.
 //
-// The caller must be a member (403) and not the one removed (409). A
-// userID that is not a member is errs.ErrNotFound. Nothing changes in any of
-// the three cases.
+// The caller must be a member (403) and cannot remove themselves (409). A
+// userID that is not a member is errs.ErrNotFound.
 //
-// No lock orders two removals. Two members who remove each other at the same
-// instant can both succeed and leave the workspace with no member;
-// `hardcount password-link --add` on the server adds one back (ADR-081).
+// Two members who remove each other at the same moment can leave the workspace
+// with nobody. `hardcount password-link --add` adds one again (ADR-081).
 func (s *PostgresStore) RemoveMember(ctx context.Context, tenantID, actorUserID, userID string, then func(tx *sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -120,9 +116,8 @@ func (s *PostgresStore) RemoveMember(ctx context.Context, tenantID, actorUserID,
 	return tx.Commit()
 }
 
-// stampForAudit sets what audit.Logger.LogInTx reads on a bypass
-// transaction: the row's tenant from app.tenant_id, and its mode from
-// app.livemode, which takes the request's mode (postgres.Livemode).
+// stampForAudit sets the tenant and the mode that audit.Logger.LogInTx reads
+// from the transaction, because a TxBypass has neither.
 func stampForAudit(ctx context.Context, tx *sql.Tx, tenantID string) error {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {

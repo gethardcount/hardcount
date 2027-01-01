@@ -1,19 +1,13 @@
-// Package doctor is the money-invariant sweep: a read-only check of a
-// Hardcount database for states that no legal writer can produce.
+// Package doctor looks in a Hardcount database for money that does not add up.
+// It only reads.
 //
-// It exists because no other gate sees the class of defect it catches.
-// Manual walk-throughs prove flows and CI pins behaviours, but a row that
-// breaks an invariant sits in the data and says nothing. ADR-111 records
-// such a defect, found by one ad-hoc query of this kind months after the
-// rows went bad. This package makes that kind of query permanent.
+// A wrong row causes no error, so tests and walks through the product do not
+// find it. ADR-111 records one that was found months later.
 //
-// The one rule (docs/dev/records/product-stability-plan.md): a check ships
-// only as an exact predicate, with zero legal false positives, or it does not
-// ship. Every check in checks.go passed a search for legal counterexamples:
-// grandfathered rows, deliberate states and best-effort stamps that lag. A
-// doctor that raises false alarms gets ignored, and an ignored doctor is
-// worse than none. When a fixing PR closes a new class of bug, it adds the
-// class's invariant here in the same PR.
+// A check may ship only if no correct database can fail it
+// (docs/dev/records/product-stability-plan.md). After a false alarm, nobody
+// would believe the next one. When you fix a new kind of money bug, add its
+// check here.
 package doctor
 
 import (
@@ -25,46 +19,44 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// Check is one invariant: SQL whose result rows are violations. The query
-// must select `id` first (the violating row's primary key), then any columns
-// useful for triage. It runs with row-level security off and no tenant
-// binding (see beginRead): the doctor sweeps across tenants by design.
+// Check is one rule, as a query that returns the rows that break it. It reads
+// all tenants (beginRead).
 type Check struct {
-	// Name is the stable identifier, kebab-case, unique across domains.
+	// Name identifies the check. Do not change it later.
 	Name string
-	// Domain groups checks for reporting (invoices, credit-ledger, …).
+	// Domain groups the checks in the output, such as invoices or
+	// credit-ledger.
 	Domain string
-	// Why is one sentence: the writer that maintains this invariant and
-	// what a violation means in money terms.
+	// Why says in one sentence what the rule is and what a broken one means
+	// for the money.
 	Why string
-	// SQL returns violating rows. The first column must be the row id.
+	// SQL must return the row's ID as its first column, named id. The others
+	// help to find the cause.
 	SQL string
 }
 
-// Violation is one row that a check flagged.
+// Violation is one row that breaks a check's rule.
 type Violation struct {
 	Check  Check
 	RowID  string
 	Detail string // remaining selected columns, "col=val" joined
 }
 
-// Result is one full sweep.
+// Result is what one run of all checks found.
 type Result struct {
 	Started    time.Time
 	Duration   time.Duration
 	Checks     int
 	Violations []Violation
-	// Errors are what keeps the sweep from vouching for the database: a
-	// check that failed to run (schema drift, a connection error), or a read
-	// that saw no customers and no invoices while tenants exist. Each is
-	// itself a finding, and none is skipped without a word.
+	// Errors are the reasons why the run cannot say that the database is fine:
+	// a check that failed to run, or a read that saw no customers and no
+	// invoices.
 	Errors []error
 }
 
-// Run executes every check against db. It is read-only by construction:
-// checks are SELECTs, and Run also opens each transaction read-only, so a
-// mistyped check cannot write. Before the checks, it adds an error when
-// tenants exist but it reads no customers and no invoices (see coverage).
+// Run runs every check on db. Each transaction is read-only, so a mistake in a
+// check cannot write. It also adds an error when it cannot see the tenants'
+// rows (coverage).
 func Run(ctx context.Context, db *sql.DB, checks []Check) Result {
 	res := Result{Started: time.Now()}
 	if err := coverage(ctx, db); err != nil {
@@ -80,18 +72,16 @@ func Run(ctx context.Context, db *sql.DB, checks []Check) Result {
 	return res
 }
 
-// beginRead opens the read-only transaction that each check and the
-// coverage probe run in, under postgres.TxBypass. Every tenant table has
-// FORCE ROW LEVEL SECURITY, so without it any role that is neither a
-// superuser nor BYPASSRLS, the tables' owner included, reads no tenant rows.
-// The checks read every tenant on purpose and filter by none.
+// beginRead opens a read-only transaction that sees the rows of all tenants.
+// Without TxBypass, row-level security would hide them even from the tables'
+// owner.
 func beginRead(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
 	tx, err := postgres.NewDB(db).BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return nil, err
 	}
-	// A transaction may turn read-only after its first statement, here the
-	// bypass setting, and from then on it refuses every write.
+	// Do this after the bypass is set. From here on the transaction refuses
+	// every write.
 	if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ ONLY`); err != nil {
 		postgres.Rollback(tx)
 		return nil, err
@@ -99,12 +89,10 @@ func beginRead(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
 	return tx, nil
 }
 
-// coverage returns an error when tenants exist but the sweep's read sees no
-// customers and no invoices. A sweep over such a read finds nothing whether
-// or not the data is sound, so it must not pass. The tenants table has no
-// row-level security, so its count does not depend on the role. Every
-// account's billing rows hang off its customers, so an account with a
-// customer and no invoice yet still gets a sweep.
+// coverage returns an error when there are tenants but the run sees no
+// customers and no invoices. It would then find nothing wrong, whatever the
+// data. The tenants table has no row-level security, so it can always be
+// counted.
 func coverage(ctx context.Context, db *sql.DB) error {
 	tx, err := beginRead(ctx, db)
 	if err != nil {

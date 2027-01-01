@@ -1,3 +1,5 @@
+// Package analytics computes the numbers on the dashboard's overview, such as
+// revenue and what customers owe.
 package analytics
 
 import (
@@ -8,10 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// Handler serves analytics API endpoints.
-//
-// All responses are tenant-scoped via RLS (postgres.TxTenant). Money is cents
-// (int64), and periods are closed-open windows [start, end) in UTC.
+// Handler serves the numbers on the dashboard's overview.
 type Handler struct {
 	db *postgres.DB
 }
@@ -26,8 +25,8 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// Period models the closed-open comparison window [Start, End) against a
-// matching prior window [PrevStart, PrevEnd) of equal length.
+// Period is the time the numbers are for, and the time of the same length
+// before it, to compare with. The end is not included.
 type Period struct {
 	Key       string
 	Start     time.Time
@@ -36,8 +35,8 @@ type Period struct {
 	PrevEnd   time.Time
 }
 
-// parsePeriod resolves the `period` query param to a Period window.
-// Unknown values fall through to "30d".
+// parsePeriod returns the Period for the query parameter. An unknown value
+// means 30 days.
 func parsePeriod(key string) Period {
 	now := time.Now().UTC()
 	var days int
