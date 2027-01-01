@@ -407,12 +407,12 @@ func TestGate_PeriodClosesDuringTheRead(t *testing.T) {
 // usageAfterRead calls add just after each live read, so a test can store
 // usage between a request's two reads.
 type usageAfterRead struct {
-	usage.CostDashboardLiveBalance
+	usage.LiveBalanceReader
 	add func()
 }
 
 func (u usageAfterRead) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
-	live, err := u.CostDashboardLiveBalance.LiveCreditBalance(ctx, tenantID, customerID)
+	live, err := u.LiveBalanceReader.LiveCreditBalance(ctx, tenantID, customerID)
 	u.add()
 	return live, err
 }

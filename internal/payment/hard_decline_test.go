@@ -98,9 +98,9 @@ func TestChargeDecline_RecordsDeclineCodeAndCard(t *testing.T) {
 				t.Fatalf("failure reports = %d, want 1", len(invoices.failureReports))
 			}
 			rep := invoices.failureReports[0]
-			if rep.DeclineCode != tc.code || rep.PaymentMethodID != "pm_on_file" {
+			if rep.DeclineCode != tc.code || rep.StripePaymentMethodID != "pm_on_file" {
 				t.Errorf("report decline %q card %q, want %q on pm_on_file — the attempt row is where Collect payment looks",
-					rep.DeclineCode, rep.PaymentMethodID, tc.code)
+					rep.DeclineCode, rep.StripePaymentMethodID, tc.code)
 			}
 			var attempt *domain.InvoiceChargeAttempt
 			for i := range invoices.chargeAttempts {
@@ -217,8 +217,8 @@ func TestWebhookPaymentFailed_CarriesDeclineCodeAndCard(t *testing.T) {
 				t.Fatalf("failure reports = %d, want 1", len(invoices.failureReports))
 			}
 			rep := invoices.failureReports[0]
-			if rep.DeclineCode != tc.wantCode || rep.PaymentMethodID != tc.wantCard {
-				t.Errorf("report decline %q card %q, want %q %q", rep.DeclineCode, rep.PaymentMethodID, tc.wantCode, tc.wantCard)
+			if rep.DeclineCode != tc.wantCode || rep.StripePaymentMethodID != tc.wantCard {
+				t.Errorf("report decline %q card %q, want %q %q", rep.DeclineCode, rep.StripePaymentMethodID, tc.wantCode, tc.wantCard)
 			}
 			if got := invoices.invoices["inv_1"].PaymentStatus; got != domain.PaymentFailed {
 				t.Errorf("payment status %s, want failed", got)
@@ -252,8 +252,8 @@ func TestPaymentIntentResult_ReadsLastPaymentError(t *testing.T) {
 		t.Fatalf("decode PaymentIntent: %v", err)
 	}
 	res := paymentIntentResult(&pi)
-	if res.DeclineCode != "pickup_card" || res.PaymentMethodID != "pm_pickup" {
-		t.Errorf("result decline %q card %q, want pickup_card pm_pickup", res.DeclineCode, res.PaymentMethodID)
+	if res.DeclineCode != "pickup_card" || res.StripePaymentMethodID != "pm_pickup" {
+		t.Errorf("result decline %q card %q, want pickup_card pm_pickup", res.DeclineCode, res.StripePaymentMethodID)
 	}
 	if res.Status != "requires_payment_method" || res.Purpose != piPurposeTopup {
 		t.Errorf("result status %q purpose %q, want requires_payment_method topup", res.Status, res.Purpose)
@@ -263,8 +263,8 @@ func TestPaymentIntentResult_ReadsLastPaymentError(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"id": "pi_ok", "object": "payment_intent", "status": "succeeded", "last_payment_error": null}`), &ok); err != nil {
 		t.Fatalf("decode PaymentIntent: %v", err)
 	}
-	if res := paymentIntentResult(&ok); res.DeclineCode != "" || res.PaymentMethodID != "" {
-		t.Errorf("succeeded PI result decline %q card %q, want both empty", res.DeclineCode, res.PaymentMethodID)
+	if res := paymentIntentResult(&ok); res.DeclineCode != "" || res.StripePaymentMethodID != "" {
+		t.Errorf("succeeded PI result decline %q card %q, want both empty", res.DeclineCode, res.StripePaymentMethodID)
 	}
 }
 
@@ -274,7 +274,7 @@ func TestReconciler_DeclinedPI_CarriesDeclineCodeAndCard(t *testing.T) {
 		StripePaymentIntentID: "pi_rec",
 	})
 	client := &mockStripeClient{piStates: map[string]PaymentIntentResult{
-		"pi_rec": {ID: "pi_rec", Status: "requires_payment_method", DeclineCode: "lost_card", PaymentMethodID: "pm_lost"},
+		"pi_rec": {ID: "pi_rec", Status: "requires_payment_method", DeclineCode: "lost_card", StripePaymentMethodID: "pm_lost"},
 	}}
 	rec := &recordingSettler{}
 	r := NewReconciler(client, store, rec, time.Second)

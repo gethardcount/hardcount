@@ -1,3 +1,5 @@
+// Package pricing stores meters, plans and the prices on them. Package billing
+// rates usage at those prices.
 package pricing
 
 import (
@@ -15,15 +17,15 @@ import (
 
 var slugPattern = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
 
-// AuditEmitter writes an audit row in the transaction of the change it
+// AuditTxLogger writes an audit row in the transaction of the change it
 // records, so both commit or neither does.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
 type Service struct {
 	store       Store
-	auditLogger AuditEmitter
+	auditLogger AuditTxLogger
 }
 
 func NewService(store Store) *Service {
@@ -34,7 +36,7 @@ func NewService(store Store) *Service {
 // changes. A failed audit row fails the change. CreateMeterTx and
 // CreatePlanWithPricesTx write none: their caller does. Without a logger, as
 // in unit tests, no rows are written.
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
+func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 type CreateMeterInput struct {
 	// EventName is the event_name usage events send for this meter.

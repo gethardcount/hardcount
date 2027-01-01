@@ -434,7 +434,7 @@ func TestRotateKey_CopiesTheOldKeyAsItIs(t *testing.T) {
 // after the change's own writes, until release is closed; then it writes the
 // real row. It is used for one change.
 type blockingAudit struct {
-	inner   auth.AuditWriter
+	inner   auth.AuditTxLogger
 	entered chan struct{}
 	release chan struct{}
 }

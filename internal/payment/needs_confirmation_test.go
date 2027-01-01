@@ -57,7 +57,7 @@ func TestChargeDecline_AuthenticationRequired_AsksTheCustomerToConfirm(t *testin
 			t.Errorf("decline_code=%v: decline code %q, want authentication_required", withDeclineCode, pe.DeclineCode)
 		}
 		if len(invoices.failureReports) != 1 || invoices.failureReports[0].DeclineCode != domain.AuthenticationRequiredCode ||
-			invoices.failureReports[0].PaymentMethodID != "pm_on_file" {
+			invoices.failureReports[0].StripePaymentMethodID != "pm_on_file" {
 			t.Errorf("decline_code=%v: failure reports %+v, want authentication_required on pm_on_file", withDeclineCode, invoices.failureReports)
 		}
 		if len(email.asks) != 1 || email.asks[0] != domain.DeclineAskConfirm || email.reasons[0] != "" {
@@ -90,7 +90,7 @@ func TestWebhookAndReconciler_AuthenticationRequiredAsErrorCode(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"id": "pi_rec", "object": "payment_intent", "last_payment_error": `+lpe+`, "status": "requires_payment_method"}`), &pi); err != nil {
 		t.Fatalf("decode PaymentIntent: %v", err)
 	}
-	if res := paymentIntentResult(&pi); res.DeclineCode != domain.AuthenticationRequiredCode || res.PaymentMethodID != "pm_3ds" {
-		t.Errorf("reconciler result decline %q card %q, want authentication_required pm_3ds", res.DeclineCode, res.PaymentMethodID)
+	if res := paymentIntentResult(&pi); res.DeclineCode != domain.AuthenticationRequiredCode || res.StripePaymentMethodID != "pm_3ds" {
+		t.Errorf("reconciler result decline %q card %q, want authentication_required pm_3ds", res.DeclineCode, res.StripePaymentMethodID)
 	}
 }

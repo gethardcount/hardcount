@@ -56,9 +56,9 @@ func unpricedReportTo(now, dbNow time.Time) time.Time {
 	return now.Add(-unpricedReportMargin).Truncate(time.Hour)
 }
 
-// Enqueuer queues an outbound webhook event in the caller's transaction.
+// OutboxEnqueuer queues an outbound webhook event in the caller's transaction.
 // *webhook.OutboxStore implements it.
-type Enqueuer interface {
+type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
 
@@ -66,13 +66,13 @@ type Enqueuer interface {
 type UnpricedReporter struct {
 	list   *Unpriced
 	store  UnpricedReportStore
-	outbox Enqueuer
+	outbox OutboxEnqueuer
 	clock  clock.Clock
 }
 
 // NewUnpricedReporter returns a reporter that takes its lines from list and
 // queues events on outbox.
-func NewUnpricedReporter(list *Unpriced, store UnpricedReportStore, outbox Enqueuer, clk clock.Clock) *UnpricedReporter {
+func NewUnpricedReporter(list *Unpriced, store UnpricedReportStore, outbox OutboxEnqueuer, clk clock.Clock) *UnpricedReporter {
 	return &UnpricedReporter{list: list, store: store, outbox: outbox, clock: clk}
 }
 

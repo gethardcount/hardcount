@@ -489,11 +489,11 @@ func (s *Store) Delete(ctx context.Context, tenantID string, livemode bool) erro
 
 // --- helpers ---
 
-type scanner interface {
+type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanPublic(r scanner) (domain.StripeProviderCredentials, error) {
+func scanPublic(r rowScanner) (domain.StripeProviderCredentials, error) {
 	var c domain.StripeProviderCredentials
 	var accountID, accountName, webhookLast4, verifyErr, verifyErrKind sql.NullString
 	var verifiedAt sql.NullTime

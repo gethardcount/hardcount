@@ -310,7 +310,7 @@ func (s *Service) PrepareEndPlan(ctx context.Context, tenantID, customerID strin
 // auditCreatedTx writes the audit row of a record a customer create or a
 // move made, on their transaction.
 func (s *Service) auditCreatedTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCreate,
 		ResourceType:  "subscription",
 		ResourceID:    sub.ID,
@@ -325,7 +325,7 @@ func (s *Service) auditCreatedTx(ctx context.Context, tx *sql.Tx, sub domain.Sub
 // auditCanceledTx writes the audit row of a record a plan's end canceled, on
 // its transaction.
 func (s *Service) auditCanceledTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        domain.AuditActionCancel,
 		ResourceType:  "subscription",
 		ResourceID:    sub.ID,

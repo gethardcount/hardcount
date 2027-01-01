@@ -21,5 +21,5 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "gate")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, d)
+	respond.JSON(w, http.StatusOK, d)
 }

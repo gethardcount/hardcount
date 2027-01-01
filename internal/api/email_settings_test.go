@@ -24,7 +24,7 @@ func (f *fakeEmailSender) IsConfigured() bool  { return f.configured }
 func (f *fakeEmailSender) SMTPHost() string    { return "smtp.example.com" }
 func (f *fakeEmailSender) FromAddress() string { return "billing@example.com" }
 func (f *fakeEmailSender) TLSMode() string     { return "starttls" }
-func (f *fakeEmailSender) SendTestEmail(_ context.Context, _, to string) error {
+func (f *fakeEmailSender) SendTestEmail(_ context.Context, to string) error {
 	f.sentTo = append(f.sentTo, to)
 	return f.sendErr
 }
@@ -43,7 +43,7 @@ func newEmailSettingsTestHandler(s *fakeEmailSender, a *fakeAudit) http.Handler 
 		userEmail: func(_ context.Context, userID string) (string, error) {
 			return userID + "@team.example.com", nil
 		},
-		audit: a,
+		auditLogger: a,
 	}
 	return h.Routes()
 }

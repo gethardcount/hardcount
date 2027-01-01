@@ -1,7 +1,6 @@
 package creditnote
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -94,7 +93,6 @@ type OriginalInvoiceInfo struct {
 // block in place of the period, a "Reason" block above the line items,
 // and a refund-destination footer instead of an "amount due" row.
 func RenderPDF(
-	ctx context.Context,
 	cn domain.CreditNote,
 	lineItems []domain.CreditNoteLineItem,
 	orig OriginalInvoiceInfo,

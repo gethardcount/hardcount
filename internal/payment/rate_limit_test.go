@@ -84,7 +84,7 @@ func TestCreatePaymentIntent_RateLimitIsTransient(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-	_, err := c.CreateUnconfirmedPaymentIntent(ctx, PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.CreateUnconfirmedPaymentIntent(ctx, PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 	if !errors.Is(err, ErrPaymentTransient) {
 		t.Fatalf("err = %v, want ErrPaymentTransient", err)
 	}
@@ -100,7 +100,7 @@ func TestConfirmPaymentIntent_DeclineStaysDefinite(t *testing.T) {
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
 
-	_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.ConfirmPaymentIntent(ctx, "pi_x", PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 	if errors.Is(err, ErrPaymentTransient) {
 		t.Fatalf("a decline was treated as a transient skip: %v", err)
 	}

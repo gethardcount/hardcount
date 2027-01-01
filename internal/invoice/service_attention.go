@@ -93,9 +93,9 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		// request that's reading the invoice is already mode-scoped,
 		// so the ctx value matches the row's stored mode under RLS.
 		// Tenant- and mode-wide, so one read covers the page.
-		live, err := postgres.Livemode(ctx)
+		livemode, err := postgres.Livemode(ctx)
 		if err == nil {
-			f.stripeKey, err = s.stripeChecker.KeyStateFor(ctx, tenantID, live)
+			f.stripeKey, err = s.stripeReadiness.KeyStateFor(ctx, tenantID, livemode)
 		}
 		if err != nil {
 			slog.Warn("invoice: attention could not read the Stripe connection", "error", err,

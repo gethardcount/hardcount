@@ -31,9 +31,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// AuditEmitter writes an audit entry in the caller's transaction, so a rate
+// AuditTxLogger writes an audit entry in the caller's transaction, so a rate
 // change and its audit row commit together.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -478,7 +478,7 @@ func (a *MarginAssembler) Get(ctx context.Context, tenantID, customerID string, 
 type ProviderCostHandler struct {
 	store       *PostgresStore
 	margin      *MarginAssembler
-	auditLogger AuditEmitter
+	auditLogger AuditTxLogger
 }
 
 // NewProviderCostHandler needs margin, which builds the margin report.
@@ -490,7 +490,7 @@ func NewProviderCostHandler(store *PostgresStore, margin *MarginAssembler) *Prov
 }
 
 // SetAuditLogger sets the audit log for rate changes.
-func (h *ProviderCostHandler) SetAuditLogger(a AuditEmitter) { h.auditLogger = a }
+func (h *ProviderCostHandler) SetAuditLogger(a AuditTxLogger) { h.auditLogger = a }
 
 func (h *ProviderCostHandler) Routes() chi.Router {
 	r := chi.NewRouter()
@@ -512,7 +512,7 @@ func (h *ProviderCostHandler) list(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "provider_cost_rate")
 		return
 	}
-	respond.List(w, r, respond.Window(rates, page), len(rates))
+	respond.List(w, respond.Window(rates, page), len(rates))
 }
 
 // ProviderCostRequest is the body of PUT /v1/provider-costs. unit_cost_cents
@@ -583,7 +583,7 @@ func (h *ProviderCostHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "provider_cost_rate")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, out)
+	respond.JSON(w, http.StatusOK, out)
 }
 
 // upsertEmission returns the function that writes the audit row of a saved
@@ -661,7 +661,7 @@ func (h *ProviderCostHandler) Margin(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "customer")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, rep)
+	respond.JSON(w, http.StatusOK, rep)
 }
 
 // marginWindow returns the report's period, with defaults from the request's

@@ -60,5 +60,5 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		entries = []domain.AuditEntry{}
 	}
 
-	respond.List(w, r, entries, total)
+	respond.List(w, entries, total)
 }

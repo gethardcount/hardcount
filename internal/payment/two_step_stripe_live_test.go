@@ -64,7 +64,7 @@ func liveCustomerWithCard(t *testing.T, sc *stripe.Client, ctx context.Context, 
 
 func liveParams(cus, pm, key string, amount int64) PaymentIntentParams {
 	return PaymentIntentParams{
-		AmountCents: amount, Currency: "usd", CustomerID: cus, PaymentMethodID: pm,
+		AmountCents: amount, Currency: "usd", CustomerID: cus, StripePaymentMethodID: pm,
 		Description: "PI design live test", IdempotencyKey: key,
 		Metadata: map[string]string{"hardcount_test": "two_step_live", "hardcount_invoice_id": "hc_inv_live_test"},
 	}

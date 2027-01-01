@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -222,7 +221,7 @@ func TestRenderPDF_PageBreaks(t *testing.T) {
 	for n := 1; n <= 60; n++ {
 		t.Run(fmt.Sprintf("lines=%d", n), func(t *testing.T) {
 			inv, items := longInvoice(n, domain.InvoiceFinalized)
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -267,7 +266,7 @@ func TestRenderPDF_PageBreaks_FullTotals(t *testing.T) {
 				{Number: "CN-0002", Reason: "Outage credit", Amount: 2000, CreditAmountCents: 2000},
 				{Number: "CN-0003", Reason: "Refund", Amount: 3000, RefundAmountCents: 3000, RefundStatus: string(domain.RefundSucceeded), TaxAmountCents: 300},
 			}
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -300,7 +299,7 @@ func TestRenderPDF_PageBreaks_TallTotals(t *testing.T) {
 		items[i].TaxJurisdiction = fmt.Sprintf("US-Z%02d", i+1)
 	}
 	inv.TaxAmountCents = 6000
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -344,7 +343,7 @@ func TestRenderPDF_PageBreaks_ManyAdjustments(t *testing.T) {
 			for i := 1; i <= k; i++ {
 				cns = append(cns, CreditNoteInfo{Number: fmt.Sprintf("CN-%04d", i), Reason: "Credit", Amount: 100, CreditAmountCents: 100, TaxAmountCents: 10})
 			}
-			out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
+			out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, cns, CompanyInfo{Name: "Seller Ltd"})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -397,7 +396,7 @@ func TestRenderPDF_PageBreaks_ManyAdjustments(t *testing.T) {
 func TestRenderPDF_PageBreaks_WatermarkEveryPage(t *testing.T) {
 	for status, mark := range map[domain.InvoiceStatus]string{domain.InvoiceVoided: "VOID", domain.InvoiceDraft: "DRAFT"} {
 		inv, items := longInvoice(60, status)
-		out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+		out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
@@ -428,7 +427,7 @@ func TestRenderPDF_THBAmountHasCurrency(t *testing.T) {
 	inv, items := longInvoice(1, domain.InvoiceFinalized)
 	inv.Currency = "THB"
 	inv.AmountDueCents = 123456
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -445,7 +444,7 @@ func TestRenderPDF_THBAmountHasCurrency(t *testing.T) {
 func TestRenderPDF_AccentedLettersPrintWhole(t *testing.T) {
 	inv, items := longInvoice(1, domain.InvoiceFinalized)
 	bt := BillToInfo{Name: "José Müller Ñandú Ãö", AddressLine1: "Rua São João 12, Köln"}
-	out, err := RenderPDF(context.Background(), inv, items, bt, nil, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(inv, items, bt, nil, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

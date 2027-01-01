@@ -53,7 +53,7 @@ func TestRenderPDF_ConcurrentCurrencies(t *testing.T) {
 		wg.Add(1)
 		go func(cur string) {
 			defer wg.Done()
-			if _, err := RenderPDF(context.Background(), mkInvoice(cur), items, BillToInfo{Name: "C"}, nil); err != nil {
+			if _, err := RenderPDF(mkInvoice(cur), items, BillToInfo{Name: "C"}, nil); err != nil {
 				t.Errorf("render %s: %v", cur, err)
 			}
 		}(cur)
@@ -198,7 +198,7 @@ func TestEmailInvoice_TopupOfferReadsNoCreditNotes(t *testing.T) {
 		customers:      staticCustomerGetter{cust: domain.Customer{ID: "cus_cc", Email: "ap@acme.test"}},
 		pdfCreditNotes: failingCreditNotes{}})
 	h.svc.SetHostedPayConfigured(true)
-	h.svc.SetStripeChecker(stripeConnection(true))
+	h.svc.SetStripeReadiness(stripeConnection(true))
 
 	if rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`); rr.Code != http.StatusOK || !sender.called {
 		t.Errorf("top-up offer: status %d, sent %v; want 200 and sent", rr.Code, sender.called)

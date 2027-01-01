@@ -23,9 +23,9 @@ var ErrAlreadyBootstrapped = errs.InvalidState("bootstrap already completed — 
 // account. The CLI prints re-run guidance on it; HTTP maps it to 409.
 var ErrOwnerEmailExists = errs.AlreadyExists("owner_email", "an account with this email already exists")
 
-// AuditEmitter writes an audit row on the caller's transaction (ADR-090).
+// AuditTxLogger writes an audit row on the caller's transaction (ADR-090).
 // *audit.Logger satisfies it.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -45,11 +45,11 @@ type BootstrapDeps struct {
 	// bootstrap tx (auth.Service.CreateKeyTx), so the setup keys have the
 	// same shape, hash and audit row as every other key. Required.
 	CreateKeyTx func(ctx context.Context, tx *sql.Tx, tenantID string, input auth.CreateKeyInput) (auth.CreateKeyResult, error)
-	// Audit records the provisioning inside the bootstrap tx (ADR-090).
+	// AuditLogger records the provisioning inside the bootstrap tx (ADR-090).
 	// With none it writes no rows. Both callers set it, so the
 	// account's audit log says when its first live key and its owner were
 	// created.
-	Audit AuditEmitter
+	AuditLogger AuditTxLogger
 }
 
 // BootstrapOpts parameterize one bootstrap run.
@@ -186,15 +186,15 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	// places that must agree (auth.Service.CreateKeyTx): app.livemode gives
 	// the key's row and its audit row their mode, and ctx gives the key its
 	// prefix.
-	mintSecret := func(live bool, name string) (string, error) {
+	mintSecret := func(livemode bool, name string) (string, error) {
 		mode := "off"
-		if live {
+		if livemode {
 			mode = "on"
 		}
 		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', $1, true)`, mode); err != nil {
 			return "", fmt.Errorf("create %s: set livemode: %w", name, err)
 		}
-		created, err := deps.CreateKeyTx(postgres.WithLivemode(ctx, live), tx, tenantID, auth.CreateKeyInput{Name: name, KeyType: auth.KeyTypeSecret})
+		created, err := deps.CreateKeyTx(postgres.WithLivemode(ctx, livemode), tx, tenantID, auth.CreateKeyInput{Name: name, KeyType: auth.KeyTypeSecret})
 		if err != nil {
 			return "", fmt.Errorf("create %s: %w", name, err)
 		}
@@ -224,8 +224,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	// created. The actor is system, because no caller has authenticated: the
 	// HTTP route checks the bootstrap token, and the setup command connects
 	// to the database itself.
-	if deps.Audit != nil {
-		if err := deps.Audit.LogInTx(ctx, tx, audit.Entry{
+	if deps.AuditLogger != nil {
+		if err := deps.AuditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionCreate,
 			ResourceType:  "tenant",
 			ResourceID:    tenantID,
@@ -241,7 +241,7 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 			return BootstrapResult{}, fmt.Errorf("audit bootstrap tenant: %w", err)
 		}
 
-		if err := deps.Audit.LogInTx(ctx, tx, audit.Entry{
+		if err := deps.AuditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:       domain.AuditActionCreate,
 			ResourceType: "user",
 			ResourceID:   ownerUser.ID,

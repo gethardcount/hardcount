@@ -19,15 +19,15 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// CustomerGetter resolves customer IDs to display names and billing profiles
+// CustomerReader resolves customer IDs to display names and billing profiles
 // for the Bill-To block on the credit note PDF.
-type CustomerGetter interface {
+type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 	GetBillingProfile(ctx context.Context, tenantID, customerID string) (domain.CustomerBillingProfile, error)
 }
 
-// SettingsGetter reads tenant settings for the company header on the PDF.
-type SettingsGetter interface {
+// SettingsReader reads tenant settings for the company header on the PDF.
+type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
@@ -43,8 +43,8 @@ type InvoiceGetter interface {
 // HandlerDeps bundles the PDF-only dependencies so the constructor stays
 // small.
 type HandlerDeps struct {
-	Customers CustomerGetter
-	Settings  SettingsGetter
+	Customers CustomerReader
+	Settings  SettingsReader
 	Invoices  InvoiceGetter
 }
 
@@ -56,19 +56,19 @@ type EmailSender interface {
 
 type Handler struct {
 	svc         *Service
-	customers   CustomerGetter
-	settings    SettingsGetter
+	customers   CustomerReader
+	settings    SettingsReader
 	invoices    InvoiceGetter
 	emailSender EmailSender
-	auditLogger auditWriter
+	auditLogger AuditLogger
 	// emailConfigured is whether this server can send email (SMTP_HOST
 	// set). Zero value refuses the send with 409 email_not_configured.
 	emailConfigured bool
 }
 
-// auditWriter writes the audit row of a sent credit note. *audit.Logger
+// AuditLogger writes the audit row of a sent credit note. *audit.Logger
 // satisfies it.
-type auditWriter interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -82,7 +82,7 @@ func NewHandler(svc *Service, deps HandlerDeps) *Handler {
 }
 
 // SetAuditLogger configures audit logging for financial operations.
-func (h *Handler) SetAuditLogger(l auditWriter) { h.auditLogger = l }
+func (h *Handler) SetAuditLogger(l AuditLogger) { h.auditLogger = l }
 
 // SetEmailSender wires the outbox-backed credit note email.
 func (h *Handler) SetEmailSender(s EmailSender) { h.emailSender = s }
@@ -124,7 +124,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, cn)
+	respond.JSON(w, http.StatusCreated, cn)
 }
 
 // PreviewUnusedCreditRefund answers what refunding a paid top-up's unused
@@ -146,7 +146,7 @@ func (h *Handler) PreviewUnusedCreditRefund(w http.ResponseWriter, r *http.Reque
 		respond.FromError(w, r, err, "invoice")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, preview)
+	respond.JSON(w, http.StatusOK, preview)
 }
 
 // UnusedCreditRefundRequest is the body of
@@ -189,7 +189,7 @@ func (h *Handler) RefundUnusedCredit(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "invoice")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, cn)
+	respond.JSON(w, http.StatusCreated, cn)
 }
 
 // AttachStripeRefundRequest is the body of
@@ -217,7 +217,7 @@ func (h *Handler) attachStripeRefund(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, cn)
+	respond.JSON(w, http.StatusOK, cn)
 }
 
 func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +227,7 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "credit note stats", "error", err)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, st)
+	respond.JSON(w, http.StatusOK, st)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +274,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "count credit notes", "error", err)
 		return
 	}
-	respond.List(w, r, cns, total)
+	respond.List(w, cns, total)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +291,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, cn)
+	respond.JSON(w, http.StatusOK, cn)
 }
 
 // markReturnedAnotherWay ends a failed card refund: the customer has the money
@@ -309,7 +309,7 @@ func (h *Handler) markReturnedAnotherWay(w http.ResponseWriter, r *http.Request)
 		respond.FromError(w, r, err, "credit_note")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, cn)
+	respond.JSON(w, http.StatusOK, cn)
 }
 
 // retryRefund re-attempts the Stripe refund leg of an issued CN whose
@@ -341,7 +341,7 @@ func (h *Handler) retryRefund(w http.ResponseWriter, r *http.Request) {
 	// records a row carrying status_changed=false rather than staying silent.
 	// The emission self-accounts for the request.
 
-	respond.JSON(w, r, http.StatusOK, cn)
+	respond.JSON(w, http.StatusOK, cn)
 }
 
 // assemblePDFContext gathers the Bill-To, company, and original-invoice
@@ -441,7 +441,7 @@ func (h *Handler) downloadPDF(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	pdfBytes, err := RenderPDF(r.Context(), cn, items, orig, bt, ci)
+	pdfBytes, err := RenderPDF(cn, items, orig, bt, ci)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "render credit note pdf", "credit_note_id", id, "error", err)
 		respond.InternalError(w, r)
@@ -537,7 +537,7 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	pdfBytes, err := RenderPDF(r.Context(), cn, items, orig, bt, ci)
+	pdfBytes, err := RenderPDF(cn, items, orig, bt, ci)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "render credit note pdf for email", "credit_note_id", id, "error", err)
 		respond.InternalError(w, r)
@@ -558,5 +558,5 @@ func (h *Handler) sendEmail(w http.ResponseWriter, r *http.Request) {
 		"customer_id":        cn.CustomerID,
 	})
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "sent"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }

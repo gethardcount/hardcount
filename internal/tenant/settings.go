@@ -221,12 +221,12 @@ func (s *SettingsStore) NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, ten
 }
 
 func (s *SettingsStore) nextInvoiceNumberInTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return "", err
 	}
 	col := "invoice_next_seq_test"
-	if live {
+	if livemode {
 		col = "invoice_next_seq_live"
 	}
 	// SQL is built from a fixed allow-list of column names above —
@@ -253,7 +253,7 @@ func (s *SettingsStore) nextInvoiceNumberInTx(ctx context.Context, tx *sql.Tx, t
 // is 1 (the column default). Read-only, so a concurrent allocation can make it
 // stale by the time it is shown; it is a preview, not a reservation.
 func (s *SettingsStore) NextInvoiceSequence(ctx context.Context, tenantID string) (int, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -263,7 +263,7 @@ func (s *SettingsStore) NextInvoiceSequence(ctx context.Context, tenantID string
 	}
 	defer postgres.Rollback(tx)
 	col := "invoice_next_seq_test"
-	if live {
+	if livemode {
 		col = "invoice_next_seq_live"
 	}
 	// col is one of the two fixed names above, never caller input.
@@ -285,12 +285,12 @@ func (s *SettingsStore) NextInvoiceSequence(ctx context.Context, tenantID string
 // NextInvoiceNumberTx keeps for invoices. Same per-mode-column rationale as
 // NextInvoiceNumberTx above.
 func (s *SettingsStore) NextCreditNoteNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return "", err
 	}
 	col := "credit_note_next_seq_test"
-	if live {
+	if livemode {
 		col = "credit_note_next_seq_live"
 	}
 	q := `
@@ -328,14 +328,14 @@ func padInt(n, width int) string {
 // SettingsHandler handles HTTP for tenant settings.
 type SettingsHandler struct {
 	store       *SettingsStore
-	auditLogger SettingsAuditRecorder
+	auditLogger AuditLogger
 }
 
-// SettingsAuditRecorder is the narrow audit surface the settings handler
+// AuditLogger is the narrow audit surface the settings handler
 // needs — declared here so internal/tenant stays decoupled from
 // internal/audit. Production wires *audit.Logger via SetAuditLogger in
 // wire.go.
-type SettingsAuditRecorder interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -348,7 +348,7 @@ func NewSettingsHandler(store *SettingsStore) *SettingsHandler {
 // (default_currency, timezone, net terms, tax config) — before this, a
 // settings change produced only the catch-all row with
 // metadata={"path":"/v1/settings"} and no record of WHAT changed.
-func (h *SettingsHandler) SetAuditLogger(a SettingsAuditRecorder) { h.auditLogger = a }
+func (h *SettingsHandler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
 // Routes serves GET and PUT /v1/settings. The settings are shared by test and
 // live mode, so the API's route table lets only a dashboard session PUT them.
@@ -378,7 +378,7 @@ func (h *SettingsHandler) get(w http.ResponseWriter, r *http.Request) {
 		respond.InternalError(w, r)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, SettingsResponse{TenantSettings: ts, NextInvoiceSequence: seq})
+	respond.JSON(w, http.StatusOK, SettingsResponse{TenantSettings: ts, NextInvoiceSequence: seq})
 }
 
 // SettingsResponse is the settings body both routes return: the stored
@@ -485,7 +485,7 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		audit.MarkSkip(r.Context())
 	}
 
-	respond.JSON(w, r, http.StatusOK, SettingsResponse{TenantSettings: result, NextInvoiceSequence: seq})
+	respond.JSON(w, http.StatusOK, SettingsResponse{TenantSettings: result, NextInvoiceSequence: seq})
 }
 
 // diffSettings returns {json_field: {"from": old, "to": new}} for every field

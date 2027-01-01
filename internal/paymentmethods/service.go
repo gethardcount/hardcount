@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/gethardcount/hardcount/internal/domain"
@@ -82,7 +83,7 @@ type Service struct {
 	store            Store
 	stripe           StripeAPI
 	customerPagesURL string // SPA base URL; setup-session return URL is customerPagesURL + setupCompletePath when caller doesn't pass one
-	auditLogger      AuditWriter
+	auditLogger      AuditLogger
 }
 
 // setupCompletePath is the SPA route Stripe Checkout redirects to
@@ -91,11 +92,11 @@ type Service struct {
 // the query string for the appropriate copy.
 const setupCompletePath = "/payment-method-added"
 
-// AuditWriter is the narrow audit surface paymentmethods needs.
+// AuditLogger is the narrow audit surface paymentmethods needs.
 // Declared here (not imported from internal/audit) so the package
 // stays decoupled and testable with a fake. Production wires
 // *audit.Logger via SetAuditLogger in wire.go.
-type AuditWriter interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -119,7 +120,7 @@ func (s *Service) SetCustomerPagesURL(u string) {
 // SetAuditLogger wires the audit-log writer. With none, as in unit tests,
 // a change to a saved card writes no audit row; wired.Must stops the server
 // from starting that way.
-func (s *Service) SetAuditLogger(a AuditWriter) {
+func (s *Service) SetAuditLogger(a AuditLogger) {
 	s.auditLogger = a
 }
 
@@ -172,7 +173,7 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	if err != nil {
 		return "", "", err
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -189,7 +190,7 @@ func (s *Service) CreateSetupSession(ctx context.Context, tenantID, customerID, 
 	metadata := map[string]string{
 		"hardcount_tenant_id":   tenantID,
 		"hardcount_customer_id": customerID,
-		"hardcount_livemode":    livemodeLabel(live),
+		"hardcount_livemode":    strconv.FormatBool(livemode),
 		"hardcount_purpose":     "portal_add_payment_method",
 	}
 	checkoutURL, sessionID, err = s.stripe.CreateSetupCheckoutSession(ctx, stripeCustomerID, successURL, cancelURL, metadata)
@@ -238,8 +239,8 @@ func isFullURL(s string) bool {
 
 // SetDefault flips is_default atomically in payment_methods, which billing
 // reads.
-func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error) {
-	pm, err := s.store.SetDefault(ctx, tenantID, customerID, pmID)
+func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error) {
+	pm, err := s.store.SetDefault(ctx, tenantID, customerID, paymentMethodID)
 	if err != nil {
 		return pm, err
 	}
@@ -282,8 +283,8 @@ func (s *Service) SetDefault(ctx context.Context, tenantID, customerID, pmID str
 // detach + promote run in a single store transaction so there is never a
 // committed "active cards but no default" window. The promoted default is
 // then best-effort synced to Stripe for display parity.
-func (s *Service) Detach(ctx context.Context, tenantID, customerID, pmID string) (PaymentMethod, error) {
-	pm, err := s.store.Get(ctx, tenantID, pmID)
+func (s *Service) Detach(ctx context.Context, tenantID, customerID, paymentMethodID string) (PaymentMethod, error) {
+	pm, err := s.store.Get(ctx, tenantID, paymentMethodID)
 	if err != nil {
 		return PaymentMethod{}, err
 	}
@@ -305,7 +306,7 @@ func (s *Service) Detach(ctx context.Context, tenantID, customerID, pmID string)
 	// chargeable method always has exactly one default. Without it, a failed
 	// promote would leave active cards but no default, and auto-charge off
 	// until the next card action.
-	detached, newDefault, err := s.store.DetachAndRebalance(ctx, tenantID, customerID, pmID)
+	detached, newDefault, err := s.store.DetachAndRebalance(ctx, tenantID, customerID, paymentMethodID)
 	if err != nil {
 		return PaymentMethod{}, err
 	}
@@ -484,11 +485,4 @@ func pmLabel(pm PaymentMethod) string {
 		return pm.Type
 	}
 	return fmt.Sprintf("%s ····%s", pm.CardBrand, pm.CardLast4)
-}
-
-func livemodeLabel(live bool) string {
-	if live {
-		return "true"
-	}
-	return "false"
 }

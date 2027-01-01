@@ -75,7 +75,7 @@ func (s *PostgresStore) ListCustomerRecordsInWindow(ctx context.Context, tenantI
 	defer postgres.Rollback(tx)
 
 	rows, err := tx.QueryContext(ctx, `
-		SELECT `+qualifiedSubCols("s")+`
+		SELECT `+qualifiedSubCols()+`
 		FROM subscriptions s
 		CROSS JOIN LATERAL (`+coverageOf("s.id")+`) c
 		WHERE s.customer_id = $1

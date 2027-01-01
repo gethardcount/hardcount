@@ -27,7 +27,7 @@ func NewCreatePreviewHandler(svc *PreviewService) *CreatePreviewHandler {
 	return &CreatePreviewHandler{svc: svc}
 }
 
-// CreatePreviewRoutes returns the sub-router. Mount at
+// Routes returns the sub-router. Mount at
 // /v1/invoices/create_preview as a sibling of /v1/invoices so chi picks
 // the more-specific pattern; the parent /invoices Mount uses /{id}
 // patterns that would otherwise capture "create_preview" as an invoice
@@ -81,5 +81,5 @@ func (h *CreatePreviewHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, result)
+	respond.JSON(w, http.StatusOK, result)
 }

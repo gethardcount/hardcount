@@ -83,7 +83,7 @@ func createHandler(runs *atomic.Int64) http.Handler {
 			return
 		}
 		runs.Add(1)
-		respond.JSON(w, r, http.StatusCreated, map[string]any{"id": "new", "amount": in.Amount})
+		respond.JSON(w, http.StatusCreated, map[string]any{"id": "new", "amount": in.Amount})
 	})
 }
 

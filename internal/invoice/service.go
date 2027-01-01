@@ -1,3 +1,6 @@
+// Package invoice stores invoices and does what an operator or a customer asks
+// of one: create, issue, void, collect, record a payment, email and print it.
+// Package billing creates the invoices for subscriptions.
 package invoice
 
 import (
@@ -81,11 +84,11 @@ type PaymentMethodReader interface {
 	PaymentReadyCustomers(ctx context.Context, tenantID string, customerIDs []string) (map[string]bool, error)
 }
 
-// StripeChecker reports whether a tenant's Stripe key for a mode can take a
+// StripeReadiness reports whether a tenant's Stripe key for a mode can take a
 // card: none is stored, Stripe refused it, or it is connected. The
 // needs-attention notices, a top-up's email and a customer's credit purchase
 // read it. Implemented by *payment.StripeClients via KeyStateFor.
-type StripeChecker interface {
+type StripeReadiness interface {
 	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
@@ -102,10 +105,10 @@ type CustomerReader interface {
 	GetMany(ctx context.Context, tenantID string, ids []string) ([]domain.Customer, error)
 }
 
-// TenantSettingsReader reads tenant settings. Handler and BuildPDFContext read
+// SettingsReader reads tenant settings. Handler and BuildPDFContext read
 // them for the PDF's company info; Service reads them through
 // TenantSettingsStore.
-type TenantSettingsReader interface {
+type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
@@ -118,7 +121,7 @@ type TenantSettingsReader interface {
 // from it, on the transaction that inserts the invoice.
 // *tenant.SettingsStore is the one implementation.
 type TenantSettingsStore interface {
-	TenantSettingsReader
+	SettingsReader
 	InvoiceNumberer
 }
 
@@ -142,26 +145,26 @@ type Service struct {
 	// reads this clock once (clock.EnsureEffectiveNow).
 	// Without that read, two reads of the time in one action could differ,
 	// and a store's stamp could fall on another time than the action's.
-	clock          clock.Clock
-	settings       TenantSettingsStore
-	taxCommitter   TaxCommitter
-	taxReverser    TaxReverser
-	creditNotes    CreditNoteTotaler
-	creditReverser CreditReverser
-	invoiceTaxer   InvoiceTaxer
-	topupTaxer     TopupTaxer
-	paymentMethods PaymentMethodReader
-	stripeChecker  StripeChecker
-	customerReader CustomerReader
-	customerSearch CustomerSearcher
-	topupCredit    TopupCreditReader
-	paymentPages   PaymentPageReader
-	cardRefusals   CardRefusalReader
-	disputes       DisputeReader
-	stripeRefunds  StripeRefunds
-	creditApplier  CreditApplier
-	currencyFacts  CustomerCurrencyFacts
-	audit          AuditLogger
+	clock           clock.Clock
+	settings        TenantSettingsStore
+	taxCommitter    TaxCommitter
+	taxReverser     TaxReverser
+	creditNotes     CreditNoteTotaler
+	creditReverser  CreditReverser
+	invoiceTaxer    InvoiceTaxer
+	topupTaxer      TopupTaxer
+	paymentMethods  PaymentMethodReader
+	stripeReadiness StripeReadiness
+	customerReader  CustomerReader
+	customerSearch  CustomerSearcher
+	topupCredit     TopupCreditReader
+	paymentPages    PaymentPageReader
+	cardRefusals    CardRefusalReader
+	disputes        DisputeReader
+	stripeRefunds   StripeRefunds
+	creditApplier   CreditApplier
+	currencyFacts   CustomerCurrencyFacts
+	auditLogger     AuditLogger
 	// collectionStopper is AfterVoid's Stripe leg. It also expires the
 	// Checkout sessions after an offline payment.
 	collectionStopper CollectionStopper
@@ -204,7 +207,7 @@ type AuditLogger interface {
 }
 
 // SetAuditLogger wires the audit logger.
-func (s *Service) SetAuditLogger(l AuditLogger) { s.audit = l }
+func (s *Service) SetAuditLogger(l AuditLogger) { s.auditLogger = l }
 
 // CustomerCurrencyFacts reads the stored facts a manual invoice's currency
 // must agree with (ADR-100, ADR-129): the customer's billing-profile currency
@@ -433,9 +436,9 @@ func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customerReader = r
 }
 
-// SetStripeChecker wires the StripeChecker.
-func (s *Service) SetStripeChecker(c StripeChecker) {
-	s.stripeChecker = c
+// SetStripeReadiness sets what reports whether a Stripe key can take a card.
+func (s *Service) SetStripeReadiness(c StripeReadiness) {
+	s.stripeReadiness = c
 }
 
 func (s *Service) Get(ctx context.Context, tenantID, id string) (domain.Invoice, error) {

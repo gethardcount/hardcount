@@ -100,8 +100,8 @@ type PaymentFailureReport struct {
 	// so a hard decline (IsHardDecline) is on record the moment the invoice
 	// reads failed. They are empty when the source did not say. An empty
 	// value never erases one already recorded.
-	DeclineCode     string
-	PaymentMethodID string
+	DeclineCode           string
+	StripePaymentMethodID string
 	// ChargedAtSeq is set only by the charge call reporting its own attempt:
 	// the charge_attempt_seq it charged with. It is that attempt's identity
 	// before the invoice has seen its PaymentIntent. So the report is

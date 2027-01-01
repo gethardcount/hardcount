@@ -14,8 +14,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// AuditWriter is the narrow audit surface tenantstripe uses.
-type AuditWriter interface {
+// AuditLogger is the narrow audit surface tenantstripe uses.
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -26,7 +26,7 @@ type AuditWriter interface {
 // session is in.
 type Handler struct {
 	svc         *Service
-	auditLogger AuditWriter
+	auditLogger AuditLogger
 }
 
 func NewHandler(svc *Service) *Handler {
@@ -36,7 +36,7 @@ func NewHandler(svc *Service) *Handler {
 // SetAuditLogger wires audit on Stripe connection management. Each
 // mutation (connect / delete / set-webhook) is a security-relevant
 // integration change — auditors look for these.
-func (h *Handler) SetAuditLogger(a AuditWriter) {
+func (h *Handler) SetAuditLogger(a AuditLogger) {
 	h.auditLogger = a
 }
 
@@ -73,7 +73,7 @@ func (h *Handler) connect(w http.ResponseWriter, r *http.Request) {
 		"action":   "connected",
 		"livemode": creds.Livemode,
 	})
-	respond.JSON(w, r, http.StatusOK, creds)
+	respond.JSON(w, http.StatusOK, creds)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +92,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if creds == nil {
 		creds = []domain.StripeProviderCredentials{}
 	}
-	respond.JSON(w, r, http.StatusOK, map[string]any{"data": creds})
+	respond.JSON(w, http.StatusOK, map[string]any{"data": creds})
 }
 
 // SetWebhookInput is the PATCH /v1/settings/stripe/{mode}/webhook body.
@@ -134,7 +134,7 @@ func (h *Handler) setWebhook(w http.ResponseWriter, r *http.Request) {
 		"action":   "webhook_secret_set",
 		"livemode": livemode,
 	})
-	respond.JSON(w, r, http.StatusOK, creds)
+	respond.JSON(w, http.StatusOK, creds)
 }
 
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {

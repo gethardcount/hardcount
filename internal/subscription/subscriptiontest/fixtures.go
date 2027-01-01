@@ -59,7 +59,7 @@ func CancelWithBill(ctx context.Context, store *subscription.PostgresStore, tena
 // or moves a subscription's billing period) proves a
 // subscription.PeriodSnapshot in its first statement (ADR-115). A fixture
 // that rewinds a subscription to "due" has no snapshot to prove.
-func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, subID string, start, end time.Time) {
+func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantID, subscriptionID string, start, end time.Time) {
 	t.Helper()
 	tx, err := db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -72,12 +72,12 @@ func SetBillingCycle(t *testing.T, ctx context.Context, db *postgres.DB, tenantI
 		       current_billing_period_end   = $2,
 		       updated_at                   = now()
 		 WHERE id = $3
-	`, start, end, subID)
+	`, start, end, subscriptionID)
 	if err != nil {
-		t.Fatalf("subscriptiontest.SetBillingCycle: update %s: %v", subID, err)
+		t.Fatalf("subscriptiontest.SetBillingCycle: update %s: %v", subscriptionID, err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		t.Fatalf("subscriptiontest.SetBillingCycle: %s matched %d rows, want 1 (wrong tenant on ctx?)", subID, n)
+		t.Fatalf("subscriptiontest.SetBillingCycle: %s matched %d rows, want 1 (wrong tenant on ctx?)", subscriptionID, n)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("subscriptiontest.SetBillingCycle: commit: %v", err)

@@ -111,5 +111,5 @@ func (h *Handler) startPurchase(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "topup")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, PurchaseResponse{URL: pageURL})
+	respond.JSON(w, http.StatusCreated, PurchaseResponse{URL: pageURL})
 }

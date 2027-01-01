@@ -29,7 +29,7 @@ func (notFoundLookup) Get(context.Context, string, string) (domain.Customer, err
 // short-circuits.
 func TestOperatorList_UnknownCustomer404s(t *testing.T) {
 	h := NewHandler(nil)
-	h.SetCustomerLookup(notFoundLookup{})
+	h.SetCustomerReader(notFoundLookup{})
 
 	r := chi.NewRouter()
 	r.Mount("/customers/{customer_id}/payment-methods", h.OperatorRoutes())

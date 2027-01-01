@@ -64,17 +64,10 @@ func checkMode(ctx context.Context, livemode bool) error {
 	if own == livemode {
 		return nil
 	}
-	ownLabel, other := modeLabel(own), modeLabel(livemode)
+	ownLabel, other := domain.ModeName(own), domain.ModeName(livemode)
 	return errs.Forbidden(fmt.Sprintf(
 		"a %s-mode request can manage only the %s-mode Stripe connection: for %s mode, use a %s-mode key or switch the dashboard to %s mode",
 		ownLabel, ownLabel, other, other, other))
-}
-
-func modeLabel(livemode bool) string {
-	if livemode {
-		return "live"
-	}
-	return "test"
 }
 
 // Connect validates key shapes, writes the credentials, then calls Stripe

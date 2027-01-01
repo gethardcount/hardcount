@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 
 	"github.com/gethardcount/hardcount/internal/platform/clock"
@@ -215,8 +216,8 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 	// Mode-scoped work: live first (the bulk of traffic), then test. One
 	// mode's errors do not gate the other — they share nothing at the
 	// DB level once the RLS predicate splits them.
-	for _, live := range []bool{true, false} {
-		s.runBillingCycleForMode(ctx, live, &panics)
+	for _, livemode := range []bool{true, false} {
+		s.runBillingCycleForMode(ctx, livemode, &panics)
 	}
 
 	duration := time.Since(start)
@@ -239,15 +240,12 @@ func (s *Scheduler) runBillingTick(ctx context.Context) {
 // There is NO scheduled "approaching-due"/reminder step here, and never has
 // been: a payment reminder is the operator's (AttentionActionEmailPaymentLink).
 //
-// Each step runs under panics' guard (see runBillingTick). live is the only
-// source of the mode: every step reads it off ctx, set here.
-func (s *Scheduler) runBillingCycleForMode(ctx context.Context, live bool, panics *scheduler.Panics) {
-	ctx = postgres.WithLivemode(ctx, live)
+// Each step runs under panics' guard (see runBillingTick). livemode is the
+// only source of the mode: every step reads it off ctx, set here.
+func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, panics *scheduler.Panics) {
+	ctx = postgres.WithLivemode(ctx, livemode)
 
-	mode := "live"
-	if !live {
-		mode = "test"
-	}
+	mode := domain.ModeName(livemode)
 
 	// Run the recovery reconcilers in their fixed order (s.reconcilers). Each
 	// finds, from what the database holds, rows whose work after a commit is

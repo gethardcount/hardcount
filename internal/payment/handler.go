@@ -168,7 +168,7 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errEventNotHardcount):
 		// The tenant's own Stripe object at the same endpoint: acknowledge.
-		respond.JSON(w, r, http.StatusOK, map[string]string{"status": "skipped", "reason": "no hardcount metadata"})
+		respond.JSON(w, http.StatusOK, map[string]string{"status": "skipped", "reason": "no hardcount metadata"})
 		return
 	}
 
@@ -197,7 +197,7 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{"status": "processed"})
+	respond.JSON(w, http.StatusOK, map[string]string{"status": "processed"})
 }
 
 // The reasons parseStripeEvent refuses an event body. The webhook handler

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+
+	"github.com/gethardcount/hardcount/internal/domain"
 )
 
 // A key is a type prefix, hc_{type}_{mode}_, then secretBytes random bytes in
@@ -23,11 +25,7 @@ const (
 // hc_ingest_test_ and so on. The visible mode lets an operator spot a test
 // key in a production config.
 func typePrefix(kt KeyType, livemode bool) string {
-	mode := "test"
-	if livemode {
-		mode = "live"
-	}
-	return "hc_" + string(kt) + "_" + mode + "_"
+	return "hc_" + string(kt) + "_" + domain.ModeName(livemode) + "_"
 }
 
 // typePrefixes are the type prefixes a key can have: each key type, live and

@@ -55,7 +55,7 @@ func (h *Handler) createMeter(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "meter")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, meter)
+	respond.JSON(w, http.StatusCreated, meter)
 }
 
 func (h *Handler) listMeters(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +70,7 @@ func (h *Handler) listMeters(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "list meters", "error", err)
 		return
 	}
-	respond.List(w, r, meters, total)
+	respond.List(w, meters, total)
 }
 
 func (h *Handler) getMeter(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +86,7 @@ func (h *Handler) getMeter(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "get meter", "error", err)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, meter)
+	respond.JSON(w, http.StatusOK, meter)
 }
 
 func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +106,7 @@ func (h *Handler) updateMeter(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "meter")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, meter)
+	respond.JSON(w, http.StatusOK, meter)
 }
 
 // PlanResponse is a plan with its prices, each in its latest version, as GET
@@ -149,7 +149,7 @@ func (h *Handler) createPlan(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "plan")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices)}})
+	respond.JSON(w, http.StatusCreated, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices)}})
 }
 
 func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +178,7 @@ func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
 	for _, p := range plans {
 		out = append(out, PlanResponse{Plan: p, Prices: pricesOrEmpty(prices[p.ID])})
 	}
-	respond.List(w, r, out, total)
+	respond.List(w, out, total)
 }
 
 func (h *Handler) getPlan(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +217,7 @@ func (h *Handler) respondPlan(w http.ResponseWriter, r *http.Request, status int
 		slog.ErrorContext(r.Context(), "get plan: price list", "error", err)
 		return
 	}
-	respond.JSON(w, r, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used, PriceList: list})
+	respond.JSON(w, status, PlanDetailResponse{PlanResponse: PlanResponse{Plan: plan, Prices: pricesOrEmpty(prices[plan.ID])}, Used: used, PriceList: list})
 }
 
 func (h *Handler) updatePlan(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +260,7 @@ func (h *Handler) listPrices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Read all the prices and take the page from them: there are few.
-	respond.List(w, r, respond.Window(pricesOrEmpty(prices), page), len(prices))
+	respond.List(w, respond.Window(pricesOrEmpty(prices), page), len(prices))
 }
 
 func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +284,7 @@ func (h *Handler) addPrice(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price")
 		return
 	}
-	respond.JSON(w, r, http.StatusCreated, writeResponse(pw))
+	respond.JSON(w, http.StatusCreated, writeResponse(pw))
 }
 
 func (h *Handler) editPrice(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +308,7 @@ func (h *Handler) editPrice(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, writeResponse(pw))
+	respond.JSON(w, http.StatusOK, writeResponse(pw))
 }
 
 func (h *Handler) removePrice(w http.ResponseWriter, r *http.Request) {
@@ -327,5 +327,5 @@ func (h *Handler) removePrice(w http.ResponseWriter, r *http.Request) {
 		respond.FromError(w, r, err, "price")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, writeResponse(pw))
+	respond.JSON(w, http.StatusOK, writeResponse(pw))
 }

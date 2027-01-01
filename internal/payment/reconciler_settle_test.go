@@ -34,7 +34,7 @@ func (r *recordingSettler) SettleSucceeded(_ context.Context, _ string, inv doma
 
 func (r *recordingSettler) SettleFailed(_ context.Context, _ string, inv domain.Invoice, f PaymentFailure, _ SettlementSource) error {
 	r.failed = append(r.failed, settledCall{invoiceID: inv.ID, piID: f.PaymentIntentID, failMsg: f.Message,
-		declineCode: f.DeclineCode, declinedCard: f.PaymentMethodID})
+		declineCode: f.DeclineCode, declinedCard: f.StripePaymentMethodID})
 	return nil
 }
 

@@ -31,7 +31,7 @@ func TestSender_NotConfigured(t *testing.T) {
 		t.Errorf("ErrSMTPNotConfigured must be a permanent send error: %v", err)
 	}
 	// Settings → Email maps this error to 409 email_not_configured.
-	if err := s.SendTestEmail(context.Background(), "t1", "ops@example.com"); !errors.Is(err, ErrSMTPNotConfigured) {
+	if err := s.SendTestEmail(context.Background(), "ops@example.com"); !errors.Is(err, ErrSMTPNotConfigured) {
 		t.Errorf("SendTestEmail on an unconfigured sender: got %v, want ErrSMTPNotConfigured", err)
 	}
 }
@@ -184,7 +184,7 @@ func TestIsPermanentSMTPBounce(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := isPermanentSMTPBounce(tt.err)
+			got := isPermanentSMTPBounce(tt.err)
 			if got != tt.permanent {
 				t.Errorf("isPermanentSMTPBounce(%v) = %v, want %v", tt.err, got, tt.permanent)
 			}

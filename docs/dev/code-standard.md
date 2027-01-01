@@ -23,6 +23,15 @@ New and changed code follows this page. Older code does not all follow it yet; s
 
 ## Go rules checked in review
 
+### Names
+
+- **One word for one thing** in code, the API, the database and logs: the [glossary](../glossary.md)'s word.
+- **Interfaces with the same methods have the same name** in every package: `AuditLogger` (`Log`), `AuditTxLogger` (`LogInTx`), `OutboxEnqueuer`, `SettingsReader`, `CustomerReader`. Each stays in the package that needs it.
+- **A bool for test or live is `livemode`,** and `domain.ModeName` turns it into "test" or "live".
+- **Write an ID's name out:** `customerID`, `subscriptionID`, `creditNoteID`, `paymentIntentID`. A card has two: ours is `paymentMethodID`, and Stripe's `pm_...` is `stripePaymentMethodID`.
+- **An error type ends in `Error`;** an error variable starts with `Err` or `err`.
+- **A store method that runs in the caller's transaction ends in `Tx`.**
+
 ### Money, tenants and the API
 
 - **Money is `int64` cents, in a field named `..._cents`.** Never a float, even to print it. Round with `internal/platform/money`, which rounds half to even.

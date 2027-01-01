@@ -39,7 +39,7 @@ var ErrSMTPNotConfigured = errors.New("email: SMTP not configured (SMTP_HOST uns
 // SMTP_HOST to a real relay.
 //
 // Customer-facing emails render as multipart/alternative (text + HTML)
-// with tenant-branded chrome pulled via SettingsGetter. The password
+// with tenant-branded chrome pulled via SettingsReader. The password
 // reset stays plain text: it carries a security-sensitive token and has no
 // tenant branding to begin with.
 type Sender struct {
@@ -70,7 +70,7 @@ type Sender struct {
 	// send to fetch the tenant's branding (logo, brand color, company
 	// name, support URL, from-name). Nil => no branding: no logo, no
 	// seller name.
-	settings SettingsGetter
+	settings SettingsReader
 
 	// stripeReady answers whether the customer can pay an invoice online,
 	// for the invoice email's copy and button. Required: without it that
@@ -91,10 +91,10 @@ type StripeReadiness interface {
 // page can take the payment.
 var ErrNoStripeCheck = errors.New("email: no Stripe connection check wired")
 
-// SettingsGetter resolves a tenantID to the tenant's public-facing
+// SettingsReader resolves a tenantID to the tenant's public-facing
 // settings. Satisfied by *tenant.SettingsStore at runtime; unit tests
 // pass a fake.
-type SettingsGetter interface {
+type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
@@ -163,7 +163,7 @@ func (s *Sender) TLSMode() string { return s.tlsMode }
 // answer: ErrSMTPNotConfigured, a refused login, a dial timeout, or success.
 // Used only by Settings → Email "Send test email", which addresses it to the
 // signed-in member's own email.
-func (s *Sender) SendTestEmail(ctx context.Context, tenantID, to string) error {
+func (s *Sender) SendTestEmail(ctx context.Context, to string) error {
 	subject := "Hardcount test email"
 	body := `This is a test email from Hardcount.
 
@@ -172,12 +172,12 @@ resets can be delivered from this server.
 
 — Hardcount
 `
-	return s.sendPlain(ctx, tenantID, to, "", subject, body)
+	return s.sendPlain(ctx, to, "", subject, body)
 }
 
 // SetSettingsGetter wires the tenant settings store so Send* methods can
 // look up branding per email. Called from wire.go; optional for tests.
-func (s *Sender) SetSettingsGetter(g SettingsGetter) { s.settings = g }
+func (s *Sender) SetSettingsGetter(g SettingsReader) { s.settings = g }
 
 // SetStripeReadiness wires the check behind the invoice email's pay
 // wording (canPayOnline). Required in the server.
@@ -195,11 +195,11 @@ func (s *Sender) canPayOnline(ctx context.Context, tenantID string) (bool, error
 	if s.stripeReady == nil {
 		return false, ErrNoStripeCheck
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return false, err
 	}
-	state, err := s.stripeReady.KeyStateFor(ctx, tenantID, live)
+	state, err := s.stripeReady.KeyStateFor(ctx, tenantID, livemode)
 	return state == domain.StripeKeyConnected, err
 }
 
@@ -286,35 +286,35 @@ func (e recipientReplyError) Unwrap() error { return e.err }
 // bounces missed) cost wasted retries; false positives (a broken relay
 // read as bounces) give up emails that would have gone out once the relay
 // was fixed, so the classifier is conservative toward "not a bounce."
-func isPermanentSMTPBounce(err error) (bool, string) {
+func isPermanentSMTPBounce(err error) bool {
 	var rcpt recipientReplyError
 	if !errors.As(err, &rcpt) {
-		return false, ""
+		return false
 	}
 	var reply *textproto.Error
 	if !errors.As(rcpt.err, &reply) {
-		return false, ""
+		return false
 	}
 	// A 4xx reply is transient even when its text quotes a 5.x.x status.
 	if reply.Code < 500 || reply.Code > 599 {
-		return false, ""
+		return false
 	}
 	var class, subject, detail int
 	if n, _ := fmt.Sscanf(reply.Msg, "%d.%d.%d", &class, &subject, &detail); n == 3 && class == 5 {
 		switch subject {
 		case 1, 2:
-			return true, err.Error()
+			return true
 		case 7:
-			return false, ""
+			return false
 		}
 	}
 	// Only the recipient-rejection codes classify as a bounce. Every
 	// other 5xx is sender or server-side and is surfaced to the
 	// operator without flipping recipient state.
 	if reply.Code >= 550 && reply.Code <= 553 {
-		return true, err.Error()
+		return true
 	}
-	return false, ""
+	return false
 }
 
 // brandingFor resolves branding for tenantID. Never errors: a missing
@@ -579,7 +579,7 @@ If you didn't request this, you can safely ignore this email — your current pa
 
 — Hardcount
 `, displayName, resetURL)
-	return s.sendPlain(ctx, tenantID, to, "", subject, body)
+	return s.sendPlain(ctx, to, "", subject, body)
 }
 
 // ---- Plaintext fallback bodies (multipart/alternative text part) ----
@@ -715,7 +715,7 @@ func (s *Sender) sendRich(ctx context.Context, msg richMessage) error {
 	}
 	cc := msg.Cc
 
-	body, err := s.buildRich(ctx, msg, cc)
+	body, err := s.buildRich(msg, cc)
 	if err != nil {
 		return fmt.Errorf("build email: %w", err)
 	}
@@ -852,14 +852,14 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 }
 
 // sendPlain is the text-only path for operator emails that stay simple.
-func (s *Sender) sendPlain(ctx context.Context, tenantID, to, fromName, subject, body string) error {
+func (s *Sender) sendPlain(ctx context.Context, to, fromName, subject, body string) error {
 	if !s.IsConfigured() {
 		return ErrSMTPNotConfigured
 	}
 	if err := checkRecipients(to, nil); err != nil {
 		return err
 	}
-	msg, err := s.buildPlain(ctx, to, fromName, subject, body)
+	msg, err := s.buildPlain(to, fromName, subject, body)
 	if err != nil {
 		return fmt.Errorf("build email: %w", err)
 	}
@@ -882,8 +882,8 @@ func (s *Sender) sendPlain(ctx context.Context, tenantID, to, fromName, subject,
 
 // buildRich renders a multipart/alternative (text + HTML) message, wrapped
 // in multipart/mixed when it carries the PDF attachment.
-func (s *Sender) buildRich(ctx context.Context, msg richMessage, cc []string) ([]byte, error) {
-	m, err := s.newMessage(ctx, msg.FromName, msg.To, cc, msg.Subject)
+func (s *Sender) buildRich(msg richMessage, cc []string) ([]byte, error) {
+	m, err := s.newMessage(msg.FromName, msg.To, cc, msg.Subject)
 	if err != nil {
 		return nil, err
 	}
@@ -897,8 +897,8 @@ func (s *Sender) buildRich(ctx context.Context, msg richMessage, cc []string) ([
 }
 
 // buildPlain renders a single text/plain message.
-func (s *Sender) buildPlain(ctx context.Context, to, fromName, subject, body string) ([]byte, error) {
-	m, err := s.newMessage(ctx, fromName, to, nil, subject)
+func (s *Sender) buildPlain(to, fromName, subject, body string) ([]byte, error) {
+	m, err := s.newMessage(fromName, to, nil, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -919,7 +919,7 @@ func (s *Sender) buildPlain(ctx context.Context, to, fromName, subject, body str
 // domain the operator authenticates with SPF and DKIM. go-mail adds the
 // Date (the time the bytes are built) and MIME-Version headers itself. No
 // User-Agent header names the library.
-func (s *Sender) newMessage(ctx context.Context, fromName, to string, cc []string, subject string) (*gomail.Msg, error) {
+func (s *Sender) newMessage(fromName, to string, cc []string, subject string) (*gomail.Msg, error) {
 	for _, addr := range append([]string{s.from, to}, cc...) {
 		if strings.IndexFunc(addr, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 			return nil, fmt.Errorf("email address %q contains a control character", addr)

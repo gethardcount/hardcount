@@ -86,7 +86,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 	if report.PaymentIntentID == "" {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("mark payment failed: a failure report needs a PaymentIntent id")
 	}
-	pi := report.PaymentIntentID
+	paymentIntentID := report.PaymentIntentID
 
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -107,10 +107,10 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 		return domain.Invoice{}, domain.PaymentFailureResult{}, fmt.Errorf("load invoice for mark-failed: %w", err)
 	}
 
-	holdsThisPI := rowPI.Valid && rowPI.String == pi
+	holdsThisPI := rowPI.Valid && rowPI.String == paymentIntentID
 	standing := domain.AttemptNotHardcount
 	if !holdsThisPI && report.ChargedAtSeq == nil && !report.External {
-		if standing, err = hardcountAttemptStandingTx(ctx, tx, id, pi); err != nil {
+		if standing, err = hardcountAttemptStandingTx(ctx, tx, id, paymentIntentID); err != nil {
 			return domain.Invoice{}, domain.PaymentFailureResult{}, err
 		}
 	}
@@ -119,8 +119,8 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 		// Not the attempt the invoice waits on: its own attempt row is the
 		// only write. A paid invoice's attempt row still records the failure —
 		// the attempt did fail.
-		if err := upsertChargeAttemptTx(ctx, tx, tenantID, id, pi,
-			domain.ChargeAttemptFailed, report.Message, amountDue, report.DeclineCode, report.PaymentMethodID); err != nil {
+		if err := upsertChargeAttemptTx(ctx, tx, tenantID, id, paymentIntentID,
+			domain.ChargeAttemptFailed, report.Message, amountDue, report.DeclineCode, report.StripePaymentMethodID); err != nil {
 			return domain.Invoice{}, domain.PaymentFailureResult{}, err
 		}
 		var inv domain.Invoice
@@ -135,7 +135,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 		return inv, domain.PaymentFailureResult{}, nil
 	}
 
-	firstNotice := !notifiedPI.Valid || notifiedPI.String != pi
+	firstNotice := !notifiedPI.Valid || notifiedPI.String != paymentIntentID
 	alreadyFailed := holdsThisPI && domain.InvoicePaymentStatus(paymentStatus) == domain.PaymentFailed
 
 	now := clock.Now(ctx)
@@ -148,7 +148,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 				updated_at = $3
 			WHERE id = $4
 			RETURNING `+invCols,
-			postgres.NullableString(report.Message), pi, now, id,
+			postgres.NullableString(report.Message), paymentIntentID, now, id,
 		).Scan(s.scanInvDest(&inv)...)
 	} else {
 		// Clear the hold only when the invoice was in flight on this
@@ -173,7 +173,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 				updated_at = $3
 			WHERE id = $4
 			RETURNING `+invCols,
-			pi, postgres.NullableString(report.Message), now, id, endsInFlightAttempt,
+			paymentIntentID, postgres.NullableString(report.Message), now, id, endsInFlightAttempt,
 		).Scan(s.scanInvDest(&inv)...)
 	}
 	if err != nil {
@@ -195,8 +195,8 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 	}
 	// Record the attempt's outcome in the same transaction, so the timeline
 	// cannot disagree with the invoice (ADR-103).
-	if err := upsertChargeAttemptTx(ctx, tx, tenantID, inv.ID, pi,
-		domain.ChargeAttemptFailed, report.Message, inv.AmountDueCents, report.DeclineCode, report.PaymentMethodID); err != nil {
+	if err := upsertChargeAttemptTx(ctx, tx, tenantID, inv.ID, paymentIntentID,
+		domain.ChargeAttemptFailed, report.Message, inv.AmountDueCents, report.DeclineCode, report.StripePaymentMethodID); err != nil {
 		return domain.Invoice{}, domain.PaymentFailureResult{}, err
 	}
 	if firstNotice {
@@ -210,7 +210,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 	return inv, domain.PaymentFailureResult{Recorded: true, FirstNotice: firstNotice}, nil
 }
 
-// hardcountAttemptStandingTx says where PaymentIntent pi stands among the
+// hardcountAttemptStandingTx says where a PaymentIntent stands among the
 // attempts Hardcount itself made on the invoice (domain.AttemptStanding). Hardcount's
 // charge writes its attempt row when it puts the PaymentIntent on the invoice,
 // before the confirm (a create Stripe refused writes one when Stripe answers),
@@ -219,7 +219,7 @@ func (s *PostgresStore) MarkPaymentFailed(ctx context.Context, tenantID, id stri
 // attempts Hardcount did not make (hosted Checkout, inserted 'external' by a
 // report) do not count. Empty-PI rows (a create Stripe refused) do: an older
 // attempt's late decline is superseded by them.
-func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, pi string) (domain.AttemptStanding, error) {
+func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, paymentIntentID string) (domain.AttemptStanding, error) {
 	var mine bool
 	var newest sql.NullString
 	err := tx.QueryRowContext(ctx, `
@@ -230,7 +230,7 @@ func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, pi s
 			(SELECT stripe_payment_intent_id FROM invoice_charge_attempts
 				WHERE invoice_id = $1 AND trigger_source IN ('auto_charge', 'charge_now', 'dunning_retry')
 				ORDER BY created_at DESC, id DESC LIMIT 1)`,
-		invoiceID, pi,
+		invoiceID, paymentIntentID,
 	).Scan(&mine, &newest)
 	if err != nil {
 		return domain.AttemptNotHardcount, fmt.Errorf("read attempt standing: %w", err)
@@ -238,7 +238,7 @@ func hardcountAttemptStandingTx(ctx context.Context, tx *sql.Tx, invoiceID, pi s
 	switch {
 	case !mine:
 		return domain.AttemptNotHardcount, nil
-	case newest.String == pi:
+	case newest.String == paymentIntentID:
 		return domain.AttemptNewest, nil
 	default:
 		return domain.AttemptSuperseded, nil
@@ -311,10 +311,10 @@ func (s *PostgresStore) MarkPaidOffline(ctx context.Context, tenantID, id string
 // The invoice books amount_paid = amount_due. When capturedCents is known
 // and differs, the same transaction records the anomaly and queues
 // payment.amount_mismatch (ADR-068).
-func (s *PostgresStore) MarkPaidByCard(ctx context.Context, tenantID, id string, stripePaymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
+func (s *PostgresStore) MarkPaidByCard(ctx context.Context, tenantID, id string, paymentIntentID string, paidAt time.Time, capturedCents int64, then func(tx *sql.Tx, fresh domain.Invoice) error) (domain.Invoice, bool, error) {
 	return s.payInvoice(ctx, tenantID, id, payment{
 		kind: settleCard, paidAt: paidAt,
-		paymentIntentID: stripePaymentIntentID, capturedCents: capturedCents, receipt: then,
+		paymentIntentID: paymentIntentID, capturedCents: capturedCents, receipt: then,
 	})
 }
 

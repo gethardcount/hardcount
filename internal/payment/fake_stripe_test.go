@@ -113,16 +113,16 @@ func paramsSig(p PaymentIntentParams) string {
 		md = append(md, k+"="+v)
 	}
 	sort.Strings(md)
-	return fmt.Sprintf("%d|%s|%s|%s|%s|%s", p.AmountCents, strings.ToLower(p.Currency), p.CustomerID, p.PaymentMethodID, p.Description, strings.Join(md, ","))
+	return fmt.Sprintf("%d|%s|%s|%s|%s|%s", p.AmountCents, strings.ToLower(p.Currency), p.CustomerID, p.StripePaymentMethodID, p.Description, strings.Join(md, ","))
 }
 
 // stripeKey is the key Stripe sees: LiveStripeClient appends the card.
-func stripeKey(p PaymentIntentParams) string { return p.IdempotencyKey + "_" + p.PaymentMethodID }
+func stripeKey(p PaymentIntentParams) string { return p.IdempotencyKey + "_" + p.StripePaymentMethodID }
 
 func (f *fakeStripe) newPI(p PaymentIntentParams, status string) *fakePI {
 	f.seq++
 	pi := &fakePI{
-		id: fmt.Sprintf("pi_fake_%d", f.seq), status: status, customer: p.CustomerID, card: p.PaymentMethodID,
+		id: fmt.Sprintf("pi_fake_%d", f.seq), status: status, customer: p.CustomerID, card: p.StripePaymentMethodID,
 		key: p.IdempotencyKey, purpose: p.Metadata["hardcount_purpose"],
 		invoiceID: p.Metadata["hardcount_invoice_id"],
 		amount:    p.AmountCents,
@@ -247,7 +247,7 @@ func (f *fakeStripe) result(pi *fakePI) PaymentIntentResult {
 		res.AmountReceivedCents = pi.amount
 	}
 	if pi.declineCode != "" {
-		res.DeclineCode, res.PaymentMethodID = pi.declineCode, pi.card
+		res.DeclineCode, res.StripePaymentMethodID = pi.declineCode, pi.card
 	}
 	return res
 }

@@ -112,8 +112,9 @@ func newResolveCache() *resolveCache {
 	}
 }
 
-// These four methods do nothing on a nil cache, so a single event needs no
-// cache.
+// customer returns the cached id of the customer with external id key. Like
+// the three methods below, it does nothing on a nil cache, so a single event
+// needs no cache.
 func (c *resolveCache) customer(key string) (string, bool) {
 	if c == nil {
 		return "", false
@@ -186,7 +187,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 		return IngestInput{}, err
 	}
 
-	custID, ok := cache.customer(extCust)
+	customerID, ok := cache.customer(extCust)
 	if !ok {
 		cust, err := h.customers.GetByExternalID(ctx, tenantID, extCust)
 		if err != nil {
@@ -199,8 +200,8 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 			}
 			return IngestInput{}, errs.Invalid("external_customer_id", fmt.Sprintf("customer %q not found", extCust))
 		}
-		custID = cust.ID
-		cache.putCustomer(extCust, custID)
+		customerID = cust.ID
+		cache.putCustomer(extCust, customerID)
 	}
 
 	meterID, ok := cache.meter(eventName)
@@ -217,7 +218,7 @@ func (h *Handler) resolve(ctx context.Context, tenantID string, evt APIEvent, ca
 	}
 
 	input := IngestInput{
-		CustomerID:     custID,
+		CustomerID:     customerID,
 		MeterID:        meterID,
 		Quantity:       quantity,
 		Dimensions:     evt.Dimensions,
@@ -265,7 +266,7 @@ func (h *Handler) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, event)
+	respond.JSON(w, http.StatusCreated, event)
 }
 
 // ingestUnavailableMessage is the message of the 503. Usually nothing was
@@ -287,7 +288,7 @@ func (h *Handler) respondIngestError(w http.ResponseWriter, r *http.Request, ten
 	if errors.Is(err, errDuplicateKey) && idempotencyKey != "" {
 		if original, gerr := h.svc.GetByIdempotencyKey(r.Context(), tenantID, idempotencyKey); gerr == nil {
 			w.Header().Set("Idempotent-Replayed", "true")
-			respond.JSON(w, r, http.StatusOK, original)
+			respond.JSON(w, http.StatusOK, original)
 			return
 		}
 	}
@@ -347,7 +348,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		events = []domain.UsageEvent{}
 	}
 
-	respond.List(w, r, events, total)
+	respond.List(w, events, total)
 }
 
 // aggregate answers GET /v1/usage-events/aggregate: totals over every event
@@ -381,7 +382,7 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) {
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "aggregate usage events", "error", err)
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, agg)
+	respond.JSON(w, http.StatusOK, agg)
 }
 
 // batchIngest stores a batch of events, all or none (Service.BatchIngest). A
@@ -480,7 +481,7 @@ func (h *Handler) batchIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusCreated, BatchResponse{
+	respond.JSON(w, http.StatusCreated, BatchResponse{
 		Ingested:       res.Inserted,
 		Deduplicated:   res.Deduplicated,
 		Total:          len(events),

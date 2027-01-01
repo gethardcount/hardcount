@@ -324,7 +324,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	// A draft has no activity yet, except an unpaid top-up: its link is sent
 	// and its card charged before its payment issues it.
 	if inv.Status == domain.InvoiceDraft && !inv.UnpaidTopup() {
-		respond.JSON(w, r, http.StatusOK, map[string]any{"events": []TimelineEvent{}, "degraded": []string{}, "truncated": false})
+		respond.JSON(w, http.StatusOK, map[string]any{"events": []TimelineEvent{}, "degraded": []string{}, "truncated": false})
 		return
 	}
 
@@ -460,7 +460,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 	// sortInvoiceTimeline.
 	sortInvoiceTimeline(events)
 
-	respond.JSON(w, r, http.StatusOK, map[string]any{"events": events, "degraded": degraded, "truncated": truncated})
+	respond.JSON(w, http.StatusOK, map[string]any{"events": events, "degraded": degraded, "truncated": truncated})
 }
 
 // subscriptionLink is the link part to the invoice's subscription, or nil

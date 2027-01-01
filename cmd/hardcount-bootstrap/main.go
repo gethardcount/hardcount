@@ -84,7 +84,7 @@ func main() {
 		// The same provisioning audit rows as the HTTP bootstrap route
 		// (ADR-090). The CLI must not be the path that mints a live key with
 		// no record.
-		Audit: auditLogger,
+		AuditLogger: auditLogger,
 	}, tenant.BootstrapOpts{
 		TenantName:      tenantName,
 		OwnerEmail:      bootstrapEmail,

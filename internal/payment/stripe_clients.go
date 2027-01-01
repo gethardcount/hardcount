@@ -100,11 +100,11 @@ func (c *StripeClients) ResolveCtx(ctx context.Context) (*stripe.Client, error) 
 	if c == nil {
 		return nil, nil
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return c.Resolve(ctx, auth.TenantID(ctx), live)
+	return c.Resolve(ctx, auth.TenantID(ctx), livemode)
 }
 
 // Has returns true iff a credential fetcher is wired. Used at server

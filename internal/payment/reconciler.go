@@ -107,7 +107,7 @@ func NewReconciler(client StripeClient, invoices ReconcileInvoiceStore, settler 
 // pages. Raised sooner, a row that panics on every tick would stop the
 // sweeps after it on every tick.
 func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return 0, []error{err}
 	}
@@ -118,12 +118,8 @@ func (r *Reconciler) Run(ctx context.Context, limit int) (int, []error) {
 	if panics.Panicked() {
 		// The panic drops errs, which only the caller logs. Log them here, so
 		// another row's failure is not hidden while one row keeps panicking.
-		mode := "live"
-		if !live {
-			mode = "test"
-		}
 		for _, err := range errs {
-			slog.ErrorContext(ctx, "reconciler error", "reconciler", "payment_unknown", "mode", mode, "error", err)
+			slog.ErrorContext(ctx, "reconciler error", "reconciler", "payment_unknown", "mode", domain.ModeName(livemode), "error", err)
 		}
 		panics.Repanic()
 	}
@@ -346,7 +342,7 @@ func (r *Reconciler) reconcileAfterOfflinePayment(ctx context.Context, inv domai
 // the customer email's reason, as on the webhook; the "reconciled:" text is
 // the invoice's only.
 func (r *Reconciler) settleDeclined(ctx context.Context, inv domain.Invoice, res PaymentIntentResult) (bool, error) {
-	return r.settle(ctx, inv, res.ID, 0, res.Purpose, "reconciled: "+res.Status, terminalFailed, res.Status, res.DeclineCode, res.PaymentMethodID, res.CardMessage)
+	return r.settle(ctx, inv, res.ID, 0, res.Purpose, "reconciled: "+res.Status, terminalFailed, res.Status, res.DeclineCode, res.StripePaymentMethodID, res.CardMessage)
 }
 
 // endWithoutPayment ends an unknown invoice's attempt whose PaymentIntent
@@ -389,7 +385,7 @@ func (r *Reconciler) recordSync(ctx context.Context, inv domain.Invoice, provide
 // during the GetPaymentIntent round-trip) and routes the terminal transition
 // through the settlement primitive so it fires the full side-effects (event,
 // email, card stamp) — identical to the webhook (ADR-049 Phase 2).
-func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string, capturedCents int64, purpose, failMsg string, kind terminalKind, providerStatus, declineCode, declinedCard, cardMessage string) (bool, error) {
+func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, paymentIntentID string, capturedCents int64, purpose, failMsg string, kind terminalKind, providerStatus, declineCode, declinedCard, cardMessage string) (bool, error) {
 	// Fresh re-read so a webhook that won the race during the round-trip is
 	// observed (the sweep-list snapshot may be stale). On read error, proceed
 	// with the snapshot — the primitive's own guards still apply.
@@ -403,7 +399,7 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 	// (an offline payment, another charge) goes on to the settlement
 	// primitive: a success is flagged as a second payment, and a decline on a
 	// paid invoice is ignored.
-	if fresh.StripePaymentIntentID == piID && (fresh.Status == domain.InvoicePaid ||
+	if fresh.StripePaymentIntentID == paymentIntentID && (fresh.Status == domain.InvoicePaid ||
 		fresh.PaymentStatus == domain.PaymentSucceeded ||
 		fresh.PaymentStatus == domain.PaymentFailed) {
 		// Stamp the row as looked at (provider_synced_at), though nothing
@@ -423,14 +419,14 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, piID string
 	case terminalSucceeded:
 		// capturedCents is the PaymentIntent's amount_received, so the
 		// amount-mismatch alarm (ADR-068) works here as on the webhook path.
-		if err := r.settler.SettleSucceeded(ctx, inv.TenantID, fresh, piID, capturedCents, SourceReconciler); err != nil {
+		if err := r.settler.SettleSucceeded(ctx, inv.TenantID, fresh, paymentIntentID, capturedCents, SourceReconciler); err != nil {
 			r.recordSync(ctx, inv, providerStatus) // so a settle that keeps failing rotates
 			return false, fmt.Errorf("settle succeeded: %w", err)
 		}
 	default:
 		if err := r.settler.SettleFailed(ctx, inv.TenantID, fresh, PaymentFailure{
-			PaymentIntentID: piID, Message: failMsg, Purpose: purpose,
-			DeclineCode: declineCode, PaymentMethodID: declinedCard, CardMessage: cardMessage,
+			PaymentIntentID: paymentIntentID, Message: failMsg, Purpose: purpose,
+			DeclineCode: declineCode, StripePaymentMethodID: declinedCard, CardMessage: cardMessage,
 		}, SourceReconciler); err != nil {
 			r.recordSync(ctx, inv, providerStatus)
 			return false, fmt.Errorf("settle failed: %w", err)

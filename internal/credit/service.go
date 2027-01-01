@@ -16,10 +16,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
+// AuditTxLogger is the narrow in-tx audit seam (ADR-090). The service builds
 // the emission content at the state-transition site; the store threads the
 // closure onto its transaction so ledger write and audit row share fate.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -40,7 +40,7 @@ type LiveBalanceReader interface {
 
 type Service struct {
 	store       Store
-	auditLogger AuditEmitter
+	auditLogger AuditTxLogger
 	customers   CustomerReader
 	live        LiveBalanceReader
 }
@@ -59,7 +59,7 @@ func NewService(store Store) *Service {
 // no audit row — and a failed ledger write could never phantom-log, but a
 // logged-then-failed pattern elsewhere could. In-tx emission makes both
 // classes unrepresentable.
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
+func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // SetCustomerReader wires the customer read that Grant and Adjust run before
 // writing. When unwired (narrow unit tests) the read is skipped.
@@ -205,20 +205,13 @@ func grantAuditMetadata(out domain.CreditLedgerEntry) map[string]any {
 	}
 }
 
-// GrantCommitForInvoiceTx appends the commit grant on the CALLER's tx, in the
-// funding invoice's currency (ADR-129), expiring at expiresAt (nil: never).
-// A top-up's payment runs it inside the settle transaction, so the grant
-// commits or rolls back with the payment (ADR-078 D2).
+// GrantCommitForInvoiceTx adds the credit a paid top-up bought, in the
+// transaction that records the payment, so neither is saved without the
+// other. The credit never expires when expiresAt is nil.
 //
-// It checks nothing: every input comes from the funding invoice and its
-// commit line, which buildLineItem and the line's CHECK validated when the
-// invoice was created, and expiresAt lies after the payment. A payment that
-// arrives must always be recorded with its grant, so nothing here refuses one.
-// The store still refuses an empty currency, and the fund-once partial unique
-// index (migration 0136) aborts the tx on a second grant for one invoice —
-// never caught here: the tx is poisoned, and the whole payment rolls back. Flat
-// args so the invoice store's consumer-side CommitFunder interface is
-// satisfied directly (zero cross-domain imports).
+// It does not check its inputs: they were checked when the invoice was made,
+// and a payment that arrived must be recorded. A second grant for the same
+// invoice breaks a unique index, which rolls the payment back.
 func (s *Service) GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber, currency string, amountCents int64, expiresAt *time.Time) (domain.CreditLedgerEntry, error) {
 	desc := "Top-up"
 	if invoiceNumber != "" {
@@ -416,13 +409,13 @@ func (s *Service) ExpireCredits(ctx context.Context) (int, []error) {
 	if err != nil {
 		return 0, []error{fmt.Errorf("list expired grants: %w", err)}
 	}
-	expired, errs := s.processExpiry(ctx, grants, rowBudget)
+	expired, rowErrs := s.processExpiry(ctx, grants, rowBudget)
 	// Each counted expiry has committed (ExpireGrantAtomic's own
 	// transaction).
 	for i := 0; i < expired; i++ {
 		recordCreditOperation("expiry")
 	}
-	return expired, errs
+	return expired, rowErrs
 }
 
 // rowBudget bounds one grant of an expiry: its transaction, with the wait for

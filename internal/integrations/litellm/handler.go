@@ -19,9 +19,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/usage"
 )
 
-// CustomerLookup finds a customer by the external id a call names.
+// CustomerReader finds a customer by the external id a call names.
 // *customer.PostgresStore implements it.
-type CustomerLookup interface {
+type CustomerReader interface {
 	GetByExternalID(ctx context.Context, tenantID, externalID string) (domain.Customer, error)
 }
 
@@ -40,13 +40,13 @@ type Ingester interface {
 // Handler serves POST /v1/integrations/litellm/spend. The proxy sends an API
 // key that may write usage (usage:ingest).
 type Handler struct {
-	customers CustomerLookup
+	customers CustomerReader
 	meters    MeterLookup
 	ingester  Ingester
 }
 
 // New returns the handler. It needs all three dependencies.
-func New(customers CustomerLookup, meters MeterLookup, ingester Ingester) *Handler {
+func New(customers CustomerReader, meters MeterLookup, ingester Ingester) *Handler {
 	return &Handler{
 		customers: customers,
 		meters:    meters,
@@ -173,7 +173,7 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	respond.JSON(w, r, http.StatusOK, resp)
+	respond.JSON(w, http.StatusOK, resp)
 }
 
 // unknownError refuses a call whose customer or meter does not exist. reason

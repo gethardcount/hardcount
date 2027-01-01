@@ -30,7 +30,7 @@ func TestBootstrap_AuditsItsProvisioning(t *testing.T) {
 		HashPassword: user.HashPassword,
 		CreateUserTx: userStore.CreateInTx,
 		CreateKeyTx:  auth.NewService(db, logger).CreateKeyTx,
-		Audit:        logger,
+		AuditLogger:  logger,
 	}, tenant.BootstrapOpts{
 		TenantName: "Bootstrap Audit Co",
 		OwnerEmail: "owner@bootstrap-audit.test",

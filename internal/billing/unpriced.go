@@ -23,8 +23,8 @@ func (u unpricedUsage) add(meterID string, qty decimal.Decimal) {
 // (live or test) the invoice was built in, which the caller reads off ctx. The
 // counter is an operator signal (float, reset on restart), never a billing
 // record.
-func (u unpricedUsage) record(live bool) {
+func (u unpricedUsage) record(livemode bool) {
 	for _, qty := range u {
-		recordUsageUnpriced(live, qty.InexactFloat64())
+		recordUsageUnpriced(livemode, qty.InexactFloat64())
 	}
 }

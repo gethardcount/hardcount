@@ -124,18 +124,18 @@ func (s *PostgresStore) RemoveMember(ctx context.Context, tenantID, actorUserID,
 // transaction: the row's tenant from app.tenant_id, and its mode from
 // app.livemode, which takes the request's mode (postgres.Livemode).
 func stampForAudit(ctx context.Context, tx *sql.Tx, tenantID string) error {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return err
 	}
-	livemode := "off"
-	if live {
-		livemode = "on"
+	setting := "off"
+	if livemode {
+		setting = "on"
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
 		return fmt.Errorf("stamp tenant: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', $1, true)`, livemode); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', $1, true)`, setting); err != nil {
 		return fmt.Errorf("stamp livemode: %w", err)
 	}
 	return nil

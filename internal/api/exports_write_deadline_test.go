@@ -65,7 +65,7 @@ func (twoAuditEntries) Stream(_ context.Context, _ string, _ audit.QueryFilter, 
 // Mutation-verify: drop the extendExportWriteDeadline call in
 // writeCSVHeaders → no deadline is set and this fails.
 func TestExport_ExtendsItsWriteDeadline(t *testing.T) {
-	h := &exportsHandler{audit: okExportAuditor{}, auditLog: twoAuditEntries{}}
+	h := &exportsHandler{auditLogger: okExportAuditor{}, auditLog: twoAuditEntries{}}
 	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 	req := httptest.NewRequest(http.MethodGet, "/v1/exports/audit-log.csv", nil)
 	req = req.WithContext(auth.WithTenantID(req.Context(), "hc_ten_test"))

@@ -169,8 +169,8 @@ type PaymentFailure struct {
 	// error, the webhook and the reconciler from the PaymentIntent's
 	// last_payment_error. They land on the attempt row with the failure
 	// (domain.PaymentFailureReport), where Collect reads them.
-	DeclineCode     string
-	PaymentMethodID string
+	DeclineCode           string
+	StripePaymentMethodID string
 	// CardMessage is Stripe's message for a card error, when the source has
 	// one (cardErrorMessage): the reason the customer's payment-failed email
 	// shows. Message is the invoice's text, and can be Hardcount's own
@@ -259,12 +259,12 @@ func (s *Stripe) settleFailed(ctx context.Context, tenantID string, inv domain.I
 		f.Message = "payment failed"
 	}
 	report := domain.PaymentFailureReport{
-		PaymentIntentID: f.PaymentIntentID,
-		Message:         f.Message,
-		DeclineCode:     f.DeclineCode,
-		PaymentMethodID: f.PaymentMethodID,
-		ChargedAtSeq:    f.ChargedAtSeq,
-		External:        f.Purpose == PurposeHostedInvoicePay,
+		PaymentIntentID:       f.PaymentIntentID,
+		Message:               f.Message,
+		DeclineCode:           f.DeclineCode,
+		StripePaymentMethodID: f.StripePaymentMethodID,
+		ChargedAtSeq:          f.ChargedAtSeq,
+		External:              f.Purpose == PurposeHostedInvoicePay,
 	}
 	// Recipient resolved before the tx, the notice enqueued inside it, gated
 	// on the first notice by the store — the same shape as the paid twin.

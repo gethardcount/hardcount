@@ -30,10 +30,10 @@ import (
 // (throttle.go, ADR-094) runs in the handler before Login. All of this
 // is well-trodden Go stdlib + x/crypto territory.
 type Service struct {
-	store    Store
-	clock    clock.Clock
-	sessions SessionWriter
-	audit    AuditTxWriter
+	store       Store
+	clock       clock.Clock
+	sessions    SessionWriter
+	auditLogger AuditTxLogger
 }
 
 // SessionWriter changes sessions. The Tx methods write on the caller's
@@ -47,20 +47,20 @@ type SessionWriter interface {
 	SetLivemode(ctx context.Context, rawID string, livemode bool, then func(tx *sql.Tx, sess session.Session) error) (session.Session, bool, error)
 }
 
-// AuditTxWriter writes an audit row on the caller's transaction.
+// AuditTxLogger writes an audit row on the caller's transaction.
 // *audit.Logger satisfies it.
-type AuditTxWriter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// NewService returns a Service. sessions and auditor write on the sign-in's
+// NewService returns a Service. sessions and auditLogger write on the sign-in's
 // and the password reset's transactions. For a sign-out and a mode switch,
 // sessions owns the transaction and calls a hook that writes the audit row.
-func NewService(store Store, clk clock.Clock, sessions SessionWriter, auditor AuditTxWriter) *Service {
+func NewService(store Store, clk clock.Clock, sessions SessionWriter, auditLogger AuditTxLogger) *Service {
 	if clk == nil {
 		clk = clock.Real()
 	}
-	return &Service{store: store, clock: clk, sessions: sessions, audit: auditor}
+	return &Service{store: store, clock: clk, sessions: sessions, auditLogger: auditLogger}
 }
 
 const (
@@ -261,7 +261,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (LoginResult, error)
 			meta["previous_session_ended"] = true
 		}
 		actx := auth.WithUserID(ctx, u.ID)
-		if err := s.audit.LogInTx(actx, tx, audit.Entry{
+		if err := s.auditLogger.LogInTx(actx, tx, audit.Entry{
 			Action:       "login",
 			ResourceType: "user",
 			ResourceID:   u.ID,
@@ -295,7 +295,7 @@ func (s *Service) Logout(ctx context.Context, rawSessionCookie string) (session.
 	return s.sessions.End(ctx, rawSessionCookie, func(tx *sql.Tx, sess session.Session) error {
 		// The session's user is the actor. The audit row takes the client
 		// address from the request's record and the request id from ctx.
-		if err := s.audit.LogInTx(auth.WithUserID(ctx, sess.UserID), tx, audit.Entry{
+		if err := s.auditLogger.LogInTx(auth.WithUserID(ctx, sess.UserID), tx, audit.Entry{
 			Action:       "logout",
 			ResourceType: "user",
 			ResourceID:   sess.UserID,
@@ -316,7 +316,7 @@ func (s *Service) SetMode(ctx context.Context, rawSessionCookie string, livemode
 	changed := false
 	sess, found, err := s.sessions.SetLivemode(ctx, rawSessionCookie, livemode, func(tx *sql.Tx, sess session.Session) error {
 		changed = true
-		if err := s.audit.LogInTx(auth.WithUserID(ctx, sess.UserID), tx, audit.Entry{
+		if err := s.auditLogger.LogInTx(auth.WithUserID(ctx, sess.UserID), tx, audit.Entry{
 			Action:       "mode_changed",
 			ResourceType: "user",
 			ResourceID:   sess.UserID,
@@ -453,7 +453,7 @@ func (s *Service) AddMember(ctx context.Context, email, workspaceID string) (lin
 func (s *Service) logCommand(ctx context.Context, tx *sql.Tx, action, userID string, more map[string]any) error {
 	meta := map[string]any{"via": "command"}
 	maps.Copy(meta, more)
-	if err := s.audit.LogInTx(ctx, tx, audit.Entry{
+	if err := s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:       action,
 		ResourceType: "user",
 		ResourceID:   userID,
@@ -508,7 +508,7 @@ func (s *Service) ConfirmReset(ctx context.Context, plaintext, newPassword strin
 		// The account owner held the token, so they are the actor. The audit
 		// row takes the client address from the request's record and the
 		// request id from ctx.
-		if err := s.audit.LogInTx(auth.WithUserID(ctx, userID), tx, audit.Entry{
+		if err := s.auditLogger.LogInTx(auth.WithUserID(ctx, userID), tx, audit.Entry{
 			Action:       "password_reset_completed",
 			ResourceType: "user",
 			ResourceID:   userID,

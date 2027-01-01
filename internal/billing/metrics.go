@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -86,13 +87,6 @@ func init() {
 	}
 }
 
-func modeLabel(live bool) string {
-	if live {
-		return "live"
-	}
-	return "test"
-}
-
 // recordBillingCycle records billing cycle metrics.
 func recordBillingCycle(generated int) {
 	billingCyclesTotal.Inc()
@@ -128,12 +122,12 @@ func recordScheduledCleanup(table string, rows int) {
 }
 
 // recordUsageUnpriced adds usage quantity that an invoice was built without
-// because no price matched it. live is the mode the invoice was built in.
-func recordUsageUnpriced(live bool, quantity float64) {
+// because no price matched it. livemode is the mode the invoice was built in.
+func recordUsageUnpriced(livemode bool, quantity float64) {
 	if quantity <= 0 {
 		return
 	}
-	usageUnpricedQuantity.WithLabelValues(modeLabel(live)).Add(quantity)
+	usageUnpricedQuantity.WithLabelValues(domain.ModeName(livemode)).Add(quantity)
 }
 
 // recordReconcilerSweep records one run of a recovery reconciler (a

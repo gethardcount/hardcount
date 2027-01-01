@@ -25,7 +25,7 @@ func TestBootstrap_KeysAreMintedLikeEveryKey(t *testing.T) {
 		HashPassword: user.HashPassword,
 		CreateUserTx: user.NewPostgresStore(db).CreateInTx,
 		CreateKeyTx:  keys.CreateKeyTx,
-		Audit:        logger,
+		AuditLogger:  logger,
 	}, tenant.BootstrapOpts{TenantName: "Setup Keys Co", OwnerEmail: "owner@setup-keys.test"})
 	if err != nil {
 		t.Fatalf("bootstrap: %v", err)

@@ -130,7 +130,7 @@ func TestPaymentError_CollectAnswer(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			withCannedStripe(t, tc.stripeStatus, tc.stripeBody)
-			_, err := NewLiveStripeClient(NewStripeClients(fixedCreds{})).ConfirmPaymentIntent(ctx, "pi_1", PaymentIntentParams{PaymentMethodID: "pm_1", IdempotencyKey: "k"})
+			_, err := NewLiveStripeClient(NewStripeClients(fixedCreds{})).ConfirmPaymentIntent(ctx, "pi_1", PaymentIntentParams{StripePaymentMethodID: "pm_1", IdempotencyKey: "k"})
 			if err == nil {
 				t.Fatal("the confirm returned no error")
 			}

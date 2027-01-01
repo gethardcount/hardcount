@@ -19,7 +19,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/testutil/testparts"
 )
 
-// failingCNEmitter satisfies creditnote.AuditEmitter and always errors — the
+// failingCNEmitter satisfies creditnote.AuditTxLogger and always errors — the
 // fault injection for the shared-fate direction (ADR-090): if the audit row
 // cannot be written, the money-document mutation it evidences must not commit.
 type failingCNEmitter struct{ calls int }
@@ -149,7 +149,7 @@ func TestCreateAudit_SharedFate(t *testing.T) {
 
 	// link creates, on a paid invoice of its own, a note of 30.00 that records
 	// a refund of 30.00 made in Stripe, with emitter writing the audit rows.
-	link := func(t *testing.T, suffix string, emitter creditnote.AuditEmitter) (domain.Customer, domain.Invoice, domain.CreditNote, error) {
+	link := func(t *testing.T, suffix string, emitter creditnote.AuditTxLogger) (domain.Customer, domain.Invoice, domain.CreditNote, error) {
 		t.Helper()
 		pi := "pi_" + suffix
 		cust, inv := seedInvoiceForCN(t, db, tenantID, suffix, domain.InvoicePaid, domain.PaymentSucceeded, pi)

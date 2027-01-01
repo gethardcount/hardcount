@@ -90,10 +90,10 @@ type PlanStarter interface {
 	NewCustomerPlan(ctx context.Context, tenantID string) (start func(tx *sql.Tx, customerID, planID string) (string, error), err error)
 }
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). The service builds
+// AuditTxLogger is the narrow in-tx audit seam (ADR-090). The service builds
 // the emission content at the mutation site; the store threads the closure
 // onto its transaction so the business write and the audit row share fate.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -103,7 +103,7 @@ type Service struct {
 	subChecker   SubscriptionChecker
 	planStarter  PlanStarter
 	planEnder    PlanEnder
-	auditLogger  AuditEmitter
+	auditLogger  AuditTxLogger
 }
 
 func NewService(store Store) *Service {
@@ -115,7 +115,7 @@ func NewService(store Store) *Service {
 // from starting that way. Distinct from Handler.SetAuditLogger (the post-hoc writer
 // still used by update / billing-profile / token-rotate) — the same
 // *audit.Logger satisfies both.
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.auditLogger = a }
+func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // SetStripeSyncer wires the copy of a billing profile to Stripe.
 func (s *Service) SetStripeSyncer(syncer StripeSyncer) {

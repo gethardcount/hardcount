@@ -146,7 +146,7 @@ func (s *PostgresStore) RecordProviderSync(ctx context.Context, tenantID, id, pr
 // attempt's PaymentIntent, so the sweep reads that charge until Stripe
 // answers (Reconciler.reconcileAfterOfflinePayment).
 func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.Time, limit int) ([]domain.Invoice, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (s *PostgresStore) ListUnknownPayments(ctx context.Context, olderThan time.
 		-- left out: the sweep is what notices when their payment finishes.
 		ORDER BY provider_synced_at ASC NULLS FIRST, updated_at ASC
 		LIMIT $3
-	`, olderThan, live, limit)
+	`, olderThan, livemode, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +289,8 @@ func (s *PostgresStore) EndAttemptAfterOfflinePayment(ctx context.Context, tenan
 //     'unknown'. On a row upsertChargeAttemptTx inserted (trigger
 //     'external') it writes its own trigger, actor and date, since its
 //     caller made the attempt.
-func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, piID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, paymentMethodID string) error {
-	if piID == "" {
+func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID, paymentIntentID string, outcome domain.ChargeAttemptOutcome, reason string, amountCents int64, declineCode, stripePaymentMethodID string) error {
+	if paymentIntentID == "" {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `
@@ -313,7 +313,7 @@ func upsertChargeAttemptTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID,
 			stripe_payment_method_id = CASE WHEN EXCLUDED.stripe_payment_method_id <> ''
 				THEN EXCLUDED.stripe_payment_method_id ELSE invoice_charge_attempts.stripe_payment_method_id END,
 			updated_at = now()`,
-		tenantID, invoiceID, piID, outcome, reason, amountCents, declineCode, paymentMethodID, clock.Now(ctx).UTC())
+		tenantID, invoiceID, paymentIntentID, outcome, reason, amountCents, declineCode, stripePaymentMethodID, clock.Now(ctx).UTC())
 	if err != nil {
 		return fmt.Errorf("upsert charge attempt in settle tx: %w", err)
 	}

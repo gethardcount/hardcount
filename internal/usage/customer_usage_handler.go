@@ -48,7 +48,7 @@ func (h *CustomerUsageHandler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respond.JSON(w, r, http.StatusOK, result)
+	respond.JSON(w, http.StatusOK, result)
 }
 
 // parseUsagePeriodQuery reads ?from= and ?to=, each an RFC 3339 time or a

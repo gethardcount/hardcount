@@ -190,7 +190,7 @@ func seedFinalized(t *testing.T, fi *fakeInvoices, fc *fakeCustomers, fs *fakeSe
 	return inv
 }
 
-func newTestHandler(fi InvoiceResolver, fc CustomerGetter, fs SettingsGetter, stripe CheckoutSessionCreator) *Handler {
+func newTestHandler(fi InvoiceResolver, fc CustomerReader, fs SettingsReader, stripe CheckoutSessionCreator) *Handler {
 	return New(Deps{
 		Invoices:    fi,
 		Customers:   fc,

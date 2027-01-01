@@ -106,23 +106,23 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 	// only fires because the client never got built. Also avoids any
 	// pretence of touching Stripe — clientForCtx returns nil from a
 	// pure local credential lookup when nothing is connected.
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
 	client, err := p.clientForCtx(ctx)
 	if err != nil {
-		return p.handleFailure(ctx, live, "credentials_unreadable",
-			fmt.Errorf("stripe tax: read Stripe credentials for livemode=%v: %w", live, err))
+		return p.handleFailure(ctx, livemode, "credentials_unreadable",
+			fmt.Errorf("stripe tax: read Stripe credentials for livemode=%v: %w", livemode, err))
 	}
 	if client == nil {
-		return p.handleFailure(ctx, live, "no_client_for_mode",
-			fmt.Errorf("stripe tax: no Stripe credentials connected for livemode=%v — connect Stripe in Settings → Payments or change tax provider", live))
+		return p.handleFailure(ctx, livemode, "no_client_for_mode",
+			fmt.Errorf("stripe tax: no Stripe credentials connected for livemode=%v — connect Stripe in Settings → Payments or change tax provider", livemode))
 	}
 
 	// Stripe Tax needs at minimum a country to resolve jurisdiction.
 	if req.CustomerAddress.Country == "" {
-		return p.handleFailure(ctx, live, "no_country",
+		return p.handleFailure(ctx, livemode, "no_country",
 			fmt.Errorf("stripe tax: customer has no country on billing profile"))
 	}
 
@@ -135,7 +135,7 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 
 	calc, err := client.V1TaxCalculations.Create(ctx, params)
 	if err != nil {
-		return p.handleFailure(ctx, live, "api_error", fmt.Errorf("stripe tax: %w", err))
+		return p.handleFailure(ctx, livemode, "api_error", fmt.Errorf("stripe tax: %w", err))
 	}
 	// The expanded line_items is a paged list: an invoice with more lines
 	// than its first page comes back has_more=true. Page the rest from the
@@ -144,7 +144,7 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 		all := make([]*stripe.TaxCalculationLineItem, 0, len(req.LineItems))
 		for li, lerr := range client.V1TaxCalculations.ListLineItems(ctx, &stripe.TaxCalculationListLineItemsParams{Calculation: stripe.String(calc.ID)}) {
 			if lerr != nil {
-				return p.handleFailure(ctx, live, "api_error", fmt.Errorf("stripe tax: list calculation line items: %w", lerr))
+				return p.handleFailure(ctx, livemode, "api_error", fmt.Errorf("stripe tax: list calculation line items: %w", lerr))
 			}
 			all = append(all, li)
 		}
@@ -169,10 +169,10 @@ func (p *StripeTaxProvider) Calculate(ctx context.Context, req Request) (*Result
 // Operators who genuinely want manual-rate billing set
 // tax_provider=manual at the tenant level; mixed Stripe+manual is no
 // longer expressible.
-func (p *StripeTaxProvider) handleFailure(ctx context.Context, live bool, reason string, failErr error) (*Result, error) {
+func (p *StripeTaxProvider) handleFailure(ctx context.Context, livemode bool, reason string, failErr error) (*Result, error) {
 	slog.WarnContext(ctx, "stripe tax failed, refusing the request",
 		"reason", reason, "error", failErr,
-		"livemode", live,
+		"livemode", livemode,
 	)
 	stripeTaxOutcomes.WithLabelValues("refused", reason).Inc()
 	return nil, failErr

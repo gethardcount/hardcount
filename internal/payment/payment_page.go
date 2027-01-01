@@ -50,16 +50,16 @@ type PaymentPage struct {
 	// first, and the Stripe idempotency key comes from the claim, so one
 	// invoice can never hold two live sessions that take payment.
 	sessions *CheckoutSessionStore
-	// audit emits inside the transaction (ADR-090), so the hosted-checkout
+	// auditLogger emits inside the transaction (ADR-090), so the hosted-checkout
 	// claim, the flow's one lasting change, carries its evidence atomically.
 	// It is set at construction: a public money path reached with a
 	// customer's token must never run unaudited without a word.
-	audit *audit.Logger
+	auditLogger *audit.Logger
 }
 
 // NewPaymentPage returns the creator of invoice payment pages.
 func NewPaymentPage(clients *StripeClients, ensurer stripeCustomerEnsurer, sessions *CheckoutSessionStore, auditLogger *audit.Logger) *PaymentPage {
-	return &PaymentPage{clients: clients, ensurer: ensurer, sessions: sessions, audit: auditLogger}
+	return &PaymentPage{clients: clients, ensurer: ensurer, sessions: sessions, auditLogger: auditLogger}
 }
 
 // CreateInvoicePaymentSession returns the address of the Stripe page for inv.
@@ -162,7 +162,7 @@ func (a *PaymentPage) CreateInvoicePaymentSession(
 	}
 
 	emit := func(tx *sql.Tx, claim CheckoutClaim) error {
-		return a.audit.LogInTx(ctx, tx, audit.Entry{
+		return a.auditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionUpdate,
 			ResourceType:  "invoice",
 			ResourceID:    inv.ID,

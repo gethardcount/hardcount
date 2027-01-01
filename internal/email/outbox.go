@@ -105,8 +105,7 @@ func IsPermanentSendError(err error) bool {
 	if errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) || errors.Is(err, ErrSMTPNotConfigured) {
 		return true
 	}
-	permanent, _ := isPermanentSMTPBounce(err)
-	return permanent
+	return isPermanentSMTPBounce(err)
 }
 
 // ErrPayloadDecode marks a row whose payload cannot be decoded — it will

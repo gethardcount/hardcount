@@ -9,12 +9,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// MaxLen refuses a value of more than max characters (runes, not bytes), as
+// MaxLen refuses a value of more than maxChars characters (runes, not bytes), as
 // OpenAPI's maxLength counts. It returns an errs.Invalid, so callers can
 // show the message on the named field.
-func MaxLen(field, value string, max int) error {
-	if utf8.RuneCountInString(value) > max {
-		return errs.Invalid(field, "must be at most "+strconv.Itoa(max)+" characters")
+func MaxLen(field, value string, maxChars int) error {
+	if utf8.RuneCountInString(value) > maxChars {
+		return errs.Invalid(field, "must be at most "+strconv.Itoa(maxChars)+" characters")
 	}
 	return nil
 }

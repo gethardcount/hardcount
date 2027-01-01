@@ -264,11 +264,11 @@ func TestSendEmail_RefusesDraftAndVoided(t *testing.T) {
 			sender := &ccCapturingSender{}
 			h := testparts.Fill(&Handler{svc: testparts.Fill(NewService(store, nil, newMemNumberer())), emailSender: sender, emailConfigured: true})
 			h.svc.SetHostedPayConfigured(tc.topupWithout != "link")
-			var checker StripeChecker = stripeConnection(tc.topupWithout != "stripe")
+			var checker StripeReadiness = stripeConnection(tc.topupWithout != "stripe")
 			if tc.topupWithout == "key" {
 				checker = &countingStripe{state: domain.StripeKeyRefused}
 			}
-			h.svc.SetStripeChecker(checker)
+			h.svc.SetStripeReadiness(checker)
 			h.customers = staticCustomerGetter{cust: domain.Customer{ID: "cus_cc", DisplayName: "CC Co", Email: "ap@acme.test"}}
 
 			rr := sendReq(t, h, inv.ID, `{"email":"ap@acme.test"}`)

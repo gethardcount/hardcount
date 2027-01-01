@@ -138,7 +138,7 @@ func TestList_AttentionReadsOncePerPage(t *testing.T) {
 	svc.SetPaymentMethodReader(pms)
 	svc.SetCustomerReader(custs)
 	svc.SetPaymentPageReader(pages)
-	svc.SetStripeChecker(stripe)
+	svc.SetStripeReadiness(stripe)
 
 	got, _, err := svc.List(ctx, ListFilter{TenantID: "t1"})
 	if err != nil {
@@ -186,7 +186,7 @@ func TestGet_AttentionMatchesListRow(t *testing.T) {
 	}
 	svc := testparts.Fill(NewService(store, nil, newMemNumberer()))
 	svc.SetCustomerReader(&countingCustomers{email: map[string]string{"cus_1": "a@acme.test"}})
-	svc.SetStripeChecker(&countingStripe{})
+	svc.SetStripeReadiness(&countingStripe{})
 
 	one, err := svc.Get(ctx, "t1", "inv_1")
 	if err != nil {

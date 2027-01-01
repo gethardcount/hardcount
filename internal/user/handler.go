@@ -36,7 +36,7 @@ type Handler struct {
 	email            EmailSender // required
 	dashboardBaseURL string      // canonical dashboard origin for reset links; never from request headers. empty => reset emails disabled
 	smtpConfigured   bool        // SMTP wired at boot (email.Sender.IsConfigured); drives the email_delivery hint
-	auditLogger      AuditRecorder
+	auditLogger      AuditLogger
 	throttle         *LoginThrottle // nil only in unit tests that build a bare handler
 }
 
@@ -45,10 +45,10 @@ type Handler struct {
 // one checks every password, as before the throttle.
 func (h *Handler) SetLoginThrottle(t *LoginThrottle) { h.throttle = t }
 
-// AuditRecorder writes the audit row of the password-reset request. A nil
+// AuditLogger writes the audit row of the password-reset request. A nil
 // recorder leaves that request with no row, which the unit tests that build
 // a bare handler rely on.
-type AuditRecorder interface {
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -57,7 +57,7 @@ type AuditRecorder interface {
 // on their own transaction (Service.Login, Logout, SetMode, ConfirmReset).
 // A failed sign-in writes no row: it has no workspace to file one under, and
 // a row would say the address exists. It goes to the security log.
-func (h *Handler) SetAuditLogger(a AuditRecorder) { h.auditLogger = a }
+func (h *Handler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
 // auditResetRequest writes the audit row of a password-reset request for the
 // account userID, outside a transaction. The row has no actor (anyone can ask
@@ -231,7 +231,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 	recordLogin("ok")
 	h.cookie.SetCookie(w, res.RawSessionID, res.Session.ExpiresAt)
-	respond.JSON(w, r, http.StatusOK, LoginResponse{
+	respond.JSON(w, http.StatusOK, LoginResponse{
 		UserID:    res.User.ID,
 		TenantID:  res.TenantID,
 		Email:     res.User.Email,
@@ -280,7 +280,7 @@ func (h *Handler) setMode(w http.ResponseWriter, r *http.Request) {
 	}
 	session.NameActor(r.Context(), sess)
 
-	respond.JSON(w, r, http.StatusOK, map[string]any{
+	respond.JSON(w, http.StatusOK, map[string]any{
 		"livemode": sess.Livemode,
 	})
 }
@@ -430,7 +430,7 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 	if h.dashboardBaseURL == "" || !h.smtpConfigured {
 		emailDelivery = "not_configured"
 	}
-	respond.JSON(w, r, http.StatusOK, map[string]string{
+	respond.JSON(w, http.StatusOK, map[string]string{
 		"message":        "if an account exists for that email, a password-reset link has been sent",
 		"email_delivery": emailDelivery,
 	})
@@ -453,7 +453,7 @@ func (h *Handler) checkPasswordResetToken(w http.ResponseWriter, r *http.Request
 		respond.ValidationCoded(w, r, "token", "invalid_or_expired", "the reset link is unknown, expired or already used")
 		return
 	}
-	respond.JSON(w, r, http.StatusOK, map[string]any{"valid": true})
+	respond.JSON(w, http.StatusOK, map[string]any{"valid": true})
 }
 
 // confirmPasswordReset sets a new password from a reset link. The password
@@ -491,7 +491,7 @@ func (h *Handler) confirmPasswordReset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	respond.JSON(w, r, http.StatusOK, map[string]string{
+	respond.JSON(w, http.StatusOK, map[string]string{
 		"message": "password updated — sign in with your new password",
 	})
 }

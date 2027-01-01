@@ -73,11 +73,11 @@ func (h *Handler) topupSendRefusal(ctx context.Context, inv domain.Invoice) erro
 	if inv.PublicToken == "" {
 		return errs.InvalidState("This top-up's email is a link to its payment page, and the link can't be built: its link token could not be read. Withdraw it and create another.")
 	}
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return err
 	}
-	key, err := h.svc.stripeChecker.KeyStateFor(ctx, inv.TenantID, live)
+	key, err := h.svc.stripeReadiness.KeyStateFor(ctx, inv.TenantID, livemode)
 	if err != nil {
 		return fmt.Errorf("read the Stripe connection: %w", err)
 	}
@@ -131,7 +131,7 @@ func (h *Handler) emailInvoice(ctx context.Context, tenantID string, inv domain.
 			return err
 		}
 	} else {
-		pdfBytes, err := RenderPDF(ctx, inv, items, bt, cnInfos, ci)
+		pdfBytes, err := RenderPDF(inv, items, bt, cnInfos, ci)
 		if err != nil {
 			return fmt.Errorf("%w: %w", errInvoicePDF, err)
 		}

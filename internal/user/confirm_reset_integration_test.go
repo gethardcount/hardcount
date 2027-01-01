@@ -59,17 +59,17 @@ func newResetIT(t *testing.T) resetIT {
 	return it
 }
 
-func (it resetIT) service(sessions SessionWriter, auditor AuditTxWriter) *Service {
+func (it resetIT) service(sessions SessionWriter, auditor AuditTxLogger) *Service {
 	return NewService(NewPostgresStore(it.db), clock.Real(), sessions, auditor)
 }
 
-func (it resetIT) handler(sessions SessionWriter, auditor AuditTxWriter) http.Handler {
+func (it resetIT) handler(sessions SessionWriter, auditor AuditTxLogger) http.Handler {
 	return requesttest.Root(NewHandler(it.service(sessions, auditor), session.CookieConfig{}, stubEmailSender{}, "", false).Routes())
 }
 
 // confirm posts the reset form with password to a handler whose service
 // uses sessions and auditor for the steps inside the reset's transaction.
-func (it resetIT) confirm(t *testing.T, password string, sessions SessionWriter, auditor AuditTxWriter) *httptest.ResponseRecorder {
+func (it resetIT) confirm(t *testing.T, password string, sessions SessionWriter, auditor AuditTxLogger) *httptest.ResponseRecorder {
 	t.Helper()
 	body, _ := json.Marshal(ConfirmResetReq{Token: it.token, Password: password})
 	req := httptest.NewRequest(http.MethodPost, "/password-reset/confirm", strings.NewReader(string(body)))

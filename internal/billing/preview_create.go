@@ -9,10 +9,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// CustomerLookup is the narrow surface PreviewService needs from
+// CustomerReader is the narrow surface PreviewService needs from
 // customer.Store. Returns errs.ErrNotFound for cross-tenant IDs (RLS hides
 // the row); the handler propagates that as 404 customer_not_found.
-type CustomerLookup interface {
+type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
@@ -25,13 +25,13 @@ type CustomerLookup interface {
 // (rateUsageWindows, rate.go).
 type PreviewService struct {
 	engine        *Engine
-	customers     CustomerLookup
+	customers     CustomerReader
 	subscriptions ActiveSubscriptionReader
 }
 
 // NewPreviewService wires the composition. All three collaborators are
 // required.
-func NewPreviewService(engine *Engine, customers CustomerLookup, subscriptions ActiveSubscriptionReader) *PreviewService {
+func NewPreviewService(engine *Engine, customers CustomerReader, subscriptions ActiveSubscriptionReader) *PreviewService {
 	return &PreviewService{
 		engine:        engine,
 		customers:     customers,

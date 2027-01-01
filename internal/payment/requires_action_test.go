@@ -54,7 +54,7 @@ func TestConfirmPaymentIntent_PaymentNeedingTheCustomerFailsAsConfirmDecline(t *
 
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
-	_, err := c.ConfirmPaymentIntent(ctx, "pi_1G8JtxDpqHItWkFAnB32FhtI", PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.ConfirmPaymentIntent(ctx, "pi_1G8JtxDpqHItWkFAnB32FhtI", PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 
 	if len(stub.forms) != 1 {
 		t.Fatalf("requests to Stripe = %d, want 1", len(stub.forms))
@@ -152,7 +152,7 @@ func TestChargeCalls_ErrorOnRequiresActionNamesCardPaymentMethodType(t *testing.
 
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
-	p := PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"}
+	p := PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"}
 	created, err := c.CreateUnconfirmedPaymentIntent(ctx, p)
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -206,7 +206,7 @@ func TestCreatePaymentIntent_RequestRefusalIsDefiniteWithNoCardWords(t *testing.
 	withCannedStripe(t, http.StatusBadRequest, stripeDashboardMethodsRefusal)
 	ctx := auth.WithTenantID(postgres.WithLivemode(context.Background(), true), "t1")
 	c := NewLiveStripeClient(NewStripeClients(fixedCreds{}))
-	_, err := c.CreateUnconfirmedPaymentIntent(ctx, PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"})
+	_, err := c.CreateUnconfirmedPaymentIntent(ctx, PaymentIntentParams{AmountCents: 1099, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"})
 
 	var pe *PaymentError
 	if !errors.As(err, &pe) {

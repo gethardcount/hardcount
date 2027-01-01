@@ -1,7 +1,6 @@
 package email
 
 import (
-	"context"
 	"mime"
 	"net/mail"
 	"strings"
@@ -53,7 +52,7 @@ func TestBuiltHeaders_FromName(t *testing.T) {
 		"looks like addr": "billing@evil.com <x@evil.com>",
 	} {
 		t.Run(name, func(t *testing.T) {
-			raw, err := s.buildRich(context.Background(), richMessage{
+			raw, err := s.buildRich(richMessage{
 				To: "ap@acme.test", Subject: "Invoice", TextBody: "b", HTMLBody: "<p>b</p>", FromName: fromName,
 			}, nil)
 			if err != nil {
@@ -74,7 +73,7 @@ func TestBuiltHeaders_FromName(t *testing.T) {
 	}
 
 	t.Run("empty name yields bare address", func(t *testing.T) {
-		raw, err := s.buildPlain(context.Background(), "ap@acme.test", "", "Reset", "body")
+		raw, err := s.buildPlain("ap@acme.test", "", "Reset", "body")
 		if err != nil {
 			t.Fatalf("buildPlain: %v", err)
 		}
@@ -96,10 +95,10 @@ func TestBuiltHeaders_Subject(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for builder, build := range map[string]func() ([]byte, error){
 				"rich": func() ([]byte, error) {
-					return s.buildRich(context.Background(), richMessage{To: "ap@acme.test", Subject: subject, TextBody: "b", HTMLBody: "<p>b</p>"}, nil)
+					return s.buildRich(richMessage{To: "ap@acme.test", Subject: subject, TextBody: "b", HTMLBody: "<p>b</p>"}, nil)
 				},
 				"plain": func() ([]byte, error) {
-					return s.buildPlain(context.Background(), "ap@acme.test", "", subject, "body")
+					return s.buildPlain("ap@acme.test", "", subject, "body")
 				},
 			} {
 				raw, err := build()
@@ -117,7 +116,7 @@ func TestBuiltHeaders_Subject(t *testing.T) {
 		})
 	}
 	// A plain ASCII subject is written as is, not encoded.
-	raw, err := s.buildPlain(context.Background(), "ap@acme.test", "", "Invoice HC-001 is ready", "body")
+	raw, err := s.buildPlain("ap@acme.test", "", "Invoice HC-001 is ready", "body")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,24 +132,24 @@ func TestBuiltHeaders_AddressRefused(t *testing.T) {
 	s := injectionTestSender()
 	bad := "ap@acme.test" + injection
 
-	if raw, err := s.buildPlain(context.Background(), bad, "", "x", "b"); err == nil {
+	if raw, err := s.buildPlain(bad, "", "x", "b"); err == nil {
 		t.Errorf("buildPlain with a CRLF To: want an error, got\n%s", raw)
 	}
-	if raw, err := s.buildRich(context.Background(), richMessage{To: bad, Subject: "x", TextBody: "b", HTMLBody: "b"}, nil); err == nil {
+	if raw, err := s.buildRich(richMessage{To: bad, Subject: "x", TextBody: "b", HTMLBody: "b"}, nil); err == nil {
 		t.Errorf("buildRich with a CRLF To: want an error, got\n%s", raw)
 	}
-	if raw, err := s.buildRich(context.Background(), richMessage{To: "ap@acme.test", Subject: "x", TextBody: "b", HTMLBody: "b"},
+	if raw, err := s.buildRich(richMessage{To: "ap@acme.test", Subject: "x", TextBody: "b", HTMLBody: "b"},
 		[]string{"finance@acme.test", "cc@acme.test" + injection}); err == nil {
 		t.Errorf("buildRich with a CRLF Cc: want an error, got\n%s", raw)
 	}
 	badFrom := &Sender{host: "smtp.example.com", port: "587", from: "billing@hardcount.dev" + injection}
-	if raw, err := badFrom.buildPlain(context.Background(), "ap@acme.test", "", "x", "b"); err == nil {
+	if raw, err := badFrom.buildPlain("ap@acme.test", "", "x", "b"); err == nil {
 		t.Errorf("buildPlain with a CRLF SMTP_FROM: want an error, got\n%s", raw)
 	}
 
 	// Control: the same addresses without the CRLF build, and every one is
 	// in its header.
-	raw, err := s.buildRich(context.Background(), richMessage{To: "ap@acme.test", Subject: "x", TextBody: "b", HTMLBody: "b"},
+	raw, err := s.buildRich(richMessage{To: "ap@acme.test", Subject: "x", TextBody: "b", HTMLBody: "b"},
 		[]string{"finance@acme.test", "cc@acme.test"})
 	if err != nil {
 		t.Fatalf("clean addresses: %v", err)

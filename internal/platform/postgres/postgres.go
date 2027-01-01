@@ -47,8 +47,8 @@ type livemodeCtxKey struct{}
 // from their token's row, and background workers per row or per mode. BeginTx
 // reads it to set app.livemode, which the RLS policy filters on alongside
 // tenant.
-func WithLivemode(ctx context.Context, live bool) context.Context {
-	return context.WithValue(ctx, livemodeCtxKey{}, &live)
+func WithLivemode(ctx context.Context, livemode bool) context.Context {
+	return context.WithValue(ctx, livemodeCtxKey{}, &livemode)
 }
 
 // ErrLivemodeUnset means ctx carries no livemode. Every entry point sets one
@@ -84,12 +84,12 @@ func (db *DB) BeginTx(ctx context.Context, mode TxMode, tenantID string) (*sql.T
 		if tid == "" {
 			return nil, ErrTenantUnset
 		}
-		live, err := Livemode(ctx)
+		livemode, err := Livemode(ctx)
 		if err != nil {
 			return nil, err
 		}
 		lm = "off"
-		if live {
+		if livemode {
 			lm = "on"
 		}
 	}

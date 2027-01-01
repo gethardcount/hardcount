@@ -398,14 +398,14 @@ func (m *memStore) ReleaseChargeHold(_ context.Context, _, _ string, _ domain.Ch
 // with prices before tax.
 type memNumberer struct {
 	next     int
-	settings TenantSettingsReader
+	settings SettingsReader
 }
 
 func newMemNumberer() *memNumberer { return &memNumberer{} }
 
 // withSettings answers Get from r: a test's own tenant settings, or a read
 // error.
-func (m *memNumberer) withSettings(r TenantSettingsReader) *memNumberer {
+func (m *memNumberer) withSettings(r SettingsReader) *memNumberer {
 	m.settings = r
 	return m
 }

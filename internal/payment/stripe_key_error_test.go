@@ -28,7 +28,7 @@ const (
 )
 
 func createParams() PaymentIntentParams {
-	return PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", PaymentMethodID: "pm_x", IdempotencyKey: "k"}
+	return PaymentIntentParams{AmountCents: 100, Currency: "usd", CustomerID: "cus_x", StripePaymentMethodID: "pm_x", IdempotencyKey: "k"}
 }
 
 // assertKeyError checks the error is a skip (ErrPaymentTransient), not a

@@ -49,9 +49,9 @@ type BalanceLowData interface {
 	BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, currency string, since time.Time, extra map[string]any) (map[string]any, error)
 }
 
-// Enqueuer queues an outbound webhook event in the caller's transaction.
+// OutboxEnqueuer queues an outbound webhook event in the caller's transaction.
 // *webhook.OutboxStore implements it.
-type Enqueuer interface {
+type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
 
@@ -69,14 +69,14 @@ type Warner struct {
 	marks    MarksReader
 	figures  Figures
 	balances BalanceLowData
-	outbox   Enqueuer
+	outbox   OutboxEnqueuer
 
 	// searched is when each mode's last whole run in this process started.
 	searched map[bool]time.Time
 }
 
 // NewWarner returns a Warner. Call Start to run it.
-func NewWarner(store *PostgresStore, figures Figures, balances BalanceLowData, outbox Enqueuer) *Warner {
+func NewWarner(store *PostgresStore, figures Figures, balances BalanceLowData, outbox OutboxEnqueuer) *Warner {
 	return &Warner{store: store, marks: store, figures: figures, balances: balances, outbox: outbox, searched: map[bool]time.Time{}}
 }
 
@@ -92,17 +92,17 @@ func (w *Warner) Run(ctx context.Context) {
 		slog.ErrorContext(ctx, "credit warning: the accounts' warning levels were not read", "error", err)
 		return
 	}
-	for _, live := range []bool{true, false} {
-		w.runMode(postgres.WithLivemode(ctx, live), live, levels)
+	for _, livemode := range []bool{true, false} {
+		w.runMode(postgres.WithLivemode(ctx, livemode), livemode, levels)
 	}
 }
 
 // runMode checks the candidates of every account in one mode, warnReads at a
 // time over all accounts.
-func (w *Warner) runMode(ctx context.Context, live bool, levels []Level) {
+func (w *Warner) runMode(ctx context.Context, livemode bool, levels []Level) {
 	started := time.Now()
 	since := started.Add(-warnMostBack)
-	if last := w.searched[live]; last.After(since) {
+	if last := w.searched[livemode]; last.After(since) {
 		since = last
 	}
 	since = since.Add(-warnLookBack)
@@ -117,7 +117,7 @@ func (w *Warner) runMode(ctx context.Context, live bool, levels []Level) {
 	wg.Wait()
 	// A run cut short searches its window again next time.
 	if ctx.Err() == nil {
-		w.searched[live] = started
+		w.searched[livemode] = started
 	}
 }
 

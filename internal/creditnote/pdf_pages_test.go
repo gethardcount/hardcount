@@ -1,7 +1,6 @@
 package creditnote
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/gethardcount/hardcount/internal/domain"
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
-	"github.com/gethardcount/hardcount/internal/platform/clock"
 	"github.com/gethardcount/hardcount/internal/testutil/pdftest"
 )
 
@@ -239,7 +237,7 @@ func TestRenderPDF_PageBreaks(t *testing.T) {
 	for n := 1; n <= 60; n++ {
 		t.Run(fmt.Sprintf("lines=%d", n), func(t *testing.T) {
 			cn, items := longCreditNote(n, domain.CreditNoteIssued)
-			out, err := RenderPDF(context.Background(), cn, items, longOrig, bt, company)
+			out, err := RenderPDF(cn, items, longOrig, bt, company)
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -265,7 +263,7 @@ func TestRenderPDF_PageBreaks_LongReason(t *testing.T) {
 		words = append(words, fmt.Sprintf("w%03d", i))
 	}
 	cn.Reason = strings.Join(words, " ")
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -307,7 +305,7 @@ func TestRenderPDF_PageBreaks_TallClosingBlock(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			cn, items := longCreditNote(5, domain.CreditNoteIssued)
-			out, err := RenderPDF(context.Background(), cn, items, c.orig, BillToInfo{Name: "Acme Corp"}, c.company)
+			out, err := RenderPDF(cn, items, c.orig, BillToInfo{Name: "Acme Corp"}, c.company)
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}
@@ -327,7 +325,7 @@ func TestRenderPDF_PageBreaks_TallClosingBlock(t *testing.T) {
 func TestRenderPDF_PageBreaks_VoidEveryPage(t *testing.T) {
 	t.Parallel()
 	cn, items := longCreditNote(60, domain.CreditNoteVoided)
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -349,7 +347,7 @@ func TestRenderPDF_THBAmountHasCurrency(t *testing.T) {
 	cn, items := longCreditNote(1, domain.CreditNoteIssued)
 	cn.Currency = "THB"
 	cn.TotalCents = 123456
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp"}, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -367,7 +365,7 @@ func TestRenderPDF_AccentedLettersPrintWhole(t *testing.T) {
 	t.Parallel()
 	cn, items := longCreditNote(1, domain.CreditNoteIssued)
 	bt := BillToInfo{Name: "José Müller Ñandú Ãö", AddressLine1: "Rua São João 12, Köln"}
-	out, err := RenderPDF(context.Background(), cn, items, longOrig, bt, CompanyInfo{Name: "Seller Ltd"})
+	out, err := RenderPDF(cn, items, longOrig, bt, CompanyInfo{Name: "Seller Ltd"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -383,12 +381,11 @@ func TestRenderPDF_AccentedLettersPrintWhole(t *testing.T) {
 	}
 }
 
-// The footer says when the file was made, in machine time, even when the
-// work carries another instant: that instant dates the note, not the file.
+// The footer says when the file was made, in machine time, not when the note
+// was issued.
 func TestRenderPDF_GeneratedOnIsMachineTime(t *testing.T) {
 	cn, items := longCreditNote(2, domain.CreditNoteIssued)
-	ctx := clock.WithEffectiveNow(context.Background(), time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
-	out, err := RenderPDF(ctx, cn, items, longOrig, BillToInfo{Name: "Acme Corp", Country: "US"}, CompanyInfo{Name: "Seller Ltd", Country: "US"})
+	out, err := RenderPDF(cn, items, longOrig, BillToInfo{Name: "Acme Corp", Country: "US"}, CompanyInfo{Name: "Seller Ltd", Country: "US"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

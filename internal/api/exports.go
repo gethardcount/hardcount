@@ -82,11 +82,11 @@ const (
 	usageExportMaxSpanDays = 366
 )
 
-// exportAuditor writes the export's own audit row, on its own transaction.
-// An export is a read, so there is no business transaction for ADR-090's
-// LogInTx to join. *audit.Logger satisfies it. Its Log detaches from the
-// caller's cancellation, which is the property this path needs.
-type exportAuditor interface {
+// AuditLogger writes an audit row on its own transaction. An export and a
+// test email change no row, so there is no transaction for the audit row to
+// join. *audit.Logger implements it, and its Log still writes after the
+// client has gone.
+type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
@@ -97,26 +97,26 @@ type auditStreamer interface {
 }
 
 type exportsHandler struct {
-	customers *customer.PostgresStore
-	invoices  *invoice.PostgresStore
-	usage     *usage.PostgresStore
-	audit     exportAuditor
-	auditLog  auditStreamer
+	customers   *customer.PostgresStore
+	invoices    *invoice.PostgresStore
+	usage       *usage.PostgresStore
+	auditLogger AuditLogger
+	auditLog    auditStreamer
 }
 
 func newExportsHandler(
 	c *customer.PostgresStore,
 	i *invoice.PostgresStore,
 	u *usage.PostgresStore,
-	auditor exportAuditor,
+	auditLogger AuditLogger,
 	auditLog auditStreamer,
 ) *exportsHandler {
 	return &exportsHandler{
-		customers: c,
-		invoices:  i,
-		usage:     u,
-		audit:     auditor,
-		auditLog:  auditLog,
+		customers:   c,
+		invoices:    i,
+		usage:       u,
+		auditLogger: auditLogger,
+		auditLog:    auditLog,
 	}
 }
 
@@ -209,7 +209,7 @@ func extendExportWriteDeadline(w http.ResponseWriter, r *http.Request) {
 // a permanent record. resource_id is empty for the same reason: a bulk export
 // has no single subject.
 func (h *exportsHandler) auditExport(r *http.Request, tenantID, resourceType, filename string, filters map[string]any) error {
-	return h.audit.Log(r.Context(), tenantID, domain.AuditActionExport, resourceType, "", "",
+	return h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionExport, resourceType, "", "",
 		map[string]any{
 			"format":   "csv",
 			"filename": filename,

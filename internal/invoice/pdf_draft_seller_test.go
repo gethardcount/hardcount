@@ -1,7 +1,6 @@
 package invoice
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -38,7 +37,7 @@ func TestIssueDateRows_DraftIsNotIssued(t *testing.T) {
 func TestRenderPDF_VoidedDraftWasNeverIssued(t *testing.T) {
 	render := func(inv domain.Invoice, items []domain.InvoiceLineItem) pdftest.Page {
 		t.Helper()
-		out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
+		out, err := RenderPDF(inv, items, BillToInfo{Name: "Acme Corp"}, nil, CompanyInfo{Name: "Seller Ltd"})
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
@@ -118,7 +117,7 @@ func TestRenderPDF_DraftWithoutSeller(t *testing.T) {
 		IssuedAt: &now, Memo: "Draft add-on",
 	}
 	items := []domain.InvoiceLineItem{{Description: "Add-on", LineType: domain.LineTypeAddOn, Quantity: 1, UnitAmountCents: 9900, AmountCents: 9900}}
-	out, err := RenderPDF(context.Background(), inv, items, BillToInfo{Name: "Northwind"}, nil, CompanyInfo{AddressLine1: "1 Main St"})
+	out, err := RenderPDF(inv, items, BillToInfo{Name: "Northwind"}, nil, CompanyInfo{AddressLine1: "1 Main St"})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

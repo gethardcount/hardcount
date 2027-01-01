@@ -76,7 +76,7 @@ func issuedMetadata(cn domain.CreditNote, facts map[string]any) map[string]any {
 // write it records (ADR-090). It returns the logger's error as it is: a
 // store's emit callback returns it to the store, which wraps it.
 func (s *Service) auditNoteTx(ctx context.Context, tx *sql.Tx, action string, cn domain.CreditNote, md map[string]any) error {
-	return s.audit.LogInTx(ctx, tx, audit.Entry{
+	return s.auditLogger.LogInTx(ctx, tx, audit.Entry{
 		Action:        action,
 		ResourceType:  "credit_note",
 		ResourceID:    cn.ID,
@@ -249,13 +249,13 @@ type NumberGenerator interface {
 }
 
 type Service struct {
-	store    Store
-	invoices InvoiceReader
-	refunder Refunder
-	credits  CreditGranter
-	numbers  NumberGenerator
-	taxRev   TaxReverser
-	audit    AuditEmitter
+	store       Store
+	invoices    InvoiceReader
+	refunder    Refunder
+	credits     CreditGranter
+	numbers     NumberGenerator
+	taxRev      TaxReverser
+	auditLogger AuditTxLogger
 	// clock is the server's clock: the router's clk, the one the engine
 	// bills by. Who binds a credit-note action's time:
 	//   - a request, the API (api.bindRequestTime), with one read of the
@@ -277,10 +277,10 @@ type Service struct {
 	unbilled     UnbilledUsageReader
 }
 
-// AuditEmitter is the narrow in-tx audit seam (ADR-090). Every issue writes
+// AuditTxLogger is the narrow in-tx audit seam (ADR-090). Every issue writes
 // the credit_note.issued row on its own coordinator tx — one canonical row
 // for every issue.
-type AuditEmitter interface {
+type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
@@ -289,7 +289,7 @@ func NewService(store Store, invoices InvoiceReader, refunder Refunder, credits 
 }
 
 // SetAuditLogger wires in-tx audit emission for the note writes (ADR-090).
-func (s *Service) SetAuditLogger(a AuditEmitter) { s.audit = a }
+func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 
 // SetClock wires the server's clock (see the clock field). The router passes
 // the clock the server bills by; the default is the machine's.

@@ -492,7 +492,7 @@ func (s *PostgresStore) invoicesMatching(ctx context.Context, tenantID string, i
 // may be under way: a charge whose result is not known yet, a charge hold,
 // or a hosted payment page the sweep has not settled.
 func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error) {
-	live, err := postgres.Livemode(ctx)
+	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +512,7 @@ func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy 
 		  AND (i.created_at, i.id) > ($3, $4)
 		ORDER BY i.created_at, i.id
 		LIMIT $5
-	`, live, madeBy, after.At, after.ID, limit)
+	`, livemode, madeBy, after.At, after.ID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list abandoned customer top-ups: %w", err)
 	}

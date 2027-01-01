@@ -46,7 +46,7 @@ func TestSend_RefusesNonBareRecipient(t *testing.T) {
 	t.Run("plain email", func(t *testing.T) {
 		srv := newScriptedSMTP(t)
 		s := newCCTestSender(t, srv)
-		err := s.sendPlain(context.Background(), "t1", "Bob <bob@acme.test>", "", "Reset your password", "b")
+		err := s.sendPlain(context.Background(), "Bob <bob@acme.test>", "", "Reset your password", "b")
 		if err == nil || !IsPermanentSendError(err) {
 			t.Errorf("sendPlain: err %v, want a permanent error", err)
 		}
@@ -65,7 +65,7 @@ func TestSend_RefusesNonBareRecipient(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sendRich: %v", err)
 		}
-		if err := s.sendPlain(context.Background(), "t1", "owner@acme.test", "", "Reset your password", "b"); err != nil {
+		if err := s.sendPlain(context.Background(), "owner@acme.test", "", "Reset your password", "b"); err != nil {
 			t.Fatalf("sendPlain: %v", err)
 		}
 		want := []string{"ap@acme.test", "o'neil+ar@acme.co.uk", "owner@acme.test"}

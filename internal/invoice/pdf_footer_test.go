@@ -28,7 +28,7 @@ func renderedText(t *testing.T, inv domain.Invoice, items []domain.InvoiceLineIt
 	if err != nil {
 		t.Fatalf("pdf context: %v", err)
 	}
-	out, err := RenderPDF(context.Background(), inv, items, bt, cns, ci)
+	out, err := RenderPDF(inv, items, bt, cns, ci)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestRenderPDF_GeneratedOnIsMachineTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pdf context: %v", err)
 	}
-	out, err := RenderPDF(ctx, inv, items, bt, cns, ci)
+	out, err := RenderPDF(inv, items, bt, cns, ci)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}

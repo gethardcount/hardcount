@@ -45,7 +45,7 @@ func TestStore_RefusesOtherTenantAndMode_RealPostgres(t *testing.T) {
 	tenantB := testutil.CreateTestTenant(t, db, "Stripe RLS B")
 	seed := func(tenantID string, live bool, tag string) domain.StripeProviderCredentials {
 		t.Helper()
-		mode := modeLabel(live)
+		mode := domain.ModeName(live)
 		c, err := store.Upsert(asCaller(ctx, tenantID, live), UpsertInput{
 			TenantID: tenantID, Livemode: live,
 			SecretKey: "sk_" + mode + "_FAKE_" + tag, PublishableKey: "pk_" + mode + "_FAKE_" + tag,
@@ -83,7 +83,7 @@ func TestStore_RefusesOtherTenantAndMode_RealPostgres(t *testing.T) {
 					t.Errorf("%s reached the target row: before %+v, after %+v (still there: %v)", write, was, now, ok)
 				}
 			}
-			mode := modeLabel(tc.live)
+			mode := domain.ModeName(tc.live)
 			was := credentialRows(t, admin)[tc.id]
 			_, err := store.Upsert(caller, UpsertInput{
 				TenantID: tc.tenantID, Livemode: tc.live,
