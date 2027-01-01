@@ -21,8 +21,8 @@ import (
 //
 // Each ends the active subscription with a final invoice, and a move then
 // creates the new one. All of it is one transaction that holds the
-// customer-rules lock, the lock that every change to a customer's plan, status
-// or billing currency takes.
+// customer-rules lock (postgres.LockCustomerRulesTx), which every change to a
+// customer's plan, status or billing currency takes.
 
 // PlanChange is the answer to a plan change: the customer after it, and the
 // final invoice, left out when there was nothing to bill.
@@ -82,8 +82,8 @@ func (s *Service) pricePlanEnd(ctx context.Context, tenantID, customerID, keep s
 
 // checkPlanNotMovedTx returns ErrPeriodMoved unless the customer's active
 // subscription is still the one pricePlanEnd read, or still none. tx must hold
-// the customer-rules lock. Every plan change takes it, so one that committed
-// since is seen here.
+// the customer-rules lock (postgres.LockCustomerRulesTx). Every plan change
+// takes it, so one that committed since is seen here.
 func (s *Service) checkPlanNotMovedTx(ctx context.Context, tx *sql.Tx, e *planEnd) error {
 	active, _, err := s.store.ActiveByCustomerTx(ctx, tx, e.customerID)
 	if err != nil {
@@ -292,8 +292,9 @@ func (s *Service) startPlanTx(ctx context.Context, tx *sql.Tx, tenantID, custome
 // (ADR-067), with no transaction open. It returns two functions:
 //
 //   - end ends the plan as EndPlan does, on the archive's transaction, which
-//     must hold the customer-rules lock. It returns ErrPeriodMoved, with
-//     nothing written, when the plan changed since it was priced;
+//     must hold the customer-rules lock (postgres.LockCustomerRulesTx). It
+//     returns ErrPeriodMoved, with nothing written, when the plan changed
+//     since it was priced;
 //   - afterCommit collects the final invoice, once the archive has committed.
 func (s *Service) PrepareEndPlan(ctx context.Context, tenantID, customerID string) (end func(tx *sql.Tx) error, afterCommit func(), err error) {
 	e, err := s.pricePlanEnd(ctx, tenantID, customerID, "")

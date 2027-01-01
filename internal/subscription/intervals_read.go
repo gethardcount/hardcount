@@ -24,8 +24,9 @@ import (
 //
 // A subscription can have several rows, from releases where it could change
 // plan. They are read as one span, billed at plan_id. Migration 00312 made
-// sure that is right for time not invoiced yet. A gap in time already invoiced
-// reads as covered, which only an estimate can meet (ADR-101).
+// sure that is right for time not invoiced yet. In time already invoiced, a gap
+// between two rows counts as covered too. Only an estimate of a past window
+// reads that (ADR-101).
 func coverageOf(subscriptionID string) string {
 	return `
 		SELECT COALESCE(min(bi.starts_at) FILTER (WHERE bi.ends_at IS NULL OR bi.ends_at > bi.starts_at), max(bi.ends_at)) AS starts_at,

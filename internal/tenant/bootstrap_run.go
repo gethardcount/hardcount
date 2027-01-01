@@ -197,8 +197,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		return BootstrapResult{}, err
 	}
 
-	// Write the owner user, and the audit rows of the tenant and the owner, in
-	// live mode. They belong to no mode.
+	// Set live mode for the owner user and the audit rows of the tenant and
+	// the owner. None of them belongs to a mode, but an audit row must have one.
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', 'on', true)`); err != nil {
 		return BootstrapResult{}, fmt.Errorf("set livemode: %w", err)
 	}

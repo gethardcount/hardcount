@@ -29,8 +29,8 @@ type ReturnEntry struct {
 	CustomerID string
 	InvoiceID  string
 	Currency   string
-	// AmountCents is how much to give back. More than the invoice used, less
-	// what it already got back, is refused.
+	// AmountCents is how much to give back. It is refused when the invoice has
+	// less than that still to get back.
 	AmountCents int64
 	Description string
 	// At is when the credit is returned; zero means clock.Now(ctx). The return
@@ -49,8 +49,8 @@ type usageDraw struct {
 
 // restorePlan is how much of a return goes back to which block.
 type restorePlan struct {
-	// Legs is each block and the cents that go back to it, in the order they
-	// are restored.
+	// Legs are the parts of the return: each block and the cents that go back
+	// to it, in the order they are restored.
 	Legs []drainedBlock
 	// OutstandingCents is what the invoice used and no earlier return has
 	// given back. Legs add up to the amount asked for, or to this when it is
@@ -201,9 +201,9 @@ func (s *PostgresStore) ReturnCreditTx(ctx context.Context, tx *sql.Tx, tenantID
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err
 	}
 	// Use one instant both to date the return and to judge which grants have
-	// expired: after the customer's latest entry (entryDateTx). With a later
-	// date than the judgement, credit could go back to a grant as usable, and
-	// the sweep would then write it off with a date before the return.
+	// expired: after the customer's latest entry (entryDateTx). If grants were
+	// judged at an earlier one, credit could go back to a grant as usable, and
+	// the expiry sweep would then write it off with a date before the return.
 	at, err := entryDateTx(ctx, tx, tenantID, in.CustomerID, at)
 	if err != nil {
 		return domain.CreditLedgerEntry{}, domain.CreditReturn{}, err

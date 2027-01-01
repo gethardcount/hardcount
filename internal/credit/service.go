@@ -63,7 +63,8 @@ func (s *Service) SetAuditLogger(a AuditTxLogger) { s.auditLogger = a }
 // starting that way.
 func (s *Service) SetCustomerReader(r CustomerReader) { s.customers = r }
 
-// grantCapMessage refuses more credit than domain.MaxCreditGrantCents at once.
+// grantCapMessage is the error for granting more than
+// domain.MaxCreditGrantCents at once. Keep its figure the same as the constant.
 // The field is in cents, so the message gives the limit in cents and in the
 // currency's main unit.
 const grantCapMessage = "cannot exceed 100000000 (1,000,000.00 in that currency)"
@@ -251,7 +252,8 @@ func (s *Service) LockTopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, te
 }
 
 // TopupGrantAndBalanceTx is LockTopupGrantAndBalanceTx without the lock, to
-// show the figures and to preview a refund. They can change at once.
+// show the figures and to preview a refund. Without it they can change right
+// after the read.
 func (s *Service) TopupGrantAndBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, invoiceID string, at time.Time) (domain.TopupGrant, int64, bool, error) {
 	st, spendable, found, err := s.store.ReadTopupGrantAndBalanceTx(ctx, tx, tenantID, invoiceID, at)
 	if err != nil || !found {
@@ -330,9 +332,8 @@ func (s *Service) ReverseForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID,
 
 	// Give back only what is still used. Credit notes of releases before
 	// v0.13.0 may have given some of it back already, when the invoice was
-	// unpaid. Every credit-note grant on an invoice that can be voided is of
-	// that kind: the other kind was for a paid invoice, which cannot be
-	// voided.
+	// unpaid. A credit note on a paid invoice gave new credit instead, but a paid
+	// invoice cannot be voided, so none of those count here.
 	totalUsed := used.UsedCents - used.ReturnedCents
 	if totalUsed <= 0 {
 		return domain.CreditReturn{}, nil // Credit notes already returned everything that was applied

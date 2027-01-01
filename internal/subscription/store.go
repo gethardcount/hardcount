@@ -59,8 +59,8 @@ type Store interface {
 	// plan when that is empty. It takes the plan's name. found is false, with
 	// nothing written, when no plan is named and there is no default.
 	//
-	// A move must hold the customer-rules lock. A new customer needs no lock,
-	// because no other transaction can see them yet.
+	// Call it in WithCustomerRulesLock for a move. A new customer needs no
+	// lock, because no other transaction can see them yet.
 	//
 	// It refuses:
 	//   - an unknown plan, as invalid plan_id;
@@ -94,8 +94,8 @@ type Store interface {
 	ClosePeriodTx(ctx context.Context, tx *sql.Tx, id string, expected PeriodSnapshot, periodStart, periodEnd time.Time) error
 
 	// CancelTx cancels the subscription at `at` and returns the row as
-	// canceled. It also ends its open billing interval. Call it under the
-	// customer-rules lock, before any other write.
+	// canceled. It also ends its open billing interval. Call it in
+	// WithCustomerRulesLock, before any other write.
 	//
 	// On the same tx the caller must then write the final invoice, the audit
 	// row and EnqueueCanceledTx, and roll back if one fails. A cancel saved

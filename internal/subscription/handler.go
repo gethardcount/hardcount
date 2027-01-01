@@ -50,7 +50,7 @@ func (h *Handler) tenantLoc(ctx context.Context, tenantID string) (*time.Locatio
 // invoice. It does nothing when sub has no current period.
 //
 // If the time zone cannot be read, the field stays empty. Dates in the wrong
-// zone would be wrong, and the change this answers has already been saved.
+// zone would be wrong. It is no error, because the plan change is saved by now.
 func (h *Handler) stampPeriodDisplay(ctx context.Context, sub *domain.Subscription) {
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
 		loc, err := h.tenantLoc(ctx, sub.TenantID)
@@ -118,8 +118,9 @@ func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, chan
 	if err != nil {
 		// Answer 409 concurrent_change when the plan changed on both attempts,
 		// or when the request lost a deadlock or a lock wait. The client may
-		// send it again (ADR-136): at most an ended period was invoiced, and
-		// that happens once. ErrPeriodMoved gets a message of its own.
+		// send it again (ADR-136): the plan did not change, and a period
+		// invoiced on the way is not invoiced twice. ErrPeriodMoved gets a
+		// message of its own.
 		if errors.Is(err, ErrPeriodMoved) {
 			err = errs.InvalidState("the customer's plan changed while this change was priced; send the request again").WithCode("concurrent_change")
 		}

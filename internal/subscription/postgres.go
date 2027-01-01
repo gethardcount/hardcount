@@ -38,7 +38,7 @@ type OutboxEnqueuer interface {
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
 // enqueueLifecycle queues one event about sub, as tx saved it. An error must
-// fail the change, so a change is never saved without its event.
+// fail the change, so on a server a change is never saved without its event.
 func (s *PostgresStore) enqueueLifecycle(ctx context.Context, tx *sql.Tx, eventType string, sub domain.Subscription, extra map[string]any) error {
 	if s.outbox == nil {
 		return nil
@@ -119,8 +119,8 @@ func (s *PostgresStore) CreateOnPlanTx(ctx context.Context, tx *sql.Tx, tenantID
 // createInTx inserts the subscription and its billing interval, and queues
 // subscription.created, on tx.
 //
-// It does not check for an archived customer. MovePlan refuses one under the
-// customer-rules lock, and a new customer is active.
+// It does not check for an archived customer. MovePlan refuses one in
+// WithCustomerRulesLock, and a new customer is active.
 func (s *PostgresStore) createInTx(ctx context.Context, tx *sql.Tx, tenantID string, sub domain.Subscription) (domain.Subscription, error) {
 	id := postgres.NewID("hc_sub")
 	now := clock.Now(ctx)
@@ -308,7 +308,7 @@ func (s *PostgresStore) EnqueueCanceledTx(ctx context.Context, tx *sql.Tx, cance
 // again, this request starts later and goes through. In a move, the old plan
 // ends at the instant the new one starts, which passes.
 //
-// The customer-rules lock makes sure a move sees every end that committed
+// A move runs in WithCustomerRulesLock, so it sees every end that committed
 // first. A new customer has no earlier subscription.
 func refuseStartBeforeEndTx(ctx context.Context, tx *sql.Tx, sub domain.Subscription) error {
 	var lastEnd sql.NullTime
@@ -383,9 +383,9 @@ func (s *PostgresStore) GetDueBilling(ctx context.Context, dueBy time.Time, excl
 // bills one at a time, so waiting for that lock would hold up every
 // subscription after it. It comes back on a later page or run.
 //
-// This does not stop two runs from billing one subscription twice: the locks
-// end with this read. ClosePeriodTx does. The run that loses gets
-// ErrPeriodMoved before it writes an invoice.
+// The locks end with this read, so two runs can still get the same
+// subscription. ClosePeriodTx stops them from billing it twice: the run that
+// loses gets ErrPeriodMoved before it writes an invoice.
 func queryDue(ctx context.Context, tx *sql.Tx, dueBy time.Time, exclude []string, limit int, scope string, scopeArgs ...any) ([]domain.Subscription, error) {
 	if limit <= 0 {
 		limit = 50

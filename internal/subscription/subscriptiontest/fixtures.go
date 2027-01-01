@@ -26,8 +26,9 @@ func Cancel(ctx context.Context, store *subscription.PostgresStore, tenantID, id
 }
 
 // CancelWithBill cancels a subscription (CancelTx) and runs billFn, in a
-// transaction that holds the customer-rules lock, as a plan's end does. It
-// commits when both succeed.
+// transaction that holds the customer-rules lock
+// (postgres.LockCustomerRulesTx), as a plan's end does. It commits when both
+// succeed.
 func CancelWithBill(ctx context.Context, store *subscription.PostgresStore, tenantID, id string, expected subscription.PeriodSnapshot, at time.Time, billFn func(tx *sql.Tx, canceled domain.Subscription) error) (domain.Subscription, error) {
 	sub, err := store.Get(ctx, tenantID, id)
 	if err != nil {

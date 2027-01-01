@@ -422,8 +422,8 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Record the fields that changed. When none did, say so, or the audit
-	// check reports this PUT as a change without an audit row.
+	// Record the fields that changed. When none did, call audit.MarkSkip, or
+	// mw.AuditCoverage reports this PUT as a change without an audit row.
 	if changed := diffSettings(before, result); len(changed) > 0 {
 		// File the row in test mode, whatever mode the operator is viewing, as
 		// for other account events such as a password reset. Both modes share
@@ -536,8 +536,8 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if ts.NetPaymentTerms < 0 {
 		return errs.Invalid("net_payment_terms", "cannot be negative (0 = due immediately)")
 	}
-	// The level credit.balance_low is sent below must be above 0. Null turns
-	// the event off. A balance of 0 has an event of its own,
+	// This is the balance below which credit.balance_low is sent. Refuse 0 and
+	// less. Null turns the event off. A balance of 0 has an event of its own,
 	// credit.balance_depleted.
 	if ts.CreditBalanceLowThresholdCents != nil && *ts.CreditBalanceLowThresholdCents <= 0 {
 		return errs.Invalid("credit_balance_low_threshold_cents",
@@ -550,8 +550,8 @@ func validateSettings(ts *domain.TenantSettings) error {
 			fmt.Sprintf("must be between 1 and %d days; leave it unset for credit that never expires", maxTopupCreditValidDays))
 	}
 	// Refuse less than 50, Stripe's smallest charge in USD and EUR
-	// (docs.stripe.com/currencies): no card could pay it. In a currency with a
-	// higher minimum, the payment is refused.
+	// (docs.stripe.com/currencies): no card could pay it. Some currencies have
+	// a higher minimum. That is not checked here; Stripe refuses the payment.
 	if m := ts.CustomerTopupMinCents; m != nil && (*m < minCustomerTopupCents || *m > domain.MaxCreditGrantCents) {
 		return errs.Invalid("customer_topup_min_cents",
 			fmt.Sprintf("must be from %d to %d; leave it unset to stop customers buying credit from their link", minCustomerTopupCents, domain.MaxCreditGrantCents))

@@ -146,8 +146,9 @@ func (s *PostgresStore) LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, te
 }
 
 // appendEntryInTx inserts one ledger entry on tx and queues the balance events
-// it causes. reason is why the balance fell, if it did. The exported appends
-// write only grants, which raise it, so the reason they pass is never sent.
+// it causes. reason is why the balance fell, if it did. AppendEntry and
+// AppendEntryTx write only grants, which raise it, so the reason they pass is
+// never sent.
 func (s *PostgresStore) appendEntryInTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry, reason domain.CreditBalanceReason) (domain.CreditLedgerEntry, error) {
 	out, before, err := s.insertEntryInTx(ctx, tx, tenantID, entry)
 	if err != nil {
@@ -165,8 +166,8 @@ func (s *PostgresStore) appendEntryInTx(ctx context.Context, tx *sql.Tx, tenantI
 // once, for the net change.
 //
 // entry.ConsumedCents is saved as given. Only a return's entry sets it, to its
-// whole amount: that credit is back on other blocks, so the entry itself must
-// have none left to spend.
+// whole amount: that credit is back on other blocks, and left here as well it
+// could be spent twice.
 func (s *PostgresStore) insertEntryInTx(ctx context.Context, tx *sql.Tx, tenantID string, entry domain.CreditLedgerEntry) (domain.CreditLedgerEntry, int64, error) {
 	// Every entry has a currency, in capitals (ADR-129). A missing one is a
 	// bug in the caller, so the error is plain, not a 4xx.
@@ -778,9 +779,9 @@ func (s *PostgresStore) ApplyToInvoiceAtomic(ctx context.Context, tenantID, cust
 	}
 	if drainable > currentBalance {
 		// The blocks have more left than the balance, so some negative entry
-		// was not taken from a block. The opposite gets no warning, because it
-		// is normal while an expired grant waits for the sweep. hardcount
-		// doctor compares every block, so it finds both.
+		// was not taken from a block. Log no warning when they have less: that
+		// is normal while an expired grant waits for the expiry sweep. The
+		// command `hardcount doctor` compares every block, so it finds both.
 		slog.WarnContext(ctx, "credit ledger drift: drainable block capacity > balance",
 			"customer_id", customerID,
 			"currency", currency,
@@ -1066,8 +1067,8 @@ var ErrCommitInsufficientRemaining = errors.New("commit grant has insufficient r
 
 // balanceWriteOffColumns are three totals of credit that went without an
 // invoice using it: expired, revoked by credit notes, and deducted by an
-// operator. With total_used they cover every negative entry, so total_granted
-// is the sum of total_used, the three and the balance.
+// operator. With total_used they cover every negative entry, so
+// total_granted = total_used + these three + the balance.
 //
 // A revocation and a deduction are both negative adjustments. Only a
 // revocation has the reason credit_revoked (revokeCommitSliceTx).
@@ -1195,8 +1196,9 @@ func (s *PostgresStore) BalanceLowDataTx(ctx context.Context, tx *sql.Tx, tenant
 
 // GetSpendableBalanceTx leaves out what is left of expired blocks: it stays in
 // the balance until the expiry sweep writes it off, but drainPositiveBlocks
-// skips it. The expiry test here is the opposite of the draw's, so keep the
-// two in step. One statement reads both sums, so they are of the same moment.
+// skips it. Both must use the same expiry test, or this would show credit an
+// invoice cannot use. Keep both sums in one statement, so they are of the same
+// moment.
 func (s *PostgresStore) GetSpendableBalanceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string, at time.Time) (map[string]int64, error) {
 	return currencyCentsTx(ctx, tx, spendableSQL, tenantID, customerID, at)
 }
@@ -1350,13 +1352,14 @@ func (s *PostgresStore) ListExpiredGrants(ctx context.Context) ([]domain.CreditL
 	}
 	defer postgres.Rollback(tx)
 
-	// ExpireGrantAtomic reads what is left of each grant again under the lock,
-	// but does not check again whether a draw is owed. Two conditions leave a
-	// grant out:
+	// List the expired grants to write off. Two conditions leave one out:
 	//   - consumed_cents < amount_cents: it is used up or already expired;
 	//   - domain.CreditDrawOwedSQL: a draw is still owed. A subscription due
 	//     by the grant's expiry, or a period's or a cancel's invoice issued by
 	//     then and still to be collected, may use it.
+	//
+	// ExpireGrantAtomic checks the first again under the lock, but not the
+	// second.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT g.id, g.tenant_id, g.customer_id, g.amount_cents, g.consumed_cents, g.expires_at
 		FROM customer_credit_ledger g
