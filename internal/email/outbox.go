@@ -209,8 +209,8 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailTy
 	}
 
 	id := postgres.NewID("hc_emob")
-	// effective_at is when the action happened, which a test clock may set
-	// (ADR-104). created_at is the database's time, and orders the queue.
+	// effective_at is when the action happened: the time in ctx (ADR-104).
+	// created_at is the database's time, and orders the queue.
 	effectiveAt := clock.Now(ctx).UTC()
 	// Save who caused the email, as the audit log does: the operator or API
 	// key behind the request, or the customer on a public page. That is so
