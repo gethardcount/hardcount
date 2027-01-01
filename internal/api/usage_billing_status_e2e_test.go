@@ -204,7 +204,7 @@ func TestBillingStatus_NoPrice(t *testing.T) {
 //
 // A used plan's price versions are stamped with the database's wall clock
 // (ADR-130 §4), so this test runs its subscription around the real now: the
-// period starts three days ago, the edit is stamped now, and the event
+// plan starts with the current month, the edit is stamped now, and the event
 // arrives after the edit.
 //
 // Mutation check: read the prices at the ingest instant instead of the pin
@@ -213,22 +213,23 @@ func TestBillingStatus_NoPriceStaysTrueAfterAnEdit(t *testing.T) {
 	r := newLagRigBare(t, 0, WithInvoiceGrace(e2eGrace))
 	tokens := r.newMeter("tokens")
 	plan := r.planPricing("plan_edit", map[string]any{"meter_id": tokens, "dimension_match": map[string]any{"model": "a"}})
-	started := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
-	r.newSub(plan, started.Add(time.Hour))
+	now := time.Now().UTC()
+	started := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	r.newSub(plan, started) // a later start could fall after the edit
 	s := r.sub()
 	if !s.CurrentBillingPeriodStart.Equal(started) {
 		t.Fatalf("period start = %v, want %v", s.CurrentBillingPeriodStart, started)
 	}
 	end := *s.CurrentBillingPeriodEnd
 
-	edit := r.must(http.MethodPost, "/v1/plans/"+plan+"/prices", started.AddDate(0, 0, 1), map[string]any{
+	edit := r.must(http.MethodPost, "/v1/plans/"+plan+"/prices", now, map[string]any{
 		"meter_id": tokens, "dimension_match": map[string]any{"model": "c"}, "unit_amount_cents": "1",
 	}, http.StatusCreated)
 	if edit["effective"] != "next_period" {
 		t.Fatalf("price add on a used plan: effective = %v, want next_period", edit["effective"])
 	}
-	arrive := time.Now().UTC().Add(time.Minute)
-	out := r.postLabelled("tokens", "now-c", arrive.Add(-30*time.Second), arrive, 50, map[string]any{"model": "c"})
+	arrive := time.Now().UTC()
+	out := r.postLabelled("tokens", "now-c", arrive, arrive, 50, map[string]any{"model": "c"})
 	wantStatus(t, "current-period event the new price would take", out, "no_price")
 
 	r.run(end.Add(2 * time.Hour))

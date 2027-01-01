@@ -54,8 +54,8 @@ func TestLateClose_BillsOnlyThePeriodsUsage(t *testing.T) {
 func TestLateClose_CatchUp_EachPeriodBillsItsOwnUsage(t *testing.T) {
 	r := newCancelRig(t, "close lag catch-up")
 	p0, p1 := r.f.cycleStart, r.f.cycleEnd
-	r.ingestOne(t, p1.AddDate(0, 0, 3), 40)
-	p2 := p1.AddDate(0, 1, 0)
+	p2 := time.Date(p1.Year(), p1.Month()+1, 1, 0, 0, 0, 0, time.UTC) // the period after p1 ends with its month
+	r.ingestOne(t, p1.Add(p2.Sub(p1)/2), 40)
 	r.ingestOne(t, p2.Add(2*time.Hour), 70)
 
 	gen, failures := r.f.engine.RunCycleForTenant(r.at(p2.Add(3*time.Hour)), r.f.tenantID, 50)
