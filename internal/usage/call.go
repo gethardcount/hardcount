@@ -91,17 +91,17 @@ func (s *Service) IngestCall(ctx context.Context, tenantID string, in CallInput)
 	return res, nil
 }
 
-// IngestCall inserts a call's events in one transaction. It returns false,
-// with nothing written, when any of their keys is already stored.
+// IngestCall implements Store: if any of the keys is already stored, it writes
+// nothing.
 //
-// LiteLLM can send one call twice with its prompt split differently: once
-// with the cache tokens in their own events, once with them inside the input.
+// LiteLLM can send one call twice with its prompt split differently: once with
+// the cache tokens in their own events, once with them inside the input.
 // Adding only the missing events would bill those tokens twice. So the first
 // record stored stays, and the second adds nothing.
 //
-// The input event is inserted first, and every record of a call has it. So
-// two sends at the same time meet on its key, and the second waits for the
-// first to finish. In any other order they could each wait for the other.
+// The input event is inserted first, and every record of a call has it. So two
+// sends at the same time meet on its key, and the second waits for the first
+// to finish. In any other order they could each wait for the other.
 func (s *PostgresStore) IngestCall(ctx context.Context, tenantID string, events []domain.UsageEvent) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

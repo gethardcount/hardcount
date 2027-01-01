@@ -8,26 +8,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The engine learns where a subscription's plan bills usage only from
-// billing_intervals (ADR-101), read as one coverage per subscription
-// (domain.Coverage). The subscription's plan, its plan_id, bills all of it:
-// migration 00312 refused the time not invoiced yet that an earlier release
-// gave another plan. A subscription with a plan and no row is a bug in the
-// code that writes the rows, and its billing fails.
+// This file reads the time a subscription's plan bills usage, its coverage,
+// from billing_intervals (ADR-101). Its one plan, plan_id, bills all of it. A
+// subscription with a plan and no interval is a bug in the code that writes
+// them, and billing it fails.
 
-// CoverageReader reads a subscription's coverage for the engine. It is
-// declared here, where it is used, and *subscription.PostgresStore
+// CoverageReader reads a subscription's coverage. *subscription.PostgresStore
 // implements it.
 type CoverageReader interface {
-	// Coverage returns the subscription's coverage. ok is false when it has
-	// no billing_intervals row at all.
+	// Coverage returns the coverage. The bool is false when there is no
+	// billing_intervals row.
 	Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error)
 }
 
-// SetCoverageReader sets the engine's billing_intervals reader. It panics on
-// nil: billing_intervals is the only record of what to bill, so an engine
-// without it cannot bill. wired.Must refuses to boot without it; the panic
-// also stops a test that passes a nil reader.
+// SetCoverageReader sets where coverage is read from. It panics on nil,
+// because without it nothing can be billed.
 func (e *Engine) SetCoverageReader(r CoverageReader) {
 	if r == nil {
 		panic("SetCoverageReader: nil coverage reader — billing_intervals is the only record of a subscription's coverage (ADR-101)")
@@ -35,20 +30,19 @@ func (e *Engine) SetCoverageReader(r CoverageReader) {
 	e.coverageReader = r
 }
 
-// coverage reads sub's coverage. Two shapes would bill zero forever, so the
-// read fails instead, and the failure is saved for the operator to
-// read (ADR-119):
-//   - a subscription with a plan and no row at all;
-//   - an active subscription whose coverage ended by the start of its
-//     current period. Only a cancel ends a coverage, and it cancels the
-//     subscription in the same transaction.
+// coverage reads sub's coverage. Two cases are bugs that would bill nothing
+// forever, so they are errors, and the failure is saved for the operator
+// (ADR-119):
 //
-// Both are writer bugs, with one exception: a cancel at exactly the period
-// start ends the coverage there. If sub was read before that cancel, this
-// read fails once, and the next one sees the cancel. A coverage that ends inside the
-// current period is a cancel that committed after sub was read; the
-// caller's compare-and-set, or its next read, sees the cancel. A coverage
-// outside a window is a legitimate zero.
+//   - a subscription with a plan and no interval;
+//   - an active subscription whose coverage ended by the start of its current
+//     period. Only a cancel ends it, and that makes the subscription canceled.
+//
+// A cancel exactly at the period's start can cause the second once, when sub
+// was read just before it. The next read sees the cancel.
+//
+// A coverage that ends inside the period means a cancel was saved after sub
+// was read, which the caller notices when it writes.
 func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.Coverage, error) {
 	cov, ok, err := e.coverageReader.Coverage(ctx, sub.TenantID, sub.ID)
 	if err != nil {
@@ -65,14 +59,13 @@ func (e *Engine) coverage(ctx context.Context, sub domain.Subscription) (domain.
 	return cov, nil
 }
 
-// periodRead is what rating a subscription's usage over a window needs:
-//   - src reads the plan's prices, once per pin;
-//   - pin is the plan's pin: the instant its prices are read at;
-//   - meters are the meters the plan prices over the window, in id order:
-//     those priced at the pin and those a from_now version after it adds
-//     (PricesFromPin.Meters);
-//   - windows holds one entry per meter, each over the subscription's one
-//     window.
+// periodRead is what it takes to price a subscription's usage over some time:
+//
+//   - src reads the plan's prices, once for each pin;
+//   - pin is the instant those prices are read at;
+//   - meters are the meters with a price at the pin or added by a from_now
+//     change after it, in order of ID;
+//   - windows has one entry for each meter, all over the same time.
 type periodRead struct {
 	src     *planPrices
 	pin     Pin
@@ -80,10 +73,9 @@ type periodRead struct {
 	windows []meterWindow
 }
 
-// readPeriod reads what rating sub's usage over [start, end) needs, the way
-// the period close bills it: the plan's prices are read at its pin of that
-// period (PinOf). A figure that must match the close's invoice reads
-// through it.
+// readPeriod reads what it takes to price sub's usage over [start, end) as the
+// invoice of that period does. Use it for every figure that must match the
+// invoice.
 func (e *Engine) readPeriod(ctx context.Context, sub domain.Subscription, start, end time.Time) (periodRead, error) {
 	cov, err := e.coverage(ctx, sub)
 	if err != nil {
@@ -93,11 +85,9 @@ func (e *Engine) readPeriod(ctx context.Context, sub domain.Subscription, start,
 	return e.readPlanAt(ctx, sub, w, PinOf(sub, start, w))
 }
 
-// readEstimate is readPeriod over a window the caller chose, [from, to),
-// except that the plan's prices are read at its pin of sub's current
-// period, not of the period its usage fell in (ADR-130 §10). An estimate
-// over a chosen window reads through it. A subscription with no current
-// period is read as if its period started at from.
+// readEstimate is readPeriod for any time the caller chooses, [from, to), at
+// the prices of sub's current period (ADR-130). Use it for estimates. Without
+// a current period, one is taken to start at from.
 func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from, to time.Time) (periodRead, error) {
 	cov, err := e.coverage(ctx, sub)
 	if err != nil {
@@ -112,10 +102,9 @@ func (e *Engine) readEstimate(ctx context.Context, sub domain.Subscription, from
 	return e.readPlanAt(ctx, sub, w, pin)
 }
 
-// readPlanAt reads the meters sub's plan prices over w from pin
-// (PricesFromPin.Meters), and gives each the window w. Its price cache is
-// new, so each rating reads its own prices. A subscription with no plan reads
-// nothing.
+// readPlanAt reads the meters sub's plan prices over w from pin, and gives
+// each the window w. Without a plan it reads nothing. Prices are cached for
+// this one pricing only.
 func (e *Engine) readPlanAt(ctx context.Context, sub domain.Subscription, w UsageWindow, pin Pin) (periodRead, error) {
 	rd := periodRead{
 		src: &planPrices{pricing: e.pricing, cache: map[planPin]domain.PricesFromPin{}},

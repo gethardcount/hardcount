@@ -29,44 +29,39 @@ type AuditTxLogger interface {
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// BootstrapDeps are the cross-domain seams RunBootstrap needs. The
-// tenant package must not import its peer package user, so callers
-// wire these (router.go and cmd/hardcount-bootstrap both pass
-// user.HashPassword + user.PostgresStore.CreateInTx).
+// BootstrapDeps are what RunBootstrap needs from other packages. They are
+// passed in because this package may not import user. The router and
+// cmd/hardcount-bootstrap pass the same functions.
 type BootstrapDeps struct {
-	// HashPassword validates the plaintext (length ≥ user.MinPasswordLength,
-	// bcrypt's 72-byte cap, denylist) and returns the bcrypt hash. It is
-	// called BEFORE any write so validation failures cannot half-bootstrap.
+	// HashPassword checks the password's length and that it is not a common
+	// one, and returns its bcrypt hash. It runs before the first write, so a
+	// refused password leaves no rows.
 	HashPassword func(plaintext string) (string, error)
-	// CreateUserTx inserts the owner user + tenant attachment inside the
-	// bootstrap tx.
+	// CreateUserTx creates the owner user in the tenant, on the bootstrap's
+	// transaction.
 	CreateUserTx func(ctx context.Context, tx *sql.Tx, email, passwordHash, tenantID, role string) (domain.User, error)
-	// CreateKeyTx mints an API key and writes its audit row inside the
-	// bootstrap tx (auth.Service.CreateKeyTx), so the setup keys have the
-	// same shape, hash and audit row as every other key. Required.
+	// CreateKeyTx creates an API key and its audit row on the bootstrap's
+	// transaction (auth.Service.CreateKeyTx), as for any other key. Required.
 	CreateKeyTx func(ctx context.Context, tx *sql.Tx, tenantID string, input auth.CreateKeyInput) (auth.CreateKeyResult, error)
-	// AuditLogger records the provisioning inside the bootstrap tx (ADR-090).
-	// With none it writes no rows. Both callers set it, so the
-	// account's audit log says when its first live key and its owner were
-	// created.
+	// AuditLogger writes the audit rows of the new tenant and its owner, on
+	// the bootstrap's transaction (ADR-090). Without one they are not written.
+	// Both callers set it.
 	AuditLogger AuditTxLogger
 }
 
-// BootstrapOpts parameterize one bootstrap run.
+// BootstrapOpts are the choices of one bootstrap.
 type BootstrapOpts struct {
 	TenantName    string // default "Demo Tenant"
 	OwnerEmail    string // default admin@hardcount.local
 	OwnerPassword string // empty = generate a 96-bit one, returned once
-	// FirstTenantOnly refuses when ANY tenant exists — the HTTP
-	// endpoint's one-shot semantics. The CLI passes false: additional
-	// tenants in the same deployment are a supported dev workflow,
-	// guarded per-run by owner-email uniqueness instead.
+	// FirstTenantOnly refuses when any tenant exists. The HTTP route sets it,
+	// so it works once. The command does not: a developer may want several
+	// tenants on one server.
 	FirstTenantOnly bool
 }
 
-// BootstrapResult carries everything the caller prints or returns —
-// the raw keys and the (possibly generated) owner password appear here
-// exactly once and are not retrievable afterwards.
+// BootstrapResult is what the caller shows. The two keys and the owner's
+// password are here in plain text, and cannot be read again later.
 type BootstrapResult struct {
 	Tenant            domain.Tenant
 	OwnerUser         domain.User
@@ -76,12 +71,12 @@ type BootstrapResult struct {
 	LiveSecretKey     string
 }
 
-// RunBootstrap provisions an account: the tenant, its settings, a test and a
-// live secret key, the owner user and the audit rows. It is the one path that
-// provisions an account (ADR-073); the HTTP handler and
-// cmd/hardcount-bootstrap call it. It checks every input before
-// the first write and runs in one transaction under the bootstrap advisory
-// lock, so a failure leaves no rows and a retry can succeed.
+// RunBootstrap creates an account: the tenant, its settings, a test and a live
+// secret key, the owner user and the audit rows. The HTTP route and
+// cmd/hardcount-bootstrap both use it (ADR-073).
+//
+// It checks the inputs before the first write and does every write in one
+// transaction, so a failure leaves no rows and it can be run again.
 func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts BootstrapOpts) (BootstrapResult, error) {
 	if deps.HashPassword == nil || deps.CreateUserTx == nil || deps.CreateKeyTx == nil {
 		return BootstrapResult{}, fmt.Errorf("bootstrap deps not wired")
@@ -95,8 +90,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	if ownerEmail == "" {
 		ownerEmail = "admin@hardcount.local"
 	}
-	// The owner signs in with this address and password-reset emails go
-	// to it, so it gets the same check as every other address.
+	// The owner signs in with this address, and password resets go to it, so
+	// it gets the same check as every other address.
 	ownerEmail, err := domain.ValidateEmail("owner_email", ownerEmail)
 	if err != nil {
 		return BootstrapResult{}, err
@@ -108,10 +103,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		ownerPassword = generatePassword()
 		generated = true
 	}
-	// Validate + hash BEFORE any write. user.HashPassword rejects
-	// passwords under MinPasswordLength (12) and over bcrypt's 72-byte
-	// cap — those failures must surface as a clean 422/CLI error with
-	// zero rows written, never after a tenant has committed.
+	// Check the password before the first write. HashPassword refuses one that
+	// is too short or too long.
 	passwordHash, err := deps.HashPassword(ownerPassword)
 	if err != nil {
 		return BootstrapResult{}, err
@@ -125,10 +118,9 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	}
 	defer postgres.Rollback(tx)
 
-	// One bootstrap at a time. Under READ COMMITTED, two runs that each
-	// check for a tenant before inserting would both find none and make two
-	// accounts. The lock is held until commit or rollback, so the guards
-	// below see every committed run.
+	// Run one bootstrap at a time. Without the lock, two at once would each
+	// find no tenant and both create one. It is held until the transaction
+	// ends, so the checks below see every bootstrap that committed.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, postgres.LockKeyBootstrap); err != nil {
 		return BootstrapResult{}, fmt.Errorf("bootstrap lock: %w", err)
 	}
@@ -160,10 +152,7 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		return BootstrapResult{}, fmt.Errorf("create tenant: %w", err)
 	}
 
-	// Every tenant has a tenant_settings row — bootstrap seeds an
-	// explicit one so operators can edit settings immediately without
-	// an implicit upsert side-effect on first invoice. Values match
-	// tenant.DefaultSettings.
+	// Create the settings row with the values of DefaultSettings.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO tenant_settings (
 			tenant_id, default_currency, timezone, invoice_prefix,
@@ -175,17 +164,16 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		return BootstrapResult{}, fmt.Errorf("seed tenant settings: %w", err)
 	}
 
-	// The tx runs under TxBypass (no tenant exists at BEGIN), so it stamps
-	// app.tenant_id, which every audit row reads.
+	// Set app.tenant_id, which every audit row takes its tenant from. The
+	// transaction started without one, because the tenant did not exist yet.
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
 		return BootstrapResult{}, fmt.Errorf("stamp tenant: %w", err)
 	}
 
-	// A test and a live secret key. A key mints keys only in its own mode, so
-	// the account's first live key comes from here. The mode is set in two
-	// places that must agree (auth.Service.CreateKeyTx): app.livemode gives
-	// the key's row and its audit row their mode, and ctx gives the key its
-	// prefix.
+	// Create a test and a live secret key. A key can only create keys of its
+	// own mode, so the account's first live key must come from here. The mode
+	// is set in two places that must agree: app.livemode gives the key's row
+	// and its audit row their mode, and ctx gives the key its prefix.
 	mintSecret := func(livemode bool, name string) (string, error) {
 		mode := "off"
 		if livemode {
@@ -209,8 +197,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		return BootstrapResult{}, err
 	}
 
-	// Account-plane rows (the owner user, and the tenant and owner audit rows
-	// below) are written live.
+	// Set live mode for the owner user and the audit rows of the tenant and
+	// the owner. None of them belongs to a mode, but an audit row must have one.
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.livemode', 'on', true)`); err != nil {
 		return BootstrapResult{}, fmt.Errorf("set livemode: %w", err)
 	}
@@ -219,20 +207,17 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 		return BootstrapResult{}, err
 	}
 
-	// Record the provisioning in the new tenant's own log, on this
-	// transaction (ADR-090): when its first live key and its owner were
-	// created. The actor is system, because no caller has authenticated: the
-	// HTTP route checks the bootstrap token, and the setup command connects
-	// to the database itself.
+	// Record in the new tenant's own audit log when it and its owner were
+	// created (ADR-090). The actor is the system, because nobody has signed in
+	// yet.
 	if deps.AuditLogger != nil {
 		if err := deps.AuditLogger.LogInTx(ctx, tx, audit.Entry{
 			Action:        domain.AuditActionCreate,
 			ResourceType:  "tenant",
 			ResourceID:    tenantID,
 			ResourceLabel: tenantName,
-			// owner_user_id names the account, and the address is not stored:
-			// audit_log is append-only, so an address written here could never
-			// be erased. The reader looks it up in users, where it can be.
+			// Store the owner's ID, not their email address. Audit rows are
+			// never changed, so an address here could never be erased.
 			Metadata: map[string]any{
 				"action":        "bootstrap_provisioned",
 				"owner_user_id": ownerUser.ID,
@@ -268,9 +253,8 @@ func RunBootstrap(ctx context.Context, db *postgres.DB, deps BootstrapDeps, opts
 	}, nil
 }
 
-// generatePassword returns 24 random hex chars (96 bits) — clears the
-// 12-char minimum from internal/user.MinPasswordLength with margin.
-// Returned once in the bootstrap result; not retrievable afterwards.
+// generatePassword returns 24 random hex characters (96 bits), more than the
+// 12 a password needs.
 func generatePassword() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)

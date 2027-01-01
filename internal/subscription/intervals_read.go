@@ -9,23 +9,24 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// coverageOf is the query that reads one subscription's coverage
-// (domain.Coverage) from its billing_intervals rows, for the subscription
-// whose id is the SQL expression subscriptionID. It returns one row:
+// coverageOf returns the query for one subscription's coverage
+// (domain.Coverage): the time its plan bills usage, from its billing_intervals
+// rows. subscriptionID is the SQL expression for its ID. The query gives one
+// row:
+//
 //   - starts_at: the earliest start of a row that is not empty;
-//   - ends_at: NULL while a row is open, else the latest end of a row that
-//     is not empty;
-//   - n: the number of rows. With none, the subscription has no coverage.
+//   - ends_at: NULL while a row is open, else the latest end of a row that is
+//     not empty;
+//   - n: how many rows there are. With none, the subscription has no coverage.
 //
-// A row a cancel or migration 00311 left empty bills nothing, so it moves
-// neither end. When every row is empty, the coverage is empty, at the
-// latest end.
+// A row whose end is its start is empty and bills nothing, so it moves neither
+// end. If all are empty, so is the coverage, at the latest end.
 //
-// The subscription's plan, plan_id, bills all of it. In an active
-// subscription's time not invoiced yet, migration 00312 refused a row on
-// another plan and one that starts after the later of the period start and
-// started_at, and no release is known to have left a gap there. A gap in
-// invoiced time reads as covered; only an estimate reads it (ADR-101).
+// A subscription can have several rows, from releases where it could change
+// plan. They are read as one span, billed at plan_id. Migration 00312 made
+// sure that is right for time not invoiced yet. In time already invoiced, a gap
+// between two rows counts as covered too. Only an estimate of a past window
+// reads that (ADR-101).
 func coverageOf(subscriptionID string) string {
 	return `
 		SELECT COALESCE(min(bi.starts_at) FILTER (WHERE bi.ends_at IS NULL OR bi.ends_at > bi.starts_at), max(bi.ends_at)) AS starts_at,
@@ -36,9 +37,8 @@ func coverageOf(subscriptionID string) string {
 		WHERE bi.subscription_id = ` + subscriptionID
 }
 
-// Coverage reads the subscription's coverage: the time its plan bills its
-// usage (coverageOf). ok is false when the subscription has no
-// billing_intervals row at all.
+// Coverage returns the time the subscription's plan bills its usage
+// (coverageOf). The bool is false when it has no billing_intervals row.
 func (s *PostgresStore) Coverage(ctx context.Context, tenantID, subscriptionID string) (domain.Coverage, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -63,10 +63,9 @@ func (s *PostgresStore) Coverage(ctx context.Context, tenantID, subscriptionID s
 	return c, true, nil
 }
 
-// ListCustomerRecordsInWindow returns the customer's active subscription and
-// every other one whose coverage (coverageOf) overlaps [from, to) for a
-// time that is not empty. Customer usage over a window rates each of them,
-// so an ended plan's usage counts too.
+// ListCustomerRecordsInWindow returns the customer's active subscription, and
+// every other one whose coverage overlaps [from, to). So usage on a plan that
+// has ended counts too.
 func (s *PostgresStore) ListCustomerRecordsInWindow(ctx context.Context, tenantID, customerID string, from, to time.Time) ([]domain.Subscription, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {

@@ -9,34 +9,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// The functions below write billing_intervals (ADR-101): the time
-// [starts_at, ends_at) a subscription's plan bills. Only two writes touch
-// it, each in the same transaction as its subscription write:
-//   - a create opens the subscription's only row (intervalOpen); one from an
-//     earlier release can have several;
-//   - a cancel closes the open row (intervalCloseForCancel).
+// This file writes billing_intervals: the time, [starts_at, ends_at), a
+// subscription's plan bills usage (ADR-101). There are two writes, each in the
+// transaction that writes the subscription:
 //
-// The billing reader reads only this table, and nothing rebuilds it. Every
-// database starts from the baseline migration with these writers in place,
-// so the table is complete from a subscription's first billable instant
-// (TestIntervals_FreshDatabaseNeedsNoBackfill).
+//   - creating a subscription opens its row (intervalOpen);
+//   - canceling it ends the open row (intervalCloseForCancel).
 //
-// The writers run on the caller's transaction, and a failed interval write
-// fails the whole write. The table's exclusion constraints (one open row per
-// subscription, no two rows of a subscription overlapping) turn a writer bug
-// into a transaction error instead of a wrong bill. Lock order everywhere is
-// subscription row, then interval rows.
+// Billing reads only this table to know what time to bill, and nothing can
+// rebuild it. So a failed write here must fail the whole transaction. The
+// table's constraints refuse a second open row and rows that overlap, so a bug
+// in a writer is an error and not a wrong bill.
+//
+// Lock the subscription's row first, and its interval rows second.
 
-// intervalOpen opens the subscription's interval, on its plan, for a
-// create. The row starts when the plan starts: at started_at, not at the
-// period start, 00:00 that day (ADR-012, amended 2026-12-14). So no usage
-// window of the subscription opens before its plan started, and usage from
-// before then is billed by the plan the customer had then, or by no one. The
-// first period, shown and printed, still runs from 00:00.
+// intervalOpen opens the interval of a new subscription. It starts at
+// started_at, not at the period's start, which is 00:00 that day. So usage
+// from earlier that day is billed by the plan the customer had then, or by
+// none. The invoice still shows the period from 00:00 (ADR-012).
 //
-// The period start stays the row's earliest start: a subscription stored
-// with no started_at, or one before its period, opens there. The
-// set_livemode trigger stamps livemode from the tx session.
+// Without a started_at, or with one before the period, it starts at the
+// period's start.
 func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, source string) error {
 	if sub.CurrentBillingPeriodStart == nil {
 		return fmt.Errorf("interval open (%s): subscription %s is %s with no current_billing_period_start", source, sub.ID, sub.Status)
@@ -55,11 +48,10 @@ func intervalOpen(ctx context.Context, tx *sql.Tx, sub domain.Subscription, sour
 	return nil
 }
 
-// intervalCloseForCancel closes the subscription's open interval at the
-// earlier of canceledAt and the current period end: at the cancel instant,
-// but no later than the period the final invoice covers. An interval that
-// opened after that instant gets zero width (GREATEST(starts_at, …)), not a
-// negative range.
+// intervalCloseForCancel ends the subscription's open interval at canceledAt,
+// or at the period's end if that is earlier: the final invoice covers no more.
+// An interval that starts later ends where it starts, so it is empty and not
+// negative.
 func intervalCloseForCancel(ctx context.Context, tx *sql.Tx, sub domain.Subscription, canceledAt time.Time) error {
 	closeAt := canceledAt
 	if sub.CurrentBillingPeriodEnd != nil && sub.CurrentBillingPeriodEnd.Before(closeAt) {

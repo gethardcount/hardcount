@@ -10,15 +10,11 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// PreviewLine is one line of an invoice preview, for the invoice line the
-// period close would write: one per price with usage, or one per version of a
-// price that a from_now change split inside the period. DimensionMatch is the events the
-// price takes; a catch-all price has none.
-//
-// Quantity is a decimal string in the JSON, at the full NUMERIC(38,12)
-// precision, so a fractional quantity such as GPU-hours keeps every digit.
-//
-// See docs/dev/design/create-preview.md.
+// PreviewLine is one line of the invoice to come: one for each price with
+// usage, or one for each rate when a from_now change split the period.
+// DimensionMatch is the labels an event needs for this price, none for a price
+// that takes every event. Quantity is a decimal string in the JSON, so no
+// digit is lost.
 type PreviewLine struct {
 	LineType        string            `json:"line_type"`
 	Description     string            `json:"description"`
@@ -30,27 +26,21 @@ type PreviewLine struct {
 	Quantity        decimal.Decimal   `json:"quantity"`
 	UnitAmountCents int64             `json:"unit_amount_cents"`
 	AmountCents     int64             `json:"amount_cents"`
-	// PlanID is the plan whose prices priced the line's window,
-	// internal-only (json:"-").
+	// PlanID is the plan that priced the line. It is not in the JSON.
 	PlanID string `json:"-"`
-	// NominalUnitAmountDecimal is the price's rate in decimal cents
-	// (nominalRate): the rate the period close stamps on the same usage line
-	// (ADR-054). It is not in the JSON (json:"-").
+	// NominalUnitAmountDecimal is the price's rate in cents, as the invoice
+	// line will show it (nominalRate). It is not in the JSON.
 	NominalUnitAmountDecimal *decimal.Decimal `json:"-"`
 }
 
-// PreviewTotal is one currency's roll-up across the preview's lines. We
-// always emit a list (one entry per distinct currency) even when there's
-// only one currency — consistent shape lets clients read totals[0]
-// without branching on cardinality, and lines up with the customer-usage
-// endpoint's totals shape so a single TS type covers both surfaces.
+// PreviewTotal is the sum of the lines in one currency. The response has a
+// list of them even for one currency, in the same shape as customer usage.
 type PreviewTotal struct {
 	Currency    string `json:"currency"`
 	AmountCents int64  `json:"amount_cents"`
 }
 
-// PreviewResult is the response of POST /v1/invoices/create_preview.
-// PlanName is the subscription's plan.
+// PreviewResult is the answer of POST /v1/invoices/create_preview.
 type PreviewResult struct {
 	CustomerID         string         `json:"customer_id"`
 	SubscriptionID     string         `json:"subscription_id"`
@@ -63,15 +53,12 @@ type PreviewResult struct {
 	GeneratedAt        time.Time      `json:"generated_at"`
 }
 
-// previewCycle estimates the invoice the period close will issue for sub's
-// current period, from the usage recorded so far. It reads what the close
-// reads: the period (readPeriod) and the invoice currency. So the two agree.
+// previewCycle estimates the invoice of sub's current period from the usage so
+// far. It reads the same period and currency as the invoice will (readPeriod).
 //
-// A rating error fails the whole preview: a partial preview built from a
-// failed read would show a wrong total. Only two cases are warnings instead
-// (ratePreviewUsage):
-//   - usage no price takes;
-//   - a usage bucket below zero after corrections.
+// If any price cannot be worked out, the whole preview fails: without that
+// part its total would be wrong. Usage no price takes, and usage below zero,
+// are warnings instead.
 func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (PreviewResult, error) {
 	plan, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
@@ -100,7 +87,7 @@ func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (Pre
 		PlanName:           plan.Name,
 		BillingPeriodStart: periodStart,
 		BillingPeriodEnd:   periodEnd,
-		// Append to an empty list, so the JSON has [] and never null.
+		// An empty list, never null in the JSON. The same goes for Warnings.
 		Lines:       append([]PreviewLine{}, lines...),
 		Totals:      totals,
 		Warnings:    append([]string{}, warnings...),
@@ -108,11 +95,8 @@ func (e *Engine) previewCycle(ctx context.Context, sub domain.Subscription) (Pre
 	}, nil
 }
 
-// computePreviewTotals groups each line's amount by currency and emits
-// one PreviewTotal per distinct currency. Order is insertion-stable
-// (first currency seen wins position 0) so the response is deterministic
-// across calls. Mirrors the customer-usage computeTotals helper. A total
-// past int64 is an error, never a wrapped figure.
+// computePreviewTotals adds the lines up by currency, in the order the
+// currencies first appear. A sum that does not fit is an error.
 func computePreviewTotals(lines []PreviewLine) ([]PreviewTotal, error) {
 	bucket := map[string]int64{}
 	var order []string

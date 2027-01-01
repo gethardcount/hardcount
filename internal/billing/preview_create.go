@@ -9,28 +9,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// CustomerReader is the narrow surface PreviewService needs from
-// customer.Store. Returns errs.ErrNotFound for cross-tenant IDs (RLS hides
-// the row); the handler propagates that as 404 customer_not_found.
+// CustomerReader reads a customer. It returns errs.ErrNotFound for another
+// tenant's customer too.
 type CustomerReader interface {
 	Get(ctx context.Context, tenantID, id string) (domain.Customer, error)
 }
 
-// PreviewService answers POST /v1/invoices/create_preview. See
-// docs/dev/design/create-preview.md.
-//
-// It checks the customer exists, reads their active subscription, and asks
-// the engine for the lines (previewCycle). It rates nothing itself: the
-// engine reads and prices usage as it does for the invoice
-// (rateUsageWindows, rate.go).
+// PreviewService answers POST /v1/invoices/create_preview. It finds the
+// customer's active subscription and has the engine price it (previewCycle),
+// so the preview and the invoice agree. docs/dev/design/create-preview.md has
+// the design.
 type PreviewService struct {
 	engine        *Engine
 	customers     CustomerReader
 	subscriptions ActiveSubscriptionReader
 }
 
-// NewPreviewService wires the composition. All three collaborators are
-// required.
+// NewPreviewService needs all three arguments.
 func NewPreviewService(engine *Engine, customers CustomerReader, subscriptions ActiveSubscriptionReader) *PreviewService {
 	return &PreviewService{
 		engine:        engine,
@@ -39,11 +34,9 @@ func NewPreviewService(engine *Engine, customers CustomerReader, subscriptions A
 	}
 }
 
-// CreatePreview estimates the next invoice of the customer's active
-// subscription from the usage recorded so far. It writes nothing. A customer
-// of another account is ErrNotFound (row-level security). A customer with no
-// plan is a 422 with code customer_has_no_plan, the code the customer usage
-// endpoint answers too, so the dashboard handles both with one branch.
+// CreatePreview estimates the customer's next invoice from the usage so far.
+// It writes nothing. A customer with no plan is a 422 customer_has_no_plan,
+// the code the customer usage endpoint has too.
 func (s *PreviewService) CreatePreview(ctx context.Context, tenantID, customerID string) (PreviewResult, error) {
 	customerID = strings.TrimSpace(customerID)
 	if customerID == "" {
@@ -56,8 +49,7 @@ func (s *PreviewService) CreatePreview(ctx context.Context, tenantID, customerID
 	if err != nil {
 		return PreviewResult{}, fmt.Errorf("read the active subscription: %w", err)
 	}
-	// An active subscription with no current period (old data) has nothing
-	// to preview either: the same answer customer usage gives.
+	// Only old data has no period, and then there is nothing to preview.
 	if !found || sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return PreviewResult{}, errs.Invalid("customer_id", "the customer has no plan").WithCode("customer_has_no_plan")
 	}

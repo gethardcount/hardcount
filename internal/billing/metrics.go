@@ -25,10 +25,9 @@ var (
 		prometheus.HistogramOpts{
 			Name: "hardcount_billing_cycle_duration_seconds",
 			Help: "Duration of billing cycle runs in seconds.",
-			// The buckets reach 4h (14400s), because a tick bills everything
-			// due (ADR-006) and a busy billing day runs for hours. With 300s
-			// as the top bucket, histogram_quantile would report 300 for any
-			// longer tick.
+			// Go up to 4 hours: a busy billing day runs for hours, because a
+			// run bills everything that is due (ADR-006). A longer time than
+			// the last bucket is reported as that bucket.
 			Buckets: []float64{0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400},
 		},
 	)
@@ -64,14 +63,14 @@ var (
 		[]string{"table"},
 	)
 
-	// usageUnpricedQuantity counts, by mode, usage that matched no price and
-	// was left off an invoice. It is an operator signal, not a record: it
-	// resets on restart and is not per customer. The per-customer view is the
-	// no_price row of GET /v1/customers/{id}/usage, and the WARN names the
-	// meter by id and event name. It has no meter label: that would add a
-	// Prometheus time series for every meter of every account, and none would
-	// ever be removed. Both modes start at 0 (init below), so each series
-	// exists before its first increment.
+	// usageUnpricedQuantity counts usage left off an invoice because no price
+	// took it, by mode. It is a signal for the operator, not a record. GET
+	// /v1/customers/{id}/usage shows it for one customer, and the log names
+	// the meter.
+	//
+	// It has no meter label, which would add a series for every meter of every
+	// account. Both modes start at 0, so each series exists before its first
+	// increment.
 	usageUnpricedQuantity = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_usage_unpriced_quantity_total",
@@ -87,33 +86,32 @@ func init() {
 	}
 }
 
-// recordBillingCycle records billing cycle metrics.
+// recordBillingCycle counts one pass of the billing run, and its invoices. A
+// run makes two passes, live and test.
 func recordBillingCycle(generated int) {
 	billingCyclesTotal.Inc()
 	invoicesGenerated.Add(float64(generated))
 }
 
-// recordBillingCycleDuration records how long a billing cycle took.
+// recordBillingCycleDuration records how long a run took.
 func recordBillingCycleDuration(seconds float64) {
 	billingCycleDuration.Observe(seconds)
 }
 
-// recordBillingCycleError increments the billing cycle error counter.
+// recordBillingCycleError counts one error of a run.
 func recordBillingCycleError() {
 	billingCycleErrors.Inc()
 }
 
-// recordAutoChargeRetry counts one invoice of the auto-charge sweep:
-// "succeeded" when it came back paid, from credit or a card, "failed" when an
-// error stopped it. One still owed, or a charge with no result yet, is
-// counted as neither.
+// recordAutoChargeRetry counts one invoice CollectQueuedInvoices tried:
+// "succeeded" when it is paid, "failed" when an error stopped it. Nothing is
+// counted for one still owed, or whose charge has no result yet.
 func recordAutoChargeRetry(result string) {
 	autoChargeRetries.WithLabelValues(result).Inc()
 }
 
-// recordScheduledCleanup records rows purged by a scheduled cleanup task.
-// Label values match the target table (e.g. "idempotency_keys") so
-// operators can alert per-table on sudden surges.
+// recordScheduledCleanup counts the rows a cleanup deleted, by table, so an
+// operator can be alerted to a sudden rise.
 func recordScheduledCleanup(table string, rows int) {
 	if rows <= 0 {
 		return
@@ -121,8 +119,8 @@ func recordScheduledCleanup(table string, rows int) {
 	scheduledCleanupRows.WithLabelValues(table).Add(float64(rows))
 }
 
-// recordUsageUnpriced adds usage quantity that an invoice was built without
-// because no price matched it. livemode is the mode the invoice was built in.
+// recordUsageUnpriced adds to usageUnpricedQuantity. livemode is the mode of
+// the invoice.
 func recordUsageUnpriced(livemode bool, quantity float64) {
 	if quantity <= 0 {
 		return
@@ -130,13 +128,10 @@ func recordUsageUnpriced(livemode bool, quantity float64) {
 	usageUnpricedQuantity.WithLabelValues(domain.ModeName(livemode)).Add(quantity)
 }
 
-// recordReconcilerSweep records one run of a recovery reconciler (a
-// Reconciler, see reconciler_driver.go) in one mode, "live" or "test". It
-// always counts a 'run', so operators can alert on a reconciler that stops
-// running. It also adds the rows whose work the run did ('advanced') and its
-// per-row errors. The counts feed dashboards and alerts per reconciler, such
-// as one for a stuck tax-reversal backlog. It is a var so tests can observe
-// it.
+// recordReconcilerSweep counts one run of a Reconciler in one mode, "live" or
+// "test": the run itself, the rows it finished and its errors. The run is
+// always counted, so an alert can notice one that stopped running. It is a
+// variable so that tests can replace it.
 var recordReconcilerSweep = func(reconciler, mode string, advanced, errs int) {
 	reconcilerSweeps.WithLabelValues(reconciler, mode, "run").Inc()
 	if advanced > 0 {

@@ -37,13 +37,12 @@ const maxTopupCreditValidDays = 3650
 // smallest purchase above it would refuse every purchase.
 const minCustomerTopupCents = 50
 
-// brandColorPattern accepts the lowercase 7-char hex form (#rrggbb). Short
-// form (#rgb), uppercase, and alpha (#rrggbbaa) are rejected so we keep the
-// downstream PDF parser trivially simple (3×hex pairs). UI normalizes on
-// save; API clients must pre-normalize.
+// brandColorPattern accepts a color as #rrggbb in lower case only, the one
+// form the PDF code reads. The dashboard converts before it saves; an API
+// client must send this form.
 var brandColorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
-// SettingsStore handles tenant settings CRUD.
+// SettingsStore reads and writes each tenant's settings.
 type SettingsStore struct {
 	db *postgres.DB
 }
@@ -52,14 +51,9 @@ func NewSettingsStore(db *postgres.DB) *SettingsStore {
 	return &SettingsStore{db: db}
 }
 
-// DefaultSettings returns a fresh TenantSettings populated with
-// Hardcount defaults. Single source of truth for "what does an
-// uninitialized tenant look like" — used by SettingsStore.Get
-// when no row exists yet AND by bootstrap when seeding a new
-// tenant. Pulling this here means the engine path and the API
-// handler path produce identical defaults; pre-fix only the API
-// handler synthesized them (line 333), so the engine path saw
-// ErrNotFound and silently zero-taxed instead.
+// DefaultSettings returns the settings of a tenant that has saved none.
+// SettingsStore.Get returns them when there is no row. Keep the values
+// RunBootstrap inserts equal to them.
 func DefaultSettings(tenantID string) domain.TenantSettings {
 	return domain.TenantSettings{
 		TenantID:         tenantID,
@@ -115,11 +109,8 @@ func (s *SettingsStore) Get(ctx context.Context, tenantID string) (domain.Tenant
 		`SELECT `+settingsColumns+` FROM tenant_settings WHERE tenant_id = $1`, tenantID))
 
 	if err == sql.ErrNoRows {
-		// Synthesize Hardcount defaults so callers don't have to handle
-		// the missing-row case. Mirrors the API handler's behavior;
-		// the engine path previously fell through to silent zero-tax
-		// when ErrNotFound bubbled up. Now Get always returns a
-		// usable struct unless something more serious broke.
+		// No row means no settings were saved yet: answer with the defaults,
+		// so no caller needs to handle a missing row.
 		return DefaultSettings(tenantID), nil
 	}
 	if err != nil {
@@ -131,17 +122,15 @@ func (s *SettingsStore) Get(ctx context.Context, tenantID string) (domain.Tenant
 	return ts, nil
 }
 
-// Update is the only writer of the settings an operator sets. In one
-// transaction it locks the settings row, reads it, lets change edit the
-// values and writes them back. A save that runs at the same time waits for
-// the lock and then reads what this one wrote, so it cannot write back a
-// value it read before this save changed it. change runs while the lock is
-// held, so it does only work in memory. If it returns an error, nothing is
-// saved and Update returns that error.
+// Update changes the settings an operator sets, and is their only writer. In
+// one transaction it locks the row, reads it, lets change edit the values and
+// writes them back. So two saves at once cannot undo each other: the second
+// waits, then reads what the first wrote. If change returns an error, nothing
+// is saved.
 //
-// Get reads a missing row as the defaults. Update first inserts the row with
-// the column defaults when it is missing, so even a first save has a row to
-// lock, and two first saves wait for each other.
+// change runs while the lock is held, so it must only work in memory.
+//
+// A missing row is inserted first, so even the first save has a row to lock.
 func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func(*domain.TenantSettings) error) (domain.TenantSettings, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -162,8 +151,8 @@ func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func
 		return domain.TenantSettings{}, err
 	}
 
-	// The invoice and credit note counters are not set here:
-	// NextInvoiceNumberTx and NextCreditNoteNumberTx own them.
+	// Do not write the invoice and credit note counters here. Only
+	// NextInvoiceNumberTx and NextCreditNoteNumberTx change them.
 	saved, err := scanSettings(tx.QueryRowContext(ctx, `
 		UPDATE tenant_settings SET
 			default_currency = $2, timezone = $3, invoice_prefix = $4, credit_note_prefix = $5,
@@ -201,21 +190,17 @@ func (s *SettingsStore) Update(ctx context.Context, tenantID string, change func
 	return saved, nil
 }
 
-// NextInvoiceNumberTx allocates the next invoice number for a tenant on the
-// caller's transaction, in the mode carried on ctx (postgres.WithLivemode),
-// so the number and the invoice commit together: a rolled-back insert
-// returns the number and leaves no gap. Every invoice writer takes
-// its number this way. Test mode and live mode each have their own monotonic
-// sequence, Stripe-style, so test exploration doesn't burn numbers that
-// should have belonged to live invoices.
+// NextInvoiceNumberTx takes the tenant's next invoice number on the caller's
+// transaction, the one that inserts the invoice. If that rolls back, the
+// number is free again, so there are no gaps. Every invoice takes its number
+// here.
 //
-// The UPSERT form lazily initializes tenant_settings on first call, so a
-// freshly bootstrapped tenant (a tenants row but no tenant_settings row) gets
-// HC-000001, HC-000002, ... without operators touching the settings endpoint
-// first. Concurrent callers serialize on the row lock, so no number is handed
-// out twice within a mode. The INSERT seeds the active mode's column to 2 so
-// RETURNING (seq - 1) yields 1 for the first invoice, and the pre-increment
-// value on every later UPDATE.
+// Test and live mode count separately, so test invoices use up no live
+// numbers.
+//
+// The row's lock makes callers wait for each other, so no number is given
+// twice. A tenant with no settings row gets one. Its counter starts at 2,
+// because the number returned is the counter less 1.
 func (s *SettingsStore) NextInvoiceNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
 	return s.nextInvoiceNumberInTx(ctx, tx, tenantID)
 }
@@ -229,8 +214,7 @@ func (s *SettingsStore) nextInvoiceNumberInTx(ctx context.Context, tx *sql.Tx, t
 	if livemode {
 		col = "invoice_next_seq_live"
 	}
-	// SQL is built from a fixed allow-list of column names above —
-	// no caller-controlled interpolation.
+	// The column name is one of the two above, never a caller's input.
 	q := `
 		INSERT INTO tenant_settings (tenant_id, ` + col + `)
 		VALUES ($1, 2)
@@ -247,11 +231,9 @@ func (s *SettingsStore) nextInvoiceNumberInTx(ctx context.Context, tx *sql.Tx, t
 	return strings.ToUpper(prefix) + "-" + padSeq(seq), nil
 }
 
-// NextInvoiceSequence returns the sequence number the next invoice in the
-// ctx mode gets, without allocating it: what the dashboard's prefix preview
-// shows. A tenant with no settings row has issued nothing, so its next number
-// is 1 (the column default). Read-only, so a concurrent allocation can make it
-// stale by the time it is shown; it is a preview, not a reservation.
+// NextInvoiceSequence returns the number the next invoice in ctx's mode would
+// get, without taking it. The Settings page shows it beside the prefix. An
+// invoice made meanwhile may take it.
 func (s *SettingsStore) NextInvoiceSequence(ctx context.Context, tenantID string) (int, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -278,12 +260,8 @@ func (s *SettingsStore) NextInvoiceSequence(ctx context.Context, tenantID string
 	return seq, tx.Commit()
 }
 
-// NextCreditNoteNumberTx allocates the next credit note number in the mode
-// carried on ctx, on the CALLER's transaction — the one that inserts the
-// credit note. A rolled-back create (a failed cancel, a refused swap) rolls
-// the number back with it, so the sequence stays gap-free, the same contract
-// NextInvoiceNumberTx keeps for invoices. Same per-mode-column rationale as
-// NextInvoiceNumberTx above.
+// NextCreditNoteNumberTx takes the next credit note number, by the rules of
+// NextInvoiceNumberTx.
 func (s *SettingsStore) NextCreditNoteNumberTx(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -325,16 +303,14 @@ func padInt(n, width int) string {
 	return s
 }
 
-// SettingsHandler handles HTTP for tenant settings.
+// SettingsHandler serves GET and PUT /v1/settings.
 type SettingsHandler struct {
 	store       *SettingsStore
 	auditLogger AuditLogger
 }
 
-// AuditLogger is the narrow audit surface the settings handler
-// needs — declared here so internal/tenant stays decoupled from
-// internal/audit. Production wires *audit.Logger via SetAuditLogger in
-// wire.go.
+// AuditLogger writes an audit row in a transaction of its own. *audit.Logger
+// implements it.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
@@ -343,11 +319,8 @@ func NewSettingsHandler(store *SettingsStore) *SettingsHandler {
 	return &SettingsHandler{store: store}
 }
 
-// SetAuditLogger wires the audit recorder used to log settings changes with
-// field-level before/after detail. Settings carry compliance-sensitive knobs
-// (default_currency, timezone, net terms, tax config) — before this, a
-// settings change produced only the catch-all row with
-// metadata={"path":"/v1/settings"} and no record of WHAT changed.
+// SetAuditLogger sets what records a change of the settings, with each changed
+// field before and after.
 func (h *SettingsHandler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
 // Routes serves GET and PUT /v1/settings. The settings are shared by test and
@@ -362,9 +335,6 @@ func (h *SettingsHandler) Routes() chi.Router {
 func (h *SettingsHandler) get(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
-	// Get now synthesizes defaults on miss internally — the
-	// ErrNotFound branch that used to live here became unreachable.
-	// Any error coming back from Get is a real DB or scan failure.
 	ts, err := h.store.Get(r.Context(), tenantID)
 	if err != nil {
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "get settings", "error", err)
@@ -381,11 +351,10 @@ func (h *SettingsHandler) get(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, SettingsResponse{TenantSettings: ts, NextInvoiceSequence: seq})
 }
 
-// SettingsResponse is the settings body both routes return: the stored
-// settings plus next_invoice_sequence, which is per mode and not a setting.
-// It stays out of domain.TenantSettings so the PUT body cannot carry it and
-// the audit diff never reports an invoice issued between the read and the
-// save as a settings change.
+// SettingsResponse is the answer of both routes: the settings, and the next
+// invoice number. The number is not a field of domain.TenantSettings, so a PUT
+// cannot send it, and the audit row does not show an invoice made meanwhile as
+// a change of settings.
 type SettingsResponse struct {
 	domain.TenantSettings
 	NextInvoiceSequence int `json:"next_invoice_sequence"`
@@ -394,14 +363,14 @@ type SettingsResponse struct {
 func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 
-	// The body is read before the save locks the settings row, so a slow
-	// client never holds the lock.
+	// Read the body before the save locks the row, so a slow client does not
+	// hold the lock.
 	var body json.RawMessage
 	if !respond.DecodeStrict(w, r, &body) {
 		return
 	}
-	// Read before the write, so a failed read cannot turn a committed save
-	// into an error response. The save does not change the sequence.
+	// Read the sequence before the save, so a failed read cannot answer a save
+	// that worked with an error. The save does not change it.
 	seq, err := h.store.NextInvoiceSequence(r.Context(), tenantID)
 	if err != nil {
 		slog.Log(r.Context(), logging.ErrorLevel(r.Context(), err), "read next invoice sequence", "error", err)
@@ -409,18 +378,16 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Merge: the body is decoded over the stored settings, so a field it
-	// leaves out keeps its stored value, and a field it sends is set, even to
-	// "" or 0. Update holds the row lock from that read to the write, so two
-	// saves at once each keep the fields the other sends. The locked row is
-	// the audit diff's "before".
+	// Decode the body over the stored settings. A field left out keeps its
+	// value, and a field sent is set, even to "" or 0. The row is locked from
+	// the read to the write, so two saves at once each keep the fields the
+	// other sent.
 	var before domain.TenantSettings
 	result, err := h.store.Update(r.Context(), tenantID, func(ts *domain.TenantSettings) error {
 		before = *ts
-		// The threshold, the validity and the smallest purchase are pointers,
-		// and decoding a number into a non-nil pointer writes into the value
-		// it points at. before gets its own copy, or it would read the new
-		// value and the diff would miss the change.
+		// Copy the pointer fields: decoding a number writes into the value
+		// they point at. Without a copy, before would change too, and the
+		// audit row would miss the change.
 		if p := ts.CreditBalanceLowThresholdCents; p != nil {
 			v := *p
 			before.CreditBalanceLowThresholdCents = &v
@@ -455,28 +422,13 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Field-level change audit. Diff computed over the JSON field names so new
-	// settings fields are covered automatically.
-	//
-	// A save that changed no field mutated nothing an operator could later be
-	// asked about, so it records nothing — and says so (MarkSkip), rather than
-	// leaving a 200-with-no-row that the audit-coverage detector must read as a
-	// lost audit row. (The deleted catch-all used to record every no-op save as a
-	// generic "update setting" with an empty resource_id.)
+	// Record the fields that changed. When none did, call audit.MarkSkip, or
+	// mw.AuditCoverage reports this PUT as a change without an audit row.
 	if changed := diffSettings(before, result); len(changed) > 0 {
-		// Settings are ACCOUNT-PLANE: one set per tenant, not one per mode. The
-		// row is therefore filed in the canonical (test) partition rather than
-		// wherever the operator's Test/Live toggle happened to be pointing —
-		// otherwise the same action lands in a different partition depending on
-		// an unrelated UI switch, and "who changed this?" has no reliable
-		// answer. Members and auth events do the same.
-		//
-		// Accepted loss, stated rather than glossed: an operator viewing the
-		// audit log in LIVE mode does not see these rows. Closing that needs a
-		// mode-neutral read path, and the obvious shape (an OR arm on livemode)
-		// is exactly what defeated every audit index before migration 0147 —
-		// so it needs a column, not a predicate. Trigger: an operator who
-		// cannot find a settings change they know they made.
+		// File the row in test mode, whatever mode the operator is viewing, as
+		// for other account events such as a password reset. Both modes share
+		// the settings, so their changes need one place. The live-mode audit
+		// log does not show them.
 		_ = h.auditLogger.Log(postgres.WithLivemode(r.Context(), false), tenantID, "update", "setting", "", "Settings", map[string]any{
 			"action":  "settings_updated",
 			"changed": changed,
@@ -488,11 +440,10 @@ func (h *SettingsHandler) upsert(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, SettingsResponse{TenantSettings: result, NextInvoiceSequence: seq})
 }
 
-// diffSettings returns {json_field: {"from": old, "to": new}} for every field
-// that differs between two settings snapshots, keyed by the wire (JSON) field
-// names so the audit row matches the API vocabulary and new struct fields are
-// picked up without touching this code. tenant_id and the row timestamps are
-// excluded — they're identity/bookkeeping, not operator-changed configuration.
+// diffSettings returns {field: {"from": old, "to": new}} for every setting
+// that differs, by its name in the API. It compares the JSON of the two, so a
+// new setting needs no code here. It leaves out tenant_id and the row's own
+// times.
 func diffSettings(before, after domain.TenantSettings) map[string]any {
 	norm := func(ts domain.TenantSettings) map[string]any {
 		b, err := json.Marshal(ts)
@@ -515,7 +466,7 @@ func diffSettings(before, after domain.TenantSettings) map[string]any {
 			changed[k] = map[string]any{"from": bm[k], "to": av}
 		}
 	}
-	// Fields present before but omitted after (omitempty: value cleared).
+	// A setting that was cleared is missing from the new JSON.
 	for k, bv := range bm {
 		if _, ok := am[k]; !ok {
 			changed[k] = map[string]any{"from": bv, "to": nil}
@@ -548,10 +499,9 @@ func nullForAValue(body []byte) string {
 	return ""
 }
 
-// validateSettings validates + applies defaults to a settings struct, returning
-// a DomainError keyed to the offending field on failure. Structured as field
-// errors so respond.FromError can route each message to the right input in the
-// UI.
+// validateSettings checks the settings, and fills in or normalizes some of
+// them. Its error names the field, so the dashboard can show it beside the
+// input.
 func validateSettings(ts *domain.TenantSettings) error {
 	// Shown on invoices, credit notes and the hosted pages as the address to
 	// contact, so it gets the same check as every other address.
@@ -582,56 +532,49 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if ts.CreditNotePrefix == "" {
 		ts.CreditNotePrefix = "CN"
 	}
-	// Net 0 (due immediately) is a legal, industry-standard term — the
-	// old `<= 0 → 30` coercion made it inexpressible. Only negatives
-	// are invalid.
+	// 0 is allowed: the invoice is due at once.
 	if ts.NetPaymentTerms < 0 {
 		return errs.Invalid("net_payment_terms", "cannot be negative (0 = due immediately)")
 	}
-	// credit.balance_low threshold (ADR-078): must be a positive amount
-	// when set. Explicit null clears it (low alerts off); 0 or negative is
-	// operator confusion — depleted (balance reaches 0) is its own event.
+	// This is the balance below which credit.balance_low is sent. Refuse 0 and
+	// less. Null turns the event off. A balance of 0 has an event of its own,
+	// credit.balance_depleted.
 	if ts.CreditBalanceLowThresholdCents != nil && *ts.CreditBalanceLowThresholdCents <= 0 {
 		return errs.Invalid("credit_balance_low_threshold_cents",
 			"must be greater than 0 when set (send null to turn low-balance alerts off; depletion has its own event)")
 	}
-	// A top-up's grant expires this many days after its payment. The cap
-	// keeps that instant one Postgres can store, so a payment never fails on it.
+	// A top-up's credit expires this many days after it is paid. The maximum
+	// keeps that date one Postgres can store, so a payment never fails on it.
 	if d := ts.TopupCreditValidDays; d != nil && (*d < 1 || *d > maxTopupCreditValidDays) {
 		return errs.Invalid("topup_credit_valid_days",
 			fmt.Sprintf("must be between 1 and %d days; leave it unset for credit that never expires", maxTopupCreditValidDays))
 	}
-	// The smallest purchase a customer can start from their cost link. 50
-	// is Stripe's smallest charge in USD and EUR (docs.stripe.com/currencies).
-	// Below it no card could pay in those; a currency whose smallest is
-	// higher refuses at payment.
+	// Refuse less than 50, Stripe's smallest charge in USD and EUR
+	// (docs.stripe.com/currencies): no card could pay it. Some currencies have
+	// a higher minimum. That is not checked here; Stripe refuses the payment.
 	if m := ts.CustomerTopupMinCents; m != nil && (*m < minCustomerTopupCents || *m > domain.MaxCreditGrantCents) {
 		return errs.Invalid("customer_topup_min_cents",
 			fmt.Sprintf("must be from %d to %d; leave it unset to stop customers buying credit from their link", minCustomerTopupCents, domain.MaxCreditGrantCents))
 	}
 
-	// Canonical UPPERCASE before persisting — ValidateCurrency accepts
-	// any case, and a stored "usd" breaks every currency equality
-	// filter downstream (analytics; bitten once already).
+	// Store the currency in capitals. Queries compare it exactly, and "usd"
+	// would match nothing.
 	ts.DefaultCurrency = strings.ToUpper(strings.TrimSpace(ts.DefaultCurrency))
 	if err := domain.ValidateCurrency(ts.DefaultCurrency); err != nil {
 		return errs.Invalid("default_currency", err.Error())
 	}
-	// The tenant timezone anchors ALL billing date math (ADR-058); an
-	// unloadable IANA name previously saved fine and then failed at
-	// cycle close, far from the operator's edit. "Local" loads but is
-	// whatever the host happens to run in — not a fixed zone.
+	// Refuse a time zone that cannot be loaded, because every billing date is
+	// worked out in it (ADR-058). Refuse "Local" too: it loads, but means
+	// whatever zone the server runs in.
 	if ts.Timezone == "Local" {
 		return errs.Invalid("timezone", "must be a fixed IANA zone name (e.g. 'America/New_York', 'UTC'), not 'Local'")
 	}
 	if _, err := time.LoadLocation(ts.Timezone); err != nil {
 		return errs.Invalid("timezone", "must be a valid IANA zone name (e.g. 'America/New_York', 'Asia/Kolkata', 'UTC')")
 	}
-	// The prefix flows verbatim into invoice numbers (INV filenames,
-	// PDF headers, emails) — control chars, slashes, or spaces there
-	// corrupt Content-Disposition filenames and number parsing.
-	// Stored in capitals: numbers print it in capitals, and the Settings
-	// form refuses a lowercase value, so a stored "acme" blocked every save.
+	// Limit the prefix to characters that are safe in a file name, a PDF and
+	// an email, because every invoice number starts with it. Store it in
+	// capitals, as numbers print it and as the Settings form requires.
 	ts.InvoicePrefix = strings.ToUpper(strings.TrimSpace(ts.InvoicePrefix))
 	if !invoicePrefixPattern.MatchString(ts.InvoicePrefix) {
 		return errs.Invalid("invoice_prefix", "must be 1-20 characters: letters, digits, and hyphens only")
@@ -652,11 +595,9 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if err := domain.MaxLen("company_name", ts.CompanyName, 255); err != nil {
 		return err
 	}
-	// company_name flows into the From: display name of every outbound email.
-	// Control characters (CR/LF in particular) have no legitimate place in a
-	// company name and are the classic email-header-injection vector — reject
-	// at write time so the operator gets a clear error, on top of the
-	// RFC-2047 encoding the sender applies at the wire boundary.
+	// Refuse control characters. The name is the sender's name of every email,
+	// and a line break there could add headers to the email. The email sender
+	// encodes the name too.
 	if strings.ContainsFunc(ts.CompanyName, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return errs.Invalid("company_name", "must not contain control characters or line breaks")
 	}
@@ -712,17 +653,14 @@ func validateSettings(ts *domain.TenantSettings) error {
 	if err := domain.ValidateStripeTaxCode("default_product_tax_code", ts.DefaultProductTaxCode); err != nil {
 		return err
 	}
-	// Seed a sensible default SaaS tax code when stripe_tax is selected and
-	// the tenant has not set their own. txcd_10103001 is Stripe's
-	// "Software as a Service (SaaS) – business use" classification — the
-	// right starting point for the overwhelming majority of Hardcount tenants.
+	// With Stripe Tax and no tax code set, use Stripe's code for software as a
+	// service, business use.
 	if ts.TaxProvider == "stripe_tax" && ts.DefaultProductTaxCode == "" {
 		ts.DefaultProductTaxCode = "txcd_10103001"
 	}
 	return nil
 }
 
-// iso3166Alpha2 matches an uppercase 2-letter country code. Full validation
-// against the registered list would require a dep we don't need at tenant
-// setup time — format check is sufficient to catch typos.
+// iso3166Alpha2 matches two capital letters. It catches a typo in form, not a
+// country that does not exist.
 var iso3166Alpha2 = regexp.MustCompile(`^[A-Z]{2}$`)

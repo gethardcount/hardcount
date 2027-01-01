@@ -131,12 +131,10 @@ func (s *Service) LockPlanTx(ctx context.Context, tx *sql.Tx, planID string) (do
 	return s.store.LockPlanTx(ctx, tx, planID)
 }
 
-// WritePricesLockedTx saves prices on the caller's transaction, which must
-// hold the plan's lock (LockPlanTx). A price with an ID takes the new rate;
-// one without is added. Each is checked and audited as in AddPrice and
-// EditPrice, and on a used plan all take effect at one instant. With fromNow
-// they count inside the current periods too. It returns the prices as saved,
-// in the same order.
+// WritePricesLockedTx saves prices on the caller's transaction, as
+// PriceStore's does, and returns them in the same order. A price with an ID
+// takes the new rate; one without is added. Each is checked and audited as in
+// AddPrice and EditPrice.
 func (s *Service) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, prices []domain.PlanPrice, fromNow bool) ([]domain.PlanPrice, error) {
 	changes := make([]PriceChange, 0, len(prices))
 	for i, p := range prices {
@@ -174,9 +172,7 @@ func (s *Service) ListPlanPrices(ctx context.Context, tenantID, planID string) (
 	return byPlan[planID], nil
 }
 
-// ListPrices returns the plans' prices by plan ID, each in its latest
-// version. A price's latest version may start only with the next period.
-// Removed prices are left out.
+// ListPrices is the store's (PriceStore).
 func (s *Service) ListPrices(ctx context.Context, tenantID string, planIDs []string) (map[string][]domain.PlanPrice, error) {
 	return s.store.ListPrices(ctx, tenantID, planIDs)
 }
@@ -202,8 +198,8 @@ func (s *Service) LatestFromNowTx(ctx context.Context, tx *sql.Tx, planID string
 
 // priceEmission returns the function that writes the audit row of a price
 // change: the content before and after, and when it applies. On a never-used
-// plan the change replaces the old content, so this row is the only record of
-// it.
+// plan the change overwrites the content, so this row is the only record of
+// what it was.
 func (s *Service) priceEmission(ctx context.Context, planID string) func(tx *sql.Tx, r PriceWrite) error {
 	if s.auditLogger == nil {
 		return nil

@@ -11,82 +11,59 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// CreditBalanceReader reads, per currency, the credit a customer can spend
-// right now and what their issued invoices still have to draw from it. The
-// first is the ledger sum, less what is left of any grant that is past its
-// expiry but has not been written off by the expiry sweep yet: a draw skips
-// such a grant, so counting it would promise credit no invoice can use.
-// Implemented by *credit.Service.
+// CreditBalanceReader reads, for each currency, the credit a customer can use
+// now, and what their invoices still have to draw from it. Credit of an
+// expired grant is left out even before the billing job writes it off, because
+// no invoice can use it. *credit.Service implements it.
 type CreditBalanceReader interface {
 	SpendableCredit(ctx context.Context, tenantID, customerID string) (map[string]domain.SpendableCredit, error)
 }
 
-// ActiveSubscriptionReader reads a customer's active subscription; found is
-// false when there is none. Implemented by *subscription.PostgresStore.
+// ActiveSubscriptionReader reads a customer's active subscription, or returns
+// false when there is none. *subscription.PostgresStore implements it.
 type ActiveSubscriptionReader interface {
 	ActiveByCustomer(ctx context.Context, tenantID, customerID string) (sub domain.Subscription, found bool, err error)
 }
 
-// SetLiveBalanceReaders wires the two reads LiveCreditBalance composes.
-// Required by the boot wiring check.
+// SetLiveBalanceReaders sets what LiveCreditBalance reads. Required.
 func (e *Engine) SetLiveBalanceReaders(credits CreditBalanceReader, subs ActiveSubscriptionReader) {
 	e.creditBalances = credits
 	e.customerSubs = subs
 }
 
-// LiveCreditBalance computes a customer's live credit figure in each
-// currency the customer holds credit in. Every reader of the figure calls
-// it, the gate through InvoicedCredit, so no two disagree. In each currency:
+// LiveCreditBalance returns what is left of a customer's credit, in each
+// currency, counting the usage not yet invoiced. Everything that shows this
+// figure must call it, so no two disagree.
 //
-//	left = spendable balance - waiting for credit - unbilled usage
+//	left = usable balance - waiting for credit - unbilled usage
 //	estimated remaining = max(left, 0), past zero = max(-left, 0)
 //
-// Waiting for credit is what issued usage invoices still have to draw. The
-// billing run draws it from the balance, or from credit added later when the
-// balance falls short.
+// Waiting for credit is what issued usage invoices still have to draw.
+// Unbilled usage is what the period's invoice would bill if it were written
+// now (unbilledUsageCents). It counts only in that invoice's currency.
 //
-// Unbilled usage is what the period close would bill for usage if the
-// customer's active subscription closed now: over its current period, with
-// the window and prices the close uses (unbilledUsageCents). It
-// lives in the engine because the figure is right only while it prices
-// usage the way the close does.
+// The figure can be too high in two cases:
 //
-// The unbilled usage counts in the currency the close invoice will be issued
-// in (Engine.invoiceCurrency, which sets that currency), so it is set against
-// the credit that invoice can draw. The result lists the ledger's currencies,
-// those a usage invoice waits in, and that one, sorted.
+//   - A grant expires before the period ends. It counts now, but the invoice
+//     will not draw it.
+//   - A period closes during the reads, which are separate transactions. Its
+//     usage can then be in neither part. The next read is right. A caller that
+//     saves the figure, or acts when it crosses a level, must handle this.
 //
-// It counts a grant that expires before the period closes (spendable now,
-// but gone when the close draws credit), so the figure can read high. No tax
-// is subtracted: a usage invoice carries none.
-//
-// The reads are separate transactions: the balance, the subscription, then
-// its billing intervals and per meter its usage. A period
-// close that commits between them can make one answer wrong. For example,
-// the balance is read before the close's invoice draws on it, and the usage
-// after the close moved the period on: the closed period's usage is in
-// neither, so the figure reads high. Nothing is stored, so the next read is
-// right. A caller that stores the figure, or acts when it crosses a level,
-// must close that gap first.
-//
-// Cost: one usage aggregation per meter, each a scan of that customer's
-// events in the subscription's window. Callers poll and cache; this is
-// not a per-request check.
+// It adds up the period's usage for every meter, which is slow. Do not call it
+// on every request.
 func (e *Engine) LiveCreditBalance(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, error) {
 	out, _, err := e.liveCredit(ctx, tenantID, customerID)
 	return out, err
 }
 
-// InvoicedCredit is LiveCreditBalance's entry in the currency the customer's
-// close invoice is issued in, the one whose credit it draws. The gate
-// (GET /v1/gate) and the credit_warning job read their figure with it.
+// InvoicedCredit is LiveCreditBalance in the one currency the customer is
+// invoiced in. Package gate and the credit_warning job use it. It returns
+// false when there is no active subscription, and so no invoice to come.
 //
-// false means no active subscription, so no invoice. The gate has answered
-// no_plan by then, from its marks. The warning job skips the customer.
-//
-// Its reads are separate transactions, as LiveCreditBalance's are: the gate
-// reads the customer's marks before and after, and a period that closed in
-// between makes it read again.
+// A period that closes during the reads can make it too high. Its callers read
+// what the customer's figure depends on before and after, and ask again if
+// that changed.
 func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveCurrency, bool, error) {
 	out, invoiced, err := e.liveCredit(ctx, tenantID, customerID)
 	if err != nil || invoiced == "" {
@@ -100,9 +77,10 @@ func (e *Engine) InvoicedCredit(ctx context.Context, tenantID, customerID string
 	return domain.CreditLiveCurrency{}, false, fmt.Errorf("invoiced credit: no entry in %s", invoiced)
 }
 
-// liveCredit is LiveCreditBalance, and the currency the close invoice is
-// issued in: "" with no active subscription. The credit is read before the
-// usage, which the gate's test of a period closing between them relies on.
+// liveCredit is LiveCreditBalance, and the currency the customer is invoiced
+// in, "" without an active subscription. Keep reading the credit before the
+// usage: package gate's check for a period that closed in between depends on
+// it.
 func (e *Engine) liveCredit(ctx context.Context, tenantID, customerID string) (domain.CreditLiveBalance, string, error) {
 	credits, err := e.creditBalances.SpendableCredit(ctx, tenantID, customerID)
 	if err != nil {
@@ -133,15 +111,15 @@ func (e *Engine) liveCredit(ctx context.Context, tenantID, customerID string) (d
 }
 
 // unbilledUsage is the unbilled usage of the customer's active subscription,
-// in the currency its close invoice is issued in. found is false when the
-// customer has no active subscription.
+// in the currency it will be invoiced in. found is false when there is no
+// subscription.
 type unbilledUsage struct {
 	found    bool
 	currency string
 	cents    int64
 }
 
-// in is the unbilled usage in currency, 0 when it is in another one.
+// in returns the unbilled usage in currency, 0 for any other.
 func (u unbilledUsage) in(currency string) int64 {
 	if u.found && u.currency == currency {
 		return u.cents
@@ -149,8 +127,8 @@ func (u unbilledUsage) in(currency string) int64 {
 	return 0
 }
 
-// unbilled reads the customer's active subscription and its unbilled usage.
-// A customer has at most one (migration 00283's unique index).
+// unbilled reads the unbilled usage of the customer's active subscription.
+// They have one at most.
 func (e *Engine) unbilled(ctx context.Context, tenantID, customerID string) (unbilledUsage, error) {
 	sub, found, err := e.customerSubs.ActiveByCustomer(ctx, tenantID, customerID)
 	if err != nil {
@@ -170,10 +148,8 @@ func (e *Engine) unbilled(ctx context.Context, tenantID, customerID string) (unb
 	return unbilledUsage{found: true, currency: strings.ToUpper(currency), cents: cents}, nil
 }
 
-// liveCurrency is the live position in one currency: the balance less what
-// waits for credit and the unbilled usage. What is left above zero is the
-// estimate, and below zero how far past zero the customer has gone, which
-// their next credit pays first.
+// liveCurrency works out the figure in one currency (LiveCreditBalance). Their
+// next credit pays what is past zero first.
 func liveCurrency(currency string, credit domain.SpendableCredit, unbilled int64) (domain.CreditLiveCurrency, error) {
 	left, err := subCents(credit.BalanceCents, credit.WaitingForCreditCents)
 	if err == nil {
@@ -196,13 +172,9 @@ func liveCurrency(currency string, credit domain.SpendableCredit, unbilled int64
 	}, nil
 }
 
-// unbilledUsageCents sums the usage amounts the period close would bill for
-// this subscription's current period: each usage bucket (the usage one price
-// of a meter took over one window) that rateCurrentPeriod priced. A bucket
-// no price takes, or one below zero, bills nothing and is left out.
-//
-// It also returns the currency of the subscription's plan, the input
-// Engine.invoiceCurrency takes to name the close invoice's currency.
+// unbilledUsageCents returns what the current period's invoice would bill now,
+// and the currency of the plan. Usage no price takes, or below zero, bills
+// nothing.
 func (e *Engine) unbilledUsageCents(ctx context.Context, sub domain.Subscription) (int64, string, error) {
 	cp, err := e.rateCurrentPeriod(ctx, sub)
 	if err != nil {
@@ -219,29 +191,25 @@ func (e *Engine) unbilledUsageCents(ctx context.Context, sub domain.Subscription
 	return total, cp.planCurrency, nil
 }
 
-// currentPeriod is a subscription's current period rated as its close would
-// bill it now.
+// currentPeriod is a subscription's current period, priced as its invoice
+// would be now.
 type currentPeriod struct {
 	buckets      []ratedBucket
 	planCurrency string
-	// meterIDs are the meters the plan prices over the period from its pin
-	// (PricesFromPin.Meters).
+	// meterIDs are the meters the plan prices in the period.
 	meterIDs []string
 }
 
-// rateCurrentPeriod rates the usage of sub's current period as
-// buildLineItems will bill it: it reads the period with readPeriod.
-//
-// Usage is aggregated per customer and meter, with no subscription key, the
-// same as the close. A customer has one active subscription (migration
-// 00283), so no other subscription bills the same events now.
+// rateCurrentPeriod prices sub's current period as its invoice would be now.
+// Usage is stored by customer and not by subscription, which is safe because a
+// customer has one active subscription.
 func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription) (currentPeriod, error) {
 	plan, err := e.subscriptionPlan(ctx, sub)
 	if err != nil {
 		return currentPeriod{}, err
 	}
-	// No period (old data, which a doctor check flags): no usage to rate, but
-	// the plan still names the currency the live credit figure is in.
+	// Only old data has no period. There is no usage to price, but the plan
+	// still gives the currency.
 	if sub.CurrentBillingPeriodStart == nil || sub.CurrentBillingPeriodEnd == nil {
 		return currentPeriod{planCurrency: plan.Currency}, nil
 	}
@@ -271,8 +239,8 @@ func (e *Engine) rateCurrentPeriod(ctx context.Context, sub domain.Subscription)
 	return currentPeriod{buckets: buckets, planCurrency: plan.Currency, meterIDs: rd.meters}, nil
 }
 
-// subscriptionPlan reads sub's plan. A subscription with no plan (canceled
-// before any was set) gives the zero plan.
+// subscriptionPlan reads sub's plan. An old subscription can have none, which
+// gives an empty plan.
 func (e *Engine) subscriptionPlan(ctx context.Context, sub domain.Subscription) (domain.Plan, error) {
 	if sub.PlanID == "" {
 		return domain.Plan{}, nil

@@ -21,10 +21,9 @@ type PlanReader interface {
 	GetPlan(ctx context.Context, tenantID, id string) (domain.Plan, error)
 }
 
-// TenantLocator resolves the tenant's billing timezone, the zone the engine
-// computes period boundaries in (ADR-058), so a subscription's period is
-// shown in it. *billing.Engine satisfies it (TenantLocation). A failed
-// read is an error, never UTC (P24).
+// TenantLocator returns the tenant's billing time zone. Periods start and end
+// in it (ADR-058), so they are shown in it too. A failed read is an error,
+// never UTC. *billing.Engine implements it.
 type TenantLocator interface {
 	TenantLocation(ctx context.Context, tenantID string) (*time.Location, error)
 }
@@ -38,24 +37,21 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetTenantLocator wires the tenant-billing-timezone resolver (the billing
-// engine), the zone a subscription's period is shown in.
+// SetTenantLocator sets where the time zone is read from.
 func (h *Handler) SetTenantLocator(l TenantLocator) { h.tzLocator = l }
 
-// tenantLoc resolves the tenant billing timezone.
+// tenantLoc returns the tenant's billing time zone.
 func (h *Handler) tenantLoc(ctx context.Context, tenantID string) (*time.Location, error) {
 	return h.tzLocator.TenantLocation(ctx, tenantID)
 }
 
-// stampPeriodDisplay populates the computed CurrentBillingPeriodDisplay — the
-// inclusive human period range ("Jun 1 – Jun 30"), anchored in the org's
-// billing timezone (tenantLoc, ADR-077) so the displayed range matches the
-// invoice and renders in the one timezone the org bills in. No-op when the sub
-// has no current period. Called for every subscription response via respondSub.
+// stampPeriodDisplay fills in the period as people read it, first day to last
+// ("Jun 1 – Jun 30"), in the tenant's billing time zone, so it matches the
+// invoice. It does nothing when sub has no current period.
 //
-// A timezone read failure leaves the field empty rather than rendering the
-// range in the wrong zone; the response still goes out, since this runs after
-// the handler's write has committed.
+// If the time zone cannot be read, the field stays empty, because UTC could
+// show the wrong days. One missing display field is not worth failing the read
+// for.
 func (h *Handler) stampPeriodDisplay(ctx context.Context, sub *domain.Subscription) {
 	if sub.CurrentBillingPeriodStart != nil && sub.CurrentBillingPeriodEnd != nil {
 		loc, err := h.tenantLoc(ctx, sub.TenantID)
@@ -69,9 +65,8 @@ func (h *Handler) stampPeriodDisplay(ctx context.Context, sub *domain.Subscripti
 	}
 }
 
-// respondSub writes a single subscription as JSON, first stamping the computed
-// period-display field. Every handler that returns a subscription goes through
-// here so the display can't be forgotten on a new path.
+// respondSub answers with one subscription, its display period filled in.
+// Every handler that returns one uses it, so none leaves that field out.
 func (h *Handler) respondSub(w http.ResponseWriter, r *http.Request, status int, sub domain.Subscription) {
 	h.stampPeriodDisplay(r.Context(), &sub)
 	respond.JSON(w, status, sub)
@@ -85,9 +80,9 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// CustomerPlanRoutes are a customer's plan, mounted at
-// /v1/customers/{id}/plan: POST moves the customer to a plan, or gives one
-// to a customer with none, and DELETE ends it.
+// CustomerPlanRoutes returns the routes under /v1/customers/{id}/plan. POST
+// moves the customer to a plan, or gives one to a customer with none. DELETE
+// ends it.
 func (h *Handler) CustomerPlanRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/", h.movePlan)
@@ -100,9 +95,8 @@ type MovePlanInput struct {
 	PlanID string `json:"plan_id"`
 }
 
-// movePlan answers the customer after the move, with the final invoice of
-// the plan it ended. The service writes the audit rows and the events in
-// the move's transaction.
+// movePlan answers with the customer after the move, and the final invoice of
+// the plan it ended.
 func (h *Handler) movePlan(w http.ResponseWriter, r *http.Request) {
 	var input MovePlanInput
 	if !respond.DecodeStrict(w, r, &input) {
@@ -112,7 +106,7 @@ func (h *Handler) movePlan(w http.ResponseWriter, r *http.Request) {
 	h.respondPlanChange(w, r, change, err)
 }
 
-// endPlan answers the customer after the end, with its final invoice.
+// endPlan answers with the customer after the end, and the final invoice.
 func (h *Handler) endPlan(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -123,11 +117,11 @@ func (h *Handler) endPlan(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) respondPlanChange(w http.ResponseWriter, r *http.Request, change PlanChange, err error) {
 	if err != nil {
-		// 409 concurrent_change: the plan changed on both attempts while
-		// its final bill was priced, or the request lost
-		// a deadlock or a lock wait. What commits first is at most an ended
-		// period's invoice, which a period close bills once, so the client
-		// may send it again (ADR-136). The first says so in its own words.
+		// Answer 409 concurrent_change when the plan changed on both attempts,
+		// or when the request lost a deadlock or a lock wait. The client may
+		// send it again (ADR-136): the plan did not change, and a period
+		// invoiced on the way is not invoiced twice. ErrPeriodMoved gets a
+		// message of its own.
 		if errors.Is(err, ErrPeriodMoved) {
 			err = errs.InvalidState("the customer's plan changed while this change was priced; send the request again").WithCode("concurrent_change")
 		}
@@ -145,9 +139,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ?billing=failing lists the subscriptions whose billing is failing
-	// (ADR-119). It is a closed set: an unknown value is a 422, never an
-	// unfiltered list that looks like "everything is failing".
+	// Accept only ?billing=failing, the subscriptions whose last billing
+	// attempt failed (ADR-119). Any other value is a 422: ignoring it would
+	// list them all, as if all were failing.
 	billing := r.URL.Query().Get("billing")
 	if billing != "" && billing != ListBillingFailing {
 		respond.ValidationField(w, r, "billing", `billing must be "failing" when set`)

@@ -1,3 +1,5 @@
+// Package subscription puts customers on plans. It stores each subscription,
+// its current billing period, and the time its plan bills usage.
 package subscription
 
 import (
@@ -21,68 +23,58 @@ type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
-// CustomerReader fetches a customer by id, in the caller's tenant and mode
-// (live or test). A plan change reads the customer it answers with it.
-// Implemented by *customer.PostgresStore.
+// CustomerReader reads the customer that a plan change answers with.
+// *customer.PostgresStore implements it.
 type CustomerReader interface {
 	Get(ctx context.Context, tenantID, customerID string) (domain.Customer, error)
 }
 
-// BillWriter writes, on the caller's transaction, a bill priced before that
-// transaction opened (ADR-139). locked is the row the transaction's
-// compare-and-set on the PeriodSnapshot returned. It returns:
+// BillWriter writes a final invoice that was priced before the caller's
+// transaction opened (ADR-139). locked is the row that transaction's cancel
+// returned. It returns:
+//
 //   - inv, empty when there is nothing to bill;
-//   - afterCommit, never nil on success. It counts the usage the invoice
-//     left unpriced. The caller runs it after commit, then
-//     CollectFinalInvoice, so a cancel that rolls back and is retried
-//     does not count that usage twice;
-//   - err. ErrPeriodMoved means something the pricing read changed before
-//     the transaction, and nothing was written: the caller rolls back and
-//     prices again. Any other error rolls the change back.
+//   - afterCommit, which counts the usage the invoice left unpriced. Call it
+//     after the commit, so a cancel that rolls back and runs again does not
+//     count that usage twice. It is nil only with an error;
+//   - ErrPeriodMoved when something the price depends on changed since.
+//     Nothing was written: roll back and price again. Any other error must
+//     roll back too.
 type BillWriter func(ctx context.Context, tx *sql.Tx, locked domain.Subscription) (inv domain.Invoice, afterCommit func(), err error)
 
-// Biller is the narrow shape a plan's end uses to bill the final invoice.
-// Implemented by *billing.Engine.
+// Biller bills the final invoice of a plan that ends. *billing.Engine
+// implements it.
 type Biller interface {
-	// PriceCancelBill prices a cancel's final invoice (ADR-056), with no
-	// transaction open: sub is the row the cancel read, priced as canceled
-	// at at. Its reads of usage and prices run here, so no lock waits on
-	// them; the final invoice carries no tax. The writer it returns numbers
-	// and inserts the final invoice. It refuses (InvalidState, code
-	// unbilled_period) a cancel at or after current_period_end: that period
-	// ended unbilled, and no billing run bills a canceled subscription.
+	// PriceCancelBill prices the final invoice of sub, canceled at `at`. It
+	// reads usage and prices with no transaction open, so no lock waits for
+	// those reads. The BillWriter it returns writes the invoice.
+	//
+	// It returns InvalidState (code unbilled_period) when `at` is not before
+	// the end of the period. That period ended and was not billed, and no run
+	// bills a canceled subscription.
 	PriceCancelBill(ctx context.Context, sub domain.Subscription, at time.Time) (BillWriter, error)
-	// CollectFinalInvoice collects the invoice a cancel's writer inserted:
-	// credits, then, if anything is left, the invoice email. Called after
-	// the transaction commits, never inside it. It detaches itself from
-	// ctx's cancel, so the collect runs on when the caller leaves. The
-	// invoice's audit row and invoice.finalized committed with the insert.
+	// CollectFinalInvoice pays the final invoice from credit, and emails it to
+	// the customer if anything is left. Call it after the commit, never in the
+	// transaction. It keeps running when ctx is canceled.
 	CollectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice)
 }
 
-// DueBiller bills one subscription now, through the same attempt the billing
-// run makes: a compare-and-set on the PeriodSnapshot it read, catch-up over
-// several ended periods, and the billing-failure record. closeEndedPeriods
-// calls it, which a plan's end or move runs first (pricePlanEnd).
+// DueBiller bills the ended periods of one subscription now, as the billing
+// run does, and saves a failure as it does. It does not wait for
+// INVOICE_GRACE_PERIOD, because an operator is acting now (ADR-120).
+// *billing.Engine implements it.
 //
-// It is its own one-method interface, not a method on Biller, so the fakes of
-// Biller do not all grow. Implemented by *billing.Engine. It waits for no
-// invoice grace (ADR-120): the operator is acting now, so every ended period
-// is billed now.
+// It is not part of Biller, so that a test's Biller need not have it.
 type DueBiller interface {
 	BillDueNow(ctx context.Context, tenantID, subscriptionID string) (invoicesGenerated int, err error)
 }
 
 type Service struct {
 	store Store
-	// clock is the server's clock: the router's clk, the one the engine
-	// bills by. Each entry point binds one time on ctx for its action, and
-	// every clock read in that action returns it:
-	//   - a request: the API (api.bindRequestTime) reads the server's clock
-	//     once;
-	//   - the billing run: each subscription gets its own instant.
-	// Without one bound time, two reads in one action could differ, and a
-	// timestamp the store writes could fall on another time than the action's.
+	// clock is the server's clock, the one billing uses. The API and the
+	// billing run put one time on ctx for each action, and every read of the
+	// clock in that action returns it. Otherwise one action's times could
+	// differ.
 	clock     clock.Clock
 	settings  SettingsReader
 	customers CustomerReader
@@ -90,26 +82,18 @@ type Service struct {
 	plans     PlanReader
 	biller    Biller
 	dueBiller DueBiller
-	// auditLogger writes the audit rows of a plan's start, move and end. The store
-	// queues their events, in the same transactions
-	// (PostgresStore.SetOutboxEnqueuer).
+	// auditLogger writes the audit rows of a plan's start, move and end.
 	auditLogger AuditTxLogger
 }
 
-// AuditTxLogger is the narrow audit-write interface the service uses to
-// record state-changing operations that are reachable from more than one
-// caller, so every caller's change gets its row.
-// Matches *audit.Logger so SetAuditLogger(auditLogger) wires it.
+// AuditTxLogger writes an audit row in the transaction of the change it
+// records, so both commit or neither does (ADR-090). *audit.Logger implements
+// it.
 type AuditTxLogger interface {
-	// LogInTx writes the audit row on the caller's transaction (ADR-090).
-	// A plan's end calls it on the transaction of CancelTx, so the status
-	// change to canceled, the final invoice and the audit row commit or roll
-	// back together.
 	LogInTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
 }
 
-// SetAuditLogger wires the audit logger. Its rows are written on the
-// transactions of a plan's start, move and end.
+// SetAuditLogger sets what writes the audit rows.
 func (s *Service) SetAuditLogger(l AuditTxLogger) {
 	s.auditLogger = l
 }
@@ -121,23 +105,22 @@ func NewService(store Store, clk clock.Clock) *Service {
 	return &Service{store: store, clock: clk}
 }
 
-// SetSettingsReader wires the reader of the account's settings, for its
-// timezone. wire.go sets every reader below before it serves; a method that
-// needs one panics without it.
+// SetSettingsReader sets where the account's time zone is read from. The
+// server sets this and every reader below before it serves; a method that
+// needs a missing one panics.
 func (s *Service) SetSettingsReader(r SettingsReader) {
 	s.settings = r
 }
 
-// SetCustomerReader wires the customer reader a plan change answers with: the
-// customer as they are after it.
+// SetCustomerReader sets where a plan change reads the customer it answers
+// with.
 func (s *Service) SetCustomerReader(r CustomerReader) {
 	s.customers = r
 }
 
-// ProfileCurrencyReader reads a customer's billing profile, for the currency
-// pin (ADR-100). An invoice takes the profile's currency when it has one,
-// else the plan's, and converts nothing, so a new plan must bill in the
-// profile's currency.
+// ProfileCurrencyReader reads a customer's billing profile. Invoices are in
+// its currency when it has one, and nothing is converted, so a new plan must
+// be in that currency too (ADR-100).
 type ProfileCurrencyReader interface {
 	GetBillingProfileTx(ctx context.Context, tx *sql.Tx, customerID string) (domain.CustomerBillingProfile, error)
 }
@@ -146,24 +129,23 @@ func (s *Service) SetProfileReader(r ProfileCurrencyReader) {
 	s.profiles = r
 }
 
-// SetPlanReader wires the plan reader. A move reads the plan it is sent
-// with it.
+// SetPlanReader sets where a move reads its plan.
 func (s *Service) SetPlanReader(r PlanReader) {
 	s.plans = r
 }
 
-// SetBiller wires the billing engine, which writes a cancel's final invoice.
+// SetBiller sets what bills the final invoice.
 func (s *Service) SetBiller(b Biller) {
 	s.biller = b
 }
 
-// SetDueBiller wires the engine for a plan end's bill of an ended period.
+// SetDueBiller sets what bills an ended period before a plan ends.
 func (s *Service) SetDueBiller(b DueBiller) {
 	s.dueBiller = b
 }
 
-// tenantLocation returns the tenant's billing timezone (ADR-077,
-// TenantSettings.Location). A failed settings read is an error, never UTC.
+// tenantLocation returns the tenant's billing time zone (ADR-077). A failed
+// read is an error, never UTC.
 func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Location, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -173,18 +155,17 @@ func (s *Service) tenantLocation(ctx context.Context, tenantID string) (*time.Lo
 }
 
 // firstPeriodFromStart returns the first period of a subscription created at
-// `at`: from 00:00 that day to the first of the next month, both in loc, the
-// account's zone (ADR-077). One created on the 1st gets a whole month. Both
-// ends fall at 00:00. Its usage is billed from the instant it started, not
-// from 00:00 (intervalOpen).
+// `at`: from 00:00 that day to the 1st of the next month, in loc, the
+// account's time zone (ADR-077). Usage is billed only from `at` on
+// (intervalOpen).
 func firstPeriodFromStart(at time.Time, loc *time.Location) (time.Time, time.Time) {
 	ps := domain.BeginningOfDayIn(at, loc)
 	return ps, domain.NextBillingPeriodEnd(ps, loc)
 }
 
-// refuseOtherCurrency refuses target, a plan's currency, when the customer's
-// billing profile is in another one. It reads the profile on tx, the
-// move's transaction.
+// refuseOtherCurrency refuses a plan in currency target when the customer's
+// billing profile is in another one. It reads the profile on tx, the move's
+// transaction.
 func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, customerID, target string) error {
 	if target == "" {
 		return nil
@@ -205,13 +186,12 @@ func (s *Service) refuseOtherCurrency(ctx context.Context, tx *sql.Tx, customerI
 	return nil
 }
 
-// NewCustomerPlan prepares the plan of a customer being created
-// (POST /v1/customers). It reads the time and the account's zone first,
-// before the create's transaction opens. The create then runs start on its
-// transaction, which puts the customer on planID, or on the mode's default
-// plan when planID is empty, and returns that plan's id; "" when the mode
-// has no default plan. The first period starts from 00:00 that day
-// (firstPeriodFromStart).
+// NewCustomerPlan prepares the plan of a new customer (POST /v1/customers). It
+// reads the time and the time zone before the transaction opens, and returns
+// start, which the caller runs in it.
+//
+// start puts the customer on planID, or on the default plan when planID is
+// empty. It returns the plan's ID, or "" when there is no default plan either.
 func (s *Service) NewCustomerPlan(ctx context.Context, tenantID string) (start func(tx *sql.Tx, customerID, planID string) (string, error), err error) {
 	now := s.clock.Now(ctx)
 	loc, err := s.tenantLocation(ctx, tenantID)
@@ -246,16 +226,13 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Subscri
 	return s.store.List(ctx, filter)
 }
 
-// collectFinalInvoice collects a committed cancel's final invoice from the
-// customer's credit (CollectFinalInvoice). It is a usage invoice, so no
-// card is charged for it: what credit does not cover is taken from their next
-// credit purchase (ADR-088, amended 2026-12-07). inv is empty when the cancel
-// billed nothing.
+// collectFinalInvoice pays the final invoice of a plan that ended from the
+// customer's credit. No card is charged: what the credit does not cover is
+// taken from their next credit purchase (ADR-088). inv is empty when nothing
+// was billed.
 //
-// CollectFinalInvoice detaches itself, so the collect runs on when the
-// caller leaves. If collection fails here, the auto-charge sweep picks it up:
-// the invoice was queued for collection when it was created. The invoice's
-// invoice.finalized event needs no sweep: it committed with the cancel.
+// If this fails, the billing job collects the invoice later, because it was
+// queued when it was created.
 func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscription, inv domain.Invoice) {
 	if inv.ID == "" {
 		return
@@ -263,16 +240,12 @@ func (s *Service) collectFinalInvoice(ctx context.Context, sub domain.Subscripti
 	s.biller.CollectFinalInvoice(ctx, sub, inv)
 }
 
-// cancelActorLabel returns who canceled, the canceled_by fact of the cancel's
-// audit row (ADR-090 D16):
-//   - "operator" for a dashboard session or an API key;
-//   - "customer" for a customer actor;
-//   - "system" otherwise: no actor on ctx (every cancel today comes from a
-//     request).
+// cancelActorLabel returns who canceled, for the audit row and the
+// subscription.canceled event:
 //
-// The SAME function feeds the outbound subscription.canceled webhook
-// (postgres.go, enqueued in the cancel tx), so the webhook and the audit
-// row can never disagree about who canceled.
+//   - "operator" for a dashboard session or an API key;
+//   - "customer" for the customer;
+//   - "system" when ctx names nobody.
 func cancelActorLabel(ctx context.Context) string {
 	switch actorType, _ := audit.ResolveActor(ctx); actorType {
 	case "user", "api_key":
@@ -283,24 +256,17 @@ func cancelActorLabel(ctx context.Context) string {
 	return "system"
 }
 
-// closeEndedPeriods bills the ended periods of an active subscription that
-// the billing run has not closed yet. A cancel runs it first, so the cancel
-// acts on the period that is running, as if the billing run had gone first.
+// closeEndedPeriods bills the periods of a subscription that have ended but
+// are not billed yet, and returns the row as it is after that. Call it before
+// a cancel, whose final invoice can only bill the current period and refuses
+// otherwise (unbilled_period).
 //
-// The billing run closes a period on its first tick after the boundary plus
-// INVOICE_GRACE_PERIOD (default 1h, up to 72h; the tick is hourly, 5 minutes
-// in local), longer after downtime or a failed attempt. Until then the row
-// still describes the ended period, and the cancel's final invoice, which
-// bills only inside the current period, would refuse it (unbilled_period).
+// Such a period is common: the billing run closes it only after
+// INVOICE_GRACE_PERIOD, at its next hourly run. This does not wait, because an
+// operator is acting now (ADR-120).
 //
-// The close is the billing run's own attempt (DueBiller.BillDueNow): a
-// compare-and-set on the PeriodSnapshot, catch-up over several periods and
-// the failure record (ADR-119). Its error is logged here, not returned. The
-// engine has already logged and saved it, and the caller learns the outcome
-// from the returned row (still due or not).
-//
-// It waits for no invoice grace (ADR-120): the operator is acting now, so the
-// ended period closes now. It returns the row read after the attempt.
+// A failure is logged here and not returned. The engine has saved it on the
+// subscription, and the caller sees that the returned row is still due.
 func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string) (domain.Subscription, error) {
 	sub, err := s.store.Get(ctx, tenantID, id)
 	if err != nil {
@@ -318,8 +284,8 @@ func (s *Service) closeEndedPeriods(ctx context.Context, tenantID, id string) (d
 	return s.store.Get(ctx, tenantID, id)
 }
 
-// errAlreadyTerminated is CancelTx's answer when its compare-and-set on the
-// PeriodSnapshot finds the row already canceled.
+// errAlreadyTerminated is CancelTx's error for a subscription already
+// canceled.
 func errAlreadyTerminated(status domain.SubscriptionStatus) error {
 	return errs.InvalidState(fmt.Sprintf("cannot cancel %s subscription (already terminated)", status))
 }

@@ -12,61 +12,45 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// CreatePreviewHandler exposes POST /v1/invoices/create_preview. Kept
-// distinct from the existing billing.Handler (which owns the engine
-// trigger) because this surface composes
-// across customer / subscription / pricing — the dependency set is
-// materially different and the route lives under /invoices/* rather than
-// /billing/*.
+// CreatePreviewHandler serves POST /v1/invoices/create_preview, which
+// estimates a customer's next invoice.
 type CreatePreviewHandler struct {
 	svc *PreviewService
 }
 
-// NewCreatePreviewHandler wires a handler around a PreviewService.
+// NewCreatePreviewHandler returns a handler on svc.
 func NewCreatePreviewHandler(svc *PreviewService) *CreatePreviewHandler {
 	return &CreatePreviewHandler{svc: svc}
 }
 
-// Routes returns the sub-router. Mount at
-// /v1/invoices/create_preview as a sibling of /v1/invoices so chi picks
-// the more-specific pattern; the parent /invoices Mount uses /{id}
-// patterns that would otherwise capture "create_preview" as an invoice
-// ID. Auth is gated by PermInvoiceRead — same level as GET /invoices
-// (read-only operation, no DB writes).
+// Routes returns the route. Mount it at /v1/invoices/create_preview, beside
+// /v1/invoices: there, /{id} would take "create_preview" for an invoice's ID,
+// but chi prefers the longer path.
 func (h *CreatePreviewHandler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/", h.create)
 	return r
 }
 
-// CreatePreviewWireRequest is the JSON body of POST
-// /v1/invoices/create_preview.
+// CreatePreviewWireRequest is the body of POST /v1/invoices/create_preview.
 type CreatePreviewWireRequest struct {
 	CustomerID string `json:"customer_id"`
 }
 
-// create handles the POST. JSON body in, PreviewResult out.
+// create answers with a PreviewResult. Its errors:
 //
-// Error mapping:
-//   - Empty / unparseable body → 400 invalid_request.
-//   - customer_id blank → 422 with field=customer_id (errs.Required).
-//   - Customer not found → 404.
-//   - customer_has_no_plan → 422 with code (no active sub).
+//   - 400: the body is not valid JSON;
+//   - 422: customer_id is missing, or the customer has no plan
+//     (customer_has_no_plan);
+//   - 404: no such customer.
 func (h *CreatePreviewHandler) create(w http.ResponseWriter, r *http.Request) {
-	// Declare that this request changed nothing (audit.MarkSkip): the POST
-	// computes an estimate and writes nothing. The AuditCoverage detector
-	// then does not count it as a mutation with no audit row. The route table
-	// (internal/api/route_table.go) also exempts the route
-	// (non_mutating_preview), and its note cites this call. The call stays so
-	// the route is still covered if that exemption is lifted. The dashboard's
-	// upcoming-invoice card calls this route on every customer page open.
+	// Say that this POST changes nothing, or the audit check reports it as a
+	// change without an audit row. The route table exempts the route too.
 	audit.MarkSkip(r.Context())
 
 	tenantID := auth.TenantID(r.Context())
 
-	// An empty body is a degenerate {}: customer_id is then refused by the
-	// service (Required("customer_id")), the same as for {} or an empty
-	// customer_id.
+	// Take an empty body as {}, so the error is about customer_id.
 	var wire CreatePreviewWireRequest
 	if !respond.DecodeStrict(w, r, &wire, respond.EmptyBodyOK) {
 		return

@@ -140,13 +140,10 @@ func (s *PostgresStore) PlanPricesFrom(ctx context.Context, tenantID, planID str
 	return r[0], nil
 }
 
-// LatestFromNow returns when the plan's latest from_now version takes effect,
-// looking only before until, or the zero time when there is none. A from_now
-// version is a price change that also counts inside the current period.
-//
-// The period close and a final bill read it before they price the plan, and
-// again in their transaction (LatestFromNowTx). If the two differ, a from_now
-// version was saved in between that they did not price.
+// LatestFromNow implements PriceStore. The period close and a final bill read
+// it before they price the plan, and again in their transaction
+// (LatestFromNowTx). If the two differ, a from_now version was saved in
+// between that they did not price.
 func (s *PostgresStore) LatestFromNow(ctx context.Context, tenantID, planID string, until time.Time) (time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -409,11 +406,9 @@ func (s *PostgresStore) WritePrice(ctx context.Context, tenantID, planID string,
 	return out[0], nil
 }
 
-// WritePricesLockedTx applies the changes in order on tx, which must hold the
-// plan's lock, and runs emit after each. On a used plan every version takes
-// effect at one instant, so the changes apply together: from each
-// subscriber's next period, or with fromNow inside the current periods too. A
-// never-used plan takes them at once either way.
+// WritePricesLockedTx implements PriceStore. It applies the changes in order
+// and runs emit after each. A never-used plan takes them at once, with or
+// without fromNow.
 func (s *PostgresStore) WritePricesLockedTx(ctx context.Context, tx *sql.Tx, tenantID, planID string, changes []PriceChange, fromNow bool, emit func(tx *sql.Tx, r PriceWrite) error) ([]PriceWrite, error) {
 	if len(changes) == 0 {
 		return nil, nil

@@ -16,11 +16,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// BootstrapHandler provides a one-time setup endpoint for creating the
-// first tenant + owner user + API keys. Protected by the
-// HARDCOUNT_BOOTSTRAP_TOKEN env var; only works while no tenants exist.
-// The actual provisioning is tenant.RunBootstrap — the single writer
-// shared with cmd/hardcount-bootstrap (ADR-073).
+// BootstrapHandler serves POST /v1/bootstrap, which creates the first account
+// with RunBootstrap. It needs the token in HARDCOUNT_BOOTSTRAP_TOKEN, and
+// answers 409 once any tenant exists.
 type BootstrapHandler struct {
 	db    *postgres.DB
 	deps  BootstrapDeps
@@ -41,9 +39,9 @@ func (h *BootstrapHandler) Routes() chi.Router {
 	return r
 }
 
-// BootstrapRequest: the token travels in the body or the Authorization
-// header, NEVER a query string — query strings land in proxy access
-// logs. Owner fields are optional; defaults live in RunBootstrap.
+// BootstrapRequest is the body of POST /v1/bootstrap. The token is here or in
+// the Authorization header, never in the query, which proxies write to their
+// logs. RunBootstrap has the defaults of the owner's fields.
 type BootstrapRequest struct {
 	TenantName    string `json:"tenant_name"`
 	Token         string `json:"token"`
@@ -65,23 +63,19 @@ type BootstrapResponse struct {
 func (h *BootstrapHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	// The body is optional (the token may come as a Bearer header instead).
-	// It is read before the guards; whether it parses says nothing about
-	// the install or the token.
+	// Read the body first. It may be empty, because the token can be in the
+	// header. An error about the body says nothing about the token.
 	var req BootstrapRequest
 	if !respond.DecodeStrict(w, r, &req, respond.EmptyBodyOK) {
 		return
 	}
 
-	// Guard order (ADR-073): already-bootstrapped FIRST, before any
-	// token comparison. The old token-first order made the 403-vs-409
-	// split a PERPETUAL token-validity oracle on bootstrapped installs;
-	// checking bootstrapped-ness first also hides whether a token is
-	// even configured. The trade: unauthenticated probes learn
-	// virgin-install state and cost one cheap SELECT — accepted
-	// (the address limit bounds them). This check is advisory for UX; the
-	// authoritative guard is RunBootstrap's re-check under the
-	// bootstrap advisory lock.
+	// Check for a tenant before looking at the token (ADR-073). On a server
+	// that is already set up, every caller then gets the same 409, so the
+	// answer never says whether a token is right or even set. A caller without
+	// the token can learn whether the server is set up, which is accepted.
+	//
+	// RunBootstrap checks again under its lock. That check decides.
 	var bootstrapped bool
 	if err := h.db.Pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tenants)`).Scan(&bootstrapped); err != nil {
 		respond.InternalError(w, r)
@@ -103,10 +97,8 @@ func (h *BootstrapHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if provided == "" {
 		provided = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	}
-	// Constant-time compare so the bootstrap token can't be recovered by
-	// timing how long the rejection takes (a byte-by-byte string != short-
-	// circuits on the first mismatched byte). The empty-token disable case is
-	// already handled above; subtle returns 0 on a length mismatch.
+	// Compare in constant time, so the time an answer takes does not help
+	// anyone guess the token.
 	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.token)) != 1 {
 		respond.Error(w, r, http.StatusForbidden, "forbidden",
 			"invalid bootstrap token")
@@ -121,16 +113,13 @@ func (h *BootstrapHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, ErrAlreadyBootstrapped) {
-			// Race loser: another request committed between our
-			// advisory check and RunBootstrap's authoritative one.
+			// Another request created the first tenant after the check above.
 			respond.Error(w, r, http.StatusConflict, "already_bootstrapped",
 				"bootstrap already completed — tenants exist")
 			return
 		}
-		// Validation (bad email, password under user.MinPasswordLength)
-		// → 422 with the offending field; conflicts → 409. Nothing was
-		// written in any of these cases — RunBootstrap validates before
-		// its first write and runs one all-or-nothing tx.
+		// Nothing was written: a refused field is a 422, and an email that is
+		// taken is a 409.
 		respond.FromError(w, r, err, "bootstrap")
 		return
 	}

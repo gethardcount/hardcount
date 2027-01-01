@@ -13,16 +13,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/clock"
 )
 
-// The entries POST /v1/billing/run puts in `errors`. api/openapi.yaml names
-// each one in the 206 description.
+// The texts POST /v1/billing/run puts in errors. api/openapi.yaml lists them.
 const (
-	// RunErrSubscription is a subscription that could not be billed; %s is
-	// its id.
+	// RunErrSubscription: a subscription could not be billed. %s is its ID.
 	RunErrSubscription = "subscription %s: billing failed"
-	// RunErrStopped is a run that stopped before it reached every due
-	// subscription: the due list could not be read, or the request ended.
+	// RunErrStopped: the run stopped early, because the list of due
+	// subscriptions could not be read or the request ended.
 	RunErrStopped = "billing run failed"
-	// RunErrAudit is a run whose audit record could not be written.
+	// RunErrAudit: the run's audit row could not be written.
 	RunErrAudit = "billing run completed but its audit record failed"
 )
 
@@ -46,22 +44,19 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := auth.TenantID(r.Context())
 	if tenantID == "" {
-		// Refuse a request with no tenant (403). It must never reach
-		// RunCycle, which bills every tenant and is for the scheduler only.
-		// Every key and session carries a tenant (ADR-133); this fails closed
-		// on a request that has none anyway.
+		// Refuse a request without a tenant. Every key and session has one
+		// (ADR-133), so this should not happen. It must never lead to
+		// RunCycle, which bills every tenant.
 		respond.Forbidden(w, r, "billing run requires a key scoped to one account")
 		return
 	}
 
-	// Run as a job, like the scheduled run: drop the time bound to the
-	// request (clock.WithoutInstant), so each subscription binds its own
-	// current time when it is billed.
+	// Drop the request's time from ctx, so each subscription is billed at its
+	// own time, as in the scheduled run.
 	generated, failures := h.engine.RunCycleForTenant(clock.WithoutInstant(r.Context()), tenantID, 50)
 
-	// Full detail (pq constraint names, Stripe internals) goes to the server log
-	// only; the API caller gets its own subscription ids + a generic class. Even
-	// a tenant's OWN raw errors leak DB/provider internals, so they are stripped.
+	// Log the causes, and answer only with the subscriptions' IDs. A cause can
+	// hold database or Stripe internals.
 	errStrings := make([]string, 0, len(failures))
 	for _, f := range failures {
 		slog.ErrorContext(r.Context(), "billing run: subscription failed",
@@ -76,35 +71,26 @@ func (h *Handler) triggerCycle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Write an audit row for the operator's trigger (ADR-090). The finalize
-	// rows the run writes per invoice are the same whether the scheduler or
-	// an operator started the run, so they cannot say who started it.
-	//
-	// The row has its own transaction, written after the run. The route has
-	// no transaction to share: each invoice already committed inside the
-	// engine. The row records what the run did, the invoice count, which is
-	// known only after it returns. A successful Log marks the
-	// request as audited for the AuditCoverage detector.
+	// Record that an operator started the run, and how many invoices it wrote
+	// (ADR-090). The invoices' own audit rows do not say who started it. This
+	// row is written after the run, in a transaction of its own, because each
+	// invoice has already committed.
 	if aw := h.engine.auditLogger; aw != nil {
 		if err := aw.Log(r.Context(), tenantID, domain.AuditActionRun, "billing", "", "", map[string]any{
 			"action":           "cycle_run_triggered",
 			"invoices_created": generated,
 			"failures":         len(failures),
 		}); err != nil {
-			// Log the failure and tell the caller the trigger was not
-			// recorded (RunErrAudit); never drop the error (ADR-090). The run
-			// has committed, so the response keeps its invoice count; a 500
-			// would say it failed. The request stays unmarked, so the
-			// AuditCoverage detector counts a mutation with no audit row.
+			// Report the failure in errors. A 500 would say the run failed,
+			// and its invoices are saved.
 			slog.ErrorContext(r.Context(), "billing run: audit trigger row failed",
 				"tenant_id", tenantID, "error", err)
 			errStrings = append(errStrings, RunErrAudit)
 		}
 	}
 
-	// Status keys off the surfaced error list, not the failure slice: an
-	// unrecorded trigger is a partial outcome too, and a 200 alongside a
-	// non-empty `errors` array would be a lie.
+	// Answer 206 whenever errors is not empty, also when only the audit row
+	// failed.
 	status := http.StatusOK
 	if len(errStrings) > 0 {
 		status = http.StatusPartialContent
