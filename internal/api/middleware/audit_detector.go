@@ -12,17 +12,12 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/request"
 )
 
-// auditUncoveredMutations counts mutating requests that succeeded (2xx),
-// wrote no audit row, called no audit.MarkSkip, and are on a route that
-// routeTable (internal/api) does not mark auditExempt. Its label is the route
-// pattern: the raw path carries ids, and payment tokens on the public pages,
-// so it would grow the series without limit.
+// auditUncoveredMutations counts requests that changed something and wrote no
+// audit row. The label is the route's pattern. The raw path holds IDs and
+// payment tokens, and would make a series for each.
 //
-// A value above zero is a state change committed with no audit row: alert on
-// it. A test of routeTable checks that every route says how it is audited:
-// auditExplicit (it writes its own audit row) or auditExempt (it writes
-// none). A test cannot see an auditExplicit route whose row stopped being
-// written. This counter does, at run time.
+// Alert on any value above zero. The tests check that every route says how it
+// is audited, but not that it still writes its row. This counter shows that.
 var auditUncoveredMutations = promauto.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "hardcount_audit_uncovered_mutation_total",
@@ -31,17 +26,13 @@ var auditUncoveredMutations = promauto.NewCounterVec(
 	[]string{"route"},
 )
 
-// AuditCoverage returns the middleware that counts uncovered mutations:
-// mutating requests that succeeded, wrote no audit row, called no
-// audit.MarkSkip, and are on a route that routeTable (internal/api) does not
-// mark auditExempt. exempt reports whether routeTable marks the request's
-// route auditExempt. It is a parameter because package api imports this
-// package, so this package cannot import routeTable.
+// AuditCoverage counts each POST, PUT, PATCH or DELETE that succeeded, wrote
+// no audit row, did not call audit.MarkSkip and is not exempt. exempt says
+// whether the route table exempts a route; it is an argument because package
+// api imports this one.
 //
-// It only observes. It never changes the answer: the change has committed, so
-// another answer would be false, and a client told that a committed change
-// failed may make it again (ADR-089). It wraps no ResponseWriter either: it
-// reads the status from the request's record (request.Of).
+// It only counts and never changes the answer. The change is saved, and a
+// client that is told otherwise could make it again (ADR-089).
 func AuditCoverage(exempt func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,15 +41,12 @@ func AuditCoverage(exempt func(*http.Request) bool) func(http.Handler) http.Hand
 			if !isMutating(r.Method) {
 				return
 			}
-			// Only a successful mutation must leave evidence, and any 2xx is
-			// one: 202, 204 and 206 included.
+			// Only a request that succeeded, with any 2xx, needs a row.
 			status := request.Of(r.Context()).Status()
 			if status < 200 || status >= 300 {
 				return
 			}
-			// Covered: the request wrote an audit row (Log and LogInTx mark
-			// it themselves), or a handler declared that it changed nothing
-			// (MarkSkip).
+			// The request wrote its row, or said that it changed nothing.
 			if audit.WasHandled(r.Context()) {
 				return
 			}
@@ -86,11 +74,8 @@ func isMutating(method string) bool {
 	return false
 }
 
-// AuditUncoveredMutationsByRoute returns the uncovered-mutation counter's
-// values by route pattern, so a test can assert that the routes it drove left
-// none. It collects only this counter: gathering the default registry would
-// run every collector there, such as the server's queue-depth gauges, which
-// query the database.
+// AuditUncoveredMutationsByRoute returns the counter's values by route, for
+// tests. It reads only this counter, because other metrics query the database.
 func AuditUncoveredMutationsByRoute() map[string]float64 {
 	ch := make(chan prometheus.Metric)
 	go func() {

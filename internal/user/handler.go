@@ -21,15 +21,14 @@ import (
 	"github.com/gethardcount/hardcount/internal/session"
 )
 
-// Handler wires the dashboard auth endpoints. ADR-011.
+// Handler serves signing in to the dashboard (ADR-011), under /v1/auth:
 //
-// Routes (mounted under /v1/auth):
-//
-//	POST /login                     email + password → mint cookie
-//	POST /logout                    end the session, clear the cookie
-//	POST /mode                      switch the session's mode
-//	POST /password-reset/request    email → send reset link
-//	POST /password-reset/confirm    token + new password → set
+//	POST /login                     sign in with email and password
+//	POST /logout                    end the session
+//	POST /mode                      switch between test and live mode
+//	POST /password-reset/request    send a reset link
+//	GET  /password-reset/check      ask whether a reset link still works
+//	POST /password-reset/confirm    set a new password
 type Handler struct {
 	users            *Service
 	cookie           session.CookieConfig
@@ -40,30 +39,28 @@ type Handler struct {
 	throttle         *LoginThrottle // nil only in unit tests that build a bare handler
 }
 
-// SetLoginThrottle wires the sign-in throttle (throttle.go). Production always
-// wires it in internal/api; the e2e tests there prove it. A handler without
-// one checks every password, as before the throttle.
+// SetLoginThrottle sets the limit on sign-in attempts. Without one, every
+// password is checked. The server always sets it, which an e2e test in
+// internal/api checks.
 func (h *Handler) SetLoginThrottle(t *LoginThrottle) { h.throttle = t }
 
-// AuditLogger writes the audit row of the password-reset request. A nil
-// recorder leaves that request with no row, which the unit tests that build
-// a bare handler rely on.
+// AuditLogger writes the audit row of a password-reset request. Without one,
+// as in some unit tests, no row is written.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
 
-// SetAuditLogger wires the recorder for the password-reset request. A
-// sign-in, a sign-out, a mode switch and a completed reset write their row
-// on their own transaction (Service.Login, Logout, SetMode, ConfirmReset).
-// A failed sign-in writes no row: it has no workspace to file one under, and
-// a row would say the address exists. It goes to the security log.
+// SetAuditLogger sets the audit logger, which writes one row here: that
+// somebody asked for a password reset. Service writes the rows of signing in, signing out, switching the mode and finishing
+// a reset, each with its change. A failed sign-in writes none: it belongs to
+// no workspace, and a row would say that the address has an account. It is
+// only logged.
 func (h *Handler) SetAuditLogger(a AuditLogger) { h.auditLogger = a }
 
-// auditResetRequest writes the audit row of a password-reset request for the
-// account userID, outside a transaction. The row has no actor (anyone can ask
-// for a reset) and is filed in test mode, as every account event is: the
-// route has no session, so ctx carries no mode. A failed write is logged and
-// the request still answers.
+// auditResetRequest writes the audit row of a password-reset request for an
+// account. It names no actor, because anyone can ask for a reset. The request
+// has no session and so no mode; like every row about an account, this one is
+// in test mode. An error is only logged.
 func (h *Handler) auditResetRequest(ctx context.Context, tenantID, userID string) {
 	if h.auditLogger == nil || tenantID == "" {
 		return
@@ -74,20 +71,17 @@ func (h *Handler) auditResetRequest(ctx context.Context, tenantID, userID string
 	}
 }
 
-// EmailSender sends the password-reset email. email.OutboxSender is the real
-// one. A send that fails is only logged: the answer to the user stays the
-// same, so it does not say whether the address has an account.
+// EmailSender sends the password-reset email. *email.OutboxSender implements
+// it. An error is only logged, because the answer must not say whether the
+// address has an account.
 type EmailSender interface {
 	SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error
 }
 
-// NewHandler wires the dependencies. emailSender is required —
-// password-reset requests will nil-panic if it's nil. dashboardBaseURL is
-// the canonical dashboard origin used to build password-reset links; it is
-// never derived from the request (Host header) to prevent host-header
-// poisoning / token theft. When empty, password-reset emails are not sent
-// (requestPasswordReset fails safe). Set it to your dashboard URL — in
-// split-origin dev (Vite on :5173 vs API on :8080) that's the SPA URL.
+// NewHandler returns the handler. emailSender is required. dashboardBaseURL is
+// the dashboard's address, which reset links are built from. It is never taken
+// from the request, because an attacker can choose the Host header
+// (buildResetLink). When it is empty, no reset email is sent.
 func NewHandler(users *Service, cookie session.CookieConfig, emailSender EmailSender, dashboardBaseURL string, smtpConfigured bool) *Handler {
 	return &Handler{
 		users:            users,
@@ -98,10 +92,9 @@ func NewHandler(users *Service, cookie session.CookieConfig, emailSender EmailSe
 	}
 }
 
-// Routes returns the dashboard auth surface. Mount under /v1/auth.
-// All routes are intentionally outside session middleware: they're
-// either pre-session (login, password-reset) or take the cookie via
-// r.Cookie directly (logout, mode).
+// Routes returns the routes for /v1/auth. They are outside the session
+// middleware: some are called before there is a session, and the others read
+// the cookie themselves.
 func (h *Handler) Routes() chi.Router {
 	r := chi.NewRouter()
 	r.Post("/login", h.login)
@@ -109,9 +102,7 @@ func (h *Handler) Routes() chi.Router {
 	r.Post("/mode", h.setMode)
 	r.Post("/password-reset/request", h.requestPasswordReset)
 	r.Post("/password-reset/confirm", h.confirmPasswordReset)
-	// GET /password-reset/check?token=… — non-consuming validity probe
-	// for the reset-password page on mount. 200 = renderable form, 422
-	// = link is invalid/expired/used. Idempotent so it's a GET.
+	// This only asks, and does not use up the token.
 	r.Get("/password-reset/check", h.checkPasswordResetToken)
 	return r
 }
@@ -121,7 +112,7 @@ type LoginReq struct {
 	Password string `json:"password"`
 }
 
-// LoginResponse is POST /v1/auth/login's 200.
+// LoginResponse is the answer to a sign-in.
 type LoginResponse struct {
 	UserID    string `json:"user_id"`
 	TenantID  string `json:"tenant_id"`
@@ -130,12 +121,9 @@ type LoginResponse struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-// login authenticates the operator's email + password and mints a
-// session cookie. Failures collapse into a single 401 with a
-// constant-time bcrypt check on the not-found path so we don't leak
-// account existence via response timing. The session, the end of the
-// session the request's cookie named, last_login_at and the login audit
-// row commit together (Service.Login).
+// login checks the email and password and sets the session cookie. A wrong
+// password and an unknown email get the same 401 after the same time, so the
+// answer does not say whether the address has an account (Service.Login).
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var req LoginReq
 	if !respond.DecodeStrict(w, r, &req) {
@@ -150,20 +138,19 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The address TrustedClientIP resolved. The failed-login log, the throttle,
-	// the session row and the audit row all use this one value; none of them
-	// reads a forwarding header the client could have written.
+	// The address that TrustedClientIP found. Everything here uses it, and
+	// nothing reads a header that the client could have written.
 	ip := request.Of(r.Context()).ClientIP()
 
-	// The sign-in throttle counts this attempt before the password check, so
-	// a refused attempt costs no account lookup and no bcrypt. It is keyed on
-	// the typed email, so an email with no account is refused the same way.
+	// Count the attempt before looking at the account or the password. A
+	// refused one then costs little, and an unknown email is refused in the
+	// same way.
 	var verdict ThrottleVerdict
 	if h.throttle != nil {
 		var err error
 		verdict, err = h.throttle.Reserve(r, req.Email)
 		if err != nil {
-			// Fail closed: sign-in needs the database anyway.
+			// Refuse the sign-in. It needs the database anyway.
 			slog.ErrorContext(r.Context(), "auth: sign-in throttle failed; sign-in refused", "ip", ip, "error", err)
 			recordLogin("error")
 			respond.Error(w, r, http.StatusServiceUnavailable, "authentication_unavailable",
@@ -179,8 +166,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The session the request's cookie named ends in the sign-in's
-	// transaction: the new cookie replaces it in this browser.
+	// The new cookie replaces the old one in this browser, so its session ends
+	// with the sign-in.
 	var oldSession string
 	if c, err := r.Cookie(session.CookieName); err == nil {
 		oldSession = c.Value
@@ -193,22 +180,18 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, ErrBadCredentials) {
-			// Failed logins are a SOC-2 CC6.1 signal (brute force / credential
-			// stuffing). They can't go to the per-tenant audit_log — there's no
-			// resolved tenant pre-auth, and recording email-existence there would
-			// be an enumeration oracle — so they land in the structured security
-			// log (the right home for pre-auth events). The line names the
-			// email's throttle subject and, when the email has an account, its
-			// user id: never the typed email, which would sit in the log sink
-			// with no way to erase it.
+			// Log it, because many of these mean that someone guesses
+			// passwords. It cannot go to the audit log (SetAuditLogger). The
+			// line names the account, or else the limit's key for the email,
+			// but never the email itself: nobody could erase it from the log.
 			slog.WarnContext(r.Context(), "auth: failed login attempt",
 				"account", verdict.Account, "user_id", wrongPasswordUserID(err), "ip", ip, "reason", "bad_credentials")
 			recordLogin("bad_credentials")
 			respond.Unauthorized(w, r, "invalid email or password")
 			return
 		}
-		// A store failure is a server error. A refusal is not: the right
-		// password for a user with no tenant (a removed member) gets a 409.
+		// Count a 5xx as an error and anything else as a refusal, such as the
+		// 409 for a user who was removed from their workspace.
 		rec := &statusRecorder{ResponseWriter: w}
 		respond.FromError(rec, r, err, "user")
 		if rec.status >= http.StatusInternalServerError {
@@ -220,10 +203,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.throttle != nil {
-		// The committed sign-in marks this browser and clears the counts this
-		// attempt was held by (LoginThrottle.SignedIn). It runs after the
-		// commit, so a sign-in that rolled back clears nothing. A failure here
-		// does not undo the sign-in; the counts fade within a day.
+		// Remember this browser and clear its counts (LoginThrottle.SignedIn).
+		// That comes after the commit, so that a sign-in that failed clears
+		// nothing. If it fails here, the user is signed in anyway, and the
+		// counts end within a day.
 		if err := h.throttle.SignedIn(w, r, req.Email, verdict); err != nil {
 			slog.ErrorContext(r.Context(), "auth: sign-in throttle not cleared after a sign-in", "user_id", res.User.ID, "error", err)
 		}
@@ -240,17 +223,15 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SetModeReq is POST /v1/auth/mode's body. Livemode is required: a pointer,
-// so a body without it is told apart from false.
+// SetModeReq is the body of POST /v1/auth/mode. Livemode is a pointer, so that
+// a missing value is not taken for false.
 type SetModeReq struct {
 	Livemode *bool `json:"livemode"`
 }
 
-// setMode switches the cookie session between test and live mode. The same
-// operator switches without signing in again. The switch and its
-// mode_changed audit row commit together (Service.SetMode): if the row
-// cannot be written the answer is 500 and the mode is unchanged. A missing
-// cookie, or a session that is unknown, ended or expired, is a 401.
+// setMode switches the session between test and live mode. Without a session
+// that works, it answers 401. If the audit row cannot be written, the mode
+// does not change and the answer is 500 (Service.SetMode).
 func (h *Handler) setMode(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(session.CookieName)
 	if err != nil || c.Value == "" {
@@ -269,7 +250,7 @@ func (h *Handler) setMode(w http.ResponseWriter, r *http.Request) {
 
 	sess, found, err := h.users.SetMode(r.Context(), c.Value, *req.Livemode)
 	if err != nil {
-		// The session keeps its mode.
+		// The mode has not changed.
 		slog.ErrorContext(r.Context(), "mode switch failed; the session keeps its mode", "error", err)
 		respond.InternalError(w, r)
 		return
@@ -285,37 +266,30 @@ func (h *Handler) setMode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// logout ends the session the cookie names and clears the cookie. The
-// sign-out and its logout audit row commit together (Service.Logout). If
-// they cannot, the answer is 500 and the cookie stays: a browser is never
-// told it signed out while its session still works. A cookie for a session
-// that is unknown, ended or expired ends nothing, writes nothing and still
-// clears the cookie.
+// logout ends the session and clears the cookie. If the session cannot be
+// ended, it answers 500 and leaves the cookie, so that no browser looks signed
+// out while its session still works. If the session had ended already, it only
+// clears the cookie. Without a cookie it changes nothing.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
 	}
 	c, err := r.Cookie(session.CookieName)
 	if err != nil || c.Value == "" {
-		// No cookie: nothing to end and nothing to audit. Say so, or the
-		// audit-coverage detector reads a 204 with no row as a mutation that
-		// lost its row.
+		// Without a cookie there is nothing to record. Say so, or the check
+		// for missing audit rows would report this request.
 		audit.MarkSkip(r.Context())
-		// Deliberately no ClearCookie here. "No cookie arrived" does not mean
-		// the browser holds none: SameSite=Lax withholds it from every
-		// cross-site request, so this branch is exactly where an attacker's
-		// cross-site POST lands. A Set-Cookie that clears it would let any
-		// website sign any operator out of the dashboard while the session it
-		// cannot see stays live on the server. A request that cannot be
-		// authenticated must not change the browser's cookies. When a cookie
-		// is truly absent, clearing it would change nothing anyway.
+		// Do not clear the cookie here. Browsers leave it out of a request
+		// from another website (SameSite=Lax), so the browser may still have
+		// one. Clearing it would let any website sign the user out of the
+		// dashboard.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
 	sess, found, err := h.users.Logout(r.Context(), c.Value)
 	if err != nil {
-		// The session still works, so the cookie stays.
+		// The session still works, so leave the cookie.
 		slog.ErrorContext(r.Context(), "sign-out failed; the session is still signed in", "error", err)
 		respond.InternalError(w, r)
 		return
@@ -323,8 +297,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if found {
 		session.NameActor(r.Context(), sess)
 	} else {
-		// An unknown, ended or expired session: nothing changed, nothing to
-		// record.
+		// The session had ended already, so there is nothing to record.
 		audit.MarkSkip(r.Context())
 	}
 
@@ -336,10 +309,8 @@ type RequestResetReq struct {
 	Email string `json:"email"`
 }
 
-// requestPasswordReset issues a reset token (if the email matches a
-// user) and emails the operator a reset link. Always returns 200 with
-// a generic message — never confirms whether the email matched a
-// user, to avoid account enumeration.
+// requestPasswordReset emails a reset link if the address has an account. It
+// always gives the same 200, so the answer does not say whether it does.
 func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 	var req RequestResetReq
 	if !respond.DecodeStrict(w, r, &req) {
@@ -353,79 +324,51 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 	plaintext, tenantID, targetUserID, err := h.users.IssueResetToken(r.Context(), req.Email)
 	switch {
 	case errors.Is(err, ErrResetSendCapped):
-		// Per-account send cap (store-enforced): no token was issued, so no
-		// email goes out. Deliberately NO early return and no bespoke body —
-		// it falls through to the one shared response every outcome uses.
-		//
-		// That matters more here than it did for the old per-address budget:
-		// this cap is keyed on the ACCOUNT, so an address with no account can
-		// never be capped. A distinguishable "you're throttled" reply would
-		// therefore be a reliable account-existence oracle — four requests
-		// and an attacker knows. WARN, not ERROR: hitting a 3-per-hour cap is
-		// routine, and error-level noise here would read as a system failure.
+		// This account has had enough emails for now, so none is sent. Go on
+		// to the same answer as always. Only an address with an account can
+		// reach this limit, so any other answer would say that there is one.
+		// It is normal, so it is a warning and not an error.
 		slog.WarnContext(r.Context(), "password reset throttled — send skipped", "reason", "per-account cap")
 	case err != nil:
 		slog.ErrorContext(r.Context(), "password reset issue failed", "error", err)
-		// Generic response — don't expose internal failures
+		// The answer stays the same.
 	}
 
 	if plaintext != "" && tenantID != "" {
-		// Send is best-effort: failure is logged but never surfaces to
-		// the response, since the response shape is fixed at "if your
-		// email is on file, you'll get a link" to avoid email
-		// enumeration. SMTP misconfiguration shows up as a logged
-		// SendPasswordReset error.
+		// An error is only logged, because the answer must stay the same.
 		resetLink, err := h.buildResetLink(plaintext)
 		switch {
 		case errors.Is(err, errNoDashboardBaseURL):
-			// DASHBOARD_BASE_URL is unset. Refuse to derive the link origin
-			// from the request Host header — a poisoned Host would email the
-			// victim a reset link pointing at an attacker domain, leaking the
-			// token. Fail safe: don't send a poisonable link. Operator must
-			// set DASHBOARD_BASE_URL to enable password-reset emails.
+			// Without DASHBOARD_BASE_URL, send nothing. Never take the address
+			// from the request (buildResetLink).
 			slog.ErrorContext(r.Context(), "password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
 		case err != nil:
 			slog.ErrorContext(r.Context(), "password reset link not built", "tenant_id", tenantID, "error", err)
 		default:
-			// This handler runs pre-auth (the /v1/auth group has no session
-			// middleware), so ctx carries no livemode. The reset email is
-			// account-plane, and the production email path is the outbox, whose
-			// TxTenant refuses to open without a livemode — so without this the
-			// send failed and the operator never got the link. Same gap the audit
-			// write below already handles (auditResetRequest sets it too). Canonical
-			// (test) partition, like every account-plane row.
+			// Nobody is signed in, so ctx has no mode, and the outbox refuses
+			// an email without one. Like everything about an account, it is in
+			// test mode.
 			sendCtx := postgres.WithLivemode(r.Context(), false)
-			// The address is also the name the email greets.
+			// The email greets the user by their address.
 			if sendErr := h.email.SendPasswordReset(sendCtx, tenantID, req.Email, req.Email, resetLink); sendErr != nil {
 				slog.ErrorContext(r.Context(), "password reset email send failed", "error", sendErr)
 			}
 		}
-		// Audit the reset request against the matched account's tenant. The actor is
-		// anonymous (any unauthenticated party can trigger a reset email) so it
-		// records as 'system'. Only written on a match, so it neither leaks to the
-		// requester (the response is identical match-or-not) nor pollutes the log
-		// with spray attempts.
-		//
-		// The row POINTS AT the account (resource_id = the user id) and does not
-		// STORE its address — neither in the label nor in metadata, where it used
-		// to sit twice. audit_log is append-only, so an email written here could
-		// never be erased; the reader resolves it from the users row, which can.
+		// Record the request in the account's workspace. That happens only
+		// when there is an account, and the answer does not show it. The row
+		// names the user by ID, not by email, because an audit row cannot be
+		// deleted.
 		h.auditResetRequest(r.Context(), tenantID, targetUserID)
 	} else {
-		// No account matched (or issuance failed): no token exists, nothing was
-		// mutated, and deliberately nothing is written — a row here would turn
-		// the audit log into the account-existence oracle the fixed 200 exists to
-		// deny. Declared so the coverage detector reads "nothing to audit" rather
-		// than "a mutation lost its row".
+		// Nothing was changed, and a row would say that the address has no
+		// account. Say so, or the check for missing audit rows would report
+		// this request.
 		audit.MarkSkip(r.Context())
 	}
 
-	// Whether reset emails can actually be DELIVERED on this deployment —
-	// server-global (SMTP wired AND DASHBOARD_BASE_URL set), computed
-	// independently of whether the email matched a user, so it leaks no
-	// account existence (it's deployment posture, not account state). Lets the
-	// UI tell a self-hoster their email isn't configured rather than promising
-	// a link that can never arrive.
+	// Tell whether this server can send reset emails at all. It is the same
+	// for every address, so it says nothing about accounts. The page can then
+	// say so, instead of promising an email that never comes.
 	emailDelivery := "ok"
 	if h.dashboardBaseURL == "" || !h.smtpConfigured {
 		emailDelivery = "not_configured"
@@ -441,12 +384,9 @@ type ConfirmResetReq struct {
 	Password string `json:"password"`
 }
 
-// checkPasswordResetToken probes a reset token's validity without
-// consuming it. 200 with {"valid": true} when the token is currently
-// usable; a 422 error with code invalid_or_expired when it's expired,
-// already used, or unknown. The reset-password page hits this on
-// mount so it can render "this link is no longer valid" instead of
-// a form the user fills in only to be rejected at submit.
+// checkPasswordResetToken answers 200 when a reset link still works, and a 422
+// invalid_or_expired otherwise. It does not use the link up. The page asks
+// before it shows the form.
 func (h *Handler) checkPasswordResetToken(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	if err := h.users.CheckResetToken(r.Context(), token); err != nil {
@@ -456,10 +396,9 @@ func (h *Handler) checkPasswordResetToken(w http.ResponseWriter, r *http.Request
 	respond.JSON(w, http.StatusOK, map[string]any{"valid": true})
 }
 
-// confirmPasswordReset sets a new password from a reset link. The password
-// change, the sign-out of every session of the user and the audit row commit
-// together (Service.ConfirmReset). A password that fails the check is a 422
-// on param password; a dead link is a 422 on param token.
+// confirmPasswordReset sets a new password from a reset link and ends all of
+// the user's sessions (Service.ConfirmReset). The 422 names password for one
+// that is refused, and token for a link that no longer works.
 func (h *Handler) confirmPasswordReset(w http.ResponseWriter, r *http.Request) {
 	var req ConfirmResetReq
 	if !respond.DecodeStrict(w, r, &req) {
@@ -480,11 +419,10 @@ func (h *Handler) confirmPasswordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The reset link proved the inbox. It marks this browser, so a person
-	// held out by guesses from many addresses gets back in: reset from this
-	// browser, then sign in from it. It leaves the email's count running for
-	// other browsers (LoginThrottle.InboxProved). Logged, not surfaced: the
-	// password is already changed.
+	// The user can read the account's email, so remember this browser. Someone
+	// who was held out by another person's guesses can then sign in from here.
+	// Other browsers stay held (LoginThrottle.InboxProved). An error is only
+	// logged, because the password has been changed.
 	if h.throttle != nil {
 		if err := h.throttle.InboxProved(w, r, u.Email); err != nil {
 			slog.ErrorContext(r.Context(), "auth: sign-in throttle did not mark the browser after a password reset", "user_id", u.ID, "error", err)
@@ -496,9 +434,8 @@ func (h *Handler) confirmPasswordReset(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeLoginThrottled answers an attempt the sign-in throttle refused: 429,
-// Retry-After in seconds, and the wait in whole minutes. Real and unknown
-// emails get the same answer.
+// writeLoginThrottled answers 429 and says how long to wait. An unknown email
+// gets the same answer.
 func writeLoginThrottled(w http.ResponseWriter, r *http.Request, wait time.Duration) {
 	secs := retryAfterSeconds(wait)
 	minutes := (secs + 59) / 60
@@ -511,8 +448,7 @@ func writeLoginThrottled(w http.ResponseWriter, r *http.Request, wait time.Durat
 		fmt.Sprintf("Too many sign-in attempts. Try again in %d %s.", minutes, unit))
 }
 
-// statusRecorder keeps the status a response was written with, so the
-// sign-in metric can tell a refusal from a server error.
+// statusRecorder remembers the status of a response, for the sign-in metric.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -523,7 +459,8 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// retryAfterSeconds rounds a wait up to whole seconds, at least 1.
+// retryAfterSeconds returns a wait in whole seconds, rounded up, and at least
+// 1.
 func retryAfterSeconds(wait time.Duration) int {
 	secs := int((wait + time.Second - 1) / time.Second)
 	if secs < 1 {
@@ -532,16 +469,11 @@ func retryAfterSeconds(wait time.Duration) int {
 	return secs
 }
 
-// buildResetLink constructs the operator-facing URL for the reset
-// confirmation page from the configured DASHBOARD_BASE_URL. It never
-// derives the origin from the request (Host header, X-Forwarded-Proto):
-// a password-reset link is a security-token carrier, and a poisoned Host
-// header would let an attacker email the victim a link pointing at their
-// own domain to capture the token. Returns errNoDashboardBaseURL when
-// DASHBOARD_BASE_URL is unset, so the caller can fail safe rather than send
-// a poisonable link. Its other error is a value that does not parse, which
-// start-up refuses. Single-origin prod deployments still set
-// DASHBOARD_BASE_URL to their canonical dashboard URL.
+// buildResetLink returns the link to the page where a user sets a new
+// password. It uses DASHBOARD_BASE_URL and never the request. An attacker can
+// choose the request's Host header, and the user would then get a link that
+// gives the token to the attacker. Without DASHBOARD_BASE_URL it returns
+// errNoDashboardBaseURL.
 func (h *Handler) buildResetLink(token string) (string, error) {
 	if h.dashboardBaseURL == "" {
 		return "", errNoDashboardBaseURL
@@ -549,6 +481,6 @@ func (h *Handler) buildResetLink(token string) (string, error) {
 	return weblink.Build(h.dashboardBaseURL, url.Values{"token": {token}}, "reset-password")
 }
 
-// errNoDashboardBaseURL is buildResetLink's answer with DASHBOARD_BASE_URL
-// unset: no link is built at all.
+// errNoDashboardBaseURL means that DASHBOARD_BASE_URL is not set, so there is
+// no link.
 var errNoDashboardBaseURL = errors.New("DASHBOARD_BASE_URL is unset")

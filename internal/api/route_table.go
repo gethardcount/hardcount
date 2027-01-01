@@ -430,9 +430,8 @@ var routeTable = map[routeKey]routeDecl{
 	{"POST", "/v1/credit-notes/{id}/send"}:                      needs(invoiceWrite).withAudit(explicit("creditnote.Handler.sendEmail (Log)")),
 
 	// --- credits ------------------------------------------------------------
-	// The live balance is a gateway's read, so it needs only usage:ingest
-	// (ADR-133, amended 2026-11-30): the gateway's usage-only key reads it,
-	// and a secret key or a session, which hold every permission, still do.
+	// The live balance needs only usage:ingest, because a gateway reads it
+	// with its ingest key (ADR-133).
 	{"GET", "/v1/credits/balances"}:                   needs(customerWrite).withPaging().withQuery("balance"),
 	{"POST", "/v1/credits/grant"}:                     needs(customerWrite).withAudit(explicit("credit.Service.Grant (LogInTx)")),
 	{"POST", "/v1/credits/adjust"}:                    needs(customerWrite).withAudit(explicit("credit.Service.Adjust (LogInTx)")),

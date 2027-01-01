@@ -66,24 +66,17 @@ func main() {
 		tenantName = strings.Join(os.Args[1:], " ")
 	}
 
-	// The CLI is a thin caller of the single bootstrap writer,
-	// tenant.RunBootstrap (ADR-073). One all-or-nothing transaction creates
-	// the tenant, its settings, its keys and the owner user. RunBootstrap's
-	// guards run under the bootstrap advisory lock, which makes them the
-	// authoritative check. The CLI does not block creating more tenants,
-	// because Hardcount is multi-tenant in the data layer. Pass a different
-	// email to add a second tenant to the same deployment. That is useful
-	// for cross-tenant tests, and it stands in for a "platform admin" UI
-	// until one exists.
+	// RunBootstrap creates the tenant, its settings, its keys and the owner in
+	// one transaction (ADR-073). This command may create more than one tenant:
+	// give another email.
 	userStore := user.NewPostgresStore(db)
 	auditLogger := audit.NewLogger(db)
 	result, err := tenant.RunBootstrap(ctx, db, tenant.BootstrapDeps{
 		HashPassword: user.HashPassword,
 		CreateUserTx: userStore.CreateInTx,
 		CreateKeyTx:  auth.NewService(db, auditLogger).CreateKeyTx,
-		// The same provisioning audit rows as the HTTP bootstrap route
-		// (ADR-090). The CLI must not be the path that mints a live key with
-		// no record.
+		// Write the same audit rows as POST /v1/bootstrap, because this
+		// creates a live key (ADR-090).
 		AuditLogger: auditLogger,
 	}, tenant.BootstrapOpts{
 		TenantName:      tenantName,
@@ -132,9 +125,8 @@ func main() {
 	fmt.Println("========================================")
 }
 
-// suggestFreeEmail returns an example owner address that is guaranteed to
-// differ from the one that just collided, so the printed remedy is always
-// runnable as-is.
+// suggestFreeEmail returns an address that differs from taken, so that the
+// printed command works as it is.
 func suggestFreeEmail(taken string) string {
 	const preferred = "tenant-b@hardcount.local"
 	if !strings.EqualFold(strings.TrimSpace(taken), preferred) {
@@ -143,9 +135,9 @@ func suggestFreeEmail(taken string) string {
 	return "tenant-c@hardcount.local"
 }
 
-// printEmailExistsGuidance prints the ways to re-run the CLI after an
-// owner-email conflict. This is the one bootstrap failure a developer hits
-// routinely: re-running `make bootstrap` with the default email.
+// printEmailExistsGuidance says how to run the command again when the owner's
+// email is taken. That happens often, because `make bootstrap` uses the same
+// email each time.
 func printEmailExistsGuidance(email, signIn string) {
 	if email == "" {
 		email = "admin@hardcount.local"

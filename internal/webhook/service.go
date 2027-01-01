@@ -1,3 +1,6 @@
+// Package webhook sends events to the endpoints that a tenant registers. An
+// event waits in webhook_outbox, is saved with a delivery for each endpoint,
+// and is sent again after a failure.
 package webhook
 
 import (
@@ -33,49 +36,33 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/scheduler"
 )
 
-// maxRetries is how many times a failed delivery is retried after its
-// initial attempt — one per slot in retryBackoffs. Total attempts =
-// 1 initial + maxRetries (so 6 with the current ladder).
-//
-// Was named maxAttempts and compared with `>=`, which capped the delivery
-// at maxAttempts TOTAL attempts and so left the final backoff slot
-// (retryBackoffs[maxRetries-1] = 24h) permanently unreachable: a delivery
-// gave up after attempt 5 / ~2.5h instead of running the full ~26.5h
-// ladder the 24h tail implies.
+// maxRetries is how often a failed delivery is sent again. With the first
+// attempt that makes 6 attempts.
 const maxRetries = 5
 
-// Two DIFFERENT leases protect two different intervals (P5 panel — one
-// shared constant cannot serve both):
+// A lease keeps the retry worker off a delivery while someone sends it. There
+// are two, because they cover different work:
 //
-//   - birthLeaseWindow leases a freshly-created delivery row to its
-//     in-process first-attempt goroutine: one HTTP attempt (10s client
-//     timeout) + endpoint/event reads + the mark, with generous
-//     headroom. The retry worker is the crash backstop — it picks the
-//     row up at lease expiry, so crash-recovery latency for a money
-//     webhook is bounded by this window plus one worker tick.
-//   - retryClaimLease covers a whole CLAIMED RETRY BATCH: per-row cost
-//     is the 10s HTTP timeout plus three per-row DB round-trips
-//     (~13s budgeted), times the batch, plus margin. Derived from the
-//     batch size, never hand-tuned — an undersized lease re-claims rows
-//     under a live worker and double-POSTs. A row's mark runs after its
-//     budget, on a limit of its own (run.Record); retryConcurrency rows at a
-//     time, the lease covers both.
+//   - birthLeaseWindow covers the first attempt at a new delivery: one POST,
+//     the reads around it and the mark. After a crash the retry worker takes
+//     the delivery when it ends, so it is also how late such a delivery can
+//     be.
+//   - retryClaimLease covers a whole batch of retries. It is computed from the
+//     batch size. If it were too short, a delivery could be claimed again
+//     while it is being sent, and arrive twice.
 //
-// A marked outcome always overwrites next_retry_at, so neither lease
-// ever delays a legitimately-scheduled retry; they only bound crash
-// recovery and cross-worker exclusion.
+// Recording a result replaces next_retry_at, so a lease never delays a planned
+// retry.
 const (
 	birthLeaseWindow = 120 * time.Second
 
-	// perRetryRowBudget bounds one delivery attempt, a first one or a retry:
-	// the 10s POST and the reads around it.
+	// perRetryRowBudget limits one attempt, the first or a retry: the 10 s
+	// POST and the reads around it.
 	perRetryRowBudget = 13 * time.Second
 
-	// retryConcurrency bounds how many claimed deliveries are attempted at
-	// once. Four keeps a background worker to a small share of the shared DB
-	// pool (each row holds a connection only for two short queries, never
-	// across its HTTP call) while cutting the worst-case tick from
-	// 10x13s=130s to 3x13s=39s.
+	// retryConcurrency is how many retries are sent at once. Four keeps the
+	// worker to a small share of the database connections, and a batch of ten
+	// to 39 s at worst instead of 130 s.
 	retryConcurrency = 4
 	retryLeaseMargin = 60 * time.Second
 )
@@ -84,9 +71,8 @@ func retryClaimLease(batch int) time.Duration {
 	return time.Duration(batch)*perRetryRowBudget + retryLeaseMargin
 }
 
-// retryBackoffs is the delay before each retry: slot i is the wait after
-// the (i+1)-th attempt fails. All maxRetries slots are reachable — the
-// final 24h slot fires after the 5th attempt, before the 6th and last.
+// retryBackoffs is the wait before each retry: entry i is the wait after
+// attempt i+1 fails.
 var retryBackoffs = [maxRetries]time.Duration{
 	1 * time.Minute,
 	5 * time.Minute,
@@ -95,34 +81,28 @@ var retryBackoffs = [maxRetries]time.Duration{
 	24 * time.Hour,
 }
 
-// deliveryGiveUpMargin is how long after the end of the retry ladder a
-// delivery may still be pending before the retry worker gives it up (see
-// deliveryGiveUpAfter).
+// deliveryGiveUpMargin is how long a delivery may stay pending after its last
+// retry was due, before the worker gives it up (deliveryGiveUpAfter).
 //
-// The margin keeps the bound off a delivery that is still on its ladder.
-// Such a delivery makes its last attempt one ladder after its first, plus
-// what each attempt adds: up to 30 seconds of jitter, the wait for a tick
-// and a claim slot, and any time the worker was not running. In normal
-// running that is minutes. A day also covers a worker that was stopped or
-// backlogged for a day. A wide margin costs little: a row that never records
-// an outcome takes one claim slot each claim lease until the bound.
+// A delivery that is still being retried must not be given up. It can run late
+// by the jitter, the wait for a free worker, and any time the worker did not
+// run. A day allows for a worker that stood still that long. Waiting costs
+// little: one claim for each lease.
 const deliveryGiveUpMargin = 24 * time.Hour
 
-// deliveryGiveUpAfter returns the age at which the retry worker gives up a
-// delivery that is still pending: the whole retry ladder plus
-// deliveryGiveUpMargin. A delivery older than that is marked failed at its
-// next claim, without a POST (see giveUpDelivery).
+// deliveryGiveUpAfter returns the age at which a delivery that is still
+// pending is given up: all the waits in retryBackoffs plus
+// deliveryGiveUpMargin. It is then marked failed without being sent
+// (giveUpDelivery).
 //
-// Only a mark moves attempt_count. A delivery that never reaches a mark
-// would be claimed again at the end of every lease, for good: its endpoint
-// or event read keeps failing, or its mark does. The age bounds that with
-// state the row already has, and attempt_count keeps its meaning on the API,
-// the attempts made.
+// Without this limit, a delivery whose result is never recorded would be
+// claimed again after every lease, without end. That happens when reading its
+// endpoint or event keeps failing, or recording the result does. attempt_count
+// cannot be the limit, because only a recorded result changes it.
 //
-// The ladder's length is summed from retryBackoffs, so a change to the
-// schedule moves the bound with it. The doctor check
-// webhook_delivery_pending_past_give_up states the same age in SQL, and
-// TestDoctorCheck_StatesTheDeliveryGiveUpAge fails when the two differ.
+// The doctor check webhook_delivery_pending_past_give_up states the same age
+// in SQL. TestDoctorCheck_StatesTheDeliveryGiveUpAge fails when the two
+// differ.
 func deliveryGiveUpAfter() time.Duration {
 	total := deliveryGiveUpMargin
 	for _, wait := range retryBackoffs {
@@ -131,16 +111,14 @@ func deliveryGiveUpAfter() time.Duration {
 	return total
 }
 
-// Error texts the worker stores on a delivery, which the API and the
-// dashboard show as the delivery's error.
+// The error texts that the worker stores on a delivery. The API and the
+// dashboard show them.
 const (
 	// deliveryPanicMessage is stored for an attempt that panicked. The panic
-	// value and its stack go to the log, not to the row.
+	// itself is only in the log.
 	deliveryPanicMessage = "internal error during the delivery attempt"
-	// deliveryGaveUpMessage is stored when the worker gives a delivery up at
-	// deliveryGiveUpAfter. "No final outcome" is true for both rows that
-	// reach the bound: one that never recorded an attempt, and one that
-	// recorded failures and was then delayed past its last retry.
+	// deliveryGaveUpMessage is stored when a delivery is given up. "No final
+	// outcome" is true whether no attempt was recorded or some failed.
 	deliveryGaveUpMessage = "gave up: still pending past the whole retry schedule, with no final outcome recorded"
 )
 
@@ -148,55 +126,45 @@ type Service struct {
 	store       Store
 	client      HTTPClient
 	syncDeliver bool // When true, deliver synchronously (for tests)
-	// allowLoopback is the development exception to the SSRF posture:
-	// loopback endpoint URLs (localhost / 127.x / ::1) are accepted at
-	// create AND dialable at delivery. It must be one flag read by BOTH
-	// layers — this shipped as two independent decisions once (the
-	// validator allowed localhost "for local development" while the
-	// egress-hardened dialer refused all loopback unconditionally), and
-	// the result was an endpoint the operator could create but Hardcount
-	// could never deliver to: every delivery sat pending with the refusal
-	// visible only in the delivery detail. In production the exception is
-	// OFF at both layers, because a tenant-supplied loopback URL is SSRF
-	// against the deployment itself (hardcount's own :8080 included).
+	// allowLoopback accepts an endpoint on this machine (localhost, 127.x,
+	// ::1), for development. Saving an endpoint and sending to it both read
+	// this one flag. Otherwise an endpoint could be saved that is never
+	// reached. In production it is off, because such a URL would let a tenant
+	// send requests to the server itself.
 	allowLoopback bool
 }
 
-// HTTPClient is the interface for making HTTP requests (mockable in tests).
+// HTTPClient sends a request. Tests pass their own.
 type HTTPClient interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// NewService builds the outbound webhook service. appEnv is
-// config.Config.Env; in production the loopback exception is off.
+// NewService returns the service. appEnv is config.Config.Env; only outside
+// "production" may an endpoint be on this machine.
 func NewService(store Store, client HTTPClient, appEnv string) *Service {
 	allowLoopback := appEnv != "production"
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
 			Transport: ssrfHardenedTransport(allowLoopback),
-			// A redirect is a failed delivery, as at Stripe: the 3xx is
-			// recorded and retried. Following it sends a 301 or 302 on as
-			// a GET with no body, and that URL's 200 would mark the event
-			// delivered.
+			// Do not follow a redirect; it counts as a failed delivery. After
+			// a 301 or 302 the client would send a GET without the body, and a
+			// 200 to that would mark the event as delivered.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
 	return &Service{store: store, client: client, allowLoopback: allowLoopback}
 }
 
-// ssrfHardenedTransport returns an http.Transport whose dialer refuses
-// private/link-local/loopback/metadata addresses. validateWebhookURL only
-// resolves at CreateEndpoint time, so a host that resolved publicly then can
-// point at an internal address by the time delivery POSTs to the stored URL
-// (DNS rebinding). The check that decides is dialControl, which runs on the
-// IP the socket is about to connect to.
+// ssrfHardenedTransport returns a transport that refuses to connect to private
+// and internal addresses. Checking the URL when it is saved is not enough,
+// because the host name may point elsewhere by the time of sending.
+// dialControl decides, because it sees the address that is connected to.
 //
-// The transport keeps the default proxy setting. With HTTPS_PROXY set the
-// socket goes to the proxy, so the address checked is the proxy's and the
-// webhook target is resolved by the proxy, outside this guard.
+// With HTTPS_PROXY set, the connection goes to the proxy. Then only the
+// proxy's address is checked here, and the proxy looks up the endpoint's.
 //
-// Both dial hooks defer recoverDialHook, because neither runs on the
+// Both dial hooks defer recoverDialHook, because they run outside the
 // goroutine that sends the delivery.
 func ssrfHardenedTransport(allowLoopback bool) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
@@ -207,25 +175,21 @@ func ssrfHardenedTransport(allowLoopback bool) *http.Transport {
 	return t
 }
 
-// errDialHookPanicked is the error a dial hook returns in place of a panic
-// (see recoverDialHook). It says no more than deliveryPanicMessage, because
-// a delivery's error is shown to the tenant.
+// errDialHookPanicked is what a dial hook returns after a panic
+// (recoverDialHook). It gives no detail, because the tenant sees a delivery's
+// error.
 var errDialHookPanicked = errors.New(deliveryPanicMessage)
 
-// recoverDialHook is deferred by the delivery client's two dial hooks, with
-// err pointing at the hook's error result. It turns a panic in the hook into
-// errDialHookPanicked. The POST then fails, and attemptDelivery counts it as
-// one failed attempt.
+// recoverDialHook turns a panic in a dial hook into errDialHookPanicked, in
+// the hook's result err. The connection is then refused, and attemptDelivery
+// counts a failed attempt.
 //
-// guardAttempt cannot recover these panics. net/http calls the transport's
-// DialContext on a goroutine of its own. net.Dialer calls Control on a
-// further one when the host has both IPv4 and IPv6 addresses. A panic on
-// either would end the process.
+// guardAttempt cannot catch such a panic, because net/http and net call the
+// hooks on goroutines of their own. Without this, the panic would end the
+// process.
 //
-// The hook logs the panic and also returns an error. The stack exists only
-// here, and the dialer drops one address's error when another address
-// connects. An error from a hook also refuses the connection, so a hook that
-// panicked lets no address through.
+// It also logs the panic. The stack exists only here, and the dialer drops one
+// address's error when another address connects.
 func recoverDialHook(ctx context.Context, address string, err *error) {
 	r := recover()
 	if r == nil {
@@ -239,12 +203,10 @@ func recoverDialHook(ctx context.Context, address string, err *error) {
 	*err = errDialHookPanicked
 }
 
-// ssrfSafeDialContext is the dial function wired into the delivery client.
-// It checks addr twice. assertDialAddrAllowed resolves the host name and
-// refuses when any answer is blocked. That lookup is separate from the one
-// the dialer makes, so on its own it does not bind the connection: the two
-// lookups can return different addresses. dialControl is the check that
-// binds, because it sees the address being connected.
+// ssrfSafeDialContext connects to addr after two checks. assertDialAddrAllowed
+// looks up the host name and refuses it if any address is blocked. The dialer
+// then does a lookup of its own, which may give another answer. So dialControl
+// checks again, on the address that is connected to.
 func ssrfSafeDialContext(ctx context.Context, network, addr string, allowLoopback bool) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -257,12 +219,10 @@ func ssrfSafeDialContext(ctx context.Context, network, addr string, allowLoopbac
 	return d.DialContext(ctx, network, addr)
 }
 
-// dialControl returns a net.Dialer.Control hook. The dialer calls it after
-// name resolution and before connect, once per address it tries, with the
-// literal IP:port of that attempt. Refusing here means no connection is made
-// to a blocked address whatever the host name resolved to earlier. An address
-// that does not parse is refused. allowLoopback is the same development
-// exception assertDialAddrAllowed applies.
+// dialControl returns the hook that the dialer calls for each address just
+// before it connects. It refuses a blocked address, whatever the host name
+// pointed to before, and one that does not parse. allowLoopback is as in
+// assertDialAddrAllowed.
 func dialControl(allowLoopback bool) func(network, address string, _ syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) (err error) {
 		// Control is given no context.
@@ -282,22 +242,17 @@ func dialControl(allowLoopback bool) func(network, address string, _ syscall.Raw
 	}
 }
 
-// lookupIP is the resolver behind the host-name checks: create-time URL
-// validation and the dial pre-check. It is a variable so a test can make the
-// pre-check see a different answer than the dial does.
+// lookupIP looks up a host name for the checks here. It is a variable so that
+// a test can give the check another answer than the dialer gets.
 var lookupIP = net.LookupIP
 
-// assertDialAddrAllowed resolves host (an IP literal or hostname) and returns
-// an error if any resolved address is a blocked private/internal IP. A
-// hostname that resolves to multiple addresses is rejected if ANY of them is
-// blocked — a partially-poisoned DNS answer must not slip an internal hop
-// through. It uses the same resolver and isBlockedIP predicate as
-// validateWebhookURL, the create and update check.
+// assertDialAddrAllowed returns an error if host, a name or an IP address,
+// leads to a blocked address. One blocked address among several is enough,
+// because the dialer might pick that one.
 //
-// allowLoopback carves out exactly ONE class in development: an address whose
-// every resolution is loopback. Private/link-local/metadata ranges stay
-// blocked even in dev — the exception exists so a local receiver on
-// 127.0.0.1 is reachable, not so a dev deployment can probe its LAN.
+// With allowLoopback, this machine's own addresses are allowed. Other private
+// addresses stay blocked, so a development server cannot reach into its
+// network.
 func assertDialAddrAllowed(host string, allowLoopback bool) error {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if allowLoopback && addr.IsLoopback() {
@@ -324,22 +279,19 @@ func assertDialAddrAllowed(host string, allowLoopback bool) error {
 	return nil
 }
 
-// isBlockedIP reports whether a webhook must not reach addr: a loopback,
+// isBlockedIP reports whether a webhook must not be sent to addr: a loopback,
 // private, link-local, multicast or unspecified address, one in
-// blockedPrefixes, or the zero Addr. An IPv4-mapped IPv6 address
-// (::ffff:a.b.c.d), and an address in nat64Prefix, is judged as the IPv4
-// address it carries.
+// blockedPrefixes, or the zero Addr. An IPv6 address that carries an IPv4 one
+// (::ffff:a.b.c.d, or in nat64Prefix) is judged by that.
 //
-// It is the only address predicate: create-time validation, the dial
-// pre-check and dialControl all call it, and nothing else reads
-// blockedPrefixes or nat64Prefix, so create refuses exactly what delivery
-// refuses.
+// Every address check calls it, so saving an endpoint refuses the same
+// addresses as sending to it.
 func isBlockedIP(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
 	}
-	// A prefix matches no IPv4-mapped address, the form a 16-byte net.IP
-	// from the resolver converts to, and no address with a zone.
+	// Turn an IPv4 address written as IPv6 back into IPv4, and drop the zone.
+	// The resolver returns the first form, and a prefix matches neither.
 	addr = addr.Unmap().WithZone("")
 	if nat64Prefix.Contains(addr) {
 		b := addr.As16()
@@ -357,22 +309,22 @@ func isBlockedIP(addr netip.Addr) bool {
 	return false
 }
 
-// NewTestService creates a service with synchronous delivery (no goroutines).
+// NewTestService returns a service that sends in the caller's goroutine, for
+// tests.
 func NewTestService(store Store, client HTTPClient) *Service {
 	svc := NewService(store, client, "local")
 	svc.syncDeliver = true
 	return svc
 }
 
-// nat64Prefix is the NAT64 well-known prefix (RFC 6052). Behind DNS64 an
-// IPv4-only receiver resolves into it, and the gateway delivers to the IPv4
-// address in its last four bytes.
+// nat64Prefix is the range that NAT64 uses (RFC 6052). On an IPv6-only network
+// an IPv4 host gets an address in it, whose last four bytes are the IPv4
+// address.
 var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
-// blockedPrefixes are the reserved ranges isBlockedIP refuses beyond those
-// netip.Addr's own predicates name. The IPv6 ones carry or reach an IPv4
-// address in a layout the guard cannot judge, or are deprecated local
-// ranges, so they are refused whole.
+// blockedPrefixes are the reserved ranges that netip.Addr has no method for.
+// The IPv6 ones are blocked whole: they can carry an IPv4 address in a form
+// that isBlockedIP does not read, or are old local ranges.
 var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network (RFC 1122)
 	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT (RFC 6598)
@@ -387,11 +339,8 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),       // 6to4 (RFC 3056)
 }
 
-// isLoopbackHost reports whether host names the local machine: the literal
-// "localhost" or a loopback IP (127.0.0.0/8, ::1). Exact semantics matter —
-// the previous check was strings.HasPrefix(host, "localhost"), which waved
-// "localhost.evil.com" through the HTTPS requirement as plaintext HTTP to an
-// arbitrary public host.
+// isLoopbackHost reports whether host is exactly "localhost" or a loopback IP
+// address. A name like "localhost.evil.com" is not, and must use HTTPS.
 func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
@@ -400,12 +349,10 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// validateWebhookURL checks that a webhook URL uses HTTPS and does not
-// resolve to a private/internal IP address (SSRF protection). allowLoopback
-// (development only) admits plain-http loopback URLs; it is the SAME flag the
-// delivery dialer honors, so what create accepts, delivery can reach — and in
-// production a loopback URL is refused HERE, loudly, instead of minting an
-// endpoint whose every delivery would die in the dialer.
+// validateWebhookURL checks that an endpoint's URL uses HTTPS and leads to a
+// public address. With allowLoopback, a URL on this machine is accepted, also
+// with plain HTTP. Without it, such a URL is refused here, where the user sees
+// why, because no delivery would reach it.
 func validateWebhookURL(rawURL string, allowLoopback bool) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Host == "" {
@@ -427,8 +374,7 @@ func validateWebhookURL(rawURL string, allowLoopback bool) error {
 		return errs.Invalid("url", "must start with https://")
 	}
 
-	// Resolve the host and judge every address with the dialer's own
-	// predicate, so create refuses exactly what delivery would refuse.
+	// Check every address of the host, as the dialer does when it sends.
 	ips, err := lookupIP(host)
 	if err != nil {
 		return errs.Invalid("url", fmt.Sprintf("can't be reached: no address was found for %s", host))
@@ -449,19 +395,15 @@ type CreateEndpointInput struct {
 	Events      []string `json:"events"`
 }
 
-// validateEventNames rejects subscriptions to event types the engine never
-// emits. Pre-2026-07-05 any string was accepted and matchesEvent silently
-// skipped unknown names — a subscriber to a Stripe-trained name (e.g.
-// "invoice.payment_failed"; real name payment.failed) got silence forever,
-// and Hardcount's own recipes shipped two such phantoms. "*" subscribes to
-// everything.
+// validateEventNames refuses an event name that Hardcount never sends.
+// Otherwise an endpoint with a mistyped name would silently get nothing. "*"
+// means every event.
 func validateEventNames(events []string) error {
 	for _, e := range events {
 		if e == "*" {
 			continue
 		}
-		// Prefix wildcards ("invoice.*") are a matchesEvent feature — valid
-		// iff at least one emitted event carries the prefix.
+		// "invoice.*" is valid if at least one event starts with "invoice.".
 		if prefix, ok := strings.CutSuffix(e, ".*"); ok {
 			matchesAny := false
 			for known := range domain.KnownWebhookEventTypes {
@@ -482,7 +424,7 @@ func validateEventNames(events []string) error {
 	return nil
 }
 
-// UpdateEndpointInput is the PATCH shape: nil = leave unchanged.
+// UpdateEndpointInput says what to change. A nil field stays as it is.
 type UpdateEndpointInput struct {
 	URL         *string   `json:"url,omitempty"`
 	Description *string   `json:"description,omitempty"`
@@ -490,8 +432,8 @@ type UpdateEndpointInput struct {
 	Active      *bool     `json:"active,omitempty"`
 }
 
-// UpdateEndpoint mutates url/description/events/active without rotating
-// the signing secret (Stripe's update shape).
+// UpdateEndpoint changes the URL, description, events or active flag. The
+// signing secret stays the same.
 func (s *Service) UpdateEndpoint(ctx context.Context, tenantID, id string, input UpdateEndpointInput) (domain.WebhookEndpoint, error) {
 	ep, err := s.store.GetEndpoint(ctx, tenantID, id)
 	if err != nil {
@@ -566,28 +508,15 @@ func (s *Service) CreateEndpoint(ctx context.Context, tenantID string, input Cre
 	return CreateEndpointResult{Endpoint: ep, Secret: secret}, nil
 }
 
-// SecretRotationGracePeriod is how long a rotated-out secret keeps
-// signing alongside its replacement. Hardcount uses 72h; Stripe's hosted
-// equivalent caps at 24h
-// (https://docs.stripe.com/webhooks/signature). The intentional
-// deviation: self-hosted Hardcount deployments often have slower deploy
-// cadences (manual rolls, no central CI fleet), so 24h would force a
-// rushed cutover for tenants whose ops team checks the webhook
-// receivers once a week. 72h covers a typical "find the change request
-// → ship → verify" loop without the rushed-deploy footgun. Compromise
-// case: a leaked secret stays usable for up to 72h after the operator
-// rotates — bounded but not instant. Tighten to 24h if a tenant-
-// configurable cap is justified by a real DP request.
+// SecretRotationGracePeriod is how long the old secret stays valid after a
+// rotation. It gives a team three days to deploy the new one. A leaked secret
+// also stays usable that long.
 const SecretRotationGracePeriod = 72 * time.Hour
 
-// RotateSecret generates a new signing secret for an endpoint and returns it
-// alongside the grace-period expiry. The previous secret stays valid for
-// SecretRotationGracePeriod — dispatcher signs outbound events with BOTH
-// secrets during the window (two v1= entries in Hardcount-Signature, Stripe
-// multi-signature style) so receivers can stage a verifier update without
-// breaking production traffic. After the window, only the new secret is
-// used. The new secret is returned once to the caller (dashboard shows it,
-// then it's no longer retrievable).
+// RotateSecret gives an endpoint a new signing secret and returns it with the
+// end of the old one's time. Until then, events are signed with both secrets
+// (buildSignatureHeader), so the receiver can change over without losing
+// events. The new secret is returned only here.
 func (s *Service) RotateSecret(ctx context.Context, tenantID, endpointID string) (RotateSecretResult, error) {
 	secretBytes := make([]byte, 24)
 	rand.Read(secretBytes)
@@ -603,9 +532,7 @@ func (s *Service) RotateSecret(ctx context.Context, tenantID, endpointID string)
 	}, nil
 }
 
-// RotateSecretResult carries the new secret and the expiry of the
-// grace-period sibling. Exposed on the handler response so the dashboard
-// can show "old secret valid until <time>" copy.
+// RotateSecretResult is the new secret, and until when the old one is valid.
 type RotateSecretResult struct {
 	Secret             string     `json:"secret"`
 	SecondaryValidTill *time.Time `json:"secondary_valid_until,omitempty"`
@@ -619,26 +546,18 @@ func (s *Service) DeleteEndpoint(ctx context.Context, tenantID, id string) error
 	return s.store.DeleteEndpoint(ctx, tenantID, id)
 }
 
-// dispatchFromOutbox turns one webhook_outbox row into a webhook event with a
-// delivery row for each matching endpoint, then starts the first attempts.
-// Dispatcher.handle is its only production caller, so every event it makes
-// comes from a committed outbox row. An empty outboxRowID marks no row.
+// dispatchFromOutbox makes a webhook event from one outbox row, with a
+// delivery for each endpoint that listens, and starts the first attempts. The
+// event, its deliveries and the row's mark are saved together
+// (CreateEventWithDeliveries). An empty outboxRowID marks no row.
 //
-// The event, its delivery rows and the outbox row's dispatched mark commit in
-// one transaction (handler-owns-mark). With a separate mark, a crash between
-// the two would re-run the row and send a second event with a new id, which a
-// receiver cannot drop as a repeat.
+// If the row is no longer pending, another claim saved its event or gave it
+// up. Then nothing is written or sent, and the error wraps
+// ErrOutboxRowNotPending.
 //
-// A call whose row is no longer pending writes nothing and
-// starts no attempt. It returns an error that wraps ErrOutboxRowNotPending.
-// That happens when a second claim of the row wrote its event first, or gave
-// the row up, while this call was still at work.
-//
-// The endpoints are read first, under the ctx's livemode, which RLS filters
-// on. The ep.Livemode check below backs that up, so a test-mode event never
-// reaches a live endpoint even on a path that skips RLS. Delivery rows are
-// born leased (birthLeaseWindow): this process makes the first attempt, and
-// after a crash the retry worker takes each row when its lease ends.
+// ListEndpoints returns only endpoints of ctx's mode, through row-level
+// security. The check of ep.Livemode repeats that, so that a test event can
+// never reach a live endpoint.
 func (s *Service) dispatchFromOutbox(ctx context.Context, outboxRowID, tenantID, eventType string, payload map[string]any) error {
 	endpoints, err := s.store.ListEndpoints(ctx, tenantID)
 	if err != nil {
@@ -672,12 +591,10 @@ func (s *Service) dispatchFromOutbox(ctx context.Context, outboxRowID, tenantID,
 	return nil
 }
 
-// spawnAttempts fires the first-attempt goroutines for freshly created
-// (born-leased) delivery rows. A goroutine outlives the request or tick that
-// made the event, in the event's mode, with a retry's limit; the sync path
-// (tests) runs on the caller's ctx in that mode. Nothing waits for a
-// goroutine: after a crash the retry worker takes the row when its birth
-// lease ends.
+// spawnAttempts starts the first attempt at each new delivery, in a goroutine
+// of its own. It runs on after the request or batch that made the event, and
+// nothing waits for it. After a crash the retry worker takes the delivery when
+// its lease ends. Tests run the attempts in the caller's goroutine.
 func (s *Service) spawnAttempts(ctx context.Context, event domain.WebhookEvent, matched []domain.WebhookEndpoint, deliveries []domain.WebhookDelivery) {
 	for i := range matched {
 		ep, d := matched[i], deliveries[i]
@@ -693,30 +610,25 @@ func (s *Service) spawnAttempts(ctx context.Context, event domain.WebhookEvent, 
 	}
 }
 
-// guardAttempt runs attempt, the work on one delivery, and turns a panic in
-// it into one failed attempt. Both goroutines that send deliveries run under
-// it: an event's first attempt, and each row of the retry worker. No caller
-// can recover for them, so a panic there would end the process, and with it
-// the API and every background job on this replica. The client's dial hooks
-// run on goroutines that net/http and net start, outside this guard, and
-// recover for themselves (see recoverDialHook).
+// guardAttempt runs attempt, the work on one delivery, and turns a panic into
+// a failed attempt. Without it, the panic would end the process, and with it
+// the API and all background jobs. The dial hooks run on other goroutines and
+// recover for themselves (recoverDialHook).
 //
-// The panic is counted through scheduleRetryOrFail, like any failed attempt,
-// so the delivery waits out the ladder and ends failed after the last one.
-// Left uncounted, the row would be claimed at the end of its lease and panic
-// again, every lease.
+// The panic counts as an attempt (scheduleRetryOrFail), so the delivery ends
+// as failed after its last retry. Otherwise it would be claimed and panic
+// again after every lease.
 //
-// ctx is the attempt's own context, in the row's mode: the mark needs the
-// mode. d is the row as it was claimed. An attempt that marked the row and
-// then panicked is not counted twice: the count check in the mark drops the
-// second mark.
+// ctx must carry the delivery's mode, which recording the result needs. d is
+// the delivery as it was claimed. If the attempt recorded its result before
+// the panic, the second record is refused, because attempt_count has changed.
 func (s *Service) guardAttempt(ctx context.Context, d domain.WebhookDelivery, attempt func()) {
 	defer func() {
 		r := recover()
 		if r == nil {
 			return
 		}
-		// The stack is taken here, while the panicking frames are still on it.
+		// Take the stack here, while it still shows where the panic was.
 		slog.ErrorContext(ctx, "webhook delivery attempt panicked; counting a failed attempt",
 			"delivery_id", d.ID,
 			"endpoint_id", d.WebhookEndpointID,
@@ -724,10 +636,10 @@ func (s *Service) guardAttempt(ctx context.Context, d domain.WebhookDelivery, at
 			"panic", r,
 			"stack", string(debug.Stack()),
 		)
-		// Counting the attempt can panic too, when the panic came from the
-		// mark itself. The row then keeps its count and its lease. If the
-		// mark panics every time, the row stays pending, and the doctor
-		// check webhook_delivery_pending_past_give_up reports it.
+		// Recording the attempt may panic too, if that is where the first
+		// panic came from. The delivery then keeps its lease. If that happens
+		// each time, it stays pending, and the doctor check
+		// webhook_delivery_pending_past_give_up reports it.
 		defer func() {
 			if again := recover(); again != nil {
 				slog.ErrorContext(ctx, "webhook delivery: counting the panicked attempt panicked too; the row keeps its lease",
@@ -743,16 +655,13 @@ func (s *Service) guardAttempt(ctx context.Context, d domain.WebhookDelivery, at
 	attempt()
 }
 
-// markDelivery writes one delivery's outcome. Every delivery mark goes
-// through it. expectedAttempts is the attempt_count the caller read (see
-// Store.UpdateDelivery).
+// markDelivery records the result of an attempt. Every result goes through it.
+// expectedAttempts is the attempt_count that the caller read
+// (Store.UpdateDelivery).
 //
-// The mark runs on a context detached from ctx (run.Record).
-// A retry's ctx ends with its tick: at shutdown, when the leader lease is
-// lost, or when the row's budget runs out. The work is done by then, and a
-// 2xx left unrecorded is sent again at the end of the lease. The detached
-// context keeps ctx's values, so the mark still runs in the row's mode.
-// (See ADR-072, decision 3.)
+// It writes even when ctx has ended (run.Record), for example at shutdown. The
+// request has been sent by then, and if a success were not recorded, it would
+// be sent again. ctx's mode is kept (ADR-072).
 func (s *Service) markDelivery(ctx context.Context, d domain.WebhookDelivery, expectedAttempts int) error {
 	markCtx, cancel := run.Record(ctx)
 	defer cancel()
@@ -760,25 +669,21 @@ func (s *Service) markDelivery(ctx context.Context, d domain.WebhookDelivery, ex
 	return err
 }
 
-// scheduleRetryOrFail increments the attempt count and either schedules a retry
-// with exponential backoff or marks the delivery as permanently failed.
+// scheduleRetryOrFail counts a failed attempt and plans the next one, or marks
+// the delivery failed after the last.
 func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDelivery, errMsg string) {
 	d.AttemptCount++
 	d.ErrorMessage = errs.Clip(errMsg, 500)
 
-	// Permanent fail once every retry slot is spent: after the
-	// AttemptCount-th failure the next retry would read
-	// retryBackoffs[AttemptCount-1], so when AttemptCount exceeds
-	// maxRetries the ladder is exhausted (nothing left to wait on).
-	// Using `>` here — not `>=` — is what makes the final 24h slot
-	// reachable: AttemptCount==maxRetries still schedules the last retry.
+	// Every wait in retryBackoffs has been used. At exactly maxRetries the
+	// last one is still to come, so the comparison is > and not >=.
 	if d.AttemptCount > maxRetries {
 		now := time.Now().UTC()
 		d.Status = domain.DeliveryFailed
 		d.CompletedAt = &now
 		d.NextRetryAt = nil
-		// Only count permanent failures — per-attempt retries are transient
-		// and would drown the alert's success-rate denominator.
+		// Count only a delivery that failed for good. Counting each failed
+		// attempt would make the failure rate look worse than it is.
 		recordWebhookDelivery("failed")
 		slog.ErrorContext(ctx, "webhook delivery permanently failed",
 			"delivery_id", d.ID,
@@ -800,19 +705,18 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDeliv
 		)
 	}
 
-	// expected = the count this attempt READ; the ++ above is ours to prove.
+	// The count before the ++ above is the one this attempt read.
 	if err := s.markDelivery(ctx, d, d.AttemptCount-1); err != nil {
 		slog.WarnContext(ctx, "webhook: retry/fail mark not applied", "delivery_id", d.ID, "error", err)
 	}
 }
 
-// giveUpDelivery marks failed a delivery that is still pending past
-// deliveryGiveUpAfter, without sending it. attempt_count is left as it is:
-// it counts the attempts made, and giving up is not one. The stored error
-// keeps the last attempt's error, when there was one.
+// giveUpDelivery marks a delivery as failed, without sending it, because it is
+// older than deliveryGiveUpAfter. attempt_count stays, since no attempt was
+// made. The stored error keeps the last attempt's error, if there was one.
 //
-// The metric and the log line follow the mark, so a
-// mark that another worker beat counts nothing.
+// The metric and the log line come after the mark, so a delivery that another
+// worker finished first is not counted.
 func (s *Service) giveUpDelivery(ctx context.Context, d domain.WebhookDelivery, age time.Duration) {
 	now := time.Now().UTC()
 	lastError := d.ErrorMessage
@@ -844,7 +748,7 @@ func matchesEvent(subscribed []string, eventType string) bool {
 		if s == "*" || s == eventType {
 			return true
 		}
-		// Prefix match: "invoice.*" matches "invoice.created"
+		// "invoice.*" matches every event that starts with "invoice.".
 		if strings.HasSuffix(s, ".*") {
 			prefix := strings.TrimSuffix(s, ".*")
 			if strings.HasPrefix(eventType, prefix+".") {
@@ -861,17 +765,10 @@ func computeSignature(payload []byte, timestamp, secret string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// buildSignatureHeader produces the Hardcount-Signature header value.
-//
-// In steady state, it's a single-sig "t=<ts>,v1=<sig>". During a
-// grace-period rotation (secondary secret populated and not yet
-// expired), it emits two v1= entries — the same multi-signature format
-// Stripe uses on Stripe-Signature. Receivers that follow the
-// "verify ANY v1= matches" convention pass through the rotation without
-// a production outage while their code deploys the new verifier.
-//
-// `now` is taken as a parameter (rather than called internally) so unit
-// tests can exercise pre- and post-expiry branches deterministically.
+// buildSignatureHeader returns the Hardcount-Signature header:
+// "t=<ts>,v1=<sig>". While the old secret of a rotation is valid, a second v1=
+// is added, signed with it. A receiver should accept the event if any v1=
+// matches.
 func buildSignatureHeader(timestamp string, body []byte, ep domain.WebhookEndpoint, now time.Time) string {
 	primary := computeSignature(body, timestamp, ep.Secret)
 	if ep.SecondarySecret == "" || ep.SecondarySecretExpiresAt == nil || !now.Before(*ep.SecondarySecretExpiresAt) {
@@ -890,53 +787,38 @@ func (s *Service) ListEvents(ctx context.Context, tenantID string, limit, offset
 	return s.store.ListEvents(ctx, tenantID, limit, offset)
 }
 
-// EventDeliveryStatuses rolls each event's deliveries up to one dashboard
-// status — see the Store method for the precedence contract.
+// EventDeliveryStatuses returns one status for each event, as
+// Store.EventDeliveryStatuses does.
 func (s *Service) EventDeliveryStatuses(ctx context.Context, tenantID string, eventIDs []string) (map[string]string, error) {
 	return s.store.EventDeliveryStatuses(ctx, tenantID, eventIDs)
 }
 
-// GetEvent fetches a single event by id (tenant-scoped via RLS at the
-// store layer). The deliveries list reads it so
-// it can resolve the replay root before walking the timeline.
+// GetEvent returns one event of the tenant.
 func (s *Service) GetEvent(ctx context.Context, tenantID, id string) (domain.WebhookEvent, error) {
 	return s.store.GetEvent(ctx, tenantID, id)
 }
 
-// ListDeliveries returns deliveries for a specific event.
+// ListDeliveries returns the deliveries of an event and of every replay of it.
 func (s *Service) ListDeliveries(ctx context.Context, tenantID, eventID string) ([]domain.WebhookDelivery, error) {
 	return s.store.ListDeliveries(ctx, tenantID, eventID)
 }
 
-// ReplayResult is the response shape for POST /v1/webhook_events/{id}/replay.
-// Returned to the dashboard so it can highlight the new row
-// and the Toast confirms what the operator just queued.
+// ReplayResult is the answer of POST /v1/webhook_events/{id}/replay.
 type ReplayResult struct {
-	// EventID is the freshly-minted webhook_events row that's been
-	// queued for delivery.
+	// EventID is the new event.
 	EventID string `json:"event_id"`
-	// ReplayOf is the ID of the original event whose payload was
-	// cloned. The dashboard groups the original + all replays under
-	// this pivot so the Deliveries timeline shows the full audit
-	// chain.
+	// ReplayOf is the original event, also when a replay was replayed. The
+	// dashboard shows all of them together.
 	ReplayOf string `json:"replay_of"`
-	// Status is "queued" — the deliver fan-out runs asynchronously, so
-	// at response time we can only confirm the clone landed and
-	// matched at least one endpoint.
+	// Status is always "queued": the event is saved, and is sent after the
+	// response.
 	Status string `json:"status"`
 }
 
-// Replay clones an existing webhook event into a fresh row (with
-// replay_of_event_id pointing at the original) and dispatches it to
-// every matching active endpoint. The clone's delivery rows are what get
-// attempted, so the original's deliveries are never mutated — every
-// replay produces a brand-new row in the timeline. A second replay of
-// the same original event is therefore not idempotent in the DB-row
-// sense (it creates another clone), but is idempotent in the audit-trail
-// sense: the original delivery history is preserved and the operator
-// sees N distinct replay attempts on the timeline. A receiver gets the
-// root event again: every send carries its id and created_at
-// (attemptDelivery).
+// Replay sends an event again, to every active endpoint that listens for it.
+// It saves a copy with deliveries of its own, so the history of the original
+// stays as it was. Each call makes another copy. The receiver gets the
+// original's ID and time (attemptDelivery).
 func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayResult, error) {
 	original, err := s.store.GetEvent(ctx, tenantID, eventID)
 	if err != nil {
@@ -951,10 +833,7 @@ func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayR
 		return ReplayResult{}, fmt.Errorf("create replay event: %w", err)
 	}
 
-	// Pivot ID: the audit chain points at the *root* original. If the
-	// operator clicked Replay on a clone, the store's CreateReplayEvent
-	// already collapsed that to root — surface that root in the
-	// response so the dashboard groups consistently.
+	// Name the original, also when the event was itself a replay.
 	rootID := eventID
 	if clone.ReplayOfEventID != nil && *clone.ReplayOfEventID != "" {
 		rootID = *clone.ReplayOfEventID
@@ -975,9 +854,8 @@ func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayR
 	for i, ep := range matched {
 		epIDs[i] = ep.ID
 	}
-	// Replay rows are born leased in one batch tx like Dispatch's (the
-	// clone event itself committed in CreateReplayEvent — an operator
-	// replay interrupted between the two just gets clicked again).
+	// The copy is saved already. If the process stops before its deliveries
+	// are, nothing is sent, and the operator has to replay again.
 	deliveries, err := s.store.CreateDeliveriesForEvent(postgres.WithLivemode(ctx, clone.Livemode), tenantID, clone.ID, epIDs, birthLeaseWindow)
 	if err != nil {
 		return ReplayResult{}, fmt.Errorf("create replay deliveries: %w", err)
@@ -1001,13 +879,11 @@ func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayR
 	}, nil
 }
 
-// ListEndpointDeliveries returns one endpoint plus its delivery history
-// (newest first). The endpoint lookup runs first so a bad id 404s rather
-// than returning an empty list that reads as "healthy receiver, no
-// traffic".
+// ListEndpointDeliveries returns one page of an endpoint's deliveries, the
+// newest first, and how many there are.
 func (s *Service) ListEndpointDeliveries(ctx context.Context, tenantID, endpointID string, limit, offset int) ([]domain.WebhookDelivery, int, error) {
-	// The endpoint is read first so an unknown id is a 404, not an empty
-	// history that looks healthy.
+	// Read the endpoint first. An unknown ID must be a 404, because an empty
+	// list would look as if all were well.
 	if _, err := s.store.GetEndpoint(ctx, tenantID, endpointID); err != nil {
 		return nil, 0, err
 	}
@@ -1019,30 +895,20 @@ func (s *Service) GetEndpoint(ctx context.Context, tenantID, id string) (domain.
 	return s.store.GetEndpoint(ctx, tenantID, id)
 }
 
-// ReplayDeliveryResult is the response for a single-receiver replay.
+// ReplayDeliveryResult is the answer to sending one delivery again.
 type ReplayDeliveryResult struct {
-	// EventID is the freshly-minted replay clone (replay_of set), same
-	// shape as an event-wide replay — the delivery timeline folds it
-	// into the original's chain.
+	// EventID is the new event, a copy of the original.
 	EventID string `json:"event_id"`
-	// ReplayOf is the root original event of the audit chain.
+	// ReplayOf is the original event, also when a replay was replayed.
 	ReplayOf string `json:"replay_of"`
-	// DeliveryID is the new delivery row created for the target
-	// endpoint — the drill-down highlights it on refetch.
+	// DeliveryID is the new delivery.
 	DeliveryID string `json:"delivery_id"`
 	Status     string `json:"status"`
 }
 
-// ReplayDelivery re-sends one delivery's event to THAT delivery's
-// endpoint only — the industry replay unit (Stripe "Resend"/"Retry now",
-// GitHub "Redeliver", Svix per-attempt resend). Event-wide Replay fans
-// the clone out to every matching endpoint, which re-delivers to
-// receivers that already succeeded; this path exists so fixing ONE
-// broken receiver doesn't spray duplicates at the healthy ones.
-//
-// Same audit chain as Replay: a clone event (replay_of = root original)
-// plus a born-leased delivery row — the original delivery is history and
-// is never mutated.
+// ReplayDelivery sends one delivery's event again, to that delivery's endpoint
+// only. Replay would send it also to endpoints that got it the first time. As
+// there, a copy of the event is saved, and the old delivery stays as it was.
 func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deliveryID string) (ReplayDeliveryResult, error) {
 	d, err := s.store.GetDelivery(ctx, tenantID, deliveryID)
 	if err != nil {
@@ -1051,8 +917,8 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 		}
 		return ReplayDeliveryResult{}, fmt.Errorf("get delivery: %w", err)
 	}
-	// The route carries both ids; a delivery reached under another
-	// endpoint's path is treated as absent, not as a hint.
+	// The path names the endpoint too. A delivery of another endpoint is not
+	// found.
 	if d.WebhookEndpointID != endpointID {
 		return ReplayDeliveryResult{}, fmt.Errorf("%w: webhook delivery", errs.ErrNotFound)
 	}
@@ -1064,16 +930,13 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 		}
 		return ReplayDeliveryResult{}, fmt.Errorf("get endpoint: %w", err)
 	}
-	// Guards run BEFORE the clone is minted: a rejected replay must leave
-	// no event row behind (an orphan clone with zero deliveries would
-	// surface as a phantom "no_endpoints" row in the events list).
+	// Check before the copy is saved. Otherwise a refused replay would leave
+	// an event without deliveries in the list.
 	if !ep.Active {
 		return ReplayDeliveryResult{}, errs.InvalidState("endpoint is paused — resume it before replaying deliveries")
 	}
-	// No livemode guard here, deliberately: the tenant_isolation policy
-	// scopes BOTH reads above by (tenant, livemode), so a cross-mode
-	// delivery/endpoint pair is invisible together — one of the two
-	// lookups already 404'd. The 404 IS the cross-partition failure.
+	// The mode needs no check. Row-level security hides the other mode's rows,
+	// so one of the two reads above has answered 404 already.
 
 	clone, err := s.store.CreateReplayEvent(ctx, tenantID, d.WebhookEventID)
 	if err != nil {
@@ -1105,7 +968,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 	}, nil
 }
 
-// RetryPendingDeliveries picks up deliveries due for retry and re-attempts them.
+// RetryPendingDeliveries sends the deliveries that are due for a retry.
 func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 	deliveries, err := s.store.ListPendingDeliveries(ctx, 10)
 	if err != nil {
@@ -1116,21 +979,13 @@ func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 	}
 	slog.InfoContext(ctx, "retrying webhook deliveries", "count", len(deliveries))
 
-	// Rows are attempted CONCURRENTLY, bounded by retryConcurrency. They are
-	// independent (different endpoints, each already claimed by the lease) and
-	// each spends nearly all of its budget inside one HTTP call. Sequentially
-	// a batch cost the SUM of its slowest members: one tenant whose endpoint
-	// is dead fills the batch and pushes the tick toward 10 x
-	// perRetryRowBudget (~130s), with every other tenant's retries waiting
-	// behind it — cross-tenant head-of-line blocking.
+	// Send several at once. One after the other, a few endpoints that do not
+	// answer would hold up every other tenant's retries.
 	//
-	// Bounded, not unbounded: this is a background worker on the SHARED DB
-	// pool (DB_MAX_OPEN_CONNS, default 20). A row holds a connection only for
-	// its two short queries (endpoint + event read, outcome write), never
-	// across the HTTP call, so retryConcurrency in flight costs a handful of
-	// transient connections — while the wall-clock ceiling drops to
-	// ceil(batch/retryConcurrency) rounds of a row and its mark, which the
-	// claim lease (retryClaimLease) covers.
+	// No more than retryConcurrency, because the worker shares the database
+	// connections with the API. A delivery holds one only for its short
+	// queries, not during the POST. The lease covers the time of the whole
+	// batch (retryClaimLease).
 	sem := make(chan struct{}, retryConcurrency)
 	var wg sync.WaitGroup
 	for _, d := range deliveries {
@@ -1139,14 +994,10 @@ func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 		go func(d domain.WebhookDelivery) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			// ListPendingDeliveries runs in TxBypass (cross-tenant), so we tag
-			// the per-delivery ctx with the row's livemode. Every downstream
-			// store call opens its own TxTenant and needs this to route the
-			// delivery back to the same mode partition. The per-row budget is
-			// ENFORCED, not estimated (verifier catch): the retryClaimLease
-			// arithmetic assumes ≤perRetryRowBudget per row, and the DB reads
-			// in retryOne were otherwise unbounded — a degraded DB would break
-			// the lease math and double-POST under a live worker.
+			// The batch holds deliveries of both modes, and the store needs
+			// the right one. The time limit is what retryClaimLease is
+			// computed from. Without it, a slow database could make an attempt
+			// outlast the lease, and the delivery would be sent twice.
 			rowCtx, rowCancel := context.WithTimeout(ctx, perRetryRowBudget)
 			defer rowCancel()
 			dCtx := postgres.WithLivemode(rowCtx, d.Livemode)
@@ -1157,19 +1008,15 @@ func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 	return nil
 }
 
-// retryOne runs one claimed delivery: resolve its endpoint and event, then
-// attempt it. Every early return either resolves the row or deliberately
-// leaves it for a later tick (see each branch). A row left for a later tick
-// counts no attempt, and deliveryGiveUpAfter is what ends its claims.
+// retryOne reads a claimed delivery's endpoint and event, and sends it. When a
+// read fails, the delivery stays pending for a later batch and no attempt is
+// counted. deliveryGiveUpAfter ends that.
 //
-// dCtx is the row's own context: the row's mode, under perRetryRowBudget.
-// The budget keeps one endpoint from holding a concurrency slot longer than
-// the lease arithmetic assumes.
+// dCtx carries the delivery's mode and the time limit perRetryRowBudget.
 func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
-	// Give up a delivery that is still pending past the whole ladder and its
-	// margin. The check comes before the reads below, because a read that
-	// keeps failing is one way a row gets this old. Both sides of the compare
-	// are this process's clock: created_at is written from it.
+	// Give up a delivery that is too old. Check before the reads below,
+	// because a read that keeps failing is one way to get this old. created_at
+	// comes from this process's clock too, not from the database's.
 	if age := time.Since(d.CreatedAt); age > deliveryGiveUpAfter() {
 		s.giveUpDelivery(dCtx, d, age)
 		return
@@ -1178,13 +1025,9 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 	ep, err := s.store.GetEndpoint(dCtx, d.TenantID, d.WebhookEndpointID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
-			// Endpoint soft-deleted (GetEndpoint filters deleted_at):
-			// the delivery can never succeed, and the !Active resolver
-			// below is unreachable for it — without a terminal mark
-			// here the row is re-claimed at every lease expiry forever,
-			// occupying claim slots and spamming this log. Mirror of
-			// the event-missing resolver just below (the skip branch
-			// must also end the row's wait).
+			// The endpoint was deleted, so the delivery can never succeed.
+			// Mark it failed. Otherwise it would be claimed again after every
+			// lease.
 			now := time.Now().UTC()
 			d.Status = domain.DeliveryFailed
 			d.ErrorMessage = "endpoint deleted"
@@ -1200,7 +1043,7 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 		return
 	}
 	if !ep.Active {
-		// Endpoint was disabled; mark delivery as failed.
+		// The endpoint is paused, so the delivery fails.
 		now := time.Now().UTC()
 		d.Status = domain.DeliveryFailed
 		d.ErrorMessage = "endpoint disabled"
@@ -1212,14 +1055,10 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 		return
 	}
 
-	// Point-lookup the event directly. The previous ListEvents+scan
-	// clamped to the newest ~100 rows, so older pending deliveries
-	// (whose event had aged out of that window) were stranded forever.
 	event, err := s.store.GetEvent(dCtx, d.TenantID, d.WebhookEventID)
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
-			// Event genuinely deleted — the delivery can never succeed.
-			// Mark it failed so it stops cycling through the retry pool.
+			// The event is gone, so the delivery can never succeed.
 			now := time.Now().UTC()
 			d.Status = domain.DeliveryFailed
 			d.ErrorMessage = "event not found"
@@ -1238,17 +1077,14 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 	s.attemptDelivery(dCtx, d, ep, event)
 }
 
-// maxStoredResponseBytes is how much of a receiver's answer a delivery keeps
-// in response_body: the first 1 KB, as text.
+// maxStoredResponseBytes is how much of an endpoint's answer is stored: the
+// first 1 KB.
 const maxStoredResponseBytes = 1024
 
-// attemptDelivery POSTs one existing delivery row (first attempt from
-// the Dispatch fan-out, or a claimed retry) and CAS-marks the outcome.
+// attemptDelivery sends one delivery and records the result.
 func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery, ep domain.WebhookEndpoint, event domain.WebhookEvent) {
-	// A replay is the same event sent again, as at Stripe and Svix: it
-	// goes out under the root event's id and created_at, so a receiver
-	// that skips seen ids (docs/webhooks.md) skips it. The replay row's
-	// own id is the dashboard's record of the resend.
+	// A replay goes out with the original's ID and time. A receiver that skips
+	// events it has seen then skips it too (docs/webhooks.md).
 	id, createdAt := event.ID, event.CreatedAt
 	if event.ReplayOfEventID != nil {
 		id, createdAt = *event.ReplayOfEventID, event.ReplayOfCreatedAt
@@ -1277,20 +1113,19 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 	resp, err := s.client.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			// The retry tick ended under the POST: a shutdown, or a lost
-			// leader lease. That is not the receiver's failure, so no
-			// attempt is counted. The row keeps its claim lease, and a retry
-			// pass after the lease sends the event again. A row budget that
-			// ran out is a deadline, not a cancel, and is counted below.
+			// The worker was stopped during the POST: a shutdown, or another
+			// process became leader. The endpoint did not fail, so no attempt
+			// is counted, and the event is sent again after the lease. Running
+			// out of the time limit is a deadline, not a cancel, and is
+			// counted below.
 			slog.WarnContext(ctx, "webhook delivery attempt cut short by the end of its tick; not counted",
 				"delivery_id", d.ID, "endpoint_id", ep.ID, "error", err)
 			return
 		}
 		errMsg := err.Error()
 		if errors.Is(err, errDialHookPanicked) {
-			// A dial hook panicked and logged it (see recoverDialHook). Store
-			// the text of a panicked attempt alone, as guardAttempt does:
-			// err wraps it in the URL and the address.
+			// A dial hook panicked and logged it (recoverDialHook). Store only
+			// the fixed text, because err also holds the URL and the address.
 			errMsg = deliveryPanicMessage
 		}
 		s.scheduleRetryOrFail(ctx, d, errMsg)
@@ -1298,11 +1133,9 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// Read utf8.UTFMax bytes past the stored length, so that a character
-	// across the 1 KB limit arrives whole and errs.Clip leaves it out. A
-	// read that stops at exactly 1 KB can split that character. Clip turns
-	// the part it read into a U+FFFD and keeps it when it fits, so the
-	// stored answer would show a character the receiver never sent.
+	// Read a few bytes more than are stored, so that a character at the limit
+	// arrives whole. errs.Clip then drops it. A character cut in half would be
+	// stored as U+FFFD, which the endpoint never sent.
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxStoredResponseBytes+utf8.UTFMax))
 
 	d.HTTPStatusCode = resp.StatusCode
@@ -1314,13 +1147,11 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 		d.Status = domain.DeliverySucceeded
 		d.CompletedAt = &now
 		d.NextRetryAt = nil
-		// expected = the count this attempt READ; the ++ above is ours to prove.
+		// The count before the ++ above is the one this attempt read.
 		if err := s.markDelivery(ctx, d, d.AttemptCount-1); err != nil {
-			// A stale mark (lease expired, a sibling already resolved the
-			// row) is dropped by the CAS — logged, never applied. Any
-			// other error is a real mark loss: the POST landed but the
-			// row stays pending, so the receiver will see one duplicate
-			// after the lease. Surfaced, not swallowed (P5).
+			// For ErrStaleDeliveryMark, another worker has finished this
+			// delivery. After any other error, the delivery stays pending, and
+			// the endpoint gets the event a second time.
 			slog.WarnContext(ctx, "webhook: success mark not applied", "delivery_id", d.ID, "error", err)
 			return
 		}
@@ -1337,11 +1168,9 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 	}
 }
 
-// StartRetryWorker runs the webhook_delivery role: a leader-gated loop
-// (ADR-114) that retries pending deliveries on the given interval. Blocks
-// until ctx is cancelled. Two processes that run it at once never hold
-// one delivery together: each delivery has its own claim
-// (ListPendingDeliveries).
+// StartRetryWorker sends due retries at every interval until ctx ends, only on
+// the leader (ADR-114). Two processes that run at once claim different
+// deliveries (ListPendingDeliveries).
 func (s *Service) StartRetryWorker(ctx context.Context, interval time.Duration, gate leader.Gate) {
 	slog.InfoContext(ctx, "webhook retry worker started", "interval", interval.String())
 	scheduler.Run(ctx, leader.RoleWebhookDelivery, interval, gate, func(ctx context.Context) {

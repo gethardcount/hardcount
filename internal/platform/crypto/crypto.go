@@ -15,13 +15,13 @@ import (
 
 const encPrefix = "enc:"
 
-// Encryptor provides AES-256-GCM encryption for PII fields.
-// A nil-key encryptor (created via NewNoop) passes values through unchanged.
+// Encryptor encrypts and decrypts stored values. Without a key (NewNoop), it
+// returns values as they are.
 type Encryptor struct {
 	key []byte // nil = noop
 }
 
-// NewEncryptor creates an encryptor from a 64-character hex-encoded key (32 bytes).
+// NewEncryptor returns an Encryptor with the key hexKey, 64 hex characters.
 func NewEncryptor(hexKey string) (*Encryptor, error) {
 	if len(hexKey) != 64 {
 		return nil, fmt.Errorf("encryption key must be exactly 64 hex characters (32 bytes), got %d", len(hexKey))
@@ -36,9 +36,8 @@ func NewEncryptor(hexKey string) (*Encryptor, error) {
 	return &Encryptor{key: key}, nil
 }
 
-// NewNoop returns an encryptor that passes values through without
-// encryption. It is used when HARDCOUNT_ENCRYPTION_KEY is not set, in
-// development or during a migration.
+// NewNoop returns an Encryptor that encrypts nothing, for development without
+// HARDCOUNT_ENCRYPTION_KEY.
 func NewNoop() *Encryptor {
 	return &Encryptor{key: nil}
 }
@@ -48,10 +47,8 @@ func (e *Encryptor) IsEnabled() bool {
 	return e != nil && e.key != nil
 }
 
-// Encrypt encrypts plaintext with AES-256-GCM and returns
-// "enc:<base64(nonce+ciphertext)>". An empty string comes back as is, since
-// there is nothing to hide. When encryption is off (noop), it returns
-// plaintext unchanged.
+// Encrypt returns "enc:<base64(nonce+ciphertext)>". An empty text stays empty.
+// Without a key, it returns plaintext as it is.
 func (e *Encryptor) Encrypt(plaintext string) (string, error) {
 	if !e.IsEnabled() {
 		return plaintext, nil
@@ -80,15 +77,14 @@ func (e *Encryptor) Encrypt(plaintext string) (string, error) {
 	return encPrefix + encoded, nil
 }
 
-// Decrypt decrypts a value that has the "enc:" prefix. Any other value comes
-// back as is: plaintext passes through, for compatibility during a migration.
+// Decrypt decrypts a value that starts with "enc:". Any other value is
+// returned as it is, because it was saved before a key was set.
 func (e *Encryptor) Decrypt(value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
 	if !strings.HasPrefix(value, encPrefix) {
-		// Not encrypted. Return it as is, for backward compatibility during a
-		// migration.
+		// This value was saved without encryption.
 		return value, nil
 	}
 	if !e.IsEnabled() {

@@ -5,18 +5,13 @@ import (
 	"unicode/utf8"
 )
 
-// Clip makes s safe to store in a Postgres text column and cuts it to at most
-// maxBytes bytes. Use it for every text Hardcount shortens before it stores
-// or sends it, such as an error message or a webhook receiver's answer.
+// Clip makes s safe to store in Postgres and cuts it to at most maxBytes
+// bytes. Use it for every text that Hardcount shortens, such as an error
+// message.
 //
-// Postgres refuses text that is not valid UTF-8, and text that holds a NUL
-// byte, with SQLSTATE 22021, so the whole write fails. A cut at a plain byte
-// index can split a character, and text from outside can hold any bytes.
-//
-// Clip first replaces each run of bytes that is not valid UTF-8, and each NUL
-// byte, with U+FFFD, the replacement character. It then cuts at the last
-// character boundary at or before maxBytes, so it never splits a character.
-// A maxBytes of 0 or less returns "".
+// Postgres refuses text with invalid UTF-8 or a NUL byte (SQLSTATE 22021), and
+// the whole write fails. Clip replaces both with U+FFFD. It cuts between
+// characters, never inside one. A maxBytes of 0 or less returns "".
 func Clip(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""

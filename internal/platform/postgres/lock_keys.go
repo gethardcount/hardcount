@@ -6,57 +6,39 @@ import (
 	"fmt"
 )
 
-// Transaction-scoped advisory locks. Each is taken with pg_advisory_xact_lock
-// and held until its transaction commits or rolls back, so a transaction-mode
-// pooler cannot leak one. Singleton-role leadership is a leader_leases row
-// (ADR-114), not an advisory lock.
+// The advisory locks. Each is held until its transaction ends, so it also
+// works behind a pooler.
 //
-// Two kinds of key are in use:
+//   - LockKeyBootstrap is a fixed number. Only one bootstrap runs at a time.
+//   - All others are a text, hashed with hashtextextended(key, 0):
+//     "payment_methods:tenant:customer" (internal/paymentmethods),
+//     "customer_rules:tenant:customer" (LockCustomerRulesTx),
+//     "tenant:customer" (internal/credit) and "tenant:invoice"
+//     (internal/creditnote). Give a new one its own prefix, so that it differs
+//     from these. If two hashes are ever the same, one waits for the other and
+//     nothing else happens.
 //
-//   - LockKeyBootstrap, a fixed number, serializes first-boot tenant
-//     bootstrap.
-//   - Per-row keys are text hashed into the 64-bit key space with
-//     hashtextextended(key, 0). The payment-method attach lock
-//     ("payment_methods:tenant:customer", internal/paymentmethods) and the
-//     customer-rules lock ("customer_rules:tenant:customer",
-//     LockCustomerRulesTx, below) name their lock in a prefix. The credit
-//     ledger ("tenant:customer", internal/credit) and the credit-note invoice
-//     lock ("tenant:invoice", internal/creditnote) are bare "tenant:id"
-//     pairs. Those two cannot be equal, because customer and invoice ids
-//     differ (hc_cus_ and hc_inv_). A new key takes its own prefix, so it
-//     cannot equal any of these. Two different keys share a lock only
-//     through a hash collision, which adds a wait and nothing else.
+// goose has a lock of its own for migrations (4097083626, ADR-125).
 //
-// Migrations take goose's own session lock (id 4097083626, ADR-125) on a
-// dedicated one-connection pool. That key is goose's, so it is not listed
-// here.
-//
-// The retired keys are the per-role session keys 76540001-76540005, the
-// topology-probe key 76540008 and the hybrid migration loop key 76540007.
-// Do not reuse their numbers. An old binary in a mixed fleet still takes the
-// session and topology-probe keys for the duration of its tick, and v0.8.x
-// migration runs take 76540007.
+// Never use 76540001 to 76540005, 76540007 or 76540008 again. Older versions,
+// which may still run beside this one, take them.
 const (
 	LockKeyBootstrap int64 = 76540006
 )
 
-// LockCustomerRulesTx takes the customer-rules lock for one customer on tx and
-// holds it until tx ends. Every writer that could break a rule between a
-// customer and their subscription takes it: one currency, no new business on
-// an archived customer, and a customer update read and written as one step.
-// Those are customer updates (an archive ends the plan), billing-profile
-// writes, and a move or end of a customer's plan. Each one reads the state its
-// rule checks after it gets the lock, so it sees every earlier holder's commit.
-// A customer create does not take it: no other transaction can see the customer
-// yet. One active subscription per customer needs no lock: a unique index holds
-// it (migration 00283).
+// LockCustomerRulesTx takes the lock on one customer's rules until tx ends.
+// Take it before a write that could break a rule between a customer and their
+// subscription: one currency, no new business for an archived customer, and an
+// update that is read and written as one step. Read what the rule checks only
+// after you have the lock.
 //
-// A taker takes it before plans, invoices, credit notes, the tenant's number
-// row, the credit ledger lock and the payment-method lock, and holds no
-// subscription row but the customer's own: the one it ends or creates
-// (ADR-130 §8). It conflicts only with itself:
-// usage ingest and a foreign-key check on the customer row do not wait for
-// it.
+// These take it: a customer update, a write of the billing profile, and a
+// change or end of the customer's plan. Creating a customer does not, because
+// nobody else can see the customer yet.
+//
+// Take it before plans, invoices, credit notes, the tenant's number row, the
+// credit ledger's lock and the payment-method lock (ADR-130). Usage and
+// foreign-key checks do not wait for it.
 func LockCustomerRulesTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		"customer_rules:"+tenantID+":"+customerID); err != nil {

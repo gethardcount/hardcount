@@ -35,8 +35,8 @@ func registerMetrics(reg prometheus.Registerer, appPool *sql.DB, db *postgres.DB
 		return leader.Status(ctx, appPool)
 	})
 
-	// The counts run on a TxBypass transaction because they span tenants.
-	// Under the app role's RLS they would always report a healthy-looking 0.
+	// Count with a TxBypass, because the counts are over all tenants. With
+	// row-level security they would always be 0 and look healthy.
 	registerQueueDepthGauges(reg, invoiceGrace, func(query string) (float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), scrapeLimit) //nolint:forbidigo // ctx-root: a metrics scrape, which has no context
 		defer cancel()

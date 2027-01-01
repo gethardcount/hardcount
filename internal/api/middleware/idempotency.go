@@ -114,9 +114,9 @@ func (g IdempotencyGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Answer 500 when the request has no caller or no tenant. Authentication
-	// runs before this middleware and sets both, so this is a wiring bug, and
-	// an answer stored under the key would belong to no caller.
+	// Answer 500 without a caller or a tenant. Authentication runs before this
+	// and sets both, so this is a mistake in the router. An answer stored now
+	// would belong to nobody.
 	caller, ok := requestCaller(r.Context())
 	if !ok || tenantID == "" {
 		slog.ErrorContext(r.Context(), "idempotency: no caller on the request context; authentication must run before this middleware",

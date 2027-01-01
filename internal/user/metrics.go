@@ -6,17 +6,16 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/telemetry"
 )
 
-// loginAttempts counts dashboard sign-in attempts by outcome:
+// loginAttempts counts the sign-in attempts by how they ended:
 //
-//   - ok: the right password; a session was issued
-//   - bad_credentials: a wrong password, or an email with no account
-//   - throttled: refused by the sign-in throttle before the password check
-//   - refused: the right password, but the user cannot sign in, such as a
-//     removed member with no tenant (a 4xx answer)
-//   - error: the server failed, such as the throttle or the account store
-//     (a 5xx answer)
+//   - ok: signed in.
+//   - bad_credentials: a wrong password or an unknown email.
+//   - throttled: refused before the password was checked, after too many
+//     attempts.
+//   - refused: the right password, but the user has no workspace.
+//   - error: the server failed.
 //
-// A rising bad_credentials or throttled rate is someone guessing passwords.
+// When bad_credentials or throttled rises, someone may be guessing passwords.
 var loginAttempts *prometheus.CounterVec
 
 func init() {
@@ -24,8 +23,8 @@ func init() {
 		Name: "hardcount_auth_login_total",
 		Help: "Dashboard sign-in attempts by outcome: ok, bad_credentials, throttled (refused by the sign-in throttle before the password check), refused (the right password for a user who cannot sign in) or error (a server failure).",
 	}, []string{"outcome"}))
-	// Every outcome is exported from the start at 0, so a rate alert has a
-	// series to read before the first attempt of that kind.
+	// Start every series at 0, so that an alert can read one before its first
+	// attempt.
 	for _, o := range []string{"ok", "bad_credentials", "throttled", "refused", "error"} {
 		loginAttempts.WithLabelValues(o)
 	}

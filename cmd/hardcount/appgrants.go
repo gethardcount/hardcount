@@ -21,14 +21,13 @@ var appTableNeeds = map[string][]string{
 
 var fullTableNeeds = []string{"SELECT", "INSERT", "UPDATE", "DELETE"}
 
-// missingAppGrants lists what the pool's role lacks on the tables and
-// sequences in the public schema, as GRANT statements an admin can run
-// ("GRANT INSERT ON public.webhook_outbox TO hardcount_app"). Without this
-// check, a database that lacks the default privileges from docker/init.sql
-// or deploy/compose/postgres-init.sh would boot, then fail requests with
-// 500s and log "permission denied" from the outbox workers (#1317).
-// Partitions are read through their parent, and goose's own table and its
-// sequence belong to the migrator, so none of those is checked.
+// missingAppGrants returns the rights that the pool's role lacks on the tables
+// and sequences in public, as GRANT statements. They come from docker/init.sql
+// or deploy/compose/postgres-init.sh. Without this check, a server on a
+// database without them would start, and then its requests would fail.
+//
+// Partitions are read through their parent, and goose's table belongs to the
+// migrations, so neither is checked.
 func missingAppGrants(ctx context.Context, pool *sql.DB) (role string, missing []string, err error) {
 	if err := pool.QueryRowContext(ctx, `SELECT current_user`).Scan(&role); err != nil {
 		return "", nil, err

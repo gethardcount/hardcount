@@ -73,24 +73,19 @@ func (s *PostgresStore) ListPendingTaxCommit(ctx context.Context, batch int, liv
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+invCols+` FROM invoices i
 		WHERE i.livemode = $1
-		  -- NOT only 'finalized': on the synchronous finalize+auto-charge path
-		  -- the invoice flips to 'paid' in the same flow before any scheduler
-		  -- tick, so a finalized-only filter misses that orphan and a later
-		  -- credit-note/void can't reverse its tax (the reversal guards key on
-		  -- a non-empty tax_transaction_id) → the tenant over-remits. CommitTax
-		  -- is status-agnostic + idempotent, so re-committing a paid/voided row
-		  -- is safe; the expiry predicate below bounds it to the calculation's life.
+		  -- Do not list only finalized invoices. One that is charged at once
+		  -- is paid before this runs. Its tax would never be recorded, and
+		  -- could then not be reversed either. Recording it again is safe.
 		  AND i.status IN ('finalized', 'paid', 'voided', 'uncollectible')
 		  AND i.tax_provider = 'stripe_tax'
 		  AND COALESCE(i.tax_calculation_id, '') <> ''
 		  AND COALESCE(i.tax_transaction_id, '') = ''
-		  -- A voided invoice only if it was issued: a voided draft was never
-		  -- a sale, and the reversal sweep would reverse its commit. issued_at
-		  -- does not tell (an operator's draft has it from creation);
-		  -- bill_to_snapshot does: stampIssuedPartiesTx writes it on every
-		  -- issue (ADR-109). The other statuses were all issued, and one issued
-		  -- before migration 0177 has no bill_to_snapshot, so only voided rows
-		  -- are checked.
+		  -- List a voided invoice only if it was issued, because a voided
+		  -- draft was never a sale. bill_to_snapshot shows that: it is
+		  -- written on every issue (ADR-109). issued_at does not, because a
+		  -- draft can have one. Check only voided invoices: the others were
+		  -- all issued, and those from before migration 0177 have no
+		  -- bill_to_snapshot.
 		  AND (i.status <> 'voided' OR i.bill_to_snapshot IS NOT NULL)
 		  AND COALESCE(
 		        (SELECT `+tax.CalculationUsableUntilSQL+`
@@ -142,10 +137,8 @@ func (s *PostgresStore) ListPendingTaxReversal(ctx context.Context, batch int, l
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+invCols+` FROM invoices i
 		WHERE i.livemode = $1
-		  -- VOIDED ONLY (ADR-111). A write-off has no tax leg, so an
-		  -- uncollectible invoice has nothing pending. No hole:
-		  -- uncollectible -> voided is a permitted transition and the void
-		  -- bumps updated_at, so a failed void-path reversal is still swept.
+		  -- Only voided invoices. Writing one off does not give back its tax
+		  -- (ADR-111). If it is voided later, it is listed from then on.
 		  AND i.status = 'voided'
 		  AND i.tax_provider = 'stripe_tax'
 		  AND COALESCE(i.tax_transaction_id, '') <> ''

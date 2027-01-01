@@ -1,25 +1,19 @@
-// Package leader holds singleton-role leadership as a row, not as a
-// Postgres session (ADR-114). A singleton role is a background loop, such as
-// billing, that one process at a time may run. Each role has one row in
-// leader_leases. Four single, self-contained statements run entirely on the
-// database clock: acquire, renew, release, and the operator's pause and
-// unpause. A token, a number that rises with every acquire, tells renew and
-// release that the lease is still this tick's. A heartbeat renews the lease
-// during long ticks and cancels the work when the lease is lost.
+// Package leader lets one copy of the server at a time run a background job,
+// such as billing (ADR-114). Each such role has a row in leader_leases. A copy
+// takes the role's lease for one run and renews it while the run goes on (the
+// heartbeat). If it loses the lease, the work is cancelled. An operator can
+// pause a role. Each lease has a token that rises every time, so a copy can
+// tell whether the lease is still its own.
 //
-// The lease decides when a tick runs, not who may write. A process frozen
-// past its lease can go on beside its successor until its next heartbeat, so
-// each job's own writes must be safe from two processes at once: a row claim
-// for an email or a webhook, the period's compare-and-set for a bill.
+// The lease decides when a job runs, not who may write. A process that was
+// frozen can go on for a moment beside the next one. So each job's own writes
+// must be safe when two run at once.
 //
-// A session-scoped advisory lock lives as long as its TCP session, which can
-// outlive its host (#797), so a superseded leader keeps issuing statements,
-// and it strands behind transaction-mode poolers. A row on the database clock
-// has neither problem.
+// A Postgres session lock would not do. It lives as long as its connection,
+// which can outlast the machine, and it does not work behind a pooler.
 //
-// Nothing here compares an app timestamp to a database timestamp. Durations
-// are measured against durations on the monotonic clock, and every database
-// predicate compares now() with values written by now().
+// Times are compared only on the database's clock, and durations only on the
+// process's own. The two are never mixed.
 package leader
 
 import (
@@ -32,8 +26,8 @@ import (
 	"time"
 )
 
-// Role names one singleton loop. The list is pinned to leader_leases' role
-// CHECK by TestLease_RolesMatchCheckConstraint.
+// Role is a background job that one copy at a time may run. The database
+// allows only these (TestLease_RolesMatchCheckConstraint).
 type Role string
 
 const (
@@ -44,59 +38,57 @@ const (
 	RoleCreditWarning   Role = "credit_warning"
 )
 
-// Roles is every role a binary may lead.
+// Roles are all the roles.
 var Roles = []Role{RoleBilling, RoleWebhookOutbox, RoleEmailOutbox, RoleWebhookDelivery, RoleCreditWarning}
 
-// The lease timings are compiled in, like the tick interval. A mis-set TTL
-// would mean two leaders at once with no error, so it is not a setting.
-// TestLease_ConstantsLeaveNoElectionGap pins AbandonAfter +
-// StatementTimeout < LeaseTTL, so a holder that abandons itself stops
-// issuing statements before any successor can be elected.
+// The times of a lease are fixed here and not settings, because a wrong one
+// would let two copies run a job at once without an error. AbandonAfter +
+// StatementTimeout must be less than LeaseTTL, so that a copy that gives up
+// has stopped before another can start
+// (TestLease_ConstantsLeaveNoElectionGap).
 const (
-	// LeaseTTL is how long a lease lives without a renew, on the DB clock.
+	// LeaseTTL is how long a lease lasts without being renewed.
 	LeaseTTL = 10 * time.Second
-	// HeartbeatEvery is the renew cadence while a tick runs.
+	// HeartbeatEvery is how often a running job renews its lease.
 	HeartbeatEvery = 3 * time.Second
-	// StatementTimeout bounds every leadership statement.
+	// StatementTimeout is the time limit of each statement on a lease.
 	StatementTimeout = 2 * time.Second
-	// AbandonAfter is how long a holder goes without an acknowledged renew
-	// before it cancels its own work: two missed beats. It is measured on
-	// the monotonic clock from when the last acknowledged renew was sent.
+	// AbandonAfter is how long a job goes on without a successful renewal
+	// before it stops itself. It counts from when the last successful one was
+	// sent.
 	AbandonAfter = 6 * time.Second
-	// MaxPoll caps the time between a follower's polls for a role, so a dead
-	// leader's role runs elsewhere within LeaseTTL + MaxPoll.
+	// MaxPoll is the longest time between two attempts to take a role. If a
+	// copy dies, another takes over within LeaseTTL + MaxPoll.
 	MaxPoll = 5 * time.Second
-	// interruptedCooldown is how long a tick whose lease was lost (taken over,
-	// or its heartbeat timed out) waits before it is due again, or its
-	// interval if that is shorter (sqlRelease). The wait keeps a slow database
-	// from turning an hourly tick into a partial tick every few seconds. A
-	// SIGTERM leaves the cadence alone, even if the work then panicked. A
-	// panicked tick waits one full interval (sqlRelease).
+	// interruptedCooldown is how long a role waits after a run that lost its
+	// lease, or the role's interval if that is shorter. Otherwise a slow
+	// database would make an hourly job start every few seconds. A shutdown
+	// causes no wait. A panic causes a wait of one interval (sqlRelease).
 	interruptedCooldown = 60 * time.Second
 )
 
 var (
-	// ErrLeaseLost is the cancellation cause of a tick whose lease was
-	// taken over, paused, released, or could not be renewed in time.
+	// ErrLeaseLost is the cause when a run is cancelled because its lease was
+	// taken over, paused or released, or could not be renewed in time.
 	ErrLeaseLost = errors.New("leader: lease lost")
 )
 
-// Gate is what scheduler.Run takes. Each Lead call is one attempt to run one
-// tick of a role.
+// Gate decides whether this copy may run a job now. *Manager implements it.
 type Gate interface {
-	// Lead returns (false, nil) when the role is not due, is held elsewhere,
-	// or is paused, and the caller polls again. When it leads, work runs on a
-	// ctx that is cancelled with cause ErrLeaseLost if the heartbeat cannot
-	// keep the lease. Lead releases the lease after work returns, on a
-	// background ctx, so a cancelled parent cannot skip it.
-	// If work panics, Lead releases the tick as not completed and lets the
-	// panic continue to the caller, which owns the recover.
+	// Lead runs work if this copy gets the role's lease. It returns false, nil
+	// when the role is not due, is paused or runs elsewhere, and the caller
+	// asks again later. work's ctx is cancelled with ErrLeaseLost if the lease
+	// is lost.
+	//
+	// Lead releases the lease after work, even after a shutdown. If work
+	// panics, the run counts as not completed, and the panic goes on to the
+	// caller, who must recover it.
 	Lead(ctx context.Context, role Role, interval time.Duration, work func(ctx context.Context)) (led bool, err error)
 }
 
-// holderID is minted once per process: hostname:pid:8hex. Containers all run
-// as pid 1, and StatefulSet pods reuse hostnames, so the random suffix is
-// what makes it unique. It is for observability only.
+// holderID returns a name for this process: hostname:pid:8hex. The random part
+// makes it unique, because containers can share a host name and a process ID.
+// It is only shown, never compared.
 func holderID() string {
 	host, _ := os.Hostname()
 	if host == "" {

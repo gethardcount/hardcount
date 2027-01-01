@@ -1,32 +1,24 @@
-// Package breachedpw holds the breached-password list that
-// user.ValidatePassword checks when a password is set or reset (ADR-095,
-// "Offline breached-password"). The list is compiled into the binary, so
-// it cannot be missing at runtime and needs no network.
+// Package breachedpw holds a list of leaked passwords, which
+// user.ValidatePassword refuses (ADR-095). The list is part of the program, so
+// it needs no network.
 //
-// Source: ignis-1M.txt, the one million most common passwords in about a
-// billion leaked credentials, most common first, from
-// https://github.com/ignis-sec/Pwdb-Public at commit
-// 9b53917431ed5cd57cd6cbec8c3a19cf9a5cd8dd (wordlists/ignis-1M.txt,
-// SHA-256 e9a88f67aafe65496682dc374559ee714e978bee50314767494c3e37a18c9fc8).
-// MIT licence, copyright 2020 Ata Hakçıl; the full text is in LICENSE
-// next to this file. SecLists ships the same file as
-// Passwords/Common-Credentials/Pwdb_top-1000000.txt.
+// It comes from ignis-1M.txt, the one million most common passwords in about a
+// billion leaked ones, at https://github.com/ignis-sec/Pwdb-Public, commit
+// 9b53917431ed5cd57cd6cbec8c3a19cf9a5cd8dd (wordlists/ignis-1M.txt, SHA-256
+// e9a88f67aafe65496682dc374559ee714e978bee50314767494c3e37a18c9fc8). The
+// licence is MIT, copyright 2020 Ata Hakçıl; its text is in LICENSE.
 //
-// passwords.txt keeps only the entries a user could still choose: valid
-// UTF-8 and at least MinLength bytes, because ValidatePassword refuses
-// anything shorter before it looks here. It also keeps the ten entries
-// of the hand-picked list this replaced, so nothing refused before is
-// accepted now. Entries are lower-cased, unique and sorted, so a lookup
-// is a binary search. That leaves 29,983 entries in 427,514 bytes, which
-// is what the list adds to the binary.
+// passwords.txt keeps only what a user could still choose: valid UTF-8 of at
+// least MinLength bytes. A few entries chosen by hand are added (see gen). It
+// is in lower case, sorted and without duplicates, as the binary search needs.
+// It has 29,983 entries in 427,514 bytes.
 //
-// To refresh it, download a new source file and rebuild in a release.
-// The list is never fetched at runtime:
+// To update the list, download a new file and rebuild:
 //
 //	curl -sSfLo /tmp/ignis-1M.txt https://raw.githubusercontent.com/ignis-sec/Pwdb-Public/<commit>/wordlists/ignis-1M.txt
 //	go run ./internal/user/breachedpw/gen -src /tmp/ignis-1M.txt
 //
-// then update the commit, SHA-256 and counts above.
+// Then change the commit, the SHA-256 and the counts above.
 package breachedpw
 
 import (
@@ -36,27 +28,25 @@ import (
 	"sync"
 )
 
-// MinLength is the shortest entry kept. It must equal
-// user.MinPasswordLength; a test in package user checks that. If the
-// minimum changes, change this and rebuild the list.
+// MinLength is the shortest entry in the list. It must equal
+// user.MinPasswordLength, which a test in package user checks. After a change,
+// rebuild the list.
 const MinLength = 12
 
 //go:embed passwords.txt
 var list string
 
-// entries splits the embedded list once, on first use. The strings point
-// into the embedded data, so only the slice itself is allocated.
+// entries returns the list. It is split once, when it is first needed.
 var entries = sync.OnceValue(func() []string {
 	return strings.Split(strings.TrimSuffix(list, "\n"), "\n")
 })
 
-// Normalize is the form passwords are stored and compared in. The
-// generator and Contains both use it, so they always agree.
+// Normalize returns a password in the form that the list holds.
 func Normalize(password string) string {
 	return strings.ToLower(password)
 }
 
-// Contains reports whether password, in any letter case, is on the list.
+// Contains reports whether the password is on the list, in any case.
 func Contains(password string) bool {
 	_, found := slices.BinarySearch(entries(), Normalize(password))
 	return found

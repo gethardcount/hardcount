@@ -14,40 +14,36 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/postgres"
 )
 
-// OverviewResponse aggregates the headline billing metrics for a tenant over
-// a requested period, plus matching values for the prior period so the UI can
-// render period-over-period deltas without a second round-trip.
+// OverviewResponse holds the numbers of the dashboard's overview for one
+// period, and some of them also for the period before.
 type OverviewResponse struct {
 	Period string `json:"period"`
 
 	// Currency is the tenant's default currency. Revenue and PaidInvoices
-	// are scoped to it: invoices in other currencies are left out rather
-	// than added into a total that mixes currencies. Each ..._by_currency
-	// list names every currency instead.
+	// cover only invoices in it, because amounts in two currencies cannot be
+	// added. The lists by currency cover all.
 	Currency string `json:"currency"`
 
 	// Money (cents)
 	Revenue     int64 `json:"revenue"`
 	RevenuePrev int64 `json:"revenue_prev"`
 
-	// OutstandingByCurrency is the amount still due on the same open invoices
-	// OpenInvoices counts, one row per currency. Default currency first, then
-	// largest.
+	// OutstandingByCurrency is what customers still owe on the invoices that
+	// OpenInvoices counts. The default currency is first, then the largest
+	// amount.
 	OutstandingByCurrency []CurrencyAmount `json:"outstanding_by_currency"`
 
-	// CreditBalanceByCurrency is the credit customers hold, one row per
-	// currency (ADR-129): each ledger row stores its own currency, and
-	// balances in two currencies are never added together. Default currency
-	// first, then largest.
+	// CreditBalanceByCurrency is the credit that customers hold (ADR-129), in
+	// the same order.
 	CreditBalanceByCurrency []CurrencyAmount `json:"credit_balance_by_currency"`
 
-	// CreditSoldByCurrency is the credit granted by the top-ups paid in the
-	// period, per currency. A discounted top-up grants more than was paid,
-	// so this is not part of Revenue. Ordered like CreditBalanceByCurrency.
+	// CreditSoldByCurrency is the credit from top-ups that were paid in the
+	// period. A top-up with a discount gives more credit than was paid, so
+	// this is not part of Revenue. It has the same order.
 	CreditSoldByCurrency []CurrencyAmount `json:"credit_sold_by_currency"`
 
-	// UsageBilledByCurrency is the usage lines on the invoices issued in the
-	// period, per currency. Ordered like CreditBalanceByCurrency.
+	// UsageBilledByCurrency is the usage on invoices issued in the period, in
+	// the same order.
 	UsageBilledByCurrency []CurrencyAmount `json:"usage_billed_by_currency"`
 
 	// Counts
@@ -78,9 +74,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 
 	resp := OverviewResponse{Period: period.Key}
 
-	// Resolve the tenant's default currency once. Revenue is scoped to it, so
-	// amounts in two currencies are never added, and each by-currency list
-	// puts it first. USD when the setting is unset (a fresh tenant).
+	// Revenue is in the default currency, and each list starts with it.
 	defaultCurrency, err := defaultCurrencyFor(ctx, tx)
 	if err != nil {
 		slog.Log(ctx, logging.ErrorLevel(ctx, err), "analytics overview: default currency", "error", err)
@@ -111,21 +105,16 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 			[]any{defaultCurrency, period.Start, period.End}},
 		{"open_invoices", &resp.OpenInvoices,
 			`SELECT COUNT(*) FROM invoices WHERE status = 'finalized' AND payment_status != 'succeeded'`, nil},
-		// tenant_id is explicit even though the tx is RLS-scoped: the RLS
-		// policy is an OR (bypass_rls OR tenant match), which Postgres can
-		// only apply as a post-scan Filter. usage_events is the one table
-		// here big enough for that to matter — without the predicate this
-		// COUNT seq-scans every tenant's events on every dashboard load.
+		// Name the tenant although row-level security limits the rows to them
+		// already. Without it, Postgres cannot use the index and reads the
+		// events of all tenants.
 		{"usage_events", &resp.UsageEvents,
 			`SELECT COUNT(*) FROM usage_events WHERE tenant_id = $1 AND timestamp >= $2 AND timestamp < $3`,
 			[]any{tenantID, period.Start, period.End}},
-		// Issued credit notes whose Stripe refund leg is failed, unknown or
-		// stuck pending — i.e. a customer may be owed money that hasn't been
-		// pushed back yet. The refund
-		// is operator-retried (no auto-sweep), so surfacing the count is what
-		// turns "an operator will notice" into "an operator is told".
-		// The predicate is domain.CreditNoteRefundNeedsAttentionSQL, shared with the list
-		// filter so the count and the list never disagree.
+		// Refunds at Stripe that failed, are unclear or take too long. A
+		// customer may still be owed this money, and nothing tries again by
+		// itself, so the dashboard must say so. The list's filter uses the
+		// same condition.
 		{"refunds_needing_attention", &resp.RefundsAttention,
 			`SELECT COUNT(*) FROM credit_notes WHERE ` + domain.CreditNoteRefundNeedsAttentionSQL, nil},
 	}
@@ -169,11 +158,8 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, resp)
 }
 
-// outstandingByCurrency sums amount_due over the open invoices (the
-// open_invoices predicate) per currency, so the dashboard can name every
-// currency it is owed in instead of showing the default-currency figure next to
-// a count that includes other currencies. Never nil: an empty result encodes
-// as [], not null.
+// outstandingByCurrency returns what is still due on open invoices, by
+// currency.
 func outstandingByCurrency(ctx context.Context, tx *sql.Tx, defaultCurrency string) ([]CurrencyAmount, error) {
 	return currencyAmounts(ctx, tx, `
 		SELECT currency, SUM(amount_due_cents)
@@ -184,12 +170,10 @@ func outstandingByCurrency(ctx context.Context, tx *sql.Tx, defaultCurrency stri
 	`, defaultCurrency)
 }
 
-// creditBalanceByCurrency is the credit customers hold per currency:
-// authoritative SUM(amount_cents) over the ledger, matching
-// credit.GetBalance. Summing amount_cents is order-independent and exact: a
-// late expiry entry can be inserted out of created_at order, so the latest
-// row's balance_after is not the balance. Grouped by the currency each row stores (ADR-129); a currency
-// whose balance is zero is left out. Ordered like outstandingByCurrency.
+// creditBalanceByCurrency adds up the credit ledger by currency, as
+// credit.GetBalance does (ADR-129). Do not use the last row's balance_after:
+// an expiry can be written later than its date, so the last row may not hold
+// the balance. A balance of zero is left out.
 func creditBalanceByCurrency(ctx context.Context, tx *sql.Tx, defaultCurrency string) ([]CurrencyAmount, error) {
 	return currencyAmounts(ctx, tx, `
 		SELECT currency, COALESCE(SUM(amount_cents), 0)
@@ -200,11 +184,8 @@ func creditBalanceByCurrency(ctx context.Context, tx *sql.Tx, defaultCurrency st
 	`, defaultCurrency)
 }
 
-// defaultCurrencyFor returns the tenant's configured default currency, or
-// "USD" when unset. Analytics money totals are scoped to this currency —
-// invoices in other currencies are excluded rather than summed into a corrupt
-// mixed-currency total. Returns a non-nil error only on a real DB failure (a
-// missing settings row falls back to USD).
+// defaultCurrencyFor returns the tenant's default currency, or USD when none
+// is set.
 func defaultCurrencyFor(ctx context.Context, tx *sql.Tx) (string, error) {
 	cur := "USD"
 	if err := tx.QueryRowContext(ctx,
@@ -215,14 +196,11 @@ func defaultCurrencyFor(ctx context.Context, tx *sql.Tx) (string, error) {
 	return cur, nil
 }
 
-// sumPaidRevenue is what customers paid for the invoices paid in [start, end):
-// the payment, by card or offline, which the paid flip sets from the amount
-// due. Credit applied is not added: its money was counted when it was paid (a
-// prepaid commit) or never came in (promotional credit, credit from a note), so
-// adding it counted the same money twice. A credit note on an unpaid invoice
-// lowers the amount due, so a waived part is not counted (ADR-061 amendment
-// 2026-10-19). A note on an invoice already paid changes nothing: Revenue is
-// before refunds.
+// sumPaidRevenue returns what customers paid, by card or offline, for the
+// invoices paid from start until end. Credit used on an invoice is not added:
+// a top-up was counted when it was paid, and promotional credit was never paid
+// for. Refunds are not taken off. A credit note on an unpaid invoice lowers
+// what is paid, so it does count (ADR-061).
 func sumPaidRevenue(ctx context.Context, tx *sql.Tx, start, end any, currency string) (int64, error) {
 	var v int64
 	err := tx.QueryRowContext(ctx, `
@@ -233,22 +211,17 @@ func sumPaidRevenue(ctx context.Context, tx *sql.Tx, start, end any, currency st
 	return v, err
 }
 
-// paidInPeriodSQL is "paid in the period" over invoices aliased i, with the
-// period's bounds as $1 and $2: status paid and paid_at in [$1, $2). Revenue
-// and credit sold share it.
+// paidInPeriodSQL is true for an invoice i paid from $1 until $2, without $2
+// itself.
 const paidInPeriodSQL = `i.status = 'paid' AND i.paid_at >= $1 AND i.paid_at < $2`
 
-// issuedInPeriodSQL is "issued in the period" over invoices aliased i, with
-// the period's bounds as $1 and $2: issued_at in [$1, $2), the same
-// closed-open window paidInPeriodSQL uses, on an invoice still standing. The
-// status list leaves out a draft, which is not issued yet whatever its
-// issued_at holds, and a void, which cancels the invoice.
+// issuedInPeriodSQL is true for an invoice i issued from $1 until $2, without
+// $2 itself. A draft is not issued yet, and a void invoice no longer counts.
 const issuedInPeriodSQL = `i.status IN ('finalized', 'paid', 'uncollectible') AND i.issued_at >= $1 AND i.issued_at < $2`
 
-// creditSoldByCurrency is the credit granted by the top-ups paid in [start,
-// end): the commit line's commit_granted_cents, per currency, which is more
-// than the payment when the top-up was sold at a discount. An unpaid top-up
-// is a draft and has granted nothing. Ordered like outstandingByCurrency.
+// creditSoldByCurrency returns the credit from top-ups paid from start until
+// end, by currency. That can be more than was paid. An unpaid top-up is a
+// draft and has given no credit.
 func creditSoldByCurrency(ctx context.Context, tx *sql.Tx, start, end any, defaultCurrency string) ([]CurrencyAmount, error) {
 	return currencyAmounts(ctx, tx, `
 		SELECT i.currency, SUM(li.commit_granted_cents)
@@ -260,9 +233,8 @@ func creditSoldByCurrency(ctx context.Context, tx *sql.Tx, start, end any, defau
 	`, start, end, defaultCurrency)
 }
 
-// usageBilledByCurrency is the usage lines (line_type usage) on the invoices
-// issued in [start, end), per currency. Ordered like
-// outstandingByCurrency; a currency whose usage sums to zero is left out.
+// usageBilledByCurrency returns the usage on invoices issued from start until
+// end, by currency. A sum of zero is left out.
 func usageBilledByCurrency(ctx context.Context, tx *sql.Tx, start, end any, defaultCurrency string) ([]CurrencyAmount, error) {
 	return currencyAmounts(ctx, tx, `
 		SELECT i.currency, SUM(li.amount_cents)
@@ -275,8 +247,8 @@ func usageBilledByCurrency(ctx context.Context, tx *sql.Tx, start, end any, defa
 	`, start, end, defaultCurrency)
 }
 
-// currencyAmounts runs a query whose rows are (currency, amount). Never nil:
-// an empty result encodes as [], not null.
+// currencyAmounts returns the rows (currency, amount) of a query. The result
+// is never nil, so that the JSON has [] and not null.
 func currencyAmounts(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]CurrencyAmount, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {

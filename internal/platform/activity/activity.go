@@ -1,19 +1,13 @@
-// Package activity holds the shape of an activity line and the words that
-// more than one activity surface shares (ADR-128).
+// Package activity makes the lines of the dashboard's activity cards: the
+// invoice's Activity card and the customer's Sent emails card (ADR-128).
 //
-// An activity line is one row on an activity card. The cards are the invoice's
-// Activity card and the customer's Sent emails card. The
-// backend builds every word of a line. The dashboard formats money and times,
-// turns a link into a route, maps the
-// tone to a colour and lays the row out.
+// Every word of a line is written here or in the package the line is about.
+// The dashboard only formats money and times, makes the links and chooses the
+// colours.
 //
-// Each domain keeps its own describe functions and returns a Line. This
-// package holds what they share: the Line type, the tones, the actor mapping,
-// the email names and outcome words, the credit-note reason labels and refund
-// parts, and the decline-code words.
-//
-// A describe function takes no clock input. Stamp attaches the time
-// afterwards.
+// Each package describes its own events and returns a Line. What they share is
+// here. A function that describes an event does not ask for the time; Stamp
+// adds it.
 package activity
 
 import (
@@ -21,8 +15,8 @@ import (
 	"time"
 )
 
-// Tone is the meaning that a line's dot repeats. The words carry the
-// meaning, and the dot only repeats it.
+// Tone is the meaning of a line, which the dashboard shows as the colour of
+// its dot. The words must say it too.
 type Tone string
 
 const (
@@ -151,8 +145,8 @@ func Amount(cents int64, currency string) *Money {
 	return &Money{Cents: cents, Currency: currency}
 }
 
-// Stamp attaches a line's instant, and makes a nil detail an empty list so
-// it serializes as one.
+// Stamp adds the time to a line. It makes a nil detail an empty list, so that
+// the JSON has [] and not null.
 func Stamp(l Line, occurred time.Time) Line {
 	l.OccurredAt = occurred.UTC()
 	if l.Detail == nil {
@@ -212,9 +206,9 @@ func ActorText(a *Actor) string {
 	return ""
 }
 
-// MetaText renders the meta line as plain text: the detail segments, then
-// the actor, joined by " · ". The invoice timeline's legacy `detail` field carries this text until the dashboard
-// renders lines itself.
+// MetaText returns the meta line as plain text: its segments and then the
+// actor, with " · " between them. The timeline sends it as `detail`, for a
+// client that does not read the line itself.
 func MetaText(l Line) string {
 	var segs []string
 	for _, s := range l.Detail {

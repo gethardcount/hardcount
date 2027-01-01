@@ -50,8 +50,7 @@ func NewService(db *postgres.DB, auditLogger AuditTxLogger) *Service {
 }
 
 // auditKeyChange writes the audit row of a change to key on tx, labelled with
-// the key's id and name. metadata must never hold the key, its hash or its
-// salt.
+// the key's id and name. metadata must never hold the key or its hash.
 func (s *Service) auditKeyChange(ctx context.Context, tx *sql.Tx, action string, key domain.APIKey, metadata map[string]any) error {
 	return s.auditLogger.LogInTxFields(ctx, tx, action, "api_key", key.ID, key.Name, metadata)
 }
@@ -87,8 +86,8 @@ type CreateKeyInput struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// CreateKey mints a key for tenantID, in the mode that ctx carries, and
-// returns it with its raw value. checkCreateInput says what it refuses.
+// CreateKey creates a key for tenantID in ctx's mode, and returns it with its
+// raw value. checkCreateInput says what it refuses.
 func (s *Service) CreateKey(ctx context.Context, tenantID string, input CreateKeyInput) (CreateKeyResult, error) {
 	var result CreateKeyResult
 	err := s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
@@ -135,11 +134,10 @@ func (s *Service) CreateKeyTx(ctx context.Context, tx *sql.Tx, tenantID string, 
 // maxKeyNameLen is the most characters a new key's name may have.
 const maxKeyNameLen = 100
 
-// checkCreateInput checks a create request and returns the key to mint: a
-// name of 1 to maxKeyNameLen characters once trimmed, a key type (secret
-// when empty), and an expires_at after now. now is the machine's clock, not
-// the request's time: money work reads the request's time, and a key's
-// expiry records when something happens in the world.
+// checkCreateInput checks a request and returns the key to create: a name of 1
+// to maxKeyNameLen characters, a key type (secret when empty), and an
+// expires_at in the future. now is the real time, not the request's, because a
+// key expires in the real world.
 func checkCreateInput(input CreateKeyInput, now time.Time) (CreateKeyInput, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -153,8 +151,8 @@ func checkCreateInput(input CreateKeyInput, now time.Time) (CreateKeyInput, erro
 	if keyType == "" {
 		keyType = KeyTypeSecret
 	}
-	// key_type only has to name a type: every caller that can mint a key
-	// holds at least what an ingest key holds, so no type raises access.
+	// Any known type is fine. Whoever can create a key has at least the rights
+	// of every type.
 	if !slices.Contains(keyTypes, keyType) {
 		names := make([]string, len(keyTypes))
 		for i, kt := range keyTypes {
@@ -169,7 +167,7 @@ func checkCreateInput(input CreateKeyInput, now time.Time) (CreateKeyInput, erro
 	return CreateKeyInput{Name: name, KeyType: keyType, ExpiresAt: input.ExpiresAt}, nil
 }
 
-// mintAndInsert mints k for tenantID in mode livemode and inserts it on tx.
+// mintAndInsert creates key k for tenantID in the given mode, on tx.
 func (s *Service) mintAndInsert(ctx context.Context, tx *sql.Tx, tenantID string, k CreateKeyInput, livemode bool) (CreateKeyResult, error) {
 	rawKey, display, hash := mintKey(k.KeyType, livemode)
 	key, err := s.store.insert(ctx, tx, domain.APIKey{
@@ -310,11 +308,9 @@ func (s *Service) RotateKey(ctx context.Context, tenantID, id string, input Rota
 
 	var result RotateKeyResult
 	err := s.db.WithTenantTx(ctx, tenantID, func(tx *sql.Tx) error {
-		// Row-level security finds the key only in the caller's mode, so
-		// old.Livemode is the transaction's mode, and the replacement, minted
-		// on the same transaction, is in it. The row lock makes a rotation
-		// that loses to a revoke answer "cannot rotate a revoked key", not a
-		// not-found from its own write below, which would match no row.
+		// The key is found only in the caller's mode, so the new key gets the
+		// same one. Lock the row, so that a key revoked at the same moment
+		// answers "cannot rotate a revoked key" and not "not found".
 		old, err := s.store.getForUpdate(ctx, tx, id)
 		if err != nil {
 			return err

@@ -14,8 +14,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// OutboxRow is a single queued outbound-event intent. Produced inside the
-// business-op transaction, drained by the dispatcher.
+// OutboxRow is one webhook event that waits to be dispatched. It is written in
+// the transaction of the change it tells of.
 type OutboxRow struct {
 	ID            string
 	TenantID      string
@@ -30,22 +30,21 @@ type OutboxRow struct {
 	DispatchedAt  *time.Time
 }
 
-// outbox row statuses.
+// The statuses of an outbox row.
 const (
 	OutboxPending    = "pending"
 	OutboxDispatched = "dispatched"
 	OutboxFailed     = "failed"
 )
 
-// MaxOutboxAttempts is the DLQ threshold. After this many failed attempts a
-// row becomes terminal ('failed') and is no longer retried automatically.
-// The 14 waits between 15 attempts (see outboxBackoff) total about 52h.
+// MaxOutboxAttempts is how often a row is tried. After that it is marked
+// 'failed' and not tried again. The 14 waits between 15 tries are about 52
+// hours (outboxBackoff).
 const MaxOutboxAttempts = 15
 
-// Claim-lease sizing (P5, symmetric with the email outbox — see
-// internal/email/outbox.go for the full model). The webhook outbox
-// handler is DB-bound (event + delivery rows in one tx + goroutine
-// spawns; no network wait), so its per-row budget is small.
+// The time a claimed row may take. Dispatching only writes to the database, so
+// each row needs little. internal/email/outbox.go explains how the values
+// depend on each other.
 const (
 	outboxPerRowBudget         = 10 * time.Second
 	outboxMinRowStartBudget    = 3 * time.Second
@@ -56,11 +55,8 @@ func outboxClaimLease(batchSize int) time.Duration {
 	return time.Duration(batchSize)*outboxPerRowBudget + outboxClaimLeaseMarginSecs*time.Second
 }
 
-// outboxBackoff returns the delay before the next attempt given the current
-// attempt count (1 = after the first failure). Ramp: 1s, 5s, 30s, 2m, 5m,
-// 15m, 30m, 1h, 2h, 4h, 8h, 12h, 12h, 12h, 12h. 15 tries use the first 14
-// waits, about 52h; the row is given up on after the 15th, so the last entry
-// is never waited.
+// outboxBackoff returns the wait after a failed try, where 1 is the first. 15
+// tries use the first 14 waits, so the last entry is never used.
 func outboxBackoff(attempt int) time.Duration {
 	ramp := []time.Duration{
 		1 * time.Second,
@@ -86,7 +82,7 @@ func outboxBackoff(attempt int) time.Duration {
 	return ramp[idx]
 }
 
-// OutboxStore persists webhook-event emission intents.
+// OutboxStore keeps the webhook events that wait to be dispatched.
 type OutboxStore struct {
 	db *postgres.DB
 }
@@ -95,15 +91,12 @@ func NewOutboxStore(db *postgres.DB) *OutboxStore {
 	return &OutboxStore{db: db}
 }
 
-// Enqueue inserts a pending outbox row inside the caller's tx. Use this from
-// a business-op store method so the event is persisted atomically with the
-// state change — if the tx rolls back, no event is emitted; if it commits,
-// the dispatcher will eventually deliver.
+// Enqueue queues a webhook event in the caller's transaction, so the event is
+// sent if the change commits, and only then.
 //
-// It is the only way to queue a webhook event. A variant that opened a
-// transaction of its own would commit the event after its change, and a
-// crash in between would lose it (ADR-040);
-// internal/arch/webhook_emit_catalog_test.go fails if one is added.
+// It is the only way to queue one. A version with a transaction of its own
+// could lose the event in a crash after the change (ADR-040).
+// internal/arch/webhook_emit_catalog_test.go fails if someone adds one.
 func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error) {
 	if tenantID == "" {
 		return "", fmt.Errorf("outbox: tenant_id required")
@@ -127,32 +120,25 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventTy
 	return id, nil
 }
 
-// OutboxHandler is called once per claimed row by ProcessBatch. Returning nil
-// means the row is dispatched successfully; returning an error schedules a
-// retry (or DLQ once MaxOutboxAttempts is reached).
+// OutboxHandler dispatches one claimed row. After an error the row is tried
+// again, until MaxOutboxAttempts.
 type OutboxHandler func(ctx context.Context, row OutboxRow) error
 
-// ProcessBatch claims up to `limit` due pending rows across all tenants,
-// hands each to `handler`, and marks it from the handler's result. Same
-// claim-lease shape as the email outbox (P5):
+// ProcessBatch claims up to limit rows that are due, across all tenants, and
+// calls handler for each. It works in three steps (ADR-072):
 //
-//  1. CLAIM: one short tx bumps attempts and pushes next_attempt_at out by
-//     the claim lease. FOR UPDATE SKIP LOCKED keeps concurrent claimers
-//     disjoint, and the locks end at its commit; the lease, not a lock,
-//     keeps another dispatcher off a claimed row. Two claimers exist only
-//     while the leader lease changes hands; without the lock both could
-//     claim one row and count one try as two toward MaxOutboxAttempts.
-//  2. HANDLE: each row under its own per-row budget, panic-recovered. No
-//     new row starts once the batch ctx is nearly spent; the rest wait out
-//     their lease.
-//  3. MARK: each row in its own short tx on a ctx detached from the batch
-//     deadline. A retry or give-up mark applies only to a row that is
-//     still pending under this claim (see attemptRow). A success is already
-//     marked by the handler, in the tx that writes the event and its
-//     deliveries.
+//  1. Claim. One short transaction adds one to attempts and moves
+//     next_attempt_at past the end of the lease. After it commits, the lease
+//     keeps others off the rows. SKIP LOCKED keeps two claims that run at
+//     once apart, which happens while the leader changes. Otherwise one try
+//     could be counted as two.
+//  2. Handle. Each row has its own time limit. No new row starts when the
+//     batch has little time left, and the rest wait until their lease ends.
+//  3. Mark. Each failed row is marked in a short transaction that runs even
+//     when the batch's time is over (attemptRow). The handler itself marks a
+//     row that succeeded.
 //
-// Returns the number of rows attempted, whatever their outcome. The batch
-// ctx's deadline bounds how long the loop keeps starting rows.
+// It returns how many rows it tried.
 func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler OutboxHandler) (int, error) {
 	if limit <= 0 {
 		limit = 10
@@ -161,12 +147,8 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		return 0, fmt.Errorf("outbox: handler required")
 	}
 
-	// CLAIM (one short tx, P5 — same shape as the email outbox): bump
-	// attempts and lease via next_attempt_at, locks released at commit.
-	// The old whole-batch tx held row locks across every handler call
-	// and lost ALL marks if a late row pushed past the tick deadline.
-	// The attempts bump at claim is the single increment site — a
-	// claim-then-crash row still advances toward DLQ.
+	// Claim the rows. attempts is counted here and nowhere else, so a row
+	// counts a try even when the process stops during it.
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
 		return 0, fmt.Errorf("outbox: begin claim tx: %w", err)
@@ -227,8 +209,10 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		if ctx.Err() != nil {
 			break
 		}
-		// Floor, not the full budget: marks are detached so outcomes
-		// are never lost; see the email outbox's gate rationale.
+		// Do not start a row when little time is left. The limit is below
+		// outboxPerRowBudget, so that a caller with a short ctx still gets
+		// something done. ProcessBatch in internal/email/outbox.go does the
+		// same.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < outboxMinRowStartBudget {
 			slog.WarnContext(ctx, "webhook outbox: batch budget exhausted — leaving remaining rows leased",
 				"remaining", len(batch)-attempted)
@@ -240,28 +224,22 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	return attempted, nil
 }
 
-// attemptRow runs the handler under the per-row budget (panic-recovered)
-// then CAS-marks on a ctx detached from the batch deadline. With
-// handler-owns-mark (dispatchFromOutbox marks the row inside the event
-// tx), the success mark here is a no-op backstop — the CAS's zero-row
-// case, expected and silent for success.
+// attemptRow calls handler for one row, turns a panic into an error, and marks
+// the row if it failed. The mark is written even when the batch's time is
+// over.
 //
-// Another claim may have taken the row by the time this one marks it: this
-// claim's lease ran out while its handler was still at work. So the retry
-// and give-up marks apply only to a pending row whose attempts still equals
-// row.Attempts. Only a claim adds to attempts, so a later claim carries a
-// higher value, and this claim's mark then matches no row and is dropped
-// with a warning. Without that check, a late retry mark would end the new
-// claim's lease early, and a late give-up would mark failed a row the new
-// claim dispatches. (See ADR-072, amendment 2026-11-10.)
+// Another claim may have taken the row in the meantime, if this one's lease
+// ran out. So a failure is recorded only on a pending row whose attempts is
+// still row.Attempts, which every claim changes. Without that check, a late
+// mark could end the new claim's lease early, or mark a row as failed that the
+// new claim dispatches (ADR-072).
 func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler OutboxHandler) {
 	rowCtx, cancel := context.WithTimeout(ctx, outboxPerRowBudget)
 	hErr := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				// The stack exists only here, so it is logged here. The
-				// error carries the panic value and counts one failed
-				// attempt on the backoff ramp.
+				// Log the stack, which exists only here. The panic counts as
+				// one failed try.
 				slog.ErrorContext(ctx, "webhook outbox: handler panicked; counting a failed attempt",
 					"outbox_id", row.ID,
 					"tenant_id", row.TenantID,
@@ -288,7 +266,8 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 	defer postgres.Rollback(mtx)
 
 	if hErr == nil {
-		// Backstop only — dispatchFromOutbox already marked it in-tx.
+		// The handler has marked the row already (dispatchFromOutbox). This
+		// changes only a row that it left pending.
 		_, _ = mtx.ExecContext(markCtx, `
 			UPDATE webhook_outbox
 			SET status = 'dispatched', dispatched_at = now(), last_error = NULL
@@ -311,9 +290,8 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			slog.ErrorContext(ctx, "webhook outbox: DLQ mark failed", "outbox_id", row.ID, "error", err)
 			return
 		}
-		// Counted and logged only when this mark moved the row. Zero rows:
-		// after this claim's lease ran out, another processor resolved the
-		// row or claimed it again.
+		// Count it only when this changed the row. Otherwise another claim has
+		// taken the row or finished it.
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			slog.WarnContext(markCtx, "webhook outbox: stale DLQ mark dropped (row no longer pending, or claimed again)", "outbox_id", row.ID, "error", err)
 			return
@@ -358,8 +336,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 	}
 }
 
-// PendingCount returns the current number of rows awaiting dispatch. Intended
-// for metrics (operator gauge) — not on the hot path.
+// PendingCount returns how many rows wait to be dispatched.
 func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -376,9 +353,7 @@ func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// FailedCount returns rows currently in the DLQ — used for alerting. If this
-// grows, an endpoint is persistently broken or a producer is emitting
-// malformed events.
+// FailedCount returns how many rows were given up.
 func (s *OutboxStore) FailedCount(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {

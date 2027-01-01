@@ -1,12 +1,8 @@
-// Package listorder is the one rule for a list's ?sort and ?dir. The sort
-// keys are a closed set, each naming the SQL column it orders by, and the
-// direction is asc or desc. An empty sort is the list's default order, and
-// an empty dir is desc. Anything else is refused with errs.Invalid naming
-// the allowed values, so it answers 422 with the param set.
-//
-// A silent default would answer a typo or a stale bookmark with an order the
-// caller did not ask for, and the caller would read it as the order it asked
-// for. The closed set also keeps raw input out of the ORDER BY.
+// Package listorder turns a list's ?sort and ?dir into an ORDER BY. Each list
+// names the sort keys it allows and their columns. An empty sort is the list's
+// default, and an empty dir is desc. Any other value is an errs.Invalid that
+// names the allowed ones, so a typo does not return a list in another order
+// than asked for. The request's text never reaches the SQL.
 package listorder
 
 import (

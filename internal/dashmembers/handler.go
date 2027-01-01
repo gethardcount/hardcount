@@ -10,8 +10,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/auth"
 )
 
-// Handler serves the member list and the removal, mounted at /v1/members
-// behind the auth chain.
+// Handler serves the list of members and removes one, at /v1/members.
 type Handler struct {
 	svc *Service
 }
@@ -27,7 +26,8 @@ func (h *Handler) Routes() chi.Router {
 	return r
 }
 
-// MemberView mirrors web-v2/src/lib/members.ts MemberView.
+// MemberView is a member as the dashboard reads it
+// (web-v2/src/lib/members.ts).
 type MemberView struct {
 	UserID   string `json:"user_id"`
 	Email    string `json:"email"`

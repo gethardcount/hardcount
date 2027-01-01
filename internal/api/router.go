@@ -214,16 +214,16 @@ func (s *Server) routes() chi.Router {
 		r.Mount("/v1/public/cost-dashboard", s.customerH.PublicCostDashboardRoutes())
 	})
 
-	// Every other /v1 route takes a session cookie or a Bearer key, passes the
-	// route table's permission check, then joins one of three groups, which
-	// differ in Idempotency and time limit. The CSRF guard comes before
-	// authentication, so a cross-site write is refused before the session
-	// cookie is read. The permission check answers a path no route
-	// serves with its 404 or 405 (noRoute), so a group's steps and handlers run
-	// only for a listed route the caller may call. chi matches a static path
-	// segment before a parameter, whatever the order of the mounts below, so
-	// /invoices/create_preview and /settings/stripe each win over their
-	// sibling.
+	// Every other /v1 route takes a session cookie or an API key and checks
+	// the caller's permission. Then it joins one of three groups, which differ
+	// in the Idempotency-Key and the time limit.
+	//
+	// The CSRF guard runs first, so that a write from another site is refused
+	// before its cookie is read. The permission check answers 404 or 405 for a
+	// path that no route serves (noRoute).
+	//
+	// The order of the mounts below does not matter: chi prefers a fixed path
+	// such as /invoices/create_preview to one with a parameter.
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(mw.CSRFGuard(allowedOrigins))
 		r.Use(session.RequireCaller(s.sessionSvc, s.authSvc))

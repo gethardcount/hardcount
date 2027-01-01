@@ -135,12 +135,9 @@ func Rollback(tx *sql.Tx) {
 	}
 }
 
-// WithTenantTx runs fn inside one tenant-scoped (TxTenant) transaction. It
-// commits when fn returns nil and rolls back otherwise. It is the seam for
-// coordinator transactions that span stores. A caller that must commit
-// writes in two domain stores atomically passes the same *sql.Tx to each
-// store's Tx variant, as the billing engine's period close does. Unit tests fake the interface this satisfies with a runner
-// that calls fn(nil), and the store mocks ignore the tx handle.
+// WithTenantTx runs fn in one TxTenant transaction, commits when fn returns
+// nil, and rolls back otherwise. Use it when several stores must write
+// together: each gets the same tx.
 func (db *DB) WithTenantTx(ctx context.Context, tenantID string, fn func(tx *sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, TxTenant, tenantID)
 	if err != nil {

@@ -17,8 +17,8 @@ func NewService(store Store) *Service {
 	return &Service{store: store}
 }
 
-// IssueInput is what IssueTx needs to mint a session for a user whose
-// password the caller has verified.
+// IssueInput is what IssueTx needs to create a session. The caller must have
+// checked the user's password.
 type IssueInput struct {
 	UserID   string
 	TenantID string
@@ -48,11 +48,9 @@ func (s *Service) IssueTx(ctx context.Context, tx *sql.Tx, in IssueInput) (rawID
 	return rawID, sess, nil
 }
 
-// Resolve returns the live session for a raw cookie value. A value of the
-// wrong shape (wellFormed), an unknown one, or a revoked or expired session
-// returns ErrNotFound, which Authenticate treats as
-// no cookie, so these cases cannot be told apart and session ids cannot be
-// enumerated.
+// Resolve returns the session of a cookie. For a wrong, unknown or ended one
+// it always returns ErrNotFound, which Authenticate treats as no cookie. So
+// nobody can find out which IDs exist.
 func (s *Service) Resolve(ctx context.Context, rawID string) (Session, error) {
 	if !wellFormed(rawID) {
 		return Session{}, ErrNotFound

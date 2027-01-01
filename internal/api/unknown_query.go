@@ -10,21 +10,19 @@ import (
 	"github.com/gethardcount/hardcount/internal/api/respond"
 )
 
-// refuseUnknownQuery refuses a request whose query string holds a parameter
-// its route does not take (routeDecl.query), as respond.DecodeStrict refuses
-// an unknown body field: a misspelled filter would otherwise answer as if no
-// filter was sent. The answer is 422 validation_error with param naming the
-// first such parameter in sorted order, so the same request always gets the
-// same answer. A parameter sent with an empty value is still one the route
-// takes or not. A query string that does not parse is refused whole: Go's
-// lenient reading drops the pairs it cannot read, and a dropped filter is the
-// same silent answer. A request no route serves passes, for the router's 404
-// or 405.
+// refuseUnknownQuery answers 422 to a request with a query parameter that its
+// route does not take (routeDecl.query). Otherwise a misspelled filter would
+// be ignored, and the list would look filtered. The error names the first such
+// parameter in sorted order, so that the same request always gets the same
+// answer.
 //
-// It runs in every group. Where the group has a caller check and a rate
-// limit, it runs after them, so a caller who is not signed in to a /v1 route
-// gets 401 and never learns from a 422 that the route exists. It runs before
-// Idempotency, so a refused request holds no key.
+// A query string that cannot be parsed is refused too, because Go would drop
+// the parts it cannot read. A request that no route serves passes, so that the
+// router answers 404 or 405.
+//
+// It runs after the caller check, so that someone who is not signed in does
+// not learn which routes exist. It runs before Idempotency, so that a refused
+// request does not use up its key.
 func refuseUnknownQuery(next http.Handler) http.Handler {
 	return queryChecked{next: next}
 }

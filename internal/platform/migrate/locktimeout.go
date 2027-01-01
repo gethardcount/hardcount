@@ -7,11 +7,9 @@ import (
 	"time"
 )
 
-// LockTimeoutEnv names the setting that bounds how long a migration waits
-// for a table lock (issue #987). A migration that changes a table needs a
-// lock on it, and while it waits for that lock every other query on the
-// table queues behind it. Without a limit, one long transaction in the
-// app turns an upgrade into an outage of that table.
+// LockTimeoutEnv is the setting for how long a migration waits for a table
+// lock. While it waits, every other query on the table waits behind it.
+// Without a limit, one long transaction would make the table unusable.
 const LockTimeoutEnv = "MIGRATION_LOCK_TIMEOUT"
 
 // DefaultLockTimeout is how long a migration waits for a lock when

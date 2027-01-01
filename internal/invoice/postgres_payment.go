@@ -500,11 +500,11 @@ func (s *PostgresStore) markPaidTx(ctx context.Context, tx *sql.Tx, tenantID, id
 			amount_paid_cents = amount_due_cents,
 			amount_due_cents = 0,
 			auto_charge_pending = FALSE,
-			-- Paid: an earlier charge's failure no longer describes it.
+			-- The invoice is paid, so an earlier failure no longer matters.
 			last_payment_error = NULL,
-			-- A paid invoice admits no charge, so no hold has a use on it:
-			-- the write that pays it frees the hold (a charger between its
-			-- claim and its stamp is refused by the stamp's compare-and-set).
+			-- End the charge hold, because a paid invoice is never charged. A
+			-- charge that has taken the hold but not started is refused when
+			-- it tries to start.
 			auto_charge_claimed_until = NULL,
 			updated_at = $3
 		WHERE id = $4

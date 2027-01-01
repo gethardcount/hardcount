@@ -29,21 +29,15 @@ type Config struct {
 	// Server is what the API server reads (ServerFromEnv), checked here.
 	Server Server
 
-	// ShutdownDrainDelay is how long a replica keeps its listener open after
-	// SIGTERM sets /health/ready to 503 'draining'. A load balancer that
-	// follows health checks then stops routing to the replica before the
-	// requests in flight are drained. Env SHUTDOWN_DRAIN_DELAY (a Go
-	// duration). The default is 5s outside local and 0 in local. The delay
-	// comes before the published 60s shutdown budget in two stages
-	// (cmd/hardcount/main.go), so the worst case is this delay plus 60s.
+	// ShutdownDrainDelay is how long the server still takes requests after
+	// SIGTERM, while /health/ready answers 503, so that a load balancer can
+	// stop sending it any. It is SHUTDOWN_DRAIN_DELAY: 5s by default, and 0 in
+	// local. The 60s for the shutdown itself come after it.
 	ShutdownDrainDelay time.Duration
 
-	// InvoiceGracePeriod is how long after a billing period ends the billing
-	// runs wait before they build its invoice. Usage that arrives late but is
-	// stamped inside the period is then billed (ADR-120). It delays every
-	// subscription's period-end invoice. Env INVOICE_GRACE_PERIOD (a Go
-	// duration): the default is 1h and the range is 0 to 72h. 0 closes a
-	// period as soon as it is due.
+	// InvoiceGracePeriod is how long billing waits after a period ends before
+	// it builds the invoice, so that usage that arrives late is still on it
+	// (ADR-120). It is INVOICE_GRACE_PERIOD: 1h by default, and 0 to 72h.
 	InvoiceGracePeriod time.Duration
 
 	// BootstrapToken is HARDCOUNT_BOOTSTRAP_TOKEN, the token the HTTP
@@ -54,11 +48,11 @@ type Config struct {
 // DBConfig is the database connection and pool settings.
 type DBConfig struct {
 	URL string
-	// AppURL is APP_DATABASE_URL: the least-privilege hardcount_app role
-	// that the request path runs under, with RLS enforced. When set, it is
-	// used exactly as given (ADR-073). When it is empty, local dev derives
-	// hardcount_app:hardcount_app from URL, and in staging or production the
-	// server refuses to start (see openAppPool in cmd/hardcount).
+	// AppURL is APP_DATABASE_URL, the connection that requests use. Its role
+	// hardcount_app has few rights and is bound by row-level security
+	// (ADR-073). When it is not set, local development uses URL with that
+	// role, and staging and production do not start (openAppPool in
+	// cmd/hardcount).
 	AppURL string
 	// MaxOpenConns is DB_MAX_OPEN_CONNS. loadDBConfig refuses one below 1,
 	// because database/sql reads 0 as no limit.
@@ -136,9 +130,9 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// validateFatal returns an error for a misconfiguration that stops start-up,
-// because going on would risk silent data loss, a compliance violation or
-// secret exposure. warnings has the ones that only warn.
+// validateFatal returns an error for a setting that must stop the start,
+// because data could be lost or a secret exposed. warnings has the ones that
+// only warn.
 func (c Config) validateFatal() error {
 	encKey := c.Server.EncryptionKey
 
@@ -178,10 +172,9 @@ func (c Config) validateFatal() error {
 		return err
 	}
 
-	// The bootstrap token mints the owner login and the first live key. A
-	// guessable one lets anyone take over the deployment before it is
-	// bootstrapped. This check fails closed, as the encryption-key check
-	// does (ADR-073).
+	// The bootstrap token creates the owner and the first live key. Whoever
+	// guesses it can take over a new install, so a short one stops the start
+	// (ADR-073).
 	if c.Env != "local" && c.BootstrapToken != "" && len(c.BootstrapToken) < 16 {
 		return fmt.Errorf("HARDCOUNT_BOOTSTRAP_TOKEN is %d chars — require at least 16 outside local dev (it authorizes owner-credential + live-key creation; generate with: openssl rand -hex 32)", len(c.BootstrapToken))
 	}
@@ -215,11 +208,10 @@ func (c Config) warnings() []string {
 		warnings = append(warnings, fmt.Sprintf("APP_ENV=%q is not a recognized environment (expected: local, staging, production)", c.Env))
 	}
 
-	// Staging and production always mark the sign-in cookie Secure
-	// (session.DefaultCookieConfig), so they are meant to be served over
-	// HTTPS (ADR-095 Phase 0(b)). An address setting that starts with
-	// http:// says one is not. Hardcount cannot see the browser's scheme at
-	// start-up, and these settings are what it can see.
+	// In staging and production the sign-in cookie works only over HTTPS
+	// (session.DefaultCookieConfig, ADR-095). The server cannot see how the
+	// browser reaches it, but an address that starts with http:// is a sign of
+	// a mistake.
 	if c.Env == "production" || c.Env == "staging" {
 		addresses := c.Server.publicAddresses()
 		for _, name := range publicAddressSettings {
@@ -308,12 +300,11 @@ func CheckDatabaseURL(setting, dbURL string) error {
 	return nil
 }
 
-// misplacedAt reports whether the host or the database name of dbURL, as the
-// driver reads them, holds an @. The driver reads as psql does: the user name
-// and password end at the first @ before any /, the host and port at the next
-// / or ?, and the database name at the next ?. An unencoded @ left there
-// usually comes from the password, so that host or database is not the one
-// meant. A keyword/value string (host=... password=...) has no URL syntax.
+// misplacedAt reports whether the host or the database name in dbURL has an @
+// in it. That usually comes from an @ or a / in the password that is not
+// encoded, and the server would connect to the wrong host. It splits the URL
+// as the driver does. A string such as host=... password=... is not a URL and
+// passes.
 func misplacedAt(dbURL string) bool {
 	rest, ok := strings.CutPrefix(dbURL, "postgres://")
 	if !ok {
@@ -337,10 +328,9 @@ func envOr(key, fallback string) string {
 	return v
 }
 
-// intEnv reads an integer setting: unset → fallback. A value that does not
-// parse is a configuration error, not a silent default. Otherwise an
-// operator who wrote DB_MAX_OPEN_CONNS=2O would run on a number they never
-// set.
+// intEnv reads a whole number, or returns fallback when it is not set. Any
+// other value is an error, so that nobody runs on a number they did not set,
+// for example after writing 2O for 20.
 func intEnv(key string, fallback int) (int, error) {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
@@ -353,14 +343,12 @@ func intEnv(key string, fallback int) (int, error) {
 	return n, nil
 }
 
-// ParseTrustProxy parses a TRUST_PROXY value: "none", or a comma-separated
-// list of CIDRs and bare IPs (a bare IP is taken as /32, or /128 for IPv6).
-// Blank entries are skipped. It is the one parser behind the boot check and
-// the router's trusted-proxy list, so a value cannot pass the first and mean
-// nothing to the second.
+// ParseTrustProxy reads TRUST_PROXY: "none", or a list of networks and
+// addresses, separated by commas. The check at start-up and the router both
+// use it, so they cannot disagree.
 //
-// The error names every entry that did not parse, or reports a value that
-// names no address at all. The networks that did parse are returned with it.
+// The error names every entry that it cannot read. The ones that it can read
+// are returned too.
 func ParseTrustProxy(spec string) ([]*net.IPNet, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" || strings.EqualFold(spec, "none") {
@@ -399,24 +387,22 @@ func ParseTrustProxy(spec string) ([]*net.IPNet, error) {
 	return nets, nil
 }
 
-// ParseCORSOrigins parses a CORS_ALLOWED_ORIGINS value: browser origins,
-// comma-separated, such as https://billing.example.com, or a bare "*" on its
-// own. Entries are trimmed and blank ones skipped. It is the one parser behind
-// the boot check and the router, which hands the list to both CORS and the
-// CSRF guard, so a value cannot pass the first and mean something else to
-// the others.
+// ParseCORSOrigins reads CORS_ALLOWED_ORIGINS: origins such as
+// https://billing.example.com, separated by commas, or "*". The check at
+// start-up, CORS and the CSRF guard all use it, so they cannot disagree.
 //
-// Four values are errors:
-//   - A set value with no origin in it, such as spaces or a lone comma: it
-//     would allow no origin, where unset allows the local dashboard's.
-//   - An entry with a * inside it, such as https://*.example.com. Both
-//     consumers match origins exactly, so it would allow nothing.
-//   - An entry that is not an origin (isOrigin), such as app.example.com or
-//     https://app.example.com/. No browser sends it, so it would allow nothing.
-//   - "*" beside other origins. "*" allows every origin without the sign-in
-//     cookie, which would stop a listed dashboard from signing in.
+// These values are errors:
 //
-// The error names the entries; the usable entries are returned with it.
+//   - A value without any origin, such as a comma. It would allow nobody, but
+//     an unset value allows the local dashboard.
+//   - An entry with a * in it, such as https://*.example.com. Origins must
+//     match exactly, so it would allow nothing.
+//   - An entry that is not an origin (isOrigin), such as
+//     https://app.example.com/. No browser sends that.
+//   - "*" together with others. It allows every origin but without the sign-in
+//     cookie, so nobody could sign in to a dashboard in the list.
+//
+// The error names the entries. The good ones are returned too.
 func ParseCORSOrigins(spec string) ([]string, error) {
 	var origins, patterns, notOrigins []string
 	wildcard := false
@@ -461,12 +447,10 @@ func isOrigin(s string) bool {
 		u.Path == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
-// ParseSMTPTLS reads SMTP_TLS, the email transport: starttls (STARTTLS on
-// port 587, the default when unset), implicit (TLS from the first byte, port
-// 465) or none (plain text, refused at send in production), in any case.
-// Anything else is an error. It is the one parser behind the boot check and
-// the email sender, so a value cannot pass the first and mean something else
-// to the second.
+// ParseSMTPTLS reads SMTP_TLS: starttls (port 587, the default), implicit (TLS
+// from the start, port 465) or none (not encrypted, and refused in production
+// when an email is sent). Anything else is an error. The check at start-up and
+// the email sender both use it, so they cannot disagree.
 func ParseSMTPTLS(raw string) (string, error) {
 	mode := strings.ToLower(strings.TrimSpace(raw))
 	switch mode {
@@ -495,9 +479,9 @@ func ParseLogLevel(raw string) (slog.Level, error) {
 	return slog.LevelInfo, fmt.Errorf("LOG_LEVEL=%q is not a log level: use debug, info (the default), warn (or warning) or error", strings.TrimSpace(raw))
 }
 
-// boolEnv reads a true/false setting: unset → fallback. Any value other than
-// true, false, yes, no, 1 or 0 is a configuration error, not the fallback:
-// RUN_MIGRATIONS_ON_BOOT=ture would otherwise start without the upgrades.
+// boolEnv reads true, false, yes, no, 1 or 0, or returns fallback when the
+// setting is empty. Any other value is an error. Otherwise
+// RUN_MIGRATIONS_ON_BOOT=ture would start without the migrations.
 func boolEnv(key string, fallback bool) (bool, error) {
 	raw := strings.TrimSpace(os.Getenv(key))
 	switch strings.ToLower(raw) {
@@ -512,17 +496,15 @@ func boolEnv(key string, fallback bool) (bool, error) {
 	}
 }
 
-// DefaultInvoiceGracePeriod and MaxInvoiceGracePeriod bound
-// INVOICE_GRACE_PERIOD. 1h is Stripe's default finalization grace; 72h is
-// Stripe's maximum (ADR-120).
+// The default and the longest INVOICE_GRACE_PERIOD (ADR-120).
 const (
 	DefaultInvoiceGracePeriod = time.Hour
 	MaxInvoiceGracePeriod     = 72 * time.Hour
 )
 
-// loadInvoiceGracePeriod parses INVOICE_GRACE_PERIOD: unset → 1h; a Go
-// duration from 0 to 72h. Anything else fails the boot: a typo must not
-// silently bill on a timing the operator did not choose.
+// loadInvoiceGracePeriod reads INVOICE_GRACE_PERIOD. A value that is not a
+// duration from 0 to 72h is an error, because a typo must not change when
+// customers are billed.
 func loadInvoiceGracePeriod() (time.Duration, error) {
 	raw := strings.TrimSpace(os.Getenv("INVOICE_GRACE_PERIOD"))
 	if raw == "" {
@@ -535,10 +517,9 @@ func loadInvoiceGracePeriod() (time.Duration, error) {
 	return d, nil
 }
 
-// loadShutdownDrainDelay parses SHUTDOWN_DRAIN_DELAY: unset → 5s outside
-// local (a health-check-driven balancer needs a few probe intervals to
-// notice the 503), 0 in local (nothing to drain from). A value that does
-// not parse is a configuration error, not a silent default.
+// loadShutdownDrainDelay reads SHUTDOWN_DRAIN_DELAY. A load balancer needs a
+// few checks to notice the 503, so the default is 5s. In local there is none,
+// so it is 0. A value that is not a duration is an error.
 func loadShutdownDrainDelay(env string) (time.Duration, error) {
 	raw := strings.TrimSpace(os.Getenv("SHUTDOWN_DRAIN_DELAY"))
 	if raw == "" {

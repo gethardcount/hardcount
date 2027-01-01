@@ -39,16 +39,10 @@ import (
 )
 
 func main() {
-	// Pin the process to UTC (ADR-075). pgx decodes timestamptz with
-	// time.Unix, which uses time.Local. On a host whose zone is not UTC, the
-	// database read path then returns timestamps in that zone, and
-	// time.Time.MarshalJSON writes its offset (for example "+05:30") to the
-	// API instead of "Z". The app already creates instants in UTC
-	// (clock.Now().UTC()). This assignment makes the read path agree, so
-	// every serialized timestamp is UTC whatever the host's zone. It must be
-	// the first statement, before any connection or goroutine, so nothing
-	// reads time.Local while it changes. Billing date math uses explicit
-	// zones, never time.Local, so it is not affected (ADR-058, ADR-074).
+	// Set the process to UTC (ADR-075). pgx returns times in the machine's
+	// zone, and the API would then show "+05:30" and not "Z". Do this first,
+	// before anything can read time.Local. The dates of billing do not use
+	// time.Local (ADR-058, ADR-074).
 	time.Local = time.UTC
 
 	cmd := "serve"
@@ -123,10 +117,8 @@ func serve() {
 	defer func() { _ = pool.Close() }()
 
 	if cfg.Migrate {
-		// Logged as info, not a warning. The one-VM guide upgrades this way,
-		// and with several copies the migration lock makes it safe
-		// (docs/upgrades.md). A warning that operators are told to ignore
-		// teaches them to ignore warnings (#1245).
+		// This is info and not a warning, because it is a normal way to
+		// upgrade, also with several copies (docs/upgrades.md).
 		slog.Info("running migrations on start (RUN_MIGRATIONS_ON_BOOT=true)")
 		if err := migrate.Up(cfg.DB.URL); err != nil {
 			slog.Error("run migrations", "error", err)
@@ -162,10 +154,8 @@ func serve() {
 	db := postgres.NewDB(appPool)
 	registerMetrics(prometheus.DefaultRegisterer, appPool, db, cfg.InvoiceGracePeriod)
 
-	// Leader gate (ADR-114). Each singleton loop (billing, the two outbox
-	// dispatchers, webhook delivery retry and the credit warning) runs one
-	// tick at a time under a lease in leader_leases. Every statement stands
-	// alone, so the gate is safe behind a transaction-mode pooler.
+	// Each background job runs on one copy of the server at a time, by a lease
+	// in leader_leases (ADR-114).
 	gate := leader.New(appPool, func(role leader.Role, reason string) {
 		leader.RecordLeaseLost(string(role), reason)
 	})
@@ -193,25 +183,22 @@ func serve() {
 	scheduler.SetGate(gate)
 	emails := email.NewDispatcher(server.EmailOutboxStore, server.EmailSender, email.DispatcherConfig{}, gate)
 	emails.SetSettledChecker(server.EmailSettledChecker)
-	// The scheduler skips a job whose part is missing, without a word, so stop
-	// the start instead. The encryptor is unset without a key, in development.
+	// Stop the start if a part is not set, because the scheduler would skip
+	// its job without an error. The encryptor may be missing in development.
 	wired.Must(scheduler, (*crypto.Encryptor)(nil))
 	wired.Must(emails, (*crypto.Encryptor)(nil))
 
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%s", cfg.Port),
 		Handler: server,
-		// ReadHeaderTimeout bounds header parsing (a slowloris guard).
-		// ReadTimeout gives the body a generous window, so a batch ingest of up
-		// to 1,000 events over a slow link is not cut off. WriteTimeout must be
-		// longer than the 30s request Timeout middleware, so the server writes
-		// its JSON 504 before the socket closes. Equal values race and reset
-		// the connection. A credit note (a top-up's refund of unused credit,
-		// POST /v1/invoices/{id}/unused-credit/refund, or a refund made in
-		// Stripe that POST /v1/credit-notes records) runs past the request
-		// timeout on its own 5-minute budget, up to about 90s with a slow
-		// Stripe; its answer can miss this limit, and a caller that sent an
-		// Idempotency-Key gets it back by sending the key again.
+		// ReadHeaderTimeout stops a client that sends its headers very slowly.
+		// ReadTimeout leaves time for 1,000 events over a slow connection.
+		//
+		// WriteTimeout must be longer than the 30s limit of a request, so that
+		// the 504 still goes out. A refund has its own limit of 5 minutes, and
+		// can take about 90s when Stripe is slow. Its answer can then be lost.
+		// A client that sent an Idempotency-Key gets it by sending the request
+		// again.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      35 * time.Second,
@@ -219,13 +206,11 @@ func serve() {
 		MaxHeaderBytes:    1 << 13, // 8 KB
 	}
 
-	// Shutdown has a published time budget in two stages: at most 60s after
-	// the SHUTDOWN_DRAIN_DELAY readiness drain, and usually under two seconds.
-	// Each stage's limit abandons only work that is built to be resumed. Set
-	// the orchestrator's grace period above the drain delay plus 60s: 90s
-	// with the 5s default (docs/ops/high-availability.md, "What happens when a
-	// copy stops"; compose sets stop_grace_period). Docker's 10s default sends
-	// SIGKILL mid-drain.
+	// A shutdown takes at most SHUTDOWN_DRAIN_DELAY plus 60s, in two stages,
+	// and usually less than two seconds. What is cut off after that can be
+	// taken up again later. Give the container more time than that before it
+	// is killed: 90s with the default delay of 5s
+	// (docs/ops/high-availability.md). Docker's default of 10s is too short.
 	const (
 		shutdownHTTPDrain   = 30 * time.Second // stage 1: in-flight requests
 		shutdownWorkerDrain = 30 * time.Second // stage 2: scheduler and dispatcher ticks
@@ -254,12 +239,10 @@ func serve() {
 		server.CreditWarner.Start(ctx, gate)
 	}()
 
-	// The outbox dispatchers always run (ADR-040). The webhook dispatcher
-	// turns webhook_outbox rows into events and their deliveries, and the
-	// email dispatcher drains email_outbox into *email.Sender. Each tick takes
-	// a leader lease (ADR-114), so with several copies only one drains at a
-	// time. An operator pauses a role, with no restart, by running
-	// `SELECT leader_pause('webhook_outbox', 'oncall', 'why')`
+	// The webhook dispatcher turns webhook_outbox rows into events and
+	// deliveries. The email dispatcher sends the rows of email_outbox. Both
+	// always run (ADR-040), on one copy at a time (ADR-114). To pause one, an
+	// operator runs `SELECT leader_pause('webhook_outbox', 'oncall', 'why')`
 	// (docs/ops/runbook/background-job-stuck.md).
 	workers.Add(1)
 	go func() {
@@ -286,41 +269,35 @@ func serve() {
 	slog.Info("shutting down — announcing drain, then draining workers and in-flight requests",
 		"drain_delay", cfg.ShutdownDrainDelay)
 
-	// Readiness first. From now on /health/ready answers 503 'draining' while
-	// /health (liveness) stays 200, so a load balancer that follows health
-	// checks stops sending traffic here before the listener closes. Otherwise
-	// every rolling deploy ends with connection resets on this copy. Keep
-	// listening for the configured delay, so the balancer's probes see the
-	// 503. Removal driven by an orchestrator, such as Kubernetes endpoints,
-	// happens at once. The delay is only for the health-check path. The delay
-	// is 0 in local.
+	// First answer 503 on /health/ready, while /health stays 200, and keep
+	// taking requests for the configured delay. A load balancer then has time
+	// to send its requests elsewhere. Otherwise every deploy would break some
+	// connections. The delay is 0 in local.
 	api.SetDraining()
 	if cfg.ShutdownDrainDelay > 0 {
 		time.Sleep(cfg.ShutdownDrainDelay)
 	}
 
-	// Stage 1 (at most 30s): stop accepting HTTP requests and finish the ones
-	// in flight. A refund waiting on a slow Stripe can outlive it and be
-	// stopped mid-call: its note is then issued with no refund outcome
-	// recorded, which Retry refund settles (it finds the refund at Stripe by
-	// its key).
+	// Stage 1, at most 30s: take no new requests and finish the ones that run.
+	// A refund that waits for a slow Stripe may be cut off. Its credit note is
+	// then issued without an outcome, and Retry refund finds the refund at
+	// Stripe by its key.
 	shutdownCtx, cancel := context.WithTimeout(root, shutdownHTTPDrain)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("http shutdown error", "error", err)
 	}
 
-	// Stage 2 (at most 30s): the scheduler and the dispatchers. Their ticks
-	// run on ctx, which is now cancelled, and abort atomically at their next
-	// database call. This wait is for the work that runs
-	// detached (run.Detach, run.Record): a Stripe charge, a finalize's tax write
-	// and its CommitTax, and an outbox row's detached mark. Waiting lets a tick that
-	// is part-way through record its result, instead of leaving a claimed
-	// row for its lease to expire. Each Stripe attempt has a 30s client
-	// timeout, but stripe-go retries a timeout up to twice, so this stage's
-	// own limit caps the wait. The tax_commit sweep re-commits a CommitTax
-	// that this limit cuts off. The limit exists so a hung worker cannot block
-	// the exit.
+	// Stage 2, at most 30s: wait for the background jobs. Their ctx is
+	// cancelled, so they stop at the next database call. Some steps go on
+	// after that (run.Detach, run.Record), such as a charge at Stripe, and get
+	// time to save their result. Otherwise a row would stay taken until its
+	// lease ends.
+	//
+	// A call to Stripe can take longer than this, because it is tried up to
+	// three times with 30s each. A tax commit that is cut off is done again by
+	// the next billing run. The limit is there so that a job that hangs cannot
+	// stop the exit.
 	done := make(chan struct{})
 	go func() {
 		workers.Wait()
@@ -354,8 +331,8 @@ func runMigrate() {
 	fmt.Println(migrateSummaryLine(sum))
 }
 
-// migrateSummaryLine says what `hardcount migrate` did, including when no
-// migration ran (#1245).
+// migrateSummaryLine says what `hardcount migrate` did, also when there was
+// nothing to do.
 func migrateSummaryLine(sum migrate.UpSummary) string {
 	switch sum.Applied {
 	case 0:
@@ -473,14 +450,13 @@ func deriveAppURL(adminURL string) string {
 	return u.String()
 }
 
-// resolveAppURL picks the database URL for the runtime pool, where RLS is
-// enforced, by ADR-073's fail-closed rules. It returns one of three results:
-//   - url: the URL to open.
-//   - fallbackWarn, when not empty: use the admin pool and log this text.
-//     Only local development gets this result.
-//   - err: an error that must stop the boot.
+// resolveAppURL chooses the database URL for requests, where row-level
+// security must apply (ADR-073). It returns one of:
 //
-// It has no side effects, so the rules can be unit-tested.
+//   - url: open this one.
+//   - fallbackWarn: use the admin pool and log this text. Only in local
+//     development.
+//   - err: do not start.
 func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err error) {
 	local := env == "local"
 
@@ -493,10 +469,9 @@ func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err 
 		username := u.User.Username()
 		password, _ := u.User.Password()
 		if !local {
-			// Outside local development, refuse the documented default
-			// password and the no-password (trust-auth) shape. Either one
-			// gives anyone who can reach the database read and write
-			// access across every tenant.
+			// Refuse the default password and an empty one. With either,
+			// anyone who can reach the database could read and change the data
+			// of all tenants.
 			switch password {
 			case "":
 				return "", "", fmt.Errorf("APP_DATABASE_URL has no password (trust-auth shape) — forbidden in %s; set a real password for the app role (ALTER ROLE %s PASSWORD ...)", env, username)
@@ -521,9 +496,9 @@ func resolveAppURL(env, adminURL, appURL string) (url, fallbackWarn string, err 
 // roleCheckLimit bounds start-up's reads of the app role.
 const roleCheckLimit = 30 * time.Second
 
-// checkRLSCapability reports whether the pool's role can bypass RLS.
-// Superuser and BYPASSRLS defeat row-level security wholesale; table
-// ownership does not (every RLS table is FORCE ROW LEVEL SECURITY).
+// checkRLSCapability reports whether the pool's role ignores row-level
+// security: a superuser, or a role with BYPASSRLS. The owner of the tables
+// does not (FORCE ROW LEVEL SECURITY).
 func checkRLSCapability(ctx context.Context, pool *sql.DB) (role string, canBypass bool, err error) {
 	err = pool.QueryRowContext(ctx,
 		`SELECT current_user, (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname = current_user`,
@@ -551,16 +526,15 @@ func warnIfNoIdleTxTimeout(ctx context.Context, logger *slog.Logger, pool *sql.D
 	}
 }
 
-// openAppPool returns the connection for request-time queries, where RLS must
-// be enforced (ADR-073). APP_DATABASE_URL is used as given when set.
-// Staging and production refuse to start without it, with an empty or
-// default password, or with a role that can bypass RLS. The RLS capability
-// check (checkRLSCapability) catches the easy mistake of copying
-// DATABASE_URL into APP_DATABASE_URL, which no check on the URL text can
-// see. Local development still derives hardcount_app:hardcount_app. When
-// that URL cannot be used, openAppPool falls back to the admin pool with a
-// warning. The returned cleanup does nothing after a fallback. On the app
-// pool it also warns when the role has no idle-transaction timeout.
+// openAppPool opens the pool for requests, where row-level security must apply
+// (ADR-073). In staging and production the server does not start without
+// APP_DATABASE_URL, with an empty or the default password, or with a role that
+// ignores row-level security. That last check finds a DATABASE_URL that was
+// copied into APP_DATABASE_URL.
+//
+// In local development the URL can be left out. hardcount_app is then tried,
+// and the admin pool is used with a warning if that fails. The returned
+// function closes the pool.
 func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sql.DB, func()) {
 	ctx, cancel := context.WithTimeout(ctx, roleCheckLimit)
 	defer cancel()
@@ -605,11 +579,9 @@ func openAppPool(ctx context.Context, cfg config.Config, adminPool *sql.DB) (*sq
 		slog.WarnContext(ctx, "app database role can bypass RLS — acceptable in local dev only", "role", role)
 	}
 
-	// The role must also be able to read and write the tables the app uses.
-	// Without the default privileges that the schema setup grants, requests
-	// would fail later with 500s (#1317). When a grant is missing, the server
-	// refuses to start in every environment, and the log names the missing
-	// grants.
+	// The role must be able to read and write the app's tables. If a right is
+	// missing, the server does not start, in any environment, and the log
+	// names it. Otherwise requests would fail later.
 	if _, missing, err := missingAppGrants(ctx, appPool); err != nil {
 		slog.ErrorContext(ctx, "refusing to start: could not read the app role's table privileges", "role", role, "error", err)
 		os.Exit(1)

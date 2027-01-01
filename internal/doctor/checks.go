@@ -1,22 +1,18 @@
-// This file is the doctor's invariant catalog: data kept next to the code.
+// This file holds the doctor's checks.
 //
-// Every check here was derived from the domain's writers, then passed a
-// search for legal counterexamples: grandfathered cohorts, deliberate states
-// and best-effort stamps that lag. The PR that added each
-// check records its full reasoning and the writers it cites. A check that a
-// database constraint already makes impossible was dropped on purpose, so
-// the same rule is not guarded twice.
+// Before you add one, look for a row that is allowed to break it: rows from
+// older versions, states that are meant, and values that are written a little
+// later. A rule that the database enforces itself needs no check here, except
+// where a comment says why.
 //
-// A check that compares a time with now() - interval leaves that long for
-// the work it waits on: a worker's next claim, a scheduled retry, a stamp
-// written after commit. Keep each interval.
+// A check that compares a time with now() - interval waits that long for a
+// worker, a retry or a late write. Keep the interval.
 
 package doctor
 
 import "github.com/gethardcount/hardcount/internal/domain"
 
-// Checks is the catalog that ships. Its order groups the checks by domain,
-// for readable output.
+// Checks are the checks that run, grouped by domain.
 var Checks = []Check{
 	{
 		Name:   "invoice_total_identity",
@@ -84,10 +80,10 @@ WHERE (amount_cents > 0 AND consumed_cents > amount_cents)
 		Name:   "balance_matches_block_capacity",
 		Domain: "credit-ledger",
 		Why:    "a customer's balance in a currency is what their credit blocks in that currency have left (ADR-129: a credit pays only in its own currency, so blocks in one cannot cover another). A balance above it is credit no invoice can draw; a balance below it is a block that still offers credit the ledger says is gone",
-		// Neither direction has a legal exception. A draw, a deduction, an
-		// expiry and a revocation each lower the balance and use up a block by
-		// the same amount in one transaction, and a void's return restores
-		// both. An expired grant the sweep has not reached counts on both sides.
+		// The two must always be equal. Whatever lowers the balance takes the
+		// same amount from a grant in one transaction, and a voided invoice
+		// gives both back. A grant that has expired but is not swept yet
+		// counts on both sides.
 		SQL: `SELECT tenant_id, customer_id, currency, balance_cents, block_remaining_cents
 FROM (
   SELECT tenant_id, customer_id, currency,
@@ -101,10 +97,10 @@ WHERE balance_cents <> block_remaining_cents`,
 		Name:   "invoice_credits_match_ledger",
 		Domain: "credit-ledger",
 		Why:    "the credit an invoice says paid it is what the ledger says it drew. A difference means the customer's balance and the invoice disagree about the same money",
-		// A void leaves credits_applied_cents as it was, so its return is not
-		// counted. Before v0.13.0 a credit note on an unpaid invoice took
-		// credit back off the invoice, and one on a paid invoice did not. Only
-		// the second kind has a credit_amount_cents.
+		// A void does not change credits_applied_cents, so the credit it gave
+		// back is not counted. In versions before v0.13.0, a credit note on an
+		// unpaid invoice took its credit back off the invoice. One on a paid
+		// invoice did not, and only that one has a credit_amount_cents.
 		SQL: `SELECT i.id, i.tenant_id, i.invoice_number, i.status, i.credits_applied_cents, l.drawn_cents
 FROM invoices i
 CROSS JOIN LATERAL (
@@ -193,48 +189,35 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		Name:   "cycle_invoice_unique_per_subscription_period",
 		Domain: "invoices",
 		Why:    "each closed billing period bills exactly once per subscription; a second live cycle invoice for the same period is a double charge (a manual invoice for the period is not a cycle invoice, #1331)",
-		// This check duplicates what idx_invoices_billing_period_dedup
-		// already enforces, on purpose: the two fail independently. An index
-		// can be missing after a restore, or dropped by a migration. A failed
-		// CREATE INDEX CONCURRENTLY can leave it invalid, enforcing nothing
-		// while it still appears in pg_indexes. A change to its predicate can
-		// quietly narrow it, as 00215 did when it left manual invoices out.
-		// In each case the write path keeps succeeding and nothing raises an
-		// error, so the only way to find out is to look for the duplicate
-		// rows themselves. Measured: with the index removed, four concurrent
-		// billing leaders produced 129 invoices across 40 periods and
-		// reported no failures.
+		// The index idx_invoices_billing_period_dedup enforces this already,
+		// but it can fail without an error. It can be missing after a restore,
+		// dropped by a migration, or left invalid by a CREATE INDEX
+		// CONCURRENTLY that failed. A change to its condition can also leave
+		// some invoices out. Then only the duplicate rows show it.
 		SQL: `SELECT i.id, i.tenant_id, i.subscription_id, i.billing_period_start, i.billing_period_end, i.status, i.total_amount_cents FROM invoices i WHERE i.subscription_id IS NOT NULL AND i.status <> 'voided' AND i.billing_reason IS DISTINCT FROM 'subscription_update' AND i.billing_reason IS DISTINCT FROM 'manual' AND EXISTS (SELECT 1 FROM invoices d WHERE d.tenant_id = i.tenant_id AND d.subscription_id = i.subscription_id AND d.billing_period_start = i.billing_period_start AND d.billing_period_end = i.billing_period_end AND d.status <> 'voided' AND d.billing_reason IS DISTINCT FROM 'subscription_update' AND d.billing_reason IS DISTINCT FROM 'manual' AND d.id <> i.id);`,
 	},
 	{
 		Name:   "usage_billed_once_per_customer_meter_window",
 		Domain: "invoices",
 		Why:    "the same usage instant of one (customer, meter, price bucket) must sit on at most one live subscription invoice; a second is a double charge the header-exact check cannot see (an earlier release's spend-threshold invoice and its period's close, a rewound period re-billed, or a subscription recreated the same day re-billing its predecessor's usage)",
-		// The read-side twin of ADR-115's period compare-and-swap and of a
-		// usage window starting where its plan started (ADR-012, amended
-		// 2026-12-14). It looks
-		// for the money shape both exist to prevent: two live invoices whose
-		// usage windows for the same meter overlap.
-		//   - Per customer, not per subscription. Usage is aggregated per
-		//     customer and meter with no subscription key, so two
-		//     subscriptions of one customer billing one window bill the same
-		//     events.
-		//   - Half-open compare. A predecessor's [P0,t1) beside its
-		//     successor's [t1,P1), or an earlier release's spend-threshold
-		//     window [P0,t1) beside its period close's [t1,P1), is clean.
-		//   - Paired per price within one subscription, not per meter. Each
-		//     of a meter's prices is its own bucket. An earlier release's
-		//     spend-threshold invoice could leave a max or last bucket to the
-		//     period's close, which billed it over the whole period beside
-		//     that invoice's line for another bucket (ADR-066 §4). That
-		//     exemption holds only inside one subscription.
-		//     Across two, any overlap on the meter is the same events billed
-		//     twice, whatever the bucket, since each plan has its own prices.
-		//   - Lines on one invoice are excluded (i.id < j.id).
-		//   - Live means not voided. A written-off invoice still billed its
-		//     window (ADR-066, amendment of 2026-10-23), as the period slot
-		//     index already counts it. So a second invoice billing that
-		//     window is the double charge, paid later or not.
+		// Two invoices must not bill the same usage of a customer (ADR-012,
+		// ADR-115). This finds two that both have a line for a meter with
+		// overlapping times:
+		//
+		//   - It compares by customer, not by subscription, because usage
+		//     belongs to the customer. Two subscriptions for the same time
+		//     would bill the same events.
+		//   - The end of a line's time is not part of it, so one line may
+		//     start where another ends.
+		//   - Within one subscription it compares by price, not by meter,
+		//     because each price counts its own events. In older versions an
+		//     invoice for a spend threshold left out a price that takes the
+		//     highest or last value. The invoice at the end of the period
+		//     then billed that price for the whole period (ADR-066).
+		//     Across two subscriptions, any overlap on the meter is wrong.
+		//   - Two lines of one invoice are not compared.
+		//   - A void invoice does not count, but one that was written off does
+		//     (ADR-066).
 		SQL: `SELECT a.invoice_id, a.tenant_id, i.subscription_id, a.meter_id, a.price_id, a.billing_period_start, a.billing_period_end, b.invoice_id AS other_invoice_id, j.subscription_id AS other_subscription_id
 		        FROM invoice_line_items a
 		        JOIN invoices i ON i.id = a.invoice_id
@@ -275,14 +258,11 @@ WHERE cn.status = 'issued' AND cn.credit_amount_cents > 0 AND cn.credit_amount_c
 		Name:   "webhook_delivery_pending_past_give_up",
 		Domain: "transport",
 		Why:    "the retry worker marks failed a webhook delivery still pending 50 hours 36 minutes after it was created (the whole retry schedule plus a day), at the delivery's next claim. That claim can be a retry the schedule set, up to 24 hours later. One still pending 25 hours past that age was not claimed, or its mark never lands: the webhook_delivery job is stopped, paused or far behind, or the mark fails every time. The receiver may not have the event: fix the cause, then resend the delivery",
-		// The first interval is the worker's own bound, deliveryGiveUpAfter
-		// in internal/webhook/service.go. The second is this check's grace.
-		// The worker gives a row up at its next claim. A row that counted a
-		// failure just inside the bound is next claimed at the retry the
-		// schedule set, up to 24 hours and a few minutes later. A shorter
-		// grace flags that row while the worker is running. A test in
-		// internal/webhook fails when the first interval differs from the
-		// bound, or the second is shorter than the schedule's longest wait.
+		// The first interval is deliveryGiveUpAfter in
+		// internal/webhook/service.go. The second is extra time, because the
+		// worker gives up only at the next retry, which can be a little over
+		// 24 hours later. With less, a row would be reported while the worker
+		// still has it. A test in internal/webhook checks both.
 		SQL: `SELECT id, tenant_id, livemode, webhook_endpoint_id, webhook_event_id, attempt_count, next_retry_at, created_at, COALESCE(error_message, '') AS error_message FROM webhook_deliveries WHERE status = 'pending' AND created_at < now() - interval '50 hours 36 minutes' - interval '25 hours'`,
 	},
 	{

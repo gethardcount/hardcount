@@ -79,7 +79,7 @@ func (s store) revoke(ctx context.Context, tx *sql.Tx, id string) (domain.APIKey
 // later, and returns the row or errs.ErrNotFound.
 func (s store) scheduleExpiry(ctx context.Context, tx *sql.Tx, id string, expiresAt time.Time) (domain.APIKey, error) {
 	return notFound(scanKey(tx.QueryRowContext(ctx, `
-		-- LEAST ignores a NULL, so a key with no expiry takes the grace end.
+		-- LEAST ignores a NULL, so a key that had no expiry gets this one.
 		UPDATE api_keys SET expires_at = LEAST(expires_at, $1)
 		WHERE id = $2 AND revoked_at IS NULL
 		RETURNING `+keyCols, expiresAt, id)))

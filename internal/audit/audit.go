@@ -24,42 +24,29 @@ import (
 
 var auditWriteErrors *prometheus.CounterVec
 
-// Audit-write failure outcomes. The counter used to carry NO outcome label at all,
-// so an on-call engineer paging on hardcount_audit_write_errors_total (docs/ops/runbook/audit-log-gaps.md:
-// "rate > 0/s — SOC 2 evidence at risk") could not tell from metrics whether:
-//
-//   - evidence was PERMANENTLY LOST (a post-commit own-tx write failed: the mutation
-//     is durable, the row is not, and nothing will ever retry it), or
-//   - a mutation was REFUSED (an in-tx write failed, so shared fate rolled the
-//     business change back — no evidence is missing, because nothing happened).
-//
-// Those demand opposite responses: the first is a compliance incident and the
-// evidence cannot be reconstructed; the second is a availability blip that fixed
-// itself correctly. One number could not distinguish them.
+// Why an audit write failed, as the metric's label. Whoever is on call must
+// act differently on the two (docs/ops/runbook/audit-log-gaps.md).
 const (
-	// OutcomeRowLost: the mutation COMMITTED and its audit row did not. Irrecoverable.
+	// OutcomeRowLost means that the change was saved but its audit row was
+	// not. Nothing writes it later.
 	OutcomeRowLost = "row_lost"
-	// OutcomeMutationRefused: the audit write failed INSIDE the business tx, so the
-	// mutation rolled back with it (ADR-090 shared fate). Nothing to reconstruct.
+	// OutcomeMutationRefused means that the row could not be written in the
+	// change's transaction, so the change was not saved either. No row is
+	// missing (ADR-090).
 	OutcomeMutationRefused = "mutation_refused"
 )
 
 func init() {
 	auditWriteErrors = telemetry.RegisterCounterVec(prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "hardcount_audit_write_errors_total",
-		// NO tenant_id label. Prometheus client counters never age out, so a
-		// raw-tenant label mints a permanent time series per tenant that ever has a
-		// single failure — unbounded cardinality that grows with the customer base
-		// and survives the incident that caused it. One shared-DB blip during a
-		// busy hour could mint thousands. The TENANT belongs in the ERROR LOG (which
-		// is queryable and expires); the METRIC answers "is evidence at risk, and in
-		// which direction".
+		// Do not add a tenant_id label. Every tenant with one failure would
+		// then have a series for as long as the process runs. The error log
+		// names the tenant.
 		Help: "Failed audit log writes by outcome: row_lost (mutation committed, evidence did not — irrecoverable) or mutation_refused (in-tx write failed, business change rolled back with it).",
 	}, []string{"outcome"}))
 }
 
-// Logger appends entries to the audit log. Writes are synchronous so
-// callers know whether the entry was persisted — important for compliance.
+// Logger writes the audit log and reads it.
 type Logger struct {
 	db  *postgres.DB
 	enc *crypto.Encryptor
@@ -69,29 +56,15 @@ func NewLogger(db *postgres.DB) *Logger {
 	return &Logger{db: db}
 }
 
-// SetEncryptor lets the READ path decrypt actor_name.
-//
-// actor_name is resolved at read time by LEFT JOIN — an api_keys name, a
-// customers display_name, or a users email. customers.display_name is ENCRYPTED
-// AT REST (customer.PostgresStore.SetEncryptor), and audit_log has no encryptor,
-// so with HARDCOUNT_ENCRYPTION_KEY set — i.e. in production — every customer-actor
-// row (a hosted-invoice Pay click) rendered its Actor as
-// CIPHERTEXT: on the dashboard, and in the CSV handed to an auditor.
-//
-// Decrypting here is safe for all three sources: Encryptor.Decrypt passes a
-// value without the encryption prefix straight through, so api-key names and
-// user emails (plaintext) are untouched. Nil-safe: no key, no decryption, and
-// unencrypted deployments behave exactly as before.
-//
-// The name is NOT stored in audit_log — it is joined from the live row — so this
-// stays consistent with the append-only + GDPR rule: erase the customer and the
-// name disappears from every historical row.
+// SetEncryptor sets the key that decrypts actor_name. The name is not in
+// audit_log. It is read from the API key, the customer or the user, and a
+// customer's name is encrypted. The other two are plain text, which Decrypt
+// returns as it is.
 func (l *Logger) SetEncryptor(enc *crypto.Encryptor) { l.enc = enc }
 
-// decryptActorName is the single point both readers (Query and the CSV Stream)
-// pass through. A decrypt failure is NOT fatal: the row is still evidence, and a
-// key rotation must not blank an auditor's whole log — the ciphertext is left in
-// place, which is visibly wrong rather than silently absent.
+// decryptActorName decrypts the name of the one who acted. If that fails, it
+// leaves the encrypted text and the row is still returned: a wrong key must
+// not hide the whole log.
 func (l *Logger) decryptActorName(e *domain.AuditEntry) {
 	if l.enc == nil || e.ActorName == "" {
 		return
@@ -101,33 +74,21 @@ func (l *Logger) decryptActorName(e *domain.AuditEntry) {
 	}
 }
 
-// Log records an audit entry synchronously and returns an error if the
-// write fails. Callers may ignore the error when audit failure should
-// not block the business operation, but failures are always logged and
-// counted in metrics.
+// Log writes an audit row in a transaction of its own, after the change has
+// committed. If it fails, the error is logged and counted, and the row is
+// lost. Use LogInTx where there is a transaction.
 //
-// resourceLabel is the human-readable name the /audit-logs page
-// renders ("Updated pro-monthly" instead of the generic "Updated
-// subscription"). Each caller passes the appropriate field — typically
-// sub.DisplayName, invoice.InvoiceNumber, customer.DisplayName, plan.Code,
-// etc. Pass "" when no label is available (event happens
-// before the resource is hydratable, or the resource has no operator-
-// facing name); the page falls back to the resource_type.
+// resourceLabel is the name that the audit page shows, such as an invoice
+// number or a plan's code. Without one, the page shows the resource type.
 func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error {
-	// Detach from the caller's cancellation (keeping its values — actor,
-	// client IP, request id still resolve) so a client disconnect right
-	// after the business operation commits cannot abort the audit write.
-	// This is the residual own-tx path (ADR-090): it carries a real
-	// post-commit window, which is exactly why LogInTx is the destination for
-	// every writer that owns a transaction.
+	// Write the row even when the client has gone, because the change is saved
+	// already. The actor, the address and the request ID still come from ctx.
 	writeCtx, cancel := run.Record(ctx)
 	defer cancel()
 
 	tx, err := l.db.BeginTx(writeCtx, postgres.TxTenant, tenantID)
 	if err != nil {
-		// Own-tx path: the business mutation already committed, so this is evidence
-		// PERMANENTLY LOST — nothing retries it. The tenant goes to the error log,
-		// which is queryable and expires; the metric stays bounded.
+		// The change is saved already, so this row is lost.
 		auditWriteErrors.WithLabelValues(OutcomeRowLost).Inc()
 		slog.ErrorContext(ctx, "audit: failed to begin transaction",
 			"tenant_id", tenantID, "action", action,
@@ -140,14 +101,9 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 	id := postgres.NewID("hc_aud")
 	metaJSON, err := json.Marshal(metadata)
 	if err != nil {
-		// Same totality rule as LogInTx, and it was missing here. The old code
-		// discarded this error and then guarded `metadata == nil` — the WRONG
-		// case: on a marshal failure metadata is a perfectly valid non-nil map
-		// and it is metaJSON that is nil. Nil binds into a JSONB NOT NULL column,
-		// the INSERT fails, and ~85 call sites discard Log's error with `_ =` —
-		// so one NaN in a telemetry bag silently DELETED the audit row for a
-		// money mutation. Degrade instead: the row lands, carrying the failure it
-		// represents.
+		// Write the row also when its metadata cannot be encoded, with the
+		// error in its place. Most callers ignore Log's error, so a failed
+		// insert would lose the row unseen.
 		metaJSON, _ = json.Marshal(map[string]string{"marshal_error": err.Error()})
 	}
 	if metadata == nil {
@@ -159,8 +115,8 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 	ipAddress := request.ClientIPIfAny(ctx)
 	requestID := chimw.GetReqID(ctx)
 
-	// created_at is wall-clock: the audit row answers "when did the
-	// operator click" or "when did the engine emit", both real-time events.
+	// Use the real time, not a test clock's, because the row says when someone
+	// acted.
 	_, err = tx.ExecContext(writeCtx, `
 		INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, action,
 			resource_type, resource_id, resource_label, metadata, ip_address,
@@ -186,16 +142,15 @@ func (l *Logger) Log(ctx context.Context, tenantID, action, resourceType, resour
 		return fmt.Errorf("audit log: commit: %w", err)
 	}
 
-	// This request produced audit evidence — the AuditCoverage detector must not
-	// report it as an uncovered mutation. Marked only after the COMMIT.
+	// Tell the AuditCoverage detector that this request has its row, now that
+	// it has committed.
 	markEmitted(ctx)
 	return nil
 }
 
-// Entry is the typed input to LogInTx. Action/ResourceType take the
-// domain.AuditAction* / existing wire strings — those strings are FROZEN
-// (ADR-090): the FE filter vocabulary, badge maps, and existing rows all key
-// on them, so a rename is a coordinated FE+MANUAL_TEST change, never a drive-by.
+// Entry is what LogInTx writes. Never rename an Action or a ResourceType. The
+// dashboard filters by them, and the rows written before keep the old name
+// (ADR-090).
 type Entry struct {
 	Action        string
 	ResourceType  string
@@ -210,34 +165,27 @@ func (l *Logger) LogInTxFields(ctx context.Context, tx *sql.Tx, action, resource
 	return l.LogInTx(ctx, tx, Entry{Action: action, ResourceType: resourceType, ResourceID: resourceID, ResourceLabel: resourceLabel, Metadata: metadata})
 }
 
-// LogInTx writes an audit row on the caller's transaction, so the caller's
-// change and its audit row commit or roll back together (shared fate; see
-// ADR-090). It returns an error only when the insert fails. The caller must
-// return that error, which rolls its change back. Never discard it.
+// LogInTx writes an audit row in the caller's transaction, so the change and
+// its row are saved together or not at all (ADR-090). It fails only when the
+// insert does. The caller must then return the error, so that its change is
+// rolled back.
 //
-// The transaction must set the app.tenant_id and app.livemode settings
-// (GUCs), or the insert fails. postgres.BeginTx sets both on a TxTenant
-// transaction. A bypass transaction must set them itself. The row's tenant
-// is that app.tenant_id value, so it always matches row-level security. A
-// table trigger sets the row's livemode from app.livemode.
+// The transaction must have app.tenant_id and app.livemode set, as a TxTenant
+// has. A TxBypass must set them itself. The row's tenant and mode come from
+// there.
 //
-// No Entry may make the insert fail (LogInTx is total by construction).
-// Otherwise a bug in audit data, such as telemetry metadata, would roll back
-// a money change. Metadata that cannot be encoded as JSON is stored as
-// {"marshal_error": ...} instead. The integration test
-// TestLogInTx_TotalityAndVocabulary lists every domain.AuditAction* constant
-// and inserts each one, so an action the schema rejects fails CI.
+// Nothing in an Entry may make the insert fail, or a mistake in the metadata
+// would undo a payment. Metadata that cannot be encoded is stored as
+// {"marshal_error": ...}. TestLogInTx_TotalityAndVocabulary writes a row with
+// every domain.AuditAction* constant.
 //
-// After the insert succeeds, LogInTx also marks the request as audited for
-// the mw.AuditCoverage detector.
+// It also tells the mw.AuditCoverage detector that the request has its row.
 func (l *Logger) LogInTx(ctx context.Context, tx *sql.Tx, e Entry) error {
 	metadata := e.Metadata
 	metaJSON, err := json.Marshal(metadata)
 	if err != nil {
-		// Keep LogInTx total: store the marshal error as the row's metadata,
-		// so the row is still written. A nil metaJSON would violate the NOT
-		// NULL constraint on the JSONB metadata column, fail the insert and
-		// roll back the caller's change.
+		// Store the error instead of the metadata. Without any, the insert
+		// would fail and undo the caller's change.
 		metaJSON, _ = json.Marshal(map[string]string{"marshal_error": err.Error()})
 	}
 	if metadata == nil {
@@ -246,14 +194,10 @@ func (l *Logger) LogInTx(ctx context.Context, tx *sql.Tx, e Entry) error {
 
 	actorType, actorID := ResolveActor(ctx)
 
-	// created_at is wall-clock time. The tenant comes from the
-	// transaction's app.tenant_id setting.
-	// current_setting returns NULL on a connection that never set it. It
-	// returns an empty string on a connection where an earlier transaction
-	// set it with is_local, the usual case in a warm pool. NULLIF turns both
-	// into NULL, so the NOT NULL constraint rejects a transaction with no
-	// tenant. Without NULLIF, only the foreign key to tenants would catch the
-	// empty string.
+	// created_at is the real time. The tenant comes from app.tenant_id. Where
+	// an earlier transaction on the connection has set it, it reads as an
+	// empty string and not as NULL. NULLIF turns that into NULL, so that NOT
+	// NULL refuses a transaction without a tenant.
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, action,
 			resource_type, resource_id, resource_label, metadata, ip_address,
@@ -264,37 +208,30 @@ func (l *Logger) LogInTx(ctx context.Context, tx *sql.Tx, e Entry) error {
 		nullIfEmpty(request.ClientIPIfAny(ctx)), nullIfEmpty(chimw.GetReqID(ctx)),
 		time.Now().UTC())
 	if err != nil {
-		// Count this as OutcomeMutationRefused, not OutcomeRowLost. Returning
-		// this error refuses the caller's change, which rolls back with the
-		// row. Nothing committed, so no evidence is missing. Log is the
-		// opposite case: it writes after the change commits, so its failure
-		// loses the row. The on-call runbook must tell the two apart from the
-		// metric alone, so each gets its own outcome label.
+		// The caller's change is rolled back, so no row is missing.
 		auditWriteErrors.WithLabelValues(OutcomeMutationRefused).Inc()
 		return fmt.Errorf("audit log (in-tx): insert: %w", err)
 	}
 
-	// Mark only after the insert succeeds. If a caller ignored a failed
-	// insert's error and still answered 2xx, the AuditCoverage detector
-	// reports the request, because no row exists. Marking before the caller
-	// commits is safe: a change that rolls back answers non-2xx, and the
-	// detector reads only 2xx answers. The public checkout routes write audit
-	// rows only through LogInTx, so nothing else marks them. One case looks
-	// covered but is not: a route that writes no row of its own but runs
-	// another flow's write. See the amendments in ADR-090, section 4.
+	// Mark the request only now. If a caller ignored a failed insert, the
+	// detector then reports it. It does not matter that the caller has not
+	// committed yet: a change that is rolled back does not answer 2xx, and the
+	// detector looks only at those.
+	//
+	// One case goes unseen: a route that forgot its own row, but runs another
+	// change that writes one (ADR-090).
 	markEmitted(ctx)
 	return nil
 }
 
-// ResolveActor determines who performed an audited action from the request
-// context, in this order:
-//   - customer: a stamped customer actor (public token flows, auth.WithCustomerActor)
-//   - the caller, as auth.Caller.Actor names it: user for a session, api_key
-//     for any caller with a key
-//   - system: a background job, with no caller
+// ResolveActor returns who acted, from ctx. It takes the first of these:
 //
-// A new kind must also be added to every actor_type CHECK (audit_log,
-// email_outbox, invoice_charge_attempts) and to the contexts in
+//   - customer: a customer on a public page (auth.WithCustomerActor).
+//   - user or api_key: the caller (auth.Caller.Actor).
+//   - system: nobody, as in a background job.
+//
+// A new kind must be added to every CHECK on actor_type (audit_log,
+// email_outbox, invoice_charge_attempts) and to
 // TestResolveActorKinds_MatchEveryActorCheck.
 func ResolveActor(ctx context.Context) (actorType, actorID string) {
 	if customerID := auth.CustomerActorID(ctx); customerID != "" {
@@ -306,8 +243,7 @@ func ResolveActor(ctx context.Context) (actorType, actorID string) {
 	return "system", "system"
 }
 
-// nullIfEmpty preserves SQL NULL for optional text columns — avoids a
-// column full of empty strings that later force callers to COALESCE.
+// nullIfEmpty returns NULL for an empty text.
 func nullIfEmpty(s string) any {
 	if s == "" {
 		return nil
@@ -315,18 +251,11 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-// buildListWhere assembles the WHERE clause + args shared by the list and
-// COUNT queries. Split out as a pure function so tests can pin the explicit
-// tenant + livemode predicates: RLS (TxTenant) already enforces both, but the
-// tenant-isolation policy carries a column-free bypass-GUC OR-arm, so the
-// planner can never derive index quals from RLS alone — without the explicit
-// predicates, every audit read (COUNT, page fetch, cursor seek) was a full
-// seq scan across ALL tenants' rows (audit e2e 2026-07-13, F3). The values
-// mirror exactly what BeginTx stamps into the GUCs from the caller's ctx, so
-// they can only ever narrow, never disagree; RLS stays as the isolation
-// backstop. Removing them keeps results identical (RLS masks it) and only
-// destroys the query plan — which is why TestBuildListWhere_PinsPredicates
-// exists.
+// buildListWhere returns the WHERE of the list and of its count. It names the
+// tenant and the mode although row-level security limits the rows to them
+// already. Without that, Postgres cannot use the index and reads the rows of
+// all tenants. The result would be the same, only slow, so
+// TestBuildListWhere_PinsPredicates checks it.
 func buildListWhere(tenantID string, livemode bool, filter QueryFilter) (whereClause string, args []any, nextIdx int) {
 	args = []any{tenantID, livemode}
 	idx := 3
@@ -344,10 +273,6 @@ func buildListWhere(tenantID string, livemode bool, filter QueryFilter) (whereCl
 	if filter.ActorID != "" {
 		where += andClause(&idx, "al.actor_id", &args, filter.ActorID)
 	}
-	// DateFrom / DateTo arrive as time.Time (parsed at the handler via
-	// timefilter.ParseRange — accepts both RFC3339 and YYYY-MM-DD).
-	// Postgres-go driver handles TIMESTAMPTZ binding from time.Time.
-	// See ADR-010 for the tenant-TZ model.
 	if !filter.DateFrom.IsZero() {
 		where += fmt.Sprintf(" AND al.created_at >= $%d", idx)
 		args = append(args, filter.DateFrom)
@@ -362,7 +287,8 @@ func buildListWhere(tenantID string, livemode bool, filter QueryFilter) (whereCl
 	return " WHERE " + where[5:], args, idx // strip leading " AND "
 }
 
-// Query reads audit entries for a tenant.
+// Query returns one page of a tenant's audit rows and how many there are, up
+// to CountCap.
 func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter) ([]domain.AuditEntry, int, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -374,8 +300,7 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 	}
 	defer postgres.Rollback(tx)
 
-	// The handler sends a limit of 1 to 100 (respond.ParsePage). 50 is the
-	// same default for an internal caller that sends none.
+	// 50 rows for a caller that gives no limit. The handler always gives one.
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 50
@@ -383,14 +308,7 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 
 	whereClause, args, idx := buildListWhere(tenantID, livemode, filter)
 
-	// The count is BOUNDED. An unbounded COUNT(*) has to visit every matching
-	// row, and audit_log is append-only — 0150 revoked DELETE from the runtime
-	// role, so the set it walks grows forever and can never be reclaimed. The
-	// page that renders 50 rows was paying an O(history) scan to print a number
-	// nobody acts on.
-	//
-	// Stop at CountCap+1 rows: below the cap the total is exact; at or above it the
-	// caller is told "at least this many" and the UI says "10,000+".
+	// Stop counting after CountCap+1 rows. CountCap says why.
 	var total int
 	countQuery := `SELECT COUNT(*) FROM (SELECT 1 FROM audit_log al` + whereClause +
 		fmt.Sprintf(" LIMIT %d) capped", CountCap+1)
@@ -398,8 +316,6 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 		return nil, 0, err
 	}
 
-	// Order by (created_at, id) DESC — the id tiebreaker keeps the order
-	// stable across pages when two rows share a microsecond.
 	query := auditListSelect + whereClause + auditListOrder +
 		fmt.Sprintf(" LIMIT $%d OFFSET $%d", idx, idx+1)
 	args = append(args, limit, filter.Offset)
@@ -422,42 +338,21 @@ func (l *Logger) Query(ctx context.Context, tenantID string, filter QueryFilter)
 	return entries, total, rows.Err()
 }
 
-// auditListSelect is the row shape shared by the paged read (Query) and the
-// unbounded compliance export (Stream) — ONE select, so the CSV an operator
-// hands an auditor cannot drift from what the dashboard showed them.
+// auditListSelect is the SELECT of the list and of the CSV export, so both
+// show the same.
 //
-// LEFT JOIN api_keys so the UI can show a human-readable key name instead of the
-// raw actor_id (e.g., "Production" vs "hc_secret_live_abc123…"). Join is
-// (tenant_id, id), which matches the api_keys PK's tenant scope.
+// It reads two names from other tables, because the audit log does not store
+// them:
 //
-// Also LEFT JOIN customers for actor_type='customer' rows (customer-portal-driven
-// mutations) and users for actor_type='user' rows (dashboard session operators —
-// actor identity from #225): the operator's email is the identity they recognize
-// (the post-ADR-011 users table carries email only — no display_name column).
-// users is a global (non-RLS) table so the join works under TxTenant. COALESCE
-// order is safe — the joins are mutually exclusive in practice (an actor_id is
-// exactly one of key / customer / user).
-// resource_label for `user` rows is RESOLVED AT READ TIME, never stored.
+//   - actor_name: the name of an API key or a customer, or a user's email.
+//   - resource_label, for a row about a user: their email. Rows from older
+//     versions can be about an emailed invitation, and then the address comes
+//     from member_invitations. Nothing writes such rows any more.
 //
-// audit_log is append-only and migration 0150 revoked DELETE from the runtime
-// role, so anything written into resource_label is PERMANENT. Emails were being
-// written there — the invitee's on member.invited, the operator's on login, the
-// requester's on password_reset_requested — which made the audit log a GDPR
-// erasure dead end: the one table from which a person's email could never be
-// removed.
-//
-// Resolving instead of storing fixes both halves at once:
-//
-//   - ERASURE works. Delete the users row (or the member_invitations row) and the
-//     address disappears from every historical audit row, because it was never in
-//     them.
-//   - "WHO was removed?" gets an answer. member.removed stores the target's USER
-//     ID and no label; RemoveMember deletes the user_tenants row, so the tenant's
-//     member list can no longer name them — but the global users row survives, and
-//     this join reaches it.
-//
-// NULLIF-first so rows written BEFORE this change keep the label they stored.
-// Append-only means their history cannot be rewritten; it can only stop growing.
+// A row in audit_log can never be deleted. An email in it would stay after the
+// person is erased. Read from the other table, it disappears when the person
+// is deleted there.
+// Rows from older versions may still hold a label, and then that is shown.
 const auditListSelect = `SELECT al.id, al.tenant_id, al.actor_type, al.actor_id,
 		COALESCE(NULLIF(k.name, ''), c.display_name, u.email::text, '') AS actor_name,
 		al.action, al.resource_type, al.resource_id,
@@ -471,8 +366,8 @@ const auditListSelect = `SELECT al.id, al.tenant_id, al.actor_type, al.actor_id,
 		LEFT JOIN users ru ON ru.id = al.resource_id AND al.resource_type = 'user'
 		LEFT JOIN member_invitations ri ON ri.id = al.resource_id AND al.resource_type = 'user'`
 
-// auditListOrder is newest-first, with an id tiebreaker so rows that share a
-// created_at keep one order across pages.
+// auditListOrder puts the newest first. Rows of the same time are ordered by
+// ID, so that pages do not overlap.
 const auditListOrder = " ORDER BY al.created_at DESC, al.id DESC"
 
 func scanAuditEntry(rows *sql.Rows) (domain.AuditEntry, error) {
@@ -487,29 +382,13 @@ func scanAuditEntry(rows *sql.Rows) (domain.AuditEntry, error) {
 	return e, nil
 }
 
-// Stream hands EVERY audit row matching filter to fn, newest first, in one
-// snapshot transaction — no limit, no cap, no pagination.
+// Stream passes every audit row that fits filter to fn, the newest first, in
+// one transaction. The CSV export uses it (GET /v1/exports/audit-log.csv). It
+// has no limit, because an auditor would take a file that is cut short for the
+// whole log.
 //
-// It backs the server-side audit-log CSV export (GET /v1/exports/audit-log.csv).
-// The dashboard used to build that file by PAGING THE API IN THE BROWSER and
-// stopping at 50,000 rows: a silent truncation of the compliance evidence
-// ITSELF, handed to an auditor as if it were the whole record. There is no cap
-// here on purpose — a truncated audit export is a lie about the log, and the
-// only honest bound is "what the filter selected".
-//
-// filter.Limit / filter.Offset / the cursor fields are IGNORED — and ENFORCED to
-// be, below, by zeroing them. They used to be merely "not set by the caller":
-// Stream handed the whole filter to buildListWhere, which happily applies a
-// cursor predicate, so a future caller who passed a filter carrying one would
-// have received a SILENTLY TRUNCATED export — the precise failure this function
-// exists to prevent, arriving through the back door. The export is defined by its
-// predicates, not by a page, and now it cannot be otherwise.
-//
-// Rows are consumed as they arrive off the wire (database/sql + pgx stream
-// them), so the handler writes CSV to the socket while Postgres is still
-// producing — a million-row export does not first become a million-row slice in
-// memory. An error from fn aborts the walk and surfaces to the caller, which is
-// how a mid-stream failure reaches exportAbort's EXPORT_INCOMPLETE marker.
+// The rows are passed on as Postgres sends them, so a large export does not
+// fill the memory. An error from fn ends the export.
 func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter, fn func(domain.AuditEntry) error) error {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -521,7 +400,7 @@ func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter
 	}
 	defer postgres.Rollback(tx)
 
-	// Zero the paging fields: see the doc above. An export is the whole selection.
+	// An export is always the whole selection, whatever the caller sets.
 	filter.Limit, filter.Offset = 0, 0
 
 	whereClause, args, _ := buildListWhere(tenantID, livemode, filter)
@@ -545,12 +424,9 @@ func (l *Logger) Stream(ctx context.Context, tenantID string, filter QueryFilter
 	return rows.Err()
 }
 
-// CountCap bounds the "M total" the audit page shows.
-//
-// audit_log can never be pruned (0150), so an exact COUNT is an O(history) scan
-// that grows without bound — paid on page 1 and on every filter change, to print a
-// number the operator does not act on. At or above the cap the API reports CountCap
-// and the dashboard renders "10,000+": the honest answer, at constant cost.
+// CountCap is the highest total that the audit page counts to. Rows are never
+// deleted, so an exact count would get slower for ever. From this number on,
+// the dashboard shows "10,000+".
 const CountCap = 10000
 
 type QueryFilter struct {
@@ -558,9 +434,7 @@ type QueryFilter struct {
 	ResourceID   string
 	Action       string
 	ActorID      string
-	// DateFrom / DateTo are parsed at the handler via timefilter.ParseRange
-	// — accepts both RFC3339 and bare YYYY-MM-DD. Zero-value time.Time
-	// means "no filter on this end."
+	// A zero DateFrom or DateTo leaves that end open.
 	DateFrom time.Time
 	DateTo   time.Time
 	Limit    int

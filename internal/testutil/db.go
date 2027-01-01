@@ -30,16 +30,13 @@ const (
 	defaultAppDBURL = "postgres://hardcount_test_app:hardcount_test_app@localhost:5432/hardcount_test?sslmode=disable"
 )
 
-// utcOnce pins the test process to UTC, exactly like cmd/hardcount/main
-// (ADR-075). Integration tests then see the same canonical-UTC timestamps
-// as production, whatever the host's time zone. Otherwise a dev machine on
-// IST would scan timestamptz back in +05:30, unlike CI and production.
-// sync.Once keeps the global assignment race-free across parallel
-// integration tests.
+// utcOnce sets the test process to UTC, once, as cmd/hardcount does for the
+// server (ADR-075). Otherwise a time read from the database would have the
+// zone of the developer's machine.
 var utcOnce sync.Once
 
-// SetupTestDB runs migrations as superuser, cleans data, and returns an
-// app-user connection where RLS is enforced.
+// SetupTestDB runs the migrations, empties the tables and returns a connection
+// of the app user, which row-level security binds.
 func SetupTestDB(t *testing.T) *postgres.DB {
 	t.Helper()
 
@@ -54,14 +51,9 @@ func SetupTestDB(t *testing.T) *postgres.DB {
 	runMigrations(t, adminURL)
 
 	adminPool := openPool(t, adminURL)
-	// Truncate once, at setup. Truncating at setup guarantees a clean start
-	// however the previous test ended: a test that stopped part-way with
-	// Fatalf leaves rows behind, and the next setup wipes them. A second
-	// truncate in t.Cleanup would add nothing and double the ACCESS
-	// EXCLUSIVE lock churn (700 truncates per integration run where 350
-	// will do). One consequence: the last test in a process leaves its rows
-	// behind. The CI hardcount doctor sweep after the integration job
-	// examines whatever the alphabetically last DB package left.
+	// Empty the tables before the test and not after it, so that it starts
+	// clean even when the last one stopped half-way. The rows of the last test
+	// stay, and CI runs `hardcount doctor` on them.
 	cleanDB(t, adminPool)
 
 	// The app connection runs the actual queries, with RLS enforced.
@@ -76,11 +68,9 @@ func SetupTestDB(t *testing.T) *postgres.DB {
 	return db
 }
 
-// OpenTracedDB opens a second app-user connection to the test database,
-// with RLS enforced, whose every statement passes through tracer. Call it
-// after SetupTestDB, which migrates and cleans. It is for tests that assert
-// how many queries or transactions a read path costs. An N+1 regression
-// shows up as a count that grows with the row count (issue #1142).
+// OpenTracedDB opens another connection of the app user, whose statements all
+// go through tracer. Use it to count the queries of a read, for example to
+// check that they do not grow with the rows. Call it after SetupTestDB.
 func OpenTracedDB(t *testing.T, tracer pgx.QueryTracer) *postgres.DB {
 	t.Helper()
 	cfg, err := pgx.ParseConfig(envOr("TEST_DATABASE_URL", defaultAppDBURL))
@@ -177,29 +167,16 @@ func cleanDB(t *testing.T, pool *sql.DB) {
 	}
 }
 
-// cleanDBErr truncates every public base table except the migration
-// record (goose_db_version), in one statement. The table list comes from
-// the catalog at call time.
+// cleanDBErr empties every table in public except goose_db_version, in one
+// statement. It reads the list of tables from the database, so no new or
+// dropped table is missed.
 //
-// The list is derived, so it cannot go stale the way a hand-maintained
-// list can. There is no EXCEPTION handler, because an error here is a real
-// error and must surface. With a hand-maintained list, a handler such as
-// `EXCEPTION WHEN undefined_table THEN NULL` would swallow the whole
-// TRUNCATE once the list named a dropped table. Cleanup would then do
-// nothing for a whole run, without a word.
+// Without the migration record, the next test process would refuse the
+// database, drop everything and migrate again. CASCADE is not needed, because
+// every table is in the list.
 //
-// The migration record is excluded because truncating it leaves the schema
-// in place with no record. The next process's migrate.Up then refuses the
-// database (ErrNoMigrationRecord: tables, no record), and runMigrations
-// drops and rebuilds everything. That is a slower route into the same
-// class of silent no-op.
-//
-// There is no CASCADE. Every table is in the list, so foreign-key order
-// does not matter.
-//
-// audit_log carries a statement-level BEFORE TRUNCATE trigger that blocks
-// TRUNCATE, to keep the log tamper-evident. Replica mode turns it off for
-// this transaction only.
+// A trigger stops TRUNCATE on audit_log. Replica mode turns it off for this
+// transaction only.
 func cleanDBErr(pool *sql.DB) error {
 	_, err := pool.ExecContext(context.Background(), `
 		DO $$
@@ -220,8 +197,8 @@ func cleanDBErr(pool *sql.DB) error {
 	return err
 }
 
-// CreateTestTenant inserts a tenant through the app connection, bypassing
-// RLS. The tenants table has no RLS, so the insert works directly.
+// CreateTestTenant inserts an active tenant and returns its ID. The tenants
+// table has no row-level security, so the app's connection can write it.
 func CreateTestTenant(t *testing.T, db *postgres.DB, name string) string {
 	t.Helper()
 
@@ -245,22 +222,17 @@ func envOr(key, fallback string) string {
 	return v
 }
 
-// migrateOnce, migrateErr and migrateRuns hold the one migration run of
-// this test process. migrateRuns is exported for the harness's own test,
-// which checks that migrations run only once.
+// migrateOnce runs the migrations once in this process, and migrateErr is
+// their error. migrateRuns counts the runs, for the test that checks it.
 var (
 	migrateOnce sync.Once
 	migrateErr  error
 	migrateRuns int
 )
 
-// runMigrations applies pending migrations once per test process, which is
-// one package's test binary. Every SetupTestDB after the first reuses the
-// result. Those later calls do not open a migration pool, take goose's
-// advisory lock or check the version again, which would cost ~13 round
-// trips per package. On failure, it drops everything and retries from
-// scratch. That is safe because this is a test-only database. migrate.Up
-// manages its own pool, so the DSN is all it needs.
+// runMigrations migrates the test database once for each test process, which
+// is one package. If that fails, it drops everything and tries again from the
+// start. Use it only on a test database.
 func runMigrations(t *testing.T, adminURL string) {
 	t.Helper()
 	migrateOnce.Do(func() {
@@ -297,8 +269,8 @@ func dropAllTablesErr(pool *sql.DB) error {
 		DO $$
 		DECLARE stmts text[]; stmt text;
 		BEGIN
-			-- Every statement is built before the first DROP: a name read
-			-- after a CASCADE dropped its object would print as a bare OID.
+			-- Build all statements before the first DROP. CASCADE can drop an
+			-- object that comes later, and its name could then not be read.
 			SELECT array_agg(s) INTO stmts FROM (
 				SELECT format('DROP %s IF EXISTS %s CASCADE',
 				              CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
@@ -355,10 +327,9 @@ func AdminPoolWithSettings(t *testing.T, settings map[string]string) *sql.DB {
 	return pool
 }
 
-// AdminPool opens the owner-role connection, the same role that runs
-// migrations. It is for tests that must run DDL, for example to replay a
-// shipped migration's data transform against a seeded pre-migration shape.
-// The app role cannot drop or recreate indexes it does not own.
+// AdminPool opens a connection of the owner, the role that runs the
+// migrations. Use it in a test that changes the schema, for example to run a
+// migration again on old rows.
 func AdminPool(t *testing.T) *sql.DB {
 	t.Helper()
 	pool := openPool(t, envOr("TEST_ADMIN_DATABASE_URL", defaultAdminDBURL))

@@ -18,11 +18,9 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// Settings → Email: a read-only view of this server's email setup, and a
-// "Send test email" action. Email settings live in the server environment
-// (SMTP_*, the link base URLs), not in the database. Without this page, an
-// operator would learn that email is off only from a per-invoice
-// notice. This page puts the whole picture in one place.
+// Settings → Email shows how this server sends email, and sends a test. These
+// settings are environment variables (SMTP_* and the link addresses), so
+// nothing can be changed here.
 
 // emailLinkEnv is one environment variable an email link is built from.
 type emailLinkEnv struct {
@@ -53,8 +51,8 @@ type emailStatusSender interface {
 type emailSettingsHandler struct {
 	sender emailStatusSender
 	links  []emailLinkEnv
-	// userEmail resolves the signed-in member's email. The test email goes
-	// only there, so this endpoint cannot be used to mail anyone else.
+	// userEmail returns the address of the signed-in user. A test goes only
+	// there, so that nobody else can be sent an email.
 	userEmail   func(ctx context.Context, userID string) (string, error)
 	auditLogger AuditLogger
 	timeout     time.Duration

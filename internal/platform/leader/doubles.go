@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// AlwaysLead is a test Gate that leads every call.
+// AlwaysLead is a Gate for tests that always runs the work.
 type AlwaysLead struct{}
 
 // Lead implements Gate.
@@ -14,7 +14,7 @@ func (AlwaysLead) Lead(ctx context.Context, _ Role, _ time.Duration, work func(c
 	return true, nil
 }
 
-// NeverLead is a test Gate that never leads (a follower).
+// NeverLead is a Gate for tests that never runs the work.
 type NeverLead struct{}
 
 // Lead implements Gate.
@@ -22,7 +22,7 @@ func (NeverLead) Lead(context.Context, Role, time.Duration, func(context.Context
 	return false, nil
 }
 
-// ErrGate is a test Gate whose acquire fails.
+// ErrGate is a Gate for tests that always fails with Err.
 type ErrGate struct{ Err error }
 
 // Lead implements Gate.

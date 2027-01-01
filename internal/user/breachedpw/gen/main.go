@@ -1,6 +1,5 @@
 // Command gen rebuilds internal/user/breachedpw/passwords.txt from a
-// downloaded copy of the source list. The breachedpw package comment
-// names the source and shows how to run it.
+// downloaded list. The comment of package breachedpw says how to run it.
 package main
 
 import (
@@ -17,9 +16,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/user/breachedpw"
 )
 
-// replaced is the hand-picked list ValidatePassword used before the
-// breached list. Kept so that nothing it refused is accepted now; the
-// length rule drops the entries that are too short to choose anyway.
+// replaced are entries that were chosen by hand, and are refused in addition
+// to the downloaded list. The ones that are too short are left out.
 var replaced = []string{
 	"password", "password123", "123456789012", "qwertyuiopasdf",
 	"administrator", "changeme123", "letmein12345", "iloveyou1234",
@@ -46,9 +44,9 @@ func main() {
 			continue // a password from a JSON request is always valid UTF-8
 		}
 		key := breachedpw.Normalize(pw)
-		// ValidatePassword checks the length of the password as typed,
-		// then looks up its lower-case form; keep the entry if either
-		// form is long enough.
+		// ValidatePassword checks the length of the password as typed and then
+		// looks for it in lower case, which can have another length. So keep
+		// an entry if either form is long enough.
 		if len(pw) < breachedpw.MinLength && len(key) < breachedpw.MinLength {
 			continue
 		}

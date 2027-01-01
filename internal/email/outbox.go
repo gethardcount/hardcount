@@ -20,15 +20,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/run"
 )
 
-// OutboxRow is a single queued outbound-email intent, produced one of two
-// ways. The money emails that follow a state change (payment receipt and
-// payment failed on settlement) are written
-// IN the business transaction via Enqueue(ctx, tx), through OutboxSender's
-// *Tx methods (ADR-040 amendment 2026-08-30), so the email row commits only
-// with the state change (the caller wraps the insert in a savepoint, so an
-// email failure never vetoes the state). Every other email is written
-// POST-COMMIT via EnqueueStandalone, its own transaction after the business
-// one. Drained by the dispatcher.
+// OutboxRow is one email that waits to be sent. A receipt and a payment-failed
+// email are queued in the transaction of the payment (Enqueue). Every other
+// email is queued in a transaction of its own, after the change it tells of
+// (EnqueueStandalone).
 type OutboxRow struct {
 	ID            string
 	TenantID      string
@@ -43,115 +38,99 @@ type OutboxRow struct {
 	DispatchedAt  *time.Time
 }
 
-// outbox row statuses.
+// The statuses of an outbox row.
 const (
 	OutboxPending    = "pending"
 	OutboxDispatched = "dispatched"
 	OutboxFailed     = "failed"
 )
 
-// MaxOutboxAttempts is the DLQ threshold. After this many failed attempts a
-// row becomes terminal ('failed') and is no longer retried automatically.
-// Same shape as webhook_outbox — backoff ramp (see outboxBackoff) totals
-// about 52h across 15 attempts, which covers most transient SMTP provider outages.
+// MaxOutboxAttempts is how often an email is tried. After that it is marked
+// 'failed' and not tried again. The waits between the tries are about 52 hours
+// (outboxBackoff), longer than most outages of a mail server.
 const MaxOutboxAttempts = 15
 
-// Lease arithmetic (P5 panel — lease_arithmetic). The invariant chain the
-// dispatcher must satisfy is
+// The time limits depend on each other:
 //
 //	BatchSize × PerRowBudget ≤ BatchTimeout < ClaimLease(BatchSize)
 //
-// with the marks each on a run.Record of its own.
-// PerRowBudget is the worst-case cost of one row end-to-end: branding 5s +
-// dial 10s + SMTP exchange 30s = 45s, rounded to 60s and
-// ENFORCED by a per-row ctx — the budget is a guarantee, not an estimate.
-// A row claimed but not attempted (budget exhausted) simply waits out its
-// lease and is re-claimed; a row attempted but whose mark is lost is
-// re-sent after the lease (at-least-once; the duplicate is one invoice
-// email, bounded to one per crash).
+// With a lease that is too short, another claim could send an email that this
+// one is still sending.
+//
+// PerRowBudget is the most one email may take: 5 s to read the branding, 10 s
+// to connect and 30 s to send, rounded up. An email that was claimed but not
+// tried is claimed again when its lease ends. So is one that was sent but
+// could not be marked, and then the customer gets it twice.
 const (
 	PerRowBudget = 60 * time.Second
-	// minRowStartBudget is the floor of remaining batch-ctx time below
-	// which no new row is started (see the gate in ProcessBatch).
+	// minRowStartBudget is how much of the batch's time must be left to start
+	// another email.
 	minRowStartBudget = 10 * time.Second
-	// claimLeaseMargin absorbs claim-tx latency + clock skew between the
-	// claimer and a competing replica.
+	// claimLeaseMargin allows for a slow claim and for clocks that differ.
 	claimLeaseMargin = 60 * time.Second
 )
 
-// ClaimLease is how far a claim pushes next_attempt_at into the future —
-// the crash-recovery bound AND the double-send guard for a live-but-slow
-// worker. Derived, never hand-tuned.
+// ClaimLease returns how long a claimed batch is kept from other claims. After
+// a crash the emails wait that long. It follows from the batch size, so the
+// two cannot get out of step.
 func ClaimLease(batchSize int) time.Duration {
 	return time.Duration(batchSize)*PerRowBudget + claimLeaseMargin
 }
 
-// IsPermanentSendError classifies handler failures that retrying in this
-// process cannot fix: riding the ~52h backoff ramp on these wastes 15
-// cycles before an operator sees 'failed'. ProcessBatch DLQs these
-// immediately.
+// IsPermanentSendError reports whether sending again cannot help. ProcessBatch
+// gives such an email up at once, so that an operator sees it now and not
+// after two days.
 func IsPermanentSendError(err error) bool {
-	// Classification statement, not a second guard: an email_type this
-	// binary does not know is RETRYABLE (rolling-deploy skew — a newer
-	// replica will claim it), so it is decided here, before the
-	// SMTP-bounce classifier below gets a say.
+	// An email type that this process does not know is tried again, because a
+	// newer version may know it.
 	if errors.Is(err, ErrUnknownEmailType) {
 		return false
 	}
-	// A missing SMTP_HOST is permanent too: the sender reads it only at
-	// start-up, so every retry in this process fails the same way. The mark
-	// holds for every replica, so each one needs SMTP_HOST; after a restart
-	// that adds it, the runbook's Fix step 4 sends these emails again.
+	// Without SMTP_HOST every try fails, because it is read only at start-up.
+	// Another process might have it, but the email is given up for all of
+	// them, so each one needs it. After SMTP_HOST is set, the runbook says how
+	// to send these emails again.
 	if errors.Is(err, ErrInvalidRecipient) || errors.Is(err, ErrPayloadDecode) || errors.Is(err, ErrSMTPNotConfigured) {
 		return true
 	}
 	return isPermanentSMTPBounce(err)
 }
 
-// ErrPayloadDecode marks a row whose payload cannot be decoded — it will
-// fail identically on every attempt.
+// ErrPayloadDecode means that a row's payload cannot be read. It would fail
+// every time.
 var ErrPayloadDecode = errors.New("email outbox: payload decode failed")
 
-// ErrUnknownEmailType marks a row whose email_type has no dispatcher case
-// in THIS binary — not necessarily in the fleet. During a rolling deploy an
-// old replica can claim a row a newer producer enqueued (email_outbox.
-// email_type deliberately has no CHECK constraint, so a new type needs no
-// migration). The row is retryable: it rides the ordinary backoff so a
-// replica that knows the type delivers it, and the attempt cap still lands
-// a type NO binary knows in the DLQ. Before 2026-08-30 this was
-// ErrPayloadDecode — permanent — and the row was dead on first claim
-// (ha-readiness hazard 2).
+// ErrUnknownEmailType means that this process does not know the row's email
+// type. During an upgrade, an old process can claim an email that a new one
+// queued. The email is tried again, so that a new process sends it. A type
+// that none of them knows is given up after MaxOutboxAttempts.
 var ErrUnknownEmailType = errors.New("email outbox: unknown email_type")
 
-// ErrEmailObsolete marks a row that its invoice's state made obsolete while
-// the row sat queued (obsoleteStates). ProcessBatch marks it 'skipped'
-// — deliberately not sent; nothing failed, nothing was delivered.
+// ErrEmailObsolete means that the email became pointless while it waited
+// (obsoleteStates). It is marked 'skipped'.
 var ErrEmailObsolete = errors.New("email outbox: obsolete — invoice settled before delivery")
 
-// Why a queued email was skipped: the final state its invoice reached while
-// the row waited. ProcessBatch stores it in email_outbox.skip_reason, whose
-// CHECK lists exactly these values (migration 00187), and the activity line
-// names it ("The invoice was already paid").
+// Why an email was skipped: the state that its invoice reached. It is stored
+// in email_outbox.skip_reason, whose CHECK allows only these values, and the
+// activity line names it ("The invoice was already paid").
 const (
 	SkipReasonPaid          = "paid"
 	SkipReasonVoided        = "voided"
 	SkipReasonUncollectible = "uncollectible"
-	// SkipReasonGone: no invoice row has the email's invoice number.
+	// SkipReasonGone means that no such invoice exists.
 	SkipReasonGone = "gone"
 )
 
-// SkipReasons lists every skip reason. Tests keep the CHECK constraint and the
-// activity words in step with it.
+// SkipReasons returns every skip reason. Tests compare the CHECK and the
+// activity lines with it.
 func SkipReasons() []string {
 	return []string{SkipReasonPaid, SkipReasonVoided, SkipReasonUncollectible, SkipReasonGone}
 }
 
-// ObsoleteError is ErrEmailObsolete with the state that made the email
-// obsolete. errors.Is(err, ErrEmailObsolete) holds for it.
+// ObsoleteError is an ErrEmailObsolete that names the invoice and its state.
 type ObsoleteError struct {
 	InvoiceNumber string
-	// State is the invoice's final state, as InvoiceSettledChecker reports
-	// it: one of the SkipReason constants.
+	// State is one of the SkipReason constants.
 	State string
 }
 
@@ -161,11 +140,9 @@ func (e *ObsoleteError) Error() string {
 
 func (e *ObsoleteError) Unwrap() error { return ErrEmailObsolete }
 
-// skipReasonOf is the skip_reason a skip mark stores: the state an
-// ObsoleteError names, or NULL. A state outside the CHECK's list is stored
-// as NULL rather than written: the CHECK would refuse the whole skip mark,
-// and a row whose skip mark always fails is re-claimed after every lease
-// and never ends, neither sent nor skipped.
+// skipReasonOf returns what to store in skip_reason. A state that the CHECK
+// does not allow becomes NULL. Otherwise the mark would fail, and the row
+// would be claimed again after every lease without end.
 func skipReasonOf(err error) any {
 	var oe *ObsoleteError
 	if !errors.As(err, &oe) {
@@ -181,11 +158,8 @@ func skipReasonOf(err error) any {
 	return nil
 }
 
-// outboxBackoff returns the delay before the next attempt given the current
-// attempt count (1 = after the first failure). Ramp: 1s, 5s, 30s, 2m, 5m,
-// 15m, 30m, 1h, 2h, 4h, 8h, 12h, 12h, 12h, 12h. 15 tries use the first 14
-// waits, about 52h; the row is given up on after the 15th, so the last entry
-// is never waited.
+// outboxBackoff returns the wait after a failed try, where 1 is the first. 15
+// tries use the first 14 waits, so the last entry is never used.
 func outboxBackoff(attempt int) time.Duration {
 	ramp := []time.Duration{
 		1 * time.Second,
@@ -211,7 +185,7 @@ func outboxBackoff(attempt int) time.Duration {
 	return ramp[idx]
 }
 
-// OutboxStore persists email-emission intents.
+// OutboxStore keeps the emails that wait to be sent.
 type OutboxStore struct {
 	db *postgres.DB
 }
@@ -220,15 +194,8 @@ func NewOutboxStore(db *postgres.DB) *OutboxStore {
 	return &OutboxStore{db: db}
 }
 
-// Enqueue inserts a pending outbox row inside the caller's tx. Use this from
-// a business-op store method so the email is persisted atomically with the
-// state change — if the tx rolls back, no email is sent; if it commits, the
-// dispatcher will eventually deliver.
-// Production callers: OutboxSender.enqueueTx, which the settlement paths
-// (receipt, payment failed) call on their own transaction per ADR-040's
-// 2026-08-30 amendment, and
-// EnqueueStandalone for every other email. The rollback/commit semantics are
-// pinned by outbox_integration_test.go.
+// Enqueue queues an email in the caller's transaction, so the email is sent if
+// the change commits, and only then. Prefer it to EnqueueStandalone.
 func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailType string, payload map[string]any) (string, error) {
 	if tenantID == "" {
 		return "", fmt.Errorf("email outbox: tenant_id required")
@@ -242,18 +209,14 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailTy
 	}
 
 	id := postgres.NewID("hc_emob")
-	// effective_at is the instant of the send's action, read from ctx now
-	// because it is not known later. created_at stays SQL now(): the queue's
-	// own order and the "Recorded" time (ADR-104).
+	// effective_at is when the action happened, which a test clock may set
+	// (ADR-104). created_at is the database's time, and orders the queue.
 	effectiveAt := clock.Now(ctx).UTC()
-	// Who caused this email (ADR-128 §4), resolved exactly as the audit log
-	// resolves it: whoever's request led to the write. That is the operator
-	// or API key behind a resend, the customer on a public page, and also
-	// the operator or API key whose finalize led to a charge that sends a
-	// receipt or a failure email. Only work no request started (the cycle
-	// scheduler, a webhook, the reconciler) records the system.
-	// Stamped here: this is the one insert, and the only moment the request
-	// identity is in hand.
+	// Save who caused the email, as the audit log does: the operator or API
+	// key behind the request, or the customer on a public page. That is so
+	// also when their request led to a charge that sends the email. Work that
+	// no request started is the system's. Save it here, because the job that
+	// sends the email later cannot know it (ADR-128).
 	actorType, actorID := audit.ResolveActor(ctx)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO email_outbox (id, tenant_id, email_type, payload, status, attempts, next_attempt_at,
@@ -266,12 +229,9 @@ func (s *OutboxStore) Enqueue(ctx context.Context, tx *sql.Tx, tenantID, emailTy
 	return id, nil
 }
 
-// EnqueueStandalone opens its own tenant-scoped tx to insert the outbox row.
-// Used by the OutboxSender adapter since the existing email interfaces don't
-// carry a *sql.Tx. Durable (commits before return) but not atomic with the
-// preceding business op — if the business tx committed and this insert
-// fails, the caller just sees the error and logs it, same as the pre-outbox
-// behaviour. Prefer Enqueue in new code that has a tx in scope.
+// EnqueueStandalone queues an email in a transaction of its own. If that
+// fails, the change it tells of stays and the email is lost; the caller gets
+// the error.
 func (s *OutboxStore) EnqueueStandalone(ctx context.Context, tenantID, emailType string, payload map[string]any) (string, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -289,38 +249,25 @@ func (s *OutboxStore) EnqueueStandalone(ctx context.Context, tenantID, emailType
 	return id, nil
 }
 
-// OutboxHandler is called once per claimed row by ProcessBatch. Returning nil
-// means the email was dispatched successfully; returning an error schedules a
-// retry (or DLQ once MaxOutboxAttempts is reached; permanent errors per
-// IsPermanentSendError DLQ immediately).
+// OutboxHandler sends one claimed email. Dispatcher.handle says what its
+// errors mean.
 type OutboxHandler func(ctx context.Context, row OutboxRow) error
 
-// ProcessBatch drains up to `limit` due rows in the CLAIM-LEASE shape (P5):
+// ProcessBatch claims up to limit emails that are due, and calls handler for
+// each. It works in three steps (ADR-072):
 //
-//  1. CLAIM (one short tx): atomically bump attempts and push
-//     next_attempt_at to now()+ClaimLease — the claim IS the attempt
-//     counter (single increment site; a claim-then-crash row still
-//     advances toward DLQ instead of cycling forever) and the lease is
-//     both the crash-recovery bound and the double-send guard against a
-//     live-but-slow sibling. FOR UPDATE SKIP LOCKED keeps concurrent
-//     claimers disjoint; locks release at commit, NOT for the batch
-//     duration — the old whole-batch tx held locks across every SMTP
-//     round-trip, and its single commit LOST every mark when a later row
-//     stalled past the tick deadline: delivered invoices re-sent.
-//  2. SEND (per row): each row runs under its own PerRowBudget ctx; the
-//     loop stops starting new rows when the batch ctx has less than one
-//     budget remaining (unattempted rows just wait out their lease). A
-//     panicking row is recovered per-row so it cannot strand the rest of
-//     the batch, and its panic counts as one retryable failed attempt.
-//  3. MARK (per row, short tx on a ctx DETACHED from the batch deadline):
-//     work already performed must always be recorded — a mark that dies
-//     with the tick deadline is exactly the delivered-email-re-sent bug
-//     this rewrite closes. Each mark names the rows it may change (see
-//     attemptRow): a retry or give-up only a row still pending under this
-//     claim, a skip any pending row, and a send any row not yet marked
-//     sent.
+//  1. Claim. One short transaction adds one to attempts and moves
+//     next_attempt_at past the end of the lease. attempts is counted here
+//     and nowhere else, so an email that crashes the process is given up in
+//     the end. After the commit, the lease keeps others off the rows.
+//  2. Send. Each email has its own time limit. No new one starts when the
+//     batch has little time left, and the rest wait until their lease ends.
+//     A panic counts as one failed try, and the next email still goes out.
+//  3. Mark. Each result is saved in a short transaction that runs even when
+//     the batch's time is over. Otherwise an email that was sent would be
+//     sent again. attemptRow says which rows a mark may change.
 //
-// Returns the number of rows attempted.
+// It returns how many emails it tried.
 func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler OutboxHandler) (int, error) {
 	if limit <= 0 {
 		limit = 5
@@ -339,24 +286,17 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 
 	attempted := 0
 	for _, row := range batch {
-		// Stop when the tick is told to stop (a shutdown, a pause, a lost
-		// lease). Each remaining row's send would fail at once on the ended
-		// ctx, and a row on its last try would be marked failed without
-		// being sent. A row left here stays pending and is claimed again
-		// when its lease ends; the claim has already counted this try.
+		// Stop when ctx has ended: a shutdown, a pause, or another process
+		// became leader. Every further send would fail at once, and an email
+		// on its last try would be given up without being sent. The rest are
+		// claimed again when their lease ends, but this try has been counted.
 		if ctx.Err() != nil {
 			break
 		}
-		// Budget gate: don't start a row into a nearly-dead batch ctx —
-		// a send cancelled mid-DATA can be a delivered-but-errored
-		// duplicate. Marks are DETACHED, so no outcome is ever lost;
-		// this floor only shrinks the duplicate window. The floor is
-		// deliberately below PerRowBudget: the dispatcher's sizing
-		// (BatchSize×PerRowBudget ≤ BatchTimeout) means it never trips
-		// this except after pathologically slow rows, while callers
-		// with shorter ctxs (tests, ad-hoc drains) still make progress.
-		// Unattempted remainder stays leased (attempts already bumped
-		// at claim; one skipped cycle costs one backoff slot).
+		// Do not start an email when little time is left. One that is cut off
+		// in the middle may have arrived, and would be sent again. The limit
+		// is below PerRowBudget, so that a caller with a short ctx still gets
+		// something done.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minRowStartBudget {
 			slog.WarnContext(ctx, "email outbox: batch budget exhausted — leaving remaining rows leased",
 				"remaining", len(batch)-attempted)
@@ -368,15 +308,14 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 	return attempted, nil
 }
 
-// claimBatch is phase 1: one short tx that selects due rows with
-// FOR UPDATE SKIP LOCKED and, in the same statement, bumps attempts and
-// leases them via next_attempt_at.
+// claimBatch claims the emails that are due. It adds one to attempts and
+// leases them, in one statement.
 //
 // The SELECT is in a WITH so that Postgres runs it once. As a subquery of the
-// UPDATE, it may run again for each row of the table. Each run skips the rows
-// this statement has already updated and takes up to limit others, so one
-// claim could take the whole queue. MATERIALIZED says so in the SQL: Postgres
-// never folds a WITH that has FOR UPDATE into the main query.
+// UPDATE, it could run again for each row of the table. Each run would skip
+// the rows already updated and take others, so one claim could take the whole
+// queue. Postgres never folds a WITH that has FOR UPDATE into the main query;
+// MATERIALIZED says so to the reader.
 func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -429,38 +368,29 @@ func (s *OutboxStore) claimBatch(ctx context.Context, limit int) ([]OutboxRow, e
 	return batch, nil
 }
 
-// attemptRow is phases 2+3 for one row: budget-bounded handler call
-// (panic-recovered) followed by a detached-ctx CAS mark.
+// attemptRow sends one email and saves the result.
 //
-// Another claim may have taken the row by the time this one marks it: this
-// claim's lease ran out while its handler was still at work. Each mark
-// therefore names the rows it may change:
-//   - Retry and give-up: a pending row whose attempts still equals
-//     row.Attempts. Only a claim adds to attempts, so a later claim carries
-//     a higher value. Without that check, a late retry mark would end the
-//     new claim's lease early, and a late give-up would mark failed an
-//     email the new claim sends.
-//   - Sent: any row not yet marked sent, whichever claim sent it, and over
-//     another claim's failed or skipped. The email reached the relay. Left
-//     failed, the row would be sent again by an operator's requeue, and
-//     left pending, by the next claim.
-//   - Skipped: any pending row. A skip does not go stale, because the
-//     invoice states it reads only move toward settled, so a later claim
-//     would skip too. If a later claim did send, its sent mark replaces
-//     the skip.
+// Another claim may have taken the row in the meantime, if this one's lease
+// ran out. So each mark names the rows it may change:
 //
-// See ADR-072, amendment 2026-11-10.
+//   - Retry and give up: a pending row whose attempts is still row.Attempts,
+//     which every claim changes. Otherwise a late mark could end the new
+//     claim's lease early, or give up an email that the new claim sends.
+//   - Sent: any row that is not marked sent yet, also a failed or skipped one,
+//     because the email did go out. Left as it was, it could be sent again.
+//   - Skipped: any pending row. An invoice that is settled stays settled, so a
+//     later claim would skip it too. If a later claim did send it, its mark
+//     replaces this one.
+//
+// (ADR-072)
 func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler OutboxHandler) {
 	rowCtx, cancel := context.WithTimeout(ctx, PerRowBudget)
 	hErr := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				// A panic is one failed attempt on the retry ramp, like any
-				// other error. It is not permanent: a panic can come from a
-				// bug that a deploy fixes before the ramp ends. A payload
-				// that cannot be decoded is refused by the handler itself,
-				// with ErrPayloadDecode. The stack exists only here, so it
-				// is logged here, and the error carries the panic value.
+				// A panic counts as a failed try, not as a permanent error,
+				// because a new version may fix it before the tries run out.
+				// Log the stack, which exists only here.
 				slog.ErrorContext(ctx, "email outbox: handler panicked; counting a failed attempt",
 					"outbox_id", row.ID,
 					"tenant_id", row.TenantID,
@@ -476,20 +406,18 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 	}()
 	cancel()
 
-	// Marks run detached from the batch deadline: the work already
-	// happened; failing to record it re-sends a delivered email.
+	// Save the result even when the batch's time is over. Otherwise an email
+	// that was sent would be sent again.
 	markCtx, markCancel := run.Record(ctx)
 	defer markCancel()
 
-	// The two marks that end a row's sending life (dispatched, skipped)
-	// also drop the link tokens and PDF from the payload, in the same
-	// UPDATE so no committed terminal row still holds them. A failed row
-	// keeps its payload: an operator can still re-send it.
+	// Sent and skipped also remove the tokens and the PDF from the payload, in
+	// the same UPDATE. A failed row keeps them, because an operator can send
+	// it again.
 	if hErr == nil {
-		// Every status but dispatched, not a list of the statuses the row
-		// may come from: a send that happened is recorded over any other
-		// state, one added later included. skip_reason is cleared because
-		// only a skipped row has one.
+		// Change every row that is not dispatched, whatever its status,
+		// because the email did go out. Only a skipped row has a skip_reason,
+		// so clear it.
 		s.markCAS(markCtx, row.ID, `
 			UPDATE email_outbox
 			SET status = 'dispatched', dispatched_at = now(), last_error = NULL,
@@ -500,11 +428,11 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 		return
 	}
 
-	// Every mark below saves the error in last_error, cut to 500 bytes.
+	// The marks below save the error in last_error, cut to 500 bytes.
 	errMsg := errs.Clip(hErr.Error(), 500)
 
-	// Obsolete beats every other classification: the email must not be
-	// sent, retried, or DLQ'd — the world moved on while it waited.
+	// Check this first: a pointless email is not tried again and has not
+	// failed.
 	if errors.Is(hErr, ErrEmailObsolete) {
 		s.markCAS(markCtx, row.ID, `
 			UPDATE email_outbox
@@ -520,13 +448,11 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 		return
 	}
 
-	// row.Attempts is the CLAIM-persisted count (the single increment
-	// site) — DLQ once the budget is spent, or immediately for errors
-	// that can never succeed.
+	// row.Attempts includes this try.
 	permanent := IsPermanentSendError(hErr)
 	if row.Attempts >= MaxOutboxAttempts || permanent {
-		// Counted and logged only when this mark moved the row: a mark
-		// that matched nothing moved nothing (markCAS logs the drop).
+		// Count it only when the mark changed the row. markCAS logs it
+		// otherwise.
 		if !s.markCAS(markCtx, row.ID, `
 			UPDATE email_outbox
 			SET status = 'failed', last_error = `+"$2"+`
@@ -558,11 +484,9 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 	`, nextAt, errMsg, row.Attempts)
 }
 
-// markCAS executes a per-row mark in its own short tx and reports whether
-// it applied (one row moved, committed). The query's WHERE says which rows
-// the mark may change (see attemptRow). A mark that matches zero rows is
-// dropped and logged: the row changed after this claim took it, because
-// another worker resolved it or claimed it again.
+// markCAS runs one mark in a short transaction and reports whether it changed
+// the row. When it did not, another worker has finished the row or claimed it
+// again, and that is logged.
 func (s *OutboxStore) markCAS(ctx context.Context, rowID, query string, args ...any) bool {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -591,8 +515,7 @@ func (s *OutboxStore) markCAS(ctx context.Context, rowID, query string, args ...
 	return true
 }
 
-// PendingCount returns the current number of rows awaiting dispatch. Intended
-// for metrics — not on the hot path.
+// PendingCount returns how many emails wait to be sent.
 func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -609,15 +532,10 @@ func (s *OutboxStore) PendingCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// ListByInvoice returns all email_outbox rows whose payload names the
-// invoice: by its number, or by its id for a top-up's offer, which is sent
-// before the top-up has a number. invoiceNumber is empty for an unpaid
-// top-up. Used by the invoice timeline to surface
-// customer-notification events ("Customer notified — payment method
-// required", receipts) alongside Stripe webhook events. Filters to
-// invoice-relevant email types; password resets are excluded by their
-// email_type since they aren't invoice-scoped. The dunning_* types are
-// reminders sent before migration 00278, still listed as history.
+// ListByInvoice returns the emails about an invoice, for its timeline. They
+// name it by its number, or by its ID for the offer of a top-up, which has no
+// number until it is paid. invoiceNumber is then empty. The dunning_* types
+// are reminders that older versions sent, and are still listed.
 func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, invoiceNumber string) ([]domain.CustomerEmail, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -642,21 +560,10 @@ func (s *OutboxStore) ListByInvoice(ctx context.Context, tenantID, invoiceID, in
 	return scanCustomerEmails(rows)
 }
 
-// ListByCustomer returns email_outbox rows associated with the given
-// customer, last 30 days, newest first. Rows are matched by joining
-// payload->>'invoice_number' to invoices.invoice_number (or a top-up
-// offer's payload->>'invoice_id' to invoices.id) and filtering
-// on invoices.customer_id — same email_type allowlist as ListByInvoice
-// (excludes platform-internal mail like password_reset that isn't
-// customer-scoped). Powers the "Sent emails" section on the customer
-// detail page (Stripe shape — docs.stripe.com/invoicing/send-email).
-// Each row also carries the ids of the invoice and credit note its payload
-// names (RLS keeps the joins to the row's own tenant and mode), so the
-// card's activity line can link them.
-//
-// 30-day window is a deliberate operator-UX choice matching Stripe's
-// retention. Older audit history stays in the email_outbox table for
-// log inspection but doesn't bloat the customer page.
+// ListByCustomer returns the emails about a customer's invoices in the last 30
+// days, the newest first, for the customer page. It finds them through the
+// invoice that each one names. It also returns the IDs of that invoice and
+// credit note, which the page links to. Older emails stay in the table.
 func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID string) ([]domain.CustomerEmail, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -689,8 +596,7 @@ func (s *OutboxStore) ListByCustomer(ctx context.Context, tenantID, customerID s
 	return scanCustomerEmails(rows)
 }
 
-// scanCustomerEmails reads the rows of the two lists above, which select the
-// same columns, and closes them.
+// scanCustomerEmails reads the rows of the two lists above and closes them.
 func scanCustomerEmails(rows *sql.Rows) ([]domain.CustomerEmail, error) {
 	defer func() { _ = rows.Close() }()
 	var out []domain.CustomerEmail
@@ -716,15 +622,14 @@ func scanCustomerEmails(rows *sql.Rows) ([]domain.CustomerEmail, error) {
 	return out, rows.Err()
 }
 
-// suppressedBefore00275 is the text of the error that refused a bounced or
-// complained address until migration 00275 removed bounce tracking. Rows that
-// failed with it before the upgrade keep their line.
+// suppressedBefore00275 is the error of emails that an older version refused
+// to send, because the address had bounced before. Hardcount no longer tracks
+// that, but those rows are still shown.
 const suppressedBefore00275 = "email: recipient suppressed (bounced or complained)"
 
-// sendFailure names a failed row's stored error in one of the kinds an
-// activity line can show (activity.SendFailure*), or returns "" when none
-// fits. The stored text holds the message of the package error that caused
-// the failure, so finding that message is an exact match.
+// sendFailure returns the kind of failure to show for a failed email
+// (activity.SendFailure*), or "" when none fits. It looks for the message of
+// this package's errors in the stored text.
 func sendFailure(status, lastError string) string {
 	if status != "failed" || lastError == "" {
 		return ""
@@ -740,9 +645,7 @@ func sendFailure(status, lastError string) string {
 	return ""
 }
 
-// FailedCount returns rows currently in the DLQ — used for alerting. Growth
-// means SMTP persistently broken, a producer emitting malformed payloads, or
-// bounced or invalid recipients — permanent failures land here immediately.
+// FailedCount returns how many emails were given up.
 func (s *OutboxStore) FailedCount(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {

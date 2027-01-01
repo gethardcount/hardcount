@@ -2,11 +2,8 @@ package activity
 
 import "strings"
 
-// This file is the one email vocabulary. Every surface that shows an email
-// builds its line here, from the outbox row. Those surfaces are the invoice
-// Activity card and the customer's Sent emails card. Building every line here
-// makes an email read the same wherever it appears: its name, one outcome
-// word, why it was not sent, and who sent it.
+// This file writes the line of an email from its outbox row. Every card uses
+// it, so an email reads the same everywhere.
 
 // emailNames maps an email type to its name. Each name is a noun, so a title
 // reads as one event with its outcome word after it: "Failed payment notice
@@ -29,12 +26,11 @@ func EmailName(emailType string) (string, bool) {
 	return n, ok
 }
 
-// The SendFailure constants are the email send failures that an outcome can
-// name in plain words. The email adapter classifies an outbox row's error
-// into one of them.
+// The reasons for a failed email that an outcome can name. The email package
+// finds the reason from the row's error.
 //
-// SendFailureRecipientSuppressed is only on rows failed before migration
-// 00275, which removed bounce tracking: nothing refuses an address now.
+// SendFailureRecipientSuppressed is only on rows from before migration 00275.
+// No address is refused any more.
 const (
 	SendFailureSMTPNotConfigured   = "smtp_not_configured"
 	SendFailureRecipientSuppressed = "recipient_suppressed"
@@ -120,8 +116,8 @@ func Outcome(e Email) EmailOutcome {
 	case "failed":
 		return EmailOutcome{Word: "couldn't be sent", Tone: ToneFailure, Problem: sendFailureProblem(e.SendFailure)}
 	case "skipped":
-		// The dispatcher skips an email that its invoice's state has made
-		// obsolete while the row sat queued (email.obsoleteStates).
+		// The invoice changed while the email was waiting, so it was not sent
+		// (email.obsoleteStates).
 		reason, ok := skipReasonFor(e.Type, e.SkipReason)
 		if !ok {
 			reason = skippedBeforeTheReason
@@ -159,11 +155,10 @@ func EmailCause(trigger string) string {
 	return ""
 }
 
-// emailActor names who sent an email when the email itself proves it. Only
-// Hardcount sends receipts, failed-payment notices and payment-recovery
-// emails, and a setup email whose trigger is automatic. An invoice or
-// credit-note email, or a resend, is an operator's act, and the row does not
-// record that actor yet.
+// emailActor returns who sent an email, where its type says so. Hardcount
+// itself sends receipts, failed-payment notices, payment-recovery emails (the
+// dunning types) and setup emails with an automatic trigger. An invoice or a credit note is
+// emailed by an operator, but the row does not say which one.
 func emailActor(emailType, trigger string) *Actor {
 	switch emailType {
 	case "payment_receipt", "payment_failed", "dunning_warning", "dunning_escalation":

@@ -6,37 +6,28 @@ import (
 	"encoding/hex"
 )
 
-// costDashboardTokenPrefix — visible in logs, distinguishes the public
-// embeddable cost-dashboard credential from API keys (hc_secret_,
-// hc_ingest_). 32 bytes of entropy → 64 hex chars after the
-// prefix, matching the hosted-invoice public token shape.
+// costDashboardTokenPrefix tells this token from an API key, also in a log.
 const costDashboardTokenPrefix = "hc_pcd_"
 
-// NewCostDashboardToken mints a fresh public cost-dashboard token.
-// Uniqueness is enforced at the DB layer via the partial UNIQUE index
-// on customers.cost_dashboard_token_hash (migration 0172). The raw token
-// is the sole credential for GET /v1/public/cost-dashboard/{token} —
-// the operator copies it once at rotate-time; rotation invalidates
-// the old token immediately.
+// NewCostDashboardToken returns a new random token for a customer's cost page.
+// Whoever has it can open the page.
 func NewCostDashboardToken() string {
 	var raw [32]byte
 	rand.Read(raw[:])
 	return costDashboardTokenPrefix + hex.EncodeToString(raw[:])
 }
 
-// HashCostDashboardToken is the deterministic blind index that resolves a
-// presented URL token to its customer row without the database ever holding
-// the credential. The token carries 256 bits of entropy, so a plain SHA-256
-// is sufficient — there is nothing to brute-force and nothing to reverse, so
-// a leaked snapshot yields no working dashboard URL.
+// HashCostDashboardToken returns the hash that is stored and looked up instead
+// of the token. A plain SHA-256 is enough, because the token is 32 random
+// bytes and cannot be guessed. Whoever reads the database then still cannot
+// open a page.
 //
-// Unlike the hosted-invoice token there is no encrypted twin: the raw token
-// is emitted exactly once, in the rotate response. Nothing re-reads it, so
-// storing a reversible copy would add a liability with no reader.
+// The token itself is not stored, not even encrypted, because nothing reads it
+// again.
 //
-// Must match the SQL used by migration 0172's backfill,
-// encode(sha256(cost_dashboard_token::bytea),'hex') — the pair is pinned by
-// TestHashCostDashboardToken_MatchesSQLBackfill against real Postgres.
+// It must give the same result as the SQL of migration 0172,
+// encode(sha256(cost_dashboard_token::bytea),'hex').
+// TestHashCostDashboardToken_MatchesSQLBackfill checks that.
 func HashCostDashboardToken(rawToken string) string {
 	sum := sha256.Sum256([]byte(rawToken))
 	return hex.EncodeToString(sum[:])

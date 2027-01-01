@@ -1,19 +1,12 @@
-// Package pdftest reads back what Hardcount's PDF renderers drew, for tests.
+// Package pdftest reads what Hardcount's PDFs show, for tests.
 //
-// Read returns each page's text with its position. Position matters: text
-// drawn below a page's bottom edge is still in the file, so finding a
-// string in the file does not prove a reader can see it. A test must check
-// that the string sits inside a page.
-//
-// Overlapping reports text drawn over other text, such as a long label
-// running into its amount.
-//
-// MissingGlyphs reports the characters the embedded fonts cannot draw, so a
-// test can prove a string the renderers print never shows up blank.
-//
-// MissingComponents reports the parts of accented letters that a PDF's
-// embedded fonts leave out. A viewer then prints é as a bare e, while Read
-// still reads é.
+//   - Read returns each page's text with its position. Text below the edge of
+//     the page is in the file too, so a test must also check where it is.
+//   - Overlapping finds text that is drawn over other text, such as a long
+//     label over its amount.
+//   - MissingGlyphs finds characters that the fonts cannot draw.
+//   - MissingComponents finds parts of accented letters that the PDF's fonts
+//     leave out. A viewer then shows é as e, but Read still returns é.
 package pdftest
 
 import (
@@ -168,13 +161,12 @@ func FindWrapped(t testing.TB, pages []Page, x float64, texts []string, skip fun
 	return out
 }
 
-// Read parses a PDF and returns its pages.
+// Read returns the pages of a PDF.
 //
-// The reader reports one item per glyph. For the fonts the renderers embed
-// it does not move X between the glyphs of one operation, so consecutive
-// glyphs at the same X and Y are joined into one run. If a later version of
-// the reader starts moving X, runs come back one glyph long and every
-// exact-text lookup fails loudly rather than passing.
+// The library returns one item for each character. It gives all characters of
+// one piece of text the same X, so they are joined by position. If a later
+// version moves X, every piece is one character long, and the tests that look
+// for a text fail.
 func Read(t testing.TB, pdfBytes []byte) []Page {
 	t.Helper()
 	r, err := pdf.NewReader(bytes.NewReader(pdfBytes), int64(len(pdfBytes)))

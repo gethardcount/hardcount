@@ -1,16 +1,9 @@
-// Package scheduler hosts the standard tick-loop runner that every
-// ticker-driven singleton worker in Hardcount uses. The authoritative list
-// is `grep -rn "scheduler.Run("`. There are five: billing (1h in production,
-// 5m in local), webhook_outbox (2s), email_outbox (5s), webhook_delivery
-// (30s) and credit_warning (1m).
+// Package scheduler runs the background jobs, each at its own interval. To
+// find them, search for "scheduler.Run(".
 //
-// Every loop is leader-gated (ADR-114). A tick runs only when this replica
-// leads the role for that tick. The gate is a required parameter, so a
-// loop cannot forget it. The runner polls at min(interval, leader.MaxPoll),
-// so a dead leader's role runs elsewhere within LeaseTTL + MaxPoll.
-//
-// The runner keeps each worker to about three lines, with one place for
-// panic recovery, heartbeat logging and the leader gate.
+// A job runs only when this copy of the server gets its role (ADR-114). Run
+// asks every min(interval, leader.MaxPoll), so if a copy dies, another takes
+// over within LeaseTTL + MaxPoll. It also recovers a panic and logs each run.
 package scheduler
 
 import (
@@ -23,27 +16,23 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/leader"
 )
 
-// heartbeatThreshold divides slow roles from fast ones. A slow role logs at
-// info level when it leads a tick. A fast role logs at debug level, because
-// an info line per tick would only be log-volume noise.
+// heartbeatThreshold is the interval from which each run is logged at info
+// level. Jobs that run more often are logged at debug level, because their
+// lines would fill the log.
 const heartbeatThreshold = 1 * time.Minute
 
-// WorkFunc is the per-tick body. It must be safe to call repeatedly, and it
-// must return cleanly when ctx is cancelled. The ctx is cancelled with cause
-// leader.ErrLeaseLost if the lease cannot be kept. A WorkFunc logs its own
-// errors.
+// WorkFunc is the work of one run. It must return when ctx is cancelled, which
+// happens with the cause leader.ErrLeaseLost when the lease is lost. It logs
+// its own errors.
 type WorkFunc func(ctx context.Context)
 
-// Run drives a leader-gated tick loop for role until ctx is cancelled.
+// Run runs workFn at each interval until ctx ends. It asks gate every
+// min(interval, leader.MaxPoll). If the role is not due, is paused or runs
+// elsewhere, nothing happens.
 //
-// Each poll, every min(interval, leader.MaxPoll), gate.Lead tries to take one
-// tick of the role. If the role is not due, is held elsewhere, or is paused,
-// nothing happens. If this replica leads, workFn runs on the led ctx.
-//
-// A panic in workFn unwinds through the gate, which releases the lease as
-// not completed, so the stall gauge ages. Run then recovers the panic and
-// logs it at error level with the stack. A gate error is logged at error
-// level once per poll, with no rate limiter.
+// A panic in workFn is logged with its stack, and the run counts as not
+// completed, so the alert on a stuck job sees it. An error of gate is logged
+// each time.
 func Run(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) {
 	if gate == nil {
 		slog.ErrorContext(ctx, "scheduler: no leader gate wired — refusing to run an ungated singleton loop", "role", role)
@@ -80,18 +69,13 @@ func Run(ctx context.Context, role leader.Role, interval time.Duration, gate lea
 	}
 }
 
-// leadOneTick runs one gate.Lead with the recover() around it, not inside
-// the work, so a panic in workFn unwinds through Lead. That is how the gate
-// learns the tick did not complete. A recover inside the work would make
-// Lead see a normal return and record a completed tick. The stall gauge
-// would then stay fresh while a panicking tick did nothing every interval.
+// leadOneTick asks gate once. A panic in the work is recovered here, after it
+// has passed through gate.Lead, so that gate knows of it. Recovered inside the
+// work, the run would count as completed, and a job that panics every time
+// would look healthy.
 //
-// It logs the recovered value and a stack at error level. Inside a deferred
-// call, the panicking frames are still on the stack. The caller's next poll
-// fires normally. A WorkFunc that runs its steps under Panics (billing)
-// raises the first panic again itself, so this stack ends at
-// Repanic. The panic's own stack is on the first "step panicked; running the
-// rest" line, because each guard the panic passes on the way up logs one.
+// For a job that uses Panics, the logged stack ends at Repanic. The stack of
+// the panic itself is on the first "step panicked; running the rest" line.
 func leadOneTick(ctx context.Context, role leader.Role, interval time.Duration, gate leader.Gate, workFn WorkFunc) (led bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -103,7 +87,6 @@ func leadOneTick(ctx context.Context, role leader.Role, interval time.Duration, 
 			led, err = false, nil
 		}
 	}()
-	// A tick drops any instant ctx carries. Each job below it binds one per
-	// row: one read of the server's clock.
+	// Start without a time in ctx. Each row gets its own.
 	return gate.Lead(ctx, role, interval, func(ctx context.Context) { workFn(clock.WithoutInstant(ctx)) })
 }

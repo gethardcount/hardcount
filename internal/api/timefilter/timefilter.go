@@ -1,39 +1,18 @@
-// Package timefilter parses the ?from and ?to query parameters, and named
-// variants such as ?date_from and ?date_to, for the operator-facing list
-// and export endpoints. Every endpoint shares one contract, so an operator
-// who learns one endpoint can use the next one the same way.
+// Package timefilter reads the date filters of lists and exports, such as from
+// and to. All routes take the same two forms:
 //
-// It accepts two formats:
-//   - RFC3339 instants, such as "2026-01-01T00:00:00Z". The dashboard sends
-//     these, derived from the start and end of day in the tenant's time
-//     zone (ADR-010).
-//   - Bare YYYY-MM-DD dates, such as "2026-01-01". These are convenient for
-//     curl and CLI users running ad-hoc queries.
+//   - A time, such as "2026-01-01T00:00:00Z". The dashboard sends these, in
+//     the tenant's time zone (ADR-010).
+//   - A day, such as "2026-01-01", in UTC. As `to` it means the end of that
+//     day, so the day is included.
 //
-// A date-only value is anchored at UTC. `from` becomes 00:00:00Z, the
-// start of the day. `to` becomes 23:59:59.999999Z, the last microsecond of
-// the day, so the day named in `to` is included. That matches what an
-// operator typing "from=2026-01-01&to=2026-01-31" expects.
+// The end of a day is its last microsecond, 23:59:59.999999, because that is
+// the last time that Postgres can store.
 //
-// The end is the last microsecond, not the last second. Postgres
-// timestamptz keeps microseconds, so a 23:59:59Z bound would drop every row
-// stamped 23:59:59.000001 to .999999. It is not .999999999 either, because
-// Postgres cannot hold nanoseconds. Whether such a value is truncated or
-// rounded up to the next day's 00:00:00 depends on how it reaches the
-// server.
-//
-// Consumers do not all compare `to` the same way:
-//   - Inclusive (`<= to`): the invoice list and invoices.csv,
-//     customers.csv, usage-events.csv, the audit log and audit-log.csv.
-//   - Exclusive (`< to`): the usage event list and aggregate
-//     (/v1/usage-events, /v1/usage-events/aggregate), all through
-//     usage.buildUsageWhere, and customer usage and margin
-//     (/v1/customers/{id}/usage and /margin, through
-//     usage.AggregateClaims, and usage.CustomerProviderCost for margin's
-//     costs).
-//
-// For a date-only `to`, both read the same in practice. The exclusive
-// consumers miss only a row stamped at exactly 23:59:59.999999.
+// Most routes include the time `to` itself: the invoice and audit lists and
+// all exports. Two do not: usage events (usage.buildUsageWhere), and a
+// customer's usage and margin. For a day, that makes no difference in
+// practice.
 package timefilter
 
 import (
@@ -43,19 +22,10 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// ParseRange reads two named query parameters from the request and returns
-// their parsed time.Time values. A missing parameter returns the zero time,
-// and callers branch on IsZero to skip that side of the filter.
-//
-// It returns errs.Invalid on malformed input. The handler should pass that
-// to respond.FromError, which answers 422 validation_error naming the
-// parameter. It also refuses an inverted range (`to` before `from`). Equal
-// endpoints are allowed (see below).
-//
-// fromParam and toParam are usually "from" and "to", but the audit log uses
-// the legacy names "date_from" and "date_to". Pass the names the endpoint
-// already exposes. This helper does not normalize the names, because that
-// would change a URL contract that operators see.
+// ParseRange reads two query parameters, usually from and to. The audit log's
+// are date_from and date_to. A missing one is the zero time. A value that
+// cannot be read, or a `to` before `from`, is an errs.Invalid that names the
+// parameter.
 func ParseRange(r *http.Request, fromParam, toParam string) (from, to time.Time, err error) {
 	if v := r.URL.Query().Get(fromParam); v != "" {
 		from, err = parseOne(v, false)
@@ -69,22 +39,16 @@ func ParseRange(r *http.Request, fromParam, toParam string) (from, to time.Time,
 			return time.Time{}, time.Time{}, errs.Invalid(toParam, "must be RFC3339 (e.g. 2026-12-31T23:59:59Z) or YYYY-MM-DD")
 		}
 	}
-	// Refuse only an inverted range. Equal endpoints are a valid zero-width
-	// window for the inclusive consumers (>= and <=, listed in the package
-	// doc), so from==to selects the rows at exactly that instant. The
-	// exclusive consumers apply their own check: customer usage and
-	// margin refuse from==to, and the usage event list and aggregate return
-	// nothing.
+	// Two equal times are fine: where `to` is included, they select that one
+	// moment. Where it is not, the route decides.
 	if !from.IsZero() && !to.IsZero() && to.Before(from) {
 		return time.Time{}, time.Time{}, errs.Invalid(toParam, "must not be before `"+fromParam+"`")
 	}
 	return from, to, nil
 }
 
-// parseOne tries RFC3339 first (the canonical wire format), then a bare
-// YYYY-MM-DD as the operator-friendly fallback. endOfDay=true anchors a
-// date-only value at 23:59:59.999999Z instead of 00:00:00Z. The `to` side
-// of the range uses it, so the day named in the filter is included.
+// parseOne reads a time, or a day. With endOfDay, a day becomes its last
+// microsecond.
 func parseOne(s string, endOfDay bool) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t.UTC(), nil
@@ -103,10 +67,8 @@ func parseOne(s string, endOfDay bool) (time.Time, error) {
 // instant of a day it can hold.
 const endOfDayNanos = 999_999_000
 
-// errInvalidFormat is what parseOne returns for malformed input. Its
-// caller, ParseRange, wraps it in an errs.Invalid that carries the
-// parameter name and a format hint, so the 422 response says which field
-// to fix.
+// errInvalidFormat means that a value is neither a time nor a day. ParseRange
+// adds the parameter's name.
 var errInvalidFormat = invalidFormatError{}
 
 type invalidFormatError struct{}

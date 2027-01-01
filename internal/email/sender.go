@@ -1,3 +1,6 @@
+// Package email sends the emails that Hardcount writes to customers and to users
+// of the dashboard. An email waits in email_outbox and is tried again after a
+// failure.
 package email
 
 import (
@@ -26,98 +29,76 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/weblink"
 )
 
-// ErrSMTPNotConfigured is returned by every send path when SMTP_HOST
-// (and creds) are not set. We surface a real error rather than silently
-// pretending success — operator-visible failures beat invisible drops.
-// Local dev is expected to run MailHog or similar; the path "no SMTP
-// at all" is treated as a misconfiguration, not a graceful mode.
+// ErrSMTPNotConfigured is returned by every send when SMTP_HOST is not set. It
+// is an error because an email that is silently dropped would look sent.
 var ErrSMTPNotConfigured = errors.New("email: SMTP not configured (SMTP_HOST unset)")
 
-// Sender sends emails via SMTP. If SMTP is not configured, every send
-// returns ErrSMTPNotConfigured — callers must treat that as a real
-// failure, not a silent drop. Local dev should run MailHog or set
-// SMTP_HOST to a real relay.
-//
-// Customer-facing emails render as multipart/alternative (text + HTML)
-// with tenant-branded chrome pulled via SettingsReader. The password
-// reset stays plain text: it carries a security-sensitive token and has no
-// tenant branding to begin with.
+// Sender sends emails over SMTP. Emails to customers have a text and an HTML
+// part, with the tenant's name and logo. The password reset is plain text,
+// because it goes to a user of the dashboard.
 type Sender struct {
 	host     string
 	port     string
 	username string
 	password string
 	from     string
-	// tlsMode controls the transport security model:
-	//   "starttls" — connect plain, upgrade with STARTTLS (port 587).
-	//                Default; works with SendGrid, Postmark, Mailgun,
-	//                AWS SES port 587.
-	//   "implicit" — TLS-from-the-handshake (port 465). Required by
-	//                AWS SES port 465 and a few legacy providers.
-	//   "none"     — plain SMTP, no TLS. ONLY for local dev with a
-	//                tool like Mailpit/MailHog. deliver() rejects this
-	//                mode when APP_ENV=production (fail-loud at send).
+	// tlsMode is how the connection is encrypted:
+	//
+	//   - "starttls": connect, then switch to TLS. The default, usually port
+	//     587.
+	//   - "implicit": TLS from the start, usually port 465.
+	//   - "none": no encryption, for local development. deliver refuses it in
+	//     production.
 	tlsMode string
-	// prodEnv gates the tlsMode=none rejection (APP_ENV=production).
+	// prodEnv is true when APP_ENV is production. deliver then refuses "none".
 	prodEnv bool
 
-	// hostedInvoiceBaseURL controls where email CTAs point for the
-	// Stripe-parity hosted invoice page (T0-17). When unset, emails
-	// still render branded HTML but without the pay/view CTA button.
+	// hostedInvoiceBaseURL is where the hosted invoice page is. Without it,
+	// emails have no button.
 	hostedInvoiceBaseURL string
 
-	// settings, when non-nil, is consulted on every customer-facing
-	// send to fetch the tenant's branding (logo, brand color, company
-	// name, support URL, from-name). Nil => no branding: no logo, no
-	// seller name.
+	// settings holds the tenant's name, logo, color and support link. Without
+	// it, emails show none of them.
 	settings SettingsReader
 
-	// stripeReady answers whether the customer can pay an invoice online,
-	// for the invoice email's copy and button. Required: without it that
-	// send fails with ErrNoStripeCheck.
+	// stripeReady tells whether the customer can pay online. Without it, an
+	// invoice email with a pay link fails with ErrNoStripeCheck.
 	stripeReady StripeReadiness
 }
 
 // StripeReadiness reports whether a tenant's Stripe key for a mode can take a
-// card: the check the hosted invoice page makes before it offers Pay.
-// Implemented by *payment.StripeClients (KeyStateFor). A read error is an
-// error, never "not connected".
+// payment, as the hosted invoice page asks before it offers Pay.
+// *payment.StripeClients implements it. A failed read is an error, never "not
+// connected".
 type StripeReadiness interface {
 	KeyStateFor(ctx context.Context, tenantID string, livemode bool) (domain.StripeKeyState, error)
 }
 
-// ErrNoStripeCheck is the send error when no StripeReadiness is wired. An
-// email that would offer to pay online does not guess whether the hosted
-// page can take the payment.
+// ErrNoStripeCheck means that no StripeReadiness is set. The email must not
+// guess whether the customer can pay online.
 var ErrNoStripeCheck = errors.New("email: no Stripe connection check wired")
 
-// SettingsReader resolves a tenantID to the tenant's public-facing
-// settings. Satisfied by *tenant.SettingsStore at runtime; unit tests
-// pass a fake.
+// SettingsReader reads a tenant's settings. *tenant.SettingsStore implements
+// it.
 type SettingsReader interface {
 	Get(ctx context.Context, tenantID string) (domain.TenantSettings, error)
 }
 
-// NewSender creates an email sender from environment variables. When
-// SMTP_HOST is unset every send returns ErrSMTPNotConfigured —
-// `make dev` should run MailHog (docs/ops/email-setup.md) so the
-// dev path exercises the same error contract as production. appEnv is
-// config.Config.Env.
+// NewSender returns a sender that is set up from the SMTP_* environment
+// variables. appEnv is config.Config.Env. docs/ops/email-setup.md says how to
+// run a mail server for development.
 func NewSender(appEnv string) *Sender {
-	// config.Load refuses to start on an unknown SMTP_TLS, so in the server
-	// the mode is one of the three. A caller that skipped Load keeps the
-	// value it set, and deliver refuses to send with it: an unknown mode
-	// must never become a guessed transport.
+	// The server does not start with an unknown SMTP_TLS (config.Load). A
+	// program that skips that check keeps the unknown value, and deliver
+	// refuses to send with it. Never guess how to connect.
 	tlsMode, err := config.ParseSMTPTLS(os.Getenv("SMTP_TLS"))
 	if err != nil {
 		slog.Error("smtp transport: every send will fail", "error", err)
 		tlsMode = strings.TrimSpace(os.Getenv("SMTP_TLS"))
 	}
 	prodEnv := appEnv == "production"
-	// One line of boot-time truth about the transport mode: strict
-	// STARTTLS is the default, and a stale env pointing at a no-TLS
-	// sandbox will now fail loudly at send — this log is how the
-	// operator self-diagnoses that flip (P5 rollout rider).
+	// Log the mode at start-up. An operator whose mail server has no TLS can
+	// then see why sending fails.
 	slog.Info("smtp transport", "tls_mode", tlsMode, "strict_starttls", tlsMode == "starttls", "prod", prodEnv)
 	return &Sender{
 		host:                 strings.TrimSpace(os.Getenv("SMTP_HOST")),
@@ -131,38 +112,31 @@ func NewSender(appEnv string) *Sender {
 	}
 }
 
-// NewTestSender builds a Sender with explicit transport parameters —
-// test-only constructor (production always goes through NewSender's
-// env resolution) used to exercise deliver()'s strict-STARTTLS and
-// prod-none refusals against local fake servers.
+// NewTestSender returns a sender with the given connection settings, for
+// tests.
 func NewTestSender(host, port, tlsMode string, prodEnv bool) *Sender {
 	return &Sender{host: host, port: port, from: "test@example.com", tlsMode: tlsMode, prodEnv: prodEnv}
 }
 
-// DeliverForTest exposes deliver() to tests in this module.
+// DeliverForTest calls deliver, for tests.
 func (s *Sender) DeliverForTest(ctx context.Context, to string, body []byte) error {
 	return s.deliver(ctx, to, nil, body)
 }
 
 func (s *Sender) IsConfigured() bool { return s.host != "" }
 
-// SMTPHost returns the configured SMTP relay host (no port) for
-// startup-log diagnostics. Empty string when unconfigured. Only the
-// host name is exposed — never the credentials.
+// SMTPHost returns the mail server's host name, or "" when none is set.
 func (s *Sender) SMTPHost() string { return s.host }
 
-// FromAddress returns the SMTP_FROM envelope address (or its default), for
-// the read-only Settings → Email status. Not a secret.
+// FromAddress returns the address that emails are sent from, for Settings →
+// Email.
 func (s *Sender) FromAddress() string { return s.from }
 
-// TLSMode returns the transport mode: starttls, implicit or none.
+// TLSMode returns starttls, implicit or none.
 func (s *Sender) TLSMode() string { return s.tlsMode }
 
-// SendTestEmail sends a short plain-text message straight over SMTP (not
-// through the outbox), so the operator who asked sees the server's real
-// answer: ErrSMTPNotConfigured, a refused login, a dial timeout, or success.
-// Used only by Settings → Email "Send test email", which addresses it to the
-// signed-in member's own email.
+// SendTestEmail sends a short test message, for Settings → Email. It does not
+// go through the outbox, so the operator sees the mail server's own answer.
 func (s *Sender) SendTestEmail(ctx context.Context, to string) error {
 	subject := "Hardcount test email"
 	body := `This is a test email from Hardcount.
@@ -175,22 +149,18 @@ resets can be delivered from this server.
 	return s.sendPlain(ctx, to, "", subject, body)
 }
 
-// SetSettingsGetter wires the tenant settings store so Send* methods can
-// look up branding per email. Called from wire.go; optional for tests.
+// SetSettingsGetter sets where the tenant's settings are read from.
 func (s *Sender) SetSettingsGetter(g SettingsReader) { s.settings = g }
 
-// SetStripeReadiness wires the check behind the invoice email's pay
-// wording (canPayOnline). Required in the server.
+// SetStripeReadiness sets the check that canPayOnline uses. The server must
+// set it.
 func (s *Sender) SetStripeReadiness(r StripeReadiness) { s.stripeReady = r }
 
-// canPayOnline reports whether the customer can pay tenantID's invoice on the
-// hosted page: a key Stripe has not refused is connected for the mode on ctx.
-// Callers ask only when the email has a hosted link, so
-// HOSTED_INVOICE_BASE_URL, the page's other condition, is already set. The dispatcher pins
-// the outbox row's mode on ctx, which is the invoice's. It is read when the
-// email is rendered, the moment closest to the customer's click. A missing
-// check, a ctx with no mode, or a failed read is an error: the send fails and
-// the outbox retries the row.
+// canPayOnline reports whether the hosted page will let the customer pay: the
+// tenant has a Stripe key for ctx's mode that Stripe has not refused. It is
+// read when the email is sent, as close as possible to the customer's click.
+// If it cannot be known, the send fails and is tried again. Ask only for an
+// email that links to the page.
 func (s *Sender) canPayOnline(ctx context.Context, tenantID string) (bool, error) {
 	if s.stripeReady == nil {
 		return false, ErrNoStripeCheck
@@ -203,17 +173,15 @@ func (s *Sender) canPayOnline(ctx context.Context, tenantID string) (bool, error
 	return state == domain.StripeKeyConnected, err
 }
 
-// ErrInvalidRecipient marks a send whose To or Cc address is not one bare
-// address (domain.ValidateEmail). Every entry point has refused such an
-// address since 2026-10-18, but addresses stored before are not rewritten,
-// so the sender checks again: the send fails before any SMTP traffic,
-// IsPermanentSendError moves the outbox row to failed at once. The
-// operator fixes the address and sends again.
+// ErrInvalidRecipient means that a To or Cc address is not one plain address
+// (domain.ValidateEmail). Addresses are checked when they are saved, but an
+// older version may have stored a bad one. The email is given up at once, and
+// the operator has to correct the address.
 var ErrInvalidRecipient = errors.New("email: recipient is not a single valid email address")
 
-// checkRecipients applies domain.ValidateEmail to the To address and each
-// Cc address. The error names no address: it is stored as the outbox row's
-// last_error, which erasure does not scrub.
+// checkRecipients checks the To address and each Cc address. The error does
+// not name the address. It is stored in last_error, which stays when a
+// customer's data is erased.
 func checkRecipients(to string, cc []string) error {
 	if _, err := domain.ValidateEmail("to", to); err != nil {
 		return fmt.Errorf("%w (the To address)", ErrInvalidRecipient)
@@ -226,66 +194,39 @@ func checkRecipients(to string, cc []string) error {
 	return nil
 }
 
-// lookupLimit bounds the branding read of a send.
+// lookupLimit is how long reading the tenant's settings may take.
 const lookupLimit = 5 * time.Second
 
-// recipientReplyError marks the server's answer to RCPT TO, the one SMTP
-// step that names a recipient. deliver wraps that step's error in it; a
-// refusal at any other step is about the sender or the message, and
-// isPermanentSMTPBounce never reads it as a bounce.
+// recipientReplyError is the mail server's refusal of a recipient (RCPT TO).
+// isPermanentSMTPBounce looks only at these, because any other refusal is
+// about the sender or the message.
 type recipientReplyError struct{ err error }
 
 func (e recipientReplyError) Error() string { return e.err.Error() }
 func (e recipientReplyError) Unwrap() error { return e.err }
 
-// isPermanentSMTPBounce checks an SMTP send error for a
-// recipient-rejection permanent-failure reply: the recipient address itself
-// is bad, so the outbox gives the email up at once instead of retrying it
-// for two days. Sender-side 5xx codes (authentication failure, policy
-// reject, server refusal) are excluded: those mean the relay or its
-// settings are wrong, and the email is retried until the operator fixes
-// them, so the relay-broken alert fires.
+// isPermanentSMTPBounce reports whether the mail server refused the address
+// itself. The email is then given up at once. Any other refusal means that the
+// mail server or its settings are wrong, and the email is tried again until
+// the operator has fixed that. When in doubt it says no: a wasted try costs
+// less than an email given up for a wrong setting.
 //
-// Only the reply to RCPT TO can be a bounce. A refusal after MAIL FROM or
-// after the message is about the sender or the message, whatever its
-// code: SendGrid answers an unverified sender after the message with
-// "550 The from address does not match a verified Sender Identity.", no
-// status code, and a 5.1.x status after MAIL FROM (553 5.1.8, the sender's
-// domain does not exist) names the sender's address.
+// It reads only the answer to RCPT TO, because other answers can look the
+// same. SendGrid, for example, answers 550 after the message when it does not
+// accept the sender.
 //
-// Classification of the RCPT TO reply, per RFC 5321 + RFC 3463:
+// The codes that mean a bad address (RFC 5321, RFC 3463):
 //
-//	Basic 5xx codes that ARE recipient bounces:
-//	  550 - mailbox unavailable / no such user
-//	  551 - user not local (rare)
-//	  552 - storage quota exceeded
-//	  553 - mailbox name not allowed
+//   - 550, 551, 552 and 553.
+//   - Any 5xx whose reply starts with 5.1.x (address) or 5.2.x (mailbox).
+//   - Never 5.7.x, even with 550 to 553. It means that the sender is not
+//     allowed, and one wrong setting would otherwise give up every email.
+//   - No other code: 530, 534, 535 and 538 are about the login, 521 is about
+//     the server, and 554 can mean anything.
 //
-//	Basic 5xx codes that are NOT recipient bounces (sender/server):
-//	  521 - server doesn't accept mail
-//	  530 - access denied / auth required
-//	  534 - auth too weak
-//	  535 - authentication failed  (a wrong relay token lands here)
-//	  538 - encryption required
-//	  554 - transaction failed (ambiguous; conservatively excluded)
-//
-//	Enhanced status (X.Y.Z) at the start of the reply text:
-//	  5.1.x - addressing (recipient)   → bounce on any 5xx code
-//	  5.2.x - mailbox (recipient)      → bounce on any 5xx code
-//	  5.7.x - security/policy (sender) → not a bounce, even on 550-553:
-//	          relay denied, SPF/DMARC failure and blocklisted-IP replies
-//	          arrive as 550 5.7.1, and one misconfigured relay would
-//	          otherwise give up every email at once
-//	  anything else, or none           → the basic code decides
-//
-// Only a server REPLY can be a bounce, so the verdict is read from the
-// typed *textproto.Error (every wrap from deliver up to the outbox uses
-// %w) and never from the error text: a dial or read timeout prints
-// addresses and ports, and "10.5.1.2:587" or a local port 55012 reads
-// like a status or a 550 to a text scan. Bias: false negatives (real
-// bounces missed) cost wasted retries; false positives (a broken relay
-// read as bounces) give up emails that would have gone out once the relay
-// was fixed, so the classifier is conservative toward "not a bounce."
+// Read the codes from the server's reply (textproto.Error), never from the
+// text of the whole error. That can hold a network address such as
+// "10.5.1.2:587", which could pass for a code.
 func isPermanentSMTPBounce(err error) bool {
 	var rcpt recipientReplyError
 	if !errors.As(err, &rcpt) {
@@ -295,7 +236,7 @@ func isPermanentSMTPBounce(err error) bool {
 	if !errors.As(rcpt.err, &reply) {
 		return false
 	}
-	// A 4xx reply is transient even when its text quotes a 5.x.x status.
+	// A 4xx answer is temporary, even when its text quotes a 5.x.x status.
 	if reply.Code < 500 || reply.Code > 599 {
 		return false
 	}
@@ -308,27 +249,21 @@ func isPermanentSMTPBounce(err error) bool {
 			return false
 		}
 	}
-	// Only the recipient-rejection codes classify as a bounce. Every
-	// other 5xx is sender or server-side and is surfaced to the
-	// operator without flipping recipient state.
+	// Only these codes are about the recipient.
 	if reply.Code >= 550 && reply.Code <= 553 {
 		return true
 	}
 	return false
 }
 
-// brandingFor resolves branding for tenantID. Never errors: a missing
-// tenant, a cold-start settings row or a failed read gets empty branding,
-// so the email names no seller rather than a made-up one. ctx
-// must carry livemode (set by the request middleware for direct-send,
-// or constructed from the email_outbox row's livemode by the
-// dispatcher for the durable path).
+// brandingFor returns the tenant's name, logo, color and support link. When
+// they cannot be read it returns none, and the email names no seller. ctx must
+// carry the mode.
 func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 	if s.settings == nil || tenantID == "" {
 		return Branding{}
 	}
-	// lookupLimit on the settings query, so a slow tenant lookup doesn't stall
-	// the send path. Inherits livemode + tenant from the caller's ctx.
+	// Do not let a slow read hold up the send.
 	ctx, cancel := context.WithTimeout(ctx, lookupLimit)
 	defer cancel()
 	ts, err := s.settings.Get(ctx, tenantID)
@@ -347,36 +282,32 @@ func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 	}
 }
 
-// hostedInvoiceURL returns the shareable hosted-invoice URL for the
-// given public_token, or "" if either the token or the base URL is
-// missing. Empty string means "no CTA button" at the render layer.
+// hostedInvoiceURL returns the link to the hosted invoice page, or "" without
+// a token or a base URL. The email then has no button.
 func (s *Sender) hostedInvoiceURL(publicToken string) string {
 	if publicToken == "" || s.hostedInvoiceBaseURL == "" {
 		return ""
 	}
 	link, err := weblink.Build(s.hostedInvoiceBaseURL, nil, "invoice", publicToken)
 	if err != nil {
-		// Start-up refuses a set HOSTED_INVOICE_BASE_URL that is not a URL,
-		// so only a process that skipped that check gets here. The email
-		// goes without the link, as with no address.
+		// The server does not start with an invalid HOSTED_INVOICE_BASE_URL,
+		// so only a program that skipped that check gets here. Send the email
+		// without the link.
 		slog.Error("hosted invoice link not built", "error", err)
 		return ""
 	}
 	return link
 }
 
-// ---- Customer-facing emails (HTML + plaintext multipart) ----
+// ---- Emails to customers (text and HTML) ----
 
-// SendInvoice sends an invoice email with PDF attachment. publicToken
-// is the hosted_invoice_url credential (T0-17) — empty means no pay CTA.
-// ctx must carry livemode for the branding lookup and the Stripe check;
-// the request handler sets it via auth middleware, the outbox dispatcher
-// derives it from the email_outbox row.
+// SendInvoice sends an invoice with its PDF. Without publicToken it has no
+// link. ctx must carry the mode.
 //
-// The email offers "View & pay" only when the hosted page will offer Pay: the
-// invoice is owed and has a hosted page, it is not written off or paid
-// from credit (a usage invoice), and Stripe is connected (canPayOnline). The Stripe check is read last, so a failed read never holds
-// up another invoice's email.
+// It offers "View & pay" only when the hosted page will offer Pay: the invoice
+// is owed, is not written off, is not paid from credit, and Stripe is
+// connected. Stripe is asked last, and only if the rest holds, so a failed
+// read cannot hold up an email that does not need it.
 func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, totalCents int64, currency string, pdfBytes []byte, publicToken string, writtenOff, paidFromCredit bool) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
@@ -416,9 +347,9 @@ func (s *Sender) SendInvoice(ctx context.Context, tenantID, to string, cc []stri
 	})
 }
 
-// SendTopupOffer sends the link to buy prepaid credit on an unpaid top-up:
-// pay is what the customer pays, credit what they get. It attaches no PDF,
-// because a top-up has no document until it is paid.
+// SendTopupOffer sends the link to buy prepaid credit. pay is what the
+// customer pays, and credit what they get. It has no PDF, because a top-up has
+// no document until it is paid.
 func (s *Sender) SendTopupOffer(ctx context.Context, tenantID, to string, cc []string, customerName string, pay domain.TopupPay, credit domain.TopupCredit, currency, publicToken string) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
@@ -440,8 +371,8 @@ func (s *Sender) SendTopupOffer(ctx context.Context, tenantID, to string, cc []s
 	})
 }
 
-// SendPaymentReceipt sends a receipt after successful payment. credit is set
-// only for a top-up, whose receipt also says what credit was added.
+// SendPaymentReceipt sends a receipt. credit is set only for a top-up, whose
+// receipt also says what credit was added.
 func (s *Sender) SendPaymentReceipt(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber string, amountCents int64, currency, publicToken string, credit *domain.TopupCredit) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
@@ -465,9 +396,9 @@ func (s *Sender) SendPaymentReceipt(ctx context.Context, tenantID, to string, cc
 	})
 }
 
-// SendPaymentFailed notifies a customer about a failed charge. ask
-// DeclineAskConfirm sends the "confirm your payment" copy instead: the bank
-// wants the customer to confirm it, and nothing was declined.
+// SendPaymentFailed tells a customer that a charge failed. With
+// DeclineAskConfirm it asks them to confirm the payment instead, because
+// nothing was declined.
 func (s *Sender) SendPaymentFailed(ctx context.Context, tenantID, to string, cc []string, customerName, invoiceNumber, reason, publicToken string, ask domain.DeclineAsk) error {
 	brand := s.brandingFor(ctx, tenantID)
 	hostedURL := s.hostedInvoiceURL(publicToken)
@@ -493,21 +424,12 @@ func (s *Sender) SendPaymentFailed(ctx context.Context, tenantID, to string, cc 
 	})
 }
 
-// SendPaymentSetupLink emails the operator-initiated "add a payment
-// method" link, for an operator clicking "Send Setup Link" on a
-// customer page: the customer needs a card on file. operatorNote
-// is an optional free-form prefix the operator typed into the
-// dashboard dialog (e.g. "Your card on file expired last week —
-// here's a link to update it.").
+// SendPaymentSetupLink asks a customer to add a payment method, when an
+// operator sends it from the customer page. operatorNote is what the operator
+// wrote, or empty.
 func (s *Sender) SendPaymentSetupLink(ctx context.Context, tenantID, to, customerName, operatorNote, setupURL string) error {
-	// Required: the email body promises "use the secure link below" —
-	// without the URL we'd render a CTA-less email with that copy and
-	// no actionable button (silent template fallback via
-	// `{{if .CTAURL}}` in renderLayout). Surfaced 2026-05-29: an
-	// older outbox row written by a pre-SetupURL binary dispatched
-	// with empty CTA and the customer received a useless email.
-	// Per feedback_no_silent_fallbacks — fail loud at the boundary
-	// instead of producing a broken email.
+	// The text says "use the secure link below". Refuse to send it without
+	// one.
 	if setupURL == "" {
 		return fmt.Errorf("setup_url required: refusing to send payment-setup email with no link")
 	}
@@ -534,12 +456,10 @@ func (s *Sender) SendPaymentSetupLink(ctx context.Context, tenantID, to, custome
 	})
 }
 
-// SendCreditNote emails the credit-note document (ADR-082 rider).
-// invoiceNumber is the APPLIED invoice, named in the body so finance
-// can match the credit against the bill it adjusts. revokedCreditCents is
-// the credit the note revoked (on a top-up), 0 for any other note;
-// returnedByBank marks the note of a dispute the customer's bank won.
-// No CTA — no hosted CN page exists; the attached PDF is the document.
+// SendCreditNote sends a credit note's PDF. invoiceNumber is the invoice that
+// the note is for. revokedCreditCents is the credit that a refund of a top-up
+// took back, or 0. returnedByBank is true for a dispute that the customer's
+// bank won. There is no link, because a credit note has no hosted page.
 func (s *Sender) SendCreditNote(ctx context.Context, tenantID, to string, cc []string, customerName, creditNoteNumber, invoiceNumber string, amountCents, revokedCreditCents int64, returnedByBank bool, currency string, pdfBytes []byte) error {
 	brand := s.brandingFor(ctx, tenantID)
 	subject, contentHTML := renderCreditNoteHTML(customerName, creditNoteNumber, invoiceNumber, amountCents, revokedCreditCents, returnedByBank, currency, brand.CompanyName)
@@ -561,8 +481,7 @@ func (s *Sender) SendCreditNote(ctx context.Context, tenantID, to string, cc []s
 	})
 }
 
-// ---- Operator-facing emails (plain text; carry security tokens, no
-// tenant branding context) ----
+// ---- Emails to users of the dashboard (plain text) ----
 
 func (s *Sender) SendPasswordReset(ctx context.Context, tenantID, to, displayName, resetURL string) error {
 	if resetURL == "" {
@@ -582,27 +501,25 @@ If you didn't request this, you can safely ignore this email — your current pa
 	return s.sendPlain(ctx, to, "", subject, body)
 }
 
-// ---- Plaintext fallback bodies (multipart/alternative text part) ----
+// ---- The text part of each email ----
 
 func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL string, zeroDue, writtenOff, paidFromCredit, payOnline bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
 	if zeroDue {
-		// Plumbed amount_due==0: same fact the HTML twin adapts on —
-		// never ask the customer to pay a settled invoice.
+		// Nothing is owed, so do not ask for a payment.
 		fmt.Fprintf(&b, "Invoice %s is ready. It is settled — no payment is needed.\n\n", invoiceNumber)
 		if hostedURL != "" {
 			fmt.Fprintf(&b, "View online: %s\n\n", hostedURL)
 		}
 	} else if writtenOff {
-		// Same fact the HTML twin adapts on: no Pay button on the hosted page.
+		// The hosted page has no Pay button for a written-off invoice.
 		fmt.Fprintf(&b, "Invoice %s is now available.\n\nAmount due: %s\nCurrency: %s\n\n%s\n\n", invoiceNumber, amount, strings.ToUpper(currency), closedForOnlinePayment)
 		if hostedURL != "" {
 			fmt.Fprintf(&b, "View online: %s\n\n", hostedURL)
 		}
 	} else if paidFromCredit {
-		// Same fact the HTML twin adapts on: no Pay button on a usage
-		// invoice's hosted page.
+		// The hosted page has no Pay button for a usage invoice.
 		fmt.Fprintf(&b, "Invoice %s is ready.\n\nAmount due: %s\nCurrency: %s\n\n%s\n\n", invoiceNumber, amount, strings.ToUpper(currency), paidFromCreditCopy)
 		if hostedURL != "" {
 			fmt.Fprintf(&b, "View online: %s\n\n", hostedURL)
@@ -613,8 +530,7 @@ func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL st
 		case hostedURL != "" && payOnline:
 			fmt.Fprintf(&b, "View or pay online: %s\n\n", hostedURL)
 		case hostedURL != "":
-			// Same fact the HTML twin adapts on: no Pay button on the hosted
-			// page without Stripe for the invoice's mode.
+			// Without Stripe, the hosted page has no Pay button.
 			fmt.Fprintf(&b, "%s\n\nView online: %s\n\n", payAsArranged, hostedURL)
 		}
 	}
@@ -622,8 +538,7 @@ func invoiceTextBody(customerName, invoiceNumber, amount, currency, hostedURL st
 	return b.String()
 }
 
-// topupOfferTextBody is the plain-text part of the top-up offer
-// (renderTopupOfferHTML).
+// topupOfferTextBody is the text part of renderTopupOfferHTML.
 func topupOfferTextBody(customerName, companyName string, pay domain.TopupPay, credit domain.TopupCredit, currency, hostedURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hi %s,\n\n%s\n\n", customerName, strings.Join(topupOfferCopy(companyName, pay, credit, currency), "\n\n"))
@@ -645,8 +560,7 @@ func receiptTextBody(customerName, invoiceNumber, amount, hostedURL string, cred
 	return b.String()
 }
 
-// confirmPaymentTextBody is the plain-text part of the "confirm your
-// payment" email (renderConfirmPaymentHTML).
+// confirmPaymentTextBody is the text part of renderConfirmPaymentHTML.
 func confirmPaymentTextBody(customerName, invoiceNumber, hostedURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hi %s,\n\n", customerName)
@@ -684,19 +598,15 @@ The link expires in 24 hours and can only be used once.
 `, customerName, intro, setupURL)
 }
 
-// ---- Low-level send helpers ----
+// ---- Sending ----
 
-// richMessage is a multipart/alternative-or-mixed email payload. When
-// AttachmentData is set the envelope becomes multipart/mixed containing
-// a multipart/alternative (text+html) part plus the attachment; otherwise
-// it's multipart/alternative directly.
+// richMessage is an email with a text and an HTML part, and a PDF if
+// AttachmentData is set.
 type richMessage struct {
 	TenantID string
 	To       string
-	// Cc are the additional billing recipients (ADR-082) — rendered as a
-	// visible Cc: header and RCPT'd in the same SMTP transaction. Only
-	// billing-document/billing-state emails populate it; the
-	// credential-bearing types have no cc parameter by construction.
+	// Cc is the customer's other billing addresses. Everyone sees them in the
+	// email. An email that carries a secret link has no cc parameter.
 	Cc             []string
 	Subject        string
 	TextBody       string
@@ -727,37 +637,28 @@ func (s *Sender) sendRich(ctx context.Context, msg richMessage) error {
 	return nil
 }
 
-// deliver dispatches the rendered RFC-5322 message via SMTP. ONE code
-// path for all three transport modes (P5 — the previous split routed
-// starttls/none through smtp.SendMail, which had NO dial timeout, NO
-// exchange deadline, and — critically — upgraded to TLS only
-// OPPORTUNISTICALLY: a MITM stripping the STARTTLS advertisement
-// silently downgraded invoice traffic to plaintext):
+// deliver sends a finished message over SMTP:
 //
-//   - dial: DialContext with a 10s cap (honors ctx cancellation);
-//   - deadline: the whole SMTP exchange bounded by min(30s, ctx
-//     remaining) so a stalled server can't out-live the per-row budget;
-//   - starttls: STRICT — a server that doesn't advertise STARTTLS is a
-//     hard error (set SMTP_TLS=none explicitly for local sandboxes);
-//   - none: forbidden in production (fails loudly at send; the config
-//     comment used to CLAIM this check existed);
-//   - AUTH: only when credentials are configured AND the server
-//     advertises AUTH (Mailpit and friends advertise none — the old
-//     implicit path always authed and broke no-auth sandboxes).
+//   - Connecting takes at most 10 s. All that follows takes at most 30 s, or
+//     what is left of ctx.
+//   - "starttls" fails when the server does not offer STARTTLS. Otherwise
+//     someone between the two could remove the offer, and the email would go
+//     out unencrypted.
+//   - "none" is refused in production.
+//   - It logs in only when a user or password is set and the server offers a
+//     login, because test mail servers offer none.
 //
-// Per-recipient policy (ADR-082): any rejection of the primary `to` RCPT
-// is a hard error. A CC RCPT *protocol* rejection (a *textproto.Error
-// reply) is handled INTERNALLY: WARN, drop that address, continue — it
-// must never surface as deliver's return error, or the outbox would read
-// it as the primary's failure and retry or dead-letter the whole email. A
-// CC *transport* error (dial/deadline/IO) aborts the whole send: DATA
-// hasn't been sent yet, so the retry is safe and nothing was delivered.
+// If the server refuses the To address, that is an error. If it refuses a Cc
+// address, that address is dropped with a warning and the others still get the
+// email. An error for it would make the outbox send the whole email again, or
+// give it up. If the connection fails at a Cc address, the send is an error;
+// nothing has been sent by then, so trying again is safe.
 func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byte) error {
 	switch s.tlsMode {
 	case "starttls", "implicit", "none":
 	default:
-		// Nothing below may run with a mode it does not know: an unknown one
-		// would take the plain-text dial and skip STARTTLS.
+		// An unknown mode would connect without encryption below, so refuse
+		// it.
 		return fmt.Errorf("SMTP_TLS=%q is not a transport (starttls, implicit or none), so nothing was sent", s.tlsMode)
 	}
 	if s.tlsMode == "none" && s.prodEnv {
@@ -769,7 +670,7 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 	var conn net.Conn
 	var err error
 	if s.tlsMode == "implicit" {
-		// TLS-from-handshake (port 465 / SMTPS).
+		// TLS from the start, usually port 465.
 		conn, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: s.host}}).DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
@@ -778,18 +679,16 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 		return fmt.Errorf("smtp dial (%s): %w", s.tlsMode, err)
 	}
 
-	// Bound the whole exchange: 30s, clamped to the caller's remaining
-	// budget so the per-row ctx (outbox dispatcher) is authoritative.
+	// Limit the whole exchange to 30 s, or to what is left of ctx.
 	deadline := time.Now().Add(30 * time.Second)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	_ = conn.SetDeadline(deadline)
 
-	// Close the raw conn unconditionally: Quit's command fails on a
-	// dead/deadline-expired server BEFORE the transport closes, leaking
-	// one fd per stalled row per tick (verifier catch). Close after a
-	// clean Quit is an idempotent no-op error.
+	// Close the connection in any case. Quit returns before it closes when the
+	// server no longer answers, and the connection would stay open. Closing
+	// twice does no harm.
 	defer func() { _ = conn.Close() }()
 	c, err := smtp.NewClient(conn, s.host)
 	if err != nil {
@@ -816,8 +715,7 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 	if err := c.Mail(s.from); err != nil {
 		return fmt.Errorf("smtp mail from: %w", err)
 	}
-	// Only RCPT TO errors are wrapped as recipientReplyError: no other
-	// step's refusal is the recipient's bounce (see isPermanentSMTPBounce).
+	// Only this step's refusal can mean a bad address (isPermanentSMTPBounce).
 	if err := c.Rcpt(to); err != nil {
 		return fmt.Errorf("smtp rcpt to: %w", recipientReplyError{err})
 	}
@@ -825,15 +723,14 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 		if err := c.Rcpt(addr); err != nil {
 			var proto *textproto.Error
 			if errors.As(err, &proto) {
-				// The server REPLIED rejecting this one recipient — the
-				// transaction is intact and the remaining recipients
-				// still receive.
+				// The server refused this one address. The others still get
+				// the email.
 				slog.WarnContext(ctx, "smtp rcpt rejected for cc recipient — dropped from this send",
 					"cc", addr, "code", proto.Code, "error", err)
 				continue
 			}
-			// Transport/IO failure: nothing has been delivered (DATA not
-			// sent) — abort so the outbox retry re-drives the whole send.
+			// The connection failed. Nothing has been sent, so the outbox can
+			// safely try again.
 			return fmt.Errorf("smtp rcpt cc: %w", err)
 		}
 	}
@@ -851,7 +748,7 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 	return nil
 }
 
-// sendPlain is the text-only path for operator emails that stay simple.
+// sendPlain sends an email that has only text.
 func (s *Sender) sendPlain(ctx context.Context, to, fromName, subject, body string) error {
 	if !s.IsConfigured() {
 		return ErrSMTPNotConfigured
@@ -871,17 +768,13 @@ func (s *Sender) sendPlain(ctx context.Context, to, fromName, subject, body stri
 	return nil
 }
 
-// ---- Message building ----
+// ---- Building the message ----
 //
-// go-mail builds the message bytes; deliver() sends them. Building by hand
-// had left out the Date and Message-ID headers (RFC 5322 §3.6), labelled
-// UTF-8 text "7bit", and sent long HTML and operator-note lines whole,
-// past SMTP's 1,000-octet limit (RFC 5321 §4.5.3.1.6). go-mail encodes
-// text parts as quoted-printable and the attachment as base64, both in
-// lines of at most 76 octets, and encodes non-ASCII header text.
+// go-mail builds the message. It adds the Date header and breaks long lines,
+// which SMTP limits to 1,000 bytes.
 
-// buildRich renders a multipart/alternative (text + HTML) message, wrapped
-// in multipart/mixed when it carries the PDF attachment.
+// buildRich builds a message with a text and an HTML part, and the PDF if
+// there is one.
 func (s *Sender) buildRich(msg richMessage, cc []string) ([]byte, error) {
 	m, err := s.newMessage(msg.FromName, msg.To, cc, msg.Subject)
 	if err != nil {
@@ -896,7 +789,7 @@ func (s *Sender) buildRich(msg richMessage, cc []string) ([]byte, error) {
 	return writeMessage(m)
 }
 
-// buildPlain renders a single text/plain message.
+// buildPlain builds a message that has only text.
 func (s *Sender) buildPlain(to, fromName, subject, body string) ([]byte, error) {
 	m, err := s.newMessage(fromName, to, nil, subject)
 	if err != nil {
@@ -906,19 +799,15 @@ func (s *Sender) buildPlain(to, fromName, subject, body string) ([]byte, error) 
 	return writeMessage(m)
 }
 
-// newMessage sets the headers every Hardcount email carries.
+// newMessage sets the headers that every email has.
 //
-// Addresses go in as net/mail values, never as "Name <addr>" text to
-// parse: FromFormat would mangle a tenant name holding quotes or
-// backslashes. net/mail encodes the display name, so a name carrying
-// CR/LF cannot start a header line, but it writes the domain part of an
-// address as given; an address with a control character is refused here
-// rather than written into a header.
+// Names and addresses go in as net/mail values, because go-mail's FromFormat
+// would garble a name with quotes or backslashes. net/mail encodes the name,
+// so a line break in it cannot start another header. It does not encode the
+// address, so an address with a control character is refused here.
 //
-// The Message-ID is a random 130-bit value on the SMTP_FROM domain, the
-// domain the operator authenticates with SPF and DKIM. go-mail adds the
-// Date (the time the bytes are built) and MIME-Version headers itself. No
-// User-Agent header names the library.
+// The Message-ID is random and on the domain of SMTP_FROM, which the operator
+// sets up SPF and DKIM for.
 func (s *Sender) newMessage(fromName, to string, cc []string, subject string) (*gomail.Msg, error) {
 	for _, addr := range append([]string{s.from, to}, cc...) {
 		if strings.IndexFunc(addr, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
@@ -929,7 +818,7 @@ func (s *Sender) newMessage(fromName, to string, cc []string, subject string) (*
 	m.FromMailAddress(&mail.Address{Name: fromName, Address: s.from})
 	m.ToMailAddress(&mail.Address{Address: to})
 	if len(cc) > 0 {
-		// Visible Cc (ADR-082): one header listing every kept address.
+		// One Cc header with every address.
 		addrs := make([]*mail.Address, len(cc))
 		for i, a := range cc {
 			addrs[i] = &mail.Address{Address: a}
@@ -949,7 +838,7 @@ func writeMessage(m *gomail.Msg) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// ---- Utilities ----
+// ---- Helpers ----
 
 func formatAmount(cents int64, currency string) string {
 	return fmt.Sprintf("%s %d.%02d", strings.ToUpper(currency), cents/100, cents%100)
@@ -979,12 +868,11 @@ The credit note PDF is attached for your records.
 
 type creditNoteFigure struct{ label, amount string }
 
-// creditNoteFigures are the amounts a credit-note email states. A note that
-// revoked credit refunds its total for that credit; any other credited its
-// total. The refund is named without a tense: the email can be sent at any
-// time after the note is issued, whatever its card refund's state, and the
-// attached PDF says that state. The note of a dispute the customer's bank won
-// says the bank returned its total, and the credit revoked if any.
+// creditNoteFigures returns the amounts that a credit note's email names. A
+// note that took credit back refunds its total for that credit. The note of a
+// dispute that the bank won says that the bank returned it. Any other note
+// credits it. The email does not say whether the card refund has arrived,
+// because that can change after it is sent. The PDF says so.
 func creditNoteFigures(amountCents, revokedCreditCents int64, returnedByBank bool, currency string) []creditNoteFigure {
 	if returnedByBank {
 		figures := []creditNoteFigure{{"Returned by your bank in a dispute", formatAmount(amountCents, currency)}}

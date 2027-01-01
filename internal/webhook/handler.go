@@ -16,7 +16,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/errs"
 )
 
-// AuditLogger is the narrow audit surface webhook handler uses.
+// AuditLogger writes an audit row.
 type AuditLogger interface {
 	Log(ctx context.Context, tenantID, action, resourceType, resourceID, resourceLabel string, metadata map[string]any) error
 }
@@ -30,10 +30,8 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// SetAuditLogger wires audit on webhook endpoint lifecycle + manual
-// event replays. Endpoint URL changes + secret rotations are
-// integration-security events; manual replays change downstream
-// state and need forensic trail.
+// SetAuditLogger sets the audit logger. Changing an endpoint, rotating its
+// secret and replaying an event are written to the audit log.
 func (h *Handler) SetAuditLogger(a AuditLogger) {
 	h.auditLogger = a
 }
@@ -137,8 +135,8 @@ func (h *Handler) deleteEndpoint(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-// updateEndpoint is the Stripe-shaped PATCH: url / description / events /
-// active mutate WITHOUT rotating the signing secret.
+// updateEndpoint changes an endpoint's URL, description, events or active
+// flag. The signing secret stays the same.
 func (h *Handler) updateEndpoint(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	id := chi.URLParam(r, "id")
@@ -183,7 +181,7 @@ func (h *Handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Record rotation without the secret value (security-critical).
+	// Leave the secret out: whoever reads the log could sign events with it.
 	_ = h.auditLogger.Log(r.Context(), tenantID, domain.AuditActionRotate, "webhook_endpoint", id, "", nil)
 
 	respond.JSON(w, http.StatusOK, result)
@@ -232,10 +230,8 @@ type EventRow struct {
 	DeliveryStatus string `json:"delivery_status"`
 }
 
-// replayEventV2 is the Week 6 dashboard-facing replay handler. Returns
-// the full ReplayResult ({event_id, replay_of, status: "queued"}) so
-// the dashboard can highlight the new clone and toast
-// the audit pivot.
+// replayEventV2 sends an event again to every endpoint that listens for it,
+// and answers with the ReplayResult.
 func (h *Handler) replayEventV2(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -260,17 +256,14 @@ func (h *Handler) replayEventV2(w http.ResponseWriter, r *http.Request) {
 	respond.JSON(w, http.StatusOK, res)
 }
 
-// EndpointDeliveryView is the endpoint drill-down row: one receiver's
-// history across events, so each row names the business fact it carried
-// (event_type) rather than the receiver (which is the page's own
-// subject). Snake_case pinned by TestWireShape_EndpointDeliveries.
+// EndpointDeliveryView is one row in the list of an endpoint's deliveries. It
+// names the event, because the page is about one endpoint.
+// TestWireShape_EndpointDeliveries checks the JSON names.
 type EndpointDeliveryView struct {
 	ID        string `json:"id"`
 	EventID   string `json:"event_id"`
 	EventType string `json:"event_type"`
-	// IsReplay marks rows born from an operator replay (event-wide or
-	// single-receiver) — the drill-down badges them the same way the
-	// event timeline does.
+	// IsReplay is true for a delivery that an operator sent again.
 	IsReplay        bool       `json:"is_replay"`
 	ReplayOfEventID string     `json:"replay_of_event_id,omitempty"`
 	Status          string     `json:"status"`
@@ -283,10 +276,9 @@ type EndpointDeliveryView struct {
 	NextRetryAt     *time.Time `json:"next_retry_at"`
 }
 
-// listEndpointDeliveries serves GET /endpoints/{id}/deliveries — the
-// endpoint drill-down, one page of its deliveries. A deleted endpoint 404s
-// instead of rendering an empty-but-healthy-looking history; the endpoint
-// itself is GET /endpoints/{id}.
+// listEndpointDeliveries serves GET /endpoints/{id}/deliveries: one page of an
+// endpoint's deliveries. A deleted endpoint answers 404, because an empty list
+// would look as if all were well.
 func (h *Handler) listEndpointDeliveries(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantID(r.Context())
 	endpointID := chi.URLParam(r, "id")
@@ -328,10 +320,9 @@ func (h *Handler) listEndpointDeliveries(w http.ResponseWriter, r *http.Request)
 	respond.List(w, out, total)
 }
 
-// replayDelivery serves POST /endpoints/{id}/deliveries/{deliveryID}/replay
-// — the single-receiver replay. Unlike the event-wide replay it never
-// touches other endpoints, so fixing one broken receiver doesn't spray
-// duplicates at the healthy ones.
+// replayDelivery serves POST /endpoints/{id}/deliveries/{deliveryID}/replay:
+// it sends one delivery again, to its own endpoint only. Other endpoints do
+// not get the event twice.
 func (h *Handler) replayDelivery(w http.ResponseWriter, r *http.Request) {
 	if !respond.NoBody(w, r) {
 		return
@@ -358,17 +349,13 @@ func (h *Handler) replayDelivery(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeliveryView is one delivery in an event's timeline: its number, status,
-// latest answer and times.
-//
-// Snake_case throughout — pinned by TestWireShape_WebhookEventDeliveries.
+// latest answer and times. TestWireShape_WebhookEventDeliveries checks the
+// JSON names.
 type DeliveryView struct {
 	ID      string `json:"id"`
 	EventID string `json:"event_id"`
-	// EndpointID stays for machine use, but the timeline is an operator
-	// surface: EndpointURL/EndpointDescription are what let a human
-	// answer "which of my receivers is this?" without cross-referencing
-	// an opaque id against a page that never displays ids. Resolved by
-	// the store's historical join, so they survive endpoint deletion.
+	// EndpointURL and EndpointDescription tell a person which endpoint this
+	// was. They are there also when it has been deleted since.
 	EndpointID          string     `json:"endpoint_id"`
 	EndpointURL         string     `json:"endpoint_url"`
 	EndpointDescription string     `json:"endpoint_description"`
@@ -384,10 +371,8 @@ type DeliveryView struct {
 	ReplayEventID       string     `json:"replay_event_id"`
 }
 
-// DeliveriesResponse wraps the timeline. We surface root_event_id so
-// the dashboard can confirm it received the original-pivot's chain
-// (matters when the operator clicked Replay from a clone — the chain
-// is still rooted at the original).
+// DeliveriesResponse is an event's timeline. RootEventID is the original
+// event, also when the request named a replay of it.
 type DeliveriesResponse struct {
 	RootEventID string         `json:"root_event_id"`
 	Deliveries  []DeliveryView `json:"deliveries"`
@@ -400,10 +385,8 @@ func (h *Handler) listDeliveriesEnriched(w http.ResponseWriter, r *http.Request)
 	tenantID := auth.TenantID(r.Context())
 	eventID := chi.URLParam(r, "id")
 
-	// Resolve the root: an operator opening the dashboard after
-	// clicking Replay on a clone might paste the clone's ID; the
-	// timeline should still root at the original so the audit chain
-	// shows the full history.
+	// Find the original event. The request may name a replay, and the timeline
+	// must show the whole history.
 	root, err := h.svc.GetEvent(r.Context(), tenantID, eventID)
 	if errors.Is(err, errs.ErrNotFound) {
 		respond.NotFound(w, r, "webhook event")

@@ -1,11 +1,6 @@
-// hardcount-bench-seed prepares a database for an ingest benchmark and prints
-// the credentials the load generator needs. It does not generate load.
-//
-// k6 generates the load (scripts/bench-rig/ingest.js). This binary does the
-// two things k6 cannot do, and both need Hardcount's own code. It creates the
-// bench tenant, customers and meter in the right livemode partition. It also
-// mints an API key through auth, which owns the salt-and-hash format. A
-// hand-rolled copy of that format would stop matching without a word.
+// hardcount-bench-seed prepares a database for a benchmark of usage ingest and
+// prints what the load generator needs (scripts/bench-rig/ingest.js). It
+// creates a tenant, customers, a meter and an API key. It sends no load.
 //
 // Usage:
 //
@@ -19,20 +14,13 @@
 //	 "external_customer_id_prefix":"bench-customer-",
 //	 "external_customer_id":"bench-customer-000","customer_id":"hc_cus_bench_000"}
 //
-// It creates BENCH_CUSTOMERS customers (default 200), not one. With a single
-// customer the run is a pathological case, not a benchmark. Every event lands
-// on one customer_id, so the resolve cache never misses and the btrees append
-// to one hot edge. Worst of all, the responsiveness probe's per-customer
-// usage aggregate reads every row in the table for its one customer. At 1.1M
-// rows that already costs ~180ms on a warm laptop. On the AWS rig the probe
-// would then report the product as degraded, for a reason no real tenant
-// would hit. Customers are numbered NNN, so the load generator can pick one
-// arithmetically.
+// It creates BENCH_CUSTOMERS customers, 200 by default. With only one, all
+// events would belong to that customer. Reading their usage would then read
+// the whole table, which no real tenant does, and the result would look worse
+// than it is. The customers are numbered, so the load generator can choose one.
 //
-// It is idempotent, so it is safe to re-run. The fixtures are test-mode
-// (livemode=false), so a key minted here authenticates into the same
-// partition the fixtures live in. A key minted in the other mode sees no
-// bench data.
+// Everything is in the mode of BENCH_LIVEMODE, live by default. It can run
+// again on the same database: what exists is kept, and the key is new.
 package main
 
 import (
@@ -97,12 +85,11 @@ func main() {
 
 	db := postgres.NewDB(pool)
 
-	// BENCH_LIVEMODE selects the mode the benchmark ingests in, and the
-	// default is live, as in production. The bench database is throwaway, so
-	// live mode here touches no money.
+	// BENCH_LIVEMODE chooses the mode, live by default, as in production. No
+	// money moves, because the database is only for this.
 	livemode := benchLivemode()
-	// The key-minting path reads WithLivemode (auth opens a TxTenant). It
-	// does not reach the fixture INSERTs: see the note in bootstrapFixtures.
+	// This sets the key's mode. The customers and the meter get theirs in
+	// bootstrapFixtures.
 	ctx := postgres.WithLivemode(context.Background(), livemode) //nolint:forbidigo // ctx-root: a command
 
 	n := benchCustomerCount()
@@ -115,9 +102,8 @@ func main() {
 		"customer_count":              strconv.Itoa(n),
 		"customer_id_prefix":          benchCustomerIDPrefix,
 		"external_customer_id_prefix": benchCustomerExternalPrefix,
-		// The first customer, for callers that need only one (bringup's
-		// smoke test). /v1/usage-events/aggregate?customer_id= takes the
-		// internal id, not the external one.
+		// The first customer, for a caller that needs only one.
+		// /v1/usage-events/aggregate?customer_id= takes the internal ID.
 		"external_customer_id": fmt.Sprintf("%s%03d", benchCustomerExternalPrefix, 0),
 		"customer_id":          fmt.Sprintf("%s%03d", benchCustomerIDPrefix, 0),
 	}
@@ -126,10 +112,8 @@ func main() {
 	}
 }
 
-// bootstrapFixtures makes sure the benchmark tenant, customers and meter
-// exist. It is idempotent. It uses TxBypass because this is a CLI tool with
-// full database access. The runtime path sets tenant_id per request with
-// TxTenant, as usual.
+// bootstrapFixtures creates the tenant, the customers and the meter, if they
+// do not exist. It uses TxBypass, because it also creates the tenant.
 func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, livemode bool) {
 	tx, err := db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
@@ -137,18 +121,13 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 	}
 	defer postgres.Rollback(tx)
 
-	// Set app.livemode on this transaction explicitly.
+	// Set app.livemode here. A trigger on customers and meters gives each new
+	// row this mode, whatever the INSERT says, and refuses it without one
+	// (migration 00213). BeginTx sets it only for a TxTenant, so the mode in
+	// ctx has no effect.
 	//
-	// `customers` and `meters` carry the same BEFORE INSERT set_livemode
-	// trigger as usage_events. The trigger overwrites whatever livemode the
-	// INSERT supplied with the app.livemode setting, and refuses the insert
-	// when the setting is unset (migration 00213). BeginTx sets that setting
-	// only for TxTenant: the TxBypass branch sets app.bypass_rls and nothing
-	// else. So postgres.WithLivemode on the context has no effect here.
-	//
-	// The trigger runs only on INSERT. On a re-run, the ON CONFLICT DO
-	// UPDATE paths below set livemode from their own parameter, so a reused
-	// database can hide a wrong app.livemode that a fresh database shows.
+	// On a second run the statements below only update, and then the trigger
+	// does not run. So a wrong mode here shows only on a new database.
 	mode := "off"
 	if livemode {
 		mode = "on"
@@ -192,15 +171,11 @@ func bootstrapFixtures(ctx context.Context, db *postgres.DB, customers int, live
 	}
 }
 
-// mintBenchAPIKey creates a test-mode secret key scoped to the bench tenant
-// and returns the raw value. It goes through the real auth service instead
-// of inserting a row by hand. The salt-and-hash format belongs to auth, and a
-// hand-rolled copy here would stop matching without a word on the day that
-// format changes.
+// mintBenchAPIKey creates a secret key for the tenant in the given mode, and
+// returns it. It uses auth's own code, so the stored hash always fits.
 func mintBenchAPIKey(ctx context.Context, db *postgres.DB, livemode bool) string {
 	svc := auth.NewService(db, audit.NewLogger(db))
-	// Mint the key in the same mode as the fixtures. Otherwise it
-	// authenticates into the other partition and sees no bench data.
+	// Use the mode of the customers, or the key would not see them.
 	res, err := svc.CreateKey(postgres.WithLivemode(ctx, livemode), benchTenant, auth.CreateKeyInput{
 		Name: "hardcount-bench", KeyType: auth.KeyTypeSecret,
 	})

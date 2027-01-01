@@ -21,8 +21,7 @@ const CookieName = "hardcount_session"
 // own.
 const DefaultTTL = 7 * 24 * time.Hour
 
-// ErrNotFound signals that a session id resolves to no row, or to a row that
-// has been revoked or expired.
+// ErrNotFound means that there is no such session, or that it has ended.
 var ErrNotFound = errors.New("session: not found")
 
 // Session is a dashboard_sessions row. It is bound to the user it was issued
@@ -45,9 +44,9 @@ func HashID(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// wellFormed reports whether raw has the shape newRawID mints: 64 lowercase
-// hex characters. A value of any other shape cannot be a session, so it is
-// treated as no cookie, with no database read.
+// wellFormed reports whether raw looks like a session ID: 64 lowercase hex
+// characters. Anything else is treated as no cookie, without asking the
+// database.
 func wellFormed(raw string) bool {
 	if len(raw) != 64 {
 		return false
@@ -60,7 +59,7 @@ func wellFormed(raw string) bool {
 	return true
 }
 
-// newRawID mints a 256-bit random id encoded as 64 hex chars.
+// newRawID returns a new session ID: 32 random bytes as hex.
 func newRawID() string {
 	b := make([]byte, 32)
 	rand.Read(b)

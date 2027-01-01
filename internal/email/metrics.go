@@ -7,10 +7,9 @@ import (
 )
 
 var (
-	// The outbox dead-letter counter counts a row once, when the mark that
-	// moved it to 'failed' applied. Every series starts at 0 (init below):
-	// a series born at 1 has no earlier sample, so increase() would miss the
-	// first dead letter.
+	// The outbox dead-letter counter counts a row once, when it is marked
+	// 'failed'. Every series starts at 0 (init below). One that started at 1
+	// would hide its first dead letter from increase().
 	emailOutboxDeadLettered = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hardcount_email_outbox_dead_lettered_total",
@@ -20,7 +19,7 @@ var (
 	)
 )
 
-// Outbox dead-letter causes.
+// Why an email was given up.
 const (
 	deadLetterPermanent   = "permanent"
 	deadLetterMaxAttempts = "max_attempts"
@@ -33,8 +32,8 @@ func init() {
 	}
 }
 
-// recordOutboxDeadLettered counts one email moved to 'failed'. Call it
-// only when the mark applied.
+// recordOutboxDeadLettered counts an email that was given up. Call it only
+// when the mark changed the row.
 func recordOutboxDeadLettered(cause string, livemode bool) {
 	emailOutboxDeadLettered.WithLabelValues(cause, domain.ModeName(livemode)).Inc()
 }

@@ -44,10 +44,9 @@ func Detach(ctx context.Context, limit time.Duration) (context.Context, context.
 	return context.WithDeadline(context.WithValue(context.WithoutCancel(ctx), endKey{}, end), end)
 }
 
-// Record returns ctx with its values and without its cancel, for one write
-// that saves what already happened: a mark, a stamp, a hold's release, an
-// audit row. It has the same short limit wherever it runs, also after ctx's
-// run has ended: the record's own end takes the place of the run's.
+// Record returns ctx for one write that saves what has already happened, such
+// as an audit row. It is not cancelled with ctx. It always gets the same short
+// time, also when ctx's own has run out.
 func Record(ctx context.Context) (context.Context, context.CancelFunc) {
 	end := time.Now().Add(RecordLimit)
 	return context.WithDeadline(context.WithValue(context.WithoutCancel(ctx), endKey{}, end), end)
