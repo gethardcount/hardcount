@@ -15,24 +15,27 @@ import (
 	"github.com/gethardcount/hardcount/internal/platform/walk"
 )
 
-// CustomerTopupOffCode refuses a purchase on an account that has not turned
-// customer purchases on (customer_topup_min_cents unset).
+// CustomerTopupOffCode is the code of the refusal when the tenant does not let
+// customers buy credit (customer_topup_min_cents is not set).
 const CustomerTopupOffCode = "customer_topup_off"
 
-// StartCustomerTopup makes a top-up the customer asked for from their cost
-// link: one line selling amountCents of credit at that price, in the
-// customer's currency, marked CustomerStarted. The customer pays it on its
-// hosted page. ctx carries the customer's mode, and the customer actor for
-// the audit row.
+// StartCustomerTopup makes a top-up that a customer asked for on their cost
+// page, which shows them their usage and lets them buy credit. It is
+// amountCents of credit at that price, in the customer's currency. The
+// customer then pays it on its hosted page. ctx carries the customer's mode,
+// and the customer as the actor.
 //
-// It refuses before the tax call, in this order:
-//   - the account has not turned purchases on (customer_topup_min_cents);
-//   - Stripe is not connected in this mode, or Stripe refused its key;
-//   - the server has no payment page address (HOSTED_INVOICE_BASE_URL);
-//   - amountCents is under customer_topup_min_cents, or over the grant cap.
+// Before it works out tax it refuses, in this order:
 //
-// A refusal from Create comes back in words for the customer
-// (customerTopupRefusal): the operator's words name steps only the seller
+//   - when the tenant does not sell credit this way
+//     (customer_topup_min_cents);
+//   - when Stripe is not connected in this mode, or refused its key;
+//   - when the server has no payment page address (HOSTED_INVOICE_BASE_URL);
+//   - an amount below customer_topup_min_cents or above the most a grant may
+//     be.
+//
+// A refusal from Create is put in words for the customer
+// (customerTopupRefusal), because its own words name steps only the operator
 // can take.
 func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID string, amountCents int64) (domain.Invoice, error) {
 	ts, err := s.customerTopupOpen(ctx, tenantID)
@@ -63,19 +66,17 @@ func (s *Service) StartCustomerTopup(ctx context.Context, tenantID, customerID s
 	return inv, nil
 }
 
-// CustomerTopupOffer is what a customer can buy from their cost link, the
-// credit page of the guides: credit in Currency, from MinCents.
+// CustomerTopupOffer is what a customer can buy from their cost page: credit
+// in Currency, at least MinCents of it.
 type CustomerTopupOffer struct {
 	Currency string
 	MinCents int64
 }
 
 // CustomerTopupOfferFor returns what the customer can buy from their cost
-// link, or nil when StartCustomerTopup refuses whatever the amount, for a
-// reason known before the tax provider is asked: purchases off, Stripe not
-// connected in this mode, no payment page address, or a currency Create
-// refuses. The currency is the one Create gives the top-up. ctx carries the
-// customer's mode.
+// page. It returns nil when StartCustomerTopup would refuse any amount, for a
+// reason that is known without working out tax: customerTopupOpen refuses, or
+// Create would refuse the currency. ctx carries the customer's mode.
 func (s *Service) CustomerTopupOfferFor(ctx context.Context, tenantID, customerID string) (*CustomerTopupOffer, error) {
 	ts, err := s.customerTopupOpen(ctx, tenantID)
 	if err != nil {
@@ -88,8 +89,8 @@ func (s *Service) CustomerTopupOfferFor(ctx context.Context, tenantID, customerI
 	return &CustomerTopupOffer{Currency: currency, MinCents: *ts.CustomerTopupMinCents}, nil
 }
 
-// unlessRefusal is err, or nil when err refuses the purchase (an
-// *errs.DomainError): a refused purchase means no offer, not a failed read.
+// unlessRefusal returns err, or nil when err is a refusal (*errs.DomainError).
+// A refusal means there is no offer, not that a read failed.
 func unlessRefusal(err error) error {
 	if _, refused := errors.AsType[*errs.DomainError](err); refused {
 		return nil
@@ -97,11 +98,11 @@ func unlessRefusal(err error) error {
 	return err
 }
 
-// customerTopupOpen returns the account's settings when its customers can
-// buy credit from their cost links in ctx's mode. Otherwise it refuses, in
-// the customer's words, in this order: purchases are off, Stripe is not
-// connected in this mode or refused its key, or the server has no payment
-// page address.
+// customerTopupOpen returns the tenant's settings when its customers can buy
+// credit from their cost pages in ctx's mode. Otherwise it refuses, in words
+// for the customer. In order: the tenant does not sell credit this way, Stripe
+// refused its key or is not connected, or the server has no payment page
+// address.
 func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domain.TenantSettings, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
@@ -131,10 +132,10 @@ func (s *Service) customerTopupOpen(ctx context.Context, tenantID string) (domai
 	return ts, nil
 }
 
-// customerTopupRefusal words a refusal of the purchase for the customer. It
-// keeps the status and code, and says who can fix it: the customer, by
-// waiting, or the seller, named by seller (the account's company name).
-// An error that is not a refusal (a 500) passes through.
+// customerTopupRefusal puts a refusal in words for the customer. It keeps the
+// status and the code, and says what helps: to wait, or to contact the seller
+// (the tenant's company name). An error that is not a refusal is returned as
+// it is.
 func customerTopupRefusal(err error, seller string) error {
 	if seller == "" {
 		seller = "the seller"
@@ -162,33 +163,27 @@ func customerTopupRefusal(err error, seller string) error {
 	return &errs.DomainError{Kind: de.Kind, Code: de.Code, Message: "We can't start this purchase. " + contact}
 }
 
-// WithdrawAbandonedTopups withdraws the top-ups customers started that are
-// still unpaid domain.CustomerTopupAbandonAfter after they were made, in
-// ctx's mode. A withdrawal is a void: invoice.voided is sent, and the tax
-// calculation, never committed, lapses at Stripe. The scheduler runs it
-// every tick.
+// WithdrawAbandonedTopups voids the top-ups that customers started and did not
+// pay within domain.CustomerTopupAbandonAfter, in ctx's mode. The scheduler
+// runs it every tick. It returns how many it withdrew, and an error for each
+// that failed.
 //
-// The list leaves out a top-up whose payment may be under way, and
-// withdrawAbandoned checks that again on the locked row. Both use
-// domain.HostedPaymentUnsettledSQL, which keeps a top-up while it has:
-//   - a Checkout session that is open, or superseded (replaced by a newer
-//     page, but perhaps still live at Stripe), until Hardcount records how
-//     it ended, however old it is;
-//   - a completed session: the customer paid, and the payment is not
-//     recorded yet;
-//   - a claim, the row a Pay press writes before Stripe creates its
-//     session, for 65 minutes.
+// A void cannot be undone, so a top-up stays while the customer may be paying
+// it. The list leaves those out, and withdrawAbandoned checks again on the
+// locked row. Both use domain.HostedPaymentUnsettledSQL, which keeps a top-up
+// that has:
 //
-// A void cannot be undone, so the withdrawal waits as long as the page may
-// take money. A charge uses domain.HostedCheckoutLiveSQL instead, which
-// stops waiting on a session 24 hours after it expired.
+//   - a payment page that is open, or was replaced and may still be open at
+//     Stripe, however old it is;
+//   - a page on which the customer paid, and the payment is not recorded yet;
+//   - a page that is just being made, for 65 minutes.
 //
-// Void itself does not check for a payment page: an operator's void closes
-// the page on purpose, but here the customer may be paying.
+// Starting a charge uses domain.HostedCheckoutLiveSQL instead, which stops
+// waiting 24 hours after the page expired. And an operator's void does not
+// check for a page at all, because it closes the page on purpose.
 //
-// It reads the whole list with a cursor, so a top-up it cannot withdraw
-// never holds back the ones after it. It returns how many it withdrew, and
-// an error for each top-up that failed.
+// It reads the whole list page by page, so a top-up it cannot withdraw does
+// not hold back those after it.
 func (s *Service) WithdrawAbandonedTopups(ctx context.Context, batch int) (int, []error) {
 	madeBy := s.clock.Now(ctx).Add(-domain.CustomerTopupAbandonAfter)
 	list := func(ctx context.Context, after walk.Key, limit int) ([]domain.Invoice, error) {
@@ -207,8 +202,8 @@ func (s *Service) WithdrawAbandonedTopups(ctx context.Context, batch int) (int, 
 		cancel()
 		switch {
 		case errors.Is(err, errs.ErrInvalidState):
-			// No longer abandoned: paid, voided, or a payment started since
-			// the list was read.
+			// It was paid or voided, or a payment started, since the list was
+			// read.
 		case err != nil:
 			errsOut = append(errsOut, fmt.Errorf("withdraw abandoned top-up %s: %w", inv.ID, err))
 		default:
@@ -218,12 +213,11 @@ func (s *Service) WithdrawAbandonedTopups(ctx context.Context, batch int) (int, 
 	return withdrawn, errsOut
 }
 
-// withdrawAbandoned voids one listed top-up, then runs Void's steps after the
-// commit (AfterVoid). On the locked row, before the void, it must still be an
-// unpaid top-up the customer started, made at or before madeBy, pass Void's
-// checks (no charge in flight or held), and have no hosted payment the sweep
-// has not settled. Otherwise it changes nothing and returns an
-// errs.ErrInvalidState error.
+// withdrawAbandoned voids one top-up from the list, and then does what follows
+// a void (AfterVoid). On the locked row it must still be an unpaid top-up that
+// the customer started before madeBy, pass the checks of Void, and have no
+// payment page that may take money. Otherwise it changes nothing and returns
+// an errs.ErrInvalidState error.
 func (s *Service) withdrawAbandoned(ctx context.Context, tenantID, id string, madeBy time.Time) error {
 	check := func(tx *sql.Tx, locked domain.Invoice) error {
 		if !locked.CustomerStarted || !locked.UnpaidTopup() || locked.CreatedAt.After(madeBy) {

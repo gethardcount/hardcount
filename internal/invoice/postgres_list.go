@@ -35,12 +35,8 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 		return nil, 0, err
 	}
 
-	// Sort with deterministic tie-break on id. Without the tie-break,
-	// invoices dated at one period boundary share created_at values and
-	// Postgres returns ties in arbitrary order — looks "random" to
-	// operators, and an offset page could repeat or skip a row. Tie-break direction matches the primary sort direction so
-	// consecutive ties read as a single ordered group rather than
-	// zig-zagging.
+	// Break ties by id. Invoices made at a period's end share their
+	// created_at, and without this a page could repeat or skip one.
 	orderBy, err := invoiceOrderBy(filter.Sort, filter.SortDir)
 	if err != nil {
 		return nil, 0, err
@@ -67,12 +63,9 @@ func (s *PostgresStore) List(ctx context.Context, filter ListFilter) ([]domain.I
 	return invoices, total, rows.Err()
 }
 
-// GetOutstandingBalance computes the customer's AR exposure: amount_due_cents
-// + count across all finalized invoices in payment_status
-// pending/failed/unknown, excluding voided + uncollectible, grouped by
-// currency (cents in different currencies cannot be added into one figure).
-// Single tenant-scoped aggregate query; powers the "Outstanding" cell on
-// customer detail.
+// GetOutstandingBalance returns what the customer owes on issued invoices that
+// are not paid, voided or written off. It gives one amount per currency,
+// because amounts in different currencies cannot be added up.
 func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, customerID string) (OutstandingBalance, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -118,17 +111,14 @@ func (s *PostgresStore) GetOutstandingBalance(ctx context.Context, tenantID, cus
 	return out, nil
 }
 
-// invoiceAmountShown is the invoice's amount as the Invoices list's "Amount"
-// column shows it (invoiceAmountCents in web-v2/src/lib/invoiceTerminal.ts):
-// a paid invoice by what the payment and customer credit paid together, since
-// the settle zeroed its amount_due; every other invoice by amount_due, which a
-// void and a write-off keep. Sorting paid rows by the zeroed figure put a $29
-// paid invoice below a $20 open one (sign-off of #1328).
+// invoiceAmountShown is the amount that the Invoices list shows and sorts by
+// (invoiceAmountCents in web-v2/src/lib/invoiceTerminal.ts). Paying an invoice
+// sets its amount due to 0, so a paid one is shown by what the payment and
+// credit paid. Every other one is shown by its amount due.
 const invoiceAmountShown = "(CASE WHEN status = 'paid' THEN amount_paid_cents + credits_applied_cents ELSE amount_due_cents END)"
 
-// invoiceSort is the invoice list's ?sort keys, the default (created_at,
-// as the Stripe Dashboard) first. The handler refuses any other key or dir
-// with a 422 (listorder).
+// invoiceSort has the keys that the list's ?sort accepts, the default first.
+// The handler answers 422 to any other key or direction (listorder).
 var invoiceSort = listorder.New(
 	listorder.Key{Name: "created_at", Column: "created_at"},
 	listorder.Key{Name: "invoice_number", Column: "invoice_number"},
@@ -142,9 +132,8 @@ var invoiceSort = listorder.New(
 	listorder.Key{Name: "payment_status", Column: "payment_status"},
 )
 
-// invoiceOrderBy returns the ORDER BY clause for the invoice list. The
-// id tie-break follows the primary direction, so a run of ties reads as one
-// ordered group; id is monotonic (ulid-prefixed), so the order is stable.
+// invoiceOrderBy returns the ORDER BY clause of the list. Ties follow the id,
+// in the same direction. IDs grow with time, so the order is always the same.
 func invoiceOrderBy(sort, dir string) (string, error) {
 	return invoiceSort.OrderBy(sort, dir, "id")
 }
@@ -175,12 +164,9 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		idx++
 	}
 	if f.Search != "" {
-		// The invoice number, or a customer whose name or email matched: an
-		// operator looking for a customer's invoices types the customer, not
-		// a number (C-15). The customers are matched before this query
-		// (Service.List, SearchCustomerIDs): their name and email are
-		// encrypted at rest, so an ILIKE here compared ciphertext. It found
-		// no name or email, and "enc:" matched every encrypted customer.
+		// Match the invoice number, or a customer whose name or email matched.
+		// The customers are found before this query (Service.List), because
+		// their names and emails are encrypted and SQL cannot search them.
 		clauses = append(clauses, fmt.Sprintf(`(invoice_number ILIKE $%d OR customer_id = ANY($%d))`, idx, idx+1))
 		ids := f.SearchCustomerIDs
 		if ids == nil {
@@ -200,13 +186,10 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		idx++
 	}
 	if f.Overdue {
-		// "Past due" = open, past its due date, not settled, not
-		// mid-payment. Mirrors classifyInvoiceAttention's
-		// overdue semantics, but computed in SQL so the filter
-		// paginates server-side. due_at compares against DB
-		// wall-clock now().
-		// 'unknown' is excluded: no charge path takes such an invoice, and its
-		// money may already have been taken, so it is not one to chase.
+		// "Past due": finalized, past its due date, not paid, and with no
+		// payment in progress. It is done in SQL so that pages and totals are
+		// right. An invoice whose payment result is unknown is left out,
+		// because its money may already have been taken.
 		clauses = append(clauses, fmt.Sprintf(
 			"(status = $%d AND due_at IS NOT NULL AND due_at < now() AND payment_status <> ALL($%d::text[]))",
 			idx, idx+1))
@@ -224,7 +207,7 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		idx++
 	case AttentionOutsideReturnUnrecorded:
 		// A refund made in Stripe counts while it is flagged, whatever the
-		// reason: no note records it.
+		// reason, because no credit note records it.
 		clauses = append(clauses, `(billing_reason = 'topup' AND status = 'paid' AND EXISTS (
 			SELECT 1 FROM invoice_stripe_refunds r WHERE r.invoice_id = invoices.id
 			  AND r.outcome = 'needs_review'))`)
@@ -232,11 +215,9 @@ func buildInvWhere(f ListFilter) (string, []any) {
 		clauses = append(clauses, domain.PaymentToRefundSQL("invoices"))
 	}
 	if len(f.IDs) > 0 {
-		// ids=... filter — same shape as customer.ListFilter.IDs.
-		// Lets CreditNotes-and-similar pages fetch the exact invoices
-		// their primary rows reference without depending on the
-		// default-pagination of an unrelated invoice list. One array
-		// parameter, so the list's length meets no parameter limit.
+		// Only the invoices named in ?ids=, for a page such as Credit notes
+		// that shows the invoices of its own rows. They are one array
+		// parameter, so their number meets no limit on parameters.
 		clauses = append(clauses, fmt.Sprintf("id = ANY($%d::text[])", idx))
 		args = append(args, f.IDs)
 	}
@@ -247,15 +228,11 @@ func buildInvWhere(f ListFilter) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-// StreamForExport walks EVERY invoice in the date range in ONE snapshot
-// transaction. See customer.PostgresStore.StreamForExport for why the export
-// gets its own single-snapshot query instead of paging a list method: under
-// LIMIT/OFFSET with a page-per-transaction, a row inserted mid-export shifts
-// the newest-first window and the CSV duplicates the row on each page boundary
-// (issue #475).
-//
-// invCols + scanInvDest are shared with Get/List on purpose — an invoice row in
-// the CSV must be the same invoice the API returns, field for field.
+// StreamForExport calls fn for every invoice in the date range, in one
+// transaction. Paging through List would show a row twice in the CSV when an
+// invoice is made during the export (customer.PostgresStore.StreamForExport).
+// It reads the same columns as Get and List, so the CSV has the same invoice
+// as the API.
 func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, from, to time.Time, fn func(domain.Invoice) error) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -263,7 +240,7 @@ func (s *PostgresStore) StreamForExport(ctx context.Context, tenantID string, fr
 	}
 	defer postgres.Rollback(tx)
 
-	// Tenant + livemode isolation is RLS's (TxTenant), as in List.
+	// Row-level security limits this to the tenant and mode, as in List.
 	where := ""
 	var args []any
 	if !from.IsZero() {

@@ -120,7 +120,7 @@ func (s *PostgresStore) UpdateStripeRefundSnapshotTx(ctx context.Context, tx *sq
 
 func (s *PostgresStore) DecideStripeRefundTx(ctx context.Context, tx *sql.Tx, id string, snap domain.StripeRefundSnapshot, outcome domain.StripeRefundOutcome, reason domain.StripeRefundReviewReason, creditNoteID string) (domain.InvoiceStripeRefund, error) {
 	var out domain.InvoiceStripeRefund
-	// The update decides only an awaiting row. A second decision of one refund
+	// Decide only a refund that still awaits its outcome. Deciding one twice
 	// would issue a second note for it, and no unique index stops that.
 	err := tx.QueryRowContext(ctx, `
 		UPDATE invoice_stripe_refunds SET
@@ -158,11 +158,6 @@ func (s *PostgresStore) AttachStripeRefundTx(ctx context.Context, tx *sql.Tx, cr
 	return n == 1, nil
 }
 
-// StripeRefundsWithNoNoteTx is the sum of the refunds made in Stripe of the
-// invoice's payment that no credit note holds and that moved or may move money
-// (stripe_cents of domain.CardRefundsSQL), read on the caller's tx. It leaves
-// out the refund exceptRefundID, the one the caller is recording ("" leaves
-// out none).
 func (s *PostgresStore) StripeRefundsWithNoNoteTx(ctx context.Context, tx *sql.Tx, invoiceID, exceptRefundID string) (int64, error) {
 	var cents int64
 	if err := tx.QueryRowContext(ctx,
@@ -173,14 +168,9 @@ func (s *PostgresStore) StripeRefundsWithNoNoteTx(ctx context.Context, tx *sql.T
 	return cents, nil
 }
 
-// ReturnRefundAnotherWayTx moves an issued note's failed card refund to
-// out_of_band on tx, as a CAS on the refund amount the caller read: false when
-// the note moved since. refund_status moves from failed to none (the mark row
-// of domain.RefundMove), the request key is cleared, and
-// returned_another_way_at is stamped. The refund id stays on the note, as the
-// record of the refund that failed. It moves refund_attempt_seq, so a Retry
-// refund that read the note before the mark cannot then record a refund on
-// it.
+// ReturnRefundAnotherWayTx implements Store. The refund ID stays on the note,
+// as the record of the refund that failed. The counter moves, so a Retry
+// refund that read the note before this cannot save a refund on it afterwards.
 func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx, creditNoteID string, refundCents int64) (bool, error) {
 	res, err := tx.ExecContext(ctx, `
 		UPDATE credit_notes SET out_of_band_amount_cents = out_of_band_amount_cents + refund_amount_cents,
@@ -198,23 +188,17 @@ func (s *PostgresStore) ReturnRefundAnotherWayTx(ctx context.Context, tx *sql.Tx
 	return n == 1, nil
 }
 
-// ClaimRefundForRetry moves an issued note's card refund to unknown and
-// stores key as refund_unknown_key, in its own transaction: the claim row of
-// domain.RefundMove, from failed or pending. Retry refund calls it just
-// before it asks Stripe for the refund. It reports false, and writes nothing,
-// unless all of these still hold:
-//   - the note is issued and has a card refund to send;
-//   - refund_status is status, the exact status the press read, not any
-//     the claim row allows: a webhook, a mark or an Attach since the read
-//     makes the claim lose;
-//   - stripe_refund_id is refundID: a refund recorded since the read makes
-//     it lose;
-//   - refund_attempt_seq is seq: a press that read the note before another
-//     press's answer was recorded loses, so it sends no key past that
-//     answer.
+// ClaimRefundForRetry implements Store. Each value it compares stops one way
+// to refund twice or to lose an answer:
 //
-// The refund id and the counter stay as they are: only the write of
-// Stripe's answer moves the counter.
+//   - status: a webhook, "returned another way", an Attach or another press
+//     has moved the refund since the read;
+//   - refundID: a newer refund was saved since;
+//   - seq: another press's answer was saved since, so this press must not send
+//     a key from before it.
+//
+// The refund ID and the counter stay as they are: only saving Stripe's answer
+// moves the counter.
 func (s *PostgresStore) ClaimRefundForRetry(ctx context.Context, tenantID, creditNoteID, refundID string, status domain.RefundStatus, seq int64, key string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -270,14 +254,13 @@ func (s *PostgresStore) DismissStripeRefundTx(ctx context.Context, tx *sql.Tx, i
 	return out, nil
 }
 
-// ApplyRefundWebhookStatusTx moves the refund status of the note that holds
-// stripeRefundID as the event row of domain.RefundMove allows (failed >
-// succeeded > pending), on the caller's tx. An event never moves an unknown
-// status: the refund id an unknown note still holds is one Stripe already
-// reported failed, so its events are old news, and Retry refund settles it.
+// ApplyRefundWebhookStatusTx implements Store. An event never moves an unknown
+// status. The refund ID such a note holds is of a refund Stripe already
+// reported failed, so its events say nothing new, and Retry refund settles it.
 func (s *PostgresStore) ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.Tx, stripeRefundID string, status domain.RefundStatus) (domain.CreditNote, bool, bool, error) {
-	// A note with no card refund has no refund status to move: its failed
-	// refund was returned another way (ReturnRefundAnotherWayTx).
+	// A note whose failed refund was returned another way still has the
+	// refund's ID, but no card refund. Leave it as it is
+	// (ReturnRefundAnotherWayTx).
 	var cn domain.CreditNote
 	err := tx.QueryRowContext(ctx, `
 		UPDATE credit_notes SET refund_status=$1, updated_at=$2
@@ -292,8 +275,8 @@ func (s *PostgresStore) ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.
 	if !errors.Is(err, sql.ErrNoRows) {
 		return domain.CreditNote{}, false, false, err
 	}
-	// Zero rows: no note holds the id, or the guard skipped a stale or
-	// same-value write.
+	// Nothing moved: no note holds the ID, or the event may not make this
+	// move.
 	var exists bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM credit_notes WHERE stripe_refund_id=$1)`, stripeRefundID).Scan(&exists); err != nil {
@@ -302,10 +285,9 @@ func (s *PostgresStore) ApplyRefundWebhookStatusTx(ctx context.Context, tx *sql.
 	return domain.CreditNote{}, false, exists, nil
 }
 
-// StripeRefundRecorded reports whether the database holds the Stripe refund:
-// a credit note carries its id, or it is recorded as a refund made in
-// Stripe. The restore catch-up (ADR-135) lists a refund the restored
-// database does not hold, instead of applying it.
+// StripeRefundRecorded says whether the database knows this Stripe refund: on
+// a credit note, or as a refund made in Stripe. After a restore, the catch-up
+// lists a refund it does not know instead of applying it (ADR-135).
 func (s *PostgresStore) StripeRefundRecorded(ctx context.Context, tenantID, stripeRefundID string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -336,8 +318,8 @@ func (s *PostgresStore) ListStripeRefundsByInvoice(ctx context.Context, tenantID
 }
 
 // ListStripeRefundsByInvoiceTx is ListStripeRefundsByInvoice on the caller's
-// tx, for a caller that holds the credit-note lock and must not take a
-// second connection while it does.
+// tx. A caller that holds the credit-note lock uses it, because it must not
+// take a second connection.
 func (s *PostgresStore) ListStripeRefundsByInvoiceTx(ctx context.Context, tx *sql.Tx, invoiceID string) ([]domain.InvoiceStripeRefund, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT `+stripeRefundCols+` FROM invoice_stripe_refunds WHERE invoice_id = $1 ORDER BY refund_created_at, id`, invoiceID)

@@ -22,20 +22,18 @@ import (
 
 // The invoice's Activity: one timeline from its audit rows, charge attempts, emails, credit notes, refunds and disputes.
 
-// Causal tie-ranks for same-instant timeline cascades (one action's
-// writes share its instant, such as a finalize and the charge it causes;
-// the rank encodes their causal order so ties never
-// render effect-before-cause). Gaps left for future event kinds.
+// The order of rows that have the same time, such as a finalize and the charge
+// it causes: a cause comes before its effect.
 const (
 	rankInvoiceCreated    = 10
 	rankInvoiceFinalized  = 20
 	rankChargeAttempt     = 25
 	rankLifecycleTerminal = 60 // paid / voided / uncollectible
-	// A top-up's credit is added by its payment, in the same transaction.
+	// A top-up's payment adds its credit.
 	rankCreditAdded = 61
 	rankCreditNote  = 70
-	// A credit note that left nothing due marks the invoice paid in its own
-	// transaction: the paid row follows the note that caused it.
+	// A credit note that left nothing due marked the invoice paid, so the paid
+	// row follows it.
 	rankPaidByNote = 71
 	// A refund made in Stripe follows the payment it refunds (ADR-134).
 	rankStripeRefund = 72
@@ -46,17 +44,13 @@ const (
 	rankEmail         = 90 // last: an email follows the event it announces (ADR-104)
 )
 
-// lifecycleAuditRows joins an invoice's audit entries to the lifecycle
-// event types they transition (ADR-104 Invariant A, corrected boundary №2;
-// ADR-128 rule 4). EXACT keys only: the top-level action for
-// create/finalize/void, the frozen-vocabulary metadata discriminator for
-// the two update-flavored transitions (ADR-090 froze the action set, so
-// record-payment, and a write-off before write-offs were removed, ride
-// action=update). Earliest
-// row wins — each transition happens once, and Query returns
-// newest-first, so the walk runs backwards. A transition with no audit
-// row is simply absent: its timeline row names no actor, honest for
-// pre-audit history.
+// lifecycleAuditRows finds the audit row of each step of an invoice's life,
+// which says who did it (ADR-128). Creating, finalizing and voiding have an
+// action of their own. A recorded payment, and a write-off from before those
+// were removed, are updates, told apart by their metadata.
+//
+// Each step happens once, so the earliest row wins. The entries come newest
+// first, so the loop runs backwards. A step without a row names no actor.
 func lifecycleAuditRows(entries []domain.AuditEntry) map[string]domain.AuditEntry {
 	out := map[string]domain.AuditEntry{}
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -84,9 +78,8 @@ func lifecycleAuditRows(entries []domain.AuditEntry) map[string]domain.AuditEntr
 	return out
 }
 
-// sortInvoiceTimeline orders the invoice's rows by the full-precision
-// instant, then the causal rank, then insertion order (callers append
-// sources oldest-first).
+// sortInvoiceTimeline orders the rows by exact time, then cause before effect,
+// then as they were added.
 func sortInvoiceTimeline(events []TimelineEvent) {
 	timeline.SortStable(events,
 		func(e TimelineEvent) time.Time { return e.sortAt },
@@ -96,11 +89,10 @@ func sortInvoiceTimeline(events []TimelineEvent) {
 // TimelineEvent is one event of GET /v1/invoices/{id}/payment-timeline.
 type TimelineEvent struct {
 	Timestamp string `json:"timestamp"`
-	// ID is a stable per-row key for the SPA. Source rows use their own
-	// row id (outbox id, attempt id, credit-note id);
-	// synthesized lifecycle rows derive a deterministic one from the
-	// invoice id + kind. Composite timestamp keys collided the moment
-	// rows shared an instant (ADR-104).
+	// ID names the row, and stays the same on every read. A row with a record
+	// of its own uses that record's ID. A step of the invoice's life gets one
+	// made from the invoice's ID and the step. A time would not do, because
+	// two rows can share one.
 	ID              string `json:"id"`
 	Source          string `json:"source"` // "stripe" / "lifecycle" / "email" / "credit_note" / "dispute" / "stripe_refund"
 	EventType       string `json:"event_type"`
@@ -110,30 +102,23 @@ type TimelineEvent struct {
 	AmountCents     *int64 `json:"amount_cents,omitempty"`
 	Currency        string `json:"currency,omitempty"`
 	PaymentIntentID string `json:"payment_intent_id,omitempty"`
-	// sortAt and tieRank order the events and are never serialized
-	// (sortInvoiceTimeline). sortAt is the full-precision instant, because
-	// Timestamp drops the fraction of a second. tieRank puts a cause before
-	// its effect when both share an instant: a failed charge, then the email
-	// about it.
+	// sortAt and tieRank order the events (sortInvoiceTimeline) and are not
+	// sent. sortAt is the exact time, because Timestamp drops the fraction of
+	// a second. tieRank puts a cause before its effect.
 	sortAt  time.Time
 	tieRank int
-	// Detail is a sub-line rendered beneath the row's main
-	// description. Used today on invoice.paid for the payment
-	// instrument ("via Visa •••• 4242"); generic enough that
-	// future event types can attach their own context. Empty = no
-	// sub-line. ADR-020.
+	// Detail is a second line under the description, such as the card that
+	// paid. Empty for none.
 	Detail string `json:"detail,omitempty"`
-	// Line is the row as the activity line standard words it (ADR-128).
-	// Description, Detail, Error, Status, AmountCents and Currency above
-	// are filled from it (fillFromLine), so a client that reads only the
-	// older fields shows the same words.
+	// Line is the row in the words every surface uses (ADR-128). The older
+	// fields above are filled from it (fillFromLine), so a client that reads
+	// only those shows the same words.
 	Line activity.Line `json:"line"`
 }
 
-// fillFromLine stamps the line's id and time and copies its words into the
-// older fields: the title is the description, the meta line (detail parts
-// and actor) is the detail, the problem is the error, the tone is the
-// status, and the line's amount is the row's amount.
+// fillFromLine gives the line its ID and time, and copies its words into the
+// older fields: the title to Description, the details and the actor to Detail,
+// the problem to Error and the tone to Status.
 func (e *TimelineEvent) fillFromLine() {
 	e.Line.ID = e.ID
 	e.Line = activity.Stamp(e.Line, e.sortAt)
@@ -148,18 +133,17 @@ func (e *TimelineEvent) fillFromLine() {
 	}
 }
 
-// renderChargeAttempts renders the charge-attempt facts — the single
-// source of payment rows on the timeline (ADR-103).
+// renderChargeAttempts adds a row for each charge attempt. Every payment row
+// comes from here (ADR-103). It leaves out:
 //
-// One suppression: a SUCCEEDED attempt on a paid invoice defers to the
-// "Invoice paid" lifecycle row. That row is the superset — an invoice can
-// also become paid with no charge at all (credits, an offline payment, a $0
-// total) — so it owns the success story.
+//   - an attempt that is pending, because the notice above the invoice shows
+//     it;
+//   - a success on a paid invoice, because the "Invoice paid" row tells it.
+//     That row also covers an invoice paid without a charge;
+//   - a success on a voided invoice, because its refund notice tells it.
 //
-// `pending` attempts never render (in flight; the attention banner owns
-// that), and a succeeded attempt on a NOT-paid invoice does render —
-// that shape is an anomaly worth seeing — unless the invoice is voided:
-// its refund notice owns a payment made on it.
+// A success on an invoice that is neither paid nor voided is shown, because
+// something is wrong there.
 func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceChargeAttempt, inv domain.Invoice) []TimelineEvent {
 	sawSucceeded := false
 	for _, a := range attempts {
@@ -174,8 +158,8 @@ func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceCharg
 				continue
 			}
 			if inv.Status == domain.InvoiceVoided {
-				// A voided invoice is never paid: its refund notice owns a
-				// payment made on it.
+				// The refund notice tells of a payment made on a voided
+				// invoice.
 				continue
 			}
 		default: // pending
@@ -183,11 +167,9 @@ func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceCharg
 		}
 		events = append(events, chargeAttemptRow(a, inv))
 	}
-	// Tripwire (ADR-103): a card-paid invoice with no succeeded attempt
-	// means the one owner of payment rows is missing its fact — the
-	// timeline will simply show no charge. Settlements with no charge
-	// (offline payment, credit-covered, $0) have no PaymentIntent and
-	// legitimately no attempt.
+	// A card paid this invoice, so a successful attempt should exist. Log it
+	// when there is none, because the timeline then shows no charge. An
+	// invoice paid without a charge has no PaymentIntent and no attempt.
 	if inv.PaidAt != nil && !sawSucceeded && inv.HasCardPayment() {
 		slog.Warn("invoice is paid by card but has no succeeded charge attempt — payment row will be missing (ADR-103 single-source invariant)",
 			"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID)
@@ -195,8 +177,8 @@ func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceCharg
 	return events
 }
 
-// chargeAttemptRow renders one attempt at the instant its action decided
-// (effective_at), in both modes.
+// chargeAttemptRow is the row of one attempt, at the time the charge was made
+// (effective_at).
 func chargeAttemptRow(a domain.InvoiceChargeAttempt, inv domain.Invoice) TimelineEvent {
 	return TimelineEvent{
 		ID:              "attempt:" + a.ID,
@@ -210,11 +192,8 @@ func chargeAttemptRow(a domain.InvoiceChargeAttempt, inv domain.Invoice) Timelin
 	}
 }
 
-// formatPaymentCardDetail produces the sub-line shown under the
-// "Invoice paid" row, e.g. "via Visa •••• 4242". Returns empty
-// when card details aren't on the invoice — graceful: no
-// sub-line. Brand titlecased per Stripe convention
-// (visa→Visa, mastercard→Mastercard). ADR-020.
+// formatPaymentCardDetail is the line under "Invoice paid", such as "via Visa
+// •••• 4242", or empty when the invoice has no card details.
 func formatPaymentCardDetail(brand, last4 string) string {
 	if last4 == "" && brand == "" {
 		return ""
@@ -229,18 +208,9 @@ func formatPaymentCardDetail(brand, last4 string) string {
 	return "via " + display + " •••• " + last4
 }
 
-// brandDisplayName converts Stripe's enum-form card brand to the
-// title-cased form operators read on the dashboard. Mirrors
-// Stripe's own display names so the timeline matches what
-// operators see in the Stripe dashboard.
-//
-// Stripe's PaymentMethodCard.DisplayBrand returns one of: visa,
-// mastercard, american_express, cartes_bancaires, diners_club,
-// discover, eftpos_australia, interac, jcb, union_pay, other —
-// "and may contain more values in the future" per the SDK
-// comment. Unknown values fall through to a defensive
-// title-case so a future-Stripe addition doesn't render as
-// "cartes_bancaires" in the dashboard.
+// brandDisplayName is the name of a card brand as Stripe's own dashboard shows
+// it, from Stripe's code, such as american_express. Stripe says it may add
+// codes, so an unknown one is made readable by titleCaseSnake.
 func brandDisplayName(brand string) string {
 	switch strings.ToLower(brand) {
 	case "visa":
@@ -268,16 +238,11 @@ func brandDisplayName(brand string) string {
 	case "":
 		return ""
 	default:
-		// Unknown brand — title-case each underscore-separated
-		// segment so a future-Stripe value renders legibly without
-		// requiring a Hardcount release.
 		return titleCaseSnake(brand)
 	}
 }
 
-// titleCaseSnake turns "cartes_bancaires" into "Cartes Bancaires"
-// for unrecognised brands. Defensive default so new Stripe
-// networks render passably.
+// titleCaseSnake turns "cartes_bancaires" into "Cartes Bancaires".
 func titleCaseSnake(s string) string {
 	parts := strings.Split(s, "_")
 	for i, p := range parts {
@@ -289,8 +254,8 @@ func titleCaseSnake(s string) string {
 	return strings.Join(parts, " ")
 }
 
-// metaNumber reads a number an audit row's metadata carries (JSON decodes
-// it as float64; a row built in Go may hold an int).
+// metaNumber reads a number from an audit row's metadata. JSON gives a
+// float64, and a row made in Go may have an int.
 func metaNumber(m map[string]any, key string) (int64, bool) {
 	switch v := m[key].(type) {
 	case float64:
@@ -321,21 +286,17 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A draft has no activity yet, except an unpaid top-up: its link is sent
-	// and its card charged before its payment issues it.
+	// A draft has no activity yet, except an unpaid top-up: its link is sent,
+	// and its card charged, while it is still a draft.
 	if inv.Status == domain.InvoiceDraft && !inv.UnpaidTopup() {
 		respond.JSON(w, http.StatusOK, map[string]any{"events": []TimelineEvent{}, "degraded": []string{}, "truncated": false})
 		return
 	}
 
-	// Lane-degradation disclosure (2026-07-19 audit, finding 4): a
-	// side-lane fetch failure used to be swallowed (`if err == nil`) — the
-	// lane silently vanished, and a timeline missing its email rows is
-	// indistinguishable from an invoice that never sent one. The core
-	// lifecycle rows come from the invoice row itself (a failure there
-	// 500s above); side lanes degrade LOUDLY instead: named in `degraded`,
-	// logged, and bannered by the UI. `truncated` discloses the one capped
-	// lane (credit notes, CreditNoteLaneCap).
+	// When a source cannot be read, name it in degraded, and the page says so.
+	// Without that, a timeline without email rows would look like an invoice
+	// that was never emailed. truncated says that there may be more credit
+	// notes than were read (CreditNoteLaneCap).
 	degraded := []string{}
 	truncated := false
 	degradedLane := map[string]bool{}
@@ -346,8 +307,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 			degraded = append(degraded, lane)
 		}
 	}
-	// auditRows reads one resource's audit trail; a failure degrades the
-	// audit lane (once) and the rows it would have enriched name no actor.
+	// auditRows reads the audit rows of one invoice or credit note. When that
+	// fails, the rows that need them name no actor.
 	auditRows := func(resourceType, resourceID string) []domain.AuditEntry {
 		entries, err := h.auditStamps.ListByResource(ctx, tenantID, resourceType, resourceID)
 		if err != nil {
@@ -357,27 +318,24 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		return entries
 	}
 
-	// ── Read every source first, in lane order; build rows after. ──
+	// Read every source first, then make the rows.
 
-	// The invoice's audit rows: its lifecycle rows' actors (ADR-128 rule
-	// 4). Lifecycle rows derive from invoice state columns, so their actor
-	// lives only in the audit log.
+	// The audit rows say who did each step of the invoice's life. The invoice
+	// itself does not.
 	lifecycle := lifecycleAuditRows(auditRows("invoice", inv.ID))
 
-	// Credit notes. Issued notes only — drafts aren't activity yet, voided
-	// notes vanish from the story the same way Stripe's do.
+	// Credit notes. Only issued ones get a row.
 	var cns []domain.CreditNote
 	if list, err := h.creditNotes.List(ctx, tenantID, inv.ID); err != nil {
 		degrade("credit_notes", err)
 	} else {
-		// The lister fetches at most CreditNoteLaneCap notes; at the
-		// cap we can't know what fell off, only that something may
-		// have (the interface carries no total).
+		// At most CreditNoteLaneCap notes are read, so with that many there
+		// may be more.
 		if len(list) >= CreditNoteLaneCap {
 			truncated = true
 		}
-		// Store returns created_at DESC — reverse so residual
-		// exact-tie insertion order is causal (oldest first).
+		// The newest comes first. Reverse them, so that notes with the same
+		// time keep the order they were made in.
 		slices.Reverse(list)
 		cns = list
 	}
@@ -390,7 +348,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		emails = list
 	}
 
-	// Card disputes (#979).
+	// Card disputes.
 	disputes, derr := h.svc.ListDisputes(ctx, tenantID, inv.ID)
 	if derr != nil {
 		degrade("disputes", derr)
@@ -402,7 +360,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		degrade("stripe_refunds", srerr)
 	}
 
-	// The credit a paid top-up granted, in its payment's transaction.
+	// The credit that a paid top-up gave.
 	var grant *topupGrant
 	if inv.IsPaidTopup() {
 		if cents, expires, found, err := h.topupGrants.TopupGrant(ctx, tenantID, inv.ID); err != nil {
@@ -412,7 +370,7 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Charge attempts: the one owner of payment rows (ADR-103).
+	// Charge attempts.
 	attempts, aerr := h.svc.ListChargeAttempts(ctx, tenantID, inv.ID)
 	if aerr != nil {
 		degrade("charge_attempts", aerr)
@@ -420,8 +378,8 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 
 	sub := h.subscriptionLink(ctx, tenantID, inv)
 
-	// Each issued credit note's audit trail. The invoice's paid row and the
-	// credit-note rows both use it.
+	// The audit rows of each issued credit note. The invoice's paid row and
+	// the notes' own rows use them.
 	cnAudit := map[string][]domain.AuditEntry{}
 	for _, cn := range cns {
 		if cn.Status == domain.CreditNoteIssued && cn.IssuedAt != nil {
@@ -429,25 +387,18 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// ── Rows ──
-
 	events := lifecycleTimelineEvents(inv, lifecycle, sub, cns, cnAudit, grant)
 	events = append(events, creditNoteTimelineEvents(cns, cnAudit)...)
 	events = append(events, emailTimelineEvents(emails, cns)...)
 
-	// Card disputes: an opened row at Stripe's creation time, and a closed
-	// row once Stripe closes it.
 	if derr == nil {
 		events = append(events, disputeTimelineEvents(disputes)...)
 	}
 
-	// Refunds made in Stripe that no credit note records: one row at
-	// Stripe's own time. A recorded one shows as its credit note's row.
 	if srerr == nil {
 		events = append(events, stripeRefundTimelineEvents(stripeRefunds)...)
 	}
 
-	// Payments render from ONE owner: the charge-attempt facts (ADR-103).
 	if aerr == nil {
 		events = renderChargeAttempts(events, attempts, inv)
 	}
@@ -456,16 +407,14 @@ func (h *Handler) paymentTimeline(w http.ResponseWriter, r *http.Request) {
 		events[i].fillFromLine()
 	}
 
-	// Full-precision ascending with CAUSAL tie ranks — see
-	// sortInvoiceTimeline.
 	sortInvoiceTimeline(events)
 
 	respond.JSON(w, http.StatusOK, map[string]any{"events": events, "degraded": degraded, "truncated": truncated})
 }
 
-// subscriptionLink is the link part to the invoice's subscription, or nil
-// when it has none or the subscription is gone. A failed lookup draws no
-// link: the row still says everything else.
+// subscriptionLink links the invoice's subscription. It is nil when there is
+// none, when the subscription is gone, or when it cannot be read; the row
+// still says everything else.
 func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv domain.Invoice) *activity.Part {
 	if inv.SubscriptionID == "" {
 		return nil
@@ -485,12 +434,10 @@ func (h *Handler) subscriptionLink(ctx context.Context, tenantID string, inv dom
 	return &p
 }
 
-// lifecycleTimelineEvents renders the invoice's own life, from its columns:
-// created, finalized, voided, written off, paid, and the credit a paid top-up
-// added. An invoice no charge has touched yet still shows how it began.
-// lifecycle holds the audit row of each step (lifecycleAuditRows): who did it,
-// the amount written off and the note of a payment. cns and cnAudit say
-// whether a credit note marked the invoice paid.
+// lifecycleTimelineEvents makes the rows of the invoice's own life from its
+// columns: created, finalized, voided, written off, paid, and the credit that
+// a paid top-up added. lifecycle has the audit row of each step. cns and
+// cnAudit show whether a credit note marked the invoice paid.
 func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.AuditEntry, sub *activity.Part, cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry, grant *topupGrant) []TimelineEvent {
 	var events []TimelineEvent
 	lifecycleActor := func(key string) *activity.Actor {
@@ -512,24 +459,20 @@ func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.Aud
 	}
 	addLifecycle("created", "invoice.created", inv.CreatedAt, rankInvoiceCreated,
 		createdLine(inv, lifecycleActor("invoice.created"), sub))
-	// An operator's draft has IssuedAt from creation; one voided before issue
-	// was never finalized.
+	// An operator's draft has IssuedAt from the start, so one voided as a
+	// draft has it too, but was never finalized.
 	if inv.IssuedAt != nil && !inv.VoidedBeforeIssue() {
 		addLifecycle("finalized", "invoice.finalized", *inv.IssuedAt, rankInvoiceFinalized,
 			finalizedLine(inv, lifecycleActor("invoice.finalized")))
 	}
-	// (Removed: synthetic "Payment deadline" event keyed off due_at.
-	// Activity is for things that happened. The deadline is already
-	// surfaced in the invoice header and the attention banner's `DueBy`
-	// line.)
 	if inv.VoidedAt != nil {
 		addLifecycle("voided", "invoice.voided", *inv.VoidedAt, rankLifecycleTerminal,
 			voidedLine(inv, lifecycleActor("invoice.voided")))
 	}
 	if inv.UncollectibleAt != nil {
-		// The amount written off is what the write-off's own audit row
-		// recorded. Without that row, the amount still due is it — unless
-		// the invoice was paid since, when nothing on record says it.
+		// The write-off's audit row has the amount. Without that row it is the
+		// amount still due, unless the invoice was paid since; then nothing
+		// says it.
 		var writtenOff *int64
 		if e, ok := lifecycle["invoice.marked_uncollectible"]; ok {
 			if n, ok := metaNumber(e.Metadata, "amount_due_cents"); ok {
@@ -568,9 +511,9 @@ func lifecycleTimelineEvents(inv domain.Invoice, lifecycle map[string]domain.Aud
 }
 
 // paidByCreditNote returns a link to the credit note that marked the invoice
-// paid, and who issued it. Both are nil when no note did. The note's own audit
-// row says that it did (marked_invoice_paid). Only notes from before migration
-// 00281 have it (ADR-061 amendment 2026-10-19).
+// paid, and who issued it. Both are nil when none did. Only a note from before
+// migration 00281 can have done so, and its audit row says it
+// (marked_invoice_paid).
 func paidByCreditNote(cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry) (byNote *activity.Part, byNoteActor *activity.Actor) {
 	for _, cn := range cns {
 		for _, e := range cnAudit[cn.ID] {
@@ -585,19 +528,16 @@ func paidByCreditNote(cns []domain.CreditNote, cnAudit map[string][]domain.Audit
 	return byNote, byNoteActor
 }
 
-// creditNoteTimelineEvents renders each issued credit note at its issued_at,
-// and a row of its own when its failed card refund was returned another way.
-// The page's settlement section shows the same notes channel by channel; here
-// they have their place in time. Drafts and voided notes have no row.
+// creditNoteTimelineEvents makes a row for each issued credit note, and
+// another when its failed card refund was returned another way.
 func creditNoteTimelineEvents(cns []domain.CreditNote, cnAudit map[string][]domain.AuditEntry) []TimelineEvent {
 	var events []TimelineEvent
 	for _, cn := range cns {
 		if cn.Status != domain.CreditNoteIssued || cn.IssuedAt == nil {
 			continue
 		}
-		// The issue row is written in the note's issuing transaction (ADR-090), so
-		// every issued note has one: it names who issued it. A failed card
-		// refund's provider reason is on its refund_status_changed row.
+		// The note's audit rows say who issued it, and why a card refund
+		// failed.
 		var issuedBy, markedBy *activity.Actor
 		var refundFailure string
 		var marked *domain.AuditEntry
@@ -613,10 +553,9 @@ func creditNoteTimelineEvents(cns []domain.CreditNote, cnAudit map[string][]doma
 				marked, markedBy = &ec, actorFrom(&ec)
 			}
 		}
-		// A failed card refund marked as returned another way moved to
-		// out_of_band. Its note's row stays as it was issued, with the card
-		// part and its failure, read back from the mark's row, and the mark
-		// gets a row of its own.
+		// Marking a failed card refund moves its amount to out_of_band. Show
+		// the note as it was issued, with the card part and its failure, from
+		// the mark's audit row. The mark gets a row of its own.
 		asIssued := cn
 		var markedCents int64
 		if marked != nil {
@@ -648,9 +587,9 @@ func creditNoteTimelineEvents(cns []domain.CreditNote, cnAudit map[string][]doma
 	return events
 }
 
-// emailTimelineEvents renders each email to the customer about the invoice,
-// whether it was sent, failed or was skipped. A credit note's email links the
-// note.
+// emailTimelineEvents makes a row for each email to the customer about the
+// invoice, whether it was sent, failed or was skipped. The email of a credit
+// note links the note.
 func emailTimelineEvents(emails []domain.CustomerEmail, cns []domain.CreditNote) []TimelineEvent {
 	cnLinks := map[string]activity.Part{}
 	for _, cn := range cns {
@@ -685,9 +624,8 @@ func emailTimelineEvents(emails []domain.CustomerEmail, cns []domain.CreditNote)
 	return events
 }
 
-// disputeTimelineEvents renders each dispute as the rows it has earned so
-// far: "Payment disputed" when Stripe opened it, and "Dispute closed" with
-// its outcome once Stripe closed it.
+// disputeTimelineEvents makes the rows of each dispute: when Stripe opened it,
+// and when Stripe closed it, with the outcome.
 func disputeTimelineEvents(disputes []domain.InvoiceDispute) []TimelineEvent {
 	var out []TimelineEvent
 	for _, d := range disputes {
@@ -719,9 +657,8 @@ func disputeTimelineEvents(disputes []domain.InvoiceDispute) []TimelineEvent {
 	return out
 }
 
-// stripeRefundTimelineEvents renders each refund made in Stripe that no
-// credit note records as one row at the refund's creation time, a
-// real-world Stripe instant.
+// stripeRefundTimelineEvents makes a row for each refund made in Stripe that
+// no credit note records, at the time Stripe gives for it.
 func stripeRefundTimelineEvents(refunds []domain.InvoiceStripeRefund) []TimelineEvent {
 	var out []TimelineEvent
 	for _, r := range refunds {

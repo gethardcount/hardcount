@@ -16,29 +16,18 @@ import (
 
 // The tax work left after an invoice is issued: reversing its tax, and trying a failed commit or reversal again.
 
-// reverseInvoiceTax reverses the upstream tax transaction for an invoice being
-// voided: the void changes what was supplied. NOT for a write-off, which
-// changes only who paid (ADR-111). A credit note reverses its own share
-// through ReverseTax under its own reference (creditnote/service.go).
+// reverseInvoiceTax reverses the tax of a voided invoice at Stripe Tax and
+// records that it did. An invoice whose tax was never recorded there has
+// nothing to reverse. A write-off reverses none, because the sale stands
+// (ADR-111).
 //
-// Best-effort: a transient failure logs but does NOT block the status
-// transition — the invoice is the operator's primary record and must stay
-// flippable even if upstream is unreachable.
+// Credit notes reverse their own share of the tax, with their own references.
+// So this reverses the rest: the total less the issued credit notes. It does
+// not go by the amount due, because payments and credit lower that and reverse
+// no tax.
 //
-// Reverses only the portion NOT already reversed by prior credit notes. A
-// finalized-unpaid invoice can have credit notes, each of which already fired
-// its own ModePartial reversal for its gross slice; an unconditional ModeFull
-// here would double-reverse that slice and under-remit the tenant's output
-// tax. The remaining un-reversed gross = total − Σ(issued credit-note
-// totals), read by IssuedCreditedCents.
-// INVARIANT (guarded by this code, enforced by the reader): tax is
-// reversed ONLY by credit notes — payments and applied customer credit reduce
-// amount_due WITHOUT reversing tax — so the credited total, not amount_due, is
-// the basis. Equals total when no credit note exists (→ ModeFull, unchanged);
-// zero when fully credit-noted (skip).
-//
-// An invoice with no committed upstream transaction (TaxTransactionID empty)
-// has nothing to reverse.
+// The caller has already voided the invoice, and an error does not undo that.
+// RetryPendingTaxReversal tries again.
 func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv domain.Invoice, reference string) error {
 	if inv.TaxTransactionID == "" {
 		return nil
@@ -49,20 +38,13 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 		InvoiceID:             inv.ID,
 		Mode:                  tax.ReversalModeFull,
 	}
-	// Remaining un-reversed gross = total minus what prior CREDIT NOTES already
-	// reversed. ONLY credit notes reverse tax — both card payments AND applied
-	// customer credit reduce amount_due WITHOUT reversing tax — so read
-	// the credited total. amount_paid + amount_due would UNDER-reverse an
-	// invoice customer credit was applied to. With no credit note this is the full total → ModeFull (unchanged); fully
-	// credit-noted → zero, nothing to reverse.
+	// What is left is all of it (full mode), a part, or nothing.
 	if inv.TotalAmountCents > 0 {
 		creditNoted, cerr := s.creditNotes.IssuedCreditedCents(ctx, tenantID, inv.ID)
 		if cerr != nil {
-			// Fail, never guess: the amount-due proxy UNDER-reverses when
-			// customer credit was applied, and the short reversal would be
-			// filed for good under the one inv_taxrev_<id> reference. Failing
-			// leaves tax_reversed_at NULL, so RetryPendingTaxReversal re-drives
-			// it with the real credited total.
+			// Without the sum of the credit notes the amount is not known. Do
+			// not guess: Stripe accepts one reversal under this reference, so
+			// a wrong amount could not be put right.
 			return fmt.Errorf("read credit-noted total for tax reversal: %w", cerr)
 		}
 		remainingGross := inv.TotalAmountCents - creditNoted
@@ -70,12 +52,9 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 			remainingGross = 0
 		}
 		if remainingGross <= 0 {
-			// Fully credit-noted: nothing for THIS reference to reverse. Each
-			// credit note already reversed its own slice under its OWN reference
-			// (cn_<id>), with its own retry/recovery (the creditnote path) — so
-			// reversing nothing here is correct, not a hidden failure. Terminal
-			// success: stamp tax_reversed_at so the sweep stops re-scanning the
-			// row (it carries a tax_transaction_id but the inv_taxrev slice is 0).
+			// The credit notes cover the whole invoice, and each reverses its
+			// own share and retries it itself. Record this as done, so that
+			// the invoice leaves the list of pending reversals.
 			s.markTaxReversed(ctx, tenantID, inv.ID)
 			return nil
 		}
@@ -86,26 +65,15 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 	}
 	res, err := s.taxReverser.ReverseTax(ctx, tenantID, req)
 	if err == nil && (res == nil || res.TransactionID == "") {
-		// Treat an answer with neither a transaction id nor an error as a
-		// failure: nothing shows that the tax was reversed, and stamping
-		// tax_reversed_at would stop RetryPendingTaxReversal from ever trying
-		// again.
+		// No transaction ID means that nothing shows the tax was reversed.
+		// Treat it as a failure, so that it is tried again.
 		err = errors.New("the tax provider returned no reversal transaction")
 	}
 	if err != nil {
-		// Leave tax_reversed_at NULL: RetryPendingTaxReversal (the scheduler
-		// sweep, symmetric sibling of #267's RetryPendingTaxCommit) re-drives
-		// this: on the next tick after a failure at status change, and after
-		// the wait deferTaxWork sets when the failure is in the sweep itself.
-		// The re-drive converges via the request's
-		// Idempotency-Key (hardcount_tax_rev_<ref>): within Stripe's cache window a
-		// retry returns the original reversal (a true no-op), and the stable
-		// `inv_taxrev_<id>` Reference prevents a duplicate reversal from ever
-		// being created. (A retry after the idempotency cache expires for a
-		// reversal that already succeeded would get a reference-already-used
-		// rejection — surfaced as this same loud ERROR, never a double-reverse.)
-		// ERROR (not WARN) so a sustained failure is alertable and the
-		// manual-reconcile path has a loud signal.
+		// Leave tax_reversed_at NULL, so RetryPendingTaxReversal tries again.
+		// The tax cannot be reversed twice, because Stripe accepts the
+		// reference once. When an earlier try did succeed, the provider finds
+		// that reversal (tax.StripeTaxProvider.Reverse).
 		slog.ErrorContext(ctx, "tax reversal failed on invoice status change — invoice updated locally; recovery sweep will retry",
 			"invoice_id", inv.ID,
 			"tax_transaction_id", inv.TaxTransactionID,
@@ -114,19 +82,14 @@ func (s *Service) reverseInvoiceTax(ctx context.Context, tenantID string, inv do
 			"error", err)
 		return err
 	}
-	// Reversal confirmed upstream — stamp the marker so the sweep drops this row.
 	s.markTaxReversed(ctx, tenantID, inv.ID)
 	return nil
 }
 
-// markTaxReversed records that an invoice's upstream tax transaction has been
-// reversed (or needed no reversal), clearing it from the RetryPendingTaxReversal
-// sweep. Best-effort: a failed stamp leaves the row in the sweep, which re-drives
-// the (idempotent) reversal until the stamp sticks — the same self-healing shape
-// as the commit reconciler.
-//
-// Stripe has reversed by now, so it is written also when the caller's time is
-// used up (run.Record).
+// markTaxReversed records that the invoice's tax was reversed, or needed no
+// reversal. When the write fails, RetryPendingTaxReversal reverses and records
+// it again, which changes nothing at Stripe. Stripe has reversed by now, so it
+// is written also when ctx has ended (run.Record).
 func (s *Service) markTaxReversed(ctx context.Context, tenantID, invoiceID string) {
 	ctx, cancel := run.Record(ctx)
 	defer cancel()
@@ -136,24 +99,17 @@ func (s *Service) markTaxReversed(ctx context.Context, tenantID, invoiceID strin
 	}
 }
 
-// RetryPendingTaxCommit recovers the orphan state where CommitTax created the
-// Stripe tax_transaction at finalize but the local tax_transaction_id write
-// failed (or the process crashed between the two). Those invoices are
-// finalized with a calculation id but no transaction id — tax
-// was charged and reported upstream, but Hardcount can't reverse it on a later void
-// (the reversal guard keys on tax_transaction_id). Re-committing is safe:
-// while Stripe holds CommitTax's idempotency key (24 hours) it returns the
-// ORIGINAL transaction (never a duplicate), and CommitTax persists it.
-// Self-healing — a re-commit whose persist fails again is simply picked up on
-// the next tick until it sticks; once persisted the invoice falls out of the
-// scan.
+// RetryPendingTaxCommit records the tax of issued invoices that have a
+// calculation but no transaction ID. Either the commit at Stripe Tax failed,
+// or it succeeded and its ID was not saved. Without the ID, a later void or
+// credit note could not reverse the tax.
 //
-// It also commits an invoice whose commit never reached Stripe (a key that
-// cannot write tax transactions, a Stripe Tax incident), any time until the
-// calculation expires (ListPendingTaxCommit). A commit that fails here waits
-// before its next try (deferTaxWork), so it is not retried on every tick.
+// Committing again is safe: Stripe never records an invoice's tax twice
+// (tax.StripeTaxProvider.Commit). A commit that fails waits before its next
+// try (deferTaxWork).
 //
-// Runs on the scheduler tick. Per-row errors collected, not aborted-on.
+// The scheduler runs it every tick. It returns how many it recorded, and an
+// error for each that failed.
 func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -166,9 +122,8 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 	var errsOut []error
 	recovered := 0
 	for _, inv := range orphans {
-		// Shutdown or a lost lease: stop before the next row. No error, as in
-		// collectOne, so one stop is not counted as a failed row per
-		// remaining row: the next tick lists them again.
+		// Stop when the run is ending. This is not an error, and the next tick
+		// lists the rest again.
 		if ctx.Err() != nil {
 			return recovered, errsOut
 		}
@@ -185,22 +140,21 @@ func (s *Service) RetryPendingTaxCommit(ctx context.Context, batch int) (int, []
 	return recovered, errsOut
 }
 
-// rowBudget bounds one row of a tax sweep: a call to Stripe Tax (92s at its
-// limit) and its write. The sweep goes on with the next row.
+// rowBudget limits the work on one invoice of a run: one call to Stripe Tax,
+// at most 92 s, and its write.
 const rowBudget = 5 * time.Minute
 
-// rowContext is the context of one row of a sweep (the tax sweeps, the
-// withdrawal of abandoned top-ups): rowBudget, and one instant for the
-// invoice's work; the tick binds none.
+// rowContext is the context for one invoice of a scheduled run. It is limited
+// by rowBudget, and has one time for all of the invoice's work.
 func (s *Service) rowContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return run.Limit(clock.EnsureEffectiveNow(ctx, s.clock), rowBudget)
 }
 
-// deferTaxWork records the wait after a failed commit or reversal. On the
-// real clock: the sweeps run on it, and the lists compare with now(). A failed
-// write is only logged; the invoice is then retried on the next run. Nothing
-// is recorded once ctx, the sweep's, has ended: the stop is not the invoice's
-// failure.
+// deferTaxWork sets when to try again after a failed commit or reversal. It
+// uses the real clock, because the lists compare with the database's now().
+// When the write fails, it is logged, and the invoice is tried at the next
+// run. When ctx has ended it writes nothing, because the invoice itself did
+// not fail.
 func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
 	if ctx.Err() != nil {
 		return
@@ -214,17 +168,12 @@ func (s *Service) deferTaxWork(ctx context.Context, inv domain.Invoice) {
 	}
 }
 
-// RetryPendingTaxReversal recovers voided stripe_tax invoices
-// whose upstream tax reversal failed at the void (a transient Stripe
-// error left the transaction reported as collected → the tenant over-remits).
-// The symmetric sibling of RetryPendingTaxCommit. Each is re-driven through
-// reverseInvoiceTax — idempotent at Stripe (the invoice-stable inv_taxrev_<id>
-// reference dedups), and it stamps tax_reversed_at on success so the row falls
-// out of the next scan. Self-healing: a re-reversal whose stamp fails again is
-// picked up next tick. A reversal that fails here waits before its next try
-// (deferTaxWork), so it is not retried on every tick.
+// RetryPendingTaxReversal reverses the tax of voided invoices whose reversal
+// failed (reverseInvoiceTax). One that fails again waits before its next try
+// (deferTaxWork).
 //
-// Runs on the scheduler tick. Per-row errors collected, not aborted-on.
+// The scheduler runs it every tick. It returns how many it reversed, and an
+// error for each that failed.
 func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, []error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -240,9 +189,6 @@ func (s *Service) RetryPendingTaxReversal(ctx context.Context, batch int) (int, 
 		if ctx.Err() != nil {
 			return recovered, errsOut // as in RetryPendingTaxCommit
 		}
-		// reverseInvoiceTax already logs an ERROR + leaves tax_reversed_at NULL
-		// on failure (re-scanned once its wait is over); aggregate the error
-		// for the return.
 		rowCtx, cancel := s.rowContext(ctx)
 		rerr := s.reverseInvoiceTax(rowCtx, inv.TenantID, inv, "inv_taxrev_"+inv.ID)
 		cancel()

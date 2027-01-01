@@ -8,181 +8,144 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// attentionContext carries the facts the classifier needs that are not on
-// the invoice row: about the customer, the tenant's and this server's setup,
-// the subscription and the invoice's payments. The invoice
-// service fills it when it reads an invoice.
+// attentionContext is what the notice depends on beside the invoice itself:
+// facts about the customer, the tenant, this server and the invoice's
+// payments. readAttentionFacts reads them. When a read fails, it is logged and
+// the field keeps its zero value, so each field says what that leads to.
 type attentionContext struct {
-	// HasPaymentMethod is true when the customer has a PaymentSetup
-	// row in `ready` state with a stripe_customer_id. Distinguishes
-	// no_payment_method, which the operator can act on, from
-	// payment_scheduled.
+	// HasPaymentMethod says that the customer has a card that is ready to
+	// charge. Without one the operator must act (no_payment_method); with one
+	// the charge only has to run (payment_scheduled).
 	HasPaymentMethod bool
 
-	// CustomerHasEmail is true ONLY when the customer confirmably has an
-	// email address on file. Consumed only by the no_payment_method
-	// classifier: the collector's invoice email skips when there's no
-	// address (per-invoice send state isn't observable here), so the
-	// banner must not claim the invoice was emailed in that case. Zero-value (false) is the
-	// conservative default and also covers "couldn't determine" (read
-	// error): the false-branch copy states engine behavior,
-	// not this customer's email state, so it stays honest either way. The
-	// invoice service populates it from the customer record.
+	// CustomerHasEmail says that the customer has an email address. It is read
+	// only for the notice about a missing card. It is false also when the read
+	// failed, so that notice then states Hardcount's rule and claims nothing
+	// about this customer.
 	CustomerHasEmail bool
 
-	// StripeConnected reports whether the invoice's tenant has Stripe
-	// credentials connected for this invoice's mode (livemode).
+	// StripeConnected says that the tenant has a Stripe key for the invoice's
+	// mode, even one that Stripe refused. Without a key:
+	//   - a missing card cannot be added online;
+	//   - an unpaid top-up's page cannot take a card, so no payment link is
+	//     offered;
+	//   - a card on file is not charged automatically.
 	//
-	// Three notices read it (ADR-060 amendment 2026-10-30). Without
-	// Stripe:
-	//   - no payment method: no card can be added online;
-	//   - unpaid top-up: its payment page can't take a card, so the notice
-	//     offers no payment link;
-	//   - queued for the automatic charge: the card on file is not charged.
-	//
-	// Its zero value (false) selects the no-Stripe copy. The invoice service
-	// reads it for every page; a read error leaves it false (logged), display
-	// only.
+	// When the read failed it is false, and the notice says that Stripe is not
+	// connected. Charging reads the key again, so this is only wrong on
+	// screen.
 	StripeConnected bool
 
-	// StripeKeyRefused: a key is stored, so StripeConnected is true, but
-	// Stripe refused it. No card can be added or taken online. The
-	// no-payment-method notice says so and names the fix, and the notice on
-	// an invoice queued for the automatic charge says each billing run tries
-	// the card again. The unpaid top-up notice is the same as with no key.
+	// StripeKeyRefused says that there is a key, but Stripe refused it, so no
+	// card can be added or charged. The notices then tell the operator to fix
+	// the key. An invoice queued for the automatic charge is still tried at
+	// each billing run.
 	StripeKeyRefused bool
 
-	// HostedPayOff is true when this server has no HOSTED_INVOICE_BASE_URL: the
-	// hosted invoice page offers no Pay button (Stripe would have no page to
-	// send the customer back to), and invoice emails carry no payment link. The
-	// payment-failure notices then stop sending the operator to that page,
-	// the unpaid top-up notice offers no payment link, and the
-	// no-payment-method notice does not offer a link to add a card, because
-	// the setup session is refused (return_address_not_set). Zero value
-	// (false) means the page takes payment.
+	// HostedPayOff says that HOSTED_INVOICE_BASE_URL is not set. The hosted
+	// page then has no Pay button, because Stripe would have no page to send
+	// the customer back to, and no link to pay or to add a card can be sent.
+	// So the notices do not offer those.
 	HostedPayOff bool
 
-	// InvoiceEmailOff is true when this server cannot send email at all (SMTP
-	// is not set up). Read by the no-payment-method notices: the collector
-	// emails the customer the invoice no card can pay, and refuses without
-	// SMTP. Read by the unpaid top-up notice too, which then offers no Email
-	// payment link, and by the notice asking the customer to confirm a payment,
-	// which then offers the link to copy. Zero value (false) means sending works.
+	// InvoiceEmailOff says that this server cannot send email, because SMTP is
+	// not set up. The notices then offer a link to copy instead of an email.
 	InvoiceEmailOff bool
 
-	// PaymentPageOpen: the customer has a hosted payment page that may still
-	// take their money, or a hosted payment Hardcount has not recorded yet
-	// (HostedCheckoutLiveSQL). While it holds, every Hardcount charge refuses to
-	// start (ADR-068 "one payer at a time"), so a banner offering Retry would
-	// offer a button that is refused. The invoice service reads it for
-	// unpaid invoices open for payment (domain.Invoice.OpenForPayment).
+	// PaymentPageOpen says that the customer has a payment page that may still
+	// take their money, or a payment there that is not recorded yet
+	// (HostedCheckoutLiveSQL). Hardcount refuses to charge meanwhile, so the
+	// notice must not offer Retry (ADR-068). It is read for invoices open for
+	// payment.
 	PaymentPageOpen bool
 
-	// OfferExpired: an unpaid top-up is past its pay window
+	// OfferExpired says that an unpaid top-up is past its pay window
 	// (domain.Invoice.TopupTooOld), so every way to pay it is refused.
 	OfferExpired bool
 
-	// ChargeHeld: a live charge hold (ADR-127) is on a failed invoice. Only
-	// Collect takes one there, so a retry is running or was interrupted, and
-	// Retry, void and offline payment are refused until the hold ends. The
-	// invoice service reads it for failed invoices open for payment.
+	// ChargeHeld says that a charge hold is live on a failed invoice: a retry
+	// is running or was interrupted. Retry, void and offline payment are
+	// refused until the hold ends (ADR-127).
 	ChargeHeld bool
 
-	// RetryBlockingDeclineCode is Stripe's decline code when the invoice's
-	// charge attempts with the customer's current default card make Retry the
-	// wrong offer. Either the bank refused the card for good (IsHardDecline):
-	// Collect payment refuses that card, and the notice says the customer
-	// needs a different card. Or the bank asked the customer to confirm the
-	// payment (IsAuthenticationRequired), so the notice offers the payment
-	// link. Neither offers Retry. Empty once another card is the
-	// default — a card the customer saves now becomes the default by itself
-	// (ADR-126) — and the ordinary decline notice comes back. The invoice
-	// service reads it for failed invoices only.
+	// RetryBlockingDeclineCode is Stripe's decline code when Retry is the
+	// wrong thing to offer for the customer's default card. There are two
+	// cases:
+	//   - the bank refused the card for good (IsHardDecline), so the customer
+	//     needs another card;
+	//   - the bank wants the customer to confirm the payment
+	//     (IsAuthenticationRequired), so the operator sends the payment link.
+	//
+	// It is empty once another card is the default, and a card the customer
+	// adds becomes the default by itself (ADR-126). It is read for failed
+	// invoices.
 	RetryBlockingDeclineCode string
 
-	// AnomalyReturned: the payment anomaly was money to give back, and the
-	// customer has all of it (domain.PaymentToRefundSQL), so its notice goes
-	// and the next in order shows. The invoice service reads it only for such
-	// an anomaly (domain.Invoice.HasPaymentToReturn). A read error leaves it
-	// false: the notice stays.
+	// AnomalyReturned says that the customer has back all the money of a
+	// payment that had to be returned (domain.PaymentToRefundSQL), so its
+	// notice goes. When the read failed it is false, and the notice stays.
 	AnomalyReturned bool
 
-	// LostDispute is a dispute on one of this invoice's payments that closed
-	// as lost (#979), the newest one when there are several; nil when none
-	// did. The invoice service reads it for every non-draft invoice, from the
-	// invoice's dispute records. A read error leaves it nil: the notice is
-	// display-only, and the dispute stays visible on the invoice's timeline
+	// LostDispute is the newest lost dispute on the invoice's payments, or
+	// nil. A failed read also gives nil; the dispute is still on the timeline
 	// and in GET /v1/invoices/{id}/disputes.
 	LostDispute *domain.InvoiceDispute
 
-	// TopupNotes are the issued credit notes on a top-up whose lost dispute
-	// names its note: the lost notice reads that note's figures (what it
-	// records, the credit revoked). LeftToReturnCents is what the payment's
-	// documents still leave to return (creditnote.ReadAmountLeftToReturn), read
-	// for a top-up whose lost dispute has no note. The invoice service reads
-	// each only for its case; a read error leaves it empty.
+	// For a lost dispute on a top-up. TopupNotes are its issued credit notes,
+	// read when the dispute names one of them, because the notice shows that
+	// note's figures. LeftToReturnCents is what the payment has left to return
+	// (creditnote.ReadAmountLeftToReturn), read when the dispute has no note.
+	// Either is empty when its read failed.
 	TopupNotes        []domain.CreditNote
 	LeftToReturnCents *int64
 
-	// OpenChargeback is the newest chargeback still open on one of the
-	// invoice's payments (an appeal included, an inquiry not); nil when none
-	// is or the invoice has a lost one. UnusedCreditCents is the credit a
-	// top-up still has unused (creditnote.UnusedCredit), read only for a
-	// top-up with an open chargeback; nil when it could not be read. A read
-	// error leaves either nil: the notice is display-only.
+	// OpenChargeback is the newest dispute still open on the invoice's
+	// payments, an appeal included but not an inquiry. It is nil when the
+	// invoice has a lost one. UnusedCreditCents is the credit that a top-up
+	// with such a dispute has unused (creditnote.UnusedCredit). Either is nil
+	// when its read failed.
 	OpenChargeback    *domain.InvoiceDispute
 	UnusedCreditCents *int64
 
-	// Location is the zone a date in a notice is shown in, the invoice's
-	// display zone. decorateInvoice always sets it (displayZone
-	// never returns nil).
+	// Location is the timezone for dates in a notice. decorateInvoice always
+	// sets it.
 	Location *time.Location
 
-	// StripeRefundReview is a refund made in Stripe outside Hardcount on one
-	// of this invoice's payments that Hardcount flagged instead of recording
-	// (outcome needs_review, ADR-134): the newest flagged
-	// credit_note_not_written, else the newest flagged; nil when none waits.
-	// The invoice service reads it for every non-draft invoice. A read error
-	// leaves it nil: the notice is display-only, and the refund stays on the
-	// invoice's timeline and in GET /v1/invoices/{id}/stripe-refunds.
+	// StripeRefundReview is a refund made in Stripe that Hardcount flagged
+	// instead of recording (ADR-134): the newest one flagged
+	// credit_note_not_written, else the newest flagged, else nil. A failed
+	// read also gives nil; the refund is still on the timeline and in GET
+	// /v1/invoices/{id}/stripe-refunds.
 	StripeRefundReview *domain.InvoiceStripeRefund
-	// StripeRefundsFlagged is how many refunds made in Stripe on the invoice
-	// are flagged, StripeRefundReview included: the notice counts them.
+	// StripeRefundsFlagged is how many refunds are flagged, StripeRefundReview
+	// included.
 	StripeRefundsFlagged int
 }
 
 // classifyInvoiceAttention returns the one notice an invoice shows its
-// operator, or nil when it needs none: the CAUSE of the invoice's trouble,
-// one reason, highest urgency first. Its first matching branch wins, in this
-// order:
+// operator, or nil. It names the cause of the trouble, the most urgent first.
+// The first that holds wins:
 //
-//  1. a payment anomaly, unless the customer has that money back (a lost
-//     dispute or a flagged refund made in Stripe rewrites its words);
-//  2. a lost dispute while its notice is Critical (on an ordinary invoice,
-//     or on a top-up whose loss no credit note records);
-//  3. a flagged refund made in Stripe on a paid top-up (Critical, whatever
-//     the reason: money went back on a payment that bought credit, and no
-//     credit note records the refund);
-//  4. a lost dispute's Warning;
-//  5. a chargeback open on a top-up's payment;
+//  1. a payment anomaly, unless the customer has that money back. A lost
+//     dispute or a flagged refund on the same invoice changes its words;
+//  2. a lost dispute that is Critical: on an ordinary invoice, or on a
+//     top-up when no credit note records the loss;
+//  3. a flagged refund made in Stripe on a paid top-up. It is Critical,
+//     because money went back for credit that the customer still has;
+//  4. a lost dispute that is a Warning;
+//  5. an open dispute on a top-up's payment;
 //  6. a flagged refund made in Stripe on any other invoice;
-//  7. nothing more on a paid, voided or written-off invoice; on the others,
-//     the payment states in the switch at the end.
+//  7. the payment states in the last switch. A paid, voided or
+//     written-off invoice has none.
 //
-// Steps 1 to 6 pierce the paid-invoice early return: anomalies, disputes and
-// refunds land on paid invoices.
-//
-// It reads only its arguments and does no I/O.
+// It uses only its arguments and reads nothing.
 func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	// Payment anomalies pierce the terminal early-return below (ADR-068):
-	// the double-charge / amount-mismatch / paid-a-voided-invoice marker
-	// fires almost exclusively on invoices that are ALREADY paid or voided —
-	// exactly the rows the early-return hides. The operator must see it to
-	// refund it.
+	// A payment anomaly comes before the check for a finished invoice below,
+	// because most are on invoices that are already paid or voided (ADR-068).
 	//
-	// A lost dispute on the same invoice changes what the anomaly asks for:
-	// the bank already gave one payment back, so "refund the extra charge"
-	// could return the customer's money twice (#1287 review).
+	// A lost dispute on the same invoice changes the advice. The bank has
+	// given one payment back, so refunding the extra one could return the
+	// money twice.
 	if inv.PaymentAnomalyKind != "" && !atc.AnomalyReturned {
 		att := classifyPaymentAnomaly(inv)
 		if atc.LostDispute != nil {
@@ -193,8 +156,8 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		}
 		return att
 	}
-	// Steps 2 to 6. Lost before open: one payment has one live dispute, and
-	// lost is its later state.
+	// Steps 2 to 6. A lost dispute comes before an open one, because lost is
+	// the later state of the same dispute.
 	var lost *domain.Attention
 	if atc.LostDispute != nil {
 		lost = classifyDisputeLost(inv, *atc.LostDispute, atc)
@@ -217,34 +180,32 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 		return nil
 	}
 	switch {
-	// Before the failure and pending states: while the customer's payment page
-	// is open no Hardcount charge can start, so their banners' Retry / Charge now
-	// would be refused.
+	// Before the failed and pending states, because their Retry and Charge now
+	// would be refused while the customer's payment page is open.
 	case inv.OpenForPayment() && atc.PaymentPageOpen:
 		return classifyPaymentPageOpen()
-	// Before the failure and awaiting notices, whose Retry, payment link and
-	// Record a payment are all refused on an expired offer. A payment with no
-	// result yet keeps its own notice: it can still settle.
+	// Before the failed and unpaid states, because an expired offer refuses
+	// Retry, the payment link and a recorded payment. A payment with no result
+	// yet keeps its own notice, since it can still go through.
 	case atc.OfferExpired && (inv.PaymentStatus == domain.PaymentPending || inv.PaymentStatus == domain.PaymentFailed):
 		return classifyTopupOfferExpired(inv)
 	case inv.PaymentStatus == domain.PaymentFailed:
 		return classifyPaymentFailure(inv, atc)
 	case inv.PaymentStatus == domain.PaymentUnknown:
 		return classifyPaymentUnconfirmed(inv)
-	// Before every pending state that offers a card: no card is charged for
-	// a usage invoice, so the no-card, scheduled and awaiting notices
-	// would each ask for or promise a charge that does not happen.
+	// Before every state that offers a card, because no card is charged for a
+	// usage invoice.
 	case inv.PaidFromCreditOnly() && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending:
 		return classifyPaidFromCredit(inv)
-	// A top-up the customer started waits for the customer, not the seller:
-	// the scheduler withdraws it if they do not pay
+	// A top-up that the customer started waits for the customer, not the
+	// operator. It is withdrawn if nobody pays it
 	// (Service.WithdrawAbandonedTopups).
 	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending && inv.CustomerStarted:
 		return nil
 	case inv.UnpaidTopup() && inv.PaymentStatus == domain.PaymentPending:
 		return classifyTopupAwaitingPayment(inv, atc)
-	// Before payment_scheduled: "no card" is the reason to act on, not the
-	// next tick's retry, which skips again until a card is added.
+	// Before the scheduled charge, because that charge cannot run until there
+	// is a card.
 	case queuedWithNoCard(inv, atc.HasPaymentMethod):
 		return classifyNoPaymentMethod(inv, atc)
 	case inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending && inv.AutoChargePending:
@@ -254,13 +215,9 @@ func classifyInvoiceAttention(inv domain.Invoice, atc attentionContext) *domain.
 }
 
 func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.Attention {
-	// Operator voice, not provider voice: LastPaymentError is Stripe's
-	// CARDHOLDER-facing sentence ("Your card was declined") — promoted
-	// verbatim to the banner it read as Hardcount addressing the operator,
-	// whose card was not declined. The banner states the fact in the
-	// operator's frame; the provider's exact wording stays one
-	// disclosure away (ProviderResponse below) and in Diagnostic
-	// detail, where it is labeled as evidence.
+	// Speak to the operator. Stripe's message, "Your card was declined", is
+	// for the cardholder, so it goes in ProviderResponse below and not in the
+	// headline.
 	headline := "The customer's card was declined."
 	if inv.LastPaymentError == "" {
 		headline = "The customer's payment attempt failed."
@@ -272,24 +229,16 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 	case domain.IsAuthenticationRequired(code):
 		return classifyNeedsConfirmation(inv, atc, since)
 	}
-	// The notice below offers Retry, which a charge hold refuses.
+	// The notices below offer Retry, which a charge hold refuses.
 	if atc.ChargeHeld {
 		return classifyChargeHeld()
 	}
 	if inv.LastPaymentError != "" && inv.StripePaymentIntentID == "" {
 		return classifyRefusedCharge(inv, since)
 	}
-	// Update Payment Method is the primary action: the card on file
-	// is broken, retrying with the same card will decline again.
-	// Retry Payment is offered as secondary for transient declines
-	// (network blip, temporary insufficient funds) where the
-	// operator wants to re-attempt without changing the card.
-	//
-	// LastPaymentError is the Stripe last_payment_error message —
-	// upstream payload from Stripe, not Hardcount's classification —
-	// so it goes in ProviderResponse (ADR-025). The headline already
-	// renders the truncated form; ProviderResponse holds the full
-	// string for the disclosure.
+	// Offer a new card first, because the same card will probably be declined
+	// again. Retry comes second, for a cause that passes, such as too little
+	// money in the account.
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityCritical,
 		Reason:   domain.AttentionReasonPaymentFailed,
@@ -304,12 +253,11 @@ func classifyPaymentFailure(inv domain.Invoice, atc attentionContext) *domain.At
 	}
 }
 
-// classifyRefusedCharge is the payment-failure notice when Stripe refused the
-// charge request itself, so no bank was asked and no card was declined
-// (payment.Stripe's stampFailedWithoutPayment, which alone leaves a failure
-// with an error and no PaymentIntent). The amount can be below Stripe's
-// minimum charge, for example. Update payment method comes second: the saved
-// card can be the cause, such as one that no longer exists at Stripe.
+// classifyRefusedCharge is the notice when Stripe refused the request itself,
+// so no bank was asked and no card was declined. The amount can be below
+// Stripe's minimum, for example. Only such a failure has an error and no
+// PaymentIntent. A new card is offered second, because the saved card can be
+// the cause, as when it no longer exists at Stripe.
 func classifyRefusedCharge(inv domain.Invoice, since time.Time) *domain.Attention {
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityCritical,
@@ -325,18 +273,15 @@ func classifyRefusedCharge(inv domain.Invoice, since time.Time) *domain.Attentio
 	}
 }
 
-// classifyRefusedCard is the payment-failure notice when the bank refused the
-// customer's default card for good (#966): lost, stolen, revoked and the rest
-// of IsHardDecline. Collect payment skips that card until another card is the
-// default, so the notice asks for a different card and drops Retry payment —
-// a manual retry would charge the card the bank just refused, and the card
-// networks charge merchants for retrying these declines.
+// classifyRefusedCard is the notice when the bank refused the default card for
+// good: lost, stolen or another code of IsHardDecline. It asks for a different
+// card and does not offer Retry, because Collect payment refuses that card,
+// and the card networks charge for retrying it.
 //
-// A card the customer saves now replaces
-// the refused default by itself (ADR-126; a setup or update link's card
-// always does, ADR-021); a card already on file stays beside it, so the
-// operator is told to make that one the default. With hostedPayOff the hosted
-// invoice page takes no payment, so the notice does not offer it.
+// A card the customer adds now becomes the default by itself (ADR-126). One
+// already on file does not, so the operator is told to choose it. With
+// hostedPayOff the hosted page takes no payment, so the notice does not
+// mention it.
 func classifyRefusedCard(inv domain.Invoice, declineCode string, hostedPayOff bool, since time.Time) *domain.Attention {
 	const final = "Stripe's decline code is %s, which Stripe and the card networks treat as final. "
 	newCard := "A card the customer saves now, through a setup or update link or by paying on the hosted invoice page, becomes the default by itself; a card already on file needs Set as default on the customer page. "
@@ -362,22 +307,15 @@ func classifyRefusedCard(inv domain.Invoice, declineCode string, hostedPayOff bo
 	}
 }
 
-// classifyNeedsConfirmation is the payment-failure notice when the bank asked
-// the customer to confirm the last charge of their default card on this
-// invoice (authentication_required, usually 3-D Secure). The card is not
-// refused: the customer confirms the payment on the hosted invoice page,
-// where Stripe runs 3-D Secure. So the one action sends them the payment
-// link: by email, or copied when the server can't send email. Retry payment
-// is not offered: it charges without the customer, and the bank asks again.
+// classifyNeedsConfirmation is the notice when the bank wants the customer to
+// confirm the payment (authentication_required, usually 3-D Secure). The card
+// is fine. The customer confirms on the hosted invoice page, so the one action
+// is to send the payment link. Retry is not offered: it charges without the
+// customer, and the bank would ask again.
 //
-// Warning, not Critical: nothing is broken, the customer has to act, as on
-// the no-payment-method notice.
-//
-// With HostedPayOff the hosted invoice page takes no payment and the payment
-// email carries no link, so the notice says to set the address first and
-// offers no email action. With InvoiceEmailOff the server can't send the
-// email, so the notice offers the invoice's link to copy instead, in the
-// words of the unpaid top-up notice.
+// It is a Warning and not Critical, because nothing is broken. When the hosted
+// page takes no payment, the notice says to set its address first. When this
+// server cannot send email, it offers the link to copy.
 func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since time.Time) *domain.Attention {
 	const (
 		why     = "Stripe's code is authentication_required: the bank wants the customer to confirm this payment, usually with 3-D Secure, and a charge made without the customer can't do that. "
@@ -414,11 +352,11 @@ func classifyNeedsConfirmation(inv domain.Invoice, atc attentionContext, since t
 	}
 }
 
-// classifyPaymentUnconfirmed is the notice while a charge's result is not
-// known. It offers no action: the reconciler (payment.Reconciler) asks Stripe
-// at each billing run, and records the payment or ends the attempt. The detail
-// names the cause the operator can fix here: a Stripe connection that does not
-// work. The rest are in docs/ops/runbook/unclear-charge.md.
+// classifyPaymentUnconfirmed is the notice while the result of a charge is not
+// known. It offers no action, because the reconciler (payment.Reconciler) asks
+// Stripe at each billing run and settles it. The detail names the one cause
+// the operator can fix here, a Stripe connection that does not work. The other
+// causes are in docs/ops/runbook/unclear-charge.md.
 func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
 	return &domain.Attention{
@@ -431,13 +369,11 @@ func classifyPaymentUnconfirmed(inv domain.Invoice) *domain.Attention {
 	}
 }
 
-// classifyPaymentPageOpen: the customer is paying on the hosted payment page,
-// or has just paid there and Hardcount is recording it. Nothing is wrong and the
-// operator has nothing to do: Hardcount holds its own charges until the page
-// closes (ADR-068), so no actions are offered — Collect and
-// Retry would be refused. Reuses payment_processing (the closed reason enum is
-// a public contract): a payment may be in progress, and the Code carries the
-// granularity.
+// classifyPaymentPageOpen is the notice while the customer is paying on the
+// payment page, or has just paid and it is not recorded yet. It offers no
+// action, because Hardcount refuses to charge until the page closes (ADR-068).
+// The reason is payment_processing, since the list of reasons is a public
+// contract; Code says which case it is.
 func classifyPaymentPageOpen() *domain.Attention {
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
@@ -447,11 +383,10 @@ func classifyPaymentPageOpen() *domain.Attention {
 	}
 }
 
-// classifyChargeHeld replaces the decline notice while a retry holds the
-// failed invoice: the retry's charge is being confirmed with Stripe, or it was
-// interrupted and its hold has not ended yet (ADR-127). It offers no action,
-// because Retry, void and offline payment are refused until the hold ends.
-// Reuses payment_processing, as classifyPaymentPageOpen does.
+// classifyChargeHeld is the notice while a retry holds a failed invoice: the
+// charge is under way, or was interrupted and its hold has not ended
+// (ADR-127). It offers no action, because Retry, void and offline payment are
+// refused until then.
 func classifyChargeHeld() *domain.Attention {
 	return &domain.Attention{
 		Severity: domain.AttentionSeverityInfo,
@@ -463,11 +398,10 @@ func classifyChargeHeld() *domain.Attention {
 }
 
 // classifyPaidFromCredit is the notice on a usage invoice that credit does not
-// cover yet (PaidFromCreditOnly). Info, with no action: nothing is failing and
-// nothing waits on the operator. Each billing run applies the customer's
-// credit, so their next credit purchase settles it. Credit is the only thing
-// that pays it: money the customer sent is recorded on a top-up, whose credit
-// then pays it. Void stays in the page's menu.
+// cover yet. It offers no action, because nothing is wrong: each billing run
+// applies the customer's credit, so their next purchase pays it. Nothing but
+// credit pays it. Money the customer sends is recorded on a top-up, whose
+// credit then pays it.
 func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 	since := inv.UpdatedAt
 	return &domain.Attention{
@@ -483,21 +417,15 @@ func classifyPaidFromCredit(inv domain.Invoice) *domain.Attention {
 }
 
 // classifyPaymentScheduled is the notice on an invoice queued for the
-// automatic charge, with a card on file. The sweep runs on the billing tick,
-// hourly by default (every 5 minutes in local dev, cmd/hardcount/main.go), and
-// no precise time is shown. Charge now collects it at once.
+// automatic charge, with a card on file. The charge runs with the billing run,
+// hourly by default, and Charge now runs it at once.
 //
-// Without a Stripe key for the invoice's mode, each billing run emails the
-// customer the invoice once and charges nothing (Engine.collectInMoney). With
-// a key Stripe refused, each billing run sends the charge, Stripe refuses it,
-// and the invoice stays queued: the first charge Stripe takes collects it.
-// Neither notice offers Charge now: without a key Stripe takes, it charges
-// nothing either (502 stripe_key_unusable). Both send the operator to
-// Settings → Payments.
-//
-// StripeConnected is false also when its read failed (logged); the notice
-// then says Stripe isn't connected, which is display only: the billing run
-// reads the connection again and charges nothing on an error.
+// Charge now is not offered without a Stripe key, or with one that Stripe
+// refused, because it would charge nothing either. The notice sends the
+// operator to Settings → Payments instead. Without a key, each billing run
+// charges nothing, and the customer is emailed the invoice once. With a
+// refused key, each run tries the charge again, and the first one Stripe takes
+// collects the invoice.
 func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.UpdatedAt
 	att := &domain.Attention{
@@ -530,9 +458,9 @@ func classifyPaymentScheduled(inv domain.Invoice, atc attentionContext) *domain.
 	return att
 }
 
-// classifyTopupOfferExpired is the notice on a top-up nobody paid within its
-// pay window. It offers no action: withdrawing the top-up is in the invoice's
-// menu, and nothing else can be done with it.
+// classifyTopupOfferExpired is the notice on a top-up that nobody paid within
+// its pay window. It offers no action: the only thing left to do is to
+// withdraw it, which is in the invoice's menu.
 func classifyTopupOfferExpired(inv domain.Invoice) *domain.Attention {
 	since := inv.CreatedAt.Add(domain.TopupPayWindow)
 	return &domain.Attention{
@@ -545,14 +473,13 @@ func classifyTopupOfferExpired(inv domain.Invoice) *domain.Attention {
 	}
 }
 
-// classifyTopupAwaitingPayment is the notice on a top-up nobody has paid,
-// with nothing charged. It offers what can work here. A card payment needs,
-// in the order the send refuses (topupSendRefusal), the hosted page's address,
-// the top-up's link token and Stripe in this mode; emailing the link also
-// needs SMTP.
-// Record a payment is offered in every case: this notice shows only while
-// nothing is charged, the offer has not expired and no payment page is open
-// (those notices come first), when nothing holds a recorded payment back.
+// classifyTopupAwaitingPayment is the notice on a top-up that nobody has paid.
+// It offers what can work here. To pay by card, the top-up needs the address
+// of the hosted page, a readable PublicToken for the link, and Stripe, checked
+// in the order of topupSendRefusal. Emailing the link also needs SMTP.
+//
+// Record a payment is always offered. The states that refuse it have their own
+// notices, which come first.
 func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.CreatedAt
 	att := &domain.Attention{
@@ -585,32 +512,20 @@ func classifyTopupAwaitingPayment(inv domain.Invoice, atc attentionContext) *dom
 	return att
 }
 
-// classifyNoPaymentMethod surfaces the finalized-unpaid invoice whose
-// customer has no PaymentSetup ready. The invoice IS queued
-// (auto_charge_pending), but automation cannot conjure the card, so the
-// operator/customer is the mover. The collector emails the customer the
-// invoice once.
+// classifyNoPaymentMethod is the notice on an unpaid invoice whose customer
+// has no card. The charge is queued, but it cannot run until somebody adds
+// one.
 //
-// Message line 1 says what happens to THIS invoice: with Stripe, the
-// automatic charge collects it once a card arrives; without Stripe, no card
-// can be added online. Line 2 says what happened to the invoice email,
-// from whether the customer has an email address and whether this server
-// can send email.
-//
-// Severity = warning (operator action required, not financially
-// broken). Promoting to critical would make a perfectly normal "send-
-// invoice" collection mode look alarming.
-//
-// StripeConnected is false also when its read failed (logged); the notice
-// then says Stripe isn't connected, which is display only: the collector
-// itself reads the connection again and refuses to act on an error.
+// The first line says what happens to this invoice, and the second what
+// happens with its email, which the customer gets once. It is a Warning and
+// not Critical, because an invoice paid without a saved card is normal.
 func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.Attention {
 	since := inv.UpdatedAt
 	var emailLine string
 	switch {
 	case !atc.CustomerHasEmail:
-		// False also when the customer read failed, so the sentence states
-		// Hardcount's rule rather than this customer's state.
+		// This is also the case when the customer could not be read. So state
+		// the rule, and nothing about this customer.
 		emailLine = "The invoice is emailed only to customers with an email address; add one on the customer page."
 	case atc.InvoiceEmailOff:
 		emailLine = "This server can't send email, so the invoice was not emailed to the customer."
@@ -626,11 +541,10 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 		detail = "To collect by card, update the key under Settings → Payments. " +
 			"When the customer pays another way, record the payment on this invoice. The invoice's activity shows whether the email was sent."
 	case atc.StripeConnected:
-		// The charge-on-attach promise is the server's own: the sweep
-		// charges the invoice once a PaymentSetup is ready.
+		// The billing run charges the invoice once there is a card.
 		lead = "This invoice is charged automatically once the customer adds a card."
-		// Card details are always a customer action, on Stripe's page; the
-		// customer page emails or copies the link to it.
+		// Only the customer can enter a card, on Stripe's page. The customer
+		// page sends them the link.
 		detail = "The invoice's activity shows whether the email was sent. The customer page sends the customer a link to add a card."
 		if atc.HostedPayOff {
 			detail = "The invoice's activity shows whether the email was sent. To send the customer a link to add a card from the customer page, set HOSTED_INVOICE_BASE_URL to the address of your customer pages."
@@ -653,11 +567,11 @@ func classifyNoPaymentMethod(inv domain.Invoice, atc attentionContext) *domain.A
 	}
 }
 
-// classifyPaymentAnomaly renders the ADR-068 durable marker: Critical, and
-// the action is manual reconciliation at Stripe (refund the duplicate /
-// adjust the books). The sentence says what was detected in plain words;
-// the PaymentIntent ids go in Detail, where support and the Stripe search
-// need them, and the action opens the payment in Stripe.
+// classifyPaymentAnomaly is the notice for a payment that does not fit the
+// invoice: a second one, a wrong amount, or one on a voided invoice (ADR-068).
+// It is Critical, and the operator puts it right in Stripe. The message says
+// in plain words what was found. The PaymentIntent IDs are in Detail, for
+// support and for searching in Stripe.
 func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 	paymentIntentID := inv.PaymentAnomalyPaymentIntentID
 	var msg, detail string
@@ -672,10 +586,7 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 		}
 		detail += " The extra charge exists only in Stripe; Hardcount records one payment."
 	case domain.EventPaymentAmountMismatch:
-		// Formatted, not raw minor units: this sentence used to read "Stripe
-		// captured 9652 (minor units) … booked 10000", handing an operator two
-		// unlabelled integers and a unit they do not think in, in the one banner
-		// whose entire job is comparing two amounts.
+		// Show both as money, not in cents, so the operator can compare them.
 		msg = fmt.Sprintf("Stripe captured %s but this invoice recorded %s as paid, so reconcile the difference.",
 			domain.FormatMoneyMinor(inv.PaymentAnomalyCapturedCents, inv.Currency), domain.FormatMoneyMinor(inv.AmountPaidCents, inv.Currency))
 		detail = "Payment: " + paymentIntentID + "."
@@ -696,21 +607,20 @@ func classifyPaymentAnomaly(inv domain.Invoice) *domain.Attention {
 		Message:  msg,
 		Detail:   detail,
 	}
-	// The refund or correction is made in Stripe, so the action opens the
-	// payment there. Without an id there is nothing to open.
+	// The operator fixes this in Stripe, so the action opens the payment
+	// there. It needs the ID.
 	if paymentIntentID != "" {
 		att.Actions = []domain.AttentionActionItem{{Code: domain.AttentionActionReconcilePayment, Label: "Open in Stripe"}}
 	}
 	return att
 }
 
-// classifyDisputeLost reports a payment the customer's bank took back after a
-// lost dispute (#979). On an ordinary invoice Hardcount records the loss and
-// changes nothing else, so the invoice still reads paid and its figures
-// overstate what was collected: Critical, with no action button, because the
-// operator records the loss in their own books. The Stripe dispute id goes in
-// Detail, where the Stripe dashboard search needs it. A loss on a top-up's
-// own payment is recorded by Hardcount (classifyTopupDisputeLost).
+// classifyDisputeLost is the notice for a payment that the bank took back in a
+// lost dispute. On an ordinary invoice Hardcount only records the loss. The
+// invoice still reads paid, and its figures say more was collected than was.
+// So it is Critical, with no action: the operator corrects their own books.
+// The dispute's ID is in Detail, for searching in Stripe. A top-up's own
+// payment has a different notice (classifyTopupDisputeLost).
 func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext) *domain.Attention {
 	since := inv.UpdatedAt
 	if d.ClosedAt != nil {
@@ -735,10 +645,9 @@ func classifyDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attent
 	}
 }
 
-// lossTaxNotReversed says how much of the tax a lost top-up's payment
-// carried stays charged: the loss's credit note (lossID) has no tax, as with
-// Stripe's own disputes. Tax an earlier issued note reversed is left out.
-// Empty when none is left, as on an untaxed top-up.
+// lossTaxNotReversed says how much tax of a lost top-up payment stays
+// reported, because the loss's credit note (lossID) reverses none. Tax that an
+// earlier note reversed is left out. It is empty when no tax is left.
 func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID string) string {
 	left := inv.TaxAmountCents
 	for _, n := range notes {
@@ -756,18 +665,20 @@ func lossTaxNotReversed(inv domain.Invoice, notes []domain.CreditNote, lossID st
 	return " The note has no tax, so the " + domain.FormatMoneyMinor(left, inv.Currency) + " " + name + " on that payment was not reversed."
 }
 
-// classifyTopupDisputeLost is the lost notice on a top-up's own payment, whose
-// loss Hardcount records as a credit note that revokes the credit
-// (domain.InvoiceDispute.LossTakesCredit). A Warning, whose figures come from
-// the note the dispute names (CreditNoteID). A loss is saved with no note only
-// when the payment was already returned in full. It is Critical when the
-// payment's documents have money left to return now (LeftToReturnCents): a refund that had
-// counted as returned failed later, or a release up to v0.15.0 saved the loss
-// without its note. Then no credit note records the loss, and the operator
-// removes the credit by hand. When the bank returned more than the documents
-// had left, an earlier refund already returned the rest, and the notice says in
-// money what the customer has back twice. A dispute in another currency writes
-// no note, and the notice says why.
+// classifyTopupDisputeLost is the notice for a lost dispute on a top-up's own
+// payment. Hardcount records that loss as a credit note, which takes back the
+// unused credit (domain.InvoiceDispute.LossTakesCredit). It is then a Warning,
+// with the figures of that note.
+//
+// It is Critical when no note records the loss although the payment has money
+// left to return now (LeftToReturnCents). The loss was saved without a note
+// because the payment had been returned in full, and then a refund failed, or
+// because a release up to v0.15.0 saved it. The operator then removes the
+// credit by hand.
+//
+// When the bank returned more than was left, the customer has some money
+// twice, and the notice says how much. A dispute in another currency gets no
+// note, and the notice says why.
 func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext, detail string, since time.Time) *domain.Attention {
 	money := func(cents int64) string { return domain.FormatMoneyMinor(cents, inv.Currency) }
 	took := "The customer's bank took back " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) + " after a lost dispute"
@@ -821,23 +732,21 @@ func classifyTopupDisputeLost(inv domain.Invoice, d domain.InvoiceDispute, atc a
 	return att
 }
 
-// revokeAnotherCurrency is what the operator does about a top-up whose
-// payment the bank took back in another currency, where Hardcount
-// revokes no credit: the lost notice and the open-chargeback notice say it.
+// revokeAnotherCurrency tells the operator how to remove a top-up's credit
+// when its payment is disputed in another currency. Hardcount takes back no
+// credit then. The notices for a lost and for an open dispute both use it.
 const revokeAnotherCurrency = "To remove the credit this payment bought, refund its unused credit (POST /v1/invoices/{id}/unused-credit/refund) with paid_out_of_band true, since the bank returned the money."
 
-// lateDisputeWin is what the operator does if Stripe records a lost dispute
-// as won later: the money comes back to the account, and the loss's credit
-// note stands. The lost notice says it ahead, since a won dispute raises no
-// notice.
+// lateDisputeWin tells the operator what to do if Stripe later records a lost
+// dispute as won. The money comes back, but the loss's credit note stands. The
+// lost notice says it in advance, because a won dispute has no notice.
 const lateDisputeWin = "If Stripe later records the dispute as won, the credit note stands: sell the credit again as a top-up and record its payment as paid outside Hardcount."
 
-// classifyOpenChargeback reports a chargeback open on a top-up's own payment
-// (an appeal included): Stripe took the money, and the credit it bought can
-// still be spent, since Hardcount holds none of it. Critical, even when no
-// credit is left unused: what Stripe took, the date and time to respond by
-// and the unused credit, with the recipe to stop the spending. It clears
-// when the dispute closes.
+// classifyOpenChargeback is the notice for an open dispute on a top-up's own
+// payment, an appeal included. Stripe has taken the money, but the customer
+// can still use the credit it bought, so this is Critical. It says what Stripe
+// took, when to respond by, how much credit is unused and how to stop its use.
+// It goes when the dispute closes.
 func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc attentionContext) *domain.Attention {
 	msg := "The customer's bank is disputing this top-up's payment, and Stripe took " + domain.FormatMoneyMinor(d.AmountCents, d.Currency) + "."
 	if d.EvidenceDueBy != nil {
@@ -867,19 +776,15 @@ func classifyOpenChargeback(inv domain.Invoice, d domain.InvoiceDispute, atc att
 	}
 }
 
-// classifyRefundedInStripe reports a refund of the invoice's payment made in
-// Stripe outside Hardcount that Hardcount flagged instead of recording
-// (ADR-134). Warning: the money already moved and nothing more is lost, but
-// the invoice's documents and Stripe Tax say nothing was refunded until the
-// operator acts. Critical on a paid top-up, whatever the
-// reason: money went back on a payment that bought credit, and no credit
-// note records the refund. The reasons the record would accept carry the
-// AttentionActionRecordStripeRefund action; Detail names the record and
-// dismiss routes
-// (POST /v1/credit-notes with stripe_refund_id, and POST
-// /v1/invoices/{id}/stripe-refunds/{stripe_refund_id}/dismiss). With several
-// flagged (flagged above 1), the message counts them and gives r's reason as
-// the reason of the one it names.
+// classifyRefundedInStripe is the notice for a refund made in Stripe that
+// Hardcount flagged instead of recording (ADR-134). It is a Warning: the money
+// has moved, but the invoice's documents and Stripe Tax do not show it until
+// the operator acts. On a paid top-up it is Critical, because the customer
+// still has the credit.
+//
+// When the refund can be recorded, the notice has an action that does so.
+// Detail names the requests that record and dismiss it. With more than one
+// flagged, the message gives the number, and the reason of r.
 func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, flagged int) *domain.Attention {
 	since := r.RefundCreatedAt
 	amount := domain.FormatMoneyMinor(r.AmountCents, r.Currency)
@@ -900,9 +805,9 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 		record = "If no credit note records it yet, record it with a credit note linked to the refund; otherwise dismiss it."
 	case domain.StripeRefundReviewCreditNoteRefundFailed:
 		why = "a credit note on this invoice has a card refund that failed, which this refund may replace"
-		// The notice sends a refund that replaces part of the failed one to
-		// dismiss, not record: with its own note, Retry refund or "returned
-		// another way" on the failed note would pay that part twice.
+		// A refund that replaces only part of the failed one must be
+		// dismissed, not recorded. With a note of its own, Retry refund or
+		// "returned another way" on the failed note would pay that part twice.
 		record = "If it replaces all of that refund, attach it to that credit note. If it replaces part of it, dismiss it, pay the customer the rest outside Stripe, then mark that credit note's refund as returned another way. If it is a separate refund, record it with a credit note linked to the refund. Until one of these is done, Retry refund on that credit note is refused."
 	case domain.StripeRefundReviewExceedsCreditable:
 		why = "it is more than the invoice had left to credit after its credit notes and the other refunds made in Stripe that no credit note holds"
@@ -921,14 +826,14 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 		// A credit note is in the invoice's currency, so it cannot be recorded.
 		detail += dismissIt
 	case domain.StripeRefundReviewExceedsCreditable:
-		// Recording it is refused until something frees room for it.
+		// Recording it is refused until the invoice has that much left to
+		// return.
 		detail += "Recording it is refused while it is more than what is left. If an earlier refund made in Stripe has failed since, record it: " + recordIt + dismissIt
 	default:
 		detail += "To record it: " + recordIt + dismissIt
 	}
-	// The refunds the server would record carry the action that records
-	// them, naming the refund, so the dashboard needs no second read. The
-	// others are refused by the record's checks.
+	// Offer to record only what the server would accept. The action names the
+	// refund, so the dashboard need not read it again.
 	var actions []domain.AttentionActionItem
 	switch r.ReviewReason {
 	case domain.StripeRefundReviewSeenLate, domain.StripeRefundReviewCreditNoteRefundFailed, domain.StripeRefundReviewCreditNoteNotWritten:
@@ -960,12 +865,10 @@ func classifyRefundedInStripe(inv domain.Invoice, r domain.InvoiceStripeRefund, 
 	}
 }
 
-// withRefundedInStripe adds a flagged refund made in Stripe (ADR-134) to a
-// payment-anomaly notice, which wins the priority chain: an anomaly invoice
-// is where a refund that does not fit the invoice is most likely (a refund
-// of an amount-mismatch charge). The anomaly keeps its reason, code and
-// "Open in Stripe" button; the message names the refund first, and Detail
-// carries both, the refund's first.
+// withRefundedInStripe adds a flagged refund made in Stripe to the notice of a
+// payment anomaly. The two often come together, because the refund of a wrong
+// payment does not fit the invoice. The anomaly keeps its reason, code and
+// button. The message and Detail put the refund first.
 func withRefundedInStripe(att *domain.Attention, inv domain.Invoice, r domain.InvoiceStripeRefund, flagged int) *domain.Attention {
 	if att == nil {
 		return nil
@@ -976,16 +879,15 @@ func withRefundedInStripe(att *domain.Attention, inv domain.Invoice, r domain.In
 	return att
 }
 
-// withLostDispute rewrites a payment-anomaly notice for an invoice that also
-// lost a dispute (#1287 review). The anomaly's own instruction (refund the
-// extra charge, refund the payment on a voided invoice) assumes Stripe still
-// holds the money, and after a chargeback it may not: refund the extra charge
-// of a duplicate whose original the bank took back, and the customer has both
-// payments back. Stripe refuses a refund of the charged-back payment itself
-// (error charge_disputed), so the risk is the other one. The anomaly keeps
-// its reason, code and "Open in Stripe" button; the message stops asking for
-// a refund, and Detail puts the dispute and its payment before the anomaly's
-// own facts, so the operator can see which payment the bank took back.
+// withLostDispute changes the notice of a payment anomaly when the invoice
+// also lost a dispute. The anomaly's own advice is to refund a payment. But
+// the bank may have given one back already: refund the extra charge after the
+// bank returned the first, and the customer has both. (Stripe itself refuses
+// to refund the disputed payment.)
+//
+// So the message no longer asks for a refund, and Detail starts with the
+// dispute and its payment, to show which one the bank took back. The anomaly
+// keeps its reason, code and button.
 func withLostDispute(att *domain.Attention, d domain.InvoiceDispute) *domain.Attention {
 	if att == nil {
 		return nil
@@ -1000,7 +902,7 @@ func withLostDispute(att *domain.Attention, d domain.InvoiceDispute) *domain.Att
 	return att
 }
 
-// joinDetail appends one Detail paragraph to another, blank-line separated.
+// joinDetail joins two paragraphs of Detail with a blank line.
 func joinDetail(a, b string) string {
 	switch {
 	case a == "":

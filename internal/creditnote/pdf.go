@@ -9,9 +9,8 @@ import (
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
 )
 
-// CompanyInfo holds the seller's registered-business details printed at
-// the top-left of the credit note. Mirrors the invoice PDF's shape so the
-// handler can populate both from a single settings lookup.
+// CompanyInfo is the seller's block, printed at the top left of the credit
+// note.
 type CompanyInfo struct {
 	Name         string
 	Email        string
@@ -22,18 +21,16 @@ type CompanyInfo struct {
 	State        string
 	PostalCode   string
 	Country      string
-	// TaxID is the seller's VAT/GSTIN/EIN/ABN, required on legally
-	// compliant credit notes (EU VAT Directive, UK VATA, India GST).
+	// TaxID is the seller's tax registration number, such as a VAT number or
+	// GSTIN.
 	TaxID string
-	// SupportURL is the tenant's support link, printed at the foot of the
-	// credit note. Branding: always the current setting (ADR-109).
+	// SupportURL is the tenant's support link, printed at the foot. It is
+	// branding, so it is always the current setting (ADR-109).
 	SupportURL string
 }
 
-// BillToInfo holds the buyer's address and tax id. Required on EU VAT
-// credit notes, India GST credit notes, and strongly recommended
-// everywhere else — the document reduces the buyer's deductible tax, so
-// the buyer's identity must be unambiguous.
+// BillToInfo is the buyer's block. A credit note lowers the tax the buyer may
+// deduct, so it must say who the buyer is.
 type BillToInfo struct {
 	Name         string
 	Email        string
@@ -43,55 +40,42 @@ type BillToInfo struct {
 	State        string
 	PostalCode   string
 	Country      string
-	// TaxID is the buyer's VAT/GSTIN registration. Printed under the
-	// Bill-To block when present.
+	// TaxID is the buyer's tax registration number, printed in the bill-to
+	// block when present.
 	TaxID string
 }
 
-// OriginalInvoiceInfo holds the minimal snapshot of the invoice this
-// credit note references. A CN is always issued against a specific
-// invoice, and the invoice number + date must appear on the CN to
-// satisfy reverse-lookup audits (EU VAT Implementing Regulation Art. 226,
-// India CGST Rule 53, etc.).
+// OriginalInvoiceInfo is what the note prints about its invoice. The number
+// and date must be there, so a reader of the note can find the invoice.
 type OriginalInvoiceInfo struct {
 	Number   string
 	IssuedAt *time.Time
 	Currency string
-	// BillingTimezone is the original invoice's billing-calendar timezone
-	// (ADR-077). The CN's Issued/Invoice-Date/Voided civil dates render in this
-	// zone (falling back to UTC when empty), so a non-UTC deployment doesn't
-	// print a day-shifted date on a customer-retained credit note (ADR-075).
+	// BillingTimezone is the timezone of the invoice's billing dates. The
+	// note's dates are printed in it, or in UTC when it is empty (ADR-077).
 	BillingTimezone string
-	// TaxCountry is the ISO-3166 code the invoice's tax was reported
-	// under. Used for the tax-row label when the CN doesn't carry a
-	// per-line breakdown of its own.
+	// TaxCountry is the ISO 3166 code of the country the invoice's tax was
+	// reported under. It picks the label of the tax row.
 	TaxCountry string
-	// TaxName is the label the invoice used for its tax row (VAT, GST,
-	// Sales Tax, ...). Preserved on the CN so the two documents read
-	// as a pair.
+	// TaxName is the label of the invoice's tax row, such as VAT, GST or Sales
+	// Tax. The note uses the same one.
 	TaxName string
-	// TaxRate is the invoice's aggregate tax rate in percent (4-decimal
-	// precision). Shown parenthetically next to the tax label ("VAT (20%)").
-	// ADR-042/043.
+	// TaxRate is the invoice's tax rate in percent, with up to 4 decimals. It
+	// is printed beside the label, as in "VAT (20%)".
 	TaxRate float64
 	// ReverseCharge is the invoice's reverse-charge sentence
 	// (pdfdoc.ReverseChargeSentence), or "" when its tax is not
-	// reverse-charged. The CN prints it and ExemptReason as its invoice
-	// does; otherwise the buyer's records will mismatch.
+	// reverse-charged. The note prints it and ExemptReason as its invoice
+	// does, so the two match in the buyer's records.
 	ReverseCharge string
 	ExemptReason  string
 }
 
-// RenderPDF renders a standalone credit note PDF. The caller supplies the
-// credit note header, its line items, the original invoice it references,
-// a BillTo snapshot for the buyer, and a CompanyInfo snapshot for the
-// seller. Returns the PDF bytes; no filesystem I/O.
-//
-// Layout mirrors the invoice PDF intentionally — customers receive the
-// pair together and the visual parallel makes the relationship obvious.
-// Key differences: "CREDIT NOTE" label, an "Original Invoice" reference
-// block in place of the period, a "Reason" block above the line items,
-// and a refund-destination footer instead of an "amount due" row.
+// RenderPDF makes the PDF of a credit note and returns its bytes. It looks
+// like the invoice's PDF, because customers keep the two together. It differs
+// in these: the title, the number and date of the invoice in place of the
+// billing period, the reason above the lines, and where the money went in
+// place of the amount due.
 func RenderPDF(
 	cn domain.CreditNote,
 	lineItems []domain.CreditNoteLineItem,
@@ -99,17 +83,13 @@ func RenderPDF(
 	billTo BillToInfo,
 	company CompanyInfo,
 ) ([]byte, error) {
-	// Resolve the currency symbol once and thread it through the formatters.
-	// Keeping this call-scoped (vs a package global) means concurrent
-	// RenderPDF calls with different currencies don't stomp on each other.
 	currency := cn.Currency
 	if currency == "" {
 		currency = orig.Currency
 	}
 	symbol := pdfdoc.CurrencySymbol(currency)
 
-	// Civil dates render in the original invoice's billing timezone (ADR-077),
-	// UTC when unknown — never the raw process zone (ADR-075 audit).
+	// Print dates in the invoice's billing timezone, never in the server's.
 	docLoc := domain.LoadLocationOrUTC(orig.BillingTimezone)
 
 	// Every page after the first opens with "Credit note <number>
@@ -168,12 +148,8 @@ func RenderPDF(
 	}
 	d.DrawDetailsAndBillTo(pdfdoc.Details{Title: "CREDIT NOTE DETAILS", ValueX: 100, Rows: rows}, buyer)
 
-	// ── Reason block ──
-	// Credit notes carry a mandatory reason on every jurisdiction's compliance
-	// checklist (EU VAT Implementing Regulation Art. 226(a), India CGST Rule
-	// 53(1A)(d)). Printed prominently above the line items so the customer and
-	// auditor both see it without scrolling. The reason has no length limit,
-	// so a long one breaks across pages line by line.
+	// The reason goes above the lines, where a reader sees it first. It has no
+	// length limit, so a long one breaks across pages line by line.
 	if strings.TrimSpace(cn.Reason) != "" {
 		d.Need(14 + 14)
 		d.SetFont(true, 9)
@@ -229,21 +205,14 @@ func RenderPDF(
 			}
 			d.TotalsRow(taxLabel, pdfdoc.FormatCents(symbol, cn.TaxAmountCents))
 		} else if orig.ReverseCharge != "" {
-			// Even with zero-amount tax, surface the reverse-charge row so
-			// the CN reads as a deliberate treatment, not a bug.
+			// Print the row though the tax is 0, so the reader sees that it is
+			// meant.
 			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", pdfdoc.FormatCents(symbol, 0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
 		}
 
 		d.DrawTotal("Credit Total", pdfdoc.FormatCents(symbol, cn.TotalCents))
 
-		// ── Refund destination ──
-		// Tells the reader where the money went. Three cases map to the three
-		// ways a CN settled (a note issued before credit notes stopped
-		// adding to the balance or lowering an unpaid invoice may show the
-		// last two):
-		//   - refund_amount > 0:  Stripe refund back to the original payment
-		//   - credit_amount > 0:  Added to the customer's prepaid balance
-		//   - both zero:          Applied to an unpaid invoice's amount_due
+		// Say where the money went (settlementLines).
 		settlement := settlementLines(cn, symbol)
 		d.Need(8 + 14 + 12*float64(len(settlement)))
 		d.Y += 8
@@ -283,15 +252,13 @@ func RenderPDF(
 	return d.Finish()
 }
 
-// settlementLines describes where the credited amount went, one line per
-// NONZERO channel — composed, not first-match: the old early-return shape
-// made a mixed CN describe only its card leg (the credit/out-of-band money
-// silently unexplained), and an out-of-band-only CN fell through to the
-// "applied to reduce the amount due" fallback — false, since out-of-band
-// means the money was handled entirely outside Hardcount and the invoice's
-// amount due was never touched. The fallback is now reachable only by a
-// true adjustment CN (all three channels zero). Refund copy stays explicit
-// about status so a failed leg never reads as settled.
+// settlementLines says where the note's money went: one line for each of the
+// card refund, the credit balance and a return by another way that has an
+// amount. A note can have more than one. The card line gives the refund's
+// status, so a failed refund never reads as paid.
+//
+// When all three are 0, the note lowered what an unpaid invoice asked for.
+// Only older notes do that, and only older notes add to the credit balance.
 func settlementLines(cn domain.CreditNote, symbol string) []string {
 	var lines []string
 	if cn.RefundAmountCents > 0 {
@@ -305,14 +272,14 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 				fmt.Sprintf("%s refund attempt failed.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)),
 				"Please contact us about this refund.")
 		default:
-			// none, and unknown (#965): the refund is either made or still to
-			// be made by Retry refund, so the customer reads "scheduled".
+			// none or unknown: the refund was made, or Retry refund still has
+			// to make it. The customer reads "scheduled" for both.
 			lines = append(lines, fmt.Sprintf("Refund of %s scheduled to the original payment method.", pdfdoc.FormatCents(symbol, cn.RefundAmountCents)))
 		}
 	}
 	if cn.CreditAmountCents > 0 {
-		// The credit is in the invoice's currency and pays only usage
-		// invoices in it (ADR-129, ADR-088), so the line names the currency.
+		// Name the currency, because the credit pays only usage invoices in
+		// the same one (ADR-129).
 		ccy := strings.ToUpper(cn.Currency)
 		lines = append(lines, fmt.Sprintf("%s added to your %s credit balance. Applied automatically to future usage invoices in %s.", pdfdoc.FormatCents(symbol, cn.CreditAmountCents), ccy, ccy))
 	}
@@ -329,9 +296,8 @@ func settlementLines(cn domain.CreditNote, symbol string) []string {
 	return []string{fmt.Sprintf("%s applied to reduce the amount due on the original invoice.", pdfdoc.FormatCents(symbol, cn.TotalCents))}
 }
 
-// wrapText splits a string into lines of at most maxChars runes, breaking
-// on whitespace when possible. Used for the reason block so long
-// free-text explanations don't run off the page.
+// wrapText splits the reason into lines of at most maxChars characters,
+// between words where it can.
 func wrapText(text string, maxChars int) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {

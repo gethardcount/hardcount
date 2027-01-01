@@ -30,73 +30,67 @@ func NewPostgresStore(db *postgres.DB) *PostgresStore {
 	return &PostgresStore{db: db, enc: crypto.NewNoop()}
 }
 
-// OutboxEnqueuer enqueues an outbound webhook event inside the caller's tx, so
-// the event is persisted atomically with the state change (ADR-040 transactional
-// outbox). Satisfied by *webhook.OutboxStore; declared as a narrow consumer-side
-// interface so the invoice store needs no webhook import.
+// OutboxEnqueuer queues a webhook event in the caller's transaction, so the
+// event and the change it tells of commit together (ADR-040).
+// *webhook.OutboxStore implements it.
 type OutboxEnqueuer interface {
 	Enqueue(ctx context.Context, tx *sql.Tx, tenantID, eventType string, payload map[string]any) (string, error)
 }
 
-// SetOutboxEnqueuer wires the webhook events the store queues in the
-// transaction of their change: every invoice.* event (postgres_events.go
-// and the paid flip) and the payment.* events its writers own. Each
-// transition queues its event in its one store writer, so the event goes
-// out once whichever path made the change. With none, as in unit
-// tests, no event is queued; wired.Must stops the server from starting that
-// way.
+// SetOutboxEnqueuer sets where the store queues its webhook events. Each
+// change has one writer here, which queues its event, so the event goes out
+// once whoever made the change. Without it, as in unit tests, no event is
+// queued. The server does not start without it (wired.Must).
 func (s *PostgresStore) SetOutboxEnqueuer(o OutboxEnqueuer) { s.outbox = o }
 
-// CommitFunder grants a prepaid-commit credit block, in the funding invoice's
-// currency (ADR-129), on the caller's tx, expiring at expiresAt (nil: never).
-// A top-up's payment calls it inside the settle transaction
-// (payInvoice), so the grant commits or rolls back with the
-// payment (ADR-078 D2). Satisfied by *credit.Service; declared consumer-side
-// so the invoice store needs no credit import.
+// CommitFunder grants the credit that a top-up sells, in the top-up's currency
+// (ADR-129). expiresAt is nil for credit that does not expire. payInvoice
+// calls it in the payment's transaction, so the grant commits with the payment
+// (ADR-078). *credit.Service implements it.
 type CommitFunder interface {
 	GrantCommitForInvoiceTx(ctx context.Context, tx *sql.Tx, tenantID, customerID, invoiceID, invoiceNumber, currency string, amountCents int64, expiresAt *time.Time) (domain.CreditLedgerEntry, error)
-	// LockCustomerCreditTx takes the customer's credit lock, which the grant
-	// takes too, so a caller can take it in its place in the lock order.
+	// LockCustomerCreditTx takes the customer's credit lock. The grant takes
+	// it too, but later than the lock order of payInvoice allows.
 	LockCustomerCreditTx(ctx context.Context, tx *sql.Tx, tenantID, customerID string) error
 }
 
-// errCommitLineAlone refuses a commit line beside any other line: an invoice
-// that buys prepaid credit buys nothing else (ADR-078).
+// errCommitLineAlone refuses a line that buys credit beside any other line
+// (ADR-078).
 func errCommitLineAlone() error {
 	return errs.Invalid("commit_granted_cents", "a commit line must be the only line on its invoice; put other charges on a separate invoice")
 }
 
-// SetCommitFunder wires commit-grant funding (ADR-078).
+// SetCommitFunder sets what grants a top-up's credit (ADR-078).
 func (s *PostgresStore) SetCommitFunder(f CommitFunder) { s.commitFunder = f }
 
-// SetInvoiceNumberer wires the number a top-up takes when its payment
+// SetInvoiceNumberer sets what gives a top-up its number when its payment
 // issues it.
 func (s *PostgresStore) SetInvoiceNumberer(n InvoiceNumberer) { s.numberer = n }
 
-// DisputeLossRecorder writes the credit note that records a lost dispute on
-// a top-up's own payment, on the dispute recorder's transaction
-// (RecordStripeDispute): money returned by the customer's bank, revoking
-// the unused credit it paid for. UnbilledUsageCents reads the customer's usage
-// not invoiced yet, before the transaction.
-// RevokeForLostDisputeTx returns the note's id, or "" when the payment's
-// credit notes already return all of it. Satisfied by *creditnote.Service;
-// declared consumer-side so the invoice store needs no creditnote import.
+// DisputeLossRecorder writes the credit note for a lost dispute on a top-up's
+// own payment, in the transaction of RecordStripeDispute. The note says that
+// the bank returned the money, and takes back the unused credit it paid for.
+// *creditnote.Service implements it.
+//
+// UnbilledUsageCents reads the customer's usage that is not invoiced yet. Call
+// it before the transaction. RevokeForLostDisputeTx returns the note's ID, or
+// "" when the payment's credit notes already return all of it.
 type DisputeLossRecorder interface {
 	UnbilledUsageCents(ctx context.Context, tenantID string, inv domain.Invoice) (int64, error)
 	RevokeForLostDisputeTx(ctx context.Context, tx *sql.Tx, tenantID string, inv domain.Invoice, d domain.InvoiceDispute, unbilledCents int64) (creditNoteID string, err error)
 }
 
-// SetDisputeLossRecorder wires the credit note of a lost dispute on a
-// top-up. A setter, because the credit-note service is built after this
-// store.
+// SetDisputeLossRecorder sets what writes the credit note of a lost dispute.
+// The credit-note service is built after this store, so it cannot be given to
+// the constructor.
 func (s *PostgresStore) SetDisputeLossRecorder(r DisputeLossRecorder) { s.disputeLoss = r }
 
-// SetEncryptor wires AES-256-GCM encryption for the hosted-invoice public_token
-// at rest. When set (non-noop), the raw token is encrypted before storage and
-// decrypted on read so the hosted URL can be rebuilt on re-send; lookups go
-// through the SHA-256 blind index (public_token_hash) which never needs the key.
-// Without it, public_token_encrypted holds plaintext (dev/migration parity) —
-// the blind index still hides the raw token from a snapshot of the hash column.
+// SetEncryptor sets the key that encrypts the hosted page's token, and the
+// buyer's details on an issued invoice. The token is stored encrypted so that
+// its link can be shown again. A token is looked up by its hash, which needs
+// no key.
+//
+// Without a key both are stored as plain text, as in development.
 func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	if enc == nil {
 		enc = crypto.NewNoop()
@@ -104,18 +98,17 @@ func (s *PostgresStore) SetEncryptor(enc *crypto.Encryptor) {
 	s.enc = enc
 }
 
-// decryptScanner is a sql.Scanner that decrypts the public_token_encrypted
-// column into a plain string on read, so inv.PublicToken stays populated for
-// the e-mail/checkout-URL paths without those callers knowing about encryption.
+// decryptScanner decrypts public_token_encrypted as it is read, so
+// inv.PublicToken has the plain token.
 type decryptScanner struct {
 	enc *crypto.Encryptor
 	dst *string
 }
 
-// encodeToken returns the (encrypted, hash) pair to persist for a raw hosted-
-// invoice token. Empty token → empty pair. Encryption failure (real key
-// misconfigured) is non-fatal: the hash is still stored so lookups work; only
-// the re-send URL is degraded until the token is rotated.
+// encodeToken returns the two stored forms of a token: encrypted, and its
+// hash. Both are empty for an empty token. When encrypting fails, the hash is
+// still returned, so the link works, but Hardcount cannot show or email it
+// until the operator makes a new one.
 func (s *PostgresStore) encodeToken(rawToken string) (encrypted, hash string) {
 	if rawToken == "" {
 		return "", ""
@@ -152,34 +145,26 @@ func (d decryptScanner) Scan(src any) error {
 	return nil
 }
 
-// Unique-index names on the invoices table. Constants instead of inline
-// string literals so the constraint-name router in mapInvoiceUniqueViolation
-// is type-checked against actual index names — a typo here surfaces in
-// integration tests, not as a silent fall-through to the generic
-// "unknown constraint" branch.
+// The names of the unique indexes on invoices, for mapInvoiceUniqueViolation.
 const (
 	idxInvoicesBillingPeriodDedup  = "idx_invoices_billing_period_dedup"
 	idxInvoicesInvoiceNumberUnique = "invoices_tenant_id_livemode_invoice_number_key"
 	idxInvoicesPublicTokenUnique   = "idx_invoices_public_token_hash"
 )
 
-// mapInvoiceUniqueViolation routes a Postgres unique-violation error to
-// a structured DomainError tagged with the constraint that fired, so a
-// caller can tell which one it was (feedback_no_silent_fallbacks).
-//
-// Returns nil if err isn't a unique violation; caller passes the
-// original err through unchanged in that case.
+// mapInvoiceUniqueViolation turns a unique violation into an error that says
+// which index refused the invoice. It returns nil for any other error, and the
+// caller then returns the original.
 func mapInvoiceUniqueViolation(err error, inv domain.Invoice) error {
 	if !postgres.IsUniqueViolation(err) {
 		return nil
 	}
 	switch postgres.UniqueViolationConstraint(err) {
 	case idxInvoicesBillingPeriodDedup:
-		// Name the period the way every other surface shows it: inclusive
-		// last day ("Nov 1, 2026 – Nov 30, 2026"), not the stored exclusive
-		// end. The conflicting row has the same subscription and period, and
-		// the org zone is stamped on both (ADR-077), so the zone of the row
-		// being written stands in for it. Empty (legacy) falls back to UTC.
+		// Name the period by its last day, as everywhere else, because the
+		// stored end is the day after. The existing invoice has the same
+		// subscription and period, so the zone of the one being written is
+		// right for both. An empty zone means UTC.
 		btz := domain.LoadLocationOrUTC(inv.BillingTimezone)
 		period := domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, btz)
 		if period == "" {
@@ -192,15 +177,13 @@ func mapInvoiceUniqueViolation(err error, inv domain.Invoice) error {
 		return errs.AlreadyExists("invoice_number",
 			fmt.Sprintf("invoice number %q already exists", inv.InvoiceNumber)).WithCode("invoice_number_taken")
 	case idxInvoicesPublicTokenUnique:
-		// 256-bit random token collision is astronomically unlikely; if
-		// it ever fires, fail loudly rather than re-use the existing
-		// row (would expose another invoice via the duplicate URL).
+		// Two random tokens are never equal in practice. Refuse if it happens,
+		// because the link would open another invoice.
 		return errs.AlreadyExists("public_token",
 			"public token collision — regenerate").WithCode("invoice_public_token_collision")
 	}
-	// Unknown constraint — surface the constraint name in the message
-	// so the operator + logs identify what fired, instead of squashing
-	// into a generic "already exists" that the caller misroutes.
+	// An index with no case above: name it, so the operator and the logs can
+	// tell what refused the invoice.
 	return errs.AlreadyExists("",
 		fmt.Sprintf("unique constraint %q violated on invoice insert",
 			postgres.UniqueViolationConstraint(err))).WithCode("invoice_unique_violation")
@@ -226,13 +209,9 @@ const invCols = `id, tenant_id, customer_id, COALESCE(subscription_id,''), COALE
 	bill_to_snapshot, supplier_snapshot, paid_out_of_band, invoice_emailed_at,
 	tax_inclusive, customer_started`
 
-// qualifiedInvCols returns invCols with every column reference prefixed
-// by the given table alias, for a query that names invoices by an alias.
-// In a JOIN, an unqualified column such as `id` or `tenant_id` is
-// ambiguous and Postgres rejects the query with SQLSTATE 42702.
-//
-// Mirrors qualifiedSubCols in internal/subscription/postgres.go;
-// kept package-local to keep invCols a single source of truth.
+// qualifiedInvCols returns invCols with each column prefixed by a table alias.
+// In a JOIN, Postgres refuses a bare column such as id because it is
+// ambiguous. qualifiedSubCols in internal/subscription does the same.
 func qualifiedInvCols(alias string) string {
 	var b strings.Builder
 	for i, col := range splitTopLevelCommas(invCols) {
@@ -262,8 +241,8 @@ func qualifiedInvCols(alias string) string {
 	return b.String()
 }
 
-// splitTopLevelCommas splits a column list on commas that are NOT
-// inside parentheses (so COALESCE(a, ”) stays as one column).
+// splitTopLevelCommas splits a column list on the commas outside parentheses,
+// so that COALESCE(a, ”) stays one column.
 func splitTopLevelCommas(s string) []string {
 	var out []string
 	depth := 0
@@ -285,17 +264,16 @@ func splitTopLevelCommas(s string) []string {
 	return out
 }
 
-// InvoiceTerminalState reports the terminal state a queued email's invoice
-// has reached — "" when it is still live, otherwise "paid", "voided",
-// "uncollectible", or "gone" (row deleted). The email dispatcher skips an
-// email that the state has made obsolete.
+// InvoiceTerminalState says how a queued email's invoice ended: "paid",
+// "voided", "uncollectible", or "gone" when there is no such invoice. It is ""
+// while the invoice is open. The email dispatcher skips an email that this
+// makes pointless.
 func (s *PostgresStore) InvoiceTerminalState(ctx context.Context, tenantID, invoiceNumber string) (string, error) {
 	return s.invoiceTerminalState(ctx, tenantID, `invoice_number = $1`, invoiceNumber)
 }
 
-// InvoiceTerminalStateByID is InvoiceTerminalState by the invoice's id, for
-// an email naming an invoice with no number: a top-up's offer, which is stale
-// once the top-up is paid ("paid") or withdrawn ("voided").
+// InvoiceTerminalStateByID is InvoiceTerminalState by the invoice's ID, for
+// the email that offers a top-up, which has no number yet.
 func (s *PostgresStore) InvoiceTerminalStateByID(ctx context.Context, tenantID, invoiceID string) (string, error) {
 	return s.invoiceTerminalState(ctx, tenantID, `id = $1`, invoiceID)
 }
@@ -336,11 +314,10 @@ func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (domain.In
 	return s.GetTx(ctx, tx, tenantID, id)
 }
 
-// GetTx is Get on the caller's tenant transaction, with no lock. A credit
-// note written on a cancel's or an item change's transaction reads its
-// invoice here, so that transaction asks for no second connection while it
-// holds its locks (ADR-139). tenantID is the transaction's own; RLS scopes
-// the read.
+// GetTx is Get in the caller's transaction, without a lock. A credit note that
+// is written as part of a cancel or an item change reads its invoice here, so
+// it needs no second connection while the locks are held (ADR-139). The tenant
+// is the transaction's own, so the argument is not used.
 func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, _ string, id string) (domain.Invoice, error) {
 	var inv domain.Invoice
 	err := tx.QueryRowContext(ctx, `SELECT `+invCols+` FROM invoices WHERE id = $1`, id).
@@ -351,13 +328,12 @@ func (s *PostgresStore) GetTx(ctx context.Context, tx *sql.Tx, _ string, id stri
 	return inv, err
 }
 
-// updateOrReread runs one invoice UPDATE on a new tenant transaction and
-// reports whether it applied. updateSQL must change invoice id and no other
-// row, and end in RETURNING invCols; args fill its placeholders.
-// If the UPDATE returns the row, updateOrReread returns it and true.
-// If its WHERE matches no row, updateOrReread reads invoice id in the same
-// transaction and returns it as it stands, and false.
-// A missing invoice returns errs.ErrNotFound.
+// updateOrReread runs one UPDATE of an invoice in a new transaction. It
+// returns the changed row and true. When the WHERE matches nothing, it returns
+// the invoice as it is and false, or errs.ErrNotFound when there is none.
+//
+// updateSQL must change only the invoice id, and end in RETURNING invCols.
+// args fill its placeholders.
 func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, updateSQL string, args ...any) (domain.Invoice, bool, error) {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -381,12 +357,13 @@ func (s *PostgresStore) updateOrReread(ctx context.Context, tenantID, id, update
 	return inv, applied, nil
 }
 
-// LockInvoiceRowTx locks the invoice row on the caller's tx and returns it as it
-// is under the lock. A writer that decides from the payment state takes it
-// first, since a settle or a void can move that state after an earlier read:
-// a payment (payInvoice), the zero-due settle, and creditnote's three writers
-// of a refund made in Stripe. FOR NO KEY UPDATE waits for every other writer
-// of the row, and does not block the foreign-key checks of rows that reference
+// LockInvoiceRowTx locks the invoice in the caller's transaction and returns
+// it as it is under the lock. A writer that decides by the payment state takes
+// it first, because a payment or a void can change that state after an earlier
+// read.
+//
+// The lock is FOR NO KEY UPDATE. It waits for every other writer of the
+// invoice, and does not block the foreign-key checks of rows that reference
 // it.
 func (s *PostgresStore) LockInvoiceRowTx(ctx context.Context, tx *sql.Tx, tenantID, id string) (domain.Invoice, error) {
 	var inv domain.Invoice
@@ -402,8 +379,7 @@ func (s *PostgresStore) LockInvoiceRowTx(ctx context.Context, tx *sql.Tx, tenant
 	return inv, nil
 }
 
-// scanNominalRate converts a scanned nullable NUMERIC into the optional
-// nominal per-unit rate pointer (nil when the column is NULL).
+// scanNominalRate returns the rate, or nil when the column is NULL.
 func scanNominalRate(n decimal.NullDecimal) *decimal.Decimal {
 	if !n.Valid {
 		return nil
@@ -459,8 +435,8 @@ func (s *PostgresStore) ListLineItems(ctx context.Context, tenantID, invoiceID s
 	return items, rows.Err()
 }
 
-// invoicesMatching returns the ids, of invoiceIDs, whose invoice matches the
-// SQL predicate, a constant from package domain.
+// invoicesMatching returns those of invoiceIDs whose invoice matches the
+// predicate, which is a constant from package domain.
 func (s *PostgresStore) invoicesMatching(ctx context.Context, tenantID string, invoiceIDs []string, predicate string) (map[string]bool, error) {
 	out := make(map[string]bool, len(invoiceIDs))
 	if len(invoiceIDs) == 0 {
@@ -486,11 +462,8 @@ func (s *PostgresStore) invoicesMatching(ctx context.Context, tenantID string, i
 	return out, rows.Err()
 }
 
-// ListAbandonedCustomerTopups is the scheduler's list of unpaid top-ups
-// customers started (Service.WithdrawAbandonedTopups). TxBypass crosses
-// tenants, so the mode is filtered here. It leaves out a top-up whose payment
-// may be under way: a charge whose result is not known yet, a charge hold,
-// or a hosted payment page the sweep has not settled.
+// ListAbandonedCustomerTopups implements Store. It is across tenants, so it
+// filters by mode itself.
 func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy time.Time, after walk.Key, limit int) ([]domain.Invoice, error) {
 	livemode, err := postgres.Livemode(ctx)
 	if err != nil {
@@ -528,8 +501,8 @@ func (s *PostgresStore) ListAbandonedCustomerTopups(ctx context.Context, madeBy 
 	return out, rows.Err()
 }
 
-// openBillTo decrypts the PII fields of a scanned bill-to copy, so readers
-// and the API get plaintext (stampIssuedPartiesTx seals them).
+// openBillTo decrypts the personal details in an issued invoice's copy of its
+// buyer. stampIssuedPartiesTx encrypts them.
 func (s *PostgresStore) openBillTo(b domain.DocumentBillTo) (domain.DocumentBillTo, error) {
 	return b.Open(s.enc)
 }
@@ -562,10 +535,10 @@ func (s *PostgresStore) scanInvDest(inv *domain.Invoice) []any {
 	}
 }
 
-// SetInvoiceEmailedAt stamps the send-once marker for the invoice email the
-// auto-charge collector sends when no card can pay the invoice. The collector
-// stamps it after the email is queued and checks it, under the invoice's
-// charge hold, so the invoice is emailed once, not once per visit.
+// SetInvoiceEmailedAt records that the automatic charge emailed the customer
+// an invoice that no card can pay. It is set after the email is queued. The
+// next charge runs check it under the invoice's charge hold, so the customer
+// gets one email and not one per run.
 func (s *PostgresStore) SetInvoiceEmailedAt(ctx context.Context, tenantID, invoiceID string, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -584,11 +557,7 @@ func (s *PostgresStore) SetInvoiceEmailedAt(ctx context.Context, tenantID, invoi
 	return tx.Commit()
 }
 
-// SetPublicToken writes (or overwrites) the hosted-invoice-URL token of an
-// invoice that is not a draft, or of a top-up. The token is the URL,
-// non-guessable by design, so a rotation just swaps the column value. Other
-// drafts carry no token: the status guard matches no row for one, and the
-// caller gets ErrNotFound.
+// SetPublicToken implements Store.
 func (s *PostgresStore) SetPublicToken(ctx context.Context, tenantID, invoiceID, token string) error {
 	tx, err := s.db.BeginTx(ctx, postgres.TxTenant, tenantID)
 	if err != nil {
@@ -597,18 +566,16 @@ func (s *PostgresStore) SetPublicToken(ctx context.Context, tenantID, invoiceID,
 	defer postgres.Rollback(tx)
 
 	encToken, tokenHash := s.encodeToken(token)
-	// Public-token rotation is an operational metadata write (re-issue a
-	// hosted-invoice URL), not a billing-domain transition — stamp updated_at
-	// wall-clock via SQL now(), matching SetPaymentCard.
+	// Use the database's time and not ctx's, because a new link is not a
+	// billing event. SetPaymentCard does the same.
 	res, err := tx.ExecContext(ctx, `
 		UPDATE invoices SET public_token_encrypted = $1, public_token_hash = $2, updated_at = now()
 		WHERE id = $3 AND (status <> 'draft' OR billing_reason = 'topup')
 	`, postgres.NullableString(encToken), postgres.NullableString(tokenHash), invoiceID)
 	if err != nil {
 		if postgres.IsUniqueViolation(err) {
-			// 256 bits of entropy means collisions are astronomically unlikely,
-			// but if one ever surfaces we want loud failure, not silent reuse
-			// of another invoice's URL.
+			// As in mapInvoiceUniqueViolation: two equal tokens would open the
+			// wrong invoice.
 			return fmt.Errorf("set public token: collision: %w", err)
 		}
 		return fmt.Errorf("set public token: %w", err)
@@ -620,12 +587,8 @@ func (s *PostgresStore) SetPublicToken(ctx context.Context, tenantID, invoiceID,
 	return tx.Commit()
 }
 
-// GetByPublicToken resolves a hosted-invoice-URL token to its invoice row.
-// The caller is unauthenticated (a public /invoice/{token} route), so we
-// have to look up the tenant FROM the token before any tenant context can
-// exist. Runs under TxBypass for exactly that reason; the token's 256 bits
-// of entropy plus the UNIQUE index make cross-tenant probing infeasible.
-// Empty token returns ErrNotFound rather than querying a null match.
+// GetByPublicToken implements Store. It reads across tenants (TxBypass),
+// because the tenant is not known before the invoice is found.
 func (s *PostgresStore) GetByPublicToken(ctx context.Context, token string) (domain.Invoice, bool, error) {
 	if token == "" {
 		return domain.Invoice{}, false, errs.ErrNotFound

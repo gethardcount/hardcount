@@ -6,36 +6,30 @@ import (
 	"github.com/gethardcount/hardcount/internal/domain"
 )
 
-// awaitingCreditTaxLegend and awaitingCreditStatus are what the PDF prints on a
-// usage invoice that credit does not cover yet (domain.Invoice.AwaitingCredit):
-// the tax line of its legend, and its footer's status in place of a due date.
-// The status is the hosted page's sentence (web-v2/src/lib/hostedInvoice.ts).
+// What the PDF prints on a usage invoice that credit does not cover yet
+// (domain.Invoice.AwaitingCredit): its line about tax, and the status in its
+// footer in place of a due date. The hosted page uses the same status
+// (web-v2/src/lib/hostedInvoice.ts).
 const (
 	awaitingCreditTaxLegend = "Any tax is charged when the credit that pays this invoice is bought."
 	awaitingCreditStatus    = "Your prepaid credit does not cover this invoice yet. Your next credit purchase pays it first."
 )
 
-// exemptionLegend returns lines of legend text triggered by per-line
-// taxability_reason values, or "" if nothing applies. Order: customer_exempt,
-// product_exempt, a usage invoice paid from credit, an untaxed credit
-// purchase. awaitingCredit (domain.Invoice.AwaitingCredit) is a usage invoice
-// credit does not cover yet: its legend says only where the tax is, because
-// it is not paid from credit yet and the footer says how it gets paid.
+// exemptionLegend returns the lines of text that say why some of an invoice's
+// lines have no tax, or "". Each reason gets its own line, always in this
+// order: the customer is exempt, the product is exempt, the usage is paid from
+// credit, the credit was sold without tax.
 //
-// Decoupled from the existing reverse-charge legend (driven by the calc-level
-// TaxReverseCharge boolean) — the two coexist on the PDF when both apply,
-// because they disclose materially different tax treatments. customer_exempt
-// is "this customer holds an exemption certificate" while reverse_charge is
-// "the recipient self-accounts for VAT/GST". Don't conflate them.
+// The last two are not exemptions. Usage has no tax because the credit that
+// pays for it was taxed when it was bought. Credit sold by an older release
+// has none because its usage was taxed instead (ADR-078). The text says so, or
+// the missing tax would look like a mistake.
 //
-// Neither of Hardcount's own reasons is an exemption. A usage line carries no
-// tax because the credit that pays it was taxed when it was bought (ADR-078's
-// 2026-12-09 amendment). A top-up line stored before that change carries no
-// tax because buying credit was untaxed then, and the usage was taxed
-// (the 2026-10-19 amendment). Each legend says so, so the missing tax does
-// not read as a mistake.
+// With awaitingCredit, credit does not pay the invoice yet, so the line only
+// says where the tax is charged.
 //
-// Pure helper — no PDF state, fully unit-testable.
+// The line about reverse charge is separate and can appear too. There the
+// buyer reports the tax; an exempt customer has a certificate.
 func exemptionLegend(lineItems []domain.InvoiceLineItem, awaitingCredit bool) string {
 	var hasCustomerExempt, hasProductExempt, hasPaidFromCredit, hasPrepaidCredit bool
 	for _, li := range lineItems {

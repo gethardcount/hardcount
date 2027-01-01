@@ -13,27 +13,16 @@ import (
 
 // What a read adds to an invoice: its notice and its dates in the account's timezone.
 
-// attachAttention computes the unified Attention surface from durable
-// invoice fields plus the customer's payment-method status. Internal
-// callers that read straight from the store (engine, scheduler,
-// finalize path) skip this; only user-facing reads see the Attention
-// field. Keeps the derivation single-source so handlers, webhook
-// serializers, and hosted-invoice rendering all see the same shape.
-//
-// One invoice is a page of one: the same reads, the same classifier, as a
-// list page (attachAttentionAll).
+// attachAttention adds the notice and the displayed dates to one invoice, as
+// attachAttentionAll does for a page. Call it where a person reads the
+// invoice. Code that only works on the invoice skips it.
 func (s *Service) attachAttention(ctx context.Context, inv domain.Invoice) domain.Invoice {
 	return s.attachAttentionAll(ctx, []domain.Invoice{inv})[0]
 }
 
-// attentionFacts is what the attention classifier needs from outside the
-// invoice row, read for a whole page at once. Before issue #1142 every row
-// read its own facts — a payment-setup read (customer + payment methods), a
-// Stripe-credential read and, for unpaid rows, customer and
-// payment-page reads — each its own transaction. A 25-row page cost ~75-175
-// transactions, ~110 ms. Batched, a page costs a fixed handful whatever its
-// size. The per-row guards below decide WHICH ids join each batch, so a row
-// pays for a read exactly when it did before.
+// attentionFacts is what the notices of a page of invoices depend on beside
+// the invoices themselves. Each fact is read once for the whole page, for the
+// invoices that need it.
 type attentionFacts struct {
 	stripeKey    domain.StripeKeyState                  // "" when the read failed
 	paymentReady map[string]bool                        // customer id → ready payment method
@@ -46,9 +35,8 @@ type attentionFacts struct {
 	refundReview map[string]domain.FlaggedStripeRefunds // invoice id → the refund made in Stripe its notice shows, and how many are flagged (StripeRefundsNeedingReview)
 }
 
-// attachAttentionAll decorates every invoice with its Attention, reading the
-// outside facts once per tenant rather than once per row. List rows share one
-// tenant; grouping keeps the reads tenant-scoped for any caller that doesn't.
+// attachAttentionAll adds the notice and the displayed dates to every invoice
+// of a page. The facts are read once per tenant.
 func (s *Service) attachAttentionAll(ctx context.Context, invs []domain.Invoice) []domain.Invoice {
 	byTenant := map[string][]int{}
 	var order []string
@@ -73,26 +61,22 @@ func (s *Service) attachAttentionAll(ctx context.Context, invs []domain.Invoice)
 	return invs
 }
 
-// queuedWithNoCard is the precondition of the classifier's no-card notice:
-// finalized, payment pending, queued for the automatic charge, and no ready
-// payment method. The charge runs once a card is added.
+// queuedWithNoCard reports whether an invoice can get the notice about a
+// missing card: it is finalized, unpaid and queued for the automatic charge,
+// and the customer has no card that is ready.
 func queuedWithNoCard(inv domain.Invoice, ready bool) bool {
 	return !ready && inv.AutoChargePending && inv.Status == domain.InvoiceFinalized && inv.PaymentStatus == domain.PaymentPending
 }
 
-// readAttentionFacts reads one tenant's attention facts for a page of
-// invoices. Every read is display-only: a read error is logged and leaves its
-// fact empty for the page.
+// readAttentionFacts reads what a page of one tenant's invoices needs. A
+// failed read is logged and leaves its fact empty, because these facts are
+// only shown. attentionContext says what each empty fact leads to.
 func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page []domain.Invoice) attentionFacts {
 	f := attentionFacts{}
 
 	if tenantID != "" {
-		// Livemode comes off ctx (auth middleware set it) — invoice
-		// rows don't carry the column on the domain struct since the
-		// DB trigger derives it from app.livemode at insert time. The
-		// request that's reading the invoice is already mode-scoped,
-		// so the ctx value matches the row's stored mode under RLS.
-		// Tenant- and mode-wide, so one read covers the page.
+		// The mode comes from ctx. The invoices are of the same mode, because
+		// row-level security reads only that one.
 		livemode, err := postgres.Livemode(ctx)
 		if err == nil {
 			f.stripeKey, err = s.stripeReadiness.KeyStateFor(ctx, tenantID, livemode)
@@ -107,15 +91,8 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		func(inv domain.Invoice) string { return inv.CustomerID },
 		s.paymentMethods.PaymentReadyCustomers)
 
-	// Email presence drives the no_payment_method banner variant (the
-	// collector's invoice email skips silently with no address, so the banner
-	// must not claim it was sent). Read only for the finalized-unpaid-no-PM invoices
-	// that actually reach that classifier branch. The guard is a cheap superset
-	// of the classifier's no_payment_method precondition; a rare over-fetch
-	// when a higher-priority reason (tax/payment failure) preempts it is
-	// harmless. On a read error CustomerHasEmail stays false: the classifier's
-	// false-branch copy states engine behavior rather than asserting the
-	// customer's email state, so the banner is honest even when undetermined.
+	// Whether the customer has an email address changes the notice about a
+	// missing card. Read it for the invoices that can get that notice.
 	customers := readFact(ctx, tenantID, page, "customer emails", warnLevel,
 		func(inv domain.Invoice) string {
 			if queuedWithNoCard(inv, f.paymentReady[inv.CustomerID]) {
@@ -128,18 +105,16 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 		f.hasEmail[c.ID] = c.Email != ""
 	}
 
-	// A refused card (#966), or a bank's request that the customer confirm
-	// the payment, changes only the payment-failure notice, so only failed
-	// invoices open for payment, unpaid top-ups among them, join the read. A
-	// read error leaves it empty: the notice then shows the ordinary decline,
-	// which still leads with Update payment method.
+	// A card the bank refused, or a payment the customer must confirm, changes
+	// only the notice of a failed payment. So read it for failed invoices that
+	// can still be paid. When the read fails, the notice is the ordinary one
+	// for a decline.
 	f.refusedCard = readFact(ctx, tenantID, page, "refused cards", warnLevel,
 		failedAndOpen, s.cardRefusals.RetryBlockingDeclinesOnDefaultCards)
 
-	// A live hosted payment page holds every Hardcount charge (ADR-068). Only an
-	// unpaid invoice open for payment (domain.Invoice.OpenForPayment) can have
-	// one that matters. A read error leaves it false: the banner then offers
-	// Retry, which a live page refuses with a clear message.
+	// While a payment page is open, Hardcount does not charge (ADR-068). That
+	// matters for an invoice open for payment. When the read fails, the notice
+	// may offer Retry, which the server refuses.
 	f.pageLive = readFact(ctx, tenantID, page, "open payment pages", warnLevel,
 		func(inv domain.Invoice) string {
 			if inv.OpenForPayment() &&
@@ -149,15 +124,13 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 			return ""
 		}, s.paymentPages.PaymentPagesLive)
 
-	// A charge hold on a failed invoice refuses its Retry (ADR-127), so only
-	// failed invoices join the read. A read error leaves it false: the notice
-	// then offers Retry, which the server refuses with the hold's message.
+	// A charge hold on a failed invoice refuses Retry (ADR-127). When the read
+	// fails, the notice offers Retry, and the server refuses it.
 	f.chargeHeld = readFact(ctx, tenantID, page, "charge holds", warnLevel,
 		failedAndOpen, s.store.ChargesHeld)
 
-	// A second payment, or one on a voided invoice, keeps its notice until it
-	// is refunded, so only invoices flagged with one join the read. A read
-	// error leaves the map nil, and the notice stays.
+	// A payment that had to be returned keeps its notice until it is refunded.
+	// When the read fails, the notice stays.
 	f.toRefund = readFact(ctx, tenantID, page, "payments to refund", logging.ErrorLevel,
 		func(inv domain.Invoice) string {
 			if inv.HasPaymentToReturn() {
@@ -166,29 +139,28 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 			return ""
 		}, s.store.PaymentsToRefund)
 
-	// A lost dispute (#979), or a chargeback open on a top-up, can sit on any
-	// invoice that took a payment, and a paid invoice is where it usually
-	// does, so every non-draft row joins the read: one indexed query for the
-	// page. A read error leaves the map empty and the notice off; the dispute
-	// itself stays on the invoice's timeline and in its disputes list.
+	// Any invoice that was paid can have a dispute, so read them for every
+	// invoice that is not a draft. When the read fails there is no notice, but
+	// the dispute is still on the timeline and in the invoice's list of
+	// disputes.
 	f.dispute = readFact(ctx, tenantID, page, "disputes", logging.ErrorLevel,
 		notDraft, s.disputes.NoticeDisputesByInvoices)
 
-	// A refund made in Stripe that Hardcount flagged (ADR-134) sits on a paid
-	// invoice, so every non-draft row joins the read: one indexed query for
-	// the page. A read error leaves the notice off; the refund stays on the
-	// invoice's timeline and in its stripe-refunds list.
+	// A paid invoice can have a refund made in Stripe (ADR-134), so read those
+	// too for every invoice that is not a draft. When the read fails there is
+	// no notice, but the refund is still on the timeline and in the invoice's
+	// list of them.
 	f.refundReview = readFact(ctx, tenantID, page, "refunds made in Stripe", logging.ErrorLevel,
 		notDraft, s.stripeRefunds.StripeRefundsNeedingReview)
 
 	return f
 }
 
-// readFact reads one fact about a page of invoices, in one query. For each
-// invoice, id returns the invoice or customer id to ask about, or "" to leave
-// that invoice out. With no id left there is no query. A failed read is logged
-// and returns an empty fact, so the page is still shown. level picks the log
-// level; what names the fact in the log line.
+// readFact reads one fact about a page of invoices in one query. id returns
+// the invoice or customer ID to ask about, or "" to leave that invoice out.
+// Without any ID there is no query. A failed read is logged and returns no
+// facts, so the page is still shown. what names the fact in the log, and level
+// gives the log's level.
 func readFact[T any](
 	ctx context.Context, tenantID string, page []domain.Invoice, what string,
 	level func(context.Context, error) slog.Level,
@@ -209,11 +181,11 @@ func readFact[T any](
 	return fact
 }
 
-// warnLevel is readFact's level for a fact whose absence only makes the
-// notice less exact.
+// warnLevel is the log level for a fact without which the notice is only less
+// exact.
 func warnLevel(context.Context, error) slog.Level { return slog.LevelWarn }
 
-// failedAndOpen picks an invoice whose payment failed and that can still be
+// failedAndOpen picks the invoices whose payment failed and that can still be
 // paid.
 func failedAndOpen(inv domain.Invoice) string {
 	if inv.OpenForPayment() && inv.PaymentStatus == domain.PaymentFailed {
@@ -222,7 +194,7 @@ func failedAndOpen(inv domain.Invoice) string {
 	return ""
 }
 
-// notDraft picks every invoice that is not a draft.
+// notDraft picks the invoices that are not drafts.
 func notDraft(inv domain.Invoice) string {
 	if inv.Status != domain.InvoiceDraft {
 		return inv.ID
@@ -230,8 +202,8 @@ func notDraft(inv domain.Invoice) string {
 	return ""
 }
 
-// distinct collects the non-empty keys key returns over the page, each once,
-// in first-seen order.
+// distinct returns the keys of the page's invoices, each once, in the order
+// they first appear. Empty keys are left out.
 func distinct(page []domain.Invoice, key func(domain.Invoice) string) []string {
 	seen := make(map[string]bool, len(page))
 	var out []string
@@ -246,11 +218,10 @@ func distinct(page []domain.Invoice, key func(domain.Invoice) string) []string {
 	return out
 }
 
-// readTopupDisputeFigures reads what a dispute notice on a top-up's own
-// payment states: the loss's note, what its payment has left to return while the
-// loss has none, or the unused credit while a chargeback is open. Only
-// top-ups with a dispute on their own payment pay for the reads, almost none.
-// A read error leaves the figure out (logged): the notice is display-only.
+// readTopupDisputeFigures reads the amounts in the notice of a dispute on a
+// top-up's own payment. For a lost one it is the credit note of the loss, or
+// what the payment has left to return when there is no note. For an open one
+// it is the unused credit. A failed read is logged and leaves the amount out.
 func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoice, atc *attentionContext) {
 	lost, open := atc.LostDispute, atc.OpenChargeback
 	onTopup := func(d *domain.InvoiceDispute) bool { return d != nil && d.OnTopupPayment(inv) }
@@ -281,9 +252,9 @@ func (s *Service) readTopupDisputeFigures(ctx context.Context, inv domain.Invoic
 	}
 }
 
-// decorateInvoice sets one invoice's Attention and BillingPeriodDisplay
-// from its row and the page's facts. tenantLoc caches
-// the tenant's zone across the page.
+// decorateInvoice sets one invoice's Attention and BillingPeriodDisplay from
+// the facts of its page. tenantLoc keeps the tenant's zone for the rest of the
+// page.
 func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f attentionFacts, tenantLoc **time.Location) domain.Invoice {
 	atc := attentionContext{HasPaymentMethod: inv.CustomerID != "" && f.paymentReady[inv.CustomerID]}
 	if queuedWithNoCard(inv, atc.HasPaymentMethod) {
@@ -316,21 +287,17 @@ func (s *Service) decorateInvoice(ctx context.Context, inv domain.Invoice, f att
 	return inv
 }
 
-// periodDisplay is the invoice's inclusive billing period ("Jun 1 – Jun 30",
-// ADR-058 follow-up), computed on the read path. Storage stays half-open;
-// this is the single backend-authored value every render surface (PDF,
-// hosted, dashboard, list) shows, so the inclusive end can't drift across
-// runtimes. It is anchored in the invoice's OWN billing TZ (denormalized onto
-// the invoice at creation), not the live tenant TZ, so its days stay the same
-// after the tenant changes its timezone; an invoice with none uses the
-// tenant's, cached in tenantLoc.
+// periodDisplay is the invoice's period as every page and PDF shows it, such
+// as "Jun 1 – Jun 30" (ADR-058). The stored end is the day after the last one.
+// The days are in the invoice's own zone (displayZone), so they stay the same
+// when the tenant changes its zone.
 func (s *Service) periodDisplay(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) string {
 	return domain.FormatInclusivePeriod(inv.BillingPeriodStart, inv.BillingPeriodEnd, s.displayZone(ctx, inv, tenantLoc))
 }
 
-// invoiceZone is the zone a stored date of the invoice is worked out in: its
-// own (ADR-077), else the tenant's for a row from before invoices carried
-// one. Unlike the display zone, a failed tenant read is returned.
+// invoiceZone is the zone for working out a date that is stored on the
+// invoice: its own (ADR-077), or the tenant's for an older invoice without
+// one. It returns an error when the tenant's cannot be read.
 func (s *Service) invoiceZone(ctx context.Context, inv domain.Invoice) (*time.Location, error) {
 	if inv.BillingTimezone != "" {
 		return domain.LoadLocationOrUTC(inv.BillingTimezone), nil
@@ -338,14 +305,12 @@ func (s *Service) invoiceZone(ctx context.Context, inv domain.Invoice) (*time.Lo
 	return s.tenantZone(ctx, inv.TenantID)
 }
 
-// displayZone is the zone an invoice's dates are shown in: its own (ADR-077),
-// else the tenant's, for a row from before invoices carried one. It reads the
-// tenant's zone at most once into *tenantLoc, so a list page pays one settings
-// read, not one per row.
+// displayZone is the zone in which an invoice's dates are shown: its own
+// (ADR-077), or the tenant's for an older invoice without one. It reads the
+// tenant's once and keeps it in *tenantLoc.
 //
-// A failed read is shown in UTC: the display is worked out on every read and
-// never stored, so the next read shows the tenant's zone again. invoiceZone,
-// for a date that is stored, returns the error instead.
+// When that read fails it uses UTC. This is only shown and never stored, so
+// the next read is right again. For a stored date use invoiceZone.
 func (s *Service) displayZone(ctx context.Context, inv domain.Invoice, tenantLoc **time.Location) *time.Location {
 	if inv.BillingTimezone != "" {
 		return domain.LoadLocationOrUTC(inv.BillingTimezone)
@@ -360,9 +325,9 @@ func (s *Service) displayZone(ctx context.Context, inv domain.Invoice, tenantLoc
 	return *tenantLoc
 }
 
-// tenantZone is the tenant's billing timezone, UTC when it has none
-// configured — matching ADR-058 / billing.billingLocation. A failed read is
-// returned, never taken as UTC: a date stored from it would be wrong.
+// tenantZone is the tenant's billing timezone, or UTC when it has set none
+// (ADR-058). A failed read is an error, because a date worked out in UTC
+// instead would be wrong.
 func (s *Service) tenantZone(ctx context.Context, tenantID string) (*time.Location, error) {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {

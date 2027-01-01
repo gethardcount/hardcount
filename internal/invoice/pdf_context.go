@@ -8,28 +8,21 @@ import (
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
 )
 
-// BuildPDFContext assembles everything RenderPDF needs beyond the
-// invoice and its lines — bill-to (customer + billing profile), company
-// header (tenant settings), and every issued credit note on the invoice — in
-// ONE place. The emailed, dashboard-download, and hosted-page PDFs each
-// hand-rolled this block and had drifted three ways: the emailed PDF
-// carried no buyer address and no credit notes (an emailed invoice
-// showed a different amount-due story than the downloaded one), and no
-// invoice surface carried the buyer's tax ID at all (the credit-note
-// PDF did — EU VAT/GST compliance needs it on invoices too).
+// BuildPDFContext reads what an invoice's PDF prints beside the invoice and
+// its lines: the buyer, the seller and the issued credit notes. The emailed,
+// the downloaded and the hosted page's PDF all use it, so they print the same.
 //
-// The bill-to and supplier blocks come from pdfdoc.ReadParties. A draft, or
-// an invoice issued before migration 0177, has no copies, so it prints live
-// rows. The footer is
-// the invoice's own copy once issued and the current setting on a draft.
-// Brand color, the support URL and the period timezone are read live either
-// way: they are not part of the issued document's content.
+// An issued invoice prints its own copy of the buyer, the seller and the
+// footer (pdfdoc.ReadParties). A draft, and an invoice issued before migration
+// 0177, print them as they are now. Brand color and support link are always as
+// they are now, because they are not part of what was issued.
 //
-// creditNotes is nil for a document that prints none. A failed read of the customer,
-// the billing profile or the settings leaves that block thin. A failed read
-// of the credit notes is an error: without them the PDF would print as if the
-// invoice had none. inv comes from a Service read (GetWithLineItems or
-// GetByPublicToken), which has already set BillingPeriodDisplay.
+// creditNotes is nil for a document that prints none. When they cannot be read
+// it returns an error, because the PDF would look as if there were none. When
+// the customer, the billing profile or the settings cannot be read, the PDF is
+// made without what they would have given.
+//
+// inv must come from Service, which sets its BillingPeriodDisplay.
 func BuildPDFContext(
 	ctx context.Context,
 	customers CustomerGetter,
@@ -44,10 +37,8 @@ func BuildPDFContext(
 	if p.Supplier != nil {
 		ci = companyInfo(*p.Supplier)
 	}
-	// The footer is issued content: an issued invoice prints the copy taken
-	// at issue (inv.Footer, written by the issue stamp), which is empty for
-	// an invoice issued before footers were copied. A draft prints the
-	// current setting.
+	// An issued invoice prints the footer it was issued with, which is empty
+	// on one from before footers were copied. A draft prints the current one.
 	ci.Footer = inv.Footer
 	if p.Settings != nil {
 		if inv.Status == domain.InvoiceDraft {
@@ -81,8 +72,7 @@ func BuildPDFContext(
 	return bt, ci, cnInfos, nil
 }
 
-// billToInfo maps the bill-to block, issued copy or live, onto what the PDF
-// prints.
+// billToInfo turns the buyer's details into what the PDF prints.
 func billToInfo(b domain.DocumentBillTo) BillToInfo {
 	return BillToInfo{
 		Name:         b.Name(),
@@ -97,9 +87,9 @@ func billToInfo(b domain.DocumentBillTo) BillToInfo {
 	}
 }
 
-// companyInfo maps the supplier block onto the PDF header. The tax-ID type is
-// derived from the supplier country, which is itself part of the block, so
-// the label is fixed on an issued invoice.
+// companyInfo turns the seller's details into the PDF's header. The label of
+// the tax ID follows the seller's country. That country is part of the copy,
+// so the label stays the same on an issued invoice.
 func companyInfo(s domain.DocumentSupplier) CompanyInfo {
 	return CompanyInfo{
 		Name:         s.Name,

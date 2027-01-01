@@ -11,7 +11,7 @@ import (
 	"github.com/gethardcount/hardcount/internal/pdfdoc"
 )
 
-// CompanyInfo holds tenant company details for the PDF header.
+// CompanyInfo is the seller's details on the PDF.
 type CompanyInfo struct {
 	Name         string
 	Email        string
@@ -22,35 +22,26 @@ type CompanyInfo struct {
 	State        string
 	PostalCode   string
 	Country      string
-	// BrandColor is a 7-char hex string (#rrggbb) applied to the company
-	// name and a thin accent bar between header and body. Empty falls back
-	// to the neutral palette — the exact palette existing PDFs used before
-	// this field was introduced.
+	// BrandColor is the color (#rrggbb) of the seller's name and of the thin
+	// bar under the header. Empty for the default colors.
 	BrandColor string
-	// TaxID is the SUPPLIER's tax identifier printed in the invoice header
-	// (GSTIN, EU VAT, ABN, etc.). Mandatory on Indian B2B invoices under
-	// Rule 46 of the CGST Rules; widely expected on EU/AU invoices too.
-	// Empty = no header line rendered (legacy behaviour preserved).
+	// TaxID is the seller's tax ID, such as a GSTIN or a VAT number. Empty
+	// prints no line. Indian business invoices must have it.
 	TaxID string
-	// SupportURL is the tenant's support link, printed at the foot of the
-	// invoice. Branding: always the current setting (ADR-109).
+	// SupportURL is the tenant's support link, at the foot of the invoice. It
+	// is always the current one (ADR-109).
 	SupportURL string
-	// Footer is the footer text the invoice prints under its totals: the
-	// copy taken when it was issued, or the current setting on a draft
-	// (BuildPDFContext).
+	// Footer is the tenant's text under the totals (BuildPDFContext).
 	Footer string
-	// TaxIDType is the kind of TaxID, from SupplierTaxIDTypeFromCountry:
-	// "gstin" for India, "vat" for the EU and the UK, "abn" for Australia,
-	// else "". Drives the header label ("GSTIN: ..." vs "VAT: ..."); ""
-	// prints a generic "Tax ID:" label.
+	// TaxIDType is the kind of TaxID, which decides its label: "gstin" for
+	// India, "vat" for the EU and the UK, "abn" for Australia. Anything else
+	// is "", with the label "Tax ID".
 	TaxIDType string
 }
 
-// SupplierTaxIDTypeFromCountry is the TaxIDType for the seller's country:
-// the settings store the TaxID without its kind. Only India, Australia and
-// the EU/UK have one unambiguous scheme. Any other country, such as the US
-// (EIN, SSN, state IDs), gets "", and the PDF prints the generic "Tax ID:"
-// label rather than misrepresenting the scheme.
+// SupplierTaxIDTypeFromCountry returns the TaxIDType for the seller's country,
+// because the settings do not store the kind. It returns "" for a country with
+// more than one kind, such as the US, so the PDF names none wrongly.
 func SupplierTaxIDTypeFromCountry(country string) string {
 	c := strings.ToUpper(strings.TrimSpace(country))
 	switch c {
@@ -67,9 +58,8 @@ func SupplierTaxIDTypeFromCountry(country string) string {
 	}
 }
 
-// supplierTaxIDLabel maps a TaxIDType to the in-PDF label prefix. An empty
-// kind falls back to a generic "Tax ID" so the value still appears on the
-// invoice without misrepresenting the scheme.
+// supplierTaxIDLabel returns the label of a tax ID, or "Tax ID" when its kind
+// is not known.
 func supplierTaxIDLabel(taxIDType string) string {
 	switch taxIDType {
 	case "gstin":
@@ -83,8 +73,8 @@ func supplierTaxIDLabel(taxIDType string) string {
 	}
 }
 
-// parseBrandColor converts a #rrggbb string to RGB. Returns ok=false for
-// anything malformed so callers can cleanly fall back to the default palette.
+// parseBrandColor turns #rrggbb into RGB. ok is false for anything else, and
+// the PDF then uses the default colors.
 func parseBrandColor(hex string) (r, g, b uint8, ok bool) {
 	if len(hex) != 7 || hex[0] != '#' {
 		return 0, 0, 0, false
@@ -117,7 +107,7 @@ func parseBrandColor(hex string) (r, g, b uint8, ok bool) {
 	return rr, gg, bb, true
 }
 
-// CreditNoteInfo holds credit note data for the totals section.
+// CreditNoteInfo is what the PDF prints about a credit note.
 type CreditNoteInfo struct {
 	Number               string
 	Reason               string
@@ -125,41 +115,37 @@ type CreditNoteInfo struct {
 	RefundAmountCents    int64
 	CreditAmountCents    int64
 	OutOfBandAmountCents int64
-	// TaxAmountCents is the note's tax, fixed when it was issued. Rendered
-	// as a sub-fact under the CN row when > 0.
+	// TaxAmountCents is the note's tax. It gets a line of its own when it is
+	// above 0.
 	TaxAmountCents int64
 	RefundStatus   string
-	// ReturnedByBank: the customer's bank returned the out-of-band money, in a
-	// dispute it won.
+	// ReturnedByBank is true when the customer's bank returned the money in a
+	// dispute.
 	ReturnedByBank bool
 }
 
-// cnChannelDescription builds the per-channel breakdown line for a
-// post-payment credit note in the REFUNDS AND CREDITS section.
+// cnChannelDescription says where the money of a credit note went, for the
+// note's second line under "Refunds and credits".
 //
-// A mixed-allocation CN reaches that list via its settled credit /
-// out-of-band leg, so its card leg can be present in ANY refund state —
-// a non-succeeded leg is annotated rather than printed bare, because
-// "1,000.00 to card" on a customer-visible document asserts cash moved
-// when refund_status says it didn't. Same rule as the dashboard
-// waterfall's channelDescription; keep the two in step.
+// A note can be listed there although its card refund has not gone through,
+// because another part of it has. The card part then says so, or the customer
+// would read that they have the money. The dashboard has the same rule
+// (channelDescription); keep the two the same.
 //
-// ASCII-safe on purpose: the embedded Noto Sans subset covers Latin +
-// currency symbols but NOT arrows (→, ↳), so the dashboard's arrow
-// styling would render as missing-glyph boxes here.
+// Use no arrows: the PDF's font does not have them.
 func cnChannelDescription(cn CreditNoteInfo, symbol string) string {
 	var channels []string
 	if cn.RefundAmountCents > 0 {
 		note := ""
 		switch cn.RefundStatus {
 		case string(domain.RefundSucceeded):
-			// settled — no annotation
+			// Refunded, so add nothing.
 		case string(domain.RefundFailed):
 			note = " (refund failed)"
 		default:
-			// pending, unknown (#965), or empty on legacy rows: not settled.
-			// A customer document says "pending" for unknown on purpose:
-			// the refund is either made or still to be made by the retry.
+			// Pending, unknown, or empty on an older note: not refunded yet.
+			// An unknown refund is called pending too, because it was either
+			// made or will be tried again.
 			note = " (refund pending)"
 		}
 		channels = append(channels, pdfdoc.FormatCents(symbol, cn.RefundAmountCents)+" to card"+note)
@@ -177,7 +163,7 @@ func cnChannelDescription(cn CreditNoteInfo, symbol string) string {
 	return strings.Join(channels, " | ")
 }
 
-// BillToInfo holds the customer's billing address for the PDF.
+// BillToInfo is the buyer's details on the PDF.
 type BillToInfo struct {
 	Name         string
 	Email        string
@@ -187,19 +173,15 @@ type BillToInfo struct {
 	State        string
 	PostalCode   string
 	Country      string
-	// TaxID is the buyer's VAT/GSTIN/ABN registration. Required on
-	// legally compliant B2B invoices (EU VAT Directive Art. 226, India
-	// GST) — the credit-note PDF already carried it; invoices drifted
-	// without it.
+	// TaxID is the buyer's tax ID, which business invoices need in the EU and
+	// India.
 	TaxID string
 }
 
-// buyerTaxID is the buyer's tax registration to print in the bill-to block.
-// The invoice's own tax_id wins: it is the ID tax was calculated with, and it
-// is frozen once the invoice leaves draft. Otherwise billTo.TaxID, which
-// BuildPDFContext fills from the issued copy (ADR-109) on an issued invoice,
-// or from the live profile on a draft or a pre-copy invoice. The copy took
-// the same tax_id at issue, so the two sources cannot disagree.
+// buyerTaxID returns the buyer's tax ID to print. The invoice's own tax_id
+// comes first, because the tax was worked out with it. Otherwise it is the one
+// in billTo. On an issued invoice the two agree, because the copy took the
+// invoice's.
 func buyerTaxID(inv domain.Invoice, billTo BillToInfo) string {
 	if id := strings.TrimSpace(inv.TaxID); id != "" {
 		return id
@@ -208,14 +190,13 @@ func buyerTaxID(inv domain.Invoice, billTo BillToInfo) string {
 }
 
 func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo BillToInfo, creditNotes []CreditNoteInfo, company ...CompanyInfo) ([]byte, error) {
-	// The currency symbol is resolved per render, never kept in package
-	// state, so concurrent renders in different currencies cannot mix
-	// symbols.
+	// Get the symbol for each PDF and keep it in no package variable, or PDFs
+	// made at the same time could mix their currencies.
 	symbol := pdfdoc.CurrencySymbol(inv.Currency)
 	formatCents := func(c int64) string { return pdfdoc.FormatCents(symbol, c) }
 	formatRate := func(v decimal.Decimal) string { return formatRateIn(symbol, v) }
 
-	// Every page after the first opens with "Invoice <number> (continued)".
+	// Every page after the first begins with "Invoice <number> (continued)".
 	continued := "Invoice"
 	if inv.InvoiceNumber != "" {
 		continued += " " + inv.InvoiceNumber
@@ -226,17 +207,13 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		return nil, err
 	}
 
-	// ── Header ──
-	// The seller block prints only what the tenant entered: an unset company
-	// name prints no name, and the dashboard warns the operator to fill in
-	// Settings → Business details.
+	// The header prints only what the tenant entered. Without a company name
+	// there is none, and the dashboard warns the operator.
 	header := pdfdoc.Header{Label: "INVOICE", SellerName: sellerName(company...)}
 	if len(company) > 0 {
 		c := company[0]
 		header.AddressLines = pdfdoc.AddressLines(c.AddressLine1, c.AddressLine2, c.City, c.State, c.PostalCode, c.Country)
 		header.Contact = pdfdoc.Contact(c.Email, c.Phone)
-		// The supplier's tax ID: mandatory on Indian B2B invoices (Rule 46,
-		// CGST Rules) and expected on EU and AU invoices.
 		if strings.TrimSpace(c.TaxID) != "" {
 			header.TaxIDLine = supplierTaxIDLabel(c.TaxIDType) + ": " + c.TaxID
 		}
@@ -246,22 +223,16 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 	}
 	d.DrawHeader(header)
 
-	// ── Invoice details (left) + bill-to (right) ──
-	// Civil dates render in the invoice's own billing timezone (ADR-077),
-	// UTC for legacy and ad-hoc invoices, never the process zone: a non-UTC
-	// deployment would otherwise print a day-shifted date (ADR-075 audit).
+	// Dates are in the invoice's own zone (ADR-077), or UTC when it has none.
+	// Never use the server's zone, which could print the wrong day.
 	docLoc := domain.LoadLocationOrUTC(inv.BillingTimezone)
 	var rows [][2]string
-	// An unpaid top-up has no number until its payment issues it.
 	if inv.InvoiceNumber != "" {
 		rows = append(rows, [2]string{"Number", inv.InvoiceNumber})
 	}
 	rows = append(rows, issueDateRows(inv, docLoc)...)
-	// The inclusive period ("Jun 1 – Jun 30") from
-	// domain.FormatInclusivePeriod, carried on inv.BillingPeriodDisplay so
-	// every PDF and the dashboard print the same string (ADR-058). Every
-	// caller reads the invoice through Service, whose read decorator sets
-	// it; it is empty on an invoice with no period, which has no row.
+	// The period as every page shows it (Service.periodDisplay). An invoice
+	// without a period has no such row.
 	if inv.BillingPeriodDisplay != "" {
 		rows = append(rows, [2]string{"Period", inv.BillingPeriodDisplay})
 	}
@@ -272,8 +243,8 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		Address: pdfdoc.AddressLines(billTo.AddressLine1, billTo.AddressLine2, billTo.City, billTo.State, billTo.PostalCode, billTo.Country),
 	}
 	if id := buyerTaxID(inv, billTo); id != "" {
-		// The same plain label the credit note uses: the buyer supplies the
-		// ID, and a label guessed from their country could be wrong.
+		// Use the plain label. The buyer typed the ID, so a label chosen by
+		// their country could be wrong.
 		buyer.Lines = append(buyer.Lines, pdfdoc.BillToLine{Text: "Tax ID: " + id})
 	}
 	if billTo.Email != "" {
@@ -281,16 +252,14 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 	}
 	d.DrawDetailsAndBillTo(pdfdoc.Details{Title: "INVOICE DETAILS", ValueX: 70, Rows: rows}, buyer)
 
-	// ── Line items table ──
 	tableRows := make([]pdfdoc.Row, len(lineItems))
 	for i, item := range lineItems {
-		// Token lines quote per 1M on every provider rate card, as the
-		// dashboard does (domain.MeterUnitDisplayScale), so the PDF, the
-		// hosted page and the operator UI read the same number.
+		// Show the price of tokens per million, as the dashboard and the
+		// hosted page do (domain.MeterUnitDisplayScale).
 		unitPrice := formatRate(item.DisplayUnitAmountDecimal())
 		if shift, per := domain.MeterUnitDisplayScale(item.MeterUnit); shift > 0 {
-			// "/ 1M", not "/ 1M tokens": the unit word is in the description,
-			// and the long form runs out of the column into Qty.
+			// Write "/ 1M" and not "/ 1M tokens", which does not fit in the
+			// column. The description names the unit.
 			unitPrice = formatRate(item.DisplayUnitAmountDecimal().Shift(shift)) + " / " + strings.Fields(per)[0]
 		}
 		tableRows[i] = pdfdoc.Row{
@@ -302,20 +271,17 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 	}
 	d.DrawLineTable(tableRows)
 
-	// ── Totals ──
 	green := [3]uint8{0, 128, 80}
 	dark := [3]uint8{30, 30, 30}
 	amountDue := pdfdoc.Style{Bold: true, Size: 12, H: 20, Label: dark, Value: dark}
 
-	// Split the credit notes by when they apply. A note with a refund,
-	// credit-balance or out-of-band amount came after payment: it is listed
-	// under "Refunds and credits" once settled, unless the invoice is voided.
-	// The rest came before payment and are listed under Total. Since
-	// ADR-038's amendment (7 December 2026) every note records a refund or an
-	// out-of-band amount, so only older notes are listed there. The lists
-	// only show the notes: Total and Amount Due print the invoice's stored
-	// amounts. An out-of-band-only note counts as after payment: the operator
-	// refunded it outside Hardcount.
+	// Split the credit notes. A note that returned money came after the
+	// payment, and is listed under "Refunds and credits". The others lowered
+	// what was owed before it, and are listed under the total. Only older
+	// notes do that (ADR-038).
+	//
+	// The lists only show the notes. The total and the amount due come from
+	// the invoice.
 	var prePaymentCNs, postPaymentCNs []CreditNoteInfo
 	for _, cn := range creditNotes {
 		if cn.RefundAmountCents > 0 || cn.CreditAmountCents > 0 || cn.OutOfBandAmountCents > 0 {
@@ -325,10 +291,9 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		prePaymentCNs = append(prePaymentCNs, cn)
 	}
 
-	// Everything below the table (totals, adjustments, legends, footer)
-	// goes on the last page together, so Amount Due is never split from the
-	// rows that make it up. Only a block taller than a page (dozens of
-	// adjustments or tax rows) breaks inside, row by row.
+	// Keep everything under the table on one page, so the amount due stands
+	// with the rows that make it up. Only a part that is taller than a page is
+	// split.
 	d.Keep(func() {
 		d.Separator()
 
@@ -351,10 +316,8 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 			}
 			d.TotalsRow(taxLabel, formatCents(inv.TaxAmountCents))
 
-			// Per-jurisdiction breakdown. Rendered indented under the aggregate
-			// Tax row when lines span multiple jurisdictions (EU cross-state,
-			// India CGST+SGST, US state+local). Single-jurisdiction invoices
-			// skip this — the aggregate row already tells the whole story.
+			// Show the tax of each jurisdiction under the tax row, when there
+			// is more than one.
 			jurisdictionAgg := aggregateTaxByJurisdiction(lineItems)
 			if len(jurisdictionAgg) > 1 {
 				gray := [3]uint8{120, 120, 120}
@@ -364,14 +327,13 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 				d.Y += 4
 			}
 		} else if inv.TaxReverseCharge {
-			// Even with zero-amount tax, surface the reverse-charge row so the
-			// invoice reads as a deliberate tax treatment rather than a bug.
+			// Show this row although the tax is 0, so that it does not look
+			// like a mistake.
 			d.TotalsLine(pdfdoc.TotalsX, "Tax (reverse charge)", formatCents(0), pdfdoc.Style{Size: 10, H: 16, Label: [3]uint8{80, 80, 80}, Value: [3]uint8{120, 120, 120}})
 		}
 
 		d.DrawTotal("Total", formatCents(inv.TotalAmountCents))
 
-		// Credit notes (pre-payment).
 		for _, cn := range prePaymentCNs {
 			label := cn.Number
 			if cn.Reason != "" {
@@ -405,13 +367,10 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		}
 
 		if inv.Status != domain.InvoiceVoided {
-			// Post-payment credit notes, under "Refunds and credits": the
-			// hosted invoice page's heading for the same notes
-			// (hostedinvoice.toViewCreditNotes). A CN is "completed" when at least
-			// one channel has settled — credit-balance and out-of-band
-			// are immediate at issue time; the Stripe refund leg is
-			// considered settled only on refund_status=succeeded so a
-			// pending/failed refund doesn't render as if it landed.
+			// List a note once a part of it has reached the customer. Credit
+			// and money returned outside Stripe count at once, and a card
+			// refund when it has succeeded. The hosted page uses the same
+			// heading (hostedinvoice.toViewCreditNotes).
 			var completedCNs []CreditNoteInfo
 			for _, cn := range postPaymentCNs {
 				switch {
@@ -423,8 +382,7 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 					completedCNs = append(completedCNs, cn)
 				}
 			}
-			// Each adjustment stays on one page, and the heading stays with
-			// the first.
+			// Keep each note on one page, and the heading with the first.
 			for i, cn := range completedCNs {
 				d.Keep(func() {
 					if i == 0 {
@@ -441,16 +399,13 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 					}
 					gray := [3]uint8{120, 120, 120}
 					d.TotalsLine(pdfdoc.Margin, fmt.Sprintf("%s - %s", cn.Number, reason), formatCents(cn.Amount), pdfdoc.Style{Size: 8, H: 11, Label: gray, Value: gray})
-					// Channel breakdown line — smaller, indented, matches
-					// dashboard layout.
+					// Where the money went.
 					d.SetFont(false, 7)
 					d.SetColor(140, 140, 140)
 					d.Text(pdfdoc.Margin+8, d.Y, channelDesc)
 					d.Y += 10
-					// The note's tax, and only that: how the operator
-					// reported it to a tax provider is not the customer's
-					// business. ASCII-safe, with no ↳: the Noto Sans subset
-					// does not cover the Arrows block.
+					// The note's tax. How it was reported to a tax provider is
+					// not the customer's business. Use no arrows here either.
 					if cn.TaxAmountCents > 0 {
 						d.SetColor(160, 160, 160)
 						d.Text(pdfdoc.Margin+12, d.Y, "Tax "+formatCents(cn.TaxAmountCents))
@@ -461,12 +416,8 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 			}
 		}
 
-		// Tax treatment legend. Compliance-sensitive disclosure: reverse-charge
-		// invoices must state who accounts for the tax, and exempt invoices
-		// must carry the reason text (EU OSS, nonprofit certificate, etc.).
-		// The reverse-charge sentence is the one its credit notes print too
-		// (pdfdoc.ReverseChargeSentence). The exemption sentences come from
-		// each line's taxability_reason.
+		// Say why there is no tax. An invoice with reverse charge must say who
+		// reports the tax, and an exempt one must give the reason.
 		var supplierCountry string
 		if len(company) > 0 {
 			supplierCountry = company[0].Country
@@ -480,7 +431,6 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		}
 		d.DrawLegend(legend)
 
-		// ── Footer ──
 		footer := pdfdoc.Footer{Memo: inv.Memo, DocID: inv.ID}
 		switch {
 		case inv.Status == domain.InvoiceVoided:
@@ -494,12 +444,11 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 		case inv.PaymentStatus == domain.PaymentSucceeded && inv.PaidAt != nil:
 			footer.Status = fmt.Sprintf("Paid on %s - Thank you!", inv.PaidAt.In(docLoc).Format("January 2, 2006"))
 		case inv.AwaitingCredit():
-			// No card is charged for it, so no due date says how it gets paid.
 			footer.Status = awaitingCreditStatus
 		default:
 			footer.Status = paymentTermsLine(inv.Status, inv.NetPaymentTermDays)
 		}
-		// The tenant's footer (payment details, legal text) and support link.
+		// The tenant's own footer and support link.
 		if len(company) > 0 {
 			footer.Text = strings.TrimSpace(company[0].Footer)
 			footer.SupportURL = strings.TrimSpace(company[0].SupportURL)
@@ -510,10 +459,9 @@ func RenderPDF(inv domain.Invoice, lineItems []domain.InvoiceLineItem, billTo Bi
 	return d.Finish()
 }
 
-// watermarkFor is the large background word a document carries: VOID on a
-// voided invoice, DRAFT on one not yet issued, none otherwise. A draft is
-// a preview the customer does not owe on: the mark keeps a downloaded one
-// from reading as an issued invoice.
+// watermarkFor returns the large word behind the text: VOID on a voided
+// invoice, DRAFT on a draft, which would otherwise look like an issued
+// invoice, and none on any other.
 func watermarkFor(status domain.InvoiceStatus) string {
 	switch status {
 	case domain.InvoiceVoided:
@@ -524,8 +472,7 @@ func watermarkFor(status domain.InvoiceStatus) string {
 	return ""
 }
 
-// sellerName is the seller name the PDF header prints: the tenant's company
-// name, or "" when it is unset. Never a placeholder.
+// sellerName returns the tenant's company name, or "" when it is not set.
 func sellerName(company ...CompanyInfo) string {
 	if len(company) == 0 {
 		return ""
@@ -533,12 +480,11 @@ func sellerName(company ...CompanyInfo) string {
 	return strings.TrimSpace(company[0].Name)
 }
 
-// issueDateRows are the date rows under "Number" in the details block. A
-// draft has not been issued, so it prints "Draft — not issued" in place of
-// an issue date, and its payment terms for the due date, which finalize sets,
-// as the page does (lib/invoiceDocument issueDates).
-// An invoice voided before it was issued prints "Never issued" in place of
-// any dates it had as a draft (an operator's draft has them from creation).
+// issueDateRows returns the rows with the invoice's dates. A draft says that
+// it is not issued, and gives its payment terms in place of the due date. An
+// invoice voided as a draft says "Never issued", because its dates are only
+// the draft's. The dashboard uses the same words (lib/invoiceDocument
+// issueDates).
 func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 	if inv.VoidedBeforeIssue() {
 		return [][2]string{{"Status", "Never issued"}}
@@ -556,8 +502,7 @@ func issueDateRows(inv domain.Invoice, loc *time.Location) [][2]string {
 	return rows
 }
 
-// draftDueTerms is the due row of a draft, worded as the invoice
-// page words it.
+// draftDueTerms returns a draft's payment terms, in the dashboard's words.
 func draftDueTerms(netDays int) string {
 	if netDays == 0 {
 		return "Due on receipt once finalized"
@@ -565,12 +510,10 @@ func draftDueTerms(netDays int) string {
 	return fmt.Sprintf("Net %d from finalizing", netDays)
 }
 
-// formatRateIn renders a per-unit price carried as DECIMAL CENTS at full
-// precision (e.g. 0.3 cents → "$0.003"), the Stripe unit_amount_decimal model
-// — mirrors web-v2 formatRate. Unlike pdfdoc.FormatCents (whole cents) it never
-// collapses a sub-cent rate to "$0.00"; it keeps a minimum of 2 fractional
-// digits and trims trailing zeros beyond that. Only the per-unit column uses
-// this; line amounts and totals stay whole cents. ADR-054.
+// formatRateIn shows a unit price in full, so 0.3 cents is "$0.003" and not
+// "$0.00" (ADR-054). It has at least two digits after the point, and no zeros
+// beyond those. web-v2's formatRate does the same. Amounts and totals are
+// whole cents (pdfdoc.FormatCents).
 func formatRateIn(symbol string, cents decimal.Decimal) string {
 	dollars := cents.Shift(-2) // ÷100 exactly, no rounding
 	neg := dollars.Sign() < 0
@@ -592,10 +535,8 @@ func formatRateIn(symbol string, cents decimal.Decimal) string {
 	return fmt.Sprintf("%s%s%s.%s", sign, symbol, pdfdoc.FormatNumber(intPart.IntPart()), fracStr)
 }
 
-// formatQuantity returns the line's quantity (ExactQuantity) for the Qty
-// column: a whole number with thousands separators (1,500), a fraction as
-// stored (1.5). A base-fee line shows its own quantity too, as on the
-// dashboard and the hosted page, so its quantity × unit price is its amount.
+// formatQuantity returns the line's quantity: a whole number with separators
+// (1,500), a fraction as stored (1.5).
 func formatQuantity(item domain.InvoiceLineItem) string {
 	q := item.ExactQuantity()
 	if q.IsInteger() {
@@ -609,12 +550,10 @@ type jurisdictionTaxRow struct {
 	amount int64
 }
 
-// aggregateTaxByJurisdiction sums tax by (jurisdiction, rate_bp) across line
-// items so the PDF can render a multi-row breakdown when the invoice spans
-// more than one jurisdiction. Lines without a jurisdiction or without tax
-// are ignored. Rows come in the order their key first appears. The
-// sums are checked: when one does not fit int64 cents there is no breakdown
-// (nil), and the PDF shows the invoice's tax total alone, never a wrapped row.
+// aggregateTaxByJurisdiction sums the lines' tax by jurisdiction and rate, in
+// the order they first appear. Lines without a jurisdiction or without tax are
+// left out. It returns nil when a sum does not fit in an int64, and the PDF
+// then shows only the total tax.
 func aggregateTaxByJurisdiction(lineItems []domain.InvoiceLineItem) []jurisdictionTaxRow {
 	type key struct {
 		jurisdiction string
@@ -647,11 +586,9 @@ func aggregateTaxByJurisdiction(lineItems []domain.InvoiceLineItem) []jurisdicti
 	return rows
 }
 
-// paymentTermsLine is the footer line for an unpaid invoice. Net 0 reads "due
-// on receipt", matching the dashboard's Terms label, not "within 0 days". A
-// written-off invoice is past its terms and has no Pay button (ADR-110), so
-// it asks the customer to contact the seller instead of naming a deadline. A
-// top-up never prints it: it has no PDF until it is paid (DocumentRefusal).
+// paymentTermsLine returns the footer's line about when to pay. With 0 days it
+// says "due on receipt". A written-off invoice has no button to pay (ADR-110),
+// so the line asks the customer to contact the seller.
 func paymentTermsLine(status domain.InvoiceStatus, netDays int) string {
 	if status == domain.InvoiceUncollectible {
 		return "This invoice is closed for online payment. Please contact us to arrange payment."
