@@ -284,11 +284,10 @@ export default function InvoiceDetailPage() {
   const timelineDegraded = timelineData?.degraded ?? []
   const timelineTruncated = timelineData?.truncated ?? false
 
-  // The customer's cards. The page uses them in three places:
+  // The customer's cards. The page uses the default card in three places:
   //
-  // - A paid invoice shows the card. It is the default card of today, which may
-  //   not be the one that was charged, because the invoice does not store that.
-  // - Collect payment needs a default card.
+  // - Collect payment needs it, and its question names it.
+  // - The notice of a written-off invoice has a line if there is no card.
   // - The question before Finalize says whether a card is charged or an email
   //   sent.
   const { data: paymentMethodsList } = useQuery({

@@ -107,7 +107,8 @@ const settingsSchema = z.object({
     .regex(/^(txcd_\d{8})?$/, 'Must be a Stripe tax code like txcd_10103001, or empty'),
   default_currency: z.string(),
   timezone: z.string(),
-  // An amount in dollars. Empty turns off the warning about low credit.
+  // An amount in each currency's own units, such as 50.00. Empty turns off the
+  // warning about low credit.
   credit_balance_low_threshold: z.string()
     .regex(/^\d*(\.\d{1,2})?$/, 'Dollar amount like 50 or 50.00')
     .refine(v => (dollarsToWholeCents(v) ?? 0) > 0, 'Enter an amount above 0, or leave it blank to turn alerts off')
@@ -291,8 +292,8 @@ export default function SettingsPage() {
       const { credit_balance_low_threshold, topup_credit_valid_days, customer_topup_min, ...rest } = changedSettings(formMethods.formState.defaultValues, data)
       const updated = await updateTenantSettings({
         ...rest,
-        // Dollars to cents, without rounding, because the form allows at most
-        // two decimals. null turns the warning off.
+        // From units of the currency to cents, without rounding, because the
+        // form allows at most two decimals. null turns the warning off.
         ...(credit_balance_low_threshold !== undefined && {
           credit_balance_low_threshold_cents: credit_balance_low_threshold === ''
             ? null
@@ -344,7 +345,7 @@ export default function SettingsPage() {
       toast.success('Settings saved')
     } catch (err) {
       // The server names the field. Two amounts have another name in the form,
-      // because there they are in dollars and not in cents.
+      // because there they are in units of the currency and not in cents.
       const fields: Record<string, string> = {
         ...Object.fromEntries([
           'company_name', 'company_email', 'company_phone',
@@ -1155,7 +1156,8 @@ const STRIPE_WEBHOOK_EVENTS: { name: string; purpose: string }[] = [
 // - Both steps done: one line (ConnectedSummary). Manage opens the card, where
 //   the keys and the secret can be changed and Stripe disconnected.
 // - Keys work, no webhook secret yet: step 2 has its form.
-// - Stripe refused the keys: the error, and the form in step 1.
+// - Stripe refused the keys or could not be asked: the error, and the form in
+//   step 1.
 // - No keys: the form in step 1, and step 2 is locked.
 //
 // replacingKeys and replacingWebhook open the form of one step in Manage, where

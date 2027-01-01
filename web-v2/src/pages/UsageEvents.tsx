@@ -162,8 +162,8 @@ export default function UsageEventsPage() {
 
   // If the page is empty, ask whether there ever was an event. It decides
   // between "No usage events yet" and "No events match these filters". Ask only
-  // when the list is empty and has no filter but the time. Then the count is
-  // small.
+  // when the list is empty and has no filter but the time, so an account with
+  // many events never needs this request.
   const filtersForEmpty = { customer: filterCustomer, meter: filterMeter, dim: filterDim }
   const checkAnyEver = !loading && !error && total === 0 && needsAnyEventCheck(range, filtersForEmpty)
   const { data: anyEver = null, isPending: anyEverPending } = useQuery({

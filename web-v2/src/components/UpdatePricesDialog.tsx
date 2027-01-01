@@ -32,13 +32,15 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 
-// PriceListCard is on the page of a plan that was made from a price list. It
-// names the list, its version, the markup and the providers, and has Update
-// prices.
+// asksWhen says whether to ask when the new prices count: only if prices change
+// on a plan that has been used.
 function asksWhen(p: UpdatePricesPreview): boolean {
   return p.effective === 'next_period' && p.prices.changes.length > 0
 }
 
+// PriceListCard is on the page of a plan that was made from a price list. It
+// names the list, its version, the markup and the providers, and has Update
+// prices.
 export function PriceListCard({ plan, list, meters }: { plan: PlanDetail; list: PlanPriceList; meters: Meter[] }) {
   const [open, setOpen] = useState(false)
   const { data: builtIn } = useQuery({ queryKey: ['price-lists'], queryFn: api.listPriceLists, select: (r) => r.data.find(l => l.key === list.key) })

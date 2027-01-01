@@ -466,8 +466,8 @@ export const api = {
     ),
 
   // The account's Stripe keys. The server encrypts them and never sends them
-  // back, only how they end and whether they work. Deleting them disconnects
-  // Stripe for that mode.
+  // back, only how they begin and end and whether they work. Deleting them
+  // disconnects Stripe for that mode.
   listStripeCredentials: () => apiRequest<{ data: StripeProviderCredentials[] }>('GET', '/settings/stripe'),
   connectStripe: (data: { livemode: boolean; secret_key: string; publishable_key: string; webhook_secret?: string }) =>
     apiRequest<StripeProviderCredentials>('POST', '/settings/stripe', data),

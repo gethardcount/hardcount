@@ -84,7 +84,7 @@ const editCustomerSchema = z.object({
   display_name: z.string().min(1, 'Display name is required'),
   email: z.string().email('Invalid email address').or(z.literal('')),
   // One field in the form, with commas. The server checks each address, removes
-  // doubles and allows at most 10 (ADR-082).
+  // duplicates and allows at most 10 (ADR-082).
   additional_emails: z.string(),
   stop_when_credit_runs_out: z.boolean(),
 })
@@ -1664,8 +1664,8 @@ function NewInvoiceDialog({ customerId, customer, customerCurrency, hasCard, onC
 
   // submit creates the draft with all its lines in one request, so there is
   // never an invoice without its lines. For Save & send it then finalizes and
-  // emails it. If one of these fails, the draft stays, and the message below
-  // says so.
+  // emails it. If finalizing fails, the draft stays. If the email fails, the
+  // invoice is finalized already. The message below says which.
   //
   // It must not run twice at the same time (useSingleFlight). The server allows
   // several invoices for one customer and period. The Idempotency-Key returns

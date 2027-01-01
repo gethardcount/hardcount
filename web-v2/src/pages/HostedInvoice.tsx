@@ -139,8 +139,9 @@ export default function HostedInvoicePage() {
   // After paying, the customer is often back here before Stripe has told
   // Hardcount. So with ?paid=1 the page asks every 3 seconds until the invoice
   // is paid, and shows no Pay button, or the customer could pay twice. Stripe
-  // adds ?paid=1 only after a payment that worked. A failed status seen here is
-  // from an earlier automatic charge, so keep waiting (ADR-049).
+  // sends the customer here with ?paid=1 only when they have finished paying
+  // there. A failed status seen here is from an earlier automatic charge, so
+  // keep waiting (ADR-049).
   //
   // Stop asking after 3 minutes. Some payment methods take longer, and the page
   // then says so.

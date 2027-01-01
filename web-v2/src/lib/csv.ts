@@ -25,9 +25,9 @@ export async function downloadServerCSV(path: string, defaultFilename: string): 
 }
 
 // csvSafeCell stops a cell from being run as a formula. A spreadsheet runs a
-// cell that starts with = + - or @, or with a tab or a line break. A customer
-// could have such a name, and the operator opens the file. A ' in front makes
-// it plain text. Quotes around it do not help.
+// cell that starts with = + - or @, or with a tab or a carriage return. A
+// customer could have such a name, and the operator opens the file. A ' in
+// front makes it plain text. Quotes around it do not help.
 //
 // A number stays as it is. As text, a negative amount would be missing from
 // every sum. A cell that starts with a tab is never taken for a number,
