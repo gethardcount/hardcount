@@ -281,7 +281,7 @@ func (h *Handler) operatorSendSetupEmail(w http.ResponseWriter, r *http.Request)
 		// this same error covers SMTP misconfigure / handshake
 		// failures.
 		slog.ErrorContext(r.Context(), "operator setup email: enqueue",
-			"customer_id", customerID, "to", email, "session_id", sessionID, "error", err)
+			"customer_id", customerID, "to", email, "stripe_session_id", sessionID, "error", err)
 		respond.Error(w, r, http.StatusBadGateway,
 			"email_enqueue_failed",
 			"failed to queue the setup link email — please retry; if it persists, check the email outbox dashboard")

@@ -6,7 +6,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 
 ## Go rules a tool checks
 
-[CI runs these](../../CONTRIBUTING.md#what-ci-runs-on-your-pr). forbidigo and nolintlint are linters in [`.golangci.yml`](../../.golangci.yml). The rest are tests in [`internal/arch`](../../internal/arch), and each top comment says how to pass.
+[CI runs these](../../CONTRIBUTING.md#what-ci-runs-on-your-pr). forbidigo, nolintlint and sloglint are linters in [`.golangci.yml`](../../.golangci.yml). The rest are tests in [`internal/arch`](../../internal/arch), and each top comment says how to pass.
 
 - In the billing packages, time comes from the clock, not `time.Now()`: `s.clock.Now(ctx)` in a service, `clock.Now(ctx)` in a store. So one piece of work reads one time, and a test can fix it. `.golangci.yml` lists the packages. (forbidigo)
 - Production code binds a real instant only by reading a clock: `clock.EnsureEffectiveNow`, or `clock.AtArrival` for a payment's result. `clock.WithEffectiveNow` is for tests; a place that must name an instant says why: `//nolint:forbidigo // real-instant: <reason>`. (forbidigo)
@@ -15,6 +15,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 - A Stripe client comes from `payment.NewStripeClient`, whose errors are safe to log, save and return. (forbidigo) Review checks the rest: read the fields of a `*stripe.Error` found with `errors.As`, and never print it.
 - The cancel of a `run.Detach`, `run.Limit` or `run.Record` is used. (`run_cancel_test.go`)
 - Every goroutine is listed with its owner. (`goroutines_test.go`)
+- A log call with a `ctx` in scope passes it: `slog.InfoContext(ctx, ...)`, so its line carries the request's id and the tenant. (sloglint)
 - A lint waiver names its linter and a reason: `//nolint:forbidigo // wall-clock: <reason>`. (nolintlint)
 - A calendar date shown to a person is formatted in a named time zone: `t.In(loc).Format(...)`. A real UTC or filename format carries a same-line `//tz:ok`. (`civil_date_timezone_test.go`)
 - `internal/api/respond` writes every error response and decodes every request body Hardcount defines. Return an `errs.DomainError`, and `respond.FromError` picks the status and error code. (`error_writes_test.go`, `respond_error_args_test.go`; request bodies: `internal/api/strict_bodies_integration_test.go`)
@@ -28,6 +29,7 @@ New and changed code follows this page. Older code does not all follow it yet; s
 - **One word for one thing** in code, the API, the database and logs: the [glossary](../glossary.md)'s word.
 - **Interfaces with the same methods have the same name** in every package: `AuditLogger` (`Log`), `AuditTxLogger` (`LogInTx`), `OutboxEnqueuer`, `SettingsReader`, `CustomerReader`. Each stays in the package that needs it.
 - **A bool for test or live is `livemode`,** and `domain.ModeName` turns it into "test" or "live".
+- **A log field has the API's name for the thing:** `stripe_payment_intent_id`, `stripe_payment_method_id`. The mode is `mode`, "test" or "live".
 - **Write an ID's name out:** `customerID`, `subscriptionID`, `creditNoteID`, `paymentIntentID`. A card has two: ours is `paymentMethodID`, and Stripe's `pm_...` is `stripePaymentMethodID`.
 - **An error type ends in `Error`;** an error variable starts with `Err` or `err`.
 - **A store method that runs in the caller's transaction ends in `Tx`.**

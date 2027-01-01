@@ -151,8 +151,8 @@ func (h *Handler) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		slog.WarnContext(r.Context(), "stripe webhook livemode mismatch",
 			"endpoint_id", endpointID,
 			"tenant_id", lookup.TenantID,
-			"endpoint_mode", lookup.Livemode,
-			"payload_mode", !lookup.Livemode,
+			"endpoint_mode", domain.ModeName(lookup.Livemode),
+			"payload_mode", domain.ModeName(!lookup.Livemode),
 			"stripe_event_id", event.StripeEventID,
 		)
 		respond.BadRequest(w, r, "livemode mismatch")

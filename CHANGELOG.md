@@ -34,6 +34,8 @@ original text.
 - **The audit log, and the refusal of a billing currency, name a customer's plan** ("Started a customer's plan: Acme Pro"). They showed the subscription's id.
 - **Breaking for apps that show the cost dashboard: `projected_total_cents` and `tenant_id` are gone** from `GET /v1/public/cost-dashboard/{token}`. Read `totals`, which has one amount for each currency ([upgrade notes](docs/upgrades.md#the-cost-dashboards-answer-loses-two-fields)).
 - **The customer page calls the usage priced so far "Total so far".** It said "Projected total", but it never was a forecast.
+- **If you search or alert on Hardcount's logs, some field names changed.** `payment_intent_id`, `session_id` and `refund_id` now start with `stripe_`, `stripe_pm_id` is `stripe_payment_method_id`, and `livemode` is `mode`, "test" or "live". `type` and `event` are `event_type`, `err` is `error`, and the SMTP start-up line's `mode` is `tls_mode`.
+- **More log lines carry `request_id` and `tenant_id`,** so a search for one request finds more of what it did.
 
 ### Fixed
 

@@ -363,9 +363,9 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 		// therefore be a reliable account-existence oracle — four requests
 		// and an attacker knows. WARN, not ERROR: hitting a 3-per-hour cap is
 		// routine, and error-level noise here would read as a system failure.
-		slog.Warn("password reset throttled — send skipped", "reason", "per-account cap")
+		slog.WarnContext(r.Context(), "password reset throttled — send skipped", "reason", "per-account cap")
 	case err != nil:
-		slog.Error("password reset issue failed", "err", err)
+		slog.ErrorContext(r.Context(), "password reset issue failed", "error", err)
 		// Generic response — don't expose internal failures
 	}
 
@@ -383,9 +383,9 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 			// victim a reset link pointing at an attacker domain, leaking the
 			// token. Fail safe: don't send a poisonable link. Operator must
 			// set DASHBOARD_BASE_URL to enable password-reset emails.
-			slog.Error("password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
+			slog.ErrorContext(r.Context(), "password reset email not sent: DASHBOARD_BASE_URL is unset; refusing to build a reset link from request headers", "tenant_id", tenantID)
 		case err != nil:
-			slog.Error("password reset link not built", "tenant_id", tenantID, "error", err)
+			slog.ErrorContext(r.Context(), "password reset link not built", "tenant_id", tenantID, "error", err)
 		default:
 			// This handler runs pre-auth (the /v1/auth group has no session
 			// middleware), so ctx carries no livemode. The reset email is
@@ -397,7 +397,7 @@ func (h *Handler) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 			sendCtx := postgres.WithLivemode(r.Context(), false)
 			// The address is also the name the email greets.
 			if sendErr := h.email.SendPasswordReset(sendCtx, tenantID, req.Email, req.Email, resetLink); sendErr != nil {
-				slog.Error("password reset email send failed", "err", sendErr)
+				slog.ErrorContext(r.Context(), "password reset email send failed", "error", sendErr)
 			}
 		}
 		// Audit the reset request against the matched account's tenant. The actor is

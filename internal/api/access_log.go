@@ -40,6 +40,6 @@ func accessLog(next http.Handler) http.Handler {
 			// not "there was none".
 			attrs = append(attrs, "actor_type", "anonymous")
 		}
-		slog.Info("request", attrs...)
+		slog.InfoContext(ctx, "request", attrs...)
 	})
 }

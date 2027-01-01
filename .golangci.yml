@@ -5,8 +5,13 @@ linters:
   enable:
     - forbidigo
     - nolintlint
+    - sloglint
 
   settings:
+    # A log call with a ctx in scope passes it (slog.InfoContext), so its line
+    # carries the request's id and the tenant.
+    sloglint:
+      context: scope
     # A waiver must name the linter it waives and say why, so a bare
     # //nolint or //nolint:forbidigo cannot silence the rules below.
     nolintlint:

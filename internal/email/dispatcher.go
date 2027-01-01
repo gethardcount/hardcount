@@ -87,7 +87,7 @@ func (d *Dispatcher) Config() DispatcherConfig { return d.cfg }
 // Start runs the dispatcher loop until ctx is cancelled. Intended to be
 // launched as a goroutine from cmd/hardcount during boot.
 func (d *Dispatcher) Start(ctx context.Context) {
-	slog.Info("email outbox dispatcher started",
+	slog.InfoContext(ctx, "email outbox dispatcher started",
 		"interval", d.cfg.Interval.String(),
 		"batch_size", d.cfg.BatchSize,
 	)
@@ -103,11 +103,11 @@ func (d *Dispatcher) tick(ctx context.Context) {
 
 	n, err := d.outbox.ProcessBatch(batchCtx, d.cfg.BatchSize, d.handle)
 	if err != nil {
-		slog.Error("email outbox dispatcher: batch error", "error", err)
+		slog.ErrorContext(ctx, "email outbox dispatcher: batch error", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Debug("email outbox dispatcher: batch processed", "count", n)
+		slog.DebugContext(ctx, "email outbox dispatcher: batch processed", "count", n)
 	}
 }
 
@@ -173,7 +173,7 @@ func (d *Dispatcher) handle(ctx context.Context, row OutboxRow) error {
 			state, cerr = d.settled.InvoiceTerminalStateByID(livemodeCtx, row.TenantID, invoice)
 		}
 		if cerr != nil {
-			slog.Warn("email staleness check failed — sending anyway (fail-open)",
+			slog.WarnContext(ctx, "email staleness check failed — sending anyway (fail-open)",
 				"outbox_id", row.ID, "email_type", row.EmailType,
 				"invoice", invoice, "error", cerr)
 		} else if slices.Contains(skipIn, state) {

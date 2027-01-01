@@ -118,7 +118,7 @@ func NewSender(appEnv string) *Sender {
 	// STARTTLS is the default, and a stale env pointing at a no-TLS
 	// sandbox will now fail loudly at send — this log is how the
 	// operator self-diagnoses that flip (P5 rollout rider).
-	slog.Info("smtp transport", "mode", tlsMode, "strict_starttls", tlsMode == "starttls", "prod", prodEnv)
+	slog.Info("smtp transport", "tls_mode", tlsMode, "strict_starttls", tlsMode == "starttls", "prod", prodEnv)
 	return &Sender{
 		host:                 strings.TrimSpace(os.Getenv("SMTP_HOST")),
 		port:                 envOr("SMTP_PORT", "587"),
@@ -334,7 +334,7 @@ func (s *Sender) brandingFor(ctx context.Context, tenantID string) Branding {
 	ts, err := s.settings.Get(ctx, tenantID)
 	if err != nil {
 		if !errors.Is(err, errs.ErrNotFound) {
-			slog.Warn("email: branding lookup failed, sending without branding",
+			slog.WarnContext(ctx, "email: branding lookup failed, sending without branding",
 				"tenant_id", tenantID, "error", err)
 		}
 		return Branding{}
@@ -720,10 +720,10 @@ func (s *Sender) sendRich(ctx context.Context, msg richMessage) error {
 		return fmt.Errorf("build email: %w", err)
 	}
 	if err := s.deliver(ctx, msg.To, cc, body); err != nil {
-		slog.Error("send email failed", "to", msg.To, "subject", msg.Subject, "error", err)
+		slog.ErrorContext(ctx, "send email failed", "to", msg.To, "subject", msg.Subject, "error", err)
 		return fmt.Errorf("send email: %w", err)
 	}
-	slog.Info("email sent", "to", msg.To, "cc_count", len(cc), "subject", msg.Subject, "html", true)
+	slog.InfoContext(ctx, "email sent", "to", msg.To, "cc_count", len(cc), "subject", msg.Subject, "html", true)
 	return nil
 }
 
@@ -828,7 +828,7 @@ func (s *Sender) deliver(ctx context.Context, to string, cc []string, body []byt
 				// The server REPLIED rejecting this one recipient — the
 				// transaction is intact and the remaining recipients
 				// still receive.
-				slog.Warn("smtp rcpt rejected for cc recipient — dropped from this send",
+				slog.WarnContext(ctx, "smtp rcpt rejected for cc recipient — dropped from this send",
 					"cc", addr, "code", proto.Code, "error", err)
 				continue
 			}
@@ -864,10 +864,10 @@ func (s *Sender) sendPlain(ctx context.Context, to, fromName, subject, body stri
 		return fmt.Errorf("build email: %w", err)
 	}
 	if err := s.deliver(ctx, to, nil, msg); err != nil {
-		slog.Error("send email failed", "to", to, "subject", subject, "error", err)
+		slog.ErrorContext(ctx, "send email failed", "to", to, "subject", subject, "error", err)
 		return fmt.Errorf("send email: %w", err)
 	}
-	slog.Info("email sent", "to", to, "subject", subject, "html", false)
+	slog.InfoContext(ctx, "email sent", "to", to, "subject", subject, "html", false)
 	return nil
 }
 

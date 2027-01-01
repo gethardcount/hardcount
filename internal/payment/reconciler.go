@@ -290,7 +290,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, inv domain.Invoice) (bool
 		// we looked: a row nothing writes would head the queue forever, and
 		// enough of them would keep it from a newly unclear charge.
 		r.recordSync(ctx, inv, res.Status)
-		slog.Debug("reconcile: PI still in flight, recorded and skipping",
+		slog.DebugContext(ctx, "reconcile: PI still in flight, recorded and skipping",
 			"invoice_id", inv.ID, "stripe_payment_intent_id", res.ID, "stripe_status", res.Status)
 		return false, nil
 
@@ -410,7 +410,7 @@ func (r *Reconciler) settle(ctx context.Context, inv domain.Invoice, paymentInte
 		// is paid while its payment_status stays in flight stays on the list
 		// and comes here every tick; the stamp keeps it from heading the list.
 		r.recordSync(ctx, inv, providerStatus)
-		slog.Info("reconcile: invoice already settled by another path, skipping",
+		slog.InfoContext(ctx, "reconcile: invoice already settled by another path, skipping",
 			"invoice_id", inv.ID, "payment_status", fresh.PaymentStatus, "invoice_status", fresh.Status)
 		return false, nil
 	}

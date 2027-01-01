@@ -358,7 +358,7 @@ func (s *OutboxStore) ProcessBatch(ctx context.Context, limit int, handler Outbo
 		// Unattempted remainder stays leased (attempts already bumped
 		// at claim; one skipped cycle costs one backoff slot).
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minRowStartBudget {
-			slog.Warn("email outbox: batch budget exhausted — leaving remaining rows leased",
+			slog.WarnContext(ctx, "email outbox: batch budget exhausted — leaving remaining rows leased",
 				"remaining", len(batch)-attempted)
 			break
 		}
@@ -512,7 +512,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			    payload = `+scrubbedPayloadSQL+`
 			WHERE id = $1 AND status = 'pending'
 		`, errMsg, skipReasonOf(hErr))
-		slog.Info("email outbox: row skipped as obsolete",
+		slog.InfoContext(ctx, "email outbox: row skipped as obsolete",
 			"outbox_id", row.ID,
 			"tenant_id", row.TenantID,
 			"email_type", row.EmailType,
@@ -539,7 +539,7 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 			cause = deadLetterPermanent
 		}
 		recordOutboxDeadLettered(cause, row.Livemode)
-		slog.Error("email outbox: row moved to DLQ",
+		slog.ErrorContext(ctx, "email outbox: row moved to DLQ",
 			"outbox_id", row.ID,
 			"tenant_id", row.TenantID,
 			"email_type", row.EmailType,
@@ -566,18 +566,18 @@ func (s *OutboxStore) attemptRow(ctx context.Context, row OutboxRow, handler Out
 func (s *OutboxStore) markCAS(ctx context.Context, rowID, query string, args ...any) bool {
 	tx, err := s.db.BeginTx(ctx, postgres.TxBypass, "")
 	if err != nil {
-		slog.Error("email outbox: begin mark tx", "outbox_id", rowID, "error", err)
+		slog.ErrorContext(ctx, "email outbox: begin mark tx", "outbox_id", rowID, "error", err)
 		return false
 	}
 	defer postgres.Rollback(tx)
 	res, err := tx.ExecContext(ctx, query, append([]any{rowID}, args...)...)
 	if err != nil {
-		slog.Error("email outbox: mark failed", "outbox_id", rowID, "error", err)
+		slog.ErrorContext(ctx, "email outbox: mark failed", "outbox_id", rowID, "error", err)
 		return false
 	}
 	n, raErr := res.RowsAffected()
 	if raErr != nil {
-		slog.Error("email outbox: mark rows-affected", "outbox_id", rowID, "error", raErr)
+		slog.ErrorContext(ctx, "email outbox: mark rows-affected", "outbox_id", rowID, "error", raErr)
 		return false
 	}
 	if n == 0 {
@@ -585,7 +585,7 @@ func (s *OutboxStore) markCAS(ctx context.Context, rowID, query string, args ...
 		return false
 	}
 	if err := tx.Commit(); err != nil {
-		slog.Error("email outbox: commit mark", "outbox_id", rowID, "error", err)
+		slog.ErrorContext(ctx, "email outbox: commit mark", "outbox_id", rowID, "error", err)
 		return false
 	}
 	return true

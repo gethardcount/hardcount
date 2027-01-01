@@ -190,7 +190,7 @@ func renderChargeAttempts(events []TimelineEvent, attempts []domain.InvoiceCharg
 	// legitimately no attempt.
 	if inv.PaidAt != nil && !sawSucceeded && inv.HasCardPayment() {
 		slog.Warn("invoice is paid by card but has no succeeded charge attempt — payment row will be missing (ADR-103 single-source invariant)",
-			"invoice_id", inv.ID, "payment_intent_id", inv.StripePaymentIntentID)
+			"invoice_id", inv.ID, "stripe_payment_intent_id", inv.StripePaymentIntentID)
 	}
 	return events
 }

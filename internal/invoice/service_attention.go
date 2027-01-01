@@ -98,7 +98,7 @@ func (s *Service) readAttentionFacts(ctx context.Context, tenantID string, page 
 			f.stripeKey, err = s.stripeReadiness.KeyStateFor(ctx, tenantID, livemode)
 		}
 		if err != nil {
-			slog.Warn("invoice: attention could not read the Stripe connection", "error", err,
+			slog.WarnContext(ctx, "invoice: attention could not read the Stripe connection", "error", err,
 				"tenant_id", tenantID)
 		}
 	}

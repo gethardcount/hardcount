@@ -181,10 +181,10 @@ func (s *Scheduler) SetGate(gate leader.Gate) {
 // leaves the role running twice.
 func (s *Scheduler) Start(ctx context.Context) {
 	if s.gate == nil {
-		slog.Error("billing scheduler: no leader gate wired — refusing to start ungated")
+		slog.ErrorContext(ctx, "billing scheduler: no leader gate wired — refusing to start ungated")
 		return
 	}
-	slog.Info("billing scheduler started",
+	slog.InfoContext(ctx, "billing scheduler started",
 		"interval", s.interval.String(),
 		"batch_size", s.batch,
 	)
@@ -268,7 +268,7 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 			recordAutoChargeRetry("succeeded")
 		}
 		for _, e := range collectErrs {
-			slog.Error("auto-charge retry error", "mode", mode, "error", e)
+			slog.ErrorContext(ctx, "auto-charge retry error", "mode", mode, "error", e)
 			recordAutoChargeRetry("failed")
 		}
 	}()
@@ -290,17 +290,17 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 		// (below) is the separate failure signal.
 		recordBillingCycle(generated)
 		if len(errs) > 0 {
-			slog.Error("billing cycle completed with errors",
+			slog.ErrorContext(ctx, "billing cycle completed with errors",
 				"mode", mode,
 				"generated", generated,
 				"errors", len(errs),
 			)
 			for _, err := range errs {
-				slog.Error("billing cycle error", "mode", mode, "error", err)
+				slog.ErrorContext(ctx, "billing cycle error", "mode", mode, "error", err)
 				recordBillingCycleError()
 			}
 		} else if generated > 0 {
-			slog.Info("billing cycle completed", "mode", mode, "generated", generated)
+			slog.InfoContext(ctx, "billing cycle completed", "mode", mode, "generated", generated)
 		}
 	}()
 
@@ -310,10 +310,10 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 			defer panics.Guard("step", "credit_expiry", "mode", mode)
 			expired, cErrs := s.credits.ExpireCredits(ctx)
 			for _, e := range cErrs {
-				slog.Error("credit expiry error", "mode", mode, "error", e)
+				slog.ErrorContext(ctx, "credit expiry error", "mode", mode, "error", e)
 			}
 			if expired > 0 {
-				slog.Info("credits expired", "mode", mode, "count", expired)
+				slog.InfoContext(ctx, "credits expired", "mode", mode, "count", expired)
 			}
 		}()
 	}
@@ -324,10 +324,10 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 			defer panics.Guard("step", "topup_withdrawal", "mode", mode)
 			withdrawn, wErrs := s.topupWithdrawer.WithdrawAbandonedTopups(ctx, s.batch)
 			for _, e := range wErrs {
-				slog.Error("top-up withdrawal error", "mode", mode, "error", e)
+				slog.ErrorContext(ctx, "top-up withdrawal error", "mode", mode, "error", e)
 			}
 			if withdrawn > 0 {
-				slog.Info("abandoned top-ups withdrawn", "mode", mode, "count", withdrawn)
+				slog.InfoContext(ctx, "abandoned top-ups withdrawn", "mode", mode, "count", withdrawn)
 			}
 		}()
 	}
@@ -339,10 +339,10 @@ func (s *Scheduler) runBillingCycleForMode(ctx context.Context, livemode bool, p
 			defer panics.Guard("step", "unpriced_usage_report", "mode", mode)
 			queued, uErrs := s.unpricedReporter.ReportUnpricedUsage(ctx)
 			for _, e := range uErrs {
-				slog.Error("unpriced usage report error", "mode", mode, "error", e)
+				slog.ErrorContext(ctx, "unpriced usage report error", "mode", mode, "error", e)
 			}
 			if queued > 0 {
-				slog.Info("unpriced usage reported", "mode", mode, "events", queued)
+				slog.InfoContext(ctx, "unpriced usage reported", "mode", mode, "events", queued)
 			}
 		}()
 	}
@@ -369,10 +369,10 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 			defer cancel()
 			cleaned, err := s.idempotencyClean.Cleanup(ctx)
 			if err != nil {
-				slog.Error("idempotency cleanup error", "error", err)
+				slog.ErrorContext(ctx, "idempotency cleanup error", "error", err)
 			}
 			if cleaned > 0 {
-				slog.Info("expired idempotency keys cleaned up", "count", cleaned)
+				slog.InfoContext(ctx, "expired idempotency keys cleaned up", "count", cleaned)
 				recordScheduledCleanup("idempotency_keys", cleaned)
 			}
 		}()
@@ -388,10 +388,10 @@ func (s *Scheduler) runCrossModeCleanup(ctx context.Context, panics *scheduler.P
 			defer cancel()
 			cleaned, err := s.loginThrottle.Cleanup(ctx)
 			if err != nil {
-				slog.Error("login throttle cleanup error", "error", err)
+				slog.ErrorContext(ctx, "login throttle cleanup error", "error", err)
 			}
 			if cleaned > 0 {
-				slog.Info("old sign-in throttle rows cleaned up", "count", cleaned)
+				slog.InfoContext(ctx, "old sign-in throttle rows cleaned up", "count", cleaned)
 				recordScheduledCleanup("login_throttle", cleaned)
 			}
 		}()

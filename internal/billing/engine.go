@@ -747,7 +747,7 @@ func (e *Engine) runCycle(ctx context.Context, batchSize int, limit time.Duratio
 	generated, failures := e.drainDue(ctx, batchSize, fetch, limit, "run", "scheduled")
 
 	if generated > 0 || len(failures) > 0 {
-		slog.Info("billing cycle complete", "generated", generated, "errors", len(failures))
+		slog.InfoContext(ctx, "billing cycle complete", "generated", generated, "errors", len(failures))
 	}
 	return generated, subBillErrors(failures)
 }
@@ -978,7 +978,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 
 	// Guard: only bill active subscriptions.
 	if sub.Status != domain.SubscriptionActive {
-		slog.Info("skipping billing (not active)", "subscription_id", sub.ID, "status", sub.Status)
+		slog.InfoContext(ctx, "skipping billing (not active)", "subscription_id", sub.ID, "status", sub.Status)
 		return false, nil
 	}
 
@@ -1057,7 +1057,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 		// The period closed with no invoice; any unpriced usage in it is
 		// now billed nowhere, so it counts here, after the commit.
 		unpriced.record(livemode)
-		slog.Info("cycle close skipped — no billable lines",
+		slog.InfoContext(ctx, "cycle close skipped — no billable lines",
 			"subscription_id", sub.ID,
 			"period_start", periodStart,
 			"period_end", periodEnd,
@@ -1118,7 +1118,7 @@ func (e *Engine) billOnePeriod(ctx context.Context, sub domain.Subscription) (bo
 	// expired before it is not drawn; credit bought after it is.
 	e.CollectInvoice(ctx, sub.TenantID, inv.ID, &periodEnd)
 
-	slog.Info("invoice generated",
+	slog.InfoContext(ctx, "invoice generated",
 		"invoice_id", inv.ID,
 		"subscription_id", sub.ID,
 		"total_cents", subtotal,
@@ -1381,7 +1381,7 @@ func (e *Engine) collectQueuedInvoices(ctx context.Context, pageSize int, limit 
 		}
 	}
 	if listed > 0 {
-		slog.Info("auto-charge sweep", "livemode", livemode, "listed", listed,
+		slog.InfoContext(ctx, "auto-charge sweep", "mode", domain.ModeName(livemode), "listed", listed,
 			"charged", charged, "errors", len(rowErrs), "duration_ms", time.Since(start).Milliseconds())
 	}
 	return charged, rowErrs
@@ -1424,15 +1424,15 @@ func (e *Engine) emailInvoiceOnce(ctx context.Context, inv domain.Invoice) {
 	outcome, err := e.invoiceEmailer.EmailInvoice(ctx, inv.TenantID, inv.ID)
 	switch {
 	case err != nil:
-		slog.Warn("auto-charge: the invoice's email was not sent; the next visit tries again",
+		slog.WarnContext(ctx, "auto-charge: the invoice's email was not sent; the next visit tries again",
 			"invoice_id", inv.ID, "error", err)
 	case outcome == domain.NotifySkippedNoEmail:
-		slog.Info("auto-charge: the invoice's email skipped: customer has no email on file", "invoice_id", inv.ID)
+		slog.InfoContext(ctx, "auto-charge: the invoice's email skipped: customer has no email on file", "invoice_id", inv.ID)
 	default:
 		if serr := e.invoices.SetInvoiceEmailedAt(ctx, inv.TenantID, inv.ID, e.clock.Now(ctx)); serr != nil {
-			slog.Warn("auto-charge: failed to stamp the invoice-emailed marker; the next visit may email it again", "invoice_id", inv.ID, "error", serr)
+			slog.WarnContext(ctx, "auto-charge: failed to stamp the invoice-emailed marker; the next visit may email it again", "invoice_id", inv.ID, "error", serr)
 		}
-		slog.Info("auto-charge: the invoice's email queued", "invoice_id", inv.ID)
+		slog.InfoContext(ctx, "auto-charge: the invoice's email queued", "invoice_id", inv.ID)
 	}
 }
 
@@ -1494,7 +1494,7 @@ func (e *Engine) collectOne(ctx context.Context, inv domain.Invoice, asOf *time.
 	// ChargeInvoice is called, the charger owns the hold.
 	release := func() {
 		if err := e.invoices.ReleaseChargeHold(ctx, inv.TenantID, inv.ID, hold); err != nil {
-			slog.Warn("auto-charge: releasing the charge hold failed — the invoice waits until its hold ends, within 5 minutes",
+			slog.WarnContext(ctx, "auto-charge: releasing the charge hold failed — the invoice waits until its hold ends, within 5 minutes",
 				"invoice_id", inv.ID, "error", err)
 		}
 	}
@@ -1555,7 +1555,7 @@ func (e *Engine) collectFromCredit(ctx context.Context, inv domain.Invoice, rele
 	case err != nil:
 		return false, fmt.Errorf("collect invoice %s from credit: %w", inv.ID, err)
 	case collected.Status == domain.InvoicePaid:
-		slog.Info("auto-charge: paid from credit", "invoice_id", inv.ID)
+		slog.InfoContext(ctx, "auto-charge: paid from credit", "invoice_id", inv.ID)
 		return true, nil
 	}
 	return false, nil
@@ -1656,7 +1656,7 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 		if belowMinimum || (errors.As(err, &pe) && !pe.Unknown) {
 			// A normal outcome for a small invoice, not an error of this run.
 			if belowMinimum {
-				slog.Info("auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
+				slog.InfoContext(ctx, "auto-charge: Stripe refused the amount as below its minimum charge; left for the operator",
 					"invoice_id", inv.ID)
 				return false, nil
 			}
@@ -1686,10 +1686,10 @@ func (e *Engine) chargeCard(ctx context.Context, inv domain.Invoice, hold domain
 	}
 
 	if charged.Status != domain.InvoicePaid {
-		slog.Info("auto-charge: sent to Stripe, no result yet", "invoice_id", inv.ID)
+		slog.InfoContext(ctx, "auto-charge: sent to Stripe, no result yet", "invoice_id", inv.ID)
 		return false, nil
 	}
-	slog.Info("auto-charge: charged", "invoice_id", inv.ID)
+	slog.InfoContext(ctx, "auto-charge: charged", "invoice_id", inv.ID)
 	return true, nil
 }
 

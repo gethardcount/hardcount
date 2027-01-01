@@ -780,7 +780,7 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDeliv
 		// Only count permanent failures — per-attempt retries are transient
 		// and would drown the alert's success-rate denominator.
 		recordWebhookDelivery("failed")
-		slog.Error("webhook delivery permanently failed",
+		slog.ErrorContext(ctx, "webhook delivery permanently failed",
 			"delivery_id", d.ID,
 			"endpoint_id", d.WebhookEndpointID,
 			"attempts", d.AttemptCount,
@@ -791,7 +791,7 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDeliv
 		nextRetry := time.Now().UTC().Add(retryBackoffs[d.AttemptCount-1] + jitter)
 		d.Status = domain.DeliveryPending
 		d.NextRetryAt = &nextRetry
-		slog.Warn("webhook delivery scheduled for retry",
+		slog.WarnContext(ctx, "webhook delivery scheduled for retry",
 			"delivery_id", d.ID,
 			"endpoint_id", d.WebhookEndpointID,
 			"attempt", d.AttemptCount,
@@ -802,7 +802,7 @@ func (s *Service) scheduleRetryOrFail(ctx context.Context, d domain.WebhookDeliv
 
 	// expected = the count this attempt READ; the ++ above is ours to prove.
 	if err := s.markDelivery(ctx, d, d.AttemptCount-1); err != nil {
-		slog.Warn("webhook: retry/fail mark not applied", "delivery_id", d.ID, "error", err)
+		slog.WarnContext(ctx, "webhook: retry/fail mark not applied", "delivery_id", d.ID, "error", err)
 	}
 }
 
@@ -984,7 +984,7 @@ func (s *Service) Replay(ctx context.Context, tenantID, eventID string) (ReplayR
 	}
 	s.spawnAttempts(ctx, clone, matched, deliveries)
 
-	slog.Info("webhook event replayed",
+	slog.InfoContext(ctx, "webhook event replayed",
 		"event_id", clone.ID,
 		"replay_of", rootID,
 		"event_type", clone.EventType,
@@ -1090,7 +1090,7 @@ func (s *Service) ReplayDelivery(ctx context.Context, tenantID, endpointID, deli
 	}
 	s.spawnAttempts(ctx, clone, []domain.WebhookEndpoint{ep}, deliveries)
 
-	slog.Info("webhook delivery replayed",
+	slog.InfoContext(ctx, "webhook delivery replayed",
 		"delivery_id", d.ID,
 		"new_delivery_id", deliveries[0].ID,
 		"endpoint_id", ep.ID,
@@ -1114,7 +1114,7 @@ func (s *Service) RetryPendingDeliveries(ctx context.Context) error {
 	if len(deliveries) == 0 {
 		return nil
 	}
-	slog.Info("retrying webhook deliveries", "count", len(deliveries))
+	slog.InfoContext(ctx, "retrying webhook deliveries", "count", len(deliveries))
 
 	// Rows are attempted CONCURRENTLY, bounded by retryConcurrency. They are
 	// independent (different endpoints, each already claimed by the lease) and
@@ -1191,12 +1191,12 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 			d.CompletedAt = &now
 			d.NextRetryAt = nil
 			if err := s.markDelivery(dCtx, d, d.AttemptCount); err != nil {
-				slog.Warn("webhook: endpoint-deleted mark not applied", "delivery_id", d.ID, "error", err)
+				slog.WarnContext(dCtx, "webhook: endpoint-deleted mark not applied", "delivery_id", d.ID, "error", err)
 			}
-			slog.Error("endpoint not found for retry — delivery resolved failed", "delivery_id", d.ID, "endpoint_id", d.WebhookEndpointID)
+			slog.ErrorContext(dCtx, "endpoint not found for retry — delivery resolved failed", "delivery_id", d.ID, "endpoint_id", d.WebhookEndpointID)
 			return
 		}
-		slog.Error("get endpoint for retry", "delivery_id", d.ID, "error", err)
+		slog.ErrorContext(dCtx, "get endpoint for retry", "delivery_id", d.ID, "error", err)
 		return
 	}
 	if !ep.Active {
@@ -1207,7 +1207,7 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 		d.CompletedAt = &now
 		d.NextRetryAt = nil
 		if err := s.markDelivery(dCtx, d, d.AttemptCount); err != nil {
-			slog.Warn("webhook: endpoint-disabled mark not applied", "delivery_id", d.ID, "error", err)
+			slog.WarnContext(dCtx, "webhook: endpoint-disabled mark not applied", "delivery_id", d.ID, "error", err)
 		}
 		return
 	}
@@ -1226,12 +1226,12 @@ func (s *Service) retryOne(dCtx context.Context, d domain.WebhookDelivery) {
 			d.CompletedAt = &now
 			d.NextRetryAt = nil
 			if err := s.markDelivery(dCtx, d, d.AttemptCount); err != nil {
-				slog.Warn("webhook: event-missing mark not applied", "delivery_id", d.ID, "error", err)
+				slog.WarnContext(dCtx, "webhook: event-missing mark not applied", "delivery_id", d.ID, "error", err)
 			}
-			slog.Error("event not found for retry", "delivery_id", d.ID, "event_id", d.WebhookEventID)
+			slog.ErrorContext(dCtx, "event not found for retry", "delivery_id", d.ID, "event_id", d.WebhookEventID)
 			return
 		}
-		slog.Error("get event for retry", "delivery_id", d.ID, "event_id", d.WebhookEventID, "error", err)
+		slog.ErrorContext(dCtx, "get event for retry", "delivery_id", d.ID, "event_id", d.WebhookEventID, "error", err)
 		return
 	}
 
@@ -1321,11 +1321,11 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 			// other error is a real mark loss: the POST landed but the
 			// row stays pending, so the receiver will see one duplicate
 			// after the lease. Surfaced, not swallowed (P5).
-			slog.Warn("webhook: success mark not applied", "delivery_id", d.ID, "error", err)
+			slog.WarnContext(ctx, "webhook: success mark not applied", "delivery_id", d.ID, "error", err)
 			return
 		}
 		recordWebhookDelivery("succeeded")
-		slog.Info("webhook delivered",
+		slog.InfoContext(ctx, "webhook delivered",
 			"delivery_id", d.ID,
 			"endpoint_id", ep.ID,
 			"event_type", event.EventType,
@@ -1343,10 +1343,10 @@ func (s *Service) attemptDelivery(ctx context.Context, d domain.WebhookDelivery,
 // one delivery together: each delivery has its own claim
 // (ListPendingDeliveries).
 func (s *Service) StartRetryWorker(ctx context.Context, interval time.Duration, gate leader.Gate) {
-	slog.Info("webhook retry worker started", "interval", interval.String())
+	slog.InfoContext(ctx, "webhook retry worker started", "interval", interval.String())
 	scheduler.Run(ctx, leader.RoleWebhookDelivery, interval, gate, func(ctx context.Context) {
 		if err := s.RetryPendingDeliveries(ctx); err != nil {
-			slog.Error("webhook retry worker error", "error", err)
+			slog.ErrorContext(ctx, "webhook retry worker error", "error", err)
 		}
 	})
 }
